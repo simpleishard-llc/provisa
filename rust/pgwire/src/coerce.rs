@@ -175,6 +175,12 @@ pub fn apply(c: &Coercer, v: PyVal) -> R<PyVal> {
                 tz: TzRepr::Naive,
                 ..d
             }),
+            // timestamptz_out's text of a value past Python's calendar (ir_types.CalendarText):
+            // its wall clock, without the offset.
+            PyVal::Str(s) => match wall_clock_text(&s) {
+                Some(wall) => PyVal::Str(wall),
+                None => PyVal::Str(s),
+            },
             other => other,
         },
         Coercer::NullAlone => {
@@ -857,4 +863,52 @@ fn enum_element(label: &str, out: &mut String) {
         out.push(c);
     }
     out.push('"');
+}
+
+/// `text` (timestamptz_out's ISO text: a date of four or more digits, a clock, an offset and an
+/// optional era) without its offset, as cast_types._of_no_zone reads it; None for any other text.
+fn wall_clock_text(text: &str) -> Option<String> {
+    let b = text.as_bytes();
+    let digits = |from: usize, n: usize| -> bool {
+        from + n <= b.len() && b[from..from + n].iter().all(u8::is_ascii_digit)
+    };
+    let mut at = 0;
+    while at < b.len() && b[at].is_ascii_digit() {
+        at += 1;
+    }
+    if at < 4 {
+        return None;
+    }
+    // -MM-DD HH:MM:SS
+    for (sep, n) in [(b'-', 2), (b'-', 2), (b' ', 2), (b':', 2), (b':', 2)] {
+        if b.get(at) != Some(&sep) || !digits(at + 1, n) {
+            return None;
+        }
+        at += 1 + n;
+    }
+    if b.get(at) == Some(&b'.') {
+        let start = at + 1;
+        at = start;
+        while at < b.len() && b[at].is_ascii_digit() {
+            at += 1;
+        }
+        if at == start {
+            return None;
+        }
+    }
+    let clock_end = at;
+    if !matches!(b.get(at), Some(b'+') | Some(b'-')) || !digits(at + 1, 2) {
+        return None;
+    }
+    at += 3;
+    for _ in 0..2 {
+        if b.get(at) == Some(&b':') && digits(at + 1, 2) {
+            at += 3;
+        }
+    }
+    let era = &text[at..];
+    if !era.is_empty() && era != " BC" {
+        return None;
+    }
+    Some(format!("{}{}", &text[..clock_end], era))
 }
