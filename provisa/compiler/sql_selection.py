@@ -749,7 +749,7 @@ def numbered_distinct(
 
 
 #: The longest ordered list whose limit is written in its statement (:func:`_kept_rows`).
-_STATED_LIMIT = 1000
+STATED_LIMIT = 1000
 
 
 def _kept_rows(
@@ -759,7 +759,7 @@ def _kept_rows(
     default), its offset and its distinct_on. A to-one keeps one row. The values of a field that
     chooses its rows by more than a limit are bound, as a paged list's change with each read.
 
-    REQ-2404: but the limit of a list that is only ordered, of at most ``_STATED_LIMIT`` rows, is
+    REQ-2404: but the limit of a list that is only ordered, of at most ``STATED_LIMIT`` rows, is
     written in the statement. PostgreSQL takes a bound limit for a tenth of the rows, so it plans a
     short list again on every read; told the limit, it keeps one plan. A longer list's plan depends
     on its parent, and a filtered one's first plans can be slow ones, which each limit would pay."""
@@ -772,7 +772,7 @@ def _kept_rows(
         if name == "limit" and chosen == {"order_by"} and "where" not in args:
             # Its size decides the form it takes, so it is the statement's own, bound or not.
             number = whole(args[name])
-            short = number <= _STATED_LIMIT
+            short = number <= STATED_LIMIT
             return exp.Literal.number(number) if short else param(collector, number)
         return param(collector, args[name], whole)
 

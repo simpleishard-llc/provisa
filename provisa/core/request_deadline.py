@@ -1153,3 +1153,40 @@ def cancel_on_deadline(cancel: Callable[[], None]) -> Generator[None]:
         return
     with dl._registered(cancel):  # noqa: SLF001 - module-private collaborator
         yield
+
+
+@contextlib.contextmanager
+def submitted[T](submit: Callable[[], T], stop: Callable[[T], object]) -> Generator[T]:
+    """Run the enclosed wait on a statement that can be stopped only by the name its service gives
+    it: ``submit`` sends the statement and returns the name (a query id, a job), ``stop`` cancels
+    the statement of that name.
+
+    A deadline that passes while the statement is being sent has no name to cancel yet, so the
+    statement is cancelled as soon as it has one. The sending is a section the watchdog's raise
+    does not cut (:func:`shielded`): cut, the name would be lost and the statement would run on.
+    ``submit`` therefore bounds its own wait. Outside a request nothing cancels it."""
+    guard = threading.Lock()
+    named: list[T] = []
+    asked = False
+
+    def cancel() -> None:
+        nonlocal asked
+        with guard:
+            asked = True
+            names = list(named)
+        for name in names:
+            stop(name)
+
+    shield = shielded()
+    with cancel_on_deadline(cancel):
+        with shield.lock:
+            shield.settle()
+            name = submit()
+            with guard:
+                named.append(name)
+                late = asked
+            if late:
+                stop(name)
+        if late:
+            check()  # the request ended while it was sent: nothing waits on it
+        yield name

@@ -14,7 +14,7 @@ Before registering a Neo4j table, stewards preview the Cypher query to
 confirm it returns flat scalar projections. Node objects are rejected.
 """
 
-# Requirements: REQ-296
+# Requirements: REQ-296, REQ-1905
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ import re
 import httpx
 
 from provisa.api_source.normalizers import neo4j_tabular
+from provisa.neo4j.stop import cancellable
 
 
 class Neo4jNodeObjectError(ValueError):
@@ -73,13 +74,14 @@ async def preview_query(  # REQ-296
 
     # REQ-2006: a held org's source is checked at each connection, each request.
     async with httpx.AsyncClient(event_hooks=sandbox_egress.http_event_hooks()) as client:
-        resp = await client.post(
-            url,
-            json={"statements": [{"statement": preview_cypher}]},
-            headers=headers,
-            auth=auth_arg,
-            timeout=timeout,
-        )
+        with cancellable(url, auth=auth) as mark:  # REQ-1905
+            resp = await client.post(
+                url,
+                json={"statements": [{"statement": preview_cypher, "parameters": mark}]},
+                headers=headers,
+                auth=auth_arg,
+                timeout=timeout,
+            )
         resp.raise_for_status()
 
     return neo4j_tabular(resp.json())

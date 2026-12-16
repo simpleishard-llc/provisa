@@ -183,6 +183,7 @@ def _sqlite_source(tmp_path, catalog: str) -> SimpleNamespace:
         federation_hints={},
         mapping={},
         max_live_concurrency=None,
+        pool_max=10,  # REQ-1909: a source always carries its pool
         schema_name="main",
         table_name="inquiries",
     )

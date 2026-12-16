@@ -23,7 +23,12 @@ key (Memoize); a row is written under its columns' names, a third cheaper than j
 Siblings never multiply one another: each lateral answers one value. The rows, their order, their
 limits, their filters and their masks are the grouped read's own, of which this is a restatement.
 
-Without an index each parent would cost a scan of the target, so such a read stays grouped. Where
+A short list (to-one, or a limit the request binds or the compiler writes, up to
+``sql_selection.STATED_LIMIT``) whose key no index begins with is read per row too where it is
+ordered by the columns a B-tree of its target begins with, all walked one way (REQ-2404, amended
+2026-12-15): each parent walks that index in the list's order and stops at its limit, as a primary
+key is walked for ``ORDER BY id LIMIT 1``, where the grouped read would sort the whole target.
+Otherwise each parent would cost a scan of the target, so such a read stays grouped. Where
 its parents are filtered or limited they are read once, first, and the read groups their keys'
 rows alone::
 
@@ -76,10 +81,22 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import one_with
 from provisa.compiler.sql_nodes import all_of, as_, col, ident, left_join, subquery, table_alias
-from provisa.compiler.sql_selection import READ_FIRST, READ_KEY, READ_ROW, READ_ROWS, READ_VALUE
+from provisa.compiler.sql_selection import (
+    READ_FIRST,
+    READ_KEY,
+    READ_ROW,
+    READ_ROWS,
+    READ_VALUE,
+    STATED_LIMIT,
+)
 
 if TYPE_CHECKING:
-    from provisa.core.source_indexes import ColumnType, Indexes, TableIndexes, Values
+    from provisa.core.source_indexes import (
+        ColumnType,
+        Indexes,
+        TableIndexes,
+        Values,
+    )
 
 #: A list's rows, and the alias the whole row is read by.
 _ROW = "_r"
@@ -677,13 +694,19 @@ def _table_of(relation: exp.Expr | None, names: list[str]) -> tuple[exp.Table, l
             names = [c.name for c in columns if c is not None]
 
 
+def _columns_table(read: _Read, columns: list[exp.Expr]) -> tuple[exp.Table, list[str]] | None:
+    """The table ``columns``, columns of one relation ``read`` reads, are of, and their names
+    there."""
+    held = [c for c in columns if isinstance(c, exp.Column)]
+    alias = held[0].table if held else ""
+    if len(held) != len(columns) or any(c.table != alias for c in held):
+        return None
+    return _table_of(_relation(read.rows, alias), [c.name for c in held])
+
+
 def _key_table(read: _Read) -> tuple[exp.Table, list[str]] | None:
     """The table ``read``'s keys are columns of, and their names there."""
-    keys = [key for key, _ in read.keys if isinstance(key, exp.Column)]
-    alias = keys[0].table if keys else ""
-    if len(keys) != len(read.keys) or any(key.table != alias for key in keys):
-        return None
-    return _table_of(_relation(read.rows, alias), [key.name for key in keys])
+    return _columns_table(read, [key for key, _ in read.keys])
 
 
 def _column_type(outer: exp.Column, select: exp.Select) -> ColumnType | None:
@@ -709,23 +732,131 @@ def _column_type(outer: exp.Column, select: exp.Select) -> ColumnType | None:
         outer, select = column, below
 
 
-def _by_index(read: _Read, select: exp.Select) -> bool:
-    """Whether the rows of a parent, a row of ``select``, are found by an index: one that begins
-    with the read's keys, and one for each read nested in it, which runs as often."""
+def _index_columns(table: exp.Table) -> list[tuple[str, ...]]:
+    """The names of the columns of each index ``table`` is told to hold, in the index's order."""
+    held = table.meta.get(_INDEXES, ())
+    if isinstance(held, tuple):
+        return list(held)
+    return [tuple(c.name for c in index) for index in held.indexes]
+
+
+def _by_key(read: _Read, select: exp.Select) -> bool:
+    """Whether an index begins with the read's keys and is looked up by the values of its parents,
+    rows of ``select``: it finds a parent's rows."""
     found = _key_table(read)
     if found is None:
         return False
     table, names = found
-    held = table.meta.get(_INDEXES, ())
-    indexes = held if isinstance(held, tuple) else [[c.name for c in i] for i in held.indexes]
     if not any(
-        set(index[: len(names)]) == set(names) and len(index) >= len(names) for index in indexes
+        set(index[: len(names)]) == set(names) and len(index) >= len(names)
+        for index in _index_columns(table)
     ):
         return False
-    if not isinstance(held, tuple) and _looked_up_by_none(held, names, read, select):
+    held = table.meta.get(_INDEXES, ())
+    return isinstance(held, tuple) or not _looked_up_by_none(held, names, read, select)
+
+
+def _by_index(read: _Read, select: exp.Select) -> bool:
+    """Whether the rows of a parent, a row of ``select``, are found by an index, and those of each
+    read nested in it, which runs as often: one that begins with the read's keys, or, for a short
+    read, one walked in its order (REQ-2404, amended 2026-12-15). Walked in that order, PostgreSQL
+    stops at the parent's last row kept; without either index each parent would scan the whole
+    table."""
+    if not (_by_key(read, select) or _walked_in_order(read)):
         return False
     nested = (_read_of(join) for join in read.rows.args.get("joins") or [])
     return all(_by_index(below, read.rows) for below in nested if below is not None)
+
+
+def _walked_in_order(read: _Read) -> bool:
+    """Whether a parent's rows of ``read`` are found by walking an index of the table its keys are
+    of in the read's order, to its limit (REQ-2404, amended 2026-12-15): the order is of the
+    columns an index begins with, each kept in it under the column's own collation, all read
+    forward or all backward. Only a short list is walked: one cut by no more than a role's row
+    limit would walk the whole index for each parent (:func:`_short`)."""
+    if not read.order or read.distinct or not _short(read):
+        return False
+    found = _key_table(read)
+    if found is None:
+        return False
+    table = found[0]
+    terms = []
+    for term in read.order:
+        column = term.this if isinstance(term, exp.Ordered) else None
+        if not isinstance(column, exp.Column):
+            return False
+        found = _table_of(_relation(read.rows, column.table), [column.name])
+        if found is None or found[0] is not table:
+            return False
+        desc = bool(term.args.get("desc"))
+        # Unstated, PostgreSQL puts nulls last ascending and first descending.
+        nulls_first = term.args.get("nulls_first")
+        terms.append((found[1][0], (desc, desc if nulls_first is None else bool(nulls_first))))
+    return any(_in_order(index, terms) for index in _kept_orders(table.meta.get(_INDEXES, ())))
+
+
+def _short(read: _Read) -> bool:
+    """Whether a parent keeps few of its rows: it is to-one, or one of its limits is the
+    request's own, bound (a paged or filtered list's), or a number of at most the bound the
+    compiler writes one up to (``sql_selection.STATED_LIMIT``). A list held by the role's row cap
+    alone is not."""
+    return read.to_one or any(
+        isinstance(limit, (exp.Parameter, exp.Placeholder))
+        or (
+            isinstance(limit, exp.Literal)
+            and not limit.is_string
+            and limit.this.isdigit()
+            and int(limit.this) <= STATED_LIMIT
+        )
+        for limit in read.limits
+    )
+
+
+#: The order a B-tree of a column's own operator class keeps it in: ascending, nulls last.
+_ASCENDING = (False, False)
+
+
+def _kept_orders(
+    held: TableIndexes | tuple[tuple[str, ...], ...],
+) -> list[list[tuple[str, tuple[bool, bool] | None]]]:
+    """The columns of each index ``held`` tells of, each with the order it keeps the column in
+    under the column's own collation; None where it keeps none an ORDER BY of the column reads. A
+    copy of Provisa's own is told by its indexes' columns alone: each is a B-tree built in its
+    columns' own order and collation (``replica_target.PostgresIndexer``)."""
+    if isinstance(held, tuple):
+        return [[(name, _ASCENDING) for name in index] for index in held]
+    return [
+        [
+            (
+                c.name,
+                c.order
+                if (own := held.types.get(c.name)) and c.collation == own.collation
+                else None,
+            )
+            for c in index
+        ]
+        for index in held.indexes
+    ]
+
+
+def _in_order(
+    index: list[tuple[str, tuple[bool, bool] | None]], terms: list[tuple[str, tuple[bool, bool]]]
+) -> bool:
+    """Whether ``index`` begins with the columns of ``terms``, each kept in its order or each in
+    the reverse of it."""
+    if len(index) < len(terms):
+        return False
+    ways = set()
+    for (column, kept), (name, order) in zip(index, terms, strict=False):
+        if column != name or kept is None:
+            return False
+        if order == kept:
+            ways.add(True)
+        elif order == (not kept[0], not kept[1]):
+            ways.add(False)
+        else:
+            return False
+    return len(ways) == 1
 
 
 def _looked_up_by_none(

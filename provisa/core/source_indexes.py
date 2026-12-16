@@ -20,7 +20,8 @@ A nested field is read per row of its parent only where the child's key is index
   looked up in; the columns it includes beyond its key, and those after an expression, do not.
   Beside each column of it is read which types a value may have to be looked up there
   (:class:`IndexedColumn`): a text index finds no integer, and a bigint one no numeric, for
-  PostgreSQL compares those as the other type;
+  PostgreSQL compares those as the other type; and, of a B-tree of the column's own operator class,
+  the order it keeps the column in, which a list ordered by it and limited is walked in per parent;
 * a copy of Provisa's own in the PostgreSQL engine's store (a replica, a materialized view,
   REQ-2015), from the copy's own record: its indexes are built after it lands, and only one
   recorded as built counts. Each change of a record moves the ``indexes`` stamp, which every
@@ -100,6 +101,10 @@ class IndexedColumn:
     types: frozenset[str]
     #: The collation the index is ordered by; 0 for one that has none.
     collation: int
+    #: Whether a B-tree keeps the column descending and its nulls first, read forward
+    #: (``pg_index.indoption``), where its order is the column's own (its type's default operator
+    #: class); None for an index that keeps no order an ORDER BY of the column reads (a hash).
+    order: tuple[bool, bool] | None = None
 
     def finds(self, own: ColumnType, value: ColumnType) -> bool:
         """Whether ``column = value`` is looked up in the index, ``own`` being the column's type."""
@@ -192,7 +197,8 @@ WITH tables AS (
     AND (m.amname, e.amopstrategy) IN (('btree', 3), ('hash', 1))
 )
 SELECT r.schema_name, r.table_name, NULL::bigint AS index_id, 0::bigint AS place,
-       a.column_name, a.type_id::text AS types, a.collation_id::bigint AS collation_id
+       a.column_name, a.type_id::text AS types, a.collation_id::bigint AS collation_id,
+       NULL::bigint AS options
 FROM tables r
 JOIN columns a ON a.attrelid = r.oid
 UNION ALL
@@ -224,7 +230,9 @@ SELECT r.schema_name, r.table_name, i.indexrelid::bigint, k.place, a.column_name
               SELECT 1 FROM pg_catalog.pg_operator o
               WHERE o.oprname = '=' AND o.oprleft = t.casttarget AND o.oprright = t.castsource)
         ) AS f(type_id)),
-       i.indcollation[(k.place - 1)::int]::bigint
+       i.indcollation[(k.place - 1)::int]::bigint,
+       CASE WHEN m.amname = 'btree' AND p.opcdefault
+            THEN i.indoption[(k.place - 1)::int]::bigint END
 FROM tables r
 JOIN pg_catalog.pg_index i ON i.indrelid = r.oid
 JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid
@@ -449,6 +457,18 @@ def unread(state: Any, source_id: str) -> str | None:
     return _held(state).unread.get(source_id)
 
 
+#: The bits of ``pg_index.indoption``: the column is kept descending; its nulls come first.
+_DESCENDING, _NULLS_FIRST = 1, 2
+
+
+def _order_of(options: int | None) -> tuple[bool, bool] | None:
+    """The order a B-tree keeps its column in, from its options; None for an index that keeps none
+    an ORDER BY of the column reads."""
+    if options is None:
+        return None
+    return bool(options & _DESCENDING), bool(options & _NULLS_FIRST)
+
+
 async def read_catalog(conn: _Fetches) -> dict[tuple[str, str], TableIndexes]:
     """The indexes of every table of a PostgreSQL database, and its columns' types, in one query."""
     types: dict[tuple[str, str], dict[str, ColumnType]] = {}
@@ -462,7 +482,12 @@ async def read_catalog(conn: _Fetches) -> dict[tuple[str, str], TableIndexes]:
         key = (
             None
             if name is None or row["types"] is None
-            else IndexedColumn(name, frozenset(row["types"].split()), row["collation_id"])
+            else IndexedColumn(
+                name,
+                frozenset(row["types"].split()),
+                row["collation_id"],
+                _order_of(row["options"]),
+            )
         )
         indexes.setdefault(table, {}).setdefault(row["index_id"], []).append(key)
     return {
