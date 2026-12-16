@@ -259,20 +259,40 @@ def _read_until_open(sql: str) -> tuple[list[str], str]:
     return [], sql
 
 
+def _continued_name(read: list[str], rest: str, sql: str) -> bool:
+    """Whether the quote never closed that ``rest`` begins with continues the quoted name ``read``
+    ends with (``"a""b`` is one name, its doubled quote inside it): only where the name ends where
+    the quote begins. One with a comment or a literal between ends where it ends."""
+    return (
+        bool(read)
+        and rest.startswith('"')
+        and read[-1].startswith('"')
+        and sql[: len(sql) - len(rest)].endswith(read[-1])
+    )
+
+
 def _opens_where_a_credential_stands(read: list[str], before: str, rest: str) -> bool:
     """Whether the quote or comment never closed that ``rest`` begins with (``before`` is written
     before it, and says ``read`` outside its literals) opens where a credential stands: after a
     credential's field and a join (in the parentheses that may wrap the value), or after the
     field with nothing between. A literal between is no field's value position."""
     from sqlglot.dialects.postgres import Postgres
+    from sqlglot.errors import TokenError
 
     from provisa.security.credential_positions import names_a_credential
 
-    tokens = Postgres().tokenize(before)
+    try:
+        tokens = Postgres().tokenize(before)
+    except TokenError:
+        # ``before`` is what _read_until_open read, less a quoted name the quote continues: the
+        # tokenizer reads it. One it does not read is a defect of this test's own reading.
+        raise AssertionError(f"the generated family read {before!r} as code") from None
     if tokens and tokens[-1].token_type in _STRING_TYPES:
         # A literal right before the quote is continued by it ('' inside a literal): the
-        # quote that never closes is that literal's own.
-        if not (rest.startswith("'") and tokens[-1].end + 1 == len(before)):
+        # quote that never closes is that literal's own. A dollar-quoted literal ends at its own
+        # tag and is never continued: the quote after it opens a literal of its own.
+        last = tokens[-1]
+        if not (rest.startswith("'") and last.end + 1 == len(before) and before[last.start] != "$"):
             return False
         tokens = tokens[:-1]
     if not read or not tokens:
@@ -289,15 +309,17 @@ def _opens_where_a_credential_stands(read: list[str], before: str, rest: str) ->
     return joined in _JOINED or (not joined and end == len(read))
 
 
-def test_no_written_comment_or_quote_hides_a_table():
+@pytest.mark.parametrize("seed", range(1, 21))
+def test_no_written_comment_or_quote_hides_a_table(seed):
     """A generated family: every field name, join and opener before a read, every closer after.
     What the statement says outside its literals is kept token for token; where the tokenizer
     reads no statement, so up to the quote or comment it never closes, and what follows that is
     kept as written (REQ-2087, amended 2026-12-15: a literal closed before it is a literal),
     unless it opens where a credential stands: then everything from it to the end is hidden
-    (REQ-2087, amended 2026-12-15: an unclosed literal hides to the end everywhere)."""
+    (REQ-2087, amended 2026-12-15: an unclosed literal hides to the end everywhere). Run at
+    seeds 1 to 20."""
     marker = "[REDACTED:credential_field]"
-    r = random.Random(11)
+    r = random.Random(seed)
     for _ in range(3000):
         before = (
             r.choice(_OPENERS) + " " + r.choice(_FIELDS) + r.choice(_JOINS) + r.choice(_OPENERS)
@@ -309,7 +331,7 @@ def test_no_written_comment_or_quote_hides_a_table():
         if code is None:
             read, rest = _read_until_open(sql)
             # A name the never-closed quote's "" continues is part of that quote, not a name read.
-            continued = bool(read) and rest.startswith('"') and read[-1].startswith('"')
+            continued = _continued_name(read, rest, sql)
             opened = read[:-1] if continued else read
             hidden = _credential_names_hidden(opened)
             before = sql[: len(sql) - len(rest) - (len(read[-1]) if continued else 0)]

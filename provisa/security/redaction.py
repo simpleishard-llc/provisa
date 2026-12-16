@@ -598,8 +598,10 @@ def _sql_positions(text: str) -> list[tuple[int, int]]:
     return sorted(set(found))  # one marker where two readings find the same, an empty one too
 
 
-#: A word that begins a statement setting a credential, where a log line's SQL may begin.
-_LINE_STATEMENT = re.compile(r"(?i)(?<![\w$.\"'])(?:alter|create|set|do)(?![\w$\"'])")
+#: A word that begins a statement setting a credential, where a log line's SQL may begin. It is
+#: read where a quote is written against it too (``SELECT 'ALTER ROLE r PASSWORD x``): it is read
+#: only where a quote is never closed, and which quote was the stray one is then not known.
+_LINE_STATEMENT = re.compile(r"(?i)(?<![\w$.\"])(?:alter|create|set|do)(?![\w$\"'])")
 
 
 #: The built-ins whose matches are digits, spaces and dashes alone, matched anywhere in a
@@ -828,6 +830,23 @@ _NO_PASSWORD = frozenset({"null", "expire", "history", "reuse", "require"})
 _SEMICOLON = re.compile(";")
 #: The words that begin a statement wherever they stand as code.
 _STATEMENT_START = re.compile(r"(?i)(?<![\w$.\"])(?:alter|create)(?![\w$\"])")
+#: The words that begin a statement where no statement that takes them as a clause is open.
+_CLAUSE_START = re.compile(r"(?i)(?<![\w$.\"])(?:set|do)(?![\w$\"])")
+#: The first words of the statements that take SET or DO as a clause: UPDATE's SET, ALTER ROLE's
+#: SET, INSERT's ON CONFLICT DO, CREATE RULE's DO INSTEAD, MERGE's UPDATE SET, GRANT SET.
+_TAKES_CLAUSE = frozenset(
+    {"alter", "update", "insert", "merge", "create", "with", "grant", "revoke", "explain",
+     "upsert", "replace"}
+)  # fmt: skip
+
+
+def _char_before(text: str, at: int) -> str:
+    """The last character before ``at`` that is no white space; empty where none is."""
+    while at > 0 and text[at - 1].isspace():
+        at -= 1
+    return text[at - 1] if at else ""
+
+
 #: What stands unquoted after a credential's field and a join that is no name: it begins with a
 #: digit (``12345678``, SQL Server's hashed ``0x0100...``).
 _NUMBER_VALUE = re.compile(r"\d[^\s;,()'\"]*+")
@@ -860,9 +879,10 @@ class _Statements:
         self.literal_ending = {literal.end: literal for literal in parts.literals}
         self.name_at = dict(parts.names)
         self.stop = len(text) if parts.open_from is None else parts.open_from
+        self._openings: dict[int, str] = {}
         # A statement begins after a semicolon, and at ALTER or CREATE, which begin one wherever
         # they are code: a log line's SQL follows the line's own words (``executing: ALTER ...``).
-        self.heads = sorted(
+        heads = sorted(
             [begin]
             + [
                 m.end()
@@ -875,8 +895,31 @@ class _Statements:
                 if m.start() > begin and self.region_at(m.start()) is None
             ]
         )
+        # SET and DO begin one too where no statement that takes either as a clause is open
+        # (``statement: SET PASSWORD FOR u = 'x'``; not UPDATE's SET, ALTER ROLE's SET, ON
+        # CONFLICT DO): a log line's statement may begin at either (REQ-2087, amended 2026-12-15).
+        self.heads = sorted(
+            heads
+            + [
+                m.start()
+                for m in _CLAUSE_START.finditer(text, begin, self.stop)
+                if m.start() > begin
+                and self.region_at(m.start()) is None
+                and _char_before(text, m.start()) not in ("(", ",")
+                and self._opening_word(heads[bisect_right(heads, m.start()) - 1])
+                not in _TAKES_CLAUSE
+            ]
+        )
         self.kinds: dict[int, tuple[str, frozenset[int]]] = {}
         self.set_values: dict[int, int] = {}
+
+    def _opening_word(self, head: int) -> str:
+        """The first bare word of the statement that begins at ``head``, in lower case; empty
+        where a quoted name or no word begins it. Read once for each statement."""
+        if head not in self._openings:
+            word = _BARE_NAME.match(self.text, self.past_space(head))
+            self._openings[head] = "" if word is None else word.group().lower()
+        return self._openings[head]
 
     def region_at(self, at: int) -> tuple[int, int] | None:
         i = bisect_right(self.starts, at) - 1
@@ -1257,14 +1300,17 @@ def _sql_credential_positions(
         # A double-quoted value is a string where a credential stands, in every statement kind:
         # MySQL reads "..." as one, DuckDB's CREATE SECRET an option written as a name, and a
         # name there would be read as the credential (REQ-2087, amended 2026-12-15). Inside a
-        # parenthesis or a cast it is a column's name.
+        # parenthesis or a cast it is a column's name, IN's own list aside (amended 2026-12-15,
+        # the one exception to the PostgreSQL reading).
+        listed = join is not None and join.group().lower().split()[-1] == "in"
         value = _value(
             sql,
             inner,
-            names=inner == at,
+            names=inner == at or listed,
             bare=kind == "secret" or setting or (mysql and is_password),
             mysql=mysql,
             qualified=kind in ("other", "set") or setting,
+            adjacent=join is not None,
         )
         if value is None and kind == "role" and is_password and bare:
             # A role statement's password whatever the value looks like, after a join or not
@@ -1367,7 +1413,15 @@ def _more_values(sql: _Statements, value: _Read, join: str) -> _Read:
     joins = join.split()
     if joins[-1] == "in":
         while text.startswith(",", after := sql.past_space(read_to)):
-            more = _value(sql, sql.past_space(after + 1), names=False, bare=False, mysql=False)
+            more = _value(
+                sql,
+                sql.past_space(after + 1),
+                names=True,
+                bare=False,
+                mysql=False,
+                qualified=True,
+                adjacent=True,
+            )
             if more is None:
                 break
             spans += more[0]
@@ -1375,8 +1429,16 @@ def _more_values(sql: _Statements, value: _Read, join: str) -> _Read:
     elif "between" in joins:
         word = sql.word(_past_operand(sql, read_to))
         if word is not None and word.group().lower() == "and":
+            bound = sql.past_space(word.end())
+            inner = _opened(sql, bound)
             more = _value(
-                sql, _opened(sql, sql.past_space(word.end())), names=False, bare=False, mysql=False
+                sql,
+                inner,
+                names=inner == bound,
+                bare=False,
+                mysql=False,
+                qualified=True,
+                adjacent=True,
             )
             if more is not None:
                 spans += more[0]
@@ -1393,11 +1455,15 @@ def _value(
     mysql: bool,
     unclosed: bool = True,
     qualified: bool = False,
+    adjacent: bool = False,
 ) -> _Read | None:
     """The value that begins at ``at`` where a credential stands, as :func:`_one_value` reads it.
     Where ``mysql`` the statement is MySQL's: a character set introducer before the value
     (``_utf8mb4'x'``, ``_binary 'x'``) is skipped, and each literal or double-quoted string written
-    next to it after only white space is part of it, as MySQL joins them into one."""
+    next to it after only white space is part of it, as MySQL joins them into one. Where
+    ``adjacent`` (a value after a credential's field and a join) such strings are part of it too,
+    as MySQL would join them (REQ-2087, amended 2026-12-15: a double-quoted value is hidden in
+    adjacent strings); one a ``.`` follows is a qualified name's first part."""
     text = sql.text
     if mysql:
         introducer = _INTRODUCER.match(text, at)
@@ -1406,15 +1472,23 @@ def _value(
     value = _one_value(
         sql, at, names=names, bare=bare, mysql=mysql, unclosed=unclosed, qualified=qualified
     )
-    if not mysql or value is None:
+    if not (mysql or adjacent) or value is None:
         return value
     spans, read_to = value
     spans = list(spans)  # built once: each literal joined adds to it, none copies it
     while read_to < len(text):
         after = sql.past_space(read_to)
-        if after not in sql.literal_at and after not in sql.name_at and not sql.unclosed(after):
+        # Only MySQL's own reading takes a quote never closed there as a string it joins: the
+        # Postgres reading keeps what follows a closed value as the statement wrote it.
+        if (
+            after not in sql.literal_at
+            and after not in sql.name_at
+            and not (mysql and sql.unclosed(after))
+        ):
             break
-        more = _one_value(sql, after, names=True, bare=False, mysql=True)
+        more = _one_value(
+            sql, after, names=True, bare=False, mysql=mysql, unclosed=mysql, qualified=not mysql
+        )
         if more is None:
             break
         spans += more[0]
