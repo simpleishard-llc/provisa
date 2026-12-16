@@ -8,10 +8,13 @@
 // permission from the copyright holder.
 //
 // PostGraphile v5 for the perf bench's competitor comparison (REQ-2396): the Amber preset (the
-// standard plugin set, default inflection) plus @graphile/pg-aggregates for the aggregate form,
-// over the bench PostgreSQL database's public schema. The bench tables carry no foreign key, so
-// postgraphile.tags.json5 declares taxi_trips.pickup_zone_id -> taxi_zones.location_id as a smart tag, the
-// relationship Provisa and Hasura register in their own metadata.
+// standard plugin set, default inflection) plus @graphile/pg-aggregates for the aggregate forms and
+// postgraphile-plugin-connection-filter for the nested comparison's ranges (a trip id from, dates
+// between, a zone id after; the core condition argument tests equality alone), with its filter
+// through a relationship on (connectionFilterRelations: the zones with a trip in a range), over the
+// bench PostgreSQL database's public schema. The bench tables carry no foreign key, so
+// postgraphile.tags.json5 declares the relationships Provisa and Hasura register in their own
+// metadata as smart tags.
 //
 // Two switches (switches.mjs, REQ-2403), off unless the bench turns them on. BENCH_QUERY_LOG logs
 // each operation through Grafast's execute middleware: PostGraphile has no query log of its own.
@@ -21,6 +24,7 @@
 import { PgAggregatesPreset } from "@graphile/pg-aggregates";
 import { makePgService } from "postgraphile/adaptors/pg";
 import { PostGraphileAmberPreset } from "postgraphile/presets/amber";
+import { PostGraphileConnectionFilterPreset } from "postgraphile-plugin-connection-filter";
 import { makePgSmartTagsFromFilePlugin } from "postgraphile/utils";
 import { logQuery, roleOf, switchOn } from "./switches.mjs";
 
@@ -60,12 +64,13 @@ function governedContext(requestContext) {
 
 /** @type {GraphileConfig.Preset} */
 const preset = {
-  extends: [PostGraphileAmberPreset, PgAggregatesPreset],
+  extends: [PostGraphileAmberPreset, PgAggregatesPreset, PostGraphileConnectionFilterPreset],
   plugins: [
     makePgSmartTagsFromFilePlugin(new URL("./postgraphile.tags.json5", import.meta.url).pathname),
     ...(switchOn("BENCH_QUERY_LOG") ? [queryLogPlugin] : []),
   ],
   pgServices: [makePgService({ connectionString, schemas: ["public"] })],
+  schema: { connectionFilterRelations: true },
   grafserv: { host: "0.0.0.0", port: 5678, graphiql: false, watch: false },
   grafast: { explain: false, ...(governed ? { context: governedContext } : {}) },
 };

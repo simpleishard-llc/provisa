@@ -50,6 +50,11 @@ _TARGET_INSTRUCTIONS: dict[NlTarget, str] = {
         "question spans two tables, reach the second through a nested relationship field on the "
         "first, or group/aggregate over the relationship; never list two tables side by side as "
         "separate root fields.\n"
+        "A type can be followed only through the relationship fields listed on its type in the "
+        "SDL; a relationship declared on one type is not a field of the other. Choose as the root "
+        "the type from which every table the question needs is reachable through those fields: "
+        "that is often the table linking the others (e.g. an assignment linking an employee to a "
+        "breed), not the first table the question names.\n"
         "Always wrap the query with a named operation: query SomeCamelCaseName { ... } "
         "where the name is a concise CamelCase slug of the question (e.g. UsersWithInquiryCount).\n"
         "GROUP BY and aggregations (COUNT, SUM, AVG, MIN, MAX) ARE supported, but not via bare "
@@ -80,7 +85,8 @@ _TARGET_INSTRUCTIONS: dict[NlTarget, str] = {
         "If neither an _aggregate nor a _group_by field exists for the relevant type in the "
         "schema below, fall back to the plain list field with the raw rows the client would need "
         "to aggregate itself. Never respond NOT_APPLICABLE — always return the best approximation.\n"
-        "Return only the GraphQL query — no explanation, no markdown fences."
+        "Return only the GraphQL query — no explanation, no markdown fences, and no reasoning "
+        "before or after it: if you reconsider, return only the corrected query."
     ),
     "sql": (
         "Generate a read-only SQL SELECT statement.\n"

@@ -27,7 +27,7 @@ import gc
 import logging
 import os
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 
 from provisa.audit.context import SystemReader, read_as
 from provisa.federation.execution_auth import run_as_system
@@ -53,6 +53,10 @@ log = logging.getLogger(__name__)
 #: it has ended, the demo source's tables and catalogs are not built, so /ready answers 503; a
 #: launcher or check that waits on /ready never reads the model mid-registration.
 _READY_AFTER: list[concurrent.futures.Future[None]] = []
+
+#: The once-per-launch boot work this worker starts once it reports ready, by name: a start waits
+#: for none of it.
+_AFTER_READY: list[tuple[str, Callable[[], Coroutine[Any, Any, None]]]] = []
 
 #: REQ-2403: a part of the worker that makes one of its resources ready before the worker reports
 #: ready. Each part registers ONE hook (:func:`register_ready_hook`); the readiness gate
@@ -383,6 +387,18 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
     gc.freeze()
     state.is_warm = True
     _log.warning("startup phase %-20s ready", "warmup")
+    _start_after_ready()
+
+
+def _start_after_ready() -> None:
+    """Start the work of :data:`_AFTER_READY`, each on a background worker, or once the engine
+    serves while a provisioned one is still waking (REQ-1619)."""
+    from provisa.federation.engine_wake import defer_to_engine
+
+    while _AFTER_READY:
+        name, work = _AFTER_READY.pop(0)
+        if not defer_to_engine(name, work):
+            spawn_background(work(), name=name)
 
 
 def control_plane_engines() -> list:  # REQ-2006
@@ -1531,6 +1547,14 @@ async def _auto_register_graphql_demo(_log: logging.Logger) -> None:
     _READY_AFTER.append(
         spawn_background(_register_graphql_demo_as_one_change(), name="graphql-demo-register")
     )
+
+
+def _fill_demo_context(_log: logging.Logger) -> None:  # REQ-2281, REQ-2282
+    """The default demo's Context pages are filled once this worker reports ready, which the
+    graphql-demo registration (its terms and tables) comes before."""
+    from provisa.api import demo_context
+
+    _AFTER_READY.append(("demo-context", functools.partial(demo_context.load, _log)))
 
 
 async def _capture_config_boot_snapshot(_log: logging.Logger) -> None:

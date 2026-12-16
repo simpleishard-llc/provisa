@@ -95,6 +95,7 @@ from provisa.api.app_schema_build import (
 )
 from provisa.api.app_startup import (
     _auto_register_graphql_demo,
+    _fill_demo_context,
     _capture_config_boot_snapshot,
     _seed_sandbox_org,
     _start_background_tasks,
@@ -4972,6 +4973,7 @@ async def _deployment_boot(log: logging.Logger) -> None:  # REQ-1900, REQ-2006
         await _seed_idp_accounts(_idp, state.admin_db)
 
     await _auto_register_graphql_demo(log)
+    _fill_demo_context(log)
 
 
 #: What :func:`_boot` did with the once-per-launch work: did it, found another worker of the

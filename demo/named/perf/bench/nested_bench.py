@@ -7,20 +7,23 @@
 # NOTICE: Use of this software for training artificial intelligence or
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
-"""Nested GraphQL reads, Provisa against Hasura (REQ-2396, amended 2026-12-13; REQ-2404): the run.
+"""Nested GraphQL reads, Provisa against Hasura and PostGraphile (REQ-2396, amended 2026-12-13 and
+2026-12-15; REQ-2404): the run.
 
-Both products are on the same PostgreSQL, data, CPUs and memory (competitor_stack.py), one running
-while the other is frozen. Every request takes its values from a seeded sequence drawn from the
-keys in the data (nested_forms.py), the same one for both. ``run`` plays, in this order:
+``--product`` names the products Provisa is compared with, Hasura, PostGraphile or both
+(``nf.COMPETITORS``). Every product is on the same PostgreSQL, data, CPUs and memory
+(competitor_stack.py), one running while the others are frozen. Every request takes its values from
+a seeded sequence drawn from the keys in the data (nested_forms.py), the same one for all.
+``run`` plays, in this order:
 
 * ``lean``: every form at every size with audit and tracing off, then the warm mix of all the
   forms, with its values as variables and once more with them in the query's text. First the same
-  answers are read from both for a sample of the drawn values, and after the timing the rows of
-  every drawn request are compared;
+  answers are read from every product for a sample of the drawn values, and after the timing the
+  rows of every drawn request are compared;
 * ``restricted``: the same as a role with a row filter and a masked column on the child;
 * ``audited``: the same as lean with each product's query log on;
 * ``compile``: internal. The first request of each form in a process that has never seen it;
-* ``flags``: the defaults in which the two answer differently (nested_flags.py);
+* ``flags``: the defaults in which Provisa and Hasura answer differently (nested_flags.py);
 * ``statements``: what each product's statements take alone in PostgreSQL (statements.py);
 * ``carried``: the slower cases of the run of 2026-12-13, measured again here;
 * ``paths``: the breakdown of every case in which Provisa was the slower (nested_paths.py);
@@ -34,6 +37,9 @@ keys in the data (nested_forms.py), the same one for both. ``run`` plays, in thi
 With ``--no-child-index`` every part is played on the same database without the indexes on the
 relationships' child key columns (nested_index.py). ``--limit-s`` is how long a request may take:
 one that takes longer is a timeout of its step, and a percentile that falls among them is none.
+
+``restricted``, ``flags``, ``carried`` and ``paths`` are of the comparison with Hasura alone
+(``WITH_HASURA_ALONE``), and a run with PostGraphile refuses them.
 
 Each part writes ``nested-PART.json`` as it goes. ``nested_report.py`` turns them into the tables,
 and its ``slower`` lists the slower cases and fails while one has no breakdown.
@@ -106,6 +112,16 @@ PARTS = (
 )
 # Those of the run beside the one without the child keys' indexes, or asked for by name alone.
 ASKED_FOR = ("wide", "plans", "reader", "aggregate", "pools")
+# The parts only the comparison with Hasura has, each with why.
+WITH_HASURA_ALONE = {
+    "restricted": (
+        "PostGraphile's role reads no fare at all (a column grant), where the forms select it as "
+        "null"
+    ),
+    "flags": "the defaults compared are Provisa's and Hasura's (nested_flags.py)",
+    "carried": "the cases carried are those of the run against Hasura of 2026-12-13",
+    "paths": "the slower cases are read against Hasura (nested_slower.py)",
+}
 # The rows an answer is put under when the draws of a form differ in size.
 BANDS = (1, 10, 30, 100, 300, 1_000, 3_000, 10_000, 30_000)
 SAMPLE_S = 0.2
@@ -141,6 +157,8 @@ class NestedStack(cs.Stack):
         # Provisa sizes its background threads, and so its connections, by the host's CPUs
         connections = f"max_connections={sc.MAX_CONNECTIONS}"
         super().__init__(args, (*st.SETTINGS, connections, *settings))
+        self.competitors: tuple[str, ...] = competitors_of(args)
+        self.products = ("provisa", *self.competitors)
         self.probes = (self.out / "probes").resolve()
         self.probes.mkdir(exist_ok=True)
         # like for like (nested_flags.py): with no limit asked for, every row is answered
@@ -170,6 +188,7 @@ class NestedStack(cs.Stack):
     def facts(self) -> dict[str, Any]:
         held = [i["definition"] for i in ni.indexes(self.rows)]
         return super().facts() | {
+            "products": list(self.products),
             "child_index": self.child_index,
             "indexes": held,
             "indexes_dropped": self.dropped,
@@ -226,21 +245,43 @@ class NestedStack(cs.Stack):
 
 @dataclass(frozen=True)
 class Setup:
-    """Who asks and what is on: one run of every form."""
+    """Who asks and what is on: one run of every form, on Provisa first and then each product it
+    is compared with."""
 
     name: str
     restricted: bool
     confs: Mapping[str, cf.Configuration]
 
+    @property
+    def products(self) -> tuple[str, ...]:
+        return tuple(self.confs)
+
     def headers(self, product: str) -> dict[str, str]:
         return cf.role_headers(product, self.restricted)
 
 
-def setup(name: str) -> Setup:
+def setup(name: str, products: Sequence[str]) -> Setup:
     """``lean``, ``restricted`` or ``audited``: the last is each product's query log on."""
     base = {"lean": cf.LEAN, "restricted": cf.GOVERNANCE, "audited": cf.QUERY_LOG}[name]
-    confs = {p: replace(cf.configuration(p, base), name=name) for p in nf.PRODUCTS}
+    confs = {p: replace(cf.configuration(p, base), name=name) for p in products}
     return Setup(name, name == "restricted", confs)
+
+
+def competitors_of(args: argparse.Namespace) -> tuple[str, ...]:
+    """The products Provisa is compared with, as ``--product`` names them: one or both of
+    ``nf.COMPETITORS``, in that order. A part of the comparison with Hasura alone refuses
+    PostGraphile."""
+    if not args.product:
+        raise SystemExit(f"name the products Provisa is compared with: --product {nf.COMPETITORS}")
+    other = sorted(set(args.product) - set(nf.COMPETITORS))
+    if other:
+        raise SystemExit(f"Provisa is compared with {nf.COMPETITORS} alone, not {other}")
+    out = tuple(p for p in nf.COMPETITORS if p in args.product)
+    if out != ("hasura",):
+        refused = {p: why for p, why in WITH_HASURA_ALONE.items() if p in args.parts}
+        if refused:
+            raise SystemExit(f"of the comparison with Hasura alone: {refused}")
+    return out
 
 
 # --------------------------------------------------------------------------------------------
@@ -285,14 +326,16 @@ def mask_failure(kind: nf.Kind, answer: Any) -> str | None:
 
 
 def gate_failure(kind: nf.Kind, answers: Mapping[str, Any], restricted: bool) -> str | None:
-    """Why the two answers to one request are not the same rows, or not the role's."""
-    first, second = (answers[p] for p in nf.PRODUCTS)
-    if first != second:
-        where = next(
-            (f"row {i}: {a} and {b}" for i, (a, b) in enumerate(zip(first, second)) if a != b),
-            f"{len(first)} and {len(second)} rows",
-        )
-        return f"the products answer differently, {where}"
+    """Why the answers to one request, Provisa's first, are not the same rows, or not the
+    role's."""
+    (mine, first), *others = answers.items()
+    for product, its in others:
+        if first != its:
+            where = next(
+                (f"row {i}: {a} and {b}" for i, (a, b) in enumerate(zip(first, its)) if a != b),
+                f"{len(first)} and {len(its)} rows",
+            )
+            return f"{mine} and {product} answer differently, {where}"
     return mask_failure(kind, first) if restricted else None
 
 
@@ -307,7 +350,7 @@ def gate_failures(
     """The products that do not answer a form at all, each with what it says; those of them that
     ran out of time; and the milliseconds of the slowest answer."""
     out, late, slowest = {}, [], 0.0
-    for product in nf.PRODUCTS:
+    for product in how.products:
         body = nf.spelled(product, nf.FORMS[asked.cell.kind], asked.values, False)
         try:
             slowest = max(slowest, ask(stack, product, body, how.headers(product), limit_s)[2])
@@ -327,7 +370,7 @@ def gate(
     draws: int = GATE_DRAWS,
     limit_s: float = loadgen.LIMIT_S,
 ) -> list[dict]:
-    """Every form's answers read from both products for a sample of its drawn values, and compared
+    """Every form's answers read from every product for a sample of its drawn values, and compared
     whole. A difference stops the run: nothing is timed that does not answer the same. A form a
     product fails to answer is kept as that, and the product is not timed on it, unless what it
     ran out of is time: its steps then say how many requests did."""
@@ -346,7 +389,7 @@ def gate(
         for asked in nf.alone(cell, keys, "timed", 1 if slowest_ms > SLOW_DRAW_MS else draws):
             answers: dict[str, Any] = {}
             sizes = {}
-            for product in nf.PRODUCTS:
+            for product in how.products:
                 for in_text in (False, True):
                     body = nf.spelled(product, kind, asked.values, in_text)
                     data, size, _ = ask(stack, product, body, how.headers(product))
@@ -354,7 +397,7 @@ def gate(
                     if answers.setdefault(product, answer) != answer:
                         raise RuntimeError(f"{product} {cell.key}: text and variables differ")
                     sizes[product] = size
-            first = answers[nf.PRODUCTS[0]]
+            first = answers["provisa"]
             counted = len(nf.values_in(kind.read, first, kind.counted))
             why = gate_failure(kind, answers, how.restricted)
             if why is not None:
@@ -600,6 +643,8 @@ class Player:
             "clients": clients,
             "values_in": how,
             "limit_s": self.limit_s,
+            # every answer's time, for the margin of error over the rounds (margin.py)
+            "took_ms": [round(ms, 3) for _, ms, _, _ in answers],
             "bytes_mean": sum(a[2] for a in answers) / len(answers) if answers else None,
             "rows_mean": sum(a[3] for a in answers) / len(answers) if answers else None,
             "by_rows": banded(answers),
@@ -629,6 +674,9 @@ class Run:
     def write(self, part: str, body: Mapping[str, Any]) -> None:
         path = self.stack.out / f"nested-{part}.json"
         path.write_text(json.dumps({"part": part, **body}, indent=1))
+
+    def setup(self, name: str) -> Setup:
+        return setup(name, self.stack.products)
 
     def keys(self, restricted: bool) -> nf.Keys:
         return nf.read_keys(self.stack.rows, restricted)
@@ -690,10 +738,10 @@ class Run:
 
     def forms(self, name: str) -> None:
         """One of the three tables of every form: gate, then each product alone."""
-        self.table(name, setup(name), self.cells(), not self.args.forms)
+        self.table(name, self.setup(name), self.cells(), not self.args.forms)
 
     def wide(self) -> None:
-        self.table("wide", setup("lean"), nf.cells(nf.WIDE), False)
+        self.table("wide", self.setup("lean"), nf.cells(nf.WIDE), False)
 
     def table(self, name: str, how: Setup, cells: Sequence[nf.Cell], mix: bool) -> None:
         self.up(how)
@@ -717,7 +765,7 @@ class Run:
             if "failed" in g
         }
         seen: dict[str, dict[str, dict[int, int]]] = {}
-        for product in nf.PRODUCTS:
+        for product in how.products:
             self.stack.run_alone(product)
             self.stack.settle(product)
             player = Player(self.stack, how, product, self.binary)
@@ -738,10 +786,11 @@ class Run:
             result.setdefault("warm_failures", []).extend(player.warm_failures)
             self.write(name, result)
         self.stack.thaw()
-        for key, mine in seen["provisa"].items():
-            why = rows_failure(mine, seen["hasura"].get(key, {}))
-            if why is not None:
-                raise RuntimeError(f"{name} {key}: provisa and hasura answer {why}")
+        for competitor in self.stack.competitors:
+            for key, mine in seen["provisa"].items():
+                why = rows_failure(mine, seen[competitor].get(key, {}))
+                if why is not None:
+                    raise RuntimeError(f"{name} {key}: provisa and {competitor} answer {why}")
         result["rows_compared"] = {k: len(v) for k, v in seen["provisa"].items()}
         self.write(name, result)
 
@@ -756,11 +805,11 @@ class Run:
 
     # ---- the first request of a form in a process that has not seen it (internal)
     def compile(self) -> None:
-        how = setup("lean")
+        how = self.setup("lean")
         self.up(how)
         keys = self.keys(False)
         out = []
-        for product in nf.PRODUCTS:
+        for product in how.products:
             for again in range(self.args.restarts):
                 self.stack.restart(product)
                 self.stack.settle(product)
@@ -850,13 +899,15 @@ class Run:
 
     def statements(self) -> None:
         out = []
-        for name in ("lean", "restricted"):
-            how = setup(name)
+        # the restricted role's statements are of the comparison with Hasura alone
+        alone = self.stack.competitors == ("hasura",)
+        for name in ("lean", "restricted") if alone else ("lean",):
+            how = self.setup(name)
             self.up(how)
             keys = self.keys(how.restricted)
             for cell in self.cells():
                 asked = nf.alone(cell, keys, "timed", self.args.statement_draws)
-                for product in nf.PRODUCTS:
+                for product in how.products:
                     head = {"setup": name, "product": product, "form": cell.key}
                     try:
                         took = self.alone(how, product, asked, self.args.statement_s)
@@ -872,12 +923,12 @@ class Run:
 
     # ---- the slower cases of an earlier run, sent as it sent them
     def carried(self) -> None:
-        how = setup("lean")
+        how = self.setup("lean")
         self.up(how)
         cases = sl.worst_first(sl.read_earlier(self.args.earlier))
         steps = []
         failures: list[dict[str, Any]] = []
-        for product in nf.PRODUCTS:
+        for product in how.products:
             self.stack.run_alone(product)
             self.stack.settle(product)
             player = Player(self.stack, how, product, self.binary)
@@ -926,7 +977,7 @@ class Run:
         slower = sl.worst_first(sl.cases(out_dir, present))
         rows: list[dict[str, Any]] = []
         for name in sorted({c.key.setup for c in slower}):
-            how = setup("lean" if name == sl.CARRIED else name)
+            how = self.setup("lean" if name == sl.CARRIED else name)
             self.up(how)
             keys = self.keys(how.restricted)
             self.stack.run_alone("provisa")
@@ -1042,18 +1093,18 @@ class Run:
 
     # ---- form 1 and form 3 on 1, 2, 4 and 8 CPUs
     def scaling(self) -> None:
-        how = setup("lean")
+        how = self.setup("lean")
         keys = self.keys(False)
         whole, workers = self.stack.plan, self.stack.workers
         steps = []
         try:
             for n in self.args.cpus:
-                self.stack.stop("provisa")
-                self.stack.stop("hasura")
+                for product in how.products:
+                    self.stack.stop(product)
                 self.stack.plan = replace(whole, product=first_cpus(whole.product, n))
                 self.stack.workers = n
                 self.up(how)
-                for product in nf.PRODUCTS:
+                for product in how.products:
                     self.stack.run_alone(product)
                     self.stack.settle(product)
                     player = Player(self.stack, how, product, self.binary)
@@ -1067,14 +1118,14 @@ class Run:
                             )
                     self.write("scaling", {"cpus": self.stack.cpus(), "steps": steps})
         finally:
-            for product in nf.PRODUCTS:
+            for product in how.products:
                 with suppress(KeyError):
                     self.stack.stop(product)
             self.stack.plan, self.stack.workers = whole, workers
 
     # ---- every statement's plan
     def plans(self) -> None:
-        how = setup("lean")
+        how = self.setup("lean")
         self.up(how)
         keys = self.keys(False)
         # the run of the many parents keeps theirs, every other those of the forms
@@ -1082,7 +1133,7 @@ class Run:
         rows = []
         for cell in cells:
             (asked,) = nf.alone(cell, keys, "timed", 1)
-            for product in nf.PRODUCTS:
+            for product in how.products:
                 body = nf.spelled(product, nf.FORMS[cell.kind], asked.values, False)
                 ran, late = self.sent_for(product, body, how.headers(product))
                 rows.append(
@@ -1122,8 +1173,9 @@ class Run:
     def reader(self) -> None:
         """The SQL Provisa sends as the owner of the tables and as a role that may only read them:
         the same, or the run stops."""
-        stack, how = self.stack, setup("lean")
-        stack.stop("hasura")  # its sessions are the owner's
+        stack, how = self.stack, self.setup("lean")
+        for competitor in stack.competitors:
+            stack.stop(competitor)  # its sessions are the owner's
         stack.execute(ni.reader_sql())
         rights = ni.rights(stack.rows)
         if not ni.only_reads(rights):
@@ -1157,11 +1209,11 @@ class Run:
 
     # ---- one small form again and again
     def aggregate(self) -> None:
-        how = setup("lean")
+        how = self.setup("lean")
         self.up(how)
         keys, steps = self.keys(False), []
         for again in range(AGGREGATE_ROUNDS):
-            for product in nf.PRODUCTS:
+            for product in how.products:
                 self.stack.run_alone(product)
                 self.stack.settle(product)
                 player = Player(self.stack, how, product, self.binary)
@@ -1174,8 +1226,9 @@ class Run:
 
     # ---- Provisa's connections a worker
     def pools(self) -> None:
-        stack, how = self.stack, setup("lean")
-        stack.stop("hasura")
+        stack, how = self.stack, self.setup("lean")
+        for competitor in stack.competitors:
+            stack.stop(competitor)
         keys, steps = self.keys(False), []
         try:
             for size in self.args.pools:
@@ -1233,8 +1286,7 @@ def first_cpus(cpus: Sequence[int], n: int) -> tuple[int, ...]:
 
 
 def run_all(args: argparse.Namespace) -> int:
-    if args.product:
-        raise SystemExit("this run is Provisa against Hasura: it takes no --product")
+    competitors_of(args)  # before anything is started
     with NestedStack(args) as stack:
         run = Run(args, stack, loadgen.build(stack.out.resolve()))
         parts: dict[str, Callable[[], None]] = {

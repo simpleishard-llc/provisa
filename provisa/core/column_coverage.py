@@ -26,7 +26,8 @@ not-modeled: a not-modeled column counts in neither part.
 A technical column is not counted: one tagged technical, one of a technical table or of a table of
 a technical domain (REQ-1375, amended 2026-12-08), and a native-filter pseudo-column, which is query
 machinery and derives no term (REQ-1387). A retired table or column is out of service and is not
-counted either (REQ-2248).
+counted either (REQ-2248). Nor is a table of a system domain or a derived or internal table, technical
+removed or not (REQ-1387, amended 2026-12-15: :mod:`provisa.core.health_scope`).
 """
 
 # Requirements: REQ-1387, REQ-1375
@@ -39,6 +40,7 @@ from typing import TYPE_CHECKING, Literal
 from sqlalchemy import select
 
 from provisa.core.glossary import term_status
+from provisa.core.health_scope import health_tables
 from provisa.core.ontology_exclusion import (
     EXCLUDING_TAG,
     NOT_MODELED_TAG,
@@ -226,7 +228,7 @@ async def column_coverage(conn: "Connection") -> list[ColumnCoverage]:
                     registered_tables.c.table_name,
                     registered_tables.c.domain_id,
                     registered_tables.c.technical_removed,
-                ).where(registered_tables.c.retired.is_(False))
+                ).where(registered_tables.c.retired.is_(False), health_tables())
             )
         ).fetchall()
         # REQ-1375 (amended 2026-12-08): technical of its own, or by its domain unless removed.
