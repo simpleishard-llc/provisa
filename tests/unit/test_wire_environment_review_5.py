@@ -64,7 +64,10 @@ class _Watch:
     def __init__(self) -> None:
         self.org = 1
 
-    def planes(self, _home: str, _org: str, _env: str) -> object:
+    def planes(self, _home: str, _org: str) -> object:
+        return object()
+
+    def env_planes(self, _org: str, _env: str) -> object:
         return object()
 
     def reading(self, _planes: object) -> Any:

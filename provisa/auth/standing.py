@@ -48,12 +48,12 @@ from provisa.auth import access_watch
 from provisa.core import request_deadline
 from provisa.core.database import PoolBusy
 from provisa.core.environments import PROD
-from provisa.core.request_context import reset_current_org, set_current_org
+from provisa.core.request_context import active_env, reset_current_org, set_current_org
 
 if TYPE_CHECKING:
     from datetime import datetime
 
-    from provisa._encoders.token import Reading
+    from provisa._encoders.token import Planes, Reading
     from provisa.auth.held_assignments import SignIn
     from provisa.auth.models import AuthIdentity
 
@@ -136,18 +136,26 @@ class _Watched(Standing):
         self._state = state
         self._watch = access_watch.of(state)
         self._home = root_org_id(state)
-        self._planes = self._watch.planes(self._home, self._home, PROD)
+        self._planes = self._watch.planes(self._home, self._home)
         reading = self._watch.reading(self._planes)
         self._platform, self._at_home, self._org = reading.platform, reading.home, reading.org
         self._rules: int = state.auth_reconfig_generation
+        self._env_planes: Planes | None = None
+        self._at_env: int | None = None
         self._ends: int | None = None
         self._env_ends: int | None = None
 
     def in_org(self, org_id: str, env: str) -> None:
         # REQ-1602: a pinned or sandbox environment holds its members' assignments in its own
         # schema, so a grant revoked there moves that schema's stamp, not prod's.
-        self._planes = self._watch.planes(self._home, org_id, env)
+        self._planes = self._watch.planes(self._home, org_id)
         self._org = self._watch.reading(self._planes).org
+        self._env_planes = None if env == PROD else self._watch.env_planes(org_id, env)
+        self._at_env = None if self._env_planes is None else self._env(self._env_planes)
+
+    def _env(self, planes: Planes) -> int:
+        """The access stamp of the environment's own schema."""
+        return self._watch.reading(planes).org
 
     def until(self, sign_in: SignIn) -> None:
         # No write announces the end of a grant given for a time.
@@ -166,6 +174,7 @@ class _Watched(Standing):
         at = max(now.at, int(time.time()))
         return (
             (now.platform, now.home, now.org) == (self._platform, self._at_home, self._org)
+            and (self._env_planes is None or self._env(self._env_planes) == self._at_env)
             and self._state.auth_reconfig_generation == self._rules
             and (self._ends is None or at < self._ends)
             and (self._env_ends is None or at < self._env_ends)
@@ -241,9 +250,8 @@ async def _resolved(
 
     standing = _Watched(state)
     if roles_in is not None:
-        if env is None:
-            raise RuntimeError(f"roles read in org {roles_in!r} with no environment served")
-        standing.in_org(roles_in, env)
+        # Read in the environment the caller bound for them, where held_assignments reads them.
+        standing.in_org(roles_in, active_env())
     if state.auth_config is None:
         raise SignInEnded  # the deployment no longer signs anyone in
     identity = await _identity_now(state, identity)

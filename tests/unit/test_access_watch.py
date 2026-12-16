@@ -28,7 +28,6 @@ import sqlalchemy as sa
 from provisa._encoders.token import BOUND_S, Moment
 from provisa.auth import access_watch
 from provisa.auth.access_watch import AccessWatch, Unconfirmed
-from provisa.core.environments import PROD
 
 ORG = "default"
 
@@ -76,7 +75,7 @@ def _unreachable(monkeypatch) -> None:
 
 def test_a_reading_within_the_bound_asks_no_database(state, monkeypatch):
     watch = AccessWatch(state)
-    planes = watch.planes(ORG, ORG, PROD)
+    planes = watch.planes(ORG, ORG)
     read = watch.reading(planes)
     _unreachable(monkeypatch)
     again = watch.reading(planes)
@@ -91,7 +90,7 @@ def test_the_watcher_brings_a_write_within_the_bound(state, grant, monkeypatch):
     access_watch.start(state)
     try:
         watch = access_watch.of(state)
-        planes = watch.planes(ORG, ORG, PROD)
+        planes = watch.planes(ORG, ORG)
         before = watch.reading(planes).org
         # From here on the watcher alone reads.
         _unreachable(monkeypatch)
@@ -106,7 +105,7 @@ def test_the_watcher_brings_a_write_within_the_bound(state, grant, monkeypatch):
 
 def test_with_the_watcher_stalled_the_request_reads_for_itself(state, grant):
     watch = AccessWatch(state)  # nothing runs it
-    planes = watch.planes(ORG, ORG, PROD)
+    planes = watch.planes(ORG, ORG)
     before = watch.reading(planes).org
     grant("ada")
     assert watch.reading(planes).org == before  # within the bound
@@ -129,7 +128,7 @@ def _lapse(watch: AccessWatch) -> None:
 
 def test_a_worker_that_cannot_read_refuses_once_the_bound_has_passed(state, monkeypatch):
     watch = AccessWatch(state)
-    planes = watch.planes(ORG, ORG, PROD)
+    planes = watch.planes(ORG, ORG)
     watch.reading(planes)
     _unreachable(monkeypatch)
     watch.reading(planes)
@@ -145,7 +144,7 @@ def test_an_org_that_is_gone_is_let_go_and_the_others_are_read(state, control_pl
             sa.text(f"CREATE TABLE org_gone.config_stamp AS SELECT * FROM org_{ORG}.config_stamp")
         )
     watch = AccessWatch(state)
-    gone, home = watch.planes(ORG, "gone", PROD), watch.planes(ORG, ORG, PROD)
+    gone, home = watch.planes(ORG, "gone"), watch.planes(ORG, ORG)
     watch.reading(gone)
     with control_plane.engine().begin() as conn:
         conn.execute(sa.text("DROP SCHEMA org_gone CASCADE"))
@@ -163,7 +162,7 @@ def test_an_org_that_is_gone_is_let_go_and_the_others_are_read(state, control_pl
 
 def test_a_watcher_that_cannot_read_says_so_once_and_goes_on(state, monkeypatch, caplog):
     watch = AccessWatch(state)
-    watch.reading(watch.planes(ORG, ORG, PROD))
+    watch.reading(watch.planes(ORG, ORG))
     read, conns = watch._read, {}
 
     def _lost(conn, schemas):  # noqa: ARG001  # _read's

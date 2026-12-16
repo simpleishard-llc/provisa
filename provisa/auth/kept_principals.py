@@ -152,8 +152,7 @@ class KeptPrincipals:
         registry = self._state.org_registry
         if registry.get(org_id) is None or registry.get(home_org) is None:
             return None
-        # Only a principal served production is kept (keep), so its roles are read in prod's schema.
-        planes = self._watch.planes(home_org, org_id, PROD)
+        planes = self._watch.planes(home_org, org_id)
         rules = self._state.auth_reconfig_generation
         try:
             # A reading made before a write is only stricter: the next one ends what is kept.
