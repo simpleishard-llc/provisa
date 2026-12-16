@@ -394,3 +394,10 @@ def test_a_kept_result_reads_compressed_or_plain(tmp_path: Path) -> None:
     packed.write_bytes(lzma.compress(json.dumps(result).encode()))
     assert rs.read_result(plain) == result
     assert rs.read_result(packed) == result
+
+
+def test_an_audited_text_loses_its_terminating_nul_only() -> None:
+    assert rs._unterminated("SELECT 1\x00") == "SELECT 1"
+    assert rs._unterminated("SELECT ' '") == "SELECT ' '"
+    with pytest.raises(RuntimeError, match="without its text"):
+        rs._unterminated(None)

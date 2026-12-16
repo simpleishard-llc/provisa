@@ -486,7 +486,9 @@ def capture_oracle(login: Mapping[str, Any]) -> Callable[[Callable[[], None]], l
                 "WHERE unified_audit_policies LIKE :policy ORDER BY event_timestamp, entry_id",
                 policy=f"%{policy}%",
             )
-            audited = [(_text(sql) or "", _text(binds)) for sql, binds in cur.fetchall()]
+            # The trail keeps each text with the C string's terminating NUL, which the statement
+            # sent (V$SQL.SQL_FULLTEXT) does not hold.
+            audited = [(_unterminated(_text(sql)), _text(binds)) for sql, binds in cur.fetchall()]
             kinds: dict[str, list[str]] = {}
             for sql, binds in audited:
                 if sql in kinds:
@@ -512,7 +514,8 @@ def capture_oracle(login: Mapping[str, Any]) -> Callable[[Callable[[], None]], l
                         head=sql[:60].replace("%", "_") + "%",
                     )
                     raise RuntimeError(
-                        f"no cursor holds the audited statement of {len(sql)} characters "
+                        f"no cursor holds the audited statement of {len(sql)} characters, "
+                        f"ending {sql[-5:]!r} "
                         f"(sql_id, length, compare, metadata, captured): {cur.fetchall()}"
                     )
                 positions = [position for position, _ in found]
@@ -534,6 +537,12 @@ def capture_oracle(login: Mapping[str, Any]) -> Callable[[Callable[[], None]], l
 
 
 CAPTURES = {"mysql": capture_mysql, "sqlserver": capture_sqlserver, "oracle": capture_oracle}
+
+
+def _unterminated(text: str | None) -> str:
+    if text is None:
+        raise RuntimeError("the audit trail holds a statement without its text")
+    return text.removesuffix("\x00")
 
 
 def _text(value: Any) -> str | None:
