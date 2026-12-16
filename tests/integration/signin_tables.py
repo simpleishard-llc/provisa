@@ -25,6 +25,7 @@ sign-in path comes to need is added here once.
 A sign-in saves the entitlement lists it read at the plane's ``build`` stamp (REQ-1914,
 ``governed_model.save_idp_lists``), so the plane holds ``config_stamp`` and its rows:
 :func:`stamp_plane` puts them there as a laid-out org schema has them (``config_stamp.install``).
+The triggers it creates also keep each object's version in ``object_versions`` (REQ-2307).
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ from provisa.core.schema_org import (
     glossary_terms,
     model_names,
     object_owners,
+    object_versions,
     registered_tables,
     relationships,
     roles,
@@ -54,7 +56,9 @@ from provisa.core.schema_org import (
 )
 
 SIGN_IN_TABLES = [
+    # What a sign-in's save reads its stamp from, and what the stamp's triggers write.
     config_stamp,
+    object_versions,
     roles,
     user_role_assignments,
     user_directory,
