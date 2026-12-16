@@ -208,7 +208,7 @@ A MotherDuck source is served by the DuckDB and Postgres engines only. No other 
 
 | Source Type | Direct Driver | Connector Name | Dialect | Mutations | Notes |
 | ------------ | -------------- | ----------------- | ----------------- | ----------- | ------- |
-| `clickhouse` | ClickHouseDriver | clickhouse | clickhouse | Federated | Reads via clickhouse-connect (HTTP); `secure: "true"` in `federation_hints` for TLS |
+| `clickhouse` | ClickHouseDriver | clickhouse | clickhouse | Federated | Reads via clickhouse-connect (HTTP); `secure: "true"` in `federation_hints` for TLS; `native_port` for the PostgreSQL engine's binary attach |
 | `druid` | — | druid | druid | No | — |
 | `exasol` | — | exasol | exasol | No | — |
 | `elasticsearch` | HTTP (native engines) | elasticsearch (Trino) | — | No | On Trino the connector reads it, its properties from the type's mapping DSL; on every other engine Provisa reads the index over HTTP (indices and mapping for Register Table, a scroll read for landing) and lands the rows |
@@ -1397,7 +1397,10 @@ sources:
     password: ${env:CLICKHOUSE_PASSWORD}
     federation_hints:
       secure: "true"              # optional — enables TLS on the HTTP interface
+      native_port: "9440"         # optional — ClickHouse's native protocol port (9000, 9440 with TLS)
 ```
+
+`port` is always ClickHouse's HTTP port. The PostgreSQL engine reads a ClickHouse source in place through pg_clickhouse. With `native_port` declared, it attaches with pg_clickhouse's binary driver at that port, which keeps its connections open. Without it, the attach uses the http driver at `port`, which opens a new connection for every statement it sends to ClickHouse. A subquery that runs once per outer row sends one statement per row. Under concurrency, the closed connections can use up the engine host's local ports at about 470 new connections a second to one ClickHouse address, after which reads of the source fail with `Connection reset by peer`. Declare `native_port` for a ClickHouse source read on the PostgreSQL engine. A value that is not a port from 1 to 65535 is refused when the source is saved, and so is `native_port` on any other source type.
 
 Registration as a named source is independent of selecting the same warehouse as the federation engine. A Snowflake source on a DuckDB engine lands a replica into DuckDB, not into Snowflake.
 
