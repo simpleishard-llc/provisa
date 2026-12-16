@@ -74,8 +74,9 @@ export function allRelsQuery(
     .join(UNION);
 }
 
-/** A relationship type's chip: its relationships by the labels of the ends each joins, each its
- * own MATCH. Null when none of them joins two labels a chip may read. */
+/** A relationship type's chip: its relationships with the ends each joins, named by their labels
+ * and returned with the relationship (REQ-2376), each pair of end labels its own MATCH. Null when
+ * none of them joins two labels a chip may read. */
 export function relTypeQuery(
   type: string,
   labels: readonly SchemaNodeLabel[],
@@ -84,7 +85,9 @@ export function relTypeQuery(
   const ends = relEnds(rels, parameterizedLabels(labels), type);
   if (ends.length === 0) return null;
   return ends
-    .map((r) => `MATCH (:${r.source})-[r:${r.type}]->(:${r.target}) RETURN r LIMIT ${LIMIT}`)
+    .map(
+      (r) => `MATCH (a:${r.source})-[r:${r.type}]->(b:${r.target}) RETURN a, r, b LIMIT ${LIMIT}`,
+    )
     .join(UNION);
 }
 
