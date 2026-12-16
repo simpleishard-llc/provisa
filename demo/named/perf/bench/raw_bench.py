@@ -296,14 +296,20 @@ def _names_rows(result: Any) -> tuple[list[str], list[tuple[Any, ...]]]:
 def answer_rows(
     results: Sequence[tuple[list[str], list[tuple[Any, ...]]]], columns: Sequence[str]
 ) -> list[dict[str, Any]]:
-    """The rows of the last of ``results`` that holds the form's ``columns``: the answer among
-    the results of the other statements a request sends (a pool's reset, a setting)."""
-    for names, rows in reversed(results):
+    """The answer among the results of a request's statements: the rows of every result holding
+    the form's ``columns``, in order (a cursor's fetches each hold some), and none of another
+    statement's result (a pool's reset, a setting)."""
+    answer: list[dict[str, Any]] = []
+    held = 0
+    for names, rows in results:
         try:
-            return row_dicts(names, rows, columns)
+            answer += row_dicts(names, rows, columns)
         except ValueError:
             continue  # a result of another statement: not the answer
-    raise ValueError(f"no result holds the columns {list(columns)}: {[n for n, _ in results]}")
+        held += 1
+    if not held:
+        raise ValueError(f"no result holds the columns {list(columns)}: {[n for n, _ in results]}")
+    return answer
 
 
 def read_raw(dsn: str, statements: Sequence[Any]) -> list[tuple[list[str], list[tuple[Any, ...]]]]:

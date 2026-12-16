@@ -328,13 +328,17 @@ def test_a_statement_of_several_commands_is_one_compound_pgbench_statement() -> 
         rb.pgbench_script([st.Statement("SET x = 1; SELECT $1", ("1",), True)])
 
 
-def test_the_answer_is_the_last_result_holding_the_form_s_columns() -> None:
-    """A request's statements may include a pool's reset after the read: its result is not the
-    answer."""
+def test_the_answer_is_every_result_holding_the_form_s_columns() -> None:
+    """A cursor's fetches each hold part of the answer; a pool's reset after the read is not."""
     results = [
         (["trip_id", "vendorId"], [("1", "2")]),
+        (["trip_id", "vendorId"], [("3", "4")]),
+        (["trip_id", "vendorId"], []),
         (["pg_advisory_unlock_all"], [("",)]),
     ]
-    assert rb.answer_rows(results, ["trip_id", "vendor_id"]) == [{"trip_id": "1", "vendor_id": "2"}]
+    assert rb.answer_rows(results, ["trip_id", "vendor_id"]) == [
+        {"trip_id": "1", "vendor_id": "2"},
+        {"trip_id": "3", "vendor_id": "4"},
+    ]
     with pytest.raises(ValueError, match="no result holds"):
-        rb.answer_rows(results[1:], ["trip_id"])
+        rb.answer_rows(results[3:], ["trip_id"])

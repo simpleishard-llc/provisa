@@ -16,6 +16,7 @@ and the stage of the timed run."""
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -382,3 +383,14 @@ def test_the_engine_s_postgresql_listens_inside_on_its_published_port() -> None:
     assert pg["ports"] == ["127.0.0.1:21100:21100"]
     assert pg["environment"]["PGPORT"] == "21100"
     assert pg["command"][-2:] == ["-c", "port=21100"]
+
+
+def test_a_kept_result_reads_compressed_or_plain(tmp_path: Path) -> None:
+    import lzma
+
+    result = {"settings": {"target": "mysql"}, "steps": [{"took_ms": [0.5, 0.75]}]}
+    plain, packed = tmp_path / "raw.json", tmp_path / "raw.json.xz"
+    plain.write_text(json.dumps(result))
+    packed.write_bytes(lzma.compress(json.dumps(result).encode()))
+    assert rs.read_result(plain) == result
+    assert rs.read_result(packed) == result

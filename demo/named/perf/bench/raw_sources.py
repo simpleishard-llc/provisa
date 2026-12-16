@@ -500,13 +500,21 @@ def capture_oracle(login: Mapping[str, Any]) -> Callable[[Callable[[], None]], l
                 )
                 found = cur.fetchall()
                 if not found and oracle_binds(binds):
+                    cur.setinputsizes(sql=oracledb.DB_TYPE_CLOB)
                     cur.execute(
-                        "SELECT s.parsing_schema_name, s.sql_id, s.child_address, "
-                        "DBMS_LOB.SUBSTR(s.sql_fulltext, 200, 1) FROM v$sql s "
-                        "WHERE s.sql_text LIKE :head",
+                        "SELECT s.sql_id, DBMS_LOB.GETLENGTH(s.sql_fulltext), "
+                        "DBMS_LOB.COMPARE(s.sql_fulltext, :sql), "
+                        "(SELECT COUNT(*) FROM v$sql_bind_metadata m "
+                        "WHERE m.address = s.child_address), "
+                        "(SELECT COUNT(*) FROM v$sql_bind_capture c "
+                        "WHERE c.sql_id = s.sql_id) FROM v$sql s WHERE s.sql_text LIKE :head",
+                        sql=sql,
                         head=sql[:60].replace("%", "_") + "%",
                     )
-                    raise RuntimeError(f"no cursor holds the audited statement: {cur.fetchall()}")
+                    raise RuntimeError(
+                        f"no cursor holds the audited statement of {len(sql)} characters "
+                        f"(sql_id, length, compare, metadata, captured): {cur.fetchall()}"
+                    )
                 positions = [position for position, _ in found]
                 if len(set(positions)) != len(positions):
                     raise RuntimeError(f"the cursors of one statement bind other types: {found}")
@@ -1013,6 +1021,16 @@ def run_all(args: argparse.Namespace) -> int:
     return 0
 
 
+def read_result(path: Path) -> dict[str, Any]:
+    """A target's raw.json, or the raw.json.xz a results page keeps (every request's time makes
+    the plain file tens of megabytes)."""
+    if path.suffix == ".xz":
+        import lzma
+
+        return json.loads(lzma.decompress(path.read_bytes()))
+    return json.loads(path.read_text())
+
+
 def main() -> int:
     import competitor_stack as cs
 
@@ -1031,7 +1049,7 @@ def main() -> int:
     args = parser.parse_args()
     if args.command == "run":
         return run_all(args)
-    result = json.loads(args.result.read_text())
+    result = read_result(args.result)
     print(f"target: {result['settings']['target']}")
     for role in ("unrestricted", "restricted"):
         print(f"\n{role}\n")
