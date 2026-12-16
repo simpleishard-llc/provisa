@@ -1075,7 +1075,7 @@ def req403_assert(shared_data):
     assert len(relations) == 1, governed
     where = relations[0].this.args.get("where")
     assert where is not None, governed
-    assert holds(where.this, '"orders"."owner_id" = CURRENT_USER'), governed
+    assert holds(where.this, '"_provisa_source"."owner_id" = CURRENT_USER'), governed
     assert not mentions(tree, "us"), governed
     # Every read of public.orders is through that relation.
     assert all(t.find_ancestor(exp.Subquery) is relations[0] for t in tree.find_all(exp.Table)), (

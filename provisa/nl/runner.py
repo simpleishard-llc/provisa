@@ -846,7 +846,7 @@ async def _generate_graphql_sql_from_nl(
     nl_query: str,
     role: str,
     app_state: AppState,
-    check: "Callable[[NlTarget, str], Awaitable[str | None]] | None" = None,
+    check: "Callable[[NlTarget, str, Any], Awaitable[str | None]] | None" = None,
     *,
     scope: "frozenset[str] | None" = None,
     paths: str = "",
@@ -870,7 +870,9 @@ async def _generate_graphql_sql_from_nl(
 
     ``check`` (the NL page, REQ-603): the GraphQL and its SQL are run through the governed path as
     the loop's last validation, so an error -- a V002 refusal among them -- is regenerated against,
-    never shown. Strict is exact or refused: no best-effort fallback.
+    never shown. Strict is exact or refused: no best-effort fallback. It is given each statement's
+    target and text, and the SQL's compiled tree: a statement Provisa wrote, run as its own, so the
+    names governance wrote into it are not refused as a client's (REQ-266).
 
     ``paths`` (REQ-603, paths first): the root that reaches every table the question names and
     the path to each, given in the first prompt.
@@ -925,8 +927,11 @@ async def _generate_graphql_sql_from_nl(
                 valid=False, error=f"The query compiled to invalid SQL: {sql.error}"
             )
         if check is not None:
-            for target, statement in (("graphql", query), ("sql", compiled["semantic_sql"])):
-                run_error = await check(target, statement)  # type: ignore[arg-type]
+            for target, statement, own in (
+                ("graphql", query, None),
+                ("sql", compiled["semantic_sql"], compiled["semantic_tree"]),
+            ):
+                run_error = await check(target, statement, own)  # type: ignore[arg-type]
                 if run_error:
                     return CompileResult(valid=False, error=run_error)
         compiled_for[query] = compiled
@@ -1143,18 +1148,23 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
     # that depend on another await its thread-safe future via asyncio.wrap_future.
     from provisa.core.connection_loop import run_on_own_thread
     from provisa.nl.executor import execute as _execute
+    from provisa.nl.executor import execute_own_sql
 
     # REQ-603: no panel shows a query with an error. Each query is run through the governed path
     # it would run on -- parse, translate, governance (V002 among it) and execution -- before it
     # is answered; a generator's loop is refined against that run, and its result is the panel's.
     checked: dict[tuple[str, str], Any] = {}
 
-    async def _governed(target: NlTarget, query: str) -> str | None:
+    async def _governed(target: NlTarget, query: str, own: Any = None) -> str | None:
+        """``own``: the SQL tree Provisa wrote ``query`` from (strict's compiled GraphQL), run as
+        Provisa's own statement (REQ-266); None: ``query`` is run as a client's text."""
         from provisa.compiler.sql_validator import GovernanceRefused
 
         try:
-            checked[(target, query)] = await _execute(
-                query, target, role, app_state, deliver=deliver
+            checked[(target, query)] = (
+                await _execute(query, target, role, app_state, deliver=deliver)
+                if own is None
+                else await execute_own_sql(own, role, app_state, deliver=deliver)
             )
         except GovernanceRefused as refused:
             # Two tables joined outside a relationship: the retry is given the registered path

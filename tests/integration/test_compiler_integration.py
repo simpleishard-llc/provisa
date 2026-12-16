@@ -1207,7 +1207,7 @@ class TestRLSCompilerFallback:
         rls = RLSContext(rules={1: "region = 'us-east'"}, domain_rules={})
         governed = governed_for_role(compiled.sql, ctx, "admin", rls=rls)
         where = _orders_relation_filter(governed)
-        assert holds(where, '"orders"."region" = \'us-east\'')
+        assert holds(where, '"_provisa_source"."region" = \'us-east\'')
         assert not mentions(where, "global")
 
     def test_rls_domain_fallback_injected_when_no_table_rule(self):
@@ -1239,5 +1239,5 @@ class TestRLSCompilerFallback:
         )
         governed = governed_for_role(compiled.sql, ctx, "admin", rls=rls)
         where = _orders_relation_filter(governed)
-        assert holds(where, '"orders"."region" = \'global\'')
+        assert holds(where, '"_provisa_source"."region" = \'global\'')
         assert not mentions(where, "us-east")

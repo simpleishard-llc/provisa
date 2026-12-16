@@ -290,7 +290,9 @@ def rls_injected_columns_stripped(shared_data: dict) -> None:
     (relation,) = [s for s in tree.find_all(exp.Subquery) if s.alias == "orders"]
     assert relation.this.named_selects == ["id", "region"], enforced_sql
     where = relation.this.args.get("where")
-    assert where is not None and holds(where.this, '"orders"."region" = \'us\''), enforced_sql
+    assert where is not None and holds(where.this, '"_provisa_source"."region" = \'us\''), (
+        enforced_sql
+    )
     assert all(t.find_ancestor(exp.Subquery) is relation for t in tree.find_all(exp.Table))
 
     # Unauthorized column is never exposed to the restricted role.
