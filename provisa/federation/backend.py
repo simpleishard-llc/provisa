@@ -126,6 +126,8 @@ class EngineBackend:
     #: REQ-1448, REQ-2073, REQ-2403: whether the engine starts and stops apart from this process
     #: and loses its catalogs with it (``coordinator_start``): a read makes sure it serves first.
     starts_apart = False
+    #: The dialect :attr:`dialect` looked up, once it has.
+    _dialect: str | None = None
 
     def __init__(self, engine: FederationEngine) -> None:
         self.engine = engine
@@ -153,7 +155,10 @@ class EngineBackend:
     def dialect(self) -> str:
         """The physical SQL dialect the engine speaks (transpile target), from
         ``source_registry.engine_dialect`` over its native store (the engine name when it has
-        none). An engine whose product has no sqlglot dialect is refused by name."""
+        none). An engine whose product has no sqlglot dialect is refused by name. Looked up once:
+        the lookup loads sqlglot's dialect modules each time, on every statement's path."""
+        if self._dialect is not None:
+            return self._dialect
         from provisa.core.source_registry import engine_dialect
 
         store = self.engine_kind
@@ -163,6 +168,7 @@ class EngineBackend:
                 f"federation engine {self.engine.name!r} (native store {store!r}) has no "
                 "sqlglot dialect; its SQL cannot be transpiled"
             )
+        self._dialect = dialect
         return dialect
 
     def statement(self, pg_sql: str) -> exp.Expr:
