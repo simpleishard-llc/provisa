@@ -404,15 +404,22 @@ def table_id_of(table: Any, table_map: Mapping[str, int], *, folded: bool = True
     A name is compared without case, as a row rule's is (REQ-1366, :func:`registered_name`);
     not ``folded``, only as written, for a reader that gives a name in other letters the
     registered one."""
+    said = relation_key(table)
+    return None if said is None else registered_name(said, table_map, folded=folded)
+
+
+def relation_key(table: Any) -> str | None:  # REQ-1366, REQ-039
+    """The name a statement's table reference is read by in a governance table map
+    (:func:`table_id_of`): its catalog-physical name when it carries a catalog, else its
+    ``schema.table`` or ``domain.table`` name, else its bare name; None for a name that is no
+    registered table's to read (the session's temporary table, a CTE in scope)."""
     # REQ-1366 (A QUALIFIED NAME NEVER FALLS BACK): a qualified reference is read by its
     # qualified name alone; one no table, or more than one, holds names none -- never the table
     # its bare name is, which a qualifier naming nothing registered would otherwise reach.
     if table.catalog and table.db:
-        return registered_name(
-            physical_relation_name(table.catalog, table.db, table.name), table_map, folded=folded
-        )
+        return physical_relation_name(table.catalog, table.db, table.name)
     if table.db:
-        return registered_name(f"{table.db}.{table.name}", table_map, folded=folded)
+        return f"{table.db}.{table.name}"
     from provisa.compiler import temp_tables
     from provisa.compiler.cte_utils import names_a_cte_in_scope
 
@@ -422,7 +429,7 @@ def table_id_of(table: Any, table_map: Mapping[str, int], *, folded: bool = True
         return None
     if names_a_cte_in_scope(table):
         return None
-    return registered_name(table.name, table_map, folded=folded)
+    return table.name
 
 
 def region_read_catalog(

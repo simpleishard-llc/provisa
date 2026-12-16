@@ -492,11 +492,6 @@ def _relation_claims(named: Sequence[NamedTable]) -> tuple[NameClaims, NameClaim
     return domain_named, physical
 
 
-def _context_names(ctx: Any) -> tuple[NameClaims, NameClaims]:
-    """The names a statement gives the tables of ``ctx`` (:func:`_relation_claims`)."""
-    return _relation_claims([named_from_meta(meta) for meta in ctx.tables.values()])
-
-
 def _bare_names_shared(named: Sequence[NamedTable]) -> set[str]:  # REQ-1366
     """The bare names :func:`_relation_claims` gives more than one table of ``named`` (two
     domains' ``payments``): such a name is no one domain's table."""
@@ -510,13 +505,59 @@ def _bare_names_shared(named: Sequence[NamedTable]) -> set[str]:  # REQ-1366
     return {said for said, ids in given.items() if len(ids) > 1}
 
 
-def rule_table_names(  # REQ-039, REQ-1366
-    named: Sequence[NamedTable], tables: Sequence[Mapping[str, Any]]
-) -> tuple[dict[str, int], frozenset[str]]:
-    """Governance's table map and domain names for the tables ``named``, beside the registered
-    ``tables`` (their stored rows: ``domain.table`` and ``schema.table`` by stored name): what a
-    row rule's tables are named by at run time (rls.name_tables_as_registered), and so what the
-    save-time validator names them by."""
+class StoredTable(NamedTuple):  # REQ-1366
+    """A registered table as it is stored: its id, its domain, and its physical schema and stored
+    (pre-alias) table name, which a statement names it by as ``domain.table`` and
+    ``schema.table`` (naming.stored_relation_names)."""
+
+    table_id: int
+    domain_id: str
+    schema: str
+    table: str
+
+
+def stored_from_row(row: Mapping[str, Any]) -> StoredTable:  # REQ-1366
+    """A registered table's stored row as :class:`StoredTable`."""
+    return StoredTable(
+        row["id"],
+        row.get("domain_id") or "",
+        row.get("schema_name") or "",
+        row.get("table_name") or "",
+    )
+
+
+def stored_from_meta(meta: Any) -> StoredTable:  # REQ-1366
+    """A compiled table (a ``TableMeta``) as it is stored: its row's table name is the pre-alias
+    one the context keeps as ``original_table_name`` where the physical name differs
+    (compiler/context.py)."""
+    return StoredTable(
+        meta.table_id,
+        meta.domain_id,
+        meta.schema_name,
+        meta.original_table_name or meta.table_name,
+    )
+
+
+class RelationNames(NamedTuple):  # REQ-1366
+    """What :func:`relation_names` gives: the table map (each name to the one table it names, its
+    domain names first) and every name claimed at any rank, in lower case. A claimed name the map
+    lacks is ambiguous: it names no table, and nothing else may read it as one."""
+
+    table_map: dict[str, int]
+    claimed: frozenset[str]
+    domain_named: NameClaims
+    stored: NameClaims
+
+
+def relation_names(  # REQ-039, REQ-1366
+    named: Sequence[NamedTable], stored_tables: Sequence[StoredTable]
+) -> RelationNames:
+    """The one ranking of the names a statement gives tables: their semantic domain names, then
+    their domains' stored ``domain.table`` names, then their physical ones
+    (:func:`_domain_names_first`). Governance names a statement's and a rule's tables by it
+    (:func:`rule_table_names`), and the lowering reads the same names by it
+    (:func:`context_table_map`, sql_rewrite.normalized_tables), so the table governed and the
+    table the engine reads are one table under every name."""
     from provisa.compiler.naming import stored_relation_names
 
     domain_named, physical = _relation_claims(named)
@@ -524,21 +565,31 @@ def rule_table_names(  # REQ-039, REQ-1366
     # (e.g. "meta.registered_tables", "public.registered_tables")
     # ctx.tables have aliased names; raw tables have the original pre-alias names.
     stored: NameClaims = {}
-    for tbl in tables:
-        domain_id = tbl.get("domain_id") or ""
-        names = stored_relation_names(
-            domain_id, tbl.get("schema_name") or "", tbl.get("table_name") or ""
-        )
+    for tbl in stored_tables:
+        names = stored_relation_names(tbl.domain_id, tbl.schema, tbl.table)
         for said in names:
             # stored_relation_names gives the domain's name first where the table has a domain.
-            _claim(stored if domain_id and said == names[0] else physical, said, tbl["id"])
+            _claim(stored if tbl.domain_id and said == names[0] else physical, said, tbl.table_id)
     # REQ-1366: a table's semantic domain name ranks above another table's stored one.
     table_map = _domain_names_first(domain_named, stored, physical)
+    claimed = frozenset(said.lower() for rank in (domain_named, stored, physical) for said in rank)
+    return RelationNames(table_map, claimed, domain_named, stored)
+
+
+def rule_table_names(  # REQ-039, REQ-1366
+    named: Sequence[NamedTable], tables: Sequence[Mapping[str, Any]]
+) -> tuple[dict[str, int], frozenset[str]]:
+    """Governance's table map and domain names for the tables ``named``, beside the registered
+    ``tables`` (their stored rows: ``domain.table`` and ``schema.table`` by stored name): what a
+    row rule's tables are named by at run time (rls.name_tables_as_registered), and so what the
+    save-time validator names them by."""
+    ranked = relation_names(named, [stored_from_row(tbl) for tbl in tables])
+    table_map = ranked.table_map
     shared = _bare_names_shared(named)
     # REQ-1366: a bare name more than one table is given is none of theirs alone.
     domain_names = frozenset(
         name
-        for name in (*domain_named, *stored)
+        for name in (*ranked.domain_named, *ranked.stored)
         if name in table_map and ("." in name or name not in shared)
     )
     return table_map, domain_names
@@ -564,10 +615,19 @@ def _domain_names_first(*ranks: Mapping[str, int | AbstractSet[int]]) -> dict[st
     return table_map
 
 
+def context_relation_names(ctx: Any) -> RelationNames:  # REQ-1366
+    """:func:`relation_names` of the tables of ``ctx``, each named as governance names it (its
+    stored names from the context's own record of its stored name)."""
+    metas = list(ctx.tables.values())
+    return relation_names(
+        [named_from_meta(meta) for meta in metas], [stored_from_meta(meta) for meta in metas]
+    )
+
+
 def context_table_map(ctx: Any) -> dict[str, int]:
     """Every name a statement gives a table of ``ctx``, to its id: what governance reads a
     statement's references by, and so what anything else reading one must read it by."""
-    return _domain_names_first(*_context_names(ctx))
+    return context_relation_names(ctx).table_map
 
 
 def context_full_names(ctx: Any) -> dict[int, tuple[str, str]]:  # REQ-039

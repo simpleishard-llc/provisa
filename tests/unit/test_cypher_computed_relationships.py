@@ -96,7 +96,7 @@ def _model(kind: str):
         )
     }
     gov = GovernanceContext()
-    # As governance holds it (stage2._context_names): physical schema.table and catalog-physical.
+    # As governance holds it (stage2.context_relation_names): physical schema.table and catalog-physical.
     gov.table_map = {
         f"{prefix}{n}": tid
         for n, (tid, _) in _COLUMNS.items()

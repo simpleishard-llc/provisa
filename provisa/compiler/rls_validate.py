@@ -47,6 +47,8 @@ from provisa.compiler.naming import apply_sql_name, bare_field_name, lowered_cat
 from provisa.compiler.rls import (
     reshaped,
     rows_functions,
+    server_call_problem,
+    server_calls,
     rule_table_named,
     unanswered,
     unnameable,
@@ -320,6 +322,9 @@ def validate_rls_predicate(  # REQ-1676
             f"RLS predicate reads {functions[0]!r}, a function that returns rows, "
             "which is no registered table"
         )
+    calls = server_calls(tree)
+    if calls:
+        return f"RLS predicate {server_call_problem(calls[0])}"  # REQ-1366, REQ-001
     pivots = reshaped(tree)
     if pivots:
         return f"RLS predicate {pivots[0]}"  # REQ-1366: refused, never dropped

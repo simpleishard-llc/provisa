@@ -579,7 +579,7 @@ def _computed_model():
         "public.orders": 1,
         "public.customers": 2,
         "public.regions": 3,
-        # Its catalog-physical names, as governance holds every table (stage2._context_names):
+        # Its catalog-physical names, as governance holds every table (stage2.context_relation_names):
         # the lowered pattern names its tables by them.
         "pg.public.orders": 1,
         "pg.public.customers": 2,

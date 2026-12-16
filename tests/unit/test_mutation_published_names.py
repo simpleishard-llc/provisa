@@ -260,7 +260,7 @@ def test_a_cypher_create_names_the_columns_published_name_and_writes_the_physica
         parse_cypher_write("CREATE (c:Customers {id: 1, givenName: 'Ana'})")
     )
     gov = _writer(["id", "first_name"])
-    # As governance holds it (stage2._context_names), its catalog-physical name among them: the
+    # As governance holds it (stage2.context_relation_names), its catalog-physical name among them: the
     # write names the table by it.
     gov.table_map = {
         "store.customers": 1,

@@ -24,7 +24,7 @@ import re as _re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from collections.abc import Callable, Container, Iterator
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import sqlglot
 import sqlglot.expressions as exp
@@ -35,6 +35,9 @@ from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.core.domain_policy import trusted_mark
 from provisa.core.ir_types import EPOCH_UNITS
+
+if TYPE_CHECKING:
+    from provisa.compiler.stage2 import RelationNames
 
 
 def split_sql_statements(sql: str) -> list[str]:
@@ -588,6 +591,20 @@ def _governed_names(ctx: CompilationContext) -> dict[str, set[tuple[str, str, st
     return names
 
 
+def _ranked_names(
+    ctx: CompilationContext,
+) -> tuple[RelationNames, dict[int, tuple[str, str, str]]]:  # REQ-1366
+    """The names governance reads a table of ``ctx`` by, ranked as it ranks them
+    (stage2.context_relation_names), and each table's physical ``(catalog, schema, table)``."""
+    from provisa.compiler.stage2 import context_relation_names
+
+    physical = {
+        meta.table_id: (meta.catalog_name, meta.schema_name, meta.table_name)
+        for meta in ctx.tables.values()
+    }
+    return context_relation_names(ctx), physical
+
+
 def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # REQ-641, REQ-913
     """Qualify and quote all table references using CompilationContext, in place; the statement
     returned is ``tree``.
@@ -604,8 +621,10 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
     by_name, by_schema_name, by_field, by_catalog_name = context_derived(
         ctx, "table_lookups", _table_lookups
     )
+    ranked, ranked_physical = context_derived(ctx, "ranked_names", _ranked_names)
 
     from provisa.compiler import temp_tables
+    from provisa.compiler.naming import registered_name, relation_key
 
     # The alias pinned below hides the table's schema-qualified name from its column references.
     bind_schema_qualified_columns(tree)
@@ -623,7 +642,17 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
         catalog = node.catalog
         alias = node.alias
 
-        if db:
+        said = relation_key(node)
+        if said is not None and said.lower() in ranked.claimed:
+            # REQ-1366: a name governance reads is the table governance reads it as -- the one
+            # ranking (stage2.relation_names) -- never another table whose physical name it also
+            # is. One it names no table by (two claim it at one rank) governance refuses; it is
+            # left as written.
+            table_id = registered_name(said, ranked.table_map)
+            if table_id is None:
+                return node
+            catalog_q, schema_q, table_q = ranked_physical[table_id]
+        elif db:
             # Already schema-qualified — just ensure quoting
             canonical = (
                 by_catalog_name.get((catalog.lower(), db.lower(), name.lower()))

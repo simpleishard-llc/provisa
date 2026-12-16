@@ -214,7 +214,7 @@ def _persons():
         )
     }
     gov = GovernanceContext()
-    # As governance holds it (stage2._context_names): physical schema.table and catalog-physical.
+    # As governance holds it (stage2.context_relation_names): physical schema.table and catalog-physical.
     gov.table_map = {"public.persons": 1, "pg.public.persons": 1}
     gov.all_columns = {1: [("id", "integer"), ("name", "varchar"), ("friend_id", "integer")]}
     nm = NodeMapping(

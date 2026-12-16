@@ -60,6 +60,13 @@ class RuleReadsRowsFunction(RuleTableUnresolved):  # REQ-1366
     registered table, wherever the rule is applied."""
 
 
+class RuleCallsServerFunction(RuleReadsRowsFunction):  # REQ-1366, REQ-001
+    """A rule calls a function that reads or acts on its server (:func:`server_calls`):
+    ``query_to_xml('select ..', ..)`` reads whatever its text names, as the login the statement
+    runs under, past every rule. Like a function that returns rows, it reads no registered table,
+    and is refused by name wherever the rule is applied."""
+
+
 #: The mark on a table of a rule that names no one registered table (:func:`name_tables_as_registered`):
 #: the rule refuses whatever it is put into, by that name (:func:`refuse_unresolved_tables`).
 UNRESOLVED = trusted_mark("provisa_rule_table_unresolved")  # REQ-039: keyed
@@ -127,6 +134,31 @@ def rows_functions(rule: Rule) -> list[str]:  # REQ-1366
         if _returns_rows(node) and not _within(node, items)
     ]
     return [*items.values(), *called]
+
+
+def server_calls(rule: Rule) -> list[str]:  # REQ-1366, REQ-001
+    """Each call in ``rule``, written out, of a function that reads or acts on its server
+    (transpiler.server_functions: query_to_xml and the other SQL/XML mappings, which run SQL they
+    are given as text; dblink; pg_read_file; a sequence's nextval) or of one of the product's own.
+    A rule is put into a statement that reads a table, after that statement was validated
+    (sql_validator._check_server_functions), so nothing else refuses such a call in it."""
+    from provisa.transpiler.server_functions import refused_in_a_governed_statement
+    from provisa.transpiler.xml_syntax import MAPPINGS
+
+    return [
+        call.sql(dialect="postgres")
+        for call in rule.find_all(exp.Anonymous)
+        if call.name.lower() in MAPPINGS
+        or refused_in_a_governed_statement(call.name, names_a_table=True) is not None
+    ]
+
+
+def server_call_problem(said: str) -> str:  # REQ-1366
+    """What a rule calling ``said`` (:func:`server_calls`) is refused with."""
+    return (
+        f"calls {said!r}, a function that reads or acts on its server outside the tables a "
+        "rule is governed by"
+    )
 
 
 def _within(node: exp.Expr, items: Mapping[int, str]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -296,11 +328,15 @@ def written_as_said(rule: Rule) -> bool:
 def refuse_unresolved_tables(rule: Rule) -> None:  # REQ-039, REQ-1366
     """Refuse (:class:`RuleTableUnresolved`) ``rule`` where it reads a table it names no one
     registered table by (:func:`name_tables_as_registered`), a function that returns rows anywhere
-    in it (:func:`rows_functions`, REQ-1366) or a PIVOT or UNPIVOT (:func:`reshaped`): checked
+    in it (:func:`rows_functions`, REQ-1366), a function that reads its server
+    (:func:`server_calls`) or a PIVOT or UNPIVOT (:func:`reshaped`): checked
     where every rule passes into a query, named or not."""
     functions = rows_functions(rule)
     if functions:
         raise RuleReadsRowsFunction(f"Row rule {_function_problem(functions[0])}")
+    calls = server_calls(rule)
+    if calls:
+        raise RuleCallsServerFunction(f"Row rule {server_call_problem(calls[0])}")
     pivots = reshaped(rule)
     if pivots:
         raise RuleTableUnresolved(f"Row rule {pivots[0]}")

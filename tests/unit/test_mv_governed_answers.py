@@ -164,7 +164,7 @@ def _governed(sql: str, rules: dict[int, str] | None = None, masks: dict | None 
     gov = GovernanceContext(
         rls_rules=rules or {},
         masking_rules=masks or {},
-        # Every name governance's table map gives a table (stage2._context_names): a rule reads
+        # Every name governance's table map gives a table (stage2.context_relation_names): a rule reads
         # only registered tables (REQ-1366), here by their catalog-physical names too.
         table_map={
             "orders": _ORDERS_ID,
