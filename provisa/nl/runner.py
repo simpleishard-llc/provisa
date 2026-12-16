@@ -33,6 +33,7 @@ from provisa.api.role_surface import role_surface
 from provisa.cypher.named_references import named_or_refused
 from provisa.grpc.proto_gen import _to_proto_type_name
 from provisa.nl.job import BranchResult, InMemoryJobStore, NlTarget, RedisJobStore
+from provisa.nl.paths import ConnectingPath, Unconnected
 from provisa.nl.loop import (
     CompileResult,
     LLMClient,
@@ -657,8 +658,12 @@ async def _generate_sql_from_nl(
     check: "Callable[[str], Awaitable[str | None]] | None" = None,
     *,
     scope: "frozenset[str] | None" = None,
+    paths: str = "",
 ) -> tuple[str | None, str | None]:
     """Generate semantic SQL via the proven endpoint_dev pipeline -- non-strict NL's SQL.
+
+    ``paths`` (REQ-603, paths first): the JOINs walking the registered path that connects the
+    tables the question names, given with the schema from the first attempt.
 
     ``scope`` (REQ-2253): the domain filter's selection within the role's authority; only its
     tables are sent to the model or read. ``None`` is no selection.
@@ -713,6 +718,8 @@ async def _generate_sql_from_nl(
     schema_block, table_columns = _build_schema_block(
         all_tables, relevant_type_names, ctx, _sql_domain, multihop_lines, scope
     )
+    if paths:
+        schema_block += f"\n\nCONNECTING PATH (registered relationships):\n{paths}"
 
     async def _check_shown(sql: str) -> str | None:
         assert check is not None
@@ -842,6 +849,7 @@ async def _generate_graphql_sql_from_nl(
     check: "Callable[[NlTarget, str], Awaitable[str | None]] | None" = None,
     *,
     scope: "frozenset[str] | None" = None,
+    paths: str = "",
 ) -> tuple[str | None, str | None, str | None, str | None]:
     """Generate GraphQL, SQL, and Cypher via the GraphQL-backed pipeline ("strict" mode).
 
@@ -863,6 +871,9 @@ async def _generate_graphql_sql_from_nl(
     ``check`` (the NL page, REQ-603): the GraphQL and its SQL are run through the governed path as
     the loop's last validation, so an error -- a V002 refusal among them -- is regenerated against,
     never shown. Strict is exact or refused: no best-effort fallback.
+
+    ``paths`` (REQ-603, paths first): the root that reaches every table the question names and
+    the path to each, given in the first prompt.
     """
     from graphql import GraphQLSchema
     from provisa.api.admin.dev_queries import compile_query as _compile_query_governed
@@ -927,12 +938,39 @@ async def _generate_graphql_sql_from_nl(
         schema_sdl,
         _compile_through_to_sql,
         llm,  # type: ignore[arg-type]
+        paths=paths,
     )
     if error or valid_query is None:
         return None, None, None, error or "GraphQL generation failed"
 
     compiled = compiled_for[valid_query]
     return valid_query, compiled["semantic_sql"], compiled.get("compiled_cypher"), None
+
+
+def _question_paths(
+    surface: Any,
+    role: str,
+    app_state: AppState,
+    scope: "frozenset[str] | None",
+    schema: Any,
+    named_types: "set[str]",
+) -> "ConnectingPath | Unconnected | None":
+    """REQ-603, paths first: the shortest registered path connecting every table of
+    ``named_types`` (the tables the question names) in the role's graph narrowed to ``scope``,
+    for each language's first prompt; Unconnected naming the tables no path connects; None when
+    fewer than two tables are named. ``schema``: the role's GraphQL schema as the job narrowed it
+    (None: the role has none)."""
+    from provisa.compiler.naming import domain_to_sql_name
+    from provisa.nl.paths import paths_first
+    from provisa.nl.scope import label_map_within
+
+    label_map = label_map_within(_build_cypher_label_map(surface.context, role, app_state), scope)
+    return paths_first(
+        label_map,
+        schema,
+        sorted(named_types),
+        lambda domain_id: domain_to_sql_name(domain_id) if domain_id else "default",
+    )
 
 
 async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
@@ -1080,6 +1118,20 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
             table_selection_error = str(exc)
         shared_user_nodes = _u_nodes
 
+    # REQ-603, paths first: before the first generation, the shortest registered path connecting
+    # every table the question names. Each language's first prompt is given it; tables no path
+    # connects make every panel Not available, naming them, with no generation.
+    question_paths = (
+        None
+        if surface is None
+        else _question_paths(surface, role, app_state, scope, graphql_schema, shared_selected_types)
+    )
+    connecting = question_paths if isinstance(question_paths, ConnectingPath) else None
+    unconnected = question_paths if isinstance(question_paths, Unconnected) else None
+
+    def _paths(target: NlTarget) -> str:
+        return "" if connecting is None else connecting.for_target(target)
+
     # Strict mode (REQ-1400): graphql/sql/cypher come from a single NL -> GraphQL -> SQL ->
     # Cypher chain, run once and shared by all three branches, instead of being generated
     # independently. The chain's future caches its result, so awaiting it from three branches
@@ -1124,12 +1176,17 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
         return _check
 
     strict_chain_fut: "concurrent.futures.Future[tuple[str | None, str | None, str | None, str | None]] | None" = None
-    if strict:
+    if strict and unconnected is None:
 
         async def _run_strict_chain() -> tuple[str | None, str | None, str | None, str | None]:
             try:
                 return await _generate_graphql_sql_from_nl(
-                    nl_query, role, app_state, check=_governed, scope=scope
+                    nl_query,
+                    role,
+                    app_state,
+                    check=_governed,
+                    scope=scope,
+                    paths=_paths("graphql"),
                 )
             # complexity-gate: allow-ble=3 reason="[file ceiling 3] The strict chain runs an
             # LLM + compiler pipeline with an unbounded failure surface; a failure must become
@@ -1145,6 +1202,8 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
         # raising) must not abort the asyncio.as_completed loop and discard the
         # other branches' results. Convert any exception into a branch error.
         try:
+            if unconnected is not None:
+                return target, None, unconnected.reason
             if strict and target in ("graphql", "sql", "cypher") and strict_chain_fut is not None:
                 graphql_query, chain_sql, chain_cypher, chain_error = await asyncio.wrap_future(
                     strict_chain_fut
@@ -1178,6 +1237,7 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
                     pre_selected_types=shared_selected_types,
                     check=lambda query: _governed("sql", query),
                     scope=scope,
+                    paths=_paths("sql"),
                 )
                 return target, valid_query, error
             if target in ("grpc", "jsonapi", "openapi"):
@@ -1217,6 +1277,7 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
                 llm,
                 relevant_entities=relevant_entities,  # type: ignore[arg-type]
                 best_effort=True,
+                paths=_paths(target),
             )
             return target, valid_query, error
         # complexity-gate: allow-ble=3 reason="[file ceiling 3] Per-branch NL compilation boundary: each target (graphql/cypher/…) runs an LLM + compiler pipeline with an unbounded failure surface; a failing branch must be captured as that branch's error string and returned so sibling branches still complete — never abort the whole NL run."

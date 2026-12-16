@@ -69,6 +69,7 @@ async def generation_loop(  # REQ-355, REQ-356
     max_iterations: int = MAX_ITERATIONS,
     relevant_entities: str = "",
     best_effort: bool = False,
+    paths: str = "",
 ) -> tuple[str | None, str | None]:
     """Run a single generate→validate loop for one target language.
 
@@ -81,6 +82,8 @@ async def generation_loop(  # REQ-355, REQ-356
         max_iterations: Maximum number of generate-validate cycles.
         best_effort: non-strict -- a retry whose error says the language cannot express part of
             the question answers with the closest query it can (build_prompt).
+        paths: the registered path connecting the tables the question names, in this language
+            (provisa.nl.paths.paths_first, REQ-603), given in every prompt from the first.
 
     Returns:
         (valid_query, None) on success, or (None, last_error) on exhaustion.
@@ -89,7 +92,13 @@ async def generation_loop(  # REQ-355, REQ-356
 
     for iteration in range(max_iterations):
         prompt = build_prompt(
-            nl_query, target, schema_sdl, prior_error, relevant_entities, best_effort=best_effort
+            nl_query,
+            target,
+            schema_sdl,
+            prior_error,
+            relevant_entities,
+            best_effort=best_effort,
+            paths=paths,
         )
         try:
             generated = await llm.complete(prompt)
@@ -217,78 +226,6 @@ def _prose_correction(response: str, schema: GraphQLSchema) -> CompileResult | N
     return CompileResult(valid=False, error=" ".join(parts))
 
 
-def _root_list_types(schema: GraphQLSchema) -> dict[str, str]:
-    """Each root field that lists a table's rows -> its row type's name. A group-by row (it has a
-    ``groupKey``) and the non-list root fields (aggregates, by-key lookups) are not table lists."""
-    from graphql import GraphQLList, GraphQLObjectType, get_nullable_type, get_named_type
-
-    roots: dict[str, str] = {}
-    query_type = schema.query_type
-    if query_type is None:
-        return roots
-    for name, field in query_type.fields.items():
-        if not isinstance(get_nullable_type(field.type), GraphQLList):  # type: ignore[arg-type]
-            continue
-        row = get_named_type(field.type)
-        if isinstance(row, GraphQLObjectType) and "groupKey" not in row.fields:
-            roots[name] = row.name
-    return roots
-
-
-def _paths_from(schema: GraphQLSchema, root_type: str, table_types: set[str]) -> dict[str, str]:
-    """Shortest relationship path from ``root_type`` to each table type it reaches, as dotted
-    field names (breadth first: a relationship field is one whose type is a table's row type)."""
-    from graphql import GraphQLObjectType, get_named_type
-
-    paths = {root_type: ""}
-    frontier = [root_type]
-    while frontier:
-        following: list[str] = []
-        for type_name in frontier:
-            node = schema.get_type(type_name)
-            if not isinstance(node, GraphQLObjectType):
-                continue
-            for field_name, field in node.fields.items():
-                target = get_named_type(field.type).name  # type: ignore[union-attr]
-                if target in table_types and target not in paths:
-                    prefix = paths[type_name]
-                    paths[target] = f"{prefix}.{field_name}" if prefix else field_name
-                    following.append(target)
-        frontier = following
-    return paths
-
-
-def _root_reaching(schema: GraphQLSchema, root_names: list[str]) -> str | None:
-    """The sentence naming a root field from which every table the listed root fields read is
-    reachable through relationship fields, with the path to each; None when there is none."""
-    roots = _root_list_types(schema)
-    wanted = {roots[name]: name for name in root_names if name in roots}
-    if len(wanted) < 2:
-        return None
-    table_types = set(roots.values())
-    best: tuple[int, str, dict[str, str]] | None = None
-    for root_name, root_type in sorted(roots.items()):
-        paths = _paths_from(schema, root_type, table_types)
-        if not all(t in paths for t in wanted):
-            continue
-        length = sum(paths[t].count(".") + 1 for t in wanted if paths[t])
-        if best is None or length < best[0]:
-            best = (length, root_name, paths)
-    if best is None:
-        return None
-    _, root_name, paths = best
-    reaches = ", ".join(
-        f"{root_name}.{paths[t]} reaches {wanted[t]}"
-        if paths[t]
-        else f"{root_name} itself lists {wanted[t]}"
-        for t in sorted(wanted, key=lambda t: wanted[t])
-    )
-    return (
-        f"Root the query at {root_name}: every table the query lists is reachable from there "
-        f"through relationship fields ({reaches})."
-    )
-
-
 def _validate_graphql_document(query: str, schema: GraphQLSchema) -> CompileResult:
     """Parse, schema-validate and single-root-check one GraphQL response."""
     from graphql import parse as gql_parse
@@ -342,7 +279,12 @@ def _check_single_root_field(doc: DocumentNode, schema: GraphQLSchema) -> Compil
         # root that joins the tables may be one the question never names (REQ-355: the error is
         # the correction signal; naming the root that reaches them is what lets the next attempt
         # converge instead of re-rooting at a table that reaches none of the others).
-        reaching = _root_reaching(schema, field_names)
+        from provisa.nl.paths import root_list_types, root_reaching
+
+        listed = root_list_types(schema)
+        reaching = root_reaching(
+            schema, [listed[name] for name in field_names if name in listed], "the query lists"
+        )
         if reaching is not None:
             error = f"{error} {reaching}"
         return CompileResult(valid=False, error=error)
