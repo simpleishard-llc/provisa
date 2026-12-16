@@ -78,6 +78,7 @@ from provisa.core.models import Cardinality
 from provisa.core.repositories import identity
 from provisa.core.repositories.consequences import admit_delete
 from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
+from provisa.reference_library.domain_tables import owned_kind
 from provisa.core.schema_org import (
     entities,
     glossary_term_domains,
@@ -864,6 +865,27 @@ async def refuse_excluded_table(conn: "Connection", table_id: int) -> None:
     raise TableExcludedFromOntology(_address(table), table.domain_id)
 
 
+async def library_table(conn: "Connection", table_id: int) -> bool:
+    """Is ``table_id`` a domain's library documents or sections table
+    (:func:`provisa.reference_library.domain_tables.owned_kind`)? REQ-2282 (amended 2026-12-16):
+    those tables are Provisa's own and are system tables for term generation, so the system
+    derives no Class term for them and no column term for their columns."""
+    row = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.source_id,
+                registered_tables.c.schema_name,
+                registered_tables.c.table_name,
+                registered_tables.c.domain_id,
+                registered_tables.c.view_sql,
+            ).where(registered_tables.c.id == table_id)
+        )
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"table {table_id} is not registered")
+    return owned_kind(dict(row._mapping)) is not None
+
+
 async def lineage_terms(conn: "Connection", table_id: int) -> dict[str, int]:
     """REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE): each column of ``table_id`` that traces
     by lineage (:func:`provisa.core.column_lineage.traced_columns`) to a column already grounded
@@ -953,8 +975,9 @@ async def _derive_class(conn: "Connection", table_id: int, concept: str, domain:
     None for a table of the ontology schema (REQ-2163): its definition tables (_terms ...
     _closure) are the ontology itself, not instances of a Class, and a Class derived from one
     names the field its definition table takes (_closure's draft "closure", refused in every org)."""
-    # REQ-2141 (amended 2026-12-08): nor for any table the ontology leaves out.
-    if await excluded_from_ontology(conn, table_id):
+    # REQ-2141 (amended 2026-12-08): nor for any table the ontology leaves out, nor (REQ-2282,
+    # amended 2026-12-16) for a domain's library documents or sections table.
+    if await excluded_from_ontology(conn, table_id) or await library_table(conn, table_id):
         return None
     held = await _derivation_target(conn, concept, domain)
     # REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE): a table derived by lineage from columns
@@ -1055,6 +1078,10 @@ async def rehome_keys(
     graph = await _load_graph(conn)
     left: set[int] = set()
     for table_id in sorted(tables):
+        # REQ-2282 (amended 2026-12-16): a library table's refs are a steward's alone, and the
+        # system moves none of them to a term it would derive.
+        if await library_table(conn, table_id):
+            continue
         # REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE): a traced column's ref is its source's.
         targets = await _held_targets(conn, table_id)
         soft = await _soft_identifiers(conn, table_id)
@@ -1173,7 +1200,8 @@ async def _sync_refs(
     # none. Every ref it holds departs and its Class, derived or declared, is withdrawn; the terms
     # they leave settle like any term left grounding nothing (a draft goes, a curated one is kept).
     withdrawn: set[int] = set()
-    if await excluded_from_ontology(conn, table_id):
+    left_out = await excluded_from_ontology(conn, table_id)
+    if left_out:
         columns = []
         table_context = None
         held_class = await _class_term_of(conn, table_id)
@@ -1188,8 +1216,34 @@ async def _sync_refs(
     # to columns already grounded proposes no new term. Each traced column's ref is on the term its
     # source column grounds; a column that traces to nothing holds no ref. Only a table with no
     # traceable source derives terms below.
-    lineage = await lineage_terms(conn, table_id) if columns else {}
     placed: set[str] = set()
+    # REQ-2282 (amended 2026-12-16): a domain's library documents and sections table derives no
+    # Class and no column term. What a steward made stays: a Class they grounded and a ref on a
+    # term they curated. A ref or a Class the system derived on a blank draft departs, and its
+    # term settles like any term left grounding nothing.
+    if not left_out and await library_table(conn, table_id):
+        columns = []
+        table_context = None
+        if existing:
+            held_graph = await _load_graph(conn)
+            placed = {
+                c
+                for c, t in existing.items()
+                if t in held_graph.terms and _is_curated(held_graph, held_graph.terms[t])
+            }
+        held_class = await _class_term_of(conn, table_id)
+        if (
+            held_class is not None
+            and await _class_derived(conn, table_id)
+            and not await _term_curated(conn, held_class)
+        ):
+            await conn.execute_core(
+                update(registered_tables)
+                .where(registered_tables.c.id == table_id)
+                .values(class_term_id=None, class_term_derived=False)
+            )
+            withdrawn.add(held_class)
+    lineage = await lineage_terms(conn, table_id) if columns else {}
     if lineage:
         # REQ-1387 (amended 2026-12-10): a term a person grounded on a column keeps that ref on
         # resync, a column that traces to nothing included. A person's term is a curated one (a
@@ -3766,6 +3820,19 @@ async def _term_table_ids(conn: "Connection", term_id: int) -> set[int]:
         )
     ).fetchall()
     return {r.id for r in rows}
+
+
+async def _class_derived(conn: "Connection", table_id: int) -> bool:
+    """Whether ``table_id``'s Class grounding is one the sync derived, not one a person made."""
+    return bool(
+        (
+            await conn.execute_core(
+                select(registered_tables.c.class_term_derived).where(
+                    registered_tables.c.id == table_id
+                )
+            )
+        ).scalar_one()
+    )
 
 
 async def _derived_here_only(conn: "Connection", table_id: int, term_id: int) -> bool:
