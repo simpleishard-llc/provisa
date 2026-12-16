@@ -1110,6 +1110,25 @@
       "run_started": "{{column}} の埋め込みを開始しました",
       "was_paused": "{{column}} の埋め込みを一時停止しました",
       "was_resumed": "{{column}} の埋め込みを再開しました"
+    },
+    "channel": {
+      "already_invited": "{{invitee}} はすでに #{{channel}} への招待を受けています",
+      "already_member": "{{invitee}} はすでに #{{channel}} のメンバーです",
+      "archived": "#{{channel}} はアーカイブ済みで読み取り専用です",
+      "invitation_not_found": "保留中のチャネル招待 {{invitation}} はありません",
+      "invitee_not_in_org": "{{invitee}} はこの組織に属していません。チャネルは同じ組織の人だけを招待できます",
+      "name_invalid": "チャネル名ではありません: {{name}}。小文字、数字、'-'、'_' を使用してください",
+      "name_taken": "#{{channel}} はすでに存在します",
+      "not_a_member": "{{member}} は #{{channel}} のメンバーではありません",
+      "not_found": "チャネル #{{channel}} はありません",
+      "owner_cannot_be_removed": "#{{channel}} のオーナーは自分を削除するのではなく、チャネルから退出します",
+      "owner_only": "この操作は #{{channel}} のオーナーだけが行えます",
+      "parameter_invalid": "投稿のパラメーターは文字列、数値、ブール値、または null です",
+      "question_required": "投稿には質問内容が必要です",
+      "read_only": "#{{channel}} は読み取り専用です。オーナーが退出したため、管理者が新しいオーナーを割り当てる必要があります",
+      "role_required": "投稿を読むロールを指定してください",
+      "sign_in_required": "チャネルを使用するにはサインインしてください",
+      "statement_required": "投稿には実行したステートメントが必要です"
     }
   }
 }

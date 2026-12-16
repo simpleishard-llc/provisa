@@ -1110,6 +1110,25 @@
       "run_started": "L'embedding di {{column}} è stato avviato",
       "was_paused": "L'embedding di {{column}} è stato messo in pausa",
       "was_resumed": "L'embedding di {{column}} è stato ripreso"
+    },
+    "channel": {
+      "already_invited": "{{invitee}} ha già un invito a #{{channel}}",
+      "already_member": "{{invitee}} è già membro di #{{channel}}",
+      "archived": "#{{channel}} è archiviato e di sola lettura",
+      "invitation_not_found": "Non hai alcun invito al canale in sospeso {{invitation}}",
+      "invitee_not_in_org": "{{invitee}} non fa parte di questa organizzazione: un canale invita solo persone della propria organizzazione",
+      "name_invalid": "Non è un nome di canale: {{name}}. Usa lettere minuscole, cifre, '-' e '_'",
+      "name_taken": "#{{channel}} esiste già",
+      "not_a_member": "{{member}} non è membro di #{{channel}}",
+      "not_found": "Non esiste il canale #{{channel}}",
+      "owner_cannot_be_removed": "Il proprietario di #{{channel}} lascia il canale invece di rimuovere se stesso",
+      "owner_only": "Solo il proprietario di #{{channel}} può farlo",
+      "parameter_invalid": "Un parametro di un post è una stringa, un numero, un booleano o null",
+      "question_required": "Un post indica cosa chiede",
+      "read_only": "#{{channel}} è di sola lettura: il proprietario lo ha lasciato e un amministratore deve assegnare un nuovo proprietario",
+      "role_required": "Indica il ruolo con cui leggere i post",
+      "sign_in_required": "Accedi per usare i canali",
+      "statement_required": "Un post contiene l'istruzione che ha eseguito"
     }
   }
 }
