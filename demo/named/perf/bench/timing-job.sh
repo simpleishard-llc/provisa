@@ -12,6 +12,8 @@
 #   raw: Provisa against the statement it sent, run straight against PostgreSQL by pgbench
 #   cores: every product proven to use every CPU of its cpuset (cores.py), in the flat timing's
 #   smoke and in the nested forms two_lists and parents_children at 16 clients
+#   nested-smoke: the smoke of nested-index (every form up to 100 rows, with the child keys' indexes
+#   and without), and the restricted role's table, against every product named that plays it
 set -uo pipefail
 source ~/step.sh
 SRC=~/src
@@ -93,6 +95,17 @@ scaled() {
   indexed "$1" --parts scaling $WIDE
 }
 
+# Of the smoke of nested-index: each step at its smallest.
+INDEX_SMOKE="--clients 1 16 --warm-s 1 --window-s 1 --mix-warm-s 2 --gate-draws 1"
+
+index_smoke() {
+  # shellcheck disable=SC2086
+  indexed smoke-index --parts lean wide plans reader aggregate pools --largest 100 $INDEX_SMOKE \
+    --pools 5 10 --pool-rounds 1
+  # shellcheck disable=SC2086
+  no_index smoke-no-index --parts lean plans reader --largest 100 $INDEX_SMOKE
+}
+
 up_for() {
   # up_for MINUTES: whether the VM has been up for less
   [ "$(cut -d. -f1 /proc/uptime)" -lt $(($1 * 60)) ]
@@ -135,12 +148,7 @@ for stage in $STAGES; do
         --window-s 4
     done;;
   nested-index)
-    SMOKE="--clients 1 16 --warm-s 1 --window-s 1 --mix-warm-s 2 --gate-draws 1"
-    # shellcheck disable=SC2086
-    indexed smoke-index --parts lean wide plans reader aggregate pools --largest 100 $SMOKE \
-      --pools 5 10 --pool-rounds 1
-    # shellcheck disable=SC2086
-    no_index smoke-no-index --parts lean plans reader --largest 100 $SMOKE
+    index_smoke
     indexed indexed-1 --parts lean plans reader
     no_index no-index-1 --parts lean plans reader --gate-draws 2
     indexed indexed-wide --parts wide plans aggregate pools
@@ -155,11 +163,18 @@ for stage in $STAGES; do
   cores)
     step cores-timing bench competitor_timing.py cores-timing --configuration lean \
       --sizes 1 10 --concurrency 1 4 --restarts 1 --warmup-s 0.5 --window-s 1 --compile-shapes 20
-    # the nested comparison has Provisa beside Hasura and PostGraphile alone
-    NESTED=$(printf '%s' "$PRODUCTS" | sed -e 's/--product provisa//' -e 's/--product apollo//')
+    # the nested comparison names the products Provisa is compared with
+    NESTED=$(printf '%s' "$PRODUCTS" | sed -e 's/--product provisa//')
     # shellcheck disable=SC2086
     PRODUCTS=$NESTED indexed cores-nested --parts lean wide --forms two_lists --largest 100 \
       --clients 16 --gate-draws 1;;
+  nested-smoke)
+    PRODUCTS=$(printf '%s' "$PRODUCTS" | sed -e 's/--product provisa//')
+    index_smoke
+    # the restricted role is of the products that play it (nested_bench.ONLY_WITH)
+    RESTRICTED=$(printf '%s' "$PRODUCTS" | sed -e 's/--product postgraphile//')
+    # shellcheck disable=SC2086
+    PRODUCTS=$RESTRICTED indexed smoke-restricted --parts restricted --largest 100 $INDEX_SMOKE;;
   raw)
     step smoke-raw bench raw_bench.py smoke-raw --sizes 1 100 --clients 1 64 --rounds 1 \
       --warmup-s 0.5 --window-s 1

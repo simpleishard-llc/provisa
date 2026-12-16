@@ -1,0 +1,235 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+#
+# The schema of Apollo Server + Prisma (REQ-2396), served by server.mjs: the bench tables under the
+# Prisma models' own names. A list takes Hasura's arguments (where, order_by, limit); its where
+# holds Prisma's own filters (equals, gt, gte, lt, lte, and a relation's some), which the resolvers
+# hand to Prisma as they are. bench_parents and bench_children are the many parents of the nested
+# comparison, served when the database holds them (BENCH_DATASETS has wide).
+
+scalar BigInt
+scalar Decimal
+scalar Date
+scalar Timestamp
+
+enum order_by {
+  asc
+  desc
+}
+
+input Int_filter {
+  equals: Int
+  gt: Int
+  gte: Int
+  lt: Int
+  lte: Int
+}
+input BigInt_filter {
+  equals: BigInt
+  gt: BigInt
+  gte: BigInt
+  lt: BigInt
+  lte: BigInt
+}
+input String_filter {
+  equals: String
+}
+input Timestamp_filter {
+  equals: Timestamp
+  gt: Timestamp
+  gte: Timestamp
+  lt: Timestamp
+  lte: Timestamp
+}
+
+type orders {
+  order_id: BigInt!
+  customer_id: BigInt!
+  sales_rep_id: BigInt!
+  warehouse_id: Int!
+  region: String!
+  country: String!
+  order_date: Date!
+  ship_date: Date!
+  delivery_date: Date!
+  channel: String!
+  amount: Decimal!
+  discount: Decimal!
+  tax: Decimal!
+  shipping_cost: Decimal!
+  currency: String!
+  payment_method: String!
+  payment_status: String!
+  status: String!
+  priority: String!
+  customer_segment: String!
+  device_type: String!
+  promo_code: String
+  created_at: Date!
+  updated_at: Date!
+  fulfillment_days: Int!
+  notes: String
+  order_items(where: order_items_where, order_by: [order_items_order_by!], limit: Int): [order_items!]!
+}
+input orders_where {
+  order_id: BigInt_filter
+  customer_id: BigInt_filter
+  region: String_filter
+  status: String_filter
+}
+input orders_order_by {
+  order_id: order_by
+  customer_id: order_by
+  amount: order_by
+}
+type orders_sum {
+  amount: Decimal
+}
+type orders_aggregate {
+  count: Int!
+  sum: orders_sum!
+}
+
+type order_items {
+  item_id: BigInt!
+  order_id: BigInt!
+  sku: String!
+  product_name: String!
+  category: String!
+  subcategory: String!
+  quantity: Int!
+  unit_price: Decimal!
+  discount_pct: Decimal!
+  line_total: Decimal!
+  cost_of_goods: Decimal!
+  margin: Decimal!
+  supplier_id: Int!
+  warehouse_id: Int!
+  backorder_flag: Boolean!
+  lead_time_days: Int!
+  order: orders!
+}
+input order_items_where {
+  item_id: BigInt_filter
+  order_id: BigInt_filter
+  sku: String_filter
+}
+input order_items_order_by {
+  item_id: order_by
+  order_id: order_by
+}
+
+type taxi_zones {
+  location_id: Int!
+  borough: String
+  zone: String
+  service_zone: String
+  "The trips that began in the zone."
+  taxi_trips(where: taxi_trips_where, order_by: [taxi_trips_order_by!], limit: Int): [taxi_trips!]!
+  "The trips that ended in the zone."
+  dropoff_trips(where: taxi_trips_where, order_by: [taxi_trips_order_by!], limit: Int): [taxi_trips!]!
+  "The count and the total of the trips that began in the zone."
+  taxi_trips_aggregate: taxi_trips_aggregate!
+}
+input taxi_trips_some {
+  some: taxi_trips_where!
+}
+input taxi_zones_where {
+  location_id: Int_filter
+  borough: String_filter
+  zone: String_filter
+  taxi_trips: taxi_trips_some
+  dropoff_trips: taxi_trips_some
+}
+input taxi_zones_order_by {
+  location_id: order_by
+}
+
+type taxi_trips {
+  trip_id: Int!
+  vendor_id: Int
+  pickup_datetime: Timestamp
+  dropoff_datetime: Timestamp
+  passenger_count: Int
+  trip_distance: Decimal
+  ratecode_id: Int
+  store_and_fwd_flag: String
+  pickup_zone_id: Int
+  dropoff_zone_id: Int
+  payment_type: Int
+  fare_amount: Decimal
+  extra: Decimal
+  mta_tax: Decimal
+  tip_amount: Decimal
+  tolls_amount: Decimal
+  improvement_surcharge: Decimal
+  total_amount: Decimal
+  congestion_surcharge: Decimal
+  airport_fee: Decimal
+  pickup_zone: taxi_zones
+  dropoff_zone: taxi_zones
+}
+input taxi_trips_where {
+  trip_id: Int_filter
+  vendor_id: Int_filter
+  pickup_zone_id: Int_filter
+  dropoff_zone_id: Int_filter
+  pickup_datetime: Timestamp_filter
+}
+input taxi_trips_order_by {
+  trip_id: order_by
+  pickup_datetime: order_by
+}
+type taxi_trips_sum {
+  total_amount: Decimal
+}
+type taxi_trips_aggregate {
+  count: Int!
+  sum: taxi_trips_sum!
+}
+
+type bench_parents {
+  parent_id: Int!
+  rank: Int!
+  name: String!
+  children(order_by: [bench_children_order_by!], limit: Int): [bench_children!]!
+}
+input bench_parents_where {
+  parent_id: Int_filter
+  rank: Int_filter
+}
+input bench_parents_order_by {
+  parent_id: order_by
+  rank: order_by
+}
+
+type bench_children {
+  child_id: Int!
+  of_parent: Int!
+  amount: Decimal!
+  label: String!
+  parent: bench_parents!
+}
+input bench_children_order_by {
+  child_id: order_by
+}
+
+type Query {
+  orders(where: orders_where, order_by: [orders_order_by!], limit: Int): [orders!]!
+  orders_by_pk(order_id: BigInt!): orders
+  orders_aggregate: orders_aggregate!
+  order_items(where: order_items_where, order_by: [order_items_order_by!], limit: Int): [order_items!]!
+  order_items_by_pk(item_id: BigInt!): order_items
+  taxi_zones(where: taxi_zones_where, order_by: [taxi_zones_order_by!], limit: Int): [taxi_zones!]!
+  taxi_zones_by_pk(location_id: Int!): taxi_zones
+  taxi_trips(where: taxi_trips_where, order_by: [taxi_trips_order_by!], limit: Int): [taxi_trips!]!
+  taxi_trips_by_pk(trip_id: Int!): taxi_trips
+  taxi_trips_aggregate: taxi_trips_aggregate!
+  bench_parents(where: bench_parents_where, order_by: [bench_parents_order_by!], limit: Int): [bench_parents!]!
+}

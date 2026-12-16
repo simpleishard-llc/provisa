@@ -65,11 +65,11 @@ def test_every_form_is_a_document_with_each_value_declared(product: str, cell: n
 
 
 def test_every_product_is_sent_the_same_values() -> None:
-    assert nf.PRODUCTS == ("provisa", "hasura", "postgraphile")
+    assert nf.PRODUCTS == ("provisa", "hasura", "postgraphile", "apollo")
     for asked in nf.mixed(KEYS, "timed", 300):
         kind = nf.KINDS[asked.cell.kind]
         sent = [nf.spelled(p, kind, asked.values, False)["variables"] for p in nf.PRODUCTS]
-        assert sent[0] == sent[1] == sent[2]
+        assert all(s == sent[0] for s in sent)
 
 
 def test_a_sequence_is_the_seed_s_and_its_values_change() -> None:
@@ -106,7 +106,7 @@ def test_the_mix_is_cut_at_the_largest_size() -> None:
 
 def _trip(product: str, n: int, **more: object) -> dict[str, object]:
     row = {c: n for c in nf.TRIP_COLUMNS} | {"fare_amount": "1.50" if n % 2 else 1.5}
-    return {c if product == "hasura" else cv.camel(c): v for c, v in row.items()} | more
+    return {c if product in nf.SNAKE else cv.camel(c): v for c, v in row.items()} | more
 
 
 def _listed(product: str, rows: list) -> object:
@@ -120,14 +120,14 @@ def test_every_product_s_answer_comes_to_one_shape() -> None:
     for product in nf.PRODUCTS:
         names = nf.NAMES[product]
         zone = {"location_id": 7, "zone": "A"}
-        if product != "hasura":
+        if product not in nf.SNAKE:
             zone = {"locationId": 7, "zone": "A"}
         trips = [_trip(product, n, **{names["dropoff_zone"]: zone}) for n in (1, 2)]
         data = {
             names["zones"]: _listed(product, [zone | {names["pickups"]: _listed(product, trips)}])
         }
         answers.append(nf.answer_of(product, kind.read, data))
-    assert answers[0] == answers[1] == answers[2]
+    assert all(a == answers[0] for a in answers)
     assert nf.values_in(kind.read, answers[0], "trip_id") == [1, 2]
     assert nf.values_in(kind.read, answers[0], "location_id") == [7, 7, 7]
 

@@ -318,10 +318,9 @@ class Stack:
         self.confs: dict[str, cf.Configuration] = {}  # the candidates that are up
         # environment a run adds to a product's configuration (a connection budget)
         self.extra_env: dict[str, dict[str, str]] = {}
-        # settings a run puts on Provisa's source (its connection pool)
+        # settings a run puts on Provisa's source (its connection pool), which every other
+        # product's pool totals (pool_total)
         self.provisa_source: dict[str, Any] = {}
-        # the size of Hasura's connection pool; None leaves its own default
-        self.hasura_pool: int | None = None
         self.urls: dict[str, str] = {}
         self.cgroups: dict[str, Path] = {}
         self.provisa_starts: list[float] = []
@@ -443,14 +442,15 @@ class Stack:
             profile, self._hasura_capabilities[cpus], len(self.plan.product)
         ), env
 
+    def pool_total(self) -> int:
+        """The connections every product holds to the database in all (REQ-2396, amended
+        2026-12-15 by the lead): Provisa's per-worker pool times its workers."""
+        return pool_total(self.workers, self.provisa_source)
+
     def node_pool(self) -> int:
         """The pool of each instance of a Node server (REQ-2396, amended 81c82cd1a7): its instances,
-        one a CPU, hold together the pool Provisa's workers hold together, the size a run gives
-        Provisa's source or else Provisa's own default for a source's pool."""
-        from provisa.core.sync_pool import SOURCE_POOL_MAX
-
-        each = self.provisa_source.get("pool_max", SOURCE_POOL_MAX)
-        total, instances = self.workers * each, len(self.plan.product)
+        one a CPU, hold together the pool Provisa's workers hold together."""
+        total, instances = self.pool_total(), len(self.plan.product)
         pool, left = divmod(total, instances)
         if left or not pool:
             raise ValueError(
@@ -460,9 +460,9 @@ class Stack:
 
     def core_profile(self, product: str) -> cores.Profile:
         if product == "provisa":
-            return cores.provisa_profile(self.workers)
+            return cores.provisa_profile(self.workers, provisa_pool(self.provisa_source))
         if product == "hasura":
-            return self.hasura_cores()[0]
+            return cores.with_pool(self.hasura_cores()[0], self.pool_total())
         if product == "constellation":
             return cores.CONSTELLATION
         return cores.pm2_profile(len(self.plan.product), self.node_pool())
@@ -619,9 +619,9 @@ class Stack:
         stock = json.loads(cc.HASURA_METADATA.read_text())
         path = self.out / f"hasura-metadata-{conf.name}.json"
         metadata = cf.hasura_metadata(stock, conf.governed)
-        if self.hasura_pool is not None:
-            info = metadata["sources"][0]["configuration"]["connection_info"]
-            info["pool_settings"] = {"max_connections": self.hasura_pool}
+        # the same connections in all as Provisa's workers (REQ-2396, amended 2026-12-15)
+        info = metadata["sources"][0]["configuration"]["connection_info"]
+        info["pool_settings"] = {"max_connections": self.pool_total()}
         self.declare_hasura(metadata, conf)
         path.write_text(json.dumps(metadata, indent=2))
         cc.apply_hasura_metadata(self.urls["hasura"], metadata_file=path)
@@ -759,13 +759,41 @@ class Stack:
         )
         return (logs.stdout + logs.stderr).count('"type":"query-log"')
 
+    def pools(self) -> dict[str, str]:
+        """Each product's connections to the database, as the setup states them."""
+        total, instances = self.pool_total(), len(self.plan.product)
+        each = provisa_pool(self.provisa_source)
+        node = (
+            f"PM2 cluster mode: {instances} instances, pool {self.node_pool()} each, {total} in all"
+        )
+        return {
+            "provisa": f"{self.workers} workers, pool {each} each, {total} in all",
+            "hasura": f"pool_settings.max_connections {total}",
+            **dict.fromkeys(NODE_SERVERS, node),
+            "constellation": "its own default: the bench sets none",
+        }
+
     def facts(self) -> dict[str, Any]:
         return host_facts(self.plan) | {
+            "pools": self.pools(),
             "cores": dict(self.cores),
             "placement": self.placement(),
             "trip_rows": cv.trip_rows(self.dsn),
             "load": self.loaded,
         }
+
+
+def provisa_pool(source: Mapping[str, Any]) -> int:
+    """Each of Provisa's workers' pool to the source: the size a run gives it, or Provisa's own
+    default for a source's pool."""
+    from provisa.core.sync_pool import SOURCE_POOL_MAX
+
+    return int(source.get("pool_max", SOURCE_POOL_MAX))
+
+
+def pool_total(workers: int, source: Mapping[str, Any]) -> int:
+    """Provisa's connections to the source in all: its per-worker pool times its workers."""
+    return workers * provisa_pool(source)
 
 
 def audit_rows(control_plane_url: str) -> int:

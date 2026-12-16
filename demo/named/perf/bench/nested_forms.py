@@ -7,9 +7,9 @@
 # NOTICE: Use of this software for training artificial intelligence or
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
-"""The nested reads Provisa is compared on with Hasura and PostGraphile (REQ-2396, amended
-2026-12-13: repeated queries with changing variables in different shapes; amended 2026-12-15: every
-form against both), over the NYC TLC tables.
+"""The nested reads Provisa is compared on with Hasura, PostGraphile and Apollo Server with Prisma
+(REQ-2396, amended 2026-12-13: repeated queries with changing variables in different shapes; amended
+2026-12-15: every form against each, Apollo Server with Prisma among them), over the NYC TLC tables.
 
 A form is written once, as a tree of reads (``Read``), and spelled for each product from it
 (``spell``): with its values as GraphQL variables, or written in the query's text. An answer is
@@ -39,6 +39,11 @@ PostGraphile answers a list as a connection (``nodes``), filters with the connec
 (``filter``, its operators named in words) and orders by an enum of each column
 (``competitors/postgraphile``). Its relationships are the smart tags of
 ``postgraphile.tags.json5``, named by its default inflection.
+
+Apollo Server with Prisma (``competitors/apollo``) has the schema its resolvers were written with
+(``schema.graphql``): Hasura's arguments (``where``, ``order_by``, ``limit``) and names, the
+conditions in Prisma's own filter names (``equals``, ``gte``, a relation's ``some``), which its
+resolvers hand to Prisma, and the aggregate of a zone's trips as a field of the zone.
 """
 
 # Requirements: REQ-2396, REQ-2404
@@ -60,8 +65,8 @@ import competitor_volume as cv
 import configurations as cf
 import tlc
 
-# The products Provisa is compared with on the nested forms. A run names one or both of them.
-COMPETITORS = ("hasura", "postgraphile")
+# The products Provisa is compared with on the nested forms. A run names one or more of them.
+COMPETITORS = ("hasura", "postgraphile", "apollo")
 PRODUCTS = ("provisa", *COMPETITORS)
 TRIP_COLUMNS = cv.TRIP_FORM_COLUMNS
 ZONE_COLUMNS = cv.ZONE_FORM_COLUMNS
@@ -70,7 +75,8 @@ PICKED_UP_AT = "pickup_datetime"
 
 # What each product calls a root field and a relationship. Provisa's are given to the relationships
 # of its config (``add_relationships``), Hasura's to its metadata (``add_hasura_relationships``),
-# PostGraphile's are its default inflection of the smart tags' foreign keys.
+# PostGraphile's are its default inflection of the smart tags' foreign keys, Apollo's the fields of
+# its schema.graphql and the relations relate.mjs adds to its Prisma schema.
 NAMES: dict[str, dict[str, str]] = {
     "provisa": {
         "zones": "pb__taxiZones",
@@ -104,11 +110,23 @@ NAMES: dict[str, dict[str, str]] = {
         "parents": "allBenchParents",
         "children": "benchChildrenByOfParent",
     },
+    "apollo": {
+        "zones": "taxi_zones",
+        "trips": "taxi_trips",
+        "pickups": "taxi_trips",
+        "pickups_aggregate": "taxi_trips_aggregate",
+        "dropoffs": "dropoff_trips",
+        "pickup_zone": "pickup_zone",
+        "dropoff_zone": "dropoff_zone",
+        "parents": "bench_parents",
+        "children": "children",
+    },
 }
 TYPES = {
     "provisa": {"int": "Int", "timestamp": "DateTime"},
     "hasura": {"int": "Int", "timestamp": "timestamp"},
     "postgraphile": {"int": "Int", "timestamp": "Datetime"},
+    "apollo": {"int": "Int", "timestamp": "Timestamp"},
 }
 # PostGraphile's connection-filter operators, by the name the forms give each.
 FILTER_OPERATORS = {
@@ -117,6 +135,12 @@ FILTER_OPERATORS = {
     "gte": "greaterThanOrEqualTo",
     "lt": "lessThan",
 }
+# Prisma's filter operators, which Apollo's resolvers hand to it as they are.
+PRISMA_OPERATORS = {"eq": "equals", "gt": "gt", "gte": "gte", "lt": "lt"}
+# The products whose names are the tables' and columns' own, and whose filter through a
+# relationship names any of its rows (``some``).
+SNAKE = ("hasura", "apollo")
+SOME = ("postgraphile", "apollo")
 
 NOT_EXPRESSIBLE: dict[tuple[str, str], str] = {
     ("provisa", "zone_aggregate"): (
@@ -185,7 +209,7 @@ class Read:
 
 
 def _styled(product: str, name: str) -> str:
-    return name if product == "hasura" else cv.camel(name)
+    return name if product in SNAKE else cv.camel(name)
 
 
 def _literal(value: Any) -> str:
@@ -208,12 +232,14 @@ class _Speller:
     def operator(self, op: str) -> str:
         if self.product == "postgraphile":
             return FILTER_OPERATORS[op]
+        if self.product == "apollo":
+            return PRISMA_OPERATORS[op]
         return op if self.product == "provisa" else f"_{op}"
 
     def conditions(self, where: Iterable[Where]) -> str:
         """``{column: {op: value, op: value}}``, the conditions of one column together. Rows
-        ``through`` a relationship are any of its rows on PostGraphile (``some``), as they are
-        on the others without saying so."""
+        ``through`` a relationship are any of its rows on PostGraphile and Apollo (``some``), as
+        they are on the others without saying so."""
         own: dict[str, list[str]] = {}
         through: dict[str, list[Where]] = {}
         for w in where:
@@ -226,7 +252,7 @@ class _Speller:
         parts = [f"{column}: {{{', '.join(ops)}}}" for column, ops in own.items()]
         for name, conditions in through.items():
             inner = self.conditions(conditions)
-            inner = f"{{some: {inner}}}" if self.product == "postgraphile" else inner
+            inner = f"{{some: {inner}}}" if self.product in SOME else inner
             parts.append(f"{NAMES[self.product][name]}: {inner}")
         return "{" + ", ".join(parts) + "}"
 
@@ -264,6 +290,10 @@ class _Speller:
             name = NAMES["postgraphile"]["pickups"]
             column = _styled(self.product, r.total_of)
             fields.append(f"{name} {{ totalCount aggregates {{ sum {{ {column} }} }} }}")
+        if r.total_of is not None and self.product == "apollo":
+            name = NAMES["apollo"]["pickups_aggregate"]
+            column = _styled(self.product, r.total_of)
+            fields.append(f"{name} {{ count sum {{ {column} }} }}")
         named = NAMES[self.product][r.name] + (f"({', '.join(args)})" if args else "")
         selected = " ".join(fields)
         if self.product == "postgraphile" and r.many:
@@ -309,6 +339,9 @@ def _total(product: str, r: Read, row: Mapping[str, Any], beside: Any) -> list[A
     if product == "postgraphile":
         connection = row[NAMES["postgraphile"]["pickups"]]
         return [connection["totalCount"], cc.norm(connection["aggregates"]["sum"][column])]
+    if product == "apollo":
+        held = row[NAMES["apollo"]["pickups_aggregate"]]
+        return [held["count"], cc.norm(held["sum"][column])]
     total = beside if product == "provisa" else row[NAMES["hasura"]["pickups_aggregate"]]
     figures = total["aggregate"]
     return [figures["count"], cc.norm(figures["sum"][column])]

@@ -7,11 +7,11 @@
 # NOTICE: Use of this software for training artificial intelligence or
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
-"""Nested GraphQL reads, Provisa against Hasura and PostGraphile (REQ-2396, amended 2026-12-13 and
-2026-12-15; REQ-2404): the run.
+"""Nested GraphQL reads, Provisa against Hasura, PostGraphile and Apollo Server with Prisma
+(REQ-2396, amended 2026-12-13 and 2026-12-15; REQ-2404): the run.
 
-``--product`` names the products Provisa is compared with, Hasura, PostGraphile or both
-(``nf.COMPETITORS``). Every product is on the same PostgreSQL, data, CPUs and memory
+``--product`` names the products Provisa is compared with, any of Hasura, PostGraphile and Apollo
+Server with Prisma (``nf.COMPETITORS``). Every product is on the same PostgreSQL, data, CPUs and memory
 (competitor_stack.py), one running while the others are frozen. Every request takes its values from
 a seeded sequence drawn from the keys in the data (nested_forms.py), the same one for all.
 ``run`` plays, in this order:
@@ -38,8 +38,8 @@ With ``--no-child-index`` every part is played on the same database without the 
 relationships' child key columns (nested_index.py). ``--limit-s`` is how long a request may take:
 one that takes longer is a timeout of its step, and a percentile that falls among them is none.
 
-``restricted``, ``flags``, ``carried`` and ``paths`` are of the comparison with Hasura alone
-(``WITH_HASURA_ALONE``), and a run with PostGraphile refuses them.
+``flags``, ``carried`` and ``paths`` are of the comparison with Hasura alone, and ``restricted`` of
+Hasura and Apollo (``ONLY_WITH``): a run with another product refuses them.
 
 Each part writes ``nested-PART.json`` as it goes. ``nested_report.py`` turns them into the tables,
 and its ``slower`` lists the slower cases and fails while one has no breakdown.
@@ -112,15 +112,25 @@ PARTS = (
 )
 # Those of the run beside the one without the child keys' indexes, or asked for by name alone.
 ASKED_FOR = ("wide", "plans", "reader", "aggregate", "pools")
-# The parts only the comparison with Hasura has, each with why.
-WITH_HASURA_ALONE = {
+# The parts only some comparisons have: the products each is played with, and why no other.
+ONLY_WITH: dict[str, tuple[tuple[str, ...], str]] = {
     "restricted": (
+        ("hasura", "apollo"),
         "PostGraphile's role reads no fare at all (a column grant), where the forms select it as "
-        "null"
+        "null",
     ),
-    "flags": "the defaults compared are Provisa's and Hasura's (nested_flags.py)",
-    "carried": "the cases carried are those of the run against Hasura of 2026-12-13",
-    "paths": "the slower cases are read against Hasura (nested_slower.py)",
+    "flags": (
+        ("hasura",),
+        "of Hasura alone: the defaults compared are Provisa's and Hasura's (nested_flags.py)",
+    ),
+    "carried": (
+        ("hasura",),
+        "of Hasura alone: the cases carried are those of the run against Hasura of 2026-12-13",
+    ),
+    "paths": (
+        ("hasura",),
+        "of Hasura alone: the slower cases are read against Hasura (nested_slower.py)",
+    ),
 }
 # The rows an answer is put under when the draws of a form differ in size.
 BANDS = (1, 10, 30, 100, 300, 1_000, 3_000, 10_000, 30_000)
@@ -171,6 +181,13 @@ class NestedStack(cs.Stack):
         self.child_index = not args.no_child_index
         self.limit_s: float = args.limit_s
         self.dropped: list[str] = []
+        self.datasets(args)
+
+    def datasets(self, args: argparse.Namespace) -> None:
+        """The tables Apollo's Prisma schema relates (relate.mjs): the TLC tables, and the many
+        parents' when the run loads them."""
+        if "wide" in args.parts:
+            self.extra_env["apollo"] = {"BENCH_DATASETS": "tlc,wide"}
 
     def __enter__(self) -> NestedStack:
         super().__enter__()
@@ -271,19 +288,21 @@ def setup(name: str, products: Sequence[str]) -> Setup:
 
 
 def competitors_of(args: argparse.Namespace) -> tuple[str, ...]:
-    """The products Provisa is compared with, as ``--product`` names them: one or both of
-    ``nf.COMPETITORS``, in that order. A part of the comparison with Hasura alone refuses
-    PostGraphile."""
+    """The products Provisa is compared with, as ``--product`` names them: any of
+    ``nf.COMPETITORS``, in that order. A part ``ONLY_WITH`` some of them refuses any other."""
     if not args.product:
         raise SystemExit(f"name the products Provisa is compared with: --product {nf.COMPETITORS}")
     other = sorted(set(args.product) - set(nf.COMPETITORS))
     if other:
         raise SystemExit(f"Provisa is compared with {nf.COMPETITORS} alone, not {other}")
     out = tuple(p for p in nf.COMPETITORS if p in args.product)
-    if out != ("hasura",):
-        refused = {p: why for p, why in WITH_HASURA_ALONE.items() if p in args.parts}
-        if refused:
-            raise SystemExit(f"of the comparison with Hasura alone: {refused}")
+    refused = {
+        part: why
+        for part, (with_, why) in ONLY_WITH.items()
+        if part in args.parts and set(out) - set(with_)
+    }
+    if refused:
+        raise SystemExit(f"a part played with some products alone: {refused}")
     return out
 
 
@@ -937,9 +956,9 @@ class Run:
 
     def statements(self) -> None:
         out = []
-        # the restricted role's statements are of the comparison with Hasura alone
-        alone = self.stack.competitors == ("hasura",)
-        for name in ("lean", "restricted") if alone else ("lean",):
+        # the restricted role's statements are of the products that play it alone
+        played = set(self.stack.competitors) <= set(ONLY_WITH["restricted"][0])
+        for name in ("lean", "restricted") if played else ("lean",):
             how = self.setup(name)
             self.up(how)
             keys = self.keys(how.restricted)

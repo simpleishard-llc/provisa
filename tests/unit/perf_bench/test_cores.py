@@ -358,7 +358,7 @@ def test_the_record_round_trips_as_json(tmp_path: Path) -> None:
 def test_the_cores_stage_smokes_every_product_then_the_two_nested_forms(tmp_path: Path) -> None:
     """``timing.sh --stages cores``: one VM, the flat timing's smoke over the four products, each
     proven before it is timed, then two_lists and parents_children at 16 clients against the
-    products the nested comparison has."""
+    same products: Apollo Server with Prisma is one of the nested comparison's too."""
     out, home = tmp_path / "out", tmp_path / "home"
     home.mkdir()
     products = [
@@ -378,7 +378,14 @@ def test_the_cores_stage_smokes_every_product_then_the_two_nested_forms(tmp_path
     assert nested[0].startswith("cores-nested bench nested_bench.py cores-nested ")
     assert "--parts lean wide --forms two_lists" in nested[0]
     assert "--clients 16" in nested[0]
-    assert nested[1].split() == ["--product", "hasura", "--product", "postgraphile"]
+    assert nested[1].split() == [
+        "--product",
+        "hasura",
+        "--product",
+        "postgraphile",
+        "--product",
+        "apollo",
+    ]
 
 
 def test_hasura_s_capabilities_are_read_from_its_runtime_summary() -> None:

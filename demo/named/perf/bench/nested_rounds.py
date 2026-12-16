@@ -14,7 +14,7 @@ an index on the relationships' child key columns, and without (nested_index.py).
 
 Each DIR is one round: the output of one run of nested_bench.py, and every ``nested-PART.json`` in
 it is read. The products are those the rounds played: Provisa and the ones it was compared with
-(Hasura, PostGraphile or both), each case on every one of them. A figure is the median of its rounds with the lowest and the highest beside it. A
+(any of Hasura, PostGraphile and Apollo Server + Prisma), each case on every one of them. A figure is the median of its rounds with the lowest and the highest beside it. A
 percentile past the request's time limit is written as that, and every step in which a request timed
 out or failed is listed with how many did. ``--before`` and ``--after`` are the two tables of
 2026-12-13: the forms the second was slower on than the first are set beside the figures of now.
@@ -50,7 +50,12 @@ Step = Mapping[str, Any]
 Rows = list[Sequence[Any]]
 # form, values in, clients
 Case = tuple[str, str, int]
-NAMED = {"provisa": "Provisa", "hasura": "Hasura", "postgraphile": "PostGraphile"}
+NAMED = {
+    "provisa": "Provisa",
+    "hasura": "Hasura",
+    "postgraphile": "PostGraphile",
+    "apollo": "Apollo Server + Prisma",
+}
 DATABASES = ("indexed", "no index")
 LEVEL, BEHIND = "level or ahead", "behind"
 
