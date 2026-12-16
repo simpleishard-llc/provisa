@@ -264,6 +264,7 @@ function PickerBody({ onClose, groups, value, onPick }: PickerProps) {
         onChange={(e) => setQuery(e.currentTarget.value)}
         placeholder={t("sourceTypePicker.searchPlaceholder")}
         aria-label={t("sourceTypePicker.searchPlaceholder")}
+        type="search"
         data-testid="source-type-picker-search"
       />
       <Chip.Group multiple={false} value={category} onChange={(v) => setCategory(v as string)}>
