@@ -32,6 +32,9 @@ Each step reads the CPU of the client (loadgen or pgbench), of Provisa and of Po
 window, so a step its client limited is seen. At one client the difference between the two sides is
 the time Provisa adds; at more clients it also holds queueing, and the tables say so.
 
+Beside each p50 and req/s figure is Provisa's difference from the raw side with its 95% interval
+over the rounds and its verdict (margin.py): every step keeps each request's time (``took_ms``).
+
     python raw_bench.py run --out DIR --mem-limit 16g --months 2024-01
     python raw_bench.py tables DIR/raw.json
 """
@@ -51,6 +54,8 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
+
+import margin as mg
 
 SIZES = (1, 100, 1_000)
 CLIENTS = (1, 16, 64)
@@ -196,6 +201,7 @@ def window_figures(lines: Sequence[str], begin: float, end: float) -> dict[str, 
         "p50_ms": cv.percentile(took, 50),
         "p95_ms": cv.percentile(took, 95),
         "p99_ms": cv.percentile(took, 99),
+        "took_ms": took,
     }
 
 
@@ -321,9 +327,26 @@ def cells(result: Mapping[str, Any]) -> list[dict[str, Any]]:
                 RAW: raw,
                 PROVISA: provisa,
                 "difference": difference(raw, provisa),
+                "rounds": sides,
             }
         )
     return sorted(out, key=lambda c: (c["role"] != "unrestricted", c["rows"], c["clients"]))
+
+
+def margins(cell: Mapping[str, Any]) -> dict[str, mg.Margin]:
+    """Provisa less raw on p50 and req/s, each with its interval over the rounds and verdict."""
+    key = f"{mg.SEED}:{cell['role']}:{cell['rows']}:{cell['clients']}"
+    mine, raw = ([mg.round_of(s) for s in cell["rounds"][side]] for side in (PROVISA, RAW))
+    return {n: mg.compare(mine, raw, n, seed=f"{key}:{n}") for n in mg.FIGURES}
+
+
+def verdict_counts(result: Mapping[str, Any]) -> dict[str, dict[str, int]]:
+    """How many cells have each verdict, on each figure."""
+    out: dict[str, dict[str, int]] = {n: {} for n in mg.FIGURES}
+    for c in cells(result):
+        for name, m in margins(c).items():
+            out[name][m.verdict] = out[name].get(m.verdict, 0) + 1
+    return out
 
 
 def claims(result: Mapping[str, Any]) -> dict[str, Any]:
@@ -369,10 +392,12 @@ def table(result: Mapping[str, Any], role: str) -> list[str]:
     """One role's table: every size at every client count, raw, Provisa and the difference."""
     lines = [
         "| Rows | Clients | Raw p50 / p95 ms | Provisa p50 / p95 ms | Difference p50 / p95 ms "
-        "| Raw req/s | Provisa req/s | Provisa share | Errors raw / Provisa "
+        "| Provisa less raw p50 ms [95%] "
+        "| Raw req/s | Provisa req/s | Provisa share | Provisa less raw req/s [95%] "
+        "| Errors raw / Provisa "
         "| Raw CPU ms: client, PostgreSQL | Provisa CPU ms: client, Provisa, PostgreSQL "
         "| Limited by (raw; Provisa) |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for c in cells(result):
         if c["role"] != role:
@@ -380,11 +405,14 @@ def table(result: Mapping[str, Any], role: str) -> list[str]:
         raw, prov, diff = c[RAW], c[PROVISA], c["difference"]
         rc, pc = raw["cpu_ms_per_request"], prov["cpu_ms_per_request"]
         kind = "added" if c["clients"] == 1 else "under load, queueing included"
+        held = margins(c)
         lines.append(
             f"| {c['rows']:,} | {c['clients']} | {_ms(raw['p50_ms'])} / {_ms(raw['p95_ms'])} "
             f"| {_ms(prov['p50_ms'])} / {_ms(prov['p95_ms'])} "
             f"| {diff['p50_ms']:+.2f} / {diff['p95_ms']:+.2f} ({kind}) "
+            f"| {held['p50'].said()} "
             f"| {raw['rps']:,.0f} | {prov['rps']:,.0f} | {diff['rps_share']:.0%} "
+            f"| {held['rps'].said()} "
             f"| {raw['errors']} / {prov['errors']} "
             f"| {rc['client']:.3f}, {rc['postgresql']:.3f} "
             f"| {pc['client']:.3f}, {pc['provisa']:.3f}, {pc['postgresql']:.3f} "
@@ -560,18 +588,20 @@ def provisa_step(
         "provisa": lambda: stack.cpu_seconds(PROVISA),
         "postgresql": stack.postgresql_cpu_seconds,
     }
-    step = loadgen.step(
+    url = stack.url(PROVISA)
+    sent = [loadgen.Sent(loadgen.request_bytes(url, body, headers), expect_bytes)]
+    step, answers = loadgen.play(
         binary,
-        stack.url(PROVISA),
-        body,
-        headers,
+        url,
+        sent,
         clients,
-        expect_bytes,
         warmup_s,
         window_s,
         read,
         lambda: provisa_connections(stack),
+        samples=True,
     )
+    step["took_ms"] = sorted(ms for _, ms, _, _ in answers)
     step["cpu_seconds"]["client"] = step["cpu_s"]
     answered = step["requests"] + step["errors"] + step["timeouts"]
     step["cpu_ms_per_request"]["client"] = step["cpu_s"] * 1000 / answered
@@ -735,6 +765,8 @@ def main() -> int:
         print(f"\n{role}\n")
         print("\n".join(table(result, role)))
     print("\n" + json.dumps(claims(result), indent=1))
+    print("\nVerdicts of Provisa against raw, by figure:")
+    print(json.dumps(verdict_counts(result), indent=1))
     return 0
 
 
