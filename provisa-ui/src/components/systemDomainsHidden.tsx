@@ -18,6 +18,7 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
+import { DomainFilterProvider } from "../context/DomainFilterContext";
 
 /** The routes on which the system domains are not shown. */
 export const SYSTEM_DOMAINS_HIDDEN_ROUTES: readonly string[] = [
@@ -45,6 +46,16 @@ export function SystemDomainsHiddenByRoute({ children }: { children: ReactNode }
     <SystemDomainsHiddenContext.Provider value={hidesSystemDomains(pathname)}>
       {children}
     </SystemDomainsHiddenContext.Provider>
+  );
+}
+
+/** The app's domain filter (DomainFilterProvider), with the current route's
+ *  SystemDomainsHiddenByRoute inside it. */
+export function RouteDomainFilterProvider({ children }: { children: ReactNode }) {
+  return (
+    <DomainFilterProvider>
+      <SystemDomainsHiddenByRoute>{children}</SystemDomainsHiddenByRoute>
+    </DomainFilterProvider>
   );
 }
 

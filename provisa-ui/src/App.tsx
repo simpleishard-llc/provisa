@@ -14,7 +14,8 @@ import { BrowserRouter, Routes, Route, Navigate, matchPath, useLocation } from "
 import { ApolloProvider } from "@apollo/client/react";
 import { client } from "./apolloClient";
 import { AuthProvider, useAuth } from "./context/AuthContext";
-import { DomainFilterProvider } from "./context/DomainFilterContext";
+// REQ-2277 (amended 2026-12-16): the domain filter, and whether the route hides the system domains.
+import { RouteDomainFilterProvider } from "./components/systemDomainsHidden";
 import { StorageScopeGate } from "./components/StorageScopeGate";
 import {
   NamedDemoContext,
@@ -24,7 +25,6 @@ import {
 } from "./context/NamedDemoContext";
 import { NavBar } from "./components/NavBar";
 import { SectionNav } from "./components/SectionNav";
-import { SystemDomainsHiddenByRoute } from "./components/systemDomainsHidden";
 import {
   EVERY_MEMBER,
   NAV_GROUPS,
@@ -356,7 +356,7 @@ function App() {
                   <OnboardGate onSessionExpired={handleLoginSuccess}>
                     <RequireAuth>
                       <StorageScopeGate>
-                        <DomainFilterProvider>
+                        <RouteDomainFilterProvider>
                           <PollyProvider>
                             <TourProvider>
                               <TourAutoStart demoMode={demoMode} />
@@ -375,440 +375,438 @@ function App() {
                               <div className="app-body">
                                 <SectionNav />
                                 <main>
-                                  {/* REQ-2277 (amended 2026-12-16): the Context pages that hide the system domains. */}
-                                  <SystemDomainsHiddenByRoute>
-                                    <PageErrorBoundary>
-                                      <Suspense fallback={<PageLoading />}>
-                                        <Routes>
-                                          <Route path="/" element={<HomeEntry />} />
-                                          <Route
-                                            path="/setup"
-                                            element={<Navigate to="/" replace />}
-                                          />
-                                          <Route
-                                            path="/sources"
-                                            element={
-                                              <CapabilityGate
-                                                capability="source_registration"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <SourcesPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/tables"
-                                            element={
-                                              // REQ-1944: a holder of a hiding right reaches it too.
-                                              <CapabilityGate
-                                                capability="table_registration"
-                                                anyOf={HIDING_RIGHTS}
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <TablesPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/relationships"
-                                            element={
-                                              <CapabilityGate
-                                                capability="create_relationship"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <RelationshipsPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/team"
-                                            element={
-                                              <CapabilityGate
-                                                capability="user_management"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <TeamPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/security"
-                                            element={<Navigate to="/security/roles" replace />}
-                                          />
-                                          <Route
-                                            path="/security/roles"
-                                            element={
-                                              <CapabilityGate
-                                                capability="access_config"
-                                                orCapability="user_management"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <SecurityRolesPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/security/rls"
-                                            element={
-                                              <CapabilityGate
-                                                capability="access_config"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <SecurityRlsPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/query"
-                                            element={
-                                              <CapabilityGate
-                                                capability="query_development"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <QueryPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/schema"
-                                            element={
-                                              <CapabilityGate
-                                                capability="query_development"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <Suspense fallback={<PageLoading />}>
-                                                  <SchemaExplorer />
-                                                </Suspense>
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/graph"
-                                            element={
-                                              <CapabilityGate
-                                                capability="query_development"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <GraphPage key="cypher" />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          {/* REQ-2135: the same visualizer, SPARQL's vocabulary in
+                                  <PageErrorBoundary>
+                                    <Suspense fallback={<PageLoading />}>
+                                      <Routes>
+                                        <Route path="/" element={<HomeEntry />} />
+                                        <Route
+                                          path="/setup"
+                                          element={<Navigate to="/" replace />}
+                                        />
+                                        <Route
+                                          path="/sources"
+                                          element={
+                                            <CapabilityGate
+                                              capability="source_registration"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <SourcesPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/tables"
+                                          element={
+                                            // REQ-1944: a holder of a hiding right reaches it too.
+                                            <CapabilityGate
+                                              capability="table_registration"
+                                              anyOf={HIDING_RIGHTS}
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <TablesPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/relationships"
+                                          element={
+                                            <CapabilityGate
+                                              capability="create_relationship"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <RelationshipsPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/team"
+                                          element={
+                                            <CapabilityGate
+                                              capability="user_management"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <TeamPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/security"
+                                          element={<Navigate to="/security/roles" replace />}
+                                        />
+                                        <Route
+                                          path="/security/roles"
+                                          element={
+                                            <CapabilityGate
+                                              capability="access_config"
+                                              orCapability="user_management"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <SecurityRolesPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/security/rls"
+                                          element={
+                                            <CapabilityGate
+                                              capability="access_config"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <SecurityRlsPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/query"
+                                          element={
+                                            <CapabilityGate
+                                              capability="query_development"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <QueryPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/schema"
+                                          element={
+                                            <CapabilityGate
+                                              capability="query_development"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <Suspense fallback={<PageLoading />}>
+                                                <SchemaExplorer />
+                                              </Suspense>
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/graph"
+                                          element={
+                                            <CapabilityGate
+                                              capability="query_development"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <GraphPage key="cypher" />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        {/* REQ-2135: the same visualizer, SPARQL's vocabulary in
                                             its sidebar; keyed apart so each keeps its own state. */}
-                                          <Route
-                                            path="/sparql"
-                                            element={
-                                              <CapabilityGate
-                                                capability="query_development"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <GraphPage key="sparql" language="sparql" />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/sql"
-                                            element={
-                                              <CapabilityGate
-                                                capability="query_development"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <SqlPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/nl"
-                                            element={
-                                              <CapabilityGate
-                                                capability="query_development"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <NlPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/grpc"
-                                            element={
-                                              <CapabilityGate
-                                                capability="query_development"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <GrpcPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/jsonapi"
-                                            element={
-                                              <CapabilityGate
-                                                capability="query_development"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <JsonApiPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/odata"
-                                            element={
-                                              <CapabilityGate
-                                                capability="query_development"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <ODataPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/openapi"
-                                            element={
-                                              <CapabilityGate
-                                                capability="query_development"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <OpenApiPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          {/* REQ-2071: the Python and Notebook tabs are shown by
+                                        <Route
+                                          path="/sparql"
+                                          element={
+                                            <CapabilityGate
+                                              capability="query_development"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <GraphPage key="sparql" language="sparql" />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/sql"
+                                          element={
+                                            <CapabilityGate
+                                              capability="query_development"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <SqlPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/nl"
+                                          element={
+                                            <CapabilityGate
+                                              capability="query_development"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <NlPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/grpc"
+                                          element={
+                                            <CapabilityGate
+                                              capability="query_development"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <GrpcPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/jsonapi"
+                                          element={
+                                            <CapabilityGate
+                                              capability="query_development"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <JsonApiPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/odata"
+                                          element={
+                                            <CapabilityGate
+                                              capability="query_development"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <ODataPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/openapi"
+                                          element={
+                                            <CapabilityGate
+                                              capability="query_development"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <OpenApiPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        {/* REQ-2071: the Python and Notebook tabs are shown by
                                           DataScienceHost below, which keeps them alive between
                                           visits; their routes only gate them. */}
-                                          {["/python", "/notebook"].map((path) => (
-                                            <Route
-                                              key={path}
-                                              path={path}
-                                              element={
-                                                <CapabilityGate
-                                                  capability="query_development"
-                                                  fallback={<NotAuthorized />}
-                                                >
-                                                  {null}
-                                                </CapabilityGate>
-                                              }
-                                            />
-                                          ))}
+                                        {["/python", "/notebook"].map((path) => (
                                           <Route
-                                            path="/science"
-                                            element={<Navigate to="/python" replace />}
-                                          />
-                                          <Route
-                                            path="/explore"
+                                            key={path}
+                                            path={path}
                                             element={
                                               <CapabilityGate
                                                 capability="query_development"
                                                 fallback={<NotAuthorized />}
                                               >
-                                                <McpExplorePage />
+                                                {null}
                                               </CapabilityGate>
                                             }
                                           />
-                                          <Route
-                                            path="/views"
-                                            element={
-                                              <CapabilityGate
-                                                capability="create_view"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <ViewsPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          {/* REQ-2259: Context Health, the steward summary and the health cards. */}
-                                          <Route
-                                            path="/context/health"
-                                            element={
-                                              <CapabilityGate
-                                                capability="glossary_read"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <ContextHealthPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          {/* REQ-2259: the read-only Glossary, approved terms only. */}
-                                          <Route
-                                            path="/context/glossary"
-                                            element={
-                                              <CapabilityGate
-                                                capability="glossary_read"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <GlossaryPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          {/* REQ-2259, REQ-1590: the glossary has its own read right; curation inside asks glossary_rw. */}
-                                          <Route
-                                            path="/context/ontology"
-                                            element={
-                                              <CapabilityGate
-                                                capability="glossary_read"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <OntologyPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          {/* REQ-2259: Metrics, Tags and Classification, read-only; editing stays where it is. */}
-                                          <Route
-                                            path="/context/metrics"
-                                            element={
-                                              <CapabilityGate
-                                                capability="glossary_read"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <ContextMetricsPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/context/tags"
-                                            element={
-                                              <CapabilityGate
-                                                capability="glossary_read"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <ContextTagsPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/context/classification"
-                                            element={
-                                              <CapabilityGate
-                                                capability="glossary_read"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <ContextClassificationPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          {/* REQ-2281: Entities. The page's data is the Entities domain's: the server
+                                        ))}
+                                        <Route
+                                          path="/science"
+                                          element={<Navigate to="/python" replace />}
+                                        />
+                                        <Route
+                                          path="/explore"
+                                          element={
+                                            <CapabilityGate
+                                              capability="query_development"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <McpExplorePage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/views"
+                                          element={
+                                            <CapabilityGate
+                                              capability="create_view"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <ViewsPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        {/* REQ-2259: Context Health, the steward summary and the health cards. */}
+                                        <Route
+                                          path="/context/health"
+                                          element={
+                                            <CapabilityGate
+                                              capability="glossary_read"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <ContextHealthPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        {/* REQ-2259: the read-only Glossary, approved terms only. */}
+                                        <Route
+                                          path="/context/glossary"
+                                          element={
+                                            <CapabilityGate
+                                              capability="glossary_read"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <GlossaryPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        {/* REQ-2259, REQ-1590: the glossary has its own read right; curation inside asks glossary_rw. */}
+                                        <Route
+                                          path="/context/ontology"
+                                          element={
+                                            <CapabilityGate
+                                              capability="glossary_read"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <OntologyPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        {/* REQ-2259: Metrics, Tags and Classification, read-only; editing stays where it is. */}
+                                        <Route
+                                          path="/context/metrics"
+                                          element={
+                                            <CapabilityGate
+                                              capability="glossary_read"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <ContextMetricsPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/context/tags"
+                                          element={
+                                            <CapabilityGate
+                                              capability="glossary_read"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <ContextTagsPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/context/classification"
+                                          element={
+                                            <CapabilityGate
+                                              capability="glossary_read"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <ContextClassificationPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        {/* REQ-2281: Entities. The page's data is the Entities domain's: the server
                                               answers only a caller reaching it. */}
-                                          <Route
-                                            path="/context/search"
-                                            element={
-                                              <CapabilityGate
-                                                capability="catalog_read"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <SearchPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/context/entities"
-                                            element={
-                                              <CapabilityGate
-                                                capability="glossary_read"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <EntitiesPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          {/* REQ-2259, REQ-2185: Documents is the reference library. */}
-                                          <Route
-                                            path="/context/documents"
-                                            element={
-                                              <CapabilityGate
-                                                capability="glossary_read"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <LibraryPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          {/* REQ-2259, REQ-2247: moved out of Admin, rights unchanged. */}
-                                          <Route
-                                            path="/context/sync"
-                                            element={
-                                              <CapabilityGate
-                                                capability="org_settings"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <ContextSyncPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/metrics"
-                                            element={
-                                              <CapabilityGate
-                                                capability="create_view"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <MetricsPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/data-products"
-                                            element={
-                                              <CapabilityGate
-                                                capability="data_product_read"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <DataProductsPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/commands"
-                                            element={
-                                              // Commands are model artifacts authored beside views and
-                                              // metrics, and the endpoints behind them require no capability
-                                              // of their own — so they are gated with the rest of the Model
-                                              // group. `admin` is the platform wildcard, which no org role
-                                              // carries (rights.py PLATFORM_BYPASS_CAPABILITIES).
-                                              <CapabilityGate
-                                                capability="table_registration"
-                                                orCapability="command_execution"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <CommandsPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          <Route
-                                            path="/actions"
-                                            element={<Navigate to="/commands" replace />}
-                                          />
-                                          <Route
-                                            path="/lineage"
-                                            element={
-                                              // REQ-1160, REQ-1628: lineage is governance metadata; the page
-                                              // asks what its endpoints ask, view_governance.
-                                              <CapabilityGate
-                                                capability="view_governance"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <LineagePage />
-                                              </CapabilityGate>
-                                            }
-                                          />
+                                        <Route
+                                          path="/context/search"
+                                          element={
+                                            <CapabilityGate
+                                              capability="catalog_read"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <SearchPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/context/entities"
+                                          element={
+                                            <CapabilityGate
+                                              capability="glossary_read"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <EntitiesPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        {/* REQ-2259, REQ-2185: Documents is the reference library. */}
+                                        <Route
+                                          path="/context/documents"
+                                          element={
+                                            <CapabilityGate
+                                              capability="glossary_read"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <LibraryPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        {/* REQ-2259, REQ-2247: moved out of Admin, rights unchanged. */}
+                                        <Route
+                                          path="/context/sync"
+                                          element={
+                                            <CapabilityGate
+                                              capability="org_settings"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <ContextSyncPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/metrics"
+                                          element={
+                                            <CapabilityGate
+                                              capability="create_view"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <MetricsPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/data-products"
+                                          element={
+                                            <CapabilityGate
+                                              capability="data_product_read"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <DataProductsPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/commands"
+                                          element={
+                                            // Commands are model artifacts authored beside views and
+                                            // metrics, and the endpoints behind them require no capability
+                                            // of their own — so they are gated with the rest of the Model
+                                            // group. `admin` is the platform wildcard, which no org role
+                                            // carries (rights.py PLATFORM_BYPASS_CAPABILITIES).
+                                            <CapabilityGate
+                                              capability="table_registration"
+                                              orCapability="command_execution"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <CommandsPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        <Route
+                                          path="/actions"
+                                          element={<Navigate to="/commands" replace />}
+                                        />
+                                        <Route
+                                          path="/lineage"
+                                          element={
+                                            // REQ-1160, REQ-1628: lineage is governance metadata; the page
+                                            // asks what its endpoints ask, view_governance.
+                                            <CapabilityGate
+                                              capability="view_governance"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <LineagePage />
+                                            </CapabilityGate>
+                                          }
+                                        />
 
-                                          {/* REQ-1327: every member sees the requests it made and decides those whose
+                                        {/* REQ-1327: every member sees the requests it made and decides those whose
                                     own right it holds; the server's list asks no capability, so neither does the page. */}
-                                          <Route
-                                            path="/admin/requests"
-                                            element={
-                                              <CapabilityGate
-                                                capability={EVERY_MEMBER}
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <RequestsPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          {/* Docs reader — ungated, available to every role (bundled + live fallback) */}
-                                          {/* REQ-1276: where an org create lands, on the org's own host. */}
-                                          <Route path="/welcome" element={<OrgWelcomePage />} />
-                                          <Route path="/docs" element={<DocsPage />} />
-                                          <Route path="/admin" element={<AdminEntry />} />
-                                          {/* REQ-1337: each admin route names the RIGHT it needs, never a role name. The
+                                        <Route
+                                          path="/admin/requests"
+                                          element={
+                                            <CapabilityGate
+                                              capability={EVERY_MEMBER}
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <RequestsPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        {/* Docs reader — ungated, available to every role (bundled + live fallback) */}
+                                        {/* REQ-1276: where an org create lands, on the org's own host. */}
+                                        <Route path="/welcome" element={<OrgWelcomePage />} />
+                                        <Route path="/docs" element={<DocsPage />} />
+                                        <Route path="/admin" element={<AdminEntry />} />
+                                        {/* REQ-1337: each admin route names the RIGHT it needs, never a role name. The
                       deployment-wide settings surfaces (encryption/auth providers, maintenance)
                       are the rows naming `platform_settings`, each asking the deployment check
                       with `cross_org` (routeRequirement, REQ-1327); administering other orgs
@@ -817,168 +815,164 @@ function App() {
                       REQ-1349 adds the two org-scoped rights: `org_settings` for surfaces whose
                       subject is the acting org (its AI/NL provider, domains,
                       approvals) and `observability` for read-only performance and health. */}
-                                          {(
-                                            [
-                                              ["/admin/overview", "observability"],
-                                              ["/admin/domains", "org_settings"],
-                                              ["/admin/secrets", "org_settings"], // REQ-1560: the org vault
-                                              // REQ-1560: a person's own vault is not a grant; the server's
-                                              // personal vault asks no capability, so every member reaches it.
-                                              ["/admin/my-secrets", EVERY_MEMBER],
-                                              // REQ-1327: a trigger runs a statement, so its page asks query_development.
-                                              ["/admin/scheduled-tasks", "query_development"],
-                                              ["/admin/org-engine", "org_settings"], // REQ-1412
-                                              ["/admin/encryption", "platform_settings"],
-                                              ["/admin/auth", "platform_settings"],
-                                              ["/admin/system-health", "observability"],
-                                              ["/admin/observability", "observability"],
-                                              [
-                                                "/admin/platform-observability",
-                                                "platform_settings",
-                                              ], // REQ-1327
-                                              // Deep-links onto the dashboard beside system health
-                                              // (REQ-1008), so it opens on the dashboard's own right.
-                                              ["/admin/mcp-server", "observability"],
-                                              ["/admin/orgs", "cross_org"],
-                                              ["/admin/ai-models", "org_settings"],
-                                              ["/admin/package-registries", "org_settings"], // REQ-1984
-                                              ["/admin/container-registries", "org_settings"], // REQ-2098
-                                              ["/admin/spark-cluster", "org_settings"], // REQ-2225
-                                              ["/admin/classification-kinds", "sensitive_data"], // REQ-2147, REQ-1327
-                                              ["/admin/reports", "observability"], // REQ-1386
-                                              ["/admin/security", "platform_settings"],
-                                              ["/admin/maintenance", "platform_settings"], // REQ-1466
-                                              ["/admin/deployment-settings", "platform_settings"], // REQ-1913
-                                              ["/admin/platform", "platform_settings"], // REQ-1922: regions and grants
-                                              ["/admin/regions", "org_settings"], // REQ-1922: the org's granted regions, read-only
-                                              ["/admin/billing", "org_settings"], // REQ-1469
-                                            ] as const
-                                          ).map(([path, capability]) => (
-                                            <Route
-                                              key={path}
-                                              path={path}
-                                              element={
-                                                sandboxReadable(path) && capability !== null ? (
-                                                  // REQ-1922: a demo sandbox reads it.
-                                                  <SandboxReadableGate
-                                                    capability={capability}
-                                                    andCapability={
-                                                      routeRequirement(capability).andCapability
-                                                    }
-                                                    fallback={<NotAuthorized />}
-                                                  >
-                                                    <AdminPage />
-                                                  </SandboxReadableGate>
-                                                ) : (
-                                                  <CapabilityGate
-                                                    {...routeRequirement(capability)}
-                                                    fallback={<NotAuthorized />}
-                                                  >
-                                                    <AdminPage />
-                                                  </CapabilityGate>
-                                                )
-                                              }
-                                            />
-                                          ))}
-                                          {/* REQ-1327: local users are the org's people, on Team. */}
+                                        {(
+                                          [
+                                            ["/admin/overview", "observability"],
+                                            ["/admin/domains", "org_settings"],
+                                            ["/admin/secrets", "org_settings"], // REQ-1560: the org vault
+                                            // REQ-1560: a person's own vault is not a grant; the server's
+                                            // personal vault asks no capability, so every member reaches it.
+                                            ["/admin/my-secrets", EVERY_MEMBER],
+                                            // REQ-1327: a trigger runs a statement, so its page asks query_development.
+                                            ["/admin/scheduled-tasks", "query_development"],
+                                            ["/admin/org-engine", "org_settings"], // REQ-1412
+                                            ["/admin/encryption", "platform_settings"],
+                                            ["/admin/auth", "platform_settings"],
+                                            ["/admin/system-health", "observability"],
+                                            ["/admin/observability", "observability"],
+                                            ["/admin/platform-observability", "platform_settings"], // REQ-1327
+                                            // Deep-links onto the dashboard beside system health
+                                            // (REQ-1008), so it opens on the dashboard's own right.
+                                            ["/admin/mcp-server", "observability"],
+                                            ["/admin/orgs", "cross_org"],
+                                            ["/admin/ai-models", "org_settings"],
+                                            ["/admin/package-registries", "org_settings"], // REQ-1984
+                                            ["/admin/container-registries", "org_settings"], // REQ-2098
+                                            ["/admin/spark-cluster", "org_settings"], // REQ-2225
+                                            ["/admin/classification-kinds", "sensitive_data"], // REQ-2147, REQ-1327
+                                            ["/admin/reports", "observability"], // REQ-1386
+                                            ["/admin/security", "platform_settings"],
+                                            ["/admin/maintenance", "platform_settings"], // REQ-1466
+                                            ["/admin/deployment-settings", "platform_settings"], // REQ-1913
+                                            ["/admin/platform", "platform_settings"], // REQ-1922: regions and grants
+                                            ["/admin/regions", "org_settings"], // REQ-1922: the org's granted regions, read-only
+                                            ["/admin/billing", "org_settings"], // REQ-1469
+                                          ] as const
+                                        ).map(([path, capability]) => (
                                           <Route
-                                            path="/admin/local-users"
+                                            key={path}
+                                            path={path}
                                             element={
-                                              <Navigate to="/team?section=local-users" replace />
+                                              sandboxReadable(path) && capability !== null ? (
+                                                // REQ-1922: a demo sandbox reads it.
+                                                <SandboxReadableGate
+                                                  capability={capability}
+                                                  andCapability={
+                                                    routeRequirement(capability).andCapability
+                                                  }
+                                                  fallback={<NotAuthorized />}
+                                                >
+                                                  <AdminPage />
+                                                </SandboxReadableGate>
+                                              ) : (
+                                                <CapabilityGate
+                                                  {...routeRequirement(capability)}
+                                                  fallback={<NotAuthorized />}
+                                                >
+                                                  <AdminPage />
+                                                </CapabilityGate>
+                                              )
                                             }
                                           />
-                                          {/* REQ-1922, REQ-1327: the deployment's engine is the platform's; where the
+                                        ))}
+                                        {/* REQ-1327: local users are the org's people, on Team. */}
+                                        <Route
+                                          path="/admin/local-users"
+                                          element={
+                                            <Navigate to="/team?section=local-users" replace />
+                                          }
+                                        />
+                                        {/* REQ-1922, REQ-1327: the deployment's engine is the platform's; where the
                                     org has regions, the engines assigned to it are read by the org. */}
-                                          <Route
-                                            path="/admin/federation-engine"
-                                            element={
-                                              <RegionReadableGate
-                                                requirement={routeRequirement("platform_settings")}
-                                                regionsCapability="org_settings"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <AdminPage />
-                                              </RegionReadableGate>
-                                            }
-                                          />
-                                          {/* REQ-1573, REQ-2155: environments have their own rights --
+                                        <Route
+                                          path="/admin/federation-engine"
+                                          element={
+                                            <RegionReadableGate
+                                              requirement={routeRequirement("platform_settings")}
+                                              regionsCapability="org_settings"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <AdminPage />
+                                            </RegionReadableGate>
+                                          }
+                                        />
+                                        {/* REQ-1573, REQ-2155: environments have their own rights --
                                     managing any (org_admin) or the ones the caller owns (a
                                     developer); either opens the page. */}
-                                          <Route
-                                            path="/admin/environments"
-                                            element={
-                                              <CapabilityGate
-                                                capability="environment_management"
-                                                orCapability="environment_owned_management"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <AdminPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          {/* REQ-1327: an import writes objects of several layers, so any one of
+                                        <Route
+                                          path="/admin/environments"
+                                          element={
+                                            <CapabilityGate
+                                              capability="environment_management"
+                                              orCapability="environment_owned_management"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <AdminPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        {/* REQ-1327: an import writes objects of several layers, so any one of
                                     their rights opens the page; applying checks each one's own. */}
-                                          <Route
-                                            path="/admin/import"
-                                            element={
-                                              <CapabilityGate
-                                                {...IMPORT_SURFACE}
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <AdminPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          {/* REQ-1374, REQ-1944: tags are edited by a table editor or a holder of
+                                        <Route
+                                          path="/admin/import"
+                                          element={
+                                            <CapabilityGate
+                                              {...IMPORT_SURFACE}
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <AdminPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        {/* REQ-1374, REQ-1944: tags are edited by a table editor or a holder of
                                     sensitive_data, the rights the tag mutations ask. */}
-                                          <Route
-                                            path="/admin/tags"
-                                            element={
-                                              <CapabilityGate
-                                                capability="table_registration"
-                                                orCapability="sensitive_data"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <AdminPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          {/* REQ-1327: the org's cache settings are org_settings, the
+                                        <Route
+                                          path="/admin/tags"
+                                          element={
+                                            <CapabilityGate
+                                              capability="table_registration"
+                                              orCapability="sensitive_data"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <AdminPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        {/* REQ-1327: the org's cache settings are org_settings, the
                                     operations on its materialized views table_registration. Each
                                     tab shows only to a holder of its own right. */}
-                                          <Route
-                                            path="/admin/cache"
-                                            element={
-                                              <CapabilityGate
-                                                capability="org_settings"
-                                                orCapability="table_registration"
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <AdminPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                          {/* REQ-1576, REQ-1923: the mail Provisa sends is the platform's
+                                        <Route
+                                          path="/admin/cache"
+                                          element={
+                                            <CapabilityGate
+                                              capability="org_settings"
+                                              orCapability="table_registration"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <AdminPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                        {/* REQ-1576, REQ-1923: the mail Provisa sends is the platform's
                                     (the deployment check, platform_settings and cross_org); the
                                     mail platforms sources sign in to are the organisation's
                                     (org_settings). Either opens the page; each half shows only to a
                                     holder of its own right. */}
-                                          <Route
-                                            path="/admin/email"
-                                            element={
-                                              <CapabilityGate
-                                                capability="org_settings"
-                                                orAllOf={["platform_settings", "cross_org"]}
-                                                fallback={<NotAuthorized />}
-                                              >
-                                                <AdminPage />
-                                              </CapabilityGate>
-                                            }
-                                          />
-                                        </Routes>
-                                      </Suspense>
-                                    </PageErrorBoundary>
-                                  </SystemDomainsHiddenByRoute>
+                                        <Route
+                                          path="/admin/email"
+                                          element={
+                                            <CapabilityGate
+                                              capability="org_settings"
+                                              orAllOf={["platform_settings", "cross_org"]}
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <AdminPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
+                                      </Routes>
+                                    </Suspense>
+                                  </PageErrorBoundary>
                                   <Suspense fallback={null}>
                                     <DataScienceHost />
                                   </Suspense>
@@ -992,7 +986,7 @@ function App() {
                               <LicenseBadge />
                             </TourProvider>
                           </PollyProvider>
-                        </DomainFilterProvider>
+                        </RouteDomainFilterProvider>
                       </StorageScopeGate>
                     </RequireAuth>
                   </OnboardGate>
