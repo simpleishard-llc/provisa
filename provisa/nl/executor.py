@@ -239,12 +239,46 @@ async def _execute_sql(query: str, role: str, app_state: Any, deliver: "Delivery
     # Route through the ONE raw-SQL pipeline (execute_sql_batch → _govern_and_route → _execute_plan)
     # — the exact entrypoint /data/sql uses — so governance, API-table hydration/materialization,
     # and cache rewrites all apply exactly as they do for Explore/SQL running the same query text.
-    from provisa.executor.money_typing import money_rows
     from provisa.pgwire._pipeline import execute_sql_batch
 
     result = await execute_sql_batch(query, role, app_state, deliver=deliver, buffered=True)
+    return await _sql_answer(result)
+
+
+async def execute_own_sql(
+    tree: Any, role: str, app_state: Any, *, shown: str, deliver: "Delivery | None"
+) -> dict:  # REQ-266, REQ-357
+    """Run ``tree``, a SQL statement Provisa wrote from a request it judged (strict NL's compiled
+    GraphQL, REQ-603), as :func:`execute` runs the SQL branch's text: governed as ``role`` in the
+    one pipeline, its rows the answer. It is governed as Provisa's own statement, so the names
+    governance wrote into it (its governed relations' ``_provisa_source``) are not refused as a
+    client's (REQ-266); its provisa-params values are bound, never written into it. ``shown``:
+    its text as the panel shows it; the hints written ahead of it there are its hints, read as
+    the SQL branch reads them from that text (``own_statement.hint_lines``)."""
+    from provisa.compiler.params import params_of
+    from provisa.pgwire._pipeline import _execute_plan
+    from provisa.pgwire.own_statement import govern_own_statement, hint_lines
+
+    plan = await govern_own_statement(
+        tree,
+        role,
+        params=params_of(tree) or None,
+        answer=True,
+        deliver=deliver,
+        hints=hint_lines(shown),
+    )
+    result = await _execute_plan(plan, app_state)
+    result.result_shape = plan.result_shape
+    return await _sql_answer(result)
+
+
+async def _sql_answer(result: "QueryResult") -> dict:
+    """The SQL branch's answer from its statement's ``result``: its rows, or the handle of the
+    delivery that sent them to the results store (REQ-1194)."""
+    from provisa.executor.money_typing import money_rows
+
     if result.redirect is not None:
-        raise _Delivered(result.redirect)
+        return {"redirect": result.redirect}
     columns = list(result.column_names)
     rows = await money_rows(result, result.result_shape)
     return {"columns": columns, "rows": rows}

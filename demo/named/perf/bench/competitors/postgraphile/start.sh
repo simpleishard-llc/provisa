@@ -8,11 +8,23 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 #
-# PostGraphile at container start: with OpenTelemetry (otel.mjs) when BENCH_OTEL is on (REQ-2403;
-# unset is off, as in switches.mjs), plain otherwise.
+# PostGraphile at container start, under PM2 in cluster mode (REQ-2396, amended 2026-12-15
+# 81c82cd1a7): pm2-runtime with pm2.config.cjs, its instances (-i) the logical CPUs of the container's cpuset
+# (nproc reads the affinity mask), the instances sharing one port; an instance that exits is not
+# started again. Each instance's pool is BENCH_POOL_MAX connections (graphile.config.mjs), which the
+# bench sets so the instances together hold the pool the other products hold. With OpenTelemetry
+# (otel.mjs) when BENCH_OTEL is on (REQ-2403; unset is off, as in switches.mjs), plain otherwise.
 set -eu
+: "${BENCH_POOL_MAX:?BENCH_POOL_MAX is not set: each instance's pool is the bench's to size}"
 case "${BENCH_OTEL:-off}" in
-  on) exec node --import ./otel.mjs node_modules/.bin/postgraphile -C graphile.config.mjs ;;
-  off) exec node node_modules/.bin/postgraphile -C graphile.config.mjs ;;
+  on) BENCH_NODE_ARGS="--import ./otel.mjs" ;;
+  off) BENCH_NODE_ARGS="" ;;
   *) echo "BENCH_OTEL is \"$BENCH_OTEL\": expected on or off" >&2; exit 2 ;;
 esac
+BENCH_INSTANCES=$(nproc)
+export BENCH_INSTANCES BENCH_NODE_ARGS
+echo "PM2 cluster mode: $BENCH_INSTANCES instances, pool $BENCH_POOL_MAX each"
+# The count is pm2.config.cjs's "instances", the setting -i gives on the command line: PM2 takes a
+# file's count from the file, and pm2-runtime 7.1.4 hands a -i given beside a file to the app as its
+# arguments (the fourth smoke: "Unknown arguments: i, start, pm2.config.cjs").
+exec node_modules/.bin/pm2-runtime start pm2.config.cjs

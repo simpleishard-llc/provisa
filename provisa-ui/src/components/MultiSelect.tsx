@@ -68,6 +68,7 @@ export function MultiSelect({
   error,
   onBlur,
   ref,
+  role,
   "aria-labelledby": labelledBy,
   "aria-description": ariaDescription,
 }: {
@@ -95,6 +96,10 @@ export function MultiSelect({
   error?: ReactNode;
   onBlur?: () => void;
   ref?: Ref<HTMLInputElement>;
+  /** REQ-2115 (#434): "combobox" gives the input the ARIA combobox role. Mantine gives it the
+   * listbox it opens (aria-haspopup, aria-controls) but no role, so assistive technology reads it
+   * as a text box. */
+  role?: "combobox";
   "aria-labelledby"?: string;
   "aria-description"?: string;
 }) {
@@ -161,6 +166,7 @@ export function MultiSelect({
       error={error}
       onBlur={onBlur}
       ref={ref}
+      role={role}
       // Callers historically render this with no visible label; supply an
       // accessible name so the combobox is never anonymous to screen readers.
       aria-labelledby={labelledBy}

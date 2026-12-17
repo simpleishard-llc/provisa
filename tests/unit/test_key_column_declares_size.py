@@ -191,7 +191,7 @@ async def test_the_mcp_table_tools_are_held_to_it(plane: Database) -> None:  # n
 # ------------------------------------------------------------------------------- a relationship
 
 
-async def _retype(db_: Database, table: str, column: str, data_type: str, **kw: Any) -> None:
+async def _retype(db_: Database, table: str, column: str, data_type: str | None, **kw: Any) -> None:
     async with db_.acquire() as conn:
         held = await table_repo.find_by_table_name(conn, table)
         assert held is not None
@@ -264,6 +264,17 @@ async def test_a_relationship_keyed_on_a_numeric_with_no_size_is_refused(
     assert await _related(related) == []
     await _retype(related, table, column, "numeric(10,0)")
     saved = await _relate(**fields)
+    assert saved.success, saved.message
+
+
+async def test_a_key_column_of_no_recorded_type_is_no_unsized_numeric(
+    related: Database,  # noqa: F811
+) -> None:
+    """A registered column's type is nullable (schema.sql ``table_columns.data_type``): a key
+    column whose type was never recorded is not a numeric, so it lacks no size and the
+    relationship keyed on it saves."""
+    await _retype(related, "customers", "id", None)
+    saved = await _relate()
     assert saved.success, saved.message
 
 

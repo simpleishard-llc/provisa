@@ -557,7 +557,7 @@ describe("EntitiesPage", () => {
       "true",
     );
     const sectionsOf: Record<string, string[]> = {
-      overview: ["entity-read-party", "entity-scan-detail-party"],
+      overview: ["entity-read-party", "entity-defined", "entity-scan-detail-party"],
       sources: ["entity-groundings", "entity-canonical"],
       matching: [
         "entity-normalization",
@@ -893,7 +893,7 @@ describe("EntitiesPage", () => {
     const user = userEvent.setup();
     render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
     await user.click(await screen.findByTestId("entity-edit-party"));
-    const rules = await screen.findByRole("textbox", { name: "e164_phone rules" });
+    const rules = await screen.findByRole("combobox", { name: "e164_phone rules" });
     await user.click(screen.getByTestId("entity-edit-submit"));
     expect(api.updateEntity).not.toHaveBeenCalled();
     expect(rules).toHaveAttribute("aria-invalid", "true");
@@ -948,7 +948,7 @@ describe("EntitiesPage", () => {
         hidden: true,
       }),
     );
-    const rules = await screen.findByRole("textbox", { name: "e164_phone rules" });
+    const rules = await screen.findByRole("combobox", { name: "e164_phone rules" });
     await user.click(screen.getByTestId("entity-edit-submit"));
     expect(api.updateEntity).not.toHaveBeenCalled();
     await user.click(rules);

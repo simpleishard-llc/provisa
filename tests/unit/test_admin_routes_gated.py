@@ -81,6 +81,7 @@ GATE_NAMES = frozenset(
         "_require_join_requester",  # REQ-1250: a Firebase sign-in; the requester is the caller
         "_suggester",  # REQ-2180: any signed-in user may suggest; raises 401 for anonymous callers
         "_requester",  # REQ-2340: any signed-in user may ask; raises 401 for anonymous callers
+        "_channel_person",  # REQ-2411: a channel is a signed-in person's; 401 for anonymous
         "_require_services_token",  # REQ-2106: PAT-in-path; the token IS the credential
     }
 )

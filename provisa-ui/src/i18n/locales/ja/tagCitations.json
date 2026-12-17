@@ -35,6 +35,8 @@
     "citationsLabel": "引用",
     "neededForCoverage": "必須",
     "definitionLabel": "定義の出典",
-    "definitionDesc": "このタグを定義する文書とセクション。1 つの割り当てに対する引用は、その割り当てに付けます。"
+    "definitionDesc": "このタグを定義する文書とセクション。1 つの割り当てに対する引用は、その割り当てに付けます。",
+    "definedLoading": "定義しているセクションを読み込み中…",
+    "definedNone": "まだこれを定義する文書セクションはありません"
   }
 }

@@ -71,7 +71,9 @@ import competitor_limits as cl
 import competitor_stack as cs
 import competitor_volume as cv
 import configurations as cf
+import cores
 import first_compile as fc
+import loadgen
 import mixed_workload as mw
 
 CONCURRENCY = (1, 4, 16, 64)
@@ -88,6 +90,9 @@ ERROR_SAMPLES = 3
 # The bytes of an answer's ends read for a GraphQL ``errors`` member, which a product may put
 # before or after ``data``.
 ERRORS_SCAN = 4096
+# The saturating warm-up that proves every product uses every CPU it is given (cores.py): the forms
+# up to this many rows.
+CORES_SIZE = 100
 # A volume form, one of first_compile's shapes of it (a suffixed id) or a mixed-workload filter
 # form (mixed_workload.filter_form): exactly its N rows.
 VOLUME_FORM = re.compile(r"^(trips|zone_trips|zone_filter)_\d+(\.\w+)?$")
@@ -558,7 +563,9 @@ def measure_product(
 
 
 def run_all(args: argparse.Namespace) -> int:
-    with cs.Stack(args) as stack:
+    # Every product holds its pools open beside the others (frozen while one runs alone), the Node
+    # servers one a process (REQ-2396: one process a CPU): past PostgreSQL's 200 of PG_SETTINGS.
+    with cs.Stack(args, (f"max_connections={cs.MAX_CONNECTIONS}",)) as stack:
         _time_stack(stack, args)
     return 0
 
@@ -567,11 +574,12 @@ def _time_stack(stack: cs.Stack, args: argparse.Namespace) -> None:
     out, plan = stack.out, stack.plan
     for name in cc.PRODUCTS:
         stack.bring_up(cf.configuration(name, args.configuration))
+    zone = cv.busiest_zone(stack.dsn, max(cv.SIZES))
+    prove_cores(stack, args.product or cc.PRODUCTS, zone, args)
     facts = stack.facts()
     limits = cl.facts(stack.dsn, stack.containers(), stack.cgroups["provisa"], args.mem_limit)
     facts["limits"] = limits
     (out / "facts.json").write_text(json.dumps(facts, indent=2))
-    zone = cv.busiest_zone(stack.dsn, max(cv.SIZES))
     forms = forms_under_test(zone, args.sizes)
     startup = fc.startup_form(args.compile_size)
     shapes = fc.compile_shapes(zone, args.compile_size, args.compile_shapes)
@@ -649,6 +657,27 @@ def _time_stack(stack: cs.Stack, args: argparse.Namespace) -> None:
                 "mixed": mixed,
             }
             (out / "timing.json").write_text(json.dumps(result, indent=2))
+    stack.thaw()
+
+
+def prove_cores(
+    stack: cs.Stack, products: Sequence[str], zone: int, args: argparse.Namespace
+) -> None:
+    """Before anything is timed, each product alone in a saturating warm-up of the volume forms up
+    to ``CORES_SIZE`` rows (or the smallest size, when every one is larger): a CPU of its cpuset it
+    left idle stops the run (cores.py)."""
+    sizes = [n for n in args.sizes if n <= max(CORES_SIZE, min(args.sizes))]
+    forms = forms_under_test(zone, sizes)
+    binary = loadgen.build(stack.out.resolve())
+    for name in products:
+        stack.run_alone(name)
+        stack.settle(name)
+        url, headers = stack.url(name), cc.headers_for(name)
+        sent = [
+            loadgen.Sent(loadgen.request_bytes(url, request_body(f, name, "uncached"), headers))
+            for f in forms
+        ]
+        stack.saturate(name, binary, sent, args.cores_s)
     stack.thaw()
 
 
@@ -779,6 +808,21 @@ def throughput_rows(result: Mapping[str, Any]) -> list[str]:
     return lines
 
 
+def report(
+    result: Mapping[str, Any],
+    tables: Sequence[tuple[str, Callable[[Mapping[str, Any]], list[str]]]],
+) -> str:
+    """Each table under its title, and under each the cores every product was proven on."""
+    proven = cores.lines([cores.of_part(result["facts"])])
+    return "\n\n".join(
+        [heading(result)]
+        + [
+            f"### {t}\n\n" + "\n".join(cores.under_tables(rows(result), proven))
+            for t, rows in tables
+        ]
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -798,6 +842,12 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--window-s", type=float, default=WINDOW_S)
     run.add_argument("--compile-shapes", type=int, default=COMPILE_SHAPES)
     run.add_argument("--compile-size", type=int, default=COMPILE_SIZE)
+    run.add_argument(
+        "--cores-s",
+        type=float,
+        default=5.0,
+        help="the saturating warm-up that proves every product uses every CPU it is given",
+    )
     mw.add_arguments(run)
     tables = sub.add_parser("tables", help="the markdown tables of a timing.json")
     tables.add_argument("timing_json")
@@ -818,11 +868,7 @@ def main(argv: list[str] | None = None) -> int:
             (f"Mixed workload by shape and rows ({mw.INTERNAL})", mw.cell_rows),
             (f"Mixed workload interference ({mw.INTERNAL})", mw.interference_rows),
         )
-        print(
-            "\n\n".join(
-                [heading(result)] + [f"### {t}\n\n" + "\n".join(rows(result)) for t, rows in tables]
-            )
-        )
+        print(report(result, tables))
         return 0
     return run_all(args)
 

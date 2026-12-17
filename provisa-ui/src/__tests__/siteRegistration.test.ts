@@ -21,26 +21,16 @@ import { generateKeyPairSync, verify } from "node:crypto";
 import path from "node:path";
 import { formPost } from "../test-utils/siteD1";
 
-// prettier-ignore
-// @ts-expect-error plain ESM outside the UI's tsconfig
 import { onRequestPost as register } from "../../../site/functions/api/register.js";
-// prettier-ignore
-// @ts-expect-error plain ESM outside the UI's tsconfig
 import {
   onRequestGet as registerConfirmPage,
   onRequestPost as registerConfirm,
 } from "../../../site/functions/api/register/confirm.js";
-// prettier-ignore
-// @ts-expect-error plain ESM outside the UI's tsconfig
 import { onRequestPost as subscribe } from "../../../site/functions/api/subscribe.js";
-// prettier-ignore
-// @ts-expect-error plain ESM outside the UI's tsconfig
 import {
   onRequestGet as subscribeConfirmPage,
   onRequestPost as subscribeConfirm,
 } from "../../../site/functions/api/subscribe/confirm.js";
-// prettier-ignore
-// @ts-expect-error plain ESM outside the UI's tsconfig
 import { canonicalPayload } from "../../../site/functions/_lib/license.js";
 
 const SITE = path.resolve(__dirname, "../../../site");
@@ -152,18 +142,18 @@ const REG = {
   machine_id: "m-123",
 };
 
-function post(handler: (c: unknown) => Promise<Response>, body: unknown) {
+function post(handler: typeof register, body: unknown) {
   return handler({ request: formPost("https://provisa.dev/api/x", body), env });
 }
 
 // Opening the emailed link: what a person, a mail security scanner or a link previewer does.
-function open(handler: (c: unknown) => Promise<Response>, route: string, token: string) {
+function open(handler: typeof register, route: string, token: string) {
   const request = new Request(`https://provisa.dev/api/${route}/confirm?token=${token}`);
   return handler({ request, env });
 }
 
 // Pressing Confirm on the page the link opens: the form POSTs the token.
-function click(handler: (c: unknown) => Promise<Response>, route: string, token: string) {
+function click(handler: typeof register, route: string, token: string) {
   const request = new Request(`https://provisa.dev/api/${route}/confirm`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
