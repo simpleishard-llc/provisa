@@ -119,7 +119,10 @@ def compose_file(ports: dict[str, int], tmp: Path) -> Path:
     services["mongodb"]["ports"] = [f"127.0.0.1:{ports['bench-mongodb']}:27017"]
     ch = services["clickhouse"]
     ch["volumes"] = []
-    ch["ports"] = [f"127.0.0.1:{ports['bench-clickhouse']}:8123"]
+    ch["ports"] = [
+        f"127.0.0.1:{ports['bench-clickhouse']}:8123",
+        f"127.0.0.1:{ports['bench-clickhouse-native']}:9000",  # native_port (issue #432)
+    ]
     neo = services["neo4j"]
     neo["volumes"] = []
     neo["environment"].update(
@@ -239,6 +242,7 @@ def _source_env(ports: dict[str, int]) -> dict[str, str]:
         "PROVISA_BENCH_POSTGRESQL_PORT": str(ports["bench-postgresql"]),
         "PROVISA_BENCH_CLICKHOUSE_HOST": "localhost",
         "PROVISA_BENCH_CLICKHOUSE_PORT": str(ports["bench-clickhouse"]),
+        "PROVISA_BENCH_CLICKHOUSE_NATIVE_PORT": str(ports["bench-clickhouse-native"]),
         "PROVISA_BENCH_MONGO_HOST": "localhost",
         "PROVISA_BENCH_MONGO_PORT": str(ports["bench-mongodb"]),
         "PROVISA_BENCH_NEO4J_HOST": "localhost",
@@ -899,7 +903,7 @@ def main() -> int:
 
     from provisa.core.port_lease import lease_ports
 
-    leased = lease_ports(6)
+    leased = lease_ports(7)
     ports = {
         "bench-postgresql": leased[0],
         "bench-clickhouse": leased[1],
@@ -907,6 +911,7 @@ def main() -> int:
         "neo4j-http": leased[3],
         "neo4j-bolt": leased[4],
         "mcp": leased[5],
+        "bench-clickhouse-native": leased[6],
     }
     project = f"provisa-benchproof-{os.getpid()}"
     tmp = Path(tempfile.mkdtemp(prefix="benchproof-"))

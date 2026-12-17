@@ -350,7 +350,7 @@ _STACK_ENV = ("PG_HOST", "PG_PORT", "PG_USER", "PG_PASSWORD", "PROVISA_HTTP_BASE
 def stack() -> Iterator[Stack]:
     from provisa.core.port_lease import lease_ports
 
-    leased = lease_ports(6)
+    leased = lease_ports(7)
     ports = {
         "bench-postgresql": leased[0],
         "bench-clickhouse": leased[1],
@@ -358,6 +358,7 @@ def stack() -> Iterator[Stack]:
         "neo4j-http": leased[3],
         "neo4j-bolt": leased[4],
         "mcp": leased[5],
+        "bench-clickhouse-native": leased[6],
     }
     project = f"provisa-benchfeat-{os.getpid()}"
     tmp = Path(tempfile.mkdtemp(prefix="benchfeat-"))
