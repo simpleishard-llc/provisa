@@ -95,7 +95,7 @@
     "fieldRoot": "Dossier dans la source",
     "rootHelp": "Un chemin sous le répertoire de la source. Laissé vide, tout le répertoire est lu.",
     "fieldRepository": "Dépôt",
-    "repositoryHelp": "L'adresse du dépôt : https://github.com/<owner>/<name>.",
+    "repositoryHelp": "L'adresse du dépôt : {{address}}.",
     "repositoryRequired": "Saisissez l'adresse du dépôt.",
     "fieldRef": "Branche ou tag",
     "refHelp": "Laissé vide, la branche par défaut du dépôt est lue.",

@@ -95,7 +95,7 @@
     "fieldRoot": "ソース内のフォルダー",
     "rootHelp": "ソースのディレクトリ配下のパス。空のままにするとディレクトリ全体を読み取ります。",
     "fieldRepository": "リポジトリ",
-    "repositoryHelp": "リポジトリのアドレス: https://github.com/<owner>/<name>.",
+    "repositoryHelp": "リポジトリのアドレス: {{address}}.",
     "repositoryRequired": "リポジトリのアドレスを入力してください。",
     "fieldRef": "ブランチまたはタグ",
     "refHelp": "空のままにするとリポジトリの既定のブランチを読み取ります。",

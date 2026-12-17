@@ -1133,6 +1133,11 @@
       "role_required": "請指定用於讀取帖子的角色",
       "sign_in_required": "登入後才能使用頻道",
       "statement_required": "帖子需包含其執行的陳述式"
+    },
+    "reference_library": {
+      "collection_in_use": "資料夾或存放庫 {{collection}} 正被 {{names}} 使用",
+      "collection_not_found": "參考庫中沒有資料夾或存放庫 {{collection}}",
+      "scan_running": "{{title}} 正在掃描；請在該掃描結束後重新掃描"
     }
   }
 }

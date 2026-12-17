@@ -112,6 +112,13 @@ def _refused(exc: library.LibraryRefused) -> ApiError:
     params: dict[str, Any] = {}
     if isinstance(exc, library.AlreadyInLibrary):
         params["document_id"] = exc.document_id
+    elif isinstance(exc, folders.CollectionNotFound):
+        params["collection"] = exc.collection_id
+    elif isinstance(exc, folders.ScanRunning):
+        params["title"] = exc.title
+    elif isinstance(exc, folders.CollectionInUse):
+        params["collection"] = exc.collection_id
+        params["names"] = exc.names
     return ApiError(exc.status, exc.code, str(exc), **params)
 
 

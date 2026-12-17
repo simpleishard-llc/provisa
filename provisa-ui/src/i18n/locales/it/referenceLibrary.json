@@ -95,7 +95,7 @@
     "fieldRoot": "Cartella nell'origine",
     "rootHelp": "Un percorso sotto la directory dell'origine. Se vuoto, viene letta l'intera directory.",
     "fieldRepository": "Repository",
-    "repositoryHelp": "L'indirizzo del repository: https://github.com/<owner>/<name>.",
+    "repositoryHelp": "L'indirizzo del repository: {{address}}.",
     "repositoryRequired": "Inserisci l'indirizzo del repository.",
     "fieldRef": "Branch o tag",
     "refHelp": "Se vuoto, viene letto il branch predefinito del repository.",

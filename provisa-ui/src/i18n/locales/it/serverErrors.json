@@ -1133,6 +1133,11 @@
       "role_required": "Indica il ruolo con cui leggere i post",
       "sign_in_required": "Accedi per usare i canali",
       "statement_required": "Un post contiene l'istruzione che ha eseguito"
+    },
+    "reference_library": {
+      "collection_in_use": "La cartella o il repository {{collection}} è usato da {{names}}",
+      "collection_not_found": "La libreria di riferimento non contiene alcuna cartella o repository {{collection}}",
+      "scan_running": "{{title}} è in fase di scansione; ripeti la scansione al termine di quella in corso"
     }
   }
 }

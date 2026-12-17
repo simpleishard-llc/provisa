@@ -1412,8 +1412,9 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
     Tag(
         id="identifier",
         description=(
-            "Column identifies its row's thing though it is not declared unique, such as a name -- "
-            "its table's class holds it"
+            "Identifies the thing each row stands for (such as an account), though the column is "
+            "not declared unique: a name, code or number. The table's class in the ontology lists "
+            "it as an identifier."
         ),
         applies_to=["column"],
         is_system=True,

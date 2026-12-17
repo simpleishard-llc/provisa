@@ -95,7 +95,7 @@
     "fieldRoot": "Map in de bron",
     "rootHelp": "Een pad onder de map van de bron. Leeg gelaten wordt de hele map gelezen.",
     "fieldRepository": "Repository",
-    "repositoryHelp": "Het adres van de repository: https://github.com/<owner>/<name>.",
+    "repositoryHelp": "Het adres van de repository: {{address}}.",
     "repositoryRequired": "Voer het adres van de repository in.",
     "fieldRef": "Branch of tag",
     "refHelp": "Leeg gelaten wordt de standaardbranch van de repository gelezen.",

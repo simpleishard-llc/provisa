@@ -95,7 +95,7 @@
     "fieldRoot": "Carpeta en el origen",
     "rootHelp": "Una ruta bajo el directorio del origen. Si se deja vacía, se lee todo el directorio.",
     "fieldRepository": "Repositorio",
-    "repositoryHelp": "La dirección del repositorio: https://github.com/<owner>/<name>.",
+    "repositoryHelp": "La dirección del repositorio: {{address}}.",
     "repositoryRequired": "Introduzca la dirección del repositorio.",
     "fieldRef": "Rama o etiqueta",
     "refHelp": "Si se deja vacío, se lee la rama predeterminada del repositorio.",

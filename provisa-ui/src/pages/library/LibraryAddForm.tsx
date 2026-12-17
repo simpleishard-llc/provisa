@@ -30,6 +30,10 @@ import { FormField, FormFooter, FormLayout } from "../../components/form/FormLay
 import { ACCEPT, useReaderOptions } from "./libraryParts";
 
 type Mode = "file" | "url" | "folder" | "github";
+
+/** A GitHub repository's address begins so; the form's placeholder and help show it. */
+const GITHUB = "https://github.com/";
+
 /** The source types a folder is read through (REQ-2389). */
 const FILES_TYPES = new Set(["files", "csv", "parquet"]);
 
@@ -162,11 +166,14 @@ export function LibraryAddForm({
       )}
       {mode === "github" && (
         <>
-          <FormField help={t("referenceLibrary.repositoryHelp")} size="long">
+          <FormField
+            help={t("referenceLibrary.repositoryHelp", { address: `${GITHUB}<owner>/<name>` })}
+            size="long"
+          >
             <TextInput
               label={t("referenceLibrary.fieldRepository")}
               data-testid="reflib-add-repository"
-              placeholder="https://github.com/"
+              placeholder={GITHUB}
               value={repository}
               onChange={(e) => setRepository(e.currentTarget.value)}
             />

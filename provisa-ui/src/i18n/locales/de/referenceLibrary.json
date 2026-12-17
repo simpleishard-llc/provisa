@@ -95,7 +95,7 @@
     "fieldRoot": "Ordner in der Quelle",
     "rootHelp": "Ein Pfad unter dem Verzeichnis der Quelle. Leer gelassen wird das ganze Verzeichnis gelesen.",
     "fieldRepository": "Repository",
-    "repositoryHelp": "Die Adresse des Repositorys: https://github.com/<owner>/<name>.",
+    "repositoryHelp": "Die Adresse des Repositorys: {{address}}.",
     "repositoryRequired": "Geben Sie die Adresse des Repositorys ein.",
     "fieldRef": "Branch oder Tag",
     "refHelp": "Leer gelassen wird der Standard-Branch des Repositorys gelesen.",

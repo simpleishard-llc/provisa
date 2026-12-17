@@ -95,7 +95,7 @@
     "fieldRoot": "來源中的資料夾",
     "rootHelp": "來源目錄下的路徑。留空則讀取整個目錄。",
     "fieldRepository": "儲存庫",
-    "repositoryHelp": "儲存庫地址：https://github.com/<owner>/<name>。",
+    "repositoryHelp": "儲存庫地址：{{address}}。",
     "repositoryRequired": "請輸入儲存庫地址。",
     "fieldRef": "分支或標籤",
     "refHelp": "留空則讀取儲存庫的預設分支。",

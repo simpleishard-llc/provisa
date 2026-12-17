@@ -95,7 +95,7 @@
     "fieldRoot": "Folder in the source",
     "rootHelp": "A path under the source's directory. Left empty, the whole directory is read.",
     "fieldRepository": "Repository",
-    "repositoryHelp": "The repository's address: https://github.com/<owner>/<name>.",
+    "repositoryHelp": "The repository's address: {{address}}.",
     "repositoryRequired": "Enter the repository's address.",
     "fieldRef": "Branch or tag",
     "refHelp": "Left empty, the repository's default branch is read.",

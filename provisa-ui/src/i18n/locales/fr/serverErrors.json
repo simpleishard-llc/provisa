@@ -1133,6 +1133,11 @@
       "role_required": "Indiquez le rôle sous lequel lire les publications",
       "sign_in_required": "Connectez-vous pour utiliser les canaux",
       "statement_required": "Une publication contient l'instruction qu'elle a exécutée"
+    },
+    "reference_library": {
+      "collection_in_use": "Le dossier ou dépôt {{collection}} est utilisé par {{names}}",
+      "collection_not_found": "La bibliothèque de référence ne contient aucun dossier ni dépôt {{collection}}",
+      "scan_running": "{{title}} est en cours d'analyse ; relancez l'analyse une fois celle-ci terminée"
     }
   }
 }

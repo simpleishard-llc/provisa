@@ -95,7 +95,7 @@
     "fieldRoot": "תיקייה במקור",
     "rootHelp": "נתיב מתחת לספריית המקור. אם נשאר ריק, כל הספרייה נקראת.",
     "fieldRepository": "מאגר",
-    "repositoryHelp": "כתובת המאגר: https://github.com/<owner>/<name>.",
+    "repositoryHelp": "כתובת המאגר: {{address}}.",
     "repositoryRequired": "הזינו את כתובת המאגר.",
     "fieldRef": "ענף או תג",
     "refHelp": "אם נשאר ריק, נקרא ענף ברירת המחדל של המאגר.",

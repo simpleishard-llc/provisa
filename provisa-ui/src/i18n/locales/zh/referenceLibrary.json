@@ -95,7 +95,7 @@
     "fieldRoot": "源中的文件夹",
     "rootHelp": "源目录下的路径。留空则读取整个目录。",
     "fieldRepository": "仓库",
-    "repositoryHelp": "仓库地址：https://github.com/<owner>/<name>。",
+    "repositoryHelp": "仓库地址：{{address}}。",
     "repositoryRequired": "请输入仓库地址。",
     "fieldRef": "分支或标签",
     "refHelp": "留空则读取仓库的默认分支。",

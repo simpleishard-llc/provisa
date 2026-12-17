@@ -95,7 +95,7 @@
     "fieldRoot": "Pasta na origem",
     "rootHelp": "Um caminho sob o diretório da origem. Se ficar vazio, o diretório inteiro é lido.",
     "fieldRepository": "Repositório",
-    "repositoryHelp": "O endereço do repositório: https://github.com/<owner>/<name>.",
+    "repositoryHelp": "O endereço do repositório: {{address}}.",
     "repositoryRequired": "Informe o endereço do repositório.",
     "fieldRef": "Branch ou tag",
     "refHelp": "Se ficar vazio, o branch padrão do repositório é lido.",

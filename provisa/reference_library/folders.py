@@ -64,6 +64,7 @@ class CollectionNotFound(library.LibraryRefused):
 
     def __init__(self, collection_id: int) -> None:
         super().__init__(f"the reference library holds no folder or repository {collection_id}")
+        self.collection_id = collection_id
 
 
 class ScanRunning(library.LibraryRefused):
@@ -72,6 +73,7 @@ class ScanRunning(library.LibraryRefused):
 
     def __init__(self, title: str) -> None:
         super().__init__(f"{title!r} is being scanned now; rescan it once that scan has ended")
+        self.title = title
 
 
 @dataclass(frozen=True)
@@ -169,7 +171,7 @@ def check_token(raw: Any) -> str | None:
         return None
     if not isinstance(raw, str) or _SECRET_PATTERN.fullmatch(raw.strip()) is None:
         raise library.LibraryRefused(
-            "a repository's token is a secret reference, such as ${secret:GITHUB_TOKEN}; "
+            "a repository's token is a secret reference, such as ${secret:NAME}; "
             "the token itself is never stored"
         )
     return raw.strip()
@@ -318,11 +320,16 @@ class CollectionInUse(library.LibraryRefused):
     code = "reference_library.collection_in_use"
     status = 409
 
+    def __init__(self, collection_id: int, names: str) -> None:
+        super().__init__(f"folder or repository {collection_id} is used by {names}")
+        self.collection_id = collection_id
+        self.names = names
+
 
 def _in_use(collection_id: int) -> Any:
     def refused(blocking: list[Any]) -> Exception:
         names = ", ".join(d.label or d.name or str(d.ref.id) for d in blocking)
-        return CollectionInUse(f"folder or repository {collection_id} is used by {names}")
+        return CollectionInUse(collection_id, names)
 
     return refused
 
