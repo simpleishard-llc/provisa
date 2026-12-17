@@ -24,6 +24,13 @@ on:
         description: Leave the run (draft release, attachments, PyPI, image pushes). False on a dry run.
         type: boolean
         required: true
+      prebuilt_run:
+        description: >-
+          The run whose prebuilt inputs this leg reads: empty for this run's, else the id of an
+          earlier run of build-dmg.yml for this version on this commit (build-dmg.yml legs).
+        type: string
+        required: false
+        default: ""
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -49,6 +56,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write   # attaches what it builds to the draft release
+      actions: read     # reads a leg not built in this run from another run
     needs: [metadata]
     steps:
       - name: Checkout
@@ -66,6 +74,8 @@ jobs:
         with:
           name: provisa-ui-dist
           path: provisa-ui/dist/
+          run-id: ${{ inputs.prebuilt_run || github.run_id }}
+          github-token: ${{ inputs.prebuilt_run != '' && github.token || '' }}
 
       # Obs images are NOT bundled in the AppImage (2GB asset limit); they ship as the
       # provisa-obs-images-<version>.tar.gz add-on.
@@ -75,6 +85,8 @@ jobs:
         with:
           name: trino-plugins
           path: trino/plugins/
+          run-id: ${{ inputs.prebuilt_run || github.run_id }}
+          github-token: ${{ inputs.prebuilt_run != '' && github.token || '' }}
 
       # provisa-notebook's build takes Pyodide from this directory, not from its CDN.
       - name: Pyodide downloads

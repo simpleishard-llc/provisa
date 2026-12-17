@@ -26,6 +26,13 @@ on:
         description: Leave the run (draft release, attachments, PyPI, image pushes). False on a dry run.
         type: boolean
         required: true
+      prebuilt_run:
+        description: >-
+          The run whose prebuilt inputs this leg reads: empty for this run's, else the id of an
+          earlier run of build-dmg.yml for this version on this commit (build-dmg.yml legs).
+        type: string
+        required: false
+        default: ""
     secrets:
       # Passed by name: the Developer ID certificate and the notarization account. Absent, the installer is built unsigned.
       APPLE_CERT_P12_BASE64:
@@ -188,12 +195,16 @@ jobs:
         with:
           name: docker-images-obs
           path: packaging/macos/obs-images/
+          run-id: ${{ inputs.prebuilt_run || github.run_id }}
+          github-token: ${{ inputs.prebuilt_run != '' && github.token || '' }}
 
       - name: Download Calcite plugins
         uses: actions/download-artifact@v4
         with:
           name: trino-plugins
           path: trino/plugins/
+          run-id: ${{ inputs.prebuilt_run || github.run_id }}
+          github-token: ${{ inputs.prebuilt_run != '' && github.token || '' }}
 
       - name: Import Apple signing certificate
         uses: ./.github/actions/apple-signing
@@ -236,12 +247,16 @@ jobs:
         with:
           name: docker-images-demo
           path: packaging/macos/demo-images/
+          run-id: ${{ inputs.prebuilt_run || github.run_id }}
+          github-token: ${{ inputs.prebuilt_run != '' && github.token || '' }}
 
       - name: Download Calcite plugins
         uses: actions/download-artifact@v4
         with:
           name: trino-plugins
           path: trino/plugins/
+          run-id: ${{ inputs.prebuilt_run || github.run_id }}
+          github-token: ${{ inputs.prebuilt_run != '' && github.token || '' }}
 
       - name: Import Apple signing certificate
         uses: ./.github/actions/apple-signing

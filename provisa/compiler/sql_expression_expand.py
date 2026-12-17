@@ -45,7 +45,7 @@ def _functions(state: object) -> dict[str, dict]:  # object-ok: AppState lives a
     }
     if len(_BY_REGISTRY) >= _MAX_REGISTRIES:
         _BY_REGISTRY.pop(next(iter(_BY_REGISTRY)), None)
-    _BY_REGISTRY[id(registry)] = (registry, by_name)
+    identity_caches.keep(_BY_REGISTRY, registry, (registry, by_name))
     return by_name
 
 
