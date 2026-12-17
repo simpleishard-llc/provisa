@@ -168,7 +168,7 @@ for (const width of [1280, 1900]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/context/documents");
     await page.getByTestId("reflib-add").click({ timeout: 90_000 });
-    await page.getByRole("radio", { name: "Folder" }).check({ force: true });
+    await page.getByTestId("reflib-add-mode").getByText("Folder", { exact: true }).click();
     await expect(page.getByTestId("reflib-add-source")).toBeVisible();
     await expect(page.getByTestId("reflib-add-exclude")).toBeVisible();
     await testInfo.attach(`library-add-folder-${width}.png`, {
@@ -176,7 +176,10 @@ for (const width of [1280, 1900]) {
       contentType: "image/png",
     });
     await noWiderThanTheWindow(page);
-    await page.getByRole("radio", { name: "GitHub repository" }).check({ force: true });
+    await page
+      .getByTestId("reflib-add-mode")
+      .getByText("GitHub repository", { exact: true })
+      .click();
     await expect(page.getByTestId("reflib-add-token")).toBeVisible();
     await testInfo.attach(`library-add-repository-${width}.png`, {
       body: await page.screenshot(),

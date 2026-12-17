@@ -67,7 +67,7 @@ export function LibraryCollectionList({
   selected: number | null;
   onSelect: (id: number) => void;
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   if (collections.length === 0) return null;
   return (
     <Collapsibles id="library.collections" testId="reflib-collections">
@@ -76,11 +76,8 @@ export function LibraryCollectionList({
           <Table.Thead>
             <Table.Tr>
               <Table.Th>{t("referenceLibrary.colTitle")}</Table.Th>
-              <Table.Th>{t("referenceLibrary.colSource")}</Table.Th>
               <Table.Th>{t("referenceLibrary.colScan")}</Table.Th>
               <Table.Th>{t("referenceLibrary.colDocuments")}</Table.Th>
-              <Table.Th>{t("referenceLibrary.colReaders")}</Table.Th>
-              <Table.Th>{t("referenceLibrary.fieldScanned")}</Table.Th>
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
@@ -97,23 +94,18 @@ export function LibraryCollectionList({
                   <Text size="sm" fw={600}>
                     {c.title}
                   </Text>
+                  {/* Where it reads from, under its title: one line, cut with its whole in the tip. */}
+                  <Tip text={collectionSource(c)}>
+                    <Text size="xs" c="dimmed" ff="monospace" truncate="end" maw={360}>
+                      {collectionSource(c)}
+                    </Text>
+                  </Tip>
                 </Table.Td>
-                <Table.Td>
-                  <Text size="xs" ff="monospace" style={{ wordBreak: "break-all" }}>
-                    {collectionSource(c)}
-                  </Text>
-                </Table.Td>
-                <Table.Td>
+                <Table.Td style={{ whiteSpace: "nowrap" }}>
                   <ScanBadge c={c} testId={`reflib-scan-${c.id}`} />
                 </Table.Td>
                 <Table.Td>
                   <Text size="xs">{c.documents}</Text>
-                </Table.Td>
-                <Table.Td>
-                  <ReaderBadges domains={c.domains} />
-                </Table.Td>
-                <Table.Td>
-                  <Text size="xs">{when(c.scanned_at ?? c.added_at, i18n.language)}</Text>
                 </Table.Td>
               </Table.Tr>
             ))}
