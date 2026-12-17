@@ -12527,5 +12527,8 @@
   "he/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "he/yourData.json::yourData.rest": "REST",
   "he/yourData.json::yourData.sql": "SQL",
-  "he/yourData.json::yourData.title": "Your data"
+  "he/yourData.json::yourData.title": "Your data",
+  "he/graph3d.json::graph3d.lineage": "Lineage",
+  "he/provisaGraph.json::provisaGraph.includeViews": "Include views",
+  "he/provisaGraph.json::provisaGraph.viewsHidden": "Views hidden: {{n}}"
 }

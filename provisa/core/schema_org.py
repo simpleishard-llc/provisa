@@ -1557,6 +1557,9 @@ lineage_edges = Table(
     Column("source_column_name", Text),
     Column("target_table_id", Integer),
     Column("target_column_name", Text),
+    # REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): the target is the source passed through
+    # unchanged (provisa.lineage.edges.fold).
+    Column("passthrough", Boolean, nullable=False, server_default=false()),
     CheckConstraint("via_kind IN ('view', 'command')", name="lineage_edges_via_kind_check"),
 )
 
