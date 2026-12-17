@@ -221,6 +221,7 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "code_source_vectors",
         # REQ-2185: its own reference library; a document is added to the environment whose
         # assistants draw on it.
+        "reference_collections",  # REQ-2389: its folders and repositories, as its documents
         "reference_documents",
         "reference_document_domains",
         "reference_passages",

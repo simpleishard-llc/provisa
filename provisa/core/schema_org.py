@@ -3170,12 +3170,43 @@ code_source_vectors = Table(
 # (proposed or kept) and domains (a list, or "*" for the whole org, as a glossary term's). A
 # document's content is held as its passages; each domain's sections table made from them is
 # searched by its natural_language companion embeddings (REQ-2282).
+# REQ-2389: a folder or a GitHub repository the library reads, each matching file one library
+# document (reference_documents.collection_id). A folder is a root under a files source's directory,
+# read with that source's sign-in; a repository is its address, the branch or tag read (null: its
+# default branch) and a secret reference to its token. A rescan adds new files, re-indexes changed
+# ones and retires missing ones; a repository's rereads only the files changed since last_commit.
+reference_collections = Table(
+    "reference_collections",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("title", Text, nullable=False),
+    Column("source_kind", Text, nullable=False),  # folder | github
+    Column("source_id", Text, nullable=True),  # a folder's files source
+    Column("root", Text, nullable=False),  # a folder's path under its source; a repository's URL
+    Column("ref", Text, nullable=True),  # a repository's branch or tag
+    Column("token", Text, nullable=True),  # a repository's token, a secret reference
+    Column("glob", Text, nullable=False),
+    Column("exclude_dirs", JSON, nullable=False, default=list, server_default="[]"),
+    Column("domains", JSON, nullable=False, default=list, server_default="[]"),
+    Column("last_commit", Text, nullable=True),
+    Column("added_by", Text, nullable=True),
+    Column("added_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("scan_status", Text, nullable=False, server_default="scanning"),  # scanning|ready|failed
+    Column("scan_error", Text, nullable=True),
+    Column("scan_launch", Text, nullable=True),
+    Column("scan_progress_at", DateTime(timezone=True), nullable=True),
+    Column("scanned_at", DateTime(timezone=True), nullable=True),
+    Column("scan_report", JSON, nullable=True),
+    Column("tenant_id", Uuid),
+    CheckConstraint("source_kind IN ('folder', 'github')", name="reference_collections_kind_check"),
+)
+
 reference_documents = Table(
     "reference_documents",
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
     Column("title", Text, nullable=False),
-    Column("source_kind", Text, nullable=False),  # file | url
+    Column("source_kind", Text, nullable=False),  # file | url | folder | github
     Column("source", Text, nullable=False),  # the file's name, or the URL
     Column("media_type", Text, nullable=False),
     Column("content_sha256", Text, nullable=False),
@@ -3199,8 +3230,22 @@ reference_documents = Table(
     Column("pending_content", LargeBinary, nullable=True),
     # Why terms were not looked for once it was ready (no term-finding model), else null.
     Column("terms_note", Text, nullable=True),
+    # REQ-2389: a file of a folder or repository (reference_collections): the collection, the
+    # file's path in it, and the stamp it was read at (a repository's blob sha; a folder's file
+    # version), so a rescan reads again only a file whose stamp moved.
+    Column(
+        "collection_id",
+        Integer,
+        ForeignKey("reference_collections.id", ondelete="CASCADE"),
+        nullable=True,
+    ),
+    Column("member_path", Text, nullable=True),
+    Column("member_stamp", Text, nullable=True),
     Column("tenant_id", Uuid),
-    CheckConstraint("source_kind IN ('file', 'url')", name="reference_documents_kind_check"),
+    CheckConstraint(
+        "source_kind IN ('file', 'url', 'folder', 'github')", name="reference_documents_kind_check"
+    ),
+    UniqueConstraint("collection_id", "member_path"),
     CheckConstraint("status IN ('proposed', 'kept')", name="reference_documents_status_check"),
 )
 

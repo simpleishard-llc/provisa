@@ -3453,11 +3453,37 @@ CREATE TABLE IF NOT EXISTS code_source_vectors (
 -- held as its passages; each domain's sections table made from them is searched by its
 -- natural_language companion embeddings (REQ-2282). Mirrors schema_org.reference_documents,
 -- reference_document_domains and reference_passages.
+-- REQ-2389: a folder or a GitHub repository the library reads, each matching file one library
+-- document (reference_documents.collection_id). Mirrors schema_org.reference_collections.
+CREATE TABLE IF NOT EXISTS reference_collections (
+    id               SERIAL PRIMARY KEY,
+    title            TEXT NOT NULL,
+    source_kind      TEXT NOT NULL CONSTRAINT reference_collections_kind_check
+                         CHECK (source_kind IN ('folder', 'github')),
+    source_id        TEXT,
+    root             TEXT NOT NULL,
+    ref              TEXT,
+    token            TEXT,
+    glob             TEXT NOT NULL,
+    exclude_dirs     JSONB NOT NULL DEFAULT '[]',
+    domains          JSONB NOT NULL DEFAULT '[]',
+    last_commit      TEXT,
+    added_by         TEXT,
+    added_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    scan_status      TEXT NOT NULL DEFAULT 'scanning',
+    scan_error       TEXT,
+    scan_launch      TEXT,
+    scan_progress_at TIMESTAMPTZ,
+    scanned_at       TIMESTAMPTZ,
+    scan_report      JSONB,
+    tenant_id        UUID
+);
+
 CREATE TABLE IF NOT EXISTS reference_documents (
     id              SERIAL PRIMARY KEY,
     title           TEXT NOT NULL,
     source_kind     TEXT NOT NULL CONSTRAINT reference_documents_kind_check
-                        CHECK (source_kind IN ('file', 'url')),
+                        CHECK (source_kind IN ('file', 'url', 'folder', 'github')),
     source          TEXT NOT NULL,
     media_type      TEXT NOT NULL,
     content_sha256  TEXT NOT NULL,
@@ -3476,7 +3502,11 @@ CREATE TABLE IF NOT EXISTS reference_documents (
     index_progress_at TIMESTAMPTZ,
     pending_content BYTEA,
     terms_note      TEXT,
-    tenant_id       UUID
+    collection_id   INTEGER REFERENCES reference_collections(id) ON DELETE CASCADE,
+    member_path     TEXT,
+    member_stamp    TEXT,
+    tenant_id       UUID,
+    CONSTRAINT reference_documents_collection_id_member_path_key UNIQUE (collection_id, member_path)
 );
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS index_status TEXT NOT NULL DEFAULT 'ready';
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS index_error TEXT;
@@ -3487,6 +3517,25 @@ ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS index_launch TEXT;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS index_progress_at TIMESTAMPTZ;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS pending_content BYTEA;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS terms_note TEXT;
+-- REQ-2389: a folder's or a repository's files are documents of two more kinds, each naming its
+-- collection, its path there and the stamp it was read at.
+ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS collection_id INTEGER
+    REFERENCES reference_collections(id) ON DELETE CASCADE;
+ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS member_path TEXT;
+ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS member_stamp TEXT;
+ALTER TABLE reference_documents DROP CONSTRAINT IF EXISTS reference_documents_kind_check;
+ALTER TABLE reference_documents ADD CONSTRAINT reference_documents_kind_check
+    CHECK (source_kind IN ('file', 'url', 'folder', 'github'));
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'reference_documents_collection_id_member_path_key'
+          AND conrelid = 'reference_documents'::regclass
+    ) THEN
+        ALTER TABLE reference_documents ADD CONSTRAINT
+            reference_documents_collection_id_member_path_key UNIQUE (collection_id, member_path);
+    END IF;
+END $$;
 -- Maintainer decision 2026-12-02 (REQ-2185 / REQ-2282, amended 2026-12-02): the library keeps one
 -- embedding, the sections tables' natural_language companion; the per-document model name and the
 -- passage vector are retired. A control plane laid out before still has both columns NOT NULL, so
