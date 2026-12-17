@@ -177,8 +177,16 @@ def _served_after(boot: WorkerBoot, *asked: Any, **how: Any) -> int:
 
 
 def _until_kept(boot: WorkerBoot, *asked: Any, **how: Any) -> None:
-    deadline = time.monotonic() + 30
-    while _served_after(boot, *asked, **how) == 0:
+    """Ask until the adapter has answered without a break for longer than the server takes to see
+    a write (tests/unit/test_http_graphql_adapter.py ``_stays_kept``): what the launch still
+    settles in its first seconds, its replicas' first builds read among it, ends what was kept
+    before it."""
+    since, deadline = None, time.monotonic() + 60
+    while since is None or time.monotonic() - since < 2:
+        if _served_after(boot, *asked, **how) == 0:
+            since = None
+        elif since is None:
+            since = time.monotonic()
         assert time.monotonic() < deadline, _state(boot)
         time.sleep(0.05)
 
