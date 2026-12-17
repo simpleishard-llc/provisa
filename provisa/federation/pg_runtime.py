@@ -49,7 +49,7 @@ from provisa.federation.attach_connection import (
     is_prods,
     refuse_moved_on,
 )
-from provisa.federation.execution_auth import kept_write
+from provisa.federation.execution_auth import kept_write, write_held
 from provisa.federation.file_locks import ReadersWriterGate
 from provisa.federation.land_guard import LandGuard
 import sqlglot.expressions as exp
@@ -1079,11 +1079,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         governed write (``ask``, :func:`kept_write`) is asked again here, after its wait for the
         connection, and no attach of this process moves until the block ends. A read holds
         nothing: it is asked at the head of its answer."""
-        if ask is None:
-            yield
-            return
-        with self._attach_gate.read():
-            ask()
+        with write_held(self._attach_gate, ask):
             yield
 
     def release_source(self, source_id: str, catalog: str) -> None:

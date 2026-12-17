@@ -53,6 +53,7 @@ from provisa.transpiler.sqlglot_nodes import ExecuteImmediate, RoutinesHead, Sta
 
 if TYPE_CHECKING:
     from provisa.api.org_runtime import SourcesRead
+    from provisa.federation.file_locks import ReadersWriterGate
     from provisa.executor.result import QueryResult, ResultStream
     from provisa.transpiler.bind_style import BoundStatement
 
@@ -278,6 +279,24 @@ def kept_write() -> Callable[[], None] | None:
     if auth is None:
         return None
     return lambda: refuse_moved(auth)
+
+
+@contextmanager
+def write_held(gate: ReadersWriterGate, ask: Callable[[], None] | None) -> Iterator[None]:
+    """REQ-1895: the block an engine runs a statement in once it has what it waited for (its
+    pooled connection, its turn at the engine). A governed write (``ask``, :func:`kept_write`) is
+    asked again here; no attach of this process moves (``gate``) until the block ends, and the
+    worker records a move it takes up meanwhile only once the block has ended
+    (``core.admitted_writes``), so no other worker moves what they share under it. A read holds
+    nothing: it is asked at the head of its answer."""
+    if ask is None:
+        yield
+        return
+    from provisa.core import admitted_writes
+
+    with gate.read(), admitted_writes.admitted():
+        ask()
+        yield
 
 
 def answer_stream(batches: Iterator[Any], auth: ExecutionAuthorization | None) -> Iterator[Any]:

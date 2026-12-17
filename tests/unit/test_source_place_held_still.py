@@ -267,3 +267,59 @@ def test_a_read_holds_no_attach_still() -> None:
     runtime = _runtime()
     with runtime._write_held(None), runtime._attach_gate.write():
         pass  # a read and a move do not wait on each other
+
+
+class _MovedHandles:
+    """The sources at a plan's version once its source has moved: refused."""
+
+    def has(self, source_id: str) -> bool:
+        return True
+
+    def get(self, source_id: str) -> Any:  # noqa: ANN401
+        raise SourceBeingRebuilt(source_id)
+
+
+def _moved_plan(**more: Any) -> Any:  # noqa: ANN401
+    from provisa.transpiler.router import Route
+
+    return SimpleNamespace(
+        route=Route.DIRECT,
+        direct=object(),
+        direct_explain=None,
+        cache_opt_in=False,
+        source_id="s",
+        handles=lambda _state: _MovedHandles(),
+        **more,
+    )
+
+
+def test_a_graphql_read_is_kept_with_its_driver_only_at_its_plans_version() -> None:
+    """The adapter's driver path takes the source's driver at the plan's version, so a read
+    decided before the source moved is never kept with the new driver (or the old one)."""
+    from provisa.api import http_graphql
+
+    answered = SimpleNamespace(plan=_moved_plan(), compiled=SimpleNamespace(), libpq_columns=None)
+    with pytest.raises(SourceBeingRebuilt):
+        http_graphql._check_plan(answered, SimpleNamespace())  # noqa: SLF001
+    field = SimpleNamespace(
+        plan=_moved_plan(row_limit=SimpleNamespace(limit=1)),
+        compiled=SimpleNamespace(single_row=False, is_aggregate=False, has_nodes=False),
+    )
+    with pytest.raises(SourceBeingRebuilt):
+        http_graphql._check_cut([field], SimpleNamespace())  # noqa: SLF001
+
+
+def test_a_raised_source_version_drops_every_kept_read(monkeypatch) -> None:
+    """A read kept under the older model (and the driver it holds) is decided again once this
+    worker raises a source's version."""
+    from provisa.api import org_runtime
+    from provisa.api.org_runtime import OrgRuntime
+
+    moved: list[bool] = []
+    monkeypatch.setattr(org_runtime.model_epochs, "moved", lambda: moved.append(True))
+    runtime = OrgRuntime(org_id="default")
+    runtime.source_versions_now = {"s": 3}
+    runtime.raise_source_versions({"s": 3})
+    assert moved == []  # nothing newer
+    runtime.raise_source_versions({"s": 4})
+    assert moved == [True]

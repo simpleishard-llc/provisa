@@ -792,6 +792,9 @@ class OrgRuntime:
             return
         with self._saving:
             self.source_versions_now = {**self.source_versions_now, **_newer()}
+        # REQ-2404: a read kept under the older model (its driver among them, http_graphql's
+        # lines) is decided again, and refused the source, as every request of that model is.
+        model_epochs.moved()
 
     def take_off_source(self, lost: ReplicaRoutes) -> None:
         """Take each table ``lost`` reads from a synthetic copy, or refuses, off its source in the

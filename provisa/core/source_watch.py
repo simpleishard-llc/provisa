@@ -17,7 +17,11 @@ change of a source's connection is stored first. Each worker reads the ``model``
 version of every source (:mod:`provisa.core.source_version`), from when its requests refuse what
 changed, and only then records in ``source_watchers`` the stamp it knows. The worker that stored
 the change moves nothing shared until each other worker's row is at it
-(:meth:`SourceWatch.until_known`).
+(:meth:`SourceWatch.until_known`). A worker records a stamp only once every governed write it had
+admitted when it took the stamp's versions up has ended (``core.admitted_writes``): a write asked
+under the old versions never runs once another worker may move what they share. Its row is still
+written meanwhile, at its old stamp, so a write longer than :data:`LEASE_S` does not have it
+removed.
 
 What a worker read counts for :data:`LEASE_S` and no longer (:meth:`SourceWatch.in_force`): past
 it, that worker answers nothing from what is shared. Its row says when it read, by the control
@@ -48,7 +52,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlalchemy import delete, func, insert, select, update
 
-from provisa.core import config_stamp, source_version
+from provisa.core import admitted_writes, config_stamp, source_version
 from provisa.core.schema_org import config_stamp as stamps
 from provisa.core.schema_org import source_watchers
 
@@ -119,6 +123,10 @@ class SourceWatch:
         # When, by the first, the read its row holds was begun.
         self._stored = float("-inf")
         self._failing = False
+        # The writes admitted before the versions of the stamp ``_draining_at`` were taken up: the
+        # stamp is recorded once each has ended.
+        self._draining: tuple[threading.Event, ...] = ()
+        self._draining_at = -1
 
     def in_force(self) -> bool:
         """Whether what this worker knows of the sources still counts."""
@@ -191,12 +199,17 @@ class SourceWatch:
             conn.commit()
         # To every reader: one may have come since they were read.
         self.raise_versions(self._versions)
-        if recorded == stamp and not due:
+        if recorded != stamp and self._draining_at != stamp:
+            # Taken after the raise: a write asked later is asked under the new versions.
+            self._draining, self._draining_at = admitted_writes.under_way(), stamp
+        drained = all(done.is_set() for done in self._draining)
+        if (recorded == stamp or not drained) and not due:
             return False
+        # Until the writes admitted under the old versions end, the row says only that this
+        # worker still reads, at the stamp it recorded before.
+        known = {"confirmed": stamp} if drained else {}
         marked = conn.execute(
-            update(source_watchers)
-            .where(mine)
-            .values(confirmed=stamp, checked_at=func.clock_timestamp())
+            update(source_watchers).where(mine).values(**known, checked_at=func.clock_timestamp())
         )
         conn.commit()
         return marked.rowcount == 1  # removed meanwhile: recorded again by the next check

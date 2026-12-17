@@ -399,3 +399,125 @@ async def test_an_api_sources_address_is_a_place_of_its_source(db) -> None:
     credential = await _api(auth=b"{}")
     assert credential > first
     assert await _api(base_url="http://b") > credential
+
+
+# -- a take-up waits for the governed writes already admitted (REQ-1895) -------------------------
+
+
+def _governed_write(runtime: Any, read_at: int) -> tuple[threading.Thread, dict[str, Any]]:
+    """A governed write of ``crm`` under a model read at ``read_at``, run on a thread: admitted
+    (asked once it holds the attach still) and then held until ``end`` is set. ``ran_at`` says
+    whether, when it ran, another worker could have moved the shared server."""
+    from provisa.api.org_runtime import SourcesRead
+    from provisa.federation.execution_auth import GovernedPlanAuth, asked_before_kept, kept_write
+    from provisa.federation.file_locks import ReadersWriterGate
+    from provisa.federation.pg_runtime import PgFederationRuntime
+
+    auth = GovernedPlanAuth(
+        "stamp",
+        sources_read=SourcesRead(runtime, read_at),
+        sources=frozenset({"crm"}),
+        writes=True,
+    )
+    pg = PgFederationRuntime.__new__(PgFederationRuntime)
+    pg._attach_gate = ReadersWriterGate()  # noqa: SLF001  # pyright: ignore[reportAttributeAccessIssue]
+    held: dict[str, Any] = {
+        "admitted": threading.Event(),
+        "end": threading.Event(),
+        "moved": threading.Event(),
+        "ran_at": [],
+    }
+
+    def _write() -> None:
+        with asked_before_kept(auth):
+            with pg._write_held(kept_write()):  # noqa: SLF001
+                held["admitted"].set()
+                held["end"].wait(10)  # planning, a lock wait: not yet at the remote
+                held["ran_at"].append("new place" if held["moved"].is_set() else "old place")
+
+    writer = threading.Thread(target=_write)
+    writer.start()
+    assert held["admitted"].wait(5)
+    return writer, held
+
+
+def _org_worker(db: Any, name: str) -> tuple[SourceWatch, Any]:
+    from provisa.api.org_runtime import OrgRuntime
+
+    runtime = OrgRuntime(org_id="default")
+    runtime.runtime_sources = {"crm": {}, "erp": {}}
+    watch = SourceWatch(db, name)
+    assert watch.add(runtime)
+    watch.check()
+    return watch, runtime
+
+
+async def test_a_write_admitted_before_the_take_up_never_runs_after_another_workers_move(
+    db,
+) -> None:
+    """Review 7: the worker that saved moves the shared server once until_known returns; a write
+    this worker admitted under the old version must have ended by then."""
+    mover, _ = _worker(db, "a")
+    other, runtime = _org_worker(db, "b")
+    writer, held = _governed_write(runtime, runtime.source_versions_now["crm"])
+    moved = await _move(db)
+
+    async def _then_move() -> None:
+        await mover.until_known(moved)
+        held["moved"].set()  # the saving worker changes the shared server
+
+    waiting = asyncio.create_task(_then_move())
+    other.check()  # takes up the move: its later reads and writes are refused
+    assert runtime.source_versions_now["crm"] == moved
+    await asyncio.sleep(0.4)
+    assert not waiting.done(), "the move began while a write admitted before it ran"
+    assert (await _recorded(db))["b"] < moved
+    held["end"].set()
+    writer.join(5)
+    other.check()
+    await asyncio.wait_for(waiting, 2)
+    assert held["ran_at"] == ["old place"], f"old-model write ran at {held['ran_at']}"
+    assert (await _recorded(db))["b"] >= moved
+
+
+async def test_a_worker_waiting_for_its_writes_keeps_its_row(db, monkeypatch) -> None:
+    """A write longer than a lease does not get the worker's row removed: it is written still,
+    at the stamp it knew before."""
+    monkeypatch.setattr(source_watch, "LEASE_S", 0.6)
+    mover, _ = _worker(db, "a")
+    other, runtime = _org_worker(db, "b")
+    writer, held = _governed_write(runtime, runtime.source_versions_now["crm"])
+    before = (await _recorded(db))["b"]
+    moved = await _move(db)
+    waiting = asyncio.create_task(mover.until_known(moved))
+    try:
+        for _ in range(10):  # 1 s: past the lease, polled as the watching thread does
+            assert other.poll()
+            await asyncio.sleep(0.1)
+        assert not waiting.done()
+        assert (await _recorded(db)).get("b") == before, "the waiting worker's row was removed"
+        assert other.in_force()
+    finally:
+        held["end"].set()
+        writer.join(5)
+    other.check()
+    await asyncio.wait_for(waiting, 2)
+
+
+async def test_writes_begun_after_the_take_up_do_not_hold_it_back(db) -> None:
+    """Only the writes running when the move was taken up are waited for: one asked after it is
+    asked under the new version, and a stream of them cannot starve the record."""
+    other, runtime = _org_worker(db, "b")
+    first, first_held = _governed_write(runtime, runtime.source_versions_now["crm"])
+    moved = await _move(db)
+    other.check()
+    assert (await _recorded(db))["b"] < moved
+    later, later_held = _governed_write(runtime, moved)  # under the new version
+    try:
+        first_held["end"].set()
+        first.join(5)
+        other.check()
+        assert (await _recorded(db))["b"] >= moved
+    finally:
+        later_held["end"].set()
+        later.join(5)
