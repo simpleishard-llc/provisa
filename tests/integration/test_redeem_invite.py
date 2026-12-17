@@ -45,7 +45,7 @@ from provisa.core.schema_admin import org_invites, orgs, user_org_memberships, u
 from provisa.core.schema_org import metadata as org_metadata
 from provisa.core.schema_org import roles, user_role_assignments
 from tests.integration.test_auth_integration import _FirebaseLikeProvider
-from tests.integration.signin_tables import SIGN_IN_TABLES
+from tests.integration.signin_tables import SIGN_IN_TABLES, stamp_plane
 
 # The middleware here is built without the wiring, so it serves its own default org, root; the app
 # serves root as its own org to match (REQ-1266) -- every request reads that org's runtime.
@@ -86,6 +86,7 @@ def _prepare_sync():
 
         conn.execute(text(f"SET search_path TO {_TENANT_SCHEMA}"))
         org_metadata.create_all(conn, tables=SIGN_IN_TABLES)
+        stamp_plane(conn)
         conn.execute(insert(roles).values(id="org_admin"))
     return engine
 
@@ -114,15 +115,19 @@ def planes(monkeypatch):
     # unregistered, AppState resolves an unbuilt prod org to the default org's runtime, whose roles
     # are whatever an earlier test in the session loaded: a single-tenant config's org_admin
     # carries platform_settings, which drops alice's org_admin assignment (roles []).
-    from provisa.api.org_runtime import OrgRuntime
+    from tests.helpers import org_runtime_with
 
-    acme_runtime = OrgRuntime(
+    acme_runtime = org_runtime_with(
+        # Reads nothing on purpose: no capability, no domain (J354).
+        {
+            "roles": {
+                "org_admin": {"id": "org_admin", "description": "Test role.", "capabilities": []}
+            }
+        },
         org_id="acme",
         model_db=tenant_db,
         tenant_db=tenant_db,
         record_db=tenant_db,
-        # Reads nothing on purpose: no capability, no domain (J354).
-        roles={"org_admin": {"id": "org_admin", "description": "Test role.", "capabilities": []}},
     )
 
     async def _org_runtime(org_id: str, _env: str | None = None):

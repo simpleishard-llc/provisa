@@ -8,20 +8,24 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The registered path between two tables a generated query joined outside a relationship
-(REQ-603): what the NL retry is given back with the refusal, and what a strict "Not available"
-says the question needs."""
+"""Registered paths for NL (REQ-603): before the first generation, the shortest path connecting
+every table the question names, as each language's first prompt gives it (paths first); after a
+refusal, the path between two tables a generated query joined outside a relationship, what the
+retry is given back and what a strict "Not available" says the question needs."""
 
 # Requirements: REQ-603
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from graphql import GraphQLSchema
+
     from provisa.compiler.sql_validator import ValidationViolation
-    from provisa.gql.label_map import CypherLabelMap, NodeMapping
+    from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
 
 #: The longest path offered: past it, a question is not asking to combine the two tables.
 MAX_HOPS = 4
@@ -59,15 +63,263 @@ def relationship_hints(
                 "of them alone"
             )
             continue
-        joins = []
-        for hop in min(paths, key=len):
-            source, target = label_map.nodes[hop.source_label], label_map.nodes[hop.target_label]
-            joins.append(
-                f"JOIN {named(target)} ON {source.table_name}.{hop.join_source_column} = "
-                f"{target.table_name}.{hop.join_target_column}"
-            )
         hints.append(
             f"{named(left)} and {named(right)} are related along a registered relationship: "
-            + " ".join(joins)
+            + " ".join(_joins(label_map, min(paths, key=len), named))
         )
     return hints
+
+
+def _joins(
+    label_map: "CypherLabelMap",
+    hops: Iterable["RelationshipMapping"],
+    named: Callable[["NodeMapping"], str],
+) -> list[str]:
+    """The JOIN clauses that walk ``hops``, each table named as ``named`` writes it."""
+    joins = []
+    for hop in hops:
+        source, target = label_map.nodes[hop.source_label], label_map.nodes[hop.target_label]
+        joins.append(
+            f"JOIN {named(target)} ON {source.table_name}.{hop.join_source_column} = "
+            f"{target.table_name}.{hop.join_target_column}"
+        )
+    return joins
+
+
+def _shortest(
+    label_map: "CypherLabelMap", start: str, end: str
+) -> list["RelationshipMapping"] | None:
+    """The shortest registered path from ``start`` to ``end``, walked either way, within
+    MAX_HOPS; None when there is none."""
+    paths = label_map.find_paths(start, end, max_hops=MAX_HOPS, bidirectional=True)
+    return min(paths, key=len) if paths else None
+
+
+def connecting_segments(
+    label_map: "CypherLabelMap", types: Iterable[str]
+) -> tuple[list[list["RelationshipMapping"]], list[str]]:
+    """The shortest registered paths connecting every table of ``types`` (type names), and the
+    tables no path connects to the others.
+
+    The tables fall into groups a path joins; the largest group (the first by name on a tie) is
+    connected, one path at a time, each the shortest from a table already connected to the
+    nearest one not yet connected. Each path is a list of hops starting at a table already
+    connected (the first starts at the group's first table by name). Every table outside that
+    group is unconnected; when no two tables are connected, every table is."""
+    named = sorted({t for t in types if t in label_map.nodes})
+    if len(named) < 2:
+        return [], []
+    group_of = {t: {t} for t in named}
+    for i, left in enumerate(named):
+        for right in named[i + 1 :]:
+            if right not in group_of[left] and _shortest(label_map, left, right) is not None:
+                joined = group_of[left] | group_of[right]
+                for member in joined:
+                    group_of[member] = joined
+    group = max((group_of[t] for t in named), key=len)  # max keeps the first on a tie
+    if len(group) < 2:
+        return [], named
+    unconnected = [t for t in named if t not in group]
+    first = min(group)
+    reached = {first}
+    remaining = set(group) - reached
+    segments: list[list[RelationshipMapping]] = []
+    while remaining:
+        best: list[RelationshipMapping] | None = None
+        for start in sorted(reached):
+            for end in sorted(remaining):
+                path = _shortest(label_map, start, end)
+                if path is not None and (best is None or len(path) < len(best)):
+                    best = path
+        assert best is not None, "every table of the group has a path from the group"
+        segments.append(best)
+        for hop in best:
+            reached.add(hop.target_label)
+        remaining -= reached
+    return segments, unconnected
+
+
+def root_list_types(schema: "GraphQLSchema") -> dict[str, str]:
+    """Each root field that lists a table's rows -> its row type's name. A group-by row (it has a
+    ``groupKey``) and the non-list root fields (aggregates, by-key lookups) are not table lists."""
+    from graphql import GraphQLList, GraphQLObjectType, get_named_type, get_nullable_type
+
+    roots: dict[str, str] = {}
+    query_type = schema.query_type
+    if query_type is None:
+        return roots
+    for name, field in query_type.fields.items():
+        if not isinstance(get_nullable_type(field.type), GraphQLList):  # type: ignore[arg-type]
+            continue
+        row = get_named_type(field.type)
+        if isinstance(row, GraphQLObjectType) and "groupKey" not in row.fields:
+            roots[name] = row.name
+    return roots
+
+
+def _paths_from(schema: "GraphQLSchema", root_type: str, table_types: set[str]) -> dict[str, str]:
+    """Shortest relationship path from ``root_type`` to each table type it reaches within MAX_HOPS,
+    as dotted field names (breadth first: a relationship field is one whose type is a table's row
+    type)."""
+    from graphql import GraphQLObjectType, get_named_type
+
+    paths = {root_type: ""}
+    frontier = [root_type]
+    for _ in range(MAX_HOPS):
+        following: list[str] = []
+        for type_name in frontier:
+            node = schema.get_type(type_name)
+            if not isinstance(node, GraphQLObjectType):
+                continue
+            for field_name, field in node.fields.items():
+                target = get_named_type(field.type).name  # type: ignore[union-attr]
+                if target in table_types and target not in paths:
+                    prefix = paths[type_name]
+                    paths[target] = f"{prefix}.{field_name}" if prefix else field_name
+                    following.append(target)
+        frontier = following
+    return paths
+
+
+def root_reaching(schema: "GraphQLSchema", types: Iterable[str], what: str) -> str | None:
+    """The sentence naming the root field from which every table of ``types`` (row type names) is
+    reachable through relationship fields, with the path to each, the shortest in all; None when
+    fewer than two of them are listed by a root field, or no root reaches them all. ``what`` names
+    the tables in the sentence ("the question names", "the query lists")."""
+    roots = root_list_types(schema)
+    # A table listed by several root fields is named by the first of them by name.
+    field_of = {row: name for name, row in sorted(roots.items(), reverse=True)}
+    wanted = {t: field_of[t] for t in set(types) if t in field_of}
+    if len(wanted) < 2:
+        return None
+    table_types = set(roots.values())
+    best: tuple[int, str, dict[str, str]] | None = None
+    for root_name, root_type in sorted(roots.items()):
+        paths = _paths_from(schema, root_type, table_types)
+        if not all(t in paths for t in wanted):
+            continue
+        length = sum(paths[t].count(".") + 1 for t in wanted if paths[t])
+        if best is None or length < best[0]:
+            best = (length, root_name, paths)
+    if best is None:
+        return None
+    _, root_name, paths = best
+    reaches = ", ".join(
+        f"{root_name}.{paths[t]} reaches {wanted[t]}"
+        if paths[t]
+        else f"{root_name} itself lists {wanted[t]}"
+        for t in sorted(wanted, key=lambda t: wanted[t])
+    )
+    return (
+        f"Root the query at {root_name}: every table {what} is reachable from there through "
+        f"relationship fields ({reaches})."
+    )
+
+
+def _cypher_variable(name: str) -> str:
+    """``name`` as a Cypher variable: itself, or followed by ``_`` where the grammar reads it as a
+    keyword (``order``)."""
+    from provisa.cypher.parser import CypherParseError, parse_cypher
+
+    try:
+        parse_cypher(f"MATCH ({name}) RETURN {name}")
+    except CypherParseError:
+        return f"{name}_"
+    return name
+
+
+def _cypher_pattern(
+    label_map: "CypherLabelMap", segments: list[list["RelationshipMapping"]]
+) -> str:
+    """``segments`` as one MATCH pattern: each table labelled where it first appears and named by
+    its variable after, each relationship by its type and walked either way."""
+    variables: dict[str, str] = {}
+
+    def node(type_name: str) -> str:
+        if type_name in variables:
+            return f"({variables[type_name]})"
+        base = _cypher_variable(label_map.nodes[type_name].table_name)
+        taken = set(variables.values())
+        variable, n = base, 2
+        while variable in taken:
+            variable, n = f"{base}{n}", n + 1
+        variables[type_name] = variable
+        return f"({variable}:{label_map.nodes[type_name].label})"
+
+    parts = []
+    for segment in segments:
+        walk = node(segment[0].source_label)
+        for hop in segment:
+            walk += f"-[:{hop.rel_type}]-{node(hop.target_label)}"
+        parts.append(walk)
+    return "MATCH " + ", ".join(parts)
+
+
+@dataclass(frozen=True)
+class ConnectingPath:
+    """The registered path connecting the tables a question names, as each language's first
+    prompt gives it (REQ-603, paths first). ``graphql`` is empty when no root field reaches every
+    table through relationship fields."""
+
+    graphql: str
+    cypher: str
+    sql: str
+
+    def for_target(self, target: str) -> str:
+        return {"graphql": self.graphql, "cypher": self.cypher, "sql": self.sql}.get(target, "")
+
+
+@dataclass(frozen=True)
+class Unconnected:
+    """Tables a question names that no registered path connects to the others (REQ-603): the
+    question is answered Not available naming them, with no generation."""
+
+    tables: tuple[str, ...]
+
+    @property
+    def reason(self) -> str:
+        return (
+            "no registered relationship connects "
+            + ", ".join(self.tables)
+            + " to the other tables the question names"
+            if len(self.tables) == 1
+            else "no registered relationship connects the tables the question names: "
+            + ", ".join(self.tables)
+        )
+
+
+def paths_first(
+    label_map: "CypherLabelMap",
+    schema: "GraphQLSchema | None",
+    types: Iterable[str],
+    sql_domain: Callable[[str | None], str],
+) -> ConnectingPath | Unconnected | None:
+    """The shortest registered path connecting every table of ``types`` (type names of the tables
+    the question names), for the first prompt of each language (REQ-603); Unconnected naming the
+    tables no path connects; None when fewer than two of the tables are in ``label_map``, so there
+    is nothing to connect. ``schema`` is the GraphQL schema the GraphQL root is chosen in (None:
+    the role has none). ``sql_domain`` names a table's domain as the generated SQL writes it."""
+    types = [t for t in types if t in label_map.nodes]
+
+    def named(node: "NodeMapping") -> str:
+        return f"{sql_domain(node.domain_id)}.{node.table_name}"
+
+    segments, unconnected = connecting_segments(label_map, types)
+    if unconnected:
+        return Unconnected(tuple(named(label_map.nodes[t]) for t in unconnected))
+    if not segments:
+        return None
+    root = None if schema is None else root_reaching(schema, types, "the question names")
+    first = label_map.nodes[segments[0][0].source_label]
+    joins = [j for segment in segments for j in _joins(label_map, segment, named)]
+    return ConnectingPath(
+        graphql=root or "",
+        cypher=(
+            "The tables the question names are connected by this pattern (a relationship may be "
+            f"walked either way): {_cypher_pattern(label_map, segments)}"
+        ),
+        sql=(
+            "The tables the question names are related along registered relationships: "
+            f"FROM {named(first)} " + " ".join(joins)
+        ),
+    )

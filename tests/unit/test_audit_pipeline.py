@@ -117,7 +117,7 @@ def _audited(coro) -> None:
 
 def test_resolve_table_ids_uses_the_governance_table_map():
     """The ids recorded are the same registered_tables ids governance resolved — the ops
-    usage spine (ops_table_usage) casts each element to INTEGER, so a name would break it."""
+    usage spine (ops_table_usage) casts each element to BIGINT, so a name would break it."""
     tree = sqlglot.parse_one("SELECT * FROM sales.orders JOIN sales.customers USING (id)")
     ctx = _Ctx(table_map={"sales.orders": 7, "orders": 7, "sales.customers": 9, "customers": 9})
     assert resolve_table_ids(tree, ctx) == [7, 9]

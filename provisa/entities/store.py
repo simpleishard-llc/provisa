@@ -174,6 +174,7 @@ async def create_entity(
     authoritative key grounding. Returns the entity's name."""
     from provisa.entities.groundings import (
         refuse_key_on_resolved,
+        refuse_library_grounding_only,
         refuse_without_authoritative_key,
         refuse_without_name_or_identifier,
     )
@@ -221,6 +222,8 @@ async def create_entity(
             "entity.name_taken",
             name=taken.name,
         )
+    # REQ-2281 (amended 2026-12-16): a term grounded only on library tables has no data grounding.
+    await refuse_library_grounding_only(conn, term_id)
     canonical: list[dict] = []
     if kind == "keyed":
         key = await refuse_without_authoritative_key(conn, term_id)

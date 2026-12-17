@@ -253,9 +253,9 @@ async def test_each_orgs_trigger_writes_only_its_own_orgs_table(two_orgs):
     # (REQ-2094), the one expiry run of role grants and their entitlement entries (REQ-2077,
     # REQ-2219), the access review schedule check (REQ-2266) and the retirement of deprecated
     # glossary terms and data products on their planned date (REQ-2144, REQ-1634), the
-    # relationship kind checks (REQ-2371), the rotating text scanner (REQ-2282), the refresh of
-    # the natural_language companion embeddings by text hash (REQ-427, REQ-2282) and the hourly
-    # look for the companions whose cleanup is due (vector.text_runtime.register_org).
+    # relationship kind checks (REQ-2371), the rotating text scanner (REQ-2282) and the refresh of
+    # the natural_language companion embeddings by text hash (REQ-427, REQ-2282), and the cleanup
+    # of the embeddings of deleted rows (REQ-2282).
     per_org = (
         "sla:evaluate",
         "fake_adequacy",

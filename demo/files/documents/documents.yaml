@@ -1,0 +1,41 @@
+# The default demo's reference library (REQ-2282): the documents in this directory, loaded at start
+# by provisa/api/demo_context.py. Each is read by whoever reads one of its domains. `terms` are the
+# glossary terms that cite it, and `tags` the tagged columns that do, each with the section cited.
+documents:
+- file: shelter-policy.md
+  domains: [shelter]
+  terms:
+    assignment: Keeper Coverage
+    department: Keeper Coverage
+    schedule: Shift Coverage
+    shift coverage: Shift Coverage
+    shift start: Shift Coverage
+    shift end: Shift Coverage
+    schedule location: Shift Coverage
+    animal breed: Placing an Animal
+  tags:
+  - {tag: natural_language, table: animal_breeds, column: description, section: Placing an Animal}
+  - {tag: pii, table: employees, column: contact, section: Staff Contact Details}
+- file: data-requirements.md
+  domains: [pet-store, shelter]
+  terms:
+    pet: Pet Records
+    customer: Customer Records
+    inquiry: Inquiry Records
+    referral: Referral Records
+    vet: Referral Records
+    clinic: Referral Records
+    specialty: Referral Records
+    personnel record: Staff Records
+    hire date: Staff Records
+  tags:
+  - {tag: identifier, table: pets, column: name, section: Pet Records}
+  - {tag: pii, table: users, column: email, section: Customer Records}
+  - {tag: pii, table: users, column: phone, section: Customer Records}
+  - {tag: natural_language, table: inquiries, column: message, section: Inquiry Records}
+- file: pet-classification-methodology.md
+  domains: [pet-store, shelter]
+  terms:
+    pet: Species and Breed
+    animal breed: Care Level
+    playgroup: Shared Space

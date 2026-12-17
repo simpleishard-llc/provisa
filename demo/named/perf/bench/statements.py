@@ -52,6 +52,8 @@ ENDED, BEGUN = "log_min_duration_statement = 0", "log_statement = 'all'"
 _OWN = "hdb_catalog"
 _OPENS = re.compile(r"\s*(?:BEGIN|START TRANSACTION)\b", re.I)
 _CLOSES = re.compile(r"\s*(?:COMMIT|ROLLBACK|END)\b", re.I)
+# A setting of the session (PostGraphile sets jit_optimize_above_cost before some reads).
+_SETS = re.compile(r"\s*(?:SET|RESET)\b", re.I)
 _CANCELLED = b"57014"
 _VALUE = re.compile(r"\$\d+ = (NULL|'(?:[^']|'')*')")
 
@@ -66,6 +68,12 @@ class Statement:
 def bounds_only(sql: str) -> bool:
     """Whether the statement only opens or closes a transaction."""
     return bool(_OPENS.match(sql) or _CLOSES.match(sql))
+
+
+def planless(sql: str) -> bool:
+    """Whether PostgreSQL has no plan of the statement: it opens or closes a transaction, or sets
+    the session."""
+    return bounds_only(sql) or bool(_SETS.match(sql))
 
 
 def _requests_own(ran: Sequence[tuple[str, Statement]]) -> list[Statement]:
@@ -163,14 +171,14 @@ class Log:
 
 def plans(dsn: str, request: Sequence[Statement], limit_s: float = 0) -> list[str]:
     """PostgreSQL's plan of each statement of a request, run once, with its times and rows; a
-    statement that only opens or closes a transaction has no plan and is left out. One that takes
+    statement that has none (``planless``) is left out. One that takes
     longer than ``limit_s`` (0: no limit) is given up, and its plan is the one it would run, which
     its first line says."""
     out = []
     with psycopg.connect(dsn, autocommit=True, application_name=MINE) as conn:
         conn.execute(f"SET statement_timeout = {round(limit_s * 1000)}")
         for s in request:
-            if bounds_only(s.sql):
+            if planless(s.sql):
                 continue
             values = [None if v is None else v.encode() for v in s.values]
             asked = f"EXPLAIN (ANALYZE, BUFFERS) {s.sql}".encode()

@@ -50,6 +50,7 @@ import {
 
 // @ts-expect-error -- CJS fork, no type declarations
 import { Explorer } from "graphiql-explorer";
+import { explorerDefaultArgValue } from "./explorerArgDefaults";
 import { useDomains } from "../hooks/useAdminQueries";
 import { serverMessage } from "../i18n/serverMessage";
 import { domainAliasMap, SYSTEM_SCHEMA_GQL_PREFIX } from "../types/admin";
@@ -378,6 +379,7 @@ export function SyncedExplorerContent() {
       title=""
       domainLabels={domainLabels}
       systemSchemaPrefixes={SYSTEM_SCHEMA_GQL_PREFIX}
+      getDefaultScalarArgValue={explorerDefaultArgValue}
     />
   );
 }

@@ -293,6 +293,7 @@
     "noTermEdge": "無術語邊",
     "rejectEdge": "拒絕",
     "rejectedEdges": "已拒絕",
-    "restoreEdge": "還原"
+    "restoreEdge": "還原",
+    "definedTitle": "定義於"
   }
 }

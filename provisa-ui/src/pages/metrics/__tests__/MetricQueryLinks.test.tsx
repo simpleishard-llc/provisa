@@ -171,7 +171,7 @@ describe("a metric's Query it line", () => {
   it("offers the grain as an optional picker of the server's dimensions", async () => {
     surfaces.commands = [QUERY_METRIC];
     routed(<MetricQueryLinks metric={METRIC} dimensions={DIMENSIONS} actingRole="analyst" />);
-    const picker = screen.getByRole("textbox", { name: "Group by (optional)" });
+    const picker = screen.getByRole("combobox", { name: "Group by (optional)" });
     expect(screen.getByText("Pick none for one total row")).toBeInTheDocument();
     await userEvent.click(picker);
     const offered = (await screen.findAllByRole("option", { hidden: true })).map(
@@ -185,7 +185,7 @@ describe("a metric's Query it line", () => {
     surfaces.commands = [];
     const roles = ["order_date.dim_date.year", "ship_date.month_id.dim_month.month_name"];
     routed(<MetricQueryLinks metric={METRIC} dimensions={roles} actingRole="analyst" />);
-    await userEvent.click(screen.getByRole("textbox", { name: "Group by (optional)" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Group by (optional)" }));
     const offered = (await screen.findAllByRole("option", { hidden: true })).map(
       (o) => o.textContent,
     );
@@ -211,7 +211,7 @@ describe("a metric's Query it line", () => {
   it("draws no picker for a metric with no dimensions; its grand total still opens", async () => {
     surfaces.commands = [];
     routed(<MetricQueryLinks metric={METRIC} dimensions={[]} actingRole="analyst" />);
-    expect(screen.queryByRole("textbox", { name: "Group by (optional)" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Group by (optional)" })).toBeNull();
     await userEvent.click(screen.getByTestId("metric-query-sql"));
     expect(opened()).toEqual(EXAMPLES.links.sql);
   });
@@ -222,7 +222,7 @@ describe("a metric's Query it line", () => {
       surfaces.commands = [QUERY_METRIC];
       surfaces.reader = READER;
       routed(<MetricQueryLinks metric={METRIC} dimensions={DIMENSIONS} actingRole="analyst" />);
-      await userEvent.click(screen.getByRole("textbox", { name: "Group by (optional)" }));
+      await userEvent.click(screen.getByRole("combobox", { name: "Group by (optional)" }));
       for (const dim of EXAMPLES.grouped.dimensions) {
         await userEvent.click(await screen.findByRole("option", { name: dim, hidden: true }));
       }

@@ -617,6 +617,46 @@ async def test_report_views_functional(control_plane):
         await db.close()
 
 
+async def test_an_audit_row_naming_an_entity_hub_table_is_read_by_the_usage_spine(control_plane):
+    """REQ-1386, REQ-2281: an entity's hub table id lies at or below -(1 << 40), past a 32-bit
+    integer, and the audit log records it; the usage spine every report reads carries it whole."""
+    from sqlalchemy import insert, text
+
+    from provisa.api.startup_seed import _adapt_view_ddl
+    from provisa.core.schema_org import query_audit_log
+    from provisa.entities.served import hub_table_id
+
+    hub = hub_table_id(12)
+    db = control_plane.org()
+    try:
+        async with db.acquire() as conn:
+            await conn.execute_core(
+                insert(query_audit_log).values(
+                    user_id="alice",
+                    role_id="analyst",
+                    query_hash="h",
+                    table_ids=[1, hub],
+                    table_names=["src.public.orders", "entities.customer"],
+                    source="graphql",
+                    status_code=200,
+                    duration_ms=5,
+                    region="default",
+                )
+            )
+            await conn.execute(_adapt_view_ddl(_ops_table_usage_ddl()))
+            ids = sorted(
+                r[0]
+                for r in (
+                    await conn.execute_core(text("SELECT table_id FROM ops_table_usage"))
+                ).fetchall()
+            )
+    finally:
+        await db.close()
+
+    assert hub <= -(1 << 40)
+    assert ids == [hub, 1]
+
+
 class TestViewDdlIsReseedableAfterNarrowing:
     """A release that REMOVES a column from an ops view (the reports dropping tenant_id) must
     still seed against the previous release's view. PostgreSQL's CREATE OR REPLACE VIEW accepts

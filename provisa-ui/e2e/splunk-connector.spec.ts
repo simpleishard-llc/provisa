@@ -298,7 +298,7 @@ test("splunk connector: add source and query internal_server", async ({ page }) 
   await page.locator('[data-testid="register-table-schema-select"]').selectOption(SCHEMA);
 
   // Wait for internal_server table to appear: the Tables field (REQ-2234) lists them in its open list.
-  const tablesField = page.getByTestId("register-tables-field").getByRole("textbox");
+  const tablesField = page.getByTestId("register-tables-field").getByRole("combobox");
   await expect(tablesField).toBeEnabled({ timeout: 30000 });
   await tablesField.click();
   await expect(page.getByRole("option", { name: /^internal_server/ })).toBeVisible({

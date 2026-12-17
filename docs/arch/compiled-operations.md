@@ -21,6 +21,7 @@ The interface each compiled operation of REQ-2404 offers, and how an adapter com
 | `rust/encoders/json` | `provisa._encoders.json` | the answer's JSON (exists) | done, REQ-2194 |
 | `rust/ops/listener` | `provisa._encoders.listener` | the worker's HTTP socket, TLS, and the hand-over of a connection to uvicorn | rust-ops-listener |
 | `rust/ops/http_graphql` | `provisa._encoders.http_graphql` | HTTP framing and the order of the calls | rust-ops-http-graphql |
+| `rust/ops/mysqlexec` | `provisa._encoders.mysqlexec` | the MySQL driver: its pool, sign-in, TLS, one statement up to the deadline, its raw result (REQ-2415) | mysql-rust-driver |
 
 Each crate has two halves. `src/lib.rs` is the core. It does not name pyo3, so it cannot take the GIL, and `cargo test -p ops_<name>` in `rust/encoders` runs it with no Python. `src/python.rs`, behind the `python` feature, is the module Python imports. `tests/unit/test_compiled_operations.py` holds both rules and runs the crates' tests.
 
@@ -235,6 +236,20 @@ The Python pipeline still writes session values into the governed statement as l
 **Invalidation.** Changed source credentials or address replace the source's pool. Its lender is closed with it, and lent connections are discarded as they return. A model change needs nothing, because a statement's name follows its text.
 
 **Without the GIL.** Everything from `lend` to `give_back`, except opening a connection. On the Python path the GIL is also taken for each result psycopg takes.
+
+### MySQL execute (REQ-2415)
+
+**Owns.** The whole driver for MySQL, MariaDB and SingleStore, which REQ-2415 moves to Rust: the connection (TCP, TLS by rustls against the authorities Python's default context trusts, and every sign-in method PyMySQL 1.2 has), the pool, one statement, its cancel and its rows. Python's part (`provisa/executor/drivers/mysql_rust.py`) writes a statement's values with PyMySQL's escaping and raises PyMySQL's exceptions, so the descriptors name it in place of the PyMySQL driver and nothing above the driver changes.
+
+**The wire.** The text protocol, as PyMySQL speaks it: the same capability flags, utf8mb4, and the session the PyMySQL driver sets (`SET NAMES utf8mb4`, `SET time_zone = '+00:00'`, autocommit on). A cell is the server's bytes. `RawResult` holds a batch's cells in one buffer, copied once from the socket's.
+
+**The pool.** At most the source's `pool_max`, the connection returned last lent first, a caller waiting in arrival order for `min(10 s, the time left)`. One older than an hour is closed as it comes back; one idle for ten minutes is closed while more than the smallest size are open.
+
+**Rows as they arrive.** `Lent.start` reads a statement's columns, `Lent.next_rows(n)` up to `n` more rows. Rows the caller has not asked for wait in the socket, and the server waits behind them. A stream closed before its last row has its statement killed and its connection closed.
+
+**The deadline (REQ-1882).** MySQL has no cancel in its protocol: `Lent.kill` sends `KILL QUERY <thread>` on a connection opened for it. A connection whose statement was killed is closed when given back, as the kill may reach the server after the statement has ended.
+
+**The result.** Each column carries the rule PyMySQL reads it by (`Rule`: its encoding and converter). `value::read` applies it, PyMySQL's fallbacks included: a zero date is its text. `RawResult.rows()` builds the Python values PyMySQL would. `myraw.rs` reads the same cells into the encoders' values with the GIL released (`json.MyBatches`), and builds no Python object.
 
 ## 6. Audit queue
 
