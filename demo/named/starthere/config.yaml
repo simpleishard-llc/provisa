@@ -519,7 +519,7 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: inquiries-sqlite
-  class_term: user
+  class_term: customer
   table: users
   write_grants:
   - role: org_admin
@@ -671,6 +671,16 @@ data_products:
   name: Pet Health
   support_contact: support@provisa.dev
 glossary_terms:
+- name: customer
+  approve: true
+  definition: "A person who has asked the store about a pet, to adopt it or to learn about it."
+  domains:
+  - pet-store
+  entity:
+    groundings:
+    - {table: users, column: name, role: name}
+    canonical:
+    - {table: users, column: name}
 - name: referral
   approve: true
   definition: The act of sending a pet to an outside veterinary practice for care beyond in-house capability.
@@ -706,3 +716,7 @@ tag_assignments:
   object_type: column
   table_ref: inquiries-sqlite.default.users
   column_name: phone
+- tag_id: natural_language
+  object_type: column
+  table_ref: inquiries-sqlite.default.inquiries
+  column_name: message

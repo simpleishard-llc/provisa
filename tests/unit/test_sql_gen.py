@@ -694,6 +694,30 @@ class TestSampling:
         with pytest.raises(ValueError, match="percentage"):
             compile_query(doc, ctx)
 
+    @pytest.mark.parametrize("value", ["0", "-5", "100.5", "150"])
+    def test_sample_out_of_range_is_refused_by_name(self, schema_and_ctx, value):
+        # REQ-478: a value outside (0, 100] is the argument's fault, refused naming it: a
+        # SampleRefused, which the GraphQL endpoint answers as a GraphQL error, never a 500.
+        from provisa.compiler.sql_gen import SampleRefused
+
+        _, ctx = schema_and_ctx
+        doc = parse("{ orders(sample: %s) { id } }" % value)
+        with pytest.raises(SampleRefused, match=r"sample is a percentage .* got " + value):
+            compile_query(doc, ctx)
+
+    @pytest.mark.parametrize("value", ["0.001", "50", "100"])
+    def test_sample_in_range_is_the_percentage(self, schema_and_ctx, value):
+        _, ctx = schema_and_ctx
+        doc = parse("{ orders(sample: %s) { id } }" % value)
+        sql = compile_query(doc, ctx)[0].sql
+        assert f"TABLESAMPLE BERNOULLI ({float(value)})" in sql
+
+    def test_sample_from_a_variable_is_its_value(self, schema_and_ctx):
+        _, ctx = schema_and_ctx
+        doc = parse("query($s: Float) { orders(sample: $s) { id } }")
+        sql = compile_query(doc, ctx, {"s": 21.5})[0].sql
+        assert "TABLESAMPLE BERNOULLI (21.5)" in sql
+
     def test_no_sample_no_tablesample(self, schema_and_ctx):
         _, ctx = schema_and_ctx
         doc = parse("{ orders { id } }")

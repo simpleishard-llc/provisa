@@ -205,8 +205,9 @@ async def test_a_graphql_field_is_refused_before_its_cache_and_its_route(plannin
     from provisa.api.data import endpoint
     from provisa.compiler.directives import CacheHint
     from provisa.compiler.sql_types import ColumnRef
+    from provisa.mv.registry import MVRegistry
 
-    planning.mv_registry = SimpleNamespace(get_fresh=lambda: [])
+    planning.mv_registry = MVRegistry()
     cache_read = AsyncMock(return_value=(None, ()))
     monkeypatch.setattr(_pipeline, "_cached_before_routing", cache_read)
     routed = _pipeline._optimize_and_route  # the fixture's stand-in, restored by the fixture

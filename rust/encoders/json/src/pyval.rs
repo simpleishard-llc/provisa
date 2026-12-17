@@ -1,6 +1,6 @@
-//! An Arrow cell as the Python value the product holds for it: `column_values` for a top-level
-//! column (`to_pylist`, an interval as the IR interval, PostgreSQL's infinite date or µs timestamp
-//! as the IR infinity) and plain `to_pylist` below it. Every Arrow type pyarrow converts is read. A
+//! An Arrow cell as the Python value the product holds for it: `column_values` (`to_pylist`,
+//! but a map a dict, an interval the IR interval, PostgreSQL's infinite date or µs timestamp the IR
+//! infinity) at every depth. Every Arrow type pyarrow converts is read. A
 //! date or timestamp is read whatever its year, and PostgreSQL's infinities at any depth (REQ-1908,
 //! REQ-2171); the other conversions `to_pylist` refuses (a duration past a billion days, a struct
 //! with repeated field names) fail as it fails, for every row of the column.
@@ -97,7 +97,7 @@ pub enum P<'a> {
     Td(i128),
     /// An IR interval (`ir_types.interval_value`): months, days, microseconds.
     Iv(i64, i64, i64),
-    /// pyarrow's `MonthDayNano` named tuple (an interval below the top level).
+    /// pyarrow's `MonthDayNano` named tuple, in a row (`to_pylist`'s interval inside a value).
     Mdn(i32, i32, i64),
     Uuid([u8; 16]),
     List(Vec<P<'a>>),
@@ -300,8 +300,8 @@ pub enum Reader {
     /// instant of 2262 (or 1677)
     Ts(PrimitiveArray<Int64Type>, Unit, Option<Zone>),
     Dur(PrimitiveArray<Int64Type>, Unit),
-    /// month_day_nano; `top`: the IR interval, else pyarrow's MonthDayNano
-    Iv(IntervalMonthDayNanoArray, bool),
+    /// month_day_nano: the IR interval at every depth
+    Iv(IntervalMonthDayNanoArray),
     List(OffsetBuffer32, Option<NullBuffer>, Box<Reader>),
     LList(OffsetBuffer64, Option<NullBuffer>, Box<Reader>),
     FList(i32, usize, Option<NullBuffer>, Box<Reader>),
@@ -342,8 +342,8 @@ where
 }
 
 impl Reader {
-    /// The reader of `a`; `top` for a result column (`column_values`), false below it.
-    pub fn new(field: &Field, a: &ArrayRef, top: bool) -> Res<Reader> {
+    /// The reader of `a`, a result column or what one holds (`column_values`).
+    pub fn new(field: &Field, a: &ArrayRef) -> Res<Reader> {
         if let Some(kind) = duckdb::Kind::of(field) {
             return (0..a.len())
                 .map(|i| if a.is_null(i) { Ok(P::None) } else { kind.at(a, i).map(duckdb_value).map_err(Error::Value) })
@@ -405,30 +405,30 @@ impl Reader {
                 };
                 Reader::Dur(raw, Unit::of(u))
             }
-            DataType::Interval(IntervalUnit::MonthDayNano) => Reader::Iv(a.as_primitive::<IntervalMonthDayNanoType>().clone(), top),
+            DataType::Interval(IntervalUnit::MonthDayNano) => Reader::Iv(a.as_primitive::<IntervalMonthDayNanoType>().clone()),
             DataType::List(f) => {
                 let l = a.as_list::<i32>();
-                Reader::List(l.offsets().clone(), l.nulls().cloned(), Box::new(Reader::new(f, l.values(), false)?))
+                Reader::List(l.offsets().clone(), l.nulls().cloned(), Box::new(Reader::new(f, l.values())?))
             }
             DataType::LargeList(f) => {
                 let l = a.as_list::<i64>();
-                Reader::LList(l.offsets().clone(), l.nulls().cloned(), Box::new(Reader::new(f, l.values(), false)?))
+                Reader::LList(l.offsets().clone(), l.nulls().cloned(), Box::new(Reader::new(f, l.values())?))
             }
             DataType::FixedSizeList(f, n) => {
                 let l = a.as_fixed_size_list();
                 // value(i) is values[(offset + i) * n ..]: the list's own offset is in `values`.
                 let off = l.offset();
-                Reader::FList(*n, off, l.nulls().cloned(), Box::new(Reader::new(f, l.values(), false)?))
+                Reader::FList(*n, off, l.nulls().cloned(), Box::new(Reader::new(f, l.values())?))
             }
             DataType::ListView(f) => {
                 let l = a.as_list_view::<i32>();
                 let spans = (0..l.len()).map(|i| (l.value_offsets()[i] as usize, l.value_sizes()[i] as usize)).collect();
-                Reader::ListView(spans, l.nulls().cloned(), Box::new(Reader::new(f, l.values(), false)?))
+                Reader::ListView(spans, l.nulls().cloned(), Box::new(Reader::new(f, l.values())?))
             }
             DataType::LargeListView(f) => {
                 let l = a.as_list_view::<i64>();
                 let spans = (0..l.len()).map(|i| (l.value_offsets()[i] as usize, l.value_sizes()[i] as usize)).collect();
-                Reader::ListView(spans, l.nulls().cloned(), Box::new(Reader::new(f, l.values(), false)?))
+                Reader::ListView(spans, l.nulls().cloned(), Box::new(Reader::new(f, l.values())?))
             }
             DataType::Struct(fields) => {
                 let s = a.as_struct();
@@ -437,7 +437,7 @@ impl Reader {
                 let dup = names.windows(2).any(|w| w[0] == w[1]);
                 let mut kids = Vec::new();
                 for (i, f) in fields.iter().enumerate() {
-                    kids.push((f.name().clone(), Reader::new(f, s.column(i), false)?));
+                    kids.push((f.name().clone(), Reader::new(f, s.column(i))?));
                 }
                 Reader::Struct(s.nulls().cloned(), kids, dup)
             }
@@ -448,15 +448,15 @@ impl Reader {
                 Reader::Map(
                     m.offsets().clone(),
                     m.nulls().cloned(),
-                    Box::new(Reader::new(&kv[0], ent.column(0), false)?),
-                    Box::new(Reader::new(&kv[1], ent.column(1), false)?),
+                    Box::new(Reader::new(&kv[0], ent.column(0))?),
+                    Box::new(Reader::new(&kv[1], ent.column(1))?),
                 )
             }
             DataType::Dictionary(_, vt) => {
                 let d = a.as_any_dictionary();
                 let vf = Field::new("", (**vt).clone(), true).with_metadata(field.metadata().clone());
                 // column_values sees a dictionary, not an interval: plain to_pylist.
-                Reader::Dict(d.normalized_keys(), d.keys().logical_nulls(), Box::new(Reader::new(&vf, d.values(), false)?))
+                Reader::Dict(d.normalized_keys(), d.keys().logical_nulls(), Box::new(Reader::new(&vf, d.values())?))
             }
             DataType::Union(fields, mode) => {
                 let u = a.as_any().downcast_ref::<UnionArray>().unwrap();
@@ -467,7 +467,7 @@ impl Reader {
                 };
                 let mut kids = Vec::new();
                 for (tid, f) in fields.iter() {
-                    kids.push((tid, Reader::new(f, u.child(tid), false)?));
+                    kids.push((tid, Reader::new(f, u.child(tid))?));
                 }
                 Reader::Union(ids, offs, kids)
             }
@@ -489,7 +489,7 @@ impl Reader {
                     },
                     _ => unreachable!(),
                 };
-                Reader::Ree(idx, Box::new(Reader::new(vf, &values, false)?))
+                Reader::Ree(idx, Box::new(Reader::new(vf, &values)?))
             }
             other => return err(format!("Arrow type {other} has no Python value")),
         })
@@ -517,7 +517,7 @@ impl Reader {
             Reader::Date64(a) => a.is_null(r),
             Reader::Time(a, _) | Reader::Ts(a, _, _) => a.is_null(r),
             Reader::Dur(a, _) => a.is_null(r),
-            Reader::Iv(a, _) => a.is_null(r),
+            Reader::Iv(a) => a.is_null(r),
             Reader::List(_, n, _) | Reader::LList(_, n, _) | Reader::FList(_, _, n, _) | Reader::ListView(_, n, _) => {
                 n.as_ref().is_some_and(|n| n.is_null(r))
             }
@@ -580,7 +580,9 @@ impl Reader {
             Reader::Time(a, u) => {
                 let v = a.value(r);
                 let us = if *u == Unit::Ns { v.div_euclid(1000).rem_euclid(DAY_US) } else { v * u.us_mult() };
-                if !(0..DAY_US).contains(&us) {
+                // 24:00:00 is a time PostgreSQL holds, and a row holds as its text
+                // (duckdb_arrow._time)
+                if !(0..=DAY_US).contains(&us) {
                     return err("time out of range");
                 }
                 P::Time(us)
@@ -605,13 +607,9 @@ impl Reader {
                     td_of(v as i128 * u.us_mult() as i128)?
                 }
             }
-            Reader::Iv(a, top) => {
+            Reader::Iv(a) => {
                 let v = a.value(r);
-                if *top {
-                    iv_of(v.months, v.days, v.nanoseconds.div_euclid(1000))?
-                } else {
-                    P::Mdn(v.months, v.days, v.nanoseconds)
-                }
+                iv_of(v.months, v.days, v.nanoseconds.div_euclid(1000))?
             }
             Reader::List(o, _, c) => list_of(c, o[r] as usize, o[r + 1] as usize)?,
             Reader::LList(o, _, c) => list_of(c, o[r] as usize, o[r + 1] as usize)?,
@@ -634,11 +632,12 @@ impl Reader {
                 P::Dict(e)
             }
             Reader::Map(o, _, k, v) => {
-                let mut items = Vec::new();
+                // A dict, as a row holds it.
+                let mut entries = Vec::new();
                 for i in o[r] as usize..o[r + 1] as usize {
-                    items.push(P::Tuple(vec![k.get(i)?, v.get(i)?]));
+                    P::dict_set(&mut entries, key_text(k.get(i)?)?, v.get(i)?);
                 }
-                P::List(items)
+                P::Dict(entries)
             }
             Reader::Dict(k, _, v) => v.get(k[r])?,
             Reader::Union(ids, offs, kids) => {
@@ -655,7 +654,7 @@ impl Reader {
     pub fn fallible(&self) -> bool {
         match self {
             Reader::Time(_, _) | Reader::Dur(_, _) => true,
-            Reader::Iv(_, top) => *top,
+            Reader::Iv(_) => true,
             Reader::List(_, _, c) | Reader::LList(_, _, c) | Reader::FList(_, _, _, c) | Reader::ListView(_, _, c) => c.fallible(),
             Reader::Struct(_, kids, dup) => *dup || kids.iter().any(|k| k.1.fallible()),
             Reader::Map(_, _, k, v) => k.fallible() || v.fallible(),
@@ -714,6 +713,30 @@ fn union_at<'r>(ids: &[i8], offs: &Option<Vec<i32>>, kids: &'r [(i8, Reader)], r
         None => r,
     };
     (child, at)
+}
+
+/// A map's key as a JSON object's: its text, or what JSON writes of any other value.
+pub fn key_text(key: P<'_>) -> Res<Cow<'_, [u8]>> {
+    match key {
+        P::Str(s) => Ok(s),
+        P::Date(_) | P::Dt(_) | P::Time(_) | P::InfDate(_) | P::InfDt(..) => {
+            let mut text = Vec::new();
+            crate::pywrite::temporal_text(&mut text, &key);
+            Ok(Cow::Owned(text))
+        }
+        P::Bytes(b) => {
+            let mut text = Vec::new();
+            crate::text::hex_text(&mut text, &b);
+            Ok(Cow::Owned(text))
+        }
+        _ => {
+            let mut text = Vec::new();
+            crate::pywrite::write(&mut text, &key, 0)?;
+            // a string's quotes: what is written so here (a decimal, a uuid) has nothing escaped
+            let quoted = text.len() > 1 && text[0] == b'"';
+            Ok(Cow::Owned(if quoted { text[1..text.len() - 1].to_vec() } else { text }))
+        }
+    }
 }
 
 fn list_of(c: &Reader, from: usize, to: usize) -> Res<P<'_>> {

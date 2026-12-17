@@ -1,6 +1,5 @@
 {
   "mcpExplore": {
-    "title": "MCP",
     "intro": "Chatten Sie mit einem KI-Assistenten, der den Katalog erkundet und SQL für Sie ausführt, über dieselben verwalteten MCP-Tools, die externe Agenten nutzen.",
     "roleNote": "Aktiv als Rolle: {{role}}",
     "noRole": "(keine Rolle)",

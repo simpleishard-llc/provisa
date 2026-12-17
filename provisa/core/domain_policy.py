@@ -269,7 +269,18 @@ RESERVED_PREFIX = "_provisa_"
 #: ``test_reserved_names`` holds it to the names the code writes.
 OWN_RELATIONS = frozenset(
     RESERVED_PREFIX + name
-    for name in ("source", "base", "log", "marker", "kept", "ranked", "version", "history", "v")
+    for name in (
+        "source",
+        "base",
+        "log",
+        "marker",
+        "kept",
+        "ranked",
+        "version",
+        "history",
+        "v",
+        "parent_keys",  # a nested read's parents' values, matched once (transpiler.nested_reads)
+    )
 )
 
 #: The prefix of the internal name a governed relation carries a column's value under, for an
@@ -278,6 +289,23 @@ OWN_RELATIONS = frozenset(
 KEY_MARK = f"{RESERVED_PREFIX}key_{secrets.token_hex(4)}__"
 #: The same as any process of the deployment makes it.
 _KEY_MARKS = re.compile(rf"{RESERVED_PREFIX}key_[0-9a-f]{{8}}__")
+
+
+#: This process's secret: what every metadata key governance reads a mark of its own under ends
+#: with (:func:`trusted_mark`). Written nowhere.
+_MARK_SECRET = secrets.token_hex(16)
+
+
+def trusted_mark(name: str) -> str:  # REQ-039
+    """The metadata key a mark governance trusts on a tree node is read under: ``name`` keyed
+    with this process's secret, as the view mark is. No statement's text, and no tree kept or
+    pickled by another process, carries it; a tree this process marked keeps it, copied or kept."""
+    return f"{name}_{_MARK_SECRET}"
+
+
+def is_trusted_mark(key: str) -> bool:  # REQ-039
+    """Whether ``key`` is a metadata key made by :func:`trusted_mark` in this process."""
+    return key.endswith(f"_{_MARK_SECRET}")
 
 
 def without_key_marks(text: str) -> str:  # REQ-039

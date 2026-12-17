@@ -568,14 +568,18 @@ class RegistryMarking:
         self._plan_indexes = plan_indexes
         self._started: dict[str, Any] = {}
 
-    def started(self, mv: Any) -> Callable[[], bool]:
+    def started(self, mv: Any) -> Callable[[], Awaitable[bool]]:
         """``() -> whether the rows held are of another definition``, told as each refresh of
-        ``mv`` starts."""
+        ``mv`` starts: as the build that ended here left them, else as this region's record says
+        (a save or a restart leaves the process knowing nothing of them)."""
         from provisa.mv.refresh import started_definition
 
-        def begin() -> bool:
+        async def begin() -> bool:
+            from provisa.api.app import state
+            from provisa.mv.view_rebuild import holds_another
+
             self._started[mv.id] = now = started_definition(mv)
-            return mv.holds_another(now)
+            return await holds_another(state, self._build_state, mv, now)
 
         return begin
 
@@ -596,7 +600,7 @@ class RegistryMarking:
             built = self._started[mv.id]  # the processor tells each start (MVTableProcessor)
             if change is None:
                 registry.mark_unchanged(mv.id, built)
-                await record(definition_version=built.version)
+                await record(definition_version=built.version, unchanged=True)
                 return
             event_type, payload = change
             if event_type == "replace" and "rows" in payload:
@@ -903,9 +907,14 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
 
         def mv_bitemporal_append(mv: Any) -> Any:
             async def _append(system_ts: datetime | None) -> None:
-                from provisa.mv.refresh import apply_bitemporal_append
+                from provisa.mv.refresh import apply_bitemporal_append, started_definition
+                from provisa.mv.view_rebuild import holds_another
 
-                await apply_bitemporal_append(engine, mv, view_registry, system_ts=system_ts)
+                # Rows of another definition, by this region's record too, are rebuilt whole.
+                whole = await holds_another(state, state.tenant_db, mv, started_definition(mv))
+                await apply_bitemporal_append(
+                    engine, mv, view_registry, system_ts=system_ts, whole=whole
+                )
 
             return _append
 
@@ -1028,17 +1037,10 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
             seed=seed,
             org_id=require_current_org(),
         )
-        # REQ-2281: the entity hubs and links are refreshed like a view, on the views' default
-        # cadence (and at once on a tagged table's change, scheduler.table_triggers).
-        from provisa.api._entity_tables import refresh_all
         from provisa.core import settings_registry
-        from provisa.entities.schedule import register_refresh_job
 
-        register_refresh_job(
-            scheduler,
-            wiring=wired_for(),
-            seconds=settings_registry.value("materialized_views.default_ttl"),
-            refresh=refresh_all,
+        _register_entity_refresh(
+            scheduler, seconds=settings_registry.value("materialized_views.default_ttl"), seed=seed
         )
         # REQ-2282: the text scanner's cycle, on the same cadence.
         from provisa.api._entity_text import register_scan_job
@@ -1066,6 +1068,28 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
     except Exception:
         log.exception("event loop wiring failed — the app runs without it")
         return 0
+
+
+def _register_entity_refresh(scheduler: Any, *, seconds: int, seed: bool) -> None:
+    """REQ-2281: the entity hubs and links of the org wired are refreshed like a view, on the
+    views' default cadence (and at once on a tagged table's change, scheduler.table_triggers).
+    ``seed``: this is its runtime's first wiring.
+
+    A demo's are built as it starts too, not an interval later: its tour reads them minutes in. A
+    demo template's are built by its preparation alone (demo_templates.build_entities): nobody
+    reads the template, and a refresh of it would rewrite the tables its sandboxes are copied
+    from."""
+    from provisa.api._entity_tables import refresh_all
+    from provisa.core.demo import is_demo
+    from provisa.core.org_ids import is_template_org
+    from provisa.entities.schedule import register_first_build, register_refresh_job
+
+    wiring = wired_for()
+    if is_template_org(wiring[0]):
+        return
+    register_refresh_job(scheduler, wiring=wiring, seconds=seconds, refresh=refresh_all)
+    if seed and is_demo():
+        register_first_build(scheduler, wiring=wiring, seconds=seconds, refresh=refresh_all)
 
 
 def node_event_triggers(state: Any) -> Any:

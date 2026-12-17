@@ -20,6 +20,8 @@ from tests.platform_plane import platform_db
 from tests.role_state import RoleState
 from provisa.pgwire.client_statement import ClientStatement
 
+pytestmark = pytest.mark.usefixtures("no_access_stamps")
+
 
 # ---------------------------------------------------------------------------
 # Helpers shared across tests

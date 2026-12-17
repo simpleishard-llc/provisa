@@ -45,15 +45,18 @@ class _NamesNoQuestion(Exception):
 
 
 class _NamesAnotherQuestion(Exception):
-    """An answer that says another question's id."""
+    """An answer that says another question's id: on a kept connection, it may be another's."""
 
 
-# How a kept connection fails when the question got no answer on it.
+# How a kept connection fails when the question got no answer on it. An answer on it that names
+# another question is not this one's either (REQ-203): it is asked again on a new connection, where
+# an answer naming another question is a failed answer.
 _UNANSWERED = (
     httpx.RemoteProtocolError,
     httpx.ReadError,
     httpx.WriteError,
     _NamesNoQuestion,
+    _NamesAnotherQuestion,
 )
 
 
@@ -303,10 +306,10 @@ class _HttpApprovalHook(ApprovalHook):  # REQ-246, REQ-2404
         ends past the request's deadline.
 
         A kept connection may have been closed by the service, which can show only once the question
-        is sent, and what comes on it may name no question, and so be another's. The question is
-        then asked again, once, on a new connection: no answer to it was given, so none is lost, and
-        none is taken as given. A connection just opened that ends the same way is the service
-        failing, as is one that is slow."""
+        is sent, and what comes on it may name no question or another, and so be another's. The
+        question is then asked again, once, on a new connection: no answer to it was given, so none
+        is lost, and none is taken as given. A connection just opened that ends the same way is the
+        service failing, as is one that is slow."""
         ends = time.monotonic() + self._timeout
         kept = self._take()
         if kept is not None:

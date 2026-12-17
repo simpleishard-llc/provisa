@@ -154,6 +154,7 @@ export function draftFromRegistration(r: Registration): RegisteredTable {
     columns: columns.map(draftColumn),
     writeGrants: [],
     uniqueConstraints: (i.uniqueConstraints as RegisteredTable["uniqueConstraints"]) ?? [],
+    computedColumns: [], // REQ-2378: a registration starts with none; its Columns section adds them
     apiEndpoint: null,
     apiEndpointError: null,
     viewSql: str(i.viewSql),

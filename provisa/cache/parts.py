@@ -29,6 +29,12 @@ that would pass it, less the headroom kept for other writes (``cache.room``), is
 Landing stops there, the body is streamed at once -- the parts
 landed so far, the batch in hand, then the rest of the cursor and every later root straight
 through -- and nothing of the answer is kept, so one answer never evicts the rest.
+
+An answer the cache will not keep (the request did not opt in, or the operator's settings do not
+permit it) holds its lists in the process while they fit in :data:`HELD_ANSWER_BYTES`, the bytes of
+one batch: the status and the errors are known before the body starts, the memory held is one
+batch's worth whatever the row count, and a small answer makes no round trip to Redis. A list
+past that room lands in its part as above.
 """
 
 # Requirements: REQ-2399
@@ -56,6 +62,9 @@ PART_BATCH_ROWS = 1_000
 # steps the headroom can take when several processes push at once (``cache.room``).
 PART_BATCH_BYTES = 1 << 20
 READ_RANGE_ROWS = 1_000
+# Bytes of an answer the cache does not keep that are held in the process, not landed: one batch's
+# worth, the most any landing holds while it pushes, so memory stays flat (REQ-2399).
+HELD_ANSWER_BYTES = PART_BATCH_BYTES
 # Seconds a part not (yet) kept by the cache lives past its last write or read.
 IN_FLIGHT_TTL = 600
 
@@ -65,6 +74,8 @@ PARTS_SUFFIX = ":parts"
 
 _TEXT = "t"
 _PART = "p"
+# A list held in the process, not landed: only in an answer the cache does not keep.
+_HELD = "h"
 # A root field's name, by its place: a hit answers under the names its request reads the roots
 # by (REQ-544: two aliases of one read are one answer).
 _NAME = "n"
@@ -184,10 +195,15 @@ class Landing:
     overflow: _Overflow | None = None
     # The rows the answer's roots wrote, kept with it: a hit's audit row counts them (REQ-074).
     rows: int = 0
-    # The replicas each root's rows were read from, in order, kept with it: a hit's audit row
-    # names them (``cache.store.CachedResult.replicas``).
-    replicas: list[list[dict[str, str]]] = field(default_factory=list)
+    # What each root's rows were read from, in order, kept with it: a hit's audit row names it
+    # (``cache.store.CachedResult.reads``).
+    reads: list[dict[str, Any]] = field(default_factory=list)
     sent: bool = False
+
+    @property
+    def held(self) -> bool:
+        """A list of the answer is held in the process, not landed: the cache does not keep it."""
+        return any(seg[0] == _HELD for seg in self.segments)
 
     @property
     def complete(self) -> bool:
@@ -198,6 +214,8 @@ class Landing:
         """The outer document as the cache keeps it: its text and its parts' keys, in order."""
         if not self.complete:
             raise RuntimeError("an answer the store had no room for is not kept")
+        if self.held:
+            raise RuntimeError("an answer held in the process is not kept")
         segments = [
             [_TEXT, seg[1].decode("utf-8")] if seg[0] == _TEXT else list(seg)
             for seg in self.segments
@@ -244,6 +262,9 @@ class Landing:
         it was kept."""
         if self.overflow is not None:
             await self.overflow.rest.aclose()  # a cursor the body did not drain is closed
+        if keep is not None and self.held:
+            await self.parts.drop(self.keys)
+            raise RuntimeError("an answer landed to be held in the process is not kept")
         if keep is not None and self.sent and self.complete and not self.errors:
             return await self.parts.keep(self, keep)
         await self.parts.drop(self.keys)
@@ -263,6 +284,9 @@ async def _segments_body(
             continue
         if seg[0] == _NAME:
             yield _name(names[int(seg[1])])
+            continue
+        if seg[0] == _HELD:
+            yield b"[" + b",".join(seg[1]) + b"]"
             continue
         yield b"["
         async for chunk in parts.read(seg[1], seg[2], in_flight=in_flight):
@@ -317,18 +341,22 @@ class PartsStore:
 
     # -- landing ---------------------------------------------------------------------------------
 
-    async def land(self, roots: Sequence[Root]) -> Landing:
+    async def land(self, roots: Sequence[Root], *, held_bytes: int = 0) -> Landing:
         """Land every root of one answer: each list into its own part as its rows arrive. A root
         that fails before its first row (:class:`Unanswered`) fails the landing: the parts landed
-        so far are deleted and the error goes up."""
+        so far are deleted and the error goes up.
+
+        ``held_bytes`` is the room in the process for an answer the cache will not keep
+        (:data:`HELD_ANSWER_BYTES`; 0 for one it may keep): lists that fit in it, together, are
+        held there and never reach Redis; the list that passes it, and every later one, lands."""
         landing = Landing(self)
         try:
-            return await self._land(landing, roots)
+            return await self._land(landing, roots, held_bytes)
         except BaseException:
             await self.drop(landing.keys)
             raise
 
-    async def _land(self, landing: Landing, roots: Sequence[Root]) -> Landing:
+    async def _land(self, landing: Landing, roots: Sequence[Root], room_left: int) -> Landing:
         answer = uuid.uuid4().hex
         text = bytearray(b'{"data":{')
         for i, root in enumerate(roots):
@@ -349,9 +377,15 @@ class PartsStore:
             batch: list[bytes] = []
             held = 0
             stopped = False
+            holding = room_left > 0  # the list may yet be held in the process, not landed
             async for row in rows:
                 batch.append(row)
                 held += len(row)
+                if holding:
+                    if held <= room_left:
+                        continue
+                    holding = False  # past the room in the process: this list lands
+                    room_left = 0
                 if len(batch) < self._batch_rows and held < PART_BATCH_BYTES:
                     continue
                 if not await self._push(key, batch):
@@ -360,6 +394,11 @@ class PartsStore:
                 landed += len(batch)
                 batch = []
                 held = 0
+            if holding:
+                landing.keys.remove(key)  # nothing of it reached Redis
+                landing.segments.append((_HELD, batch))
+                room_left -= held
+                continue
             if not stopped and batch and not await self._push(key, batch):
                 stopped = True
             if stopped:
@@ -439,7 +478,7 @@ class PartsStore:
             keep.ttl,
             tenant_id=self._tenant,
             table_ids=set(keep.table_ids),
-            replicas=landing.replicas,
+            reads=landing.reads,
         )
         if not entered:
             # Parts no entry names would never be read, nor invalidated.
@@ -501,6 +540,7 @@ async def answer_parts(state: Any, tenant_id: str | None, **sizes: int) -> Parts
 __all__ = [
     "answer_parts",
     "Unanswered",
+    "HELD_ANSWER_BYTES",
     "IN_FLIGHT_TTL",
     "PARTS_SUFFIX",
     "PART_BATCH_BYTES",

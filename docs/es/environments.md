@@ -10,6 +10,10 @@ Los entornos están disponibles para las organizaciones con un plan de pago.
 
 Para llenar un entorno que no es de producción con datos seguros de usar, consulte [Crear entornos de prueba](test-data.md).
 
+## Nombres de entorno {: #environment-names }
+
+Un nombre debe coincidir con `[a-z][a-z0-9_]{1,31}`: de dos a treinta y dos letras minúsculas, dígitos y guiones bajos, empezando por una letra. Se rechazan `prod` y los nombres que empiezan por `pg_`. La longitud máxima para una organización depende de su propio id. PostgreSQL trunca sin avisar un identificador de más de 63 bytes, y el límite protege frente al nombre de esquema más largo que deriva un entorno.
+
 ## Etapas {: #stages }
 
 Todo entorno declara una de cuatro etapas: producción, preproducción, prueba y desarrollo. `prod` empieza como producción, y un entorno nuevo empieza como desarrollo. Cualquier número de entornos puede compartir una etapa, así que puede ejecutar varios entornos de producción, por ejemplo uno por región.
@@ -27,10 +31,6 @@ curl -X PATCH https://provisa.example.com/admin/orgs/acme/environments/eu_prod \
 ```
 
 El creador de un entorno puede cambiar su etapa, y también un administrador de la organización. Cada cambio se registra en el registro de auditoría con la etapa que reemplazó.
-
-## Nombres de entorno {: #environment-names }
-
-Un nombre debe coincidir con `[a-z][a-z0-9_]{1,31}`: de dos a treinta y dos letras minúsculas, dígitos y guiones bajos, empezando por una letra. Se rechazan `prod` y los nombres que empiezan por `pg_`. La longitud máxima para una organización depende de su propio id. PostgreSQL trunca sin avisar un identificador de más de 63 bytes, y el límite protege frente al nombre de esquema más largo que deriva un entorno.
 
 ## Estado {: #status }
 
@@ -167,7 +167,7 @@ También puede cambiar el modelo mientras el servidor se ejecuta, en la interfaz
 
 Cada worker de cada instancia tiene el cambio dentro del intervalo de propagación, 2 segundos de forma predeterminada. Una solicitud que ya se está ejecutando cuando llega el cambio puede terminar con el modelo con el que empezó.
 
-Para garantizar que un cambio se aplica en todas partes, reinicie. Hágalo siempre después de retirar un acceso.
+Para garantizar que un cambio se aplica en todas partes, reinicie. Hágalo siempre después de restringir un rol o sus filtros de filas. Retirar una asignación, una membresía, una cuenta o un token no necesita reinicio: rige [en un plazo de 5 segundos](security.md#when-a-change-takes-hold).
 
 Ajuste el intervalo en la página Configuración del despliegue, en Concurrencia, como **Intervalo de recarga de la configuración**. El archivo de configuración lo recibe como `server.config_reload_interval`:
 

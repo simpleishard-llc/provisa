@@ -14,9 +14,11 @@ mod json;
 mod principals;
 #[cfg(feature = "python")]
 pub mod python;
+mod watch;
 
 pub use check::Checker;
-pub use principals::{Candidate, Key as PrincipalKey, Planes, Principals, Reading, Unread};
+pub use principals::{Candidate, Key as PrincipalKey, Planes, Principals, Reading};
+pub use watch::{Moment, Watch, BOUND};
 
 /// Seconds since the Unix epoch, as a JWT's `exp`, `nbf` and `iat` count them.
 pub type UnixSeconds = i64;
@@ -276,7 +278,7 @@ pub struct AccessStamp {
 }
 
 /// The control plane's `access` stamps, each advanced by the write it records, in its transaction
-/// (provisa/core/config_stamp.py). Read on every request.
+/// (provisa/core/config_stamp.py). Read every second (`Watch`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Grants {
     /// Memberships, accounts, access tokens and the administrator slot.

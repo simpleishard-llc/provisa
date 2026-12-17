@@ -73,12 +73,34 @@ class TestReadConfigWithIncludes:
             "leaf",
         ]
 
-    def test_conflicting_scalar_is_refused(self, tmp_path: Path):
-        _write(tmp_path / "frag.yaml", {"federation_engine": "trino"})
+    def test_the_including_file_overrides_its_fragment_per_non_list_key(self, tmp_path: Path):
+        # REQ-1669, amended 2026-12-17: the including file overrides; list sections still append.
+        _write(
+            tmp_path / "frag.yaml",
+            {
+                "federation_engine": "trino",
+                "mail": {"provider": "console"},
+                "domains": [{"id": "f"}],
+            },
+        )
         root = _write(
             tmp_path / "root.yaml",
-            {**_BASE, "federation_engine": "duckdb", "includes": ["frag.yaml"]},
+            {
+                **_BASE,
+                "federation_engine": "duckdb",
+                "mail": {"provider": "smtp"},
+                "includes": ["frag.yaml"],
+            },
         )
+        raw = read_config_with_includes(root)
+        assert raw["federation_engine"] == "duckdb"
+        assert raw["mail"] == {"provider": "smtp"}
+        assert [d["id"] for d in raw["domains"]] == ["core", "f"]
+
+    def test_two_fragments_conflicting_on_a_scalar_are_refused(self, tmp_path: Path):
+        _write(tmp_path / "a.yaml", {"federation_engine": "trino"})
+        _write(tmp_path / "b.yaml", {"federation_engine": "duckdb"})
+        root = _write(tmp_path / "root.yaml", {**_BASE, "includes": ["a.yaml", "b.yaml"]})
         with pytest.raises(ValueError, match="federation_engine.*conflicts"):
             read_config_with_includes(root)
 
@@ -125,3 +147,37 @@ class TestParseConfigWithIncludes:
         )
         wrapper = _write(tmp_path / "wrapper.yaml", {"includes": [str(base)]})
         assert load_control_plane(wrapper).tenant_url == "sqlite+pysqlite:///cp.db"
+
+
+class TestRunningServerReadsIncludes:
+    """The running server's ``read_config()`` reads the config as the start read it: a section
+    an included fragment declares is seen (REQ-1669)."""
+
+    def test_a_section_in_an_included_fragment_is_read(self, tmp_path: Path, monkeypatch):
+        from provisa.api.admin import _config_io
+
+        models = [{"id": "m", "provider": "huggingface"}]
+        _write(tmp_path / "frag.yaml", {"vector_models": models})
+        root = _write(tmp_path / "root.yaml", {**_BASE, "includes": ["frag.yaml"]})
+        monkeypatch.setenv("PROVISA_CONFIG", str(root))
+
+        cfg = _config_io.read_config()
+
+        assert cfg["vector_models"] == models
+        assert "includes" not in cfg
+
+    def test_a_changed_fragment_is_read_again(self, tmp_path: Path, monkeypatch):
+        import os
+
+        from provisa.api.admin import _config_io
+
+        frag = _write(tmp_path / "frag.yaml", {"vector_models": [{"id": "a"}]})
+        root = _write(tmp_path / "root.yaml", {**_BASE, "includes": ["frag.yaml"]})
+        monkeypatch.setenv("PROVISA_CONFIG", str(root))
+        assert _config_io.read_config()["vector_models"] == [{"id": "a"}]
+
+        _write(frag, {"vector_models": [{"id": "b"}]})
+        stat = frag.stat()
+        os.utime(frag, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+
+        assert _config_io.read_config()["vector_models"] == [{"id": "b"}]

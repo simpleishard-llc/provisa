@@ -27,7 +27,7 @@ instance (whose spec changes between versions) rather than shipped, and how its 
 presented, including OAuth client credentials.
 """
 
-# Requirements: REQ-1923, REQ-2265, REQ-1874
+# Requirements: REQ-1923, REQ-2265, REQ-1874, REQ-2282
 from __future__ import annotations
 
 import gzip
@@ -40,7 +40,8 @@ from pathlib import Path
 from typing import Literal
 
 from provisa.api_source.models import operation_key
-from provisa.graphql_remote.brands import SetupField, SetupInvalid, check_setup
+from provisa.compiler.naming import apply_sql_name
+from provisa.graphql_remote.brands import BRAND_HINT, SetupField, SetupInvalid, check_setup
 
 _SPEC_DIR = Path(__file__).parent / "_known_specs"
 
@@ -109,6 +110,11 @@ class Brand:
     # template filled from its setup fields as ``token_url`` is (Auth0's audience,
     # ``"https://{tenant_domain}/api/v2/"``). Empty: the grant carries none.
     token_params: Mapping[str, str] = field(default_factory=dict)
+    # REQ-2282: the fields that are prose, as the spec spells them, by the component its spec
+    # names a table's rows by; "*" names those of every table that has them, and is the only one a
+    # brand that ships no spec may use. Registering a table tags their columns natural_language.
+    # Empty for a system with no prose, which says so in provisa.sources.applications.
+    prose: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.version_from == "parameter" and self.version_header is None:
@@ -221,6 +227,16 @@ class Brand:
     def spec(self) -> dict:
         return brand_spec(self.id)
 
+    def row_type(self, table_name: str) -> str | None:
+        """The component the shipped spec names the rows of ``table_name`` by (its operation's id,
+        or that under the naming authority); None for a table whose rows the spec does not name,
+        one it does not offer, and every table of a brand that ships no spec."""
+        if not self.ships_spec:
+            return None
+        named = apply_sql_name(table_name)
+        offered = _row_types(self.id).items()
+        return next((row for op, row in offered if apply_sql_name(op) == named), None)
+
     def headers(self) -> dict[str, str]:
         """What every call to the brand carries beside its credential."""
         if self.version_header is None or self.version_from != "info":
@@ -318,6 +334,13 @@ BRANDS: dict[str, Brand] = {
         spec_url="https://raw.githubusercontent.com/stripe/openapi/master/openapi/spec3.json",
         verify_path="/v1/balance",
         version_header="Stripe-Version",
+        prose={
+            "*": ("description",),
+            "credit_note": ("memo",),
+            "invoice": ("footer",),
+            "payment_link": ("inactive_message",),
+            "quote": ("header", "footer"),
+        },
     ),
     # REQ-2265: a governance catalog, read live; nothing syncs. Each customer runs it at its own
     # host, which serves its REST API under /api and the spec of that API, which changes between
@@ -331,6 +354,7 @@ BRANDS: dict[str, Brand] = {
         setup_fields=(SetupField("base_url", BASE_URL_PATTERN),),
         instance_spec_url="{base_url}/swagger.json",
         verify_path="/v1/users/loggedInUser",
+        prose={"*": ("description",)},
     ),
     # REQ-2265 (amended 2026-11-20): read through its OpenAPI v3 spec, which the running GMS
     # generates from its entity registry, so it differs between releases and between instances
@@ -374,6 +398,15 @@ def brand_spec(brand_id: str) -> dict:
     return spec
 
 
+@lru_cache(maxsize=None)
+def _row_types(brand_id: str) -> dict[str, str | None]:
+    """The component each table the brand's shipped spec offers holds rows of, by its operation's
+    id; None where the spec names none."""
+    from provisa.openapi.mapper import parse_spec
+
+    return {q.operation_id: q.returns_type for q in parse_spec(brand_spec(brand_id))[0]}
+
+
 def brand_excluded_operations(brand_id: str) -> dict[str, str]:
     """``operationId`` -> "METHOD path" for the operations ``brand_id`` excludes (REQ-1957), read
     against the vendor's specification as published: what a deployment compares its registered
@@ -413,6 +446,18 @@ def _add_fields(brand_id: str, spec: dict, additions: dict) -> None:
 def spec_brand(spec_path: str) -> str | None:
     """The brand ``spec_path`` names, or None for a spec of the steward's own."""
     return spec_path[len(SPEC_SCHEME) :] if spec_path.startswith(SPEC_SCHEME) else None
+
+
+def brand_of(spec_path: str | None, federation_hints: Mapping[str, str] | None) -> Brand | None:
+    """The brand of a source's row: the one its spec location names (:func:`spec_brand`), else the
+    one its hints record, as a brand whose spec is its instance's does. None for a source of the
+    steward's own; a brand this build does not carry is an error."""
+    brand = spec_brand(spec_path or "") or (federation_hints or {}).get(BRAND_HINT)
+    if not brand:
+        return None
+    if brand not in BRANDS:
+        raise ValueError(f"source records brand {brand!r}, which this build does not carry")
+    return BRANDS[brand]
 
 
 def spec_headers(spec_path: str | None) -> dict[str, str]:

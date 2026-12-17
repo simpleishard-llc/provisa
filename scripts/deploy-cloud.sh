@@ -208,7 +208,7 @@ provisa-sandbox-regions.yaml"
 # `pets` alone, so the schema showed Playgroups and every query through PLAYGROUP_MEMBERS failed
 # with TABLE_NOT_FOUND. Same explicit list as the Dockerfile COPY; the paths are relative to the
 # repo root so they unpack to demo/files/ under /app/config.
-DEMO_DATA="demo/files/pet_store.sqlite demo/files/inquiries.sqlite"
+DEMO_DATA="demo/files/pet_store.sqlite demo/files/inquiries.sqlite demo/files/documents"
 
 build_cfg() {
   echo "== packaging configs"

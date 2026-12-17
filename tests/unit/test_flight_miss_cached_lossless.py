@@ -189,7 +189,11 @@ async def test_a_hit_on_what_a_flight_miss_kept_is_the_protocols_own_miss(
         (f"({2**128 - 1})::UHUGEINT", pa.decimal256(39, 0), Decimal(2**128 - 1)),
         (f"({2**127})::UHUGEINT", pa.decimal256(39, 0), Decimal(2**127)),
         ("0::UHUGEINT", pa.decimal256(39, 0), Decimal(0)),
-        (f"({2**127 - 1})::HUGEINT", pa.decimal128(38, 0), Decimal(2**127 - 1)),
+        (f"({2**127 - 1})::HUGEINT", pa.decimal256(39, 0), Decimal(2**127 - 1)),
+        (f"({-(2**127) + 1})::HUGEINT", pa.decimal256(39, 0), Decimal(-(2**127) + 1)),
+        ("(-7)::HUGEINT", pa.decimal256(39, 0), Decimal(-7)),
+        (f"('{-(10**45)}')::VARINT", pa.string(), str(-(10**45))),
+        ("'0101'::BIT", pa.string(), "0101"),
         ("'01:02:03.5+02'::TIMETZ", pa.string(), "01:02:03.5+02"),
         ("'24:00:00-05:30'::TIMETZ", pa.string(), "24:00:00-05:30"),
         ("'01:02:03+00'::TIMETZ", pa.string(), "01:02:03+00"),
@@ -207,6 +211,7 @@ async def test_an_arrow_client_is_streamed_the_engines_value(runtime, terminal, 
         table = pa.Table.from_batches(batches, schema=schema)
     assert table.schema.field("v").type == arrow
     assert table.to_pylist() == [{"v": value}]
+    table.validate(full=True)  # every value within what its type states
 
 
 _UNION_SHAPES = {

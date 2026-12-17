@@ -13,6 +13,7 @@
 // Resend release list only when that link is clicked (functions/api/subscribe/confirm.js).
 import { isValidEmail } from "../_lib/license.js";
 import { savePendingSignup, sendConfirmEmail } from "../_lib/releases.js";
+import { claimSend } from "../_lib/send_limit.js";
 
 export async function onRequestPost(context) {
   const { request, env } = context;
@@ -36,6 +37,9 @@ export async function onRequestPost(context) {
   if (!isValidEmail(email)) {
     return json({ error: "Please enter a valid email." }, 400);
   }
+
+  const limited = await claimSend(env, request, email);
+  if (limited) return limited;
 
   let token;
   try {

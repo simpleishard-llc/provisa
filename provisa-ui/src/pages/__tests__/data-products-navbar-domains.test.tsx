@@ -68,9 +68,6 @@ vi.mock("../../api/admin", async (importOriginal) => ({
 }));
 
 // What the bar embeds is not under test: only its domain selector is.
-vi.mock("../../context/subnavExtraSlot", () => ({
-  useSubnavExtraSlot: () => ({ setNode: () => {} }),
-}));
 vi.mock("../../components/RoleSelector", () => ({ RoleSelector: () => null }));
 vi.mock("../../components/OrgSwitcher", () => ({ OrgSwitcher: () => null }));
 vi.mock("../../components/EnvSwitcher", () => ({ EnvSwitcher: () => null }));
@@ -298,7 +295,7 @@ describe("the Data Products page's domain filter", () => {
     renderAt("/data-products");
     await waitFor(() => expect(listed()).toHaveLength(2));
     expect(screen.queryByTestId("data-products-domain-facet")).toBeNull();
-    expect(screen.queryByRole("textbox", { name: "Domains" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Domains" })).toBeNull();
     expect(await screen.findByTestId("navbar-domain-trigger")).toBeInTheDocument();
   });
 

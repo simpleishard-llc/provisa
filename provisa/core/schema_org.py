@@ -1434,6 +1434,9 @@ mv_build_state = Table(
     Column("region", Text, nullable=False),
     Column("status", Text, nullable=False, server_default="stale"),
     Column("last_refresh_at", DateTime(timezone=True)),
+    # REQ-1920: when the build its stored rows are from completed. ``last_refresh_at`` moves on
+    # when a check finds the view's inputs unchanged; this does not.
+    Column("built_at", DateTime(timezone=True)),
     Column("row_count", Integer),
     Column("last_error", Text),
     Column("writer", Text),
@@ -2736,7 +2739,8 @@ query_audit_log = Table(
     Column("sources", JSON(none_as_null=True)),
     Column("data_age", JSON(none_as_null=True)),
     # REQ-1922: the region whose data answered the statement — the answering node's, unless the
-    # statement read only what another region keeps, in place there (its replicas, its views).
+    # statement read only what another region keeps, in place there (its replicas, its views). A
+    # response-cache hit's is the node's; its entry's region is ``data_age``'s ``cached_region``.
     Column("region", Text, nullable=False),
     # REQ-1163: the times the statement read bitemporal views as of (on their clock; a range as
     # ``start/end``) and as recorded at, ISO 8601; NULL where it read them now.
@@ -3671,6 +3675,75 @@ access_review_rows = Table(
         "source IN ('provisa', 'identity_provider')", name="access_review_rows_source_check"
     ),
     UniqueConstraint("review_id", "user_id", "role_id", "domain_id"),
+)
+
+# REQ-2411: shared channels, their members, invitations and posts. See the matching block in
+# schema.sql.
+channels = Table(
+    "channels",
+    metadata,
+    Column("id", BigInteger(), primary_key=True, autoincrement=True),
+    Column("name", Text, nullable=False, unique=True),
+    Column("owner_id", Text, nullable=False),
+    Column("members_may_invite", Boolean, nullable=False, server_default=false()),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("archived_at", DateTime(timezone=True)),
+    Column("owner_left_at", DateTime(timezone=True)),
+)
+
+channel_members = Table(
+    "channel_members",
+    metadata,
+    Column(
+        "channel_id",
+        BigInteger(),
+        ForeignKey("channels.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("user_id", Text, nullable=False),
+    Column("joined_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    # The newest post the member has read: the new-post notice counts the posts after it.
+    Column("last_seen_post", BigInteger(), nullable=False, server_default="0"),
+    PrimaryKeyConstraint("channel_id", "user_id"),
+)
+
+channel_invitations = Table(
+    "channel_invitations",
+    metadata,
+    Column("id", BigInteger(), primary_key=True, autoincrement=True),
+    Column(
+        "channel_id",
+        BigInteger(),
+        ForeignKey("channels.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("invitee_id", Text, nullable=False),
+    Column("invited_by", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("decision", Text),
+    Column("decided_at", DateTime(timezone=True)),
+    CheckConstraint(
+        "decision IN ('accepted', 'declined')", name="channel_invitations_decision_check"
+    ),
+)
+
+channel_posts = Table(
+    "channel_posts",
+    metadata,
+    Column("id", BigInteger(), primary_key=True, autoincrement=True),
+    Column(
+        "channel_id",
+        BigInteger(),
+        ForeignKey("channels.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("poster_id", Text, nullable=False),  # the label only, never used for access
+    Column("question", Text, nullable=False),
+    Column("statement", Text, nullable=False),
+    # The values of the statement's $1..$n placeholders, as resolved when posted.
+    Column("parameters", JSON, nullable=False, default=list, server_default="[]"),
+    Column("model_version", BigInteger(), nullable=False),
+    Column("posted_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 
 admin_audit_log = Table(

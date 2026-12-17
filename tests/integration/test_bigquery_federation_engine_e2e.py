@@ -523,3 +523,39 @@ async def test_whether_a_table_is_landed_is_read_from_the_regions_listing(runtim
             await broken.landed_table_exists(schema=_DS, table="lte_landed")
     finally:
         broken.close()
+
+
+@pytest.mark.parametrize("reader", ["engine", "source"])
+def test_a_request_that_ends_early_cancels_its_bigquery_job(runtime, reader):
+    """REQ-2282, REQ-1905: the job its deadline cut is stopped, as BigQuery's own record of it
+    says. The statement reads no table, so it bills nothing."""
+    import time
+
+    from provisa.core.connection_loop import connection_loop
+    from provisa.executor.drivers.bigquery import BigQueryDriver
+    from tests.bound_statements import authored
+
+    each = "UNNEST(GENERATE_ARRAY(1, 1000000))"
+    sql = f"SELECT COUNT(*) AS held_{reader} FROM {each} AS a, {each} AS b, {each} AS c"
+    driver = BigQueryDriver()
+    driver._client = runtime.connection
+
+    async def read() -> None:
+        if reader == "engine":
+            runtime.run_arrow(sql)
+        else:
+            await driver.execute(authored(sql, "bigquery", driver.bind_style))
+
+    with connection_loop() as loop, pytest.raises(TimeoutError):
+        loop.run(read(), timeout=6)
+    ends = time.monotonic() + 30
+    while True:
+        [job, *_] = [
+            j
+            for j in runtime.connection.list_jobs(max_results=50)
+            if f"held_{reader}" in (getattr(j, "query", None) or "")
+        ]
+        if job.state == "DONE" or time.monotonic() > ends:
+            break
+        time.sleep(0.5)
+    assert job.state == "DONE" and job.error_result["reason"] == "stopped"

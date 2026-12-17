@@ -425,7 +425,7 @@ async def test_a_filtered_read_makes_the_table_hot_with_all_of_its_rows(manager,
     engine = _Counted(3, whole, ["id", "name"])
     await manager.promote_on_read(engine, CUSTOMERS)
     assert engine.sent == [
-        'SELECT COUNT(*) FROM "pg"."public"."customers"',
+        'SELECT COUNT(*) FROM (SELECT 1 FROM "pg"."public"."customers" LIMIT 101) AS sized',
         'SELECT * FROM "pg"."public"."customers"',
     ]
     assert await manager.get_rows(CUSTOMERS) == [dict(zip(["id", "name"], r)) for r in whole]
@@ -437,7 +437,9 @@ async def test_a_candidate_too_large_is_counted_once_per_model(manager, acting):
     await manager.promote_on_read(engine, CUSTOMERS)
     await manager.promote_on_read(engine, CUSTOMERS)
     assert not manager.is_hot(CUSTOMERS)
-    assert engine.sent == ['SELECT COUNT(*) FROM "pg"."public"."customers"']
+    assert engine.sent == [
+        'SELECT COUNT(*) FROM (SELECT 1 FROM "pg"."public"."customers" LIMIT 101) AS sized'
+    ]
     acting.stamp = 8  # a new model: the table may have shrunk
     await manager.promote_on_read(engine, CUSTOMERS)
     assert len(engine.sent) == 2

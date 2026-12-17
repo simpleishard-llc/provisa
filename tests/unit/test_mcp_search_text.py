@@ -323,6 +323,11 @@ def runtime(monkeypatch):
     states = {(9, "text"): "masked"}
     monkeypatch.setattr(scope, "load_targets", load_targets)
     monkeypatch.setattr(text_runtime, "declared_keys", declared_keys)
+
+    async def no_library(_conn):
+        return {}
+
+    monkeypatch.setattr(text_runtime, "library_tables", no_library)
     monkeypatch.setattr(
         column_state_mod, "column_state", lambda gov, tid, col: states.get((tid, col), "plain")
     )
@@ -520,6 +525,7 @@ class TestSearchPage:
         assert await search_scope(state, "analyst") == {
             "vectorModel": True,
             "tagged": True,
+            "documents": False,
             "columns": [
                 {
                     "tableId": 7,
@@ -547,6 +553,7 @@ class TestSearchPage:
         assert await search_scope(state, "analyst") == {
             "vectorModel": False,
             "tagged": False,
+            "documents": False,
             "columns": [],
         }
 
@@ -587,11 +594,12 @@ class TestSearchPage:
         from pathlib import Path
 
         from provisa.vector.text_runtime import KEY_UNREADABLE, KEYLESS, MASKED
+        from provisa.vector.text_search import FAILED, NOT_READY, TOO_SLOW
 
         words = (
             Path(__file__).resolve().parents[2] / "provisa-ui/src/api/searchText.ts"
         ).read_text()
-        for reason in (KEYLESS, KEY_UNREADABLE, MASKED):
+        for reason in (KEYLESS, KEY_UNREADABLE, MASKED, FAILED, TOO_SLOW, NOT_READY):
             assert f'"{reason}"' in words
 
 

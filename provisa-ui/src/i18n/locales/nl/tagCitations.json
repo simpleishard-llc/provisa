@@ -35,6 +35,8 @@
     "citationsLabel": "Citaat",
     "neededForCoverage": "Vereist",
     "definitionLabel": "Bron van de definitie",
-    "definitionDesc": "Het document en de sectie die deze tag definiëren. Een citaat voor één toewijzing hoort bij die toewijzing."
+    "definitionDesc": "Het document en de sectie die deze tag definiëren. Een citaat voor één toewijzing hoort bij die toewijzing.",
+    "definedLoading": "Secties die het definiëren worden geladen…",
+    "definedNone": "Nog geen documentsectie definieert het"
   }
 }

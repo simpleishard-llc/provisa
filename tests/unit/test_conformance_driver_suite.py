@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
+import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -400,3 +402,84 @@ def test_each_driver_is_a_job_at_its_lists_version_fetched_checksum_verified(dri
     # The suite's own run is data; the summary's exit status is the result.
     suite = next(s for s in job["steps"] if str(s.get("name", "")).startswith("Run "))
     assert suite["continue-on-error"] is True
+
+
+def _steps(driver: str) -> dict[str, dict]:
+    return {s["name"]: s for s in _workflow()["jobs"][driver]["steps"] if "name" in s}
+
+
+def test_psycopgs_implementation_is_the_suites_setting_and_never_the_servers():
+    """The server's PostgreSQL reader reads the libpq psycopg[binary] bundles and refuses to start
+    on another implementation (provisa/executor/drivers/postgresql.py _psycopg_libpq)."""
+    workflow = _workflow()
+    assert "PSYCOPG_IMPL" not in workflow["env"]
+    assert "PSYCOPG_IMPL" not in workflow["jobs"]["psycopg"]["env"]
+    steps = _steps("psycopg")
+    assert "PSYCOPG_IMPL" not in steps["Start the Provisa instance"].get("env", {})
+    # The connect latency budget was set with the same implementation as the suite's.
+    for name in ("Fetch psycopg", "Run psycopg's suite", "Connect latency against PostgreSQL"):
+        assert steps[name]["env"]["PSYCOPG_IMPL"] == "python", name
+
+
+def test_pgjdbcs_dependencies_are_cached_by_its_pin_and_saved_only_when_its_suite_ran():
+    steps = _steps("pgjdbc")
+    restore, save = steps["Restore pgjdbc's dependencies"], steps["Keep pgjdbc's dependencies"]
+    names = list(steps)
+    suite = "Run pgjdbc's suite"
+    assert names.index(restore["name"]) < names.index(suite) < names.index(save["name"])
+    assert "PGJDBC_SHA256" in restore["with"]["key"]
+    assert save["with"] == restore["with"]
+    # An entry is never rewritten, so one saved from a refused fetch would stay incomplete.
+    assert f"steps.{steps[suite]['id']}.outcome == 'success'" in save["if"]
+    assert f"steps.{restore['id']}.outputs.cache-hit != 'true'" in save["if"]
+    assert "scripts/ci/pgjdbc_suite.sh" in steps[suite]["run"]
+
+
+_REFUSED = (
+    "> Could not GET 'https://repo.maven.apache.org/x.pom'. Received status code 429 from server"
+)
+
+
+def _pgjdbc_suite(tmp_path: Path, attempts: list[str]) -> tuple[subprocess.CompletedProcess, int]:
+    """Run scripts/ci/pgjdbc_suite.sh on a stand-in gradlew whose n-th run does ``attempts[n]``."""
+    source = tmp_path / "pgjdbc"
+    source.mkdir()
+    for number, body in enumerate(attempts, start=1):
+        (source / f"attempt-{number}.sh").write_text(body)
+    gradlew = source / "gradlew"
+    gradlew.write_text(
+        "#!/usr/bin/env bash\necho run >> runs\nexec bash attempt-$(grep -c run runs).sh\n"
+    )
+    gradlew.chmod(0o755)
+    done = subprocess.run(
+        ["bash", str(REPO / "scripts" / "ci" / "pgjdbc_suite.sh"), str(source)],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PGJDBC_TEST_TIMEOUT": "60 s", "PGJDBC_FETCH_WAITS_S": "0 0"},
+    )
+    return done, (source / "runs").read_text().count("run")
+
+
+_RAN = "mkdir -p pgjdbc/build/test-results/test; echo '<testsuite/>' > pgjdbc/build/test-results/test/a.xml; "
+
+
+def test_a_refused_dependency_fetch_is_asked_again_and_the_suite_runs(tmp_path):
+    done, runs = _pgjdbc_suite(tmp_path, [f'echo "{_REFUSED}"; exit 1', _RAN + "exit 0"])
+    assert (done.returncode, runs) == (0, 2), done.stdout + done.stderr
+
+
+def test_a_suite_that_ran_is_not_run_again_for_its_failing_tests(tmp_path):
+    done, runs = _pgjdbc_suite(tmp_path, [_RAN + f'echo "{_REFUSED}"; exit 1'])
+    assert (done.returncode, runs) == (0, 1), done.stdout + done.stderr
+
+
+def test_a_build_that_fails_for_another_reason_is_not_retried(tmp_path):
+    done, runs = _pgjdbc_suite(tmp_path, ["echo 'Compilation failed'; exit 1"])
+    assert (done.returncode, runs) == (1, 1), done.stdout + done.stderr
+    assert "::error::" in done.stdout
+
+
+def test_a_fetch_refused_every_time_fails_and_says_so(tmp_path):
+    done, runs = _pgjdbc_suite(tmp_path, [f'echo "{_REFUSED}"; exit 1'] * 3)
+    assert (done.returncode, runs) == (1, 3), done.stdout + done.stderr
+    assert "::error::" in done.stdout and "refused" in done.stdout

@@ -410,6 +410,21 @@ def _kept(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
     raise AssertionError(f"no read was kept: {_state(boot)}, {answer}")
 
 
+def _stays_kept(boot: WorkerBoot, *asked: Any, **how: Any) -> None:
+    """Ask until the adapter has answered without a break for longer than the server takes to see a
+    write: a first sign-in's own (the person's profile) ends what was kept before it."""
+    since, deadline = None, time.monotonic() + 30
+    while since is None or time.monotonic() - since < 2:
+        served = _state(boot)["served"]
+        _ask(boot, *asked, **how)
+        if _state(boot)["served"] == served:
+            since = None
+        elif since is None:
+            since = time.monotonic()
+        assert time.monotonic() < deadline, _state(boot)
+        time.sleep(0.05)
+
+
 @pytest.mark.parametrize("logged", [True, False], ids=["audited", "not audited"])
 @pytest.mark.parametrize("name", READS)
 @pytest.mark.parametrize("role", ["analyst", "masked"])
@@ -462,6 +477,138 @@ def test_a_limits_other_value_is_another_read(server):
         {"id": 1},
         {"id": 2},
     ]
+    assert _state(server)["served"] == served
+
+
+@pytest.mark.parametrize(
+    ("form", "values"),
+    [
+        (
+            "{ s__orders(where: {id: {gte: VALUE}}, order_by: {id: asc}) { id } }",
+            ((1, [1, 2]), (2, [2]), (7, []), (-3, [1, 2])),
+        ),
+        (
+            "{ s__orders(where: {id: {gte: 1}, region: {neq: VALUE}}, order_by: {id: asc}) { id } }",
+            (("x", [1, 2]), ("y", [1, 2]), ("", [1, 2])),
+        ),
+        ("{ trips_by_pk(id: VALUE) { id } }", ((1, {"id": 1}), (3, {"id": 3}), (99, None))),
+    ],
+    ids=["an integer", "a string", "a key"],
+)
+def test_texts_that_differ_only_in_a_value_written_in_them_share_one_read(server, form, values):
+    """REQ-1877: a value written in the text is read as its variable is: bound in the read kept
+    for one text, which answers each other text of the query with its own value."""
+
+    def text(value: Any) -> str:
+        return form.replace("VALUE", json.dumps(value))
+
+    (first, _), *_ = values
+    _kept(server, text(first))
+    before = _state(server)
+    for value, rows in values:
+        pythons = _ask(server, text(value), **_PYTHONS)
+        answer = _ask(server, text(value))
+        assert answer == pythons, value
+        [(root, got)] = json.loads(answer.body)["data"].items()
+        assert (got if root.endswith("_by_pk") else [r["id"] for r in got]) == rows, value
+    after = _state(server)
+    assert after["kept"] == before["kept"]
+    assert after["served"] == before["served"] + len(values)
+
+
+#: A date, a timestamp and a UUID compared with a column of their type, on a root field and on a
+#: list nested in one: each form with the type its variable is declared as, and each value with
+#: the ids of the trips (or parcels) it keeps; a nested list's are those whose list holds a row.
+_DATED: dict[str, tuple[str, str, tuple[tuple[str, list[int]], ...]]] = {
+    "a timestamp with a zone": (
+        "trips(where: {picked_up: {_gt: VALUE}}, order_by: {id: asc}) { id }",
+        "DateTime",
+        (
+            ("2023-12-31T22:00:00Z", [1]),
+            ("2023-12-31T23:00:00Z", []),
+            ("1999-12-31T23:59:59Z", [1, 3]),
+            ("2000-01-01 00:00:00+05:30", [1, 3]),
+        ),
+    ),
+    "a timestamp": (
+        "trips(where: {dropped_off: {_gte: VALUE}}, order_by: {id: asc}) { id }",
+        "DateTime",
+        (
+            ("2000-01-01T00:00:00", [1]),
+            ("1999-12-31", [1, 3]),
+            ("2024-01-01 01:17:43.5", [1]),
+            ("2030-01-01T00:00:00.25", []),
+        ),
+    ),
+    "a date": (
+        "trips(where: {day: {_lt: VALUE}}, order_by: {id: asc}) { id }",
+        "Date",
+        (("2000-01-01", [3]), ("2024-01-02", [1, 3]), ("1999-12-31", [])),
+    ),
+    "a uuid": (
+        "parcels(where: {code: {_eq: VALUE}}, order_by: {id: asc}) { id }",
+        "String",
+        (
+            ("00000000-0000-0000-0000-000000000007", [1]),
+            ("ffffffff-ffff-ffff-ffff-ffffffffffff", [2]),
+            ("00000000-0000-0000-0000-000000000000", []),
+        ),
+    ),
+    "a timestamp in a nested list": (
+        "trips(order_by: {id: asc}) { id alike(where: {dropped_off: {_gte: VALUE}}) { id } }",
+        "DateTime",
+        (("2000-01-01T00:00:00", [1]), ("1999-12-31", [1, 3]), ("2030-01-01", [])),
+    ),
+}
+
+
+@pytest.mark.parametrize("written", ["in the query", "in a variable"])
+@pytest.mark.parametrize("name", _DATED)
+def test_requests_that_differ_only_in_a_date_share_one_read(server, name, written):
+    """REQ-1877 (amended 2026-12-14, DATES, TIMESTAMPS AND UUIDS ARE VALUES TOO): an ISO date or
+    timestamp, or a UUID, compared with a column is bound as that column's type: the read kept
+    for one value answers every other, as Python does, whether it is written in the text or sent
+    as a variable."""
+    form, declared, values = _DATED[name]
+
+    def asked(value: str) -> tuple[str, dict[str, Any] | None]:
+        if written == "in a variable":
+            return f"query($v: {declared}!) {{ {form.replace('VALUE', '$v')} }}", {"v": value}
+        return f"{{ {form.replace('VALUE', json.dumps(value))} }}", None
+
+    (first, _), *_ = values
+    _kept(server, *asked(first))
+    before = _state(server)
+    for value, ids in values:
+        pythons = _ask(server, *asked(value), **_PYTHONS)
+        assert pythons.status == 200 and b'"errors"' not in pythons.body, pythons
+        answer = _ask(server, *asked(value))
+        assert answer == pythons, value
+        [rows] = json.loads(answer.body)["data"].values()
+        held = [r["id"] for r in rows if r.get("alike", True)]
+        assert held == ids, value
+    after = _state(server)
+    assert after["kept"] == before["kept"]
+    assert after["served"] == before["served"] + len(values)
+
+
+def test_a_date_the_compiler_reads_is_another_read(server):
+    """REQ-1877: a date compared with a virtual column is decided as the statement is compiled:
+    the read kept for one value answers no other."""
+    form = "{ trips(where: {_name_: {_neq: VALUE}}, order_by: {id: asc}) { id } }"
+    _kept(server, form.replace("VALUE", '"2024-01-01"'))
+    served = _state(server)["served"]
+    pythons = _ask(server, form.replace("VALUE", '"2024-01-02"'), **_PYTHONS)
+    assert _ask(server, form.replace("VALUE", '"2024-01-02"')) == pythons
+    assert _state(server)["served"] == served
+
+
+def test_a_limit_written_in_the_text_is_another_read(server):
+    form = "{ s__orders(limit: VALUE, order_by: {id: asc}) { id } }"
+    _kept(server, form.replace("VALUE", "1"))
+    served = _state(server)["served"]
+    answer = _ask(server, form.replace("VALUE", "2"))
+    assert json.loads(answer.body)["data"]["s__orders"] == [{"id": 1}, {"id": 2}]
     assert _state(server)["served"] == served
 
 
@@ -867,7 +1014,7 @@ def test_a_kept_read_is_answered_while_python_holds_the_gil(deployment, request,
     server = request.getfixturevalue(deployment)
     who = _signed_in(server, "patient", "analyst") if deployment == "secured" else {}
     query, variables = _TRIPS
-    _kept(server, query, variables, **who)
+    _stays_kept(server, query, variables, **who)
     held_s, began = 4.0, tmp_path / "began"
     ended: list[float] = []
 
@@ -901,7 +1048,7 @@ def test_the_processors_time_a_kept_read_takes(deployment, request, logged, caps
     who = _signed_in(server, f"busy-{logged}", "analyst") if deployment == "secured" else {}
     query, variables = _TRIPS
     _query_log(server, logged)
-    _kept(server, query, variables, **who)
+    _stays_kept(server, query, variables, **who)
     body = json.dumps({"query": query, "variables": variables}).encode()
     worker = psutil.Process(server.worker_pids()[0])
     count = 4000
@@ -942,7 +1089,8 @@ _AUTH = {
 
 @pytest.fixture(scope="module")
 def secured(postgres):
-    with _launched(postgres, "provisa_kept_reads_secured", auth=_AUTH) as boot:
+    env = {"PROVISA_CONFIG_RELOAD_INTERVAL": "600"}
+    with _launched(postgres, "provisa_kept_reads_secured", auth=_AUTH, env=env) as boot:
         yield boot
 
 
@@ -983,7 +1131,7 @@ def test_a_signed_in_callers_kept_read_is_answered_and_recorded_as_python_does(s
     who = _signed_in(secured, f"reader-{logged}", "analyst")
     pythons = _ask(secured, query, **who, **_PYTHONS)
     assert pythons.status == 200, pythons
-    _kept(secured, query, **who)
+    _stays_kept(secured, query, **who)
     records = Records(secured)
     served = _state(secured)["served"]
     assert _ask(secured, query, **who) == pythons
@@ -1021,14 +1169,50 @@ def test_each_caller_reads_as_the_role_they_hold(secured):
     ],
     ids=["grant", "account"],
 )
-def test_the_request_after_a_revocation_is_refused(secured, gone):
-    """A kept read is the caller's only while the access stamps stand (REQ-2404)."""
+@pytest.mark.parametrize("watcher_reads", [True, False], ids=["", "the watcher stalled"])
+def test_a_revocation_holds_within_five_seconds(secured, gone, watcher_reads):
+    """A kept read is the caller's only while the access stamps stand (REQ-2404). With the watcher
+    stalled they lapse, and Python reads them."""
     query, *_ = READS["rows"]
-    name = f"revoked-{gone.split()[0].lower()}"
+    name = f"revoked-{gone.split()[0].lower()}-{watcher_reads}"
     who = _signed_in(secured, name, "analyst")
-    _kept(secured, query, **who)
-    _write(secured, gone.format(name))
-    assert _ask(secured, query, **who).status in (401, 403)
+    _watcher(secured, reads=watcher_reads)
+    try:
+        _kept(secured, query, **who)
+        _write(secured, gone.format(name))
+        saved = time.monotonic()
+        while True:
+            began = time.monotonic()
+            if _ask(secured, query, **who).status in (401, 403):
+                break
+            assert began - saved < 5
+        assert _ask(secured, query, **who).status in (401, 403)
+    finally:
+        _watcher(secured, reads=True)
+
+
+def _watcher(boot: WorkerBoot, *, reads: bool) -> None:
+    with _connect(boot) as sock:
+        sent = json.dumps({"reads": reads}).encode()
+        assert _send(sock, "PUT", "/test/watcher", sent, {}).status == 200
+
+
+def test_a_signed_in_callers_kept_reads_go_on_with_the_watcher_stalled(secured):
+    """Past the 5 seconds Python answers one request and reads the stamps for it, and the adapter
+    answers the next from that reading."""
+    query, *_ = READS["rows"]
+    who = _signed_in(secured, "stalled", "analyst")
+    _stays_kept(secured, query, **who)
+    _watcher(secured, reads=False)
+    try:
+        time.sleep(6)
+        served = _state(secured)["served"]
+        assert _ask(secured, query, **who).status == 200
+        assert _state(secured)["served"] == served
+        assert _ask(secured, query, **who).status == 200
+        assert _state(secured)["served"] == served + 1
+    finally:
+        _watcher(secured, reads=True)
 
 
 # -- a deployment that sends traces and metrics ---------------------------------------------------
@@ -1073,4 +1257,5 @@ def test_a_kept_reads_span_and_metrics_are_pythons(traced):
     assert all(k.startswith("stage.") or k == "graphql.field" for k in differ), {
         k: (facts.get(k), pythons_facts.get(k)) for k in differ
     }
+    assert facts["db.row_count"] == pythons_facts["db.row_count"] > 0
     assert (span, counted) == (pythons_span, pythons_counted)

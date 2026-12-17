@@ -26,13 +26,12 @@ read the same way: it is only ever read here, after stage 2 governed what is ins
 
 from __future__ import annotations
 
-import secrets
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 import sqlglot.expressions as exp
 
-from provisa.core.domain_policy import reserved_name
+from provisa.core.domain_policy import reserved_name, trusted_mark
 
 #: The name a governed relation reads its table by, at every level of its chain (REQ-039). It is
 #: governance's own, never the statement's: engines differ in whether a qualifier is first the
@@ -44,7 +43,12 @@ _OWN_NAMES = "_provisa_"
 #: validated (``stage2.govern_fragment``, ``pgwire.own_statement``), so the validator refuses such a name only where a
 #: person wrote it (REQ-266). Keyed by this process's secret: a parse takes node metadata from a
 #: client's comment, under the names the comment gives.
-OWN_IDENTIFIER = f"provisa_own_{secrets.token_hex(16)}"
+OWN_IDENTIFIER = trusted_mark("provisa_own")
+
+#: The meta key of a table an administrator's rule reads by a bare name the role's model does not
+#: hold: what a source answers it with is its own relation, so a CTE or a temporary table the role
+#: gives that name is refused (``sql_rewrite.refuse_ungoverned_reads``, REQ-039).
+RULE_NAME = trusted_mark("provisa_rule_name")  # REQ-039: keyed
 
 
 def mark_own_names(tree: exp.Expr) -> None:

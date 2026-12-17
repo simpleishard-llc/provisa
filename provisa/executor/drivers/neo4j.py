@@ -31,6 +31,7 @@ from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import CYPHER, BoundStatement
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
+from provisa.neo4j.stop import cancellable
 
 
 class Neo4jDriver(DirectDriver):
@@ -67,12 +68,14 @@ class Neo4jDriver(DirectDriver):
         url = f"{self._base_url}/db/{self._database}/tx/commit"
         text, *values = statement.args(self.bind_style)
         cypher_params = values[0] if values else {}
-        body: dict[str, Any] = {"statements": [{"statement": text, "parameters": cypher_params}]}
-        request_kwargs: dict[str, Any] = {"json": body, "timeout": 60.0}
+        assert isinstance(cypher_params, dict)  # CYPHER binds by name (BoundStatement.parameters)
+        request_kwargs: dict[str, Any] = {"timeout": 60.0}
         if self._auth is not None:
             request_kwargs["auth"] = self._auth
-        async with httpx.AsyncClient() as client:
-            resp = await client.post(url, **request_kwargs)
+        with cancellable(url, auth=self._auth) as mark:  # REQ-1905
+            body = {"statements": [{"statement": text, "parameters": {**cypher_params, **mark}}]}
+            async with httpx.AsyncClient() as client:
+                resp = await client.post(url, json=body, **request_kwargs)
             resp.raise_for_status()
             response = resp.json()
 

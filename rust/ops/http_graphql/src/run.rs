@@ -181,19 +181,3 @@ impl Running {
         tokio::task::spawn_blocking(move || exchange.after()).await.unwrap_or(After::Discard)
     }
 }
-
-/// Runs `exchange`, whose result is whole, to its end. What it gave, and what its connection is
-/// fit for.
-pub async fn run<C: Client>(
-    exchange: Exchange,
-    stop: Stop,
-    limits: &mut Limits<'_, C>,
-) -> (Result<RawResult, Failure>, After) {
-    let mut running = Running::new(exchange, stop);
-    let answer = match running.next(limits).await {
-        Ok(Given::Last(result)) => Ok(result),
-        Ok(Given::Rows(_)) => Err(Failure::Lost("the statement's result came in parts".into())),
-        Err(failure) => Err(failure),
-    };
-    (answer, running.over().await)
-}

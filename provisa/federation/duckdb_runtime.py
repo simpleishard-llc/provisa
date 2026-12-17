@@ -1139,7 +1139,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         if raw_alias not in self._raw_attached:
             self._on_instance(attach)
             pool = details.get("pool_max_connections")
-            if pool is not None:  # REQ-1909: the source's share of its live-read cap
+            if pool is not None:  # REQ-1909: a postgres source's pool (DuckDBPostgresConnector)
                 # The pool is the catalog's as attached: an environment's own attach is named for
                 # its catalog above, and so is the pool its statement configures.
                 self._on_instance(configure_pool(raw_alias, pool))

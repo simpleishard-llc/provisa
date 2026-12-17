@@ -44,7 +44,6 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from provisa.api.role_surface import RoleSurface, role_surface
 from provisa.core import request_deadline
-from provisa.core.connection_loop import spawn_background
 from provisa.core.read_refusal import ReadRefused
 from provisa.core.parameter_binding import ParameterBindingRefused
 from provisa.core.statement_warnings import collecting, raised, warn
@@ -56,10 +55,11 @@ from provisa.cache.middleware import build_cache_headers
 from provisa.federation.replica_state import ReplicaBuilding
 from provisa.compiler.hints import extract_graphql_hints
 from provisa.compiler.parser import GraphQLValidationError, coerce_variable_defaults, parse_query
-from provisa.compiler.sql_gen import compile_query
+from provisa.compiler.sql_gen import SampleRefused, compile_query
 from provisa.executor import stats as _qs_mod
 from provisa.observability.request_facts import DocumentResponse
 from provisa.observability.request_facts import TimedJSONResponse as JSONResponse  # REQ-1910
+from provisa.otel_compat import annotate_request
 from provisa.api import http_graphql
 from provisa.audit.context import note_request_route, note_request_rows
 from provisa.security.rights import Capability
@@ -1010,11 +1010,10 @@ class _StreamedField:
         """Drop the scratch tables landed for the plan when its terminal, which drops them, was
         never given it: the response cache answers, or the request ended first. Dropped on a background
         worker: no answer waits for it, and a request whose deadline passed runs no statement."""
-        from provisa.api.data.materialization import drop_scratch
+        from provisa.pgwire._pipeline import drop_scratch_later
 
         scratch, self.scratch = self.scratch, ()
-        if scratch:
-            spawn_background(drop_scratch(scratch, self.state), name="scratch-drop")
+        drop_scratch_later(scratch, self.state)
 
     def recorded(self, rows: int, joined: dict | None, truncated: list[str]) -> None:
         """What the field's answer said, as ``_execute_one_field`` records it: its truncated
@@ -1179,8 +1178,14 @@ async def _answer_of_parts(  # REQ-2399
     field_args: dict,  # noqa: ANN401
 ) -> Response:
     """:func:`_streamed_answer`'s answer, each root field added to ``fields`` once governed."""
-    from provisa.audit.provenance import replicas_read
-    from provisa.cache.parts import ListRoot, Unanswered, answer_keep, answer_parts
+    from provisa.audit.provenance import read_from
+    from provisa.cache.parts import (
+        HELD_ANSWER_BYTES,
+        ListRoot,
+        Unanswered,
+        answer_keep,
+        answer_parts,
+    )
     from provisa.pgwire._pipeline import (
         _response_cache_org_id,
         finalize_audit,
@@ -1230,6 +1235,7 @@ async def _answer_of_parts(  # REQ-2399
                 f.plan, 200, state, cache_hit=True, cache_entry=kept.cached, cache_statement=n
             )
         note_request_rows(kept.rows)  # REQ-074: the rows the kept answer holds
+        annotate_request(db__row_count=kept.rows)  # REQ-1910
         # Answered under this request's root names: an alias reads the same answer (REQ-544).
         named = kept.named([c.root_field for c in prepared])
         if observed is not None:
@@ -1243,17 +1249,21 @@ async def _answer_of_parts(  # REQ-2399
         else:
             roots.append(ListRoot(f.compiled.root_field, f.rows()))
     try:
-        landing = await parts.land(roots)
+        # An answer the cache will not keep is held in the process while it fits in one batch's
+        # room, and lands in Redis past it (REQ-2399: flat memory, status known before the body).
+        landing = await parts.land(roots, held_bytes=HELD_ANSWER_BYTES if keep is None else 0)
     except Unanswered as exc:
         raise exc.error from exc.__cause__  # the request's answer, as a buffered answer's
     landing.rows = sum(f.rows_written for f in fields)
-    landing.replicas = [replicas_read(f.plan) for f in fields]  # REQ-1920: every root has been read
+    landing.reads = [read_from(f.plan) for f in fields]  # REQ-1920: every root has been read
     # A warned answer (a to-one cut to its first row) is the request's, never kept as the
     # statements' answer: a hit would answer it without its warnings.
     if [w for w in raised() if w not in before]:
         keep = None
 
     async def _after(sent: bool) -> None:  # noqa: ARG001 -- Landing.finish reads its own sent
+        # REQ-1910: every root's rows are written by now, those streamed straight through included.
+        annotate_request(db__row_count=sum(f.rows_written for f in fields))
         try:
             await landing.finish(keep)
         finally:
@@ -1501,19 +1511,26 @@ async def _handle_query(
                 )
             return JSONResponse(content={"data": data}, headers=build_cache_headers(None))
 
-        if command_sels:
-            prepared = compile_query(_without_root_fields(document, command_sels), ctx, variables)
-            # Not recorded as a kept plan (REQ-1877): a plan holds compiled table fields only, so
-            # a kept plan of this document would answer it without its command fields.
-        else:
-            if plan_request is None:
-                prepared = compile_query(document, ctx, variables)
-            else:
-                prepared = plan_request.compiled(
-                    directives, lambda: compile_query(document, ctx, variables)
+        # REQ-478: a sample the compiler cannot apply is the argument's fault, answered as a
+        # GraphQL error naming it, never a server error.
+        try:
+            if command_sels:
+                prepared = compile_query(
+                    _without_root_fields(document, command_sels), ctx, variables
                 )
-            if not prepared:
-                raise ApiError(400, "data.no_query_fields", "No query fields found")
+                # Not recorded as a kept plan (REQ-1877): a plan holds compiled table fields
+                # only, so a kept plan of this document would answer it without its command fields.
+            else:
+                if plan_request is None:
+                    prepared = compile_query(document, ctx, variables)
+                else:
+                    prepared = plan_request.compiled(
+                        directives, lambda: compile_query(document, ctx, variables)
+                    )
+        except SampleRefused as exc:
+            raise GraphQLDocumentError([str(exc)]) from exc
+        if not command_sels and not prepared:
+            raise ApiError(400, "data.no_query_fields", "No query fields found")
 
     # REQ-1194/REQ-137: the X-Provisa-Redirect* headers and @redirect name a delivery, handled by
     # the pipeline like every transport's: forced, or, when they name a threshold, landed only

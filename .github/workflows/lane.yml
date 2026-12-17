@@ -109,6 +109,12 @@ on:
         description: Keep the Splunk CIM add-on tarball between runs.
         type: boolean
         default: false
+      code-runtimes-cache:
+        description: >-
+          Keep the code runtimes a test's server resolves (tests/code_runtimes_cache.py) between
+          runs.
+        type: boolean
+        default: false
       env:
         description: KEY=VALUE lines, set for every step after setup.
         type: string
@@ -362,6 +368,12 @@ jobs:
         if: inputs.python-runtime-wheels
         uses: ./.github/actions/python-runtime-wheels
 
+      # Docker Hub refuses anonymous pulls from shared runner addresses (run 49896646439): the
+      # action points the daemon at mirror.gcr.io, which needs no account. Before any step that
+      # loads or pulls an image, since it restarts the daemon.
+      - name: Docker Hub registry mirror
+        uses: ./.github/actions/dockerhub-mirror
+
       # Images this lane pulled last time, so a run is not dominated by pulls. Keyed on the compose
       # files: a changed image tag or digest pin is a new key. REQ-1989: the key names no branch, and only main
       # and release/* save one (Cache images below), so a feature, fix or merge/* run restores
@@ -415,6 +427,18 @@ jobs:
         with:
           path: ~/.cache/provisa-splunk-cim
           key: splunk-cim-${{ env.SPLUNK_CIM_VERSION }}
+
+      # A server that serves a code table resolves its code host's pinned runtimes (pyarrow, a
+      # 48.8 MB wheel from PyPI) into tests/code_runtimes_cache.py's directory: kept by the pins,
+      # restored here and saved after the lane, so PyPI is asked once per pin and not by every
+      # run (run 49697217168: a download stopped at 13.9 MB and lost a file's every test).
+      - name: Restore code runtimes
+        id: code-runtimes
+        if: inputs.code-runtimes-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/provisa-code-runtimes
+          key: code-runtimes-${{ hashFiles('provisa/runtime_deps/code_runtimes.py') }}
 
       - name: Lane environment
         if: inputs.env != ''
@@ -534,6 +558,25 @@ jobs:
         with:
           path: ~/.cache/provisa-splunk-cim
           key: splunk-cim-${{ env.SPLUNK_CIM_VERSION }}
+
+      # What a test resolved stays in the restored directory; saved under the same key, also when
+      # the lane failed (actions/cache's own post-step saves only on success).
+      - name: Code runtimes fetched
+        id: code-runtimes-fetched
+        if: always() && inputs.code-runtimes-cache && steps.code-runtimes.outputs.cache-hit != 'true'
+        run: |
+          if [ -n "$(ls -A ~/.cache/provisa-code-runtimes 2>/dev/null)" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Cache code runtimes
+        if: always() && steps.code-runtimes-fetched.outputs.present == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/provisa-code-runtimes
+          key: code-runtimes-${{ hashFiles('provisa/runtime_deps/code_runtimes.py') }}
 
       - name: What the lane left when it failed
         if: failure() && inputs.on-failure != ''

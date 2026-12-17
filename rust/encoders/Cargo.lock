@@ -555,6 +555,7 @@ dependencies = [
  "chrono-tz",
  "hashbrown",
  "itoa",
+ "ops_mysqlexec",
  "ops_pgexec",
  "pgwire_encoder",
  "pyo3",
@@ -783,6 +784,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ops_mysqlexec"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "pyo3",
+ "rustls",
+]
+
+[[package]]
 name = "ops_pgexec"
 version = "0.1.0"
 dependencies = [
@@ -812,7 +822,6 @@ name = "ops_token"
 version = "0.1.0"
 dependencies = [
  "base64",
- "ops_pgexec",
  "pyo3",
  "ring",
 ]
@@ -911,6 +920,7 @@ dependencies = [
  "ops_bind",
  "ops_http_graphql",
  "ops_listener",
+ "ops_mysqlexec",
  "ops_pgexec",
  "ops_plans",
  "ops_redis",

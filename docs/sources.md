@@ -208,7 +208,7 @@ A MotherDuck source is served by the DuckDB and Postgres engines only. No other 
 
 | Source Type | Direct Driver | Connector Name | Dialect | Mutations | Notes |
 | ------------ | -------------- | ----------------- | ----------------- | ----------- | ------- |
-| `clickhouse` | ClickHouseDriver | clickhouse | clickhouse | Federated | Reads via clickhouse-connect (HTTP); `secure: "true"` in `federation_hints` for TLS |
+| `clickhouse` | ClickHouseDriver | clickhouse | clickhouse | Federated | Reads via clickhouse-connect (HTTP); `secure: "true"` in `federation_hints` for TLS; `native_port` for the PostgreSQL engine's binary attach |
 | `druid` | — | druid | druid | No | — |
 | `exasol` | — | exasol | exasol | No | — |
 | `elasticsearch` | HTTP (native engines) | elasticsearch (Trino) | — | No | On Trino the connector reads it, its properties from the type's mapping DSL; on every other engine Provisa reads the index over HTTP (indices and mapping for Register Table, a scroll read for landing) and lands the rows |
@@ -924,9 +924,11 @@ Google matches each scope exactly. A broader scope does not cover a narrower one
 
 A check that cannot be made asks for a read; it never reports "unchanged". Calendar and task tables are read whole at each refresh. The mail replicas of a Microsoft 365 or Google Workspace source are kept in place: each part of a mailbox is written as it arrives and can be queried at once. A Google Workspace source that narrows by `mail_search` is read again whole on every refresh, because only Google can say what a search matches.
 
-**Writes.** `INSERT`, `UPDATE` and `DELETE` on `events`, `event_attendees` and `tasks` go to the provider through one write path for both types. An `UPDATE` or `DELETE` names its rows by `provider`, `account` and `id`; an attendee is named by `event_id` and `address`. One occurrence of a series is named by `series_id` and `original_start_at`. A write that sets a column outside the table's writable set is refused by name. Google writes with `sendUpdates=all` when `calendar_send_updates` is on and `sendUpdates=none` when it is off. Microsoft Graph cannot make such a change silently, so a change to a meeting's attendees is refused, naming the setting.
+**Writes.** `INSERT`, `UPDATE` and `DELETE` on `events`, `event_attendees` and `tasks` go to the provider through one write path for both types. An `UPDATE` or `DELETE` names its rows by `provider`, `account` and `id`; an attendee is named by `event_id` and `address`. One occurrence of a series is named by `series_id` and `original_start_at`. Google gives an occurrence of an all-day series a day and no time, so it is named by `series_id` and `original_start_date`. Microsoft gives every occurrence an `original_start_at`, all-day ones included, and refuses `original_start_date` by name. A write that sets a column outside the table's writable set is refused by name. Google writes with `sendUpdates=all` when `calendar_send_updates` is on and `sendUpdates=none` when it is off. Microsoft Graph cannot make such a change silently, so a change to a meeting's attendees is refused, naming the setting.
 
 **Exclusions.** Mail is read only; no statement changes a mailbox. `calendars`, `task_lists` and every mail table take no writes. Gmail's Spam and Trash are left out unless `mail_include_spam_trash` is on. Google's Tasks API keeps only the day a task is due, and has no reminder.
+
+Google's `tasks` table holds the tasks assigned to the account from Google Docs or Google Chat as well as its own. `assignment_info` says where an assigned task came from.
 
 #### QuickBooks Online {: #quickbooks }
 
@@ -1395,7 +1397,10 @@ sources:
     password: ${env:CLICKHOUSE_PASSWORD}
     federation_hints:
       secure: "true"              # optional — enables TLS on the HTTP interface
+      native_port: "9440"         # optional — ClickHouse's native protocol port (9000, 9440 with TLS)
 ```
+
+`port` is always ClickHouse's HTTP port. The PostgreSQL engine reads a ClickHouse source in place through pg_clickhouse. With `native_port` declared, it attaches with pg_clickhouse's binary driver at that port, which keeps its connections open. Without it, the attach uses the http driver at `port`, which opens a new connection for every statement it sends to ClickHouse. A subquery that runs once per outer row sends one statement per row. Under concurrency, the closed connections can use up the engine host's local ports at about 470 new connections a second to one ClickHouse address, after which reads of the source fail with `Connection reset by peer`. Declare `native_port` for a ClickHouse source read on the PostgreSQL engine. A value that is not a port from 1 to 65535 is refused when the source is saved, and so is `native_port` on any other source type.
 
 Registration as a named source is independent of selecting the same warehouse as the federation engine. A Snowflake source on a DuckDB engine lands a replica into DuckDB, not into Snowflake.
 

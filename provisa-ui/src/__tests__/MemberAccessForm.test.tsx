@@ -68,7 +68,7 @@ async function pick(input: HTMLElement, option: string) {
 }
 
 async function choose(label: string, option: string) {
-  await pick(screen.getByRole("textbox", { name: label }), option);
+  await pick(screen.getByRole("combobox", { name: label }), option);
 }
 
 function renderForm(onSaved = vi.fn()) {

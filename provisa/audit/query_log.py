@@ -175,7 +175,7 @@ async def log_query(  # REQ-074, REQ-689
     role_id: str,
     query_text: str,
     # registered_tables ids (ints) from the pipeline; the ops_table_usage view casts each
-    # element to INTEGER. Sequence keeps older str-keyed callers (tests, fixtures) type-clean.
+    # element to BIGINT. Sequence keeps older str-keyed callers (tests, fixtures) type-clean.
     table_ids: Sequence[int | str],
     # Each of table_ids' tables by its qualified name, in the same order (qualified_table_names).
     table_names: Sequence[str],

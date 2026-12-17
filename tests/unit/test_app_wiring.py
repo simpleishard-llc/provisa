@@ -615,7 +615,7 @@ async def test_a_view_over_a_view_not_yet_built_is_wired_and_built_once_its_inpu
     assert state.views_awaiting_input == {"analytics.mv_view_close": {"analytics.mv_view_margins"}}
 
     built.add("margins")
-    marked[0].started(margins)()
+    await marked[0].started(margins)()
     await marked[0](margins)(("replace", {"rows": 3}))  # margins' first build lands
     await sched.fns["events:wire-awaiting:org_default"]()
 
@@ -665,7 +665,7 @@ async def test_a_view_over_an_unbuilt_view_is_not_probed_and_logs_no_error(monke
     assert state.views_awaiting_input == {"analytics.mv_view_close": {"analytics.mv_view_margins"}}
 
     built.add("margins")
-    marked[0].started(margins)()
+    await marked[0].started(margins)()
     await marked[0](margins)(("replace", {"rows": 3}))  # margins' first build lands
     await sched.fns["events:wire-awaiting:org_default"]()
 
