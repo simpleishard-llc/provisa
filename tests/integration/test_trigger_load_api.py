@@ -71,11 +71,15 @@ async def app_state():
 
 
 async def _in_deployment_org(state, work):
+    """``work`` as a request to the deployment org: bound to it, in the model change the request
+    opens."""
+    from provisa.core import model_change
     from provisa.core.request_context import reset_current_org, set_current_org
 
     token = set_current_org(state.org_id)
     try:
-        return await work()
+        async with model_change.scope("test request to the deployment org"):
+            return await work()
     finally:
         reset_current_org(token)
 
