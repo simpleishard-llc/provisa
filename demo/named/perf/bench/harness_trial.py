@@ -569,6 +569,7 @@ def main() -> int:
     names = (
         "bench-postgresql",
         "bench-clickhouse",
+        "bench-clickhouse-native",
         "bench-mongodb",
         "neo4j-http",
         "neo4j-bolt",
