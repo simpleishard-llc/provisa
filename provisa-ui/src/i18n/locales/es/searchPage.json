@@ -7,7 +7,7 @@
     "tables": "Tablas",
     "all": "Todos",
     "helpFound": "Un resultado se encuentra por significado, por palabra clave o por ambos. Los resultados y su orden son los de provisa.search_text, que también usan Polly, los clientes MCP y SQL.",
-    "helpTag": "Solo se buscan las columnas etiquetadas con natural_language, y solo tal como las lee su rol.",
+    "helpTag": "Se buscan las columnas etiquetadas con natural_language y los documentos de la biblioteca que puede leer, y solo tal como los lee su rol.",
     "prompt": "Escriba una pregunta y pulse Intro.",
     "searching": "Buscando…",
     "running": "Buscando. Aún en curso: {{sources}}",
@@ -16,15 +16,15 @@
     "library": "Biblioteca de documentos",
     "newResults_one": "{{count}} resultado nuevo",
     "newResults_other": "{{count}} resultados nuevos",
-    "newResults_many": "{{count}} resultados nuevos",
     "nothingFound": "Nada de lo que puede leer coincide con esta pregunta.",
     "columnPlace": "Encontrado en",
+    "page": "Página {{page}}",
     "columnText": "Texto",
     "columnFoundBy": "Encontrado por",
     "columnEntities": "Menciones",
     "meaning": "Significado",
     "keyword": "Palabra clave",
-    "nothingTagged": "Ninguna columna que pueda leer está etiquetada aún con natural_language, así que no hay nada que buscar. Etiquete una columna de texto en las columnas de su tabla.",
+    "nothingTagged": "Ninguna columna que pueda leer está etiquetada con natural_language y no puede leer ningún documento de la biblioteca, así que no hay nada que buscar. Etiquete una columna de texto en las columnas de su tabla.",
     "openTables": "Abrir Tablas",
     "nothingInDomains": "Los dominios marcados en el selector Dominios de la barra de navegación no contienen ningún texto que pueda buscar.",
     "noVectorModel": "No hay ningún modelo vectorial definido, así que la búsqueda es solo por palabra clave.",
@@ -48,6 +48,7 @@
     },
     "panelLabel": "Resultado",
     "rowLoading": "Leyendo la fila…",
-    "rowGone": "Ya no lee esta fila: se eliminó o su rol no puede leerla."
+    "rowGone": "Ya no lee esta fila: se eliminó o su rol no puede leerla.",
+    "newResults_many": "{{count}} resultados nuevos"
   }
 }

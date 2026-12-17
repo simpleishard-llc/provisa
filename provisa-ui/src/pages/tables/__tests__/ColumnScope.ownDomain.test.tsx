@@ -69,7 +69,9 @@ function Edit() {
   ]);
   return (
     <TableColumnsSection
-      editingTable={{ id: 1, sourceId: "pg", columns } as unknown as RegisteredTable}
+      editingTable={
+        { id: 1, sourceId: "pg", columns, computedColumns: [] } as unknown as RegisteredTable
+      }
       updateEditCol={
         ((i: number, key: string, value: unknown) => {
           if (key === "scope") held.scope = value as string;

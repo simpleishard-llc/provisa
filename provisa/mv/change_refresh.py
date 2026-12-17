@@ -353,11 +353,16 @@ async def refresh_by_change(
         and rebuilt_at is not None
         and (now - rebuilt_at).total_seconds() >= mv.rebuild_every
     )
+    from provisa.mv.view_rebuild import holds_another
+
+    # A save or a restart leaves what the rows are of to the region's record: a cursor kept for
+    # rows of another definition is never added to.
+    redefined = await holds_another(state, ledger, mv, mv.definition)
     whole = delta_build_reason(
         has_delta=True,
         has_cursor=cursor is not None,
         reason=rs.REASON_OPERATOR if full else "",
-        definition_changed=mv.built_for_another,
+        definition_changed=redefined,
         store_applies_delta=True,
         rebuild_due=due,
     )
@@ -413,9 +418,11 @@ def change_generate(state: Any, engine: Any, mv: "MVDefinition") -> Any:
         ctx: Any = None,
         preprocess: Any = None,
         forced: bool = False,
+        whole: bool = False,
     ) -> tuple[str, dict, str | None] | None:
-        # A forced fire refreshes as any other does: the whole rebuilds are the rule's.
-        del pending, prior_hash, ctx, preprocess, forced
+        # A forced fire refreshes as any other does: the whole rebuilds are the rule's, rows of
+        # another definition among them (refresh_by_change asks the record itself).
+        del pending, prior_hash, ctx, preprocess, forced, whole
         kept = await kept_by_change(state, mv)
         assert kept is not None  # its setting and its definition were judged above
         applied = await refresh_by_change(state, engine, mv, kept)
