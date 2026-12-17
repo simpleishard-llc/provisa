@@ -148,6 +148,7 @@ export function LibraryAddForm({
             <Select
               label={t("referenceLibrary.fieldFilesSource")}
               data-testid="reflib-add-source"
+              required
               data={filesSources}
               value={sourceId}
               onChange={setSourceId}
@@ -173,6 +174,7 @@ export function LibraryAddForm({
             <TextInput
               label={t("referenceLibrary.fieldRepository")}
               data-testid="reflib-add-repository"
+              required
               placeholder={GITHUB}
               value={repository}
               onChange={(e) => setRepository(e.currentTarget.value)}
@@ -227,6 +229,7 @@ export function LibraryAddForm({
           <FileInput
             label={t("referenceLibrary.file")}
             data-testid="reflib-add-file"
+            required
             accept={ACCEPT}
             value={file}
             onChange={setFile}
@@ -242,6 +245,7 @@ export function LibraryAddForm({
           <TextInput
             label={t("referenceLibrary.url")}
             data-testid="reflib-add-url"
+            required
             placeholder="https://"
             value={url}
             onChange={(e) => setUrl(e.currentTarget.value)}
@@ -256,6 +260,7 @@ export function LibraryAddForm({
         <MultiSelect
           label={t("referenceLibrary.fieldReaders")}
           data-testid="reflib-add-domains"
+          required
           data={options}
           error={optionsError || undefined}
           value={readers}
