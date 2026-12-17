@@ -32,6 +32,9 @@ Each step reads the CPU of the client (loadgen or pgbench), of Provisa and of Po
 window, so a step its client limited is seen. At one client the difference between the two sides is
 the time Provisa adds; at more clients it also holds queueing, and the tables say so.
 
+Beside each p50 and req/s figure is Provisa's difference from the raw side with its 95% interval
+over the rounds and its verdict (margin.py): every step keeps each request's time (``took_ms``).
+
     python raw_bench.py run --out DIR --mem-limit 16g --months 2024-01
     python raw_bench.py tables DIR/raw.json
 """
@@ -51,6 +54,8 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
+
+import margin as mg
 
 SIZES = (1, 100, 1_000)
 CLIENTS = (1, 16, 64)
@@ -97,8 +102,31 @@ def pgbench_script(statements: Sequence[Any]) -> tuple[str, dict[str, str]]:
                 raise ValueError(f"statement {i}: ${n} is NULL, which pgbench cannot bind")
             defines[f"s{i}p{n}"] = value
         text = _PARAMETER.sub(lambda m, i=i: f":s{i}p{m.group(1)}", s.sql.strip().rstrip(";"))
+        parts = commands(text)
+        if len(parts) > 1:
+            if s.named or s.values:
+                raise ValueError(f"statement {i} holds {len(parts)} commands: {s.sql[:300]}")
+            text = " \\; ".join(parts)  # one compound statement, sent as one query
         lines.append(" ".join(text.split("\n")) + ";")
     return "\n".join(lines) + "\n", defines
+
+
+def commands(sql: str) -> list[str]:
+    """The commands of a statement sent whole in the simple protocol, split at each semicolon
+    outside a quoted text or name."""
+    out, part, quote = [], [], ""
+    for ch in sql:
+        if quote:
+            quote = "" if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch == ";":
+            out.append("".join(part).strip())
+            part = []
+            continue
+        part.append(ch)
+    out.append("".join(part).strip())
+    return [c for c in out if c]
 
 
 def pgbench_command(
@@ -111,9 +139,12 @@ def pgbench_command(
     threads: int,
     seconds: float,
     defines: Mapping[str, str],
+    mode: str,
+    database: str,
 ) -> list[str]:
     """``docker run`` of pgbench from ``image`` on the host's network and ``cpus``, ``clients``
-    connections over ``threads`` threads, its script and per-transaction log in ``work``."""
+    connections over ``threads`` threads to ``database``, its script and per-transaction log in
+    ``work``, each statement sent in ``mode`` (pgbench's ``-M``)."""
     return [
         "docker",
         "run",
@@ -134,7 +165,7 @@ def pgbench_command(
         "pgbench",
         "-n",
         "-M",
-        "prepared",
+        mode,
         "-h",
         "127.0.0.1",
         "-p",
@@ -152,8 +183,20 @@ def pgbench_command(
         "-f",
         "/work/script.sql",
         *[a for k, v in sorted(defines.items()) for a in ("-D", f"{k}={v}")],
-        "provisa_bench",
+        database,
     ]
+
+
+def pgbench_mode(statements: Sequence[Any]) -> str:
+    """How pgbench sends the statements (statements.Statement), as the product sent them: each
+    prepared once by name, or each parsed and planned every time it is sent (the simple protocol
+    when none carries a value). A request that mixes the two is refused."""
+    named = {s.named for s in statements}
+    if named == {True}:
+        return "prepared"
+    if named != {False}:
+        raise ValueError("the request sent some statements prepared by name and others not")
+    return "extended" if any(s.values for s in statements) else "simple"
 
 
 def pgbench_seconds(warmup_s: float, window_s: float) -> float:
@@ -196,6 +239,7 @@ def window_figures(lines: Sequence[str], begin: float, end: float) -> dict[str, 
         "p50_ms": cv.percentile(took, 50),
         "p95_ms": cv.percentile(took, 95),
         "p99_ms": cv.percentile(took, 99),
+        "took_ms": took,
     }
 
 
@@ -240,32 +284,63 @@ def _text(value: bytes | None) -> str | None:
     return None if value is None else bytes(value).decode()
 
 
-def read_raw(dsn: str, statements: Sequence[Any]) -> tuple[list[str], list[tuple[Any, ...]]]:
-    """The statements run once on one connection with their values, each prepared as pgbench
-    sends it: the last result's column names and rows, every value as PostgreSQL's text."""
+def _names_rows(result: Any) -> tuple[list[str], list[tuple[Any, ...]]]:
+    names = [(result.fname(c) or b"").decode() for c in range(result.nfields)]
+    rows = [
+        tuple(_text(result.get_value(r, c)) for c in range(result.nfields))
+        for r in range(result.ntuples)
+    ]
+    return names, rows
+
+
+def answer_rows(
+    results: Sequence[tuple[list[str], list[tuple[Any, ...]]]], columns: Sequence[str]
+) -> list[dict[str, Any]]:
+    """The answer among the results of a request's statements: the rows of every result holding
+    the form's ``columns``, in order (a cursor's fetches each hold some), and none of another
+    statement's result (a pool's reset, a setting)."""
+    answer: list[dict[str, Any]] = []
+    held = 0
+    for names, rows in results:
+        try:
+            answer += row_dicts(names, rows, columns)
+        except ValueError:
+            continue  # a result of another statement: not the answer
+        held += 1
+    if not held:
+        raise ValueError(f"no result holds the columns {list(columns)}: {[n for n, _ in results]}")
+    return answer
+
+
+def read_raw(dsn: str, statements: Sequence[Any]) -> list[tuple[list[str], list[tuple[Any, ...]]]]:
+    """The statements run once on one connection with their values, each sent as pgbench sends
+    it: every result's column names and rows, in order, every value as PostgreSQL's text."""
     import psycopg
     import statements as st
 
-    names: list[str] = []
-    rows: list[tuple[Any, ...]] = []
+    every: list[tuple[list[str], list[tuple[Any, ...]]]] = []
     with psycopg.connect(dsn, autocommit=True, application_name=st.MINE) as conn:
         pg = conn.pgconn
         for n, s in enumerate(statements):
-            name = f"raw_{n}".encode()
-            made = pg.prepare(name, s.sql.encode(), st.parameter_types(s))
-            if made.status != psycopg.pq.ExecStatus.COMMAND_OK:
-                raise RuntimeError(f"{made.error_message.decode()}: {s.sql[:400]}")
-            values = [None if v is None else v.encode() for v in s.values]
-            result = pg.exec_prepared(name, values)
-            if result.status == psycopg.pq.ExecStatus.TUPLES_OK:
-                names = [(result.fname(c) or b"").decode() for c in range(result.nfields)]
-                rows = [
-                    tuple(_text(result.get_value(r, c)) for c in range(result.nfields))
-                    for r in range(result.ntuples)
-                ]
-            elif result.status != psycopg.pq.ExecStatus.COMMAND_OK:
-                raise RuntimeError(f"{result.error_message.decode()}: {s.sql[:400]}")
-    return names, rows
+            results = []
+            if not s.named and not s.values:
+                # sent whole in the simple protocol, as pgbench -M simple: one result a command
+                pg.send_query(s.sql.encode())
+                while (got := pg.get_result()) is not None:
+                    results.append(got)
+            else:
+                name = f"raw_{n}".encode()
+                made = pg.prepare(name, s.sql.encode(), st.parameter_types(s))
+                if made.status != psycopg.pq.ExecStatus.COMMAND_OK:
+                    raise RuntimeError(f"{made.error_message.decode()}: {s.sql[:400]}")
+                values = [None if v is None else v.encode() for v in s.values]
+                results.append(pg.exec_prepared(name, values))
+            for result in results:
+                if result.status == psycopg.pq.ExecStatus.TUPLES_OK:
+                    every.append(_names_rows(result))
+                elif result.status != psycopg.pq.ExecStatus.COMMAND_OK:
+                    raise RuntimeError(f"{result.error_message.decode()}: {s.sql[:400]}")
+    return every
 
 
 # --------------------------------------------------------------------------------------------
@@ -304,6 +379,23 @@ def median_step(steps: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return out
 
 
+# How a database whose CPU a side read is named in a table.
+LABELS = {
+    "postgresql": "PostgreSQL",
+    "mysql": "MySQL",
+    "sqlserver": "SQL Server",
+    "oracle": "Oracle",
+}
+
+
+def database_of(cell: Mapping[str, Any]) -> str:
+    """The database a cell's raw side read: the one part of its CPU other than the client."""
+    found = [p for p in cell[RAW]["cpu_ms_per_request"] if p != "client"]
+    if len(found) != 1:
+        raise ValueError(f"the raw side's CPU names {found}, not one database")
+    return found[0]
+
+
 def cells(result: Mapping[str, Any]) -> list[dict[str, Any]]:
     """One cell a role, size and client count: both sides' rounds summed up and their difference."""
     grouped: dict[tuple[str, int, int], dict[str, list[dict[str, Any]]]] = {}
@@ -321,9 +413,26 @@ def cells(result: Mapping[str, Any]) -> list[dict[str, Any]]:
                 RAW: raw,
                 PROVISA: provisa,
                 "difference": difference(raw, provisa),
+                "rounds": sides,
             }
         )
     return sorted(out, key=lambda c: (c["role"] != "unrestricted", c["rows"], c["clients"]))
+
+
+def margins(cell: Mapping[str, Any]) -> dict[str, mg.Margin]:
+    """Provisa less raw on p50 and req/s, each with its interval over the rounds and verdict."""
+    key = f"{mg.SEED}:{cell['role']}:{cell['rows']}:{cell['clients']}"
+    mine, raw = ([mg.round_of(s) for s in cell["rounds"][side]] for side in (PROVISA, RAW))
+    return {n: mg.compare(mine, raw, n, seed=f"{key}:{n}") for n in mg.FIGURES}
+
+
+def verdict_counts(result: Mapping[str, Any]) -> dict[str, dict[str, int]]:
+    """How many cells have each verdict, on each figure."""
+    out: dict[str, dict[str, int]] = {n: {} for n in mg.FIGURES}
+    for c in cells(result):
+        for name, m in margins(c).items():
+            out[name][m.verdict] = out[name].get(m.verdict, 0) + 1
+    return out
 
 
 def claims(result: Mapping[str, Any]) -> dict[str, Any]:
@@ -340,8 +449,9 @@ def claims(result: Mapping[str, Any]) -> dict[str, Any]:
     alone = [c for c in every if c["clients"] == 1]
     loaded = [c for c in every if c["clients"] > 1]
     shares = [c["difference"]["rps_share"] for c in loaded]
+    (database,) = {database_of(c) for c in every}
     cpu = [
-        c[PROVISA]["cpu_ms_per_request"]["provisa"] / c[RAW]["cpu_ms_per_request"]["postgresql"]
+        c[PROVISA]["cpu_ms_per_request"]["provisa"] / c[RAW]["cpu_ms_per_request"][database]
         for c in every
     ]
     return {
@@ -354,7 +464,7 @@ def claims(result: Mapping[str, Any]) -> dict[str, Any]:
         },
         "throughput": {
             "rps_share_under_load": [min(shares), max(shares)] if shares else None,
-            "provisa_cpu_per_raw_postgresql_cpu": [min(cpu), max(cpu)],
+            f"provisa_cpu_per_raw_{database}_cpu": [min(cpu), max(cpu)],
         },
         "same_rows": all(check["same"] for check in result["checks"]),
         "errors": sum(c[side]["errors"] for c in every for side in (RAW, PROVISA)),
@@ -367,27 +477,33 @@ def _ms(value: float) -> str:
 
 def table(result: Mapping[str, Any], role: str) -> list[str]:
     """One role's table: every size at every client count, raw, Provisa and the difference."""
+    mine = [c for c in cells(result) if c["role"] == role]
+    (database,) = {database_of(c) for c in mine}
+    label = LABELS[database]
     lines = [
         "| Rows | Clients | Raw p50 / p95 ms | Provisa p50 / p95 ms | Difference p50 / p95 ms "
-        "| Raw req/s | Provisa req/s | Provisa share | Errors raw / Provisa "
-        "| Raw CPU ms: client, PostgreSQL | Provisa CPU ms: client, Provisa, PostgreSQL "
+        "| Provisa less raw p50 ms [95%] "
+        "| Raw req/s | Provisa req/s | Provisa share | Provisa less raw req/s [95%] "
+        "| Errors raw / Provisa "
+        f"| Raw CPU ms: client, {label} | Provisa CPU ms: client, Provisa, {label} "
         "| Limited by (raw; Provisa) |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
-    for c in cells(result):
-        if c["role"] != role:
-            continue
+    for c in mine:
         raw, prov, diff = c[RAW], c[PROVISA], c["difference"]
         rc, pc = raw["cpu_ms_per_request"], prov["cpu_ms_per_request"]
         kind = "added" if c["clients"] == 1 else "under load, queueing included"
+        held = margins(c)
         lines.append(
             f"| {c['rows']:,} | {c['clients']} | {_ms(raw['p50_ms'])} / {_ms(raw['p95_ms'])} "
             f"| {_ms(prov['p50_ms'])} / {_ms(prov['p95_ms'])} "
             f"| {diff['p50_ms']:+.2f} / {diff['p95_ms']:+.2f} ({kind}) "
+            f"| {held['p50'].said()} "
             f"| {raw['rps']:,.0f} | {prov['rps']:,.0f} | {diff['rps_share']:.0%} "
+            f"| {held['rps'].said()} "
             f"| {raw['errors']} / {prov['errors']} "
-            f"| {rc['client']:.3f}, {rc['postgresql']:.3f} "
-            f"| {pc['client']:.3f}, {pc['provisa']:.3f}, {pc['postgresql']:.3f} "
+            f"| {rc['client']:.3f}, {rc[database]:.3f} "
+            f"| {pc['client']:.3f}, {pc['provisa']:.3f}, {pc[database]:.3f} "
             f"| {', '.join(raw['limited_by']) or '-'}; {', '.join(prov['limited_by']) or '-'} |"
         )
     return lines
@@ -408,13 +524,18 @@ def postgresql_settings() -> tuple[str, ...]:
     return (*st.SETTINGS, f"max_connections={sc.MAX_CONNECTIONS}")
 
 
-def capture(stack: Any, body: Mapping[str, Any], headers: Mapping[str, str]) -> list[Any]:
-    """The statements Provisa sends PostgreSQL for one request, read from PostgreSQL's log while
-    ``CAPTURE_PER_WORKER`` requests a worker are sent, each on a new connection. Every request
-    must have sent the same statements, with the same values."""
+def capture(
+    stack: Any,
+    body: Mapping[str, Any],
+    headers: Mapping[str, str],
+    logged: Callable[[Callable[[], None]], Sequence[Any]],
+) -> list[Any]:
+    """The statements Provisa sends the database for one request, read from the database's log by
+    ``logged`` (statements.Log.of on PostgreSQL) while ``CAPTURE_PER_WORKER`` requests a worker are
+    sent, each on a new connection. Every request must have sent the same statements, with the
+    same values."""
     import competitor_timing as ct
     import httpx
-    import statements as st
 
     sent = CAPTURE_PER_WORKER * stack.workers
 
@@ -425,9 +546,17 @@ def capture(stack: Any, body: Mapping[str, Any], headers: Mapping[str, str]) -> 
             if status != 200:
                 raise RuntimeError(f"Provisa answered HTTP {status} while its statements were read")
 
-    ran = st.Log(stack.container("postgresql"), stack.dsn).of(send)
-    if len(ran) % sent:
-        raise RuntimeError(f"{len(ran)} statements logged for {sent} requests")
+    return one_request(list(logged(send)), sent)
+
+
+def one_request(ran: Sequence[Any], sent: int) -> list[Any]:
+    """The statements of one of ``sent`` requests, ``ran`` the statements of all of them in the
+    order they ran: every request must have sent the same ones, with the same values."""
+    if not ran or len(ran) % sent:
+        import collections
+
+        seen = collections.Counter(f"{s.sql[:300]} {getattr(s, 'values', ())}" for s in ran)
+        raise RuntimeError(f"{len(ran)} statements logged for {sent} requests: {dict(seen)}")
     each = len(ran) // sent
     requests = {tuple(ran[n : n + each]) for n in range(0, len(ran), each)}
     if len(requests) != 1:
@@ -456,8 +585,11 @@ def raw_step(
     clients: int,
     warmup_s: float,
     window_s: float,
+    mode: str,
+    database: str,
 ) -> dict[str, Any]:
-    """One pgbench run of the script at ``clients`` connections: the window's figures and CPU."""
+    """One pgbench run of the script at ``clients`` connections to ``database``, each statement
+    sent in ``mode``: the window's figures and CPU."""
     import competitor_limits as cl
     import competitor_stack as cs
 
@@ -476,6 +608,8 @@ def raw_step(
         min(clients, len(stack.plan.harness)),
         pgbench_seconds(warmup_s, window_s),
         defines,
+        mode,
+        database,
     )
     subprocess.run(command, check=True, capture_output=True)
     try:
@@ -553,33 +687,35 @@ def provisa_step(
     expect_bytes: int,
     warmup_s: float,
     window_s: float,
+    database: tuple[str, Callable[[], float], int],
+    during: Callable[[], Any] | None,
 ) -> dict[str, Any]:
+    """loadgen.rs sends the request at ``clients`` connections: the window's figures, every
+    request's time, and the CPU of the client, Provisa and ``database`` (its name, its CPU
+    seconds and its CPUs). ``during`` is read as the window ends."""
     import loadgen
 
-    read = {
-        "provisa": lambda: stack.cpu_seconds(PROVISA),
-        "postgresql": stack.postgresql_cpu_seconds,
-    }
-    step = loadgen.step(
+    name, database_cpu, database_cpus = database
+    read = {"provisa": lambda: stack.cpu_seconds(PROVISA), name: database_cpu}
+    url = stack.url(PROVISA)
+    sent = [loadgen.Sent(loadgen.request_bytes(url, body, headers), expect_bytes)]
+    step, answers = loadgen.play(
         binary,
-        stack.url(PROVISA),
-        body,
-        headers,
+        url,
+        sent,
         clients,
-        expect_bytes,
         warmup_s,
         window_s,
         read,
-        lambda: provisa_connections(stack),
+        during,
+        samples=True,
     )
+    step["took_ms"] = sorted(ms for _, ms, _, _ in answers)
     step["cpu_seconds"]["client"] = step["cpu_s"]
     answered = step["requests"] + step["errors"] + step["timeouts"]
     step["cpu_ms_per_request"]["client"] = step["cpu_s"] * 1000 / answered
-    cpus = {
-        "client": len(stack.plan.harness),
-        "provisa": len(stack.plan.product),
-        "postgresql": len(stack.plan.postgresql),
-    }
+    cpus = {"client": len(stack.plan.harness), "provisa": len(stack.plan.product)}
+    cpus[name] = database_cpus
     return step | {"limited_by": _limited(step["cpu_seconds"], step["window_s"], cpus)}
 
 
@@ -592,6 +728,7 @@ def run_all(args: argparse.Namespace) -> int:
     import httpx
     import loadgen
     import mixed_workload as mw
+    import statements as st
     import warm_workers as ww
 
     class RawStack(cs.Stack):
@@ -610,6 +747,8 @@ def run_all(args: argparse.Namespace) -> int:
         conf = cf.configuration(PROVISA, cf.GOVERNANCE)
         stack.bring_up(conf)
         columns = cf.governed_columns(PROVISA)
+        log = st.Log(stack.container("postgresql"), stack.dsn)
+        postgresql = ("postgresql", stack.postgresql_cpu_seconds, len(stack.plan.postgresql))
         forms = {
             mw.Cell("flat", n): mw.cell_form(mw.Cell("flat", n), zone, columns) for n in args.sizes
         }
@@ -642,9 +781,8 @@ def run_all(args: argparse.Namespace) -> int:
                     _, status, answer = ct.timed_request(client, stack.url(PROVISA), body, headers)
                 why = ct.rows_failure(form, PROVISA, status, answer, want[form.id][PROVISA])
                 ww.warm(stack, PROVISA, body, headers, len(answer), ww.times_for(cell.rows))
-                sent = capture(stack, body, headers)
-                names, rows = read_raw(stack.dsn, sent)
-                got = cc_counter(row_dicts(names, rows, form.columns), form.columns)
+                sent = capture(stack, body, headers, log.of)
+                got = cc_counter(answer_rows(read_raw(stack.dsn, sent), form.columns), form.columns)
                 same_raw = got == want[form.id][PROVISA]
                 result["checks"].append(
                     {
@@ -678,7 +816,15 @@ def run_all(args: argparse.Namespace) -> int:
                     for clients in args.clients:
                         common = {"role": role, "rows": cell.rows, "round": again}
                         raw = raw_step(
-                            stack, work, script, defines, clients, args.warmup_s, args.window_s
+                            stack,
+                            work,
+                            script,
+                            defines,
+                            clients,
+                            args.warmup_s,
+                            args.window_s,
+                            pgbench_mode(sent),
+                            "provisa_bench",
                         )
                         result["steps"].append(common | {"side": RAW} | raw)
                         stack.settle(PROVISA)
@@ -691,6 +837,8 @@ def run_all(args: argparse.Namespace) -> int:
                             len(answer),
                             args.warmup_s,
                             args.window_s,
+                            postgresql,
+                            lambda: provisa_connections(stack),
                         )
                         result["steps"].append(common | {"side": PROVISA} | prov)
                         print(
@@ -735,6 +883,8 @@ def main() -> int:
         print(f"\n{role}\n")
         print("\n".join(table(result, role)))
     print("\n" + json.dumps(claims(result), indent=1))
+    print("\nVerdicts of Provisa against raw, by figure:")
+    print(json.dumps(verdict_counts(result), indent=1))
     return 0
 
 

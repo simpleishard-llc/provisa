@@ -53,8 +53,10 @@ from provisa.core.schema_org import (
 )
 from provisa.core.schema_org import metadata as org_metadata
 from provisa.entitlements.lists import HeldEntitlements, HeldList
+from tests.helpers import org_runtime_with
 from tests.integration.test_auth_integration import _FirebaseLikeProvider
 from tests.served_config import served_config
+from tests.integration.signin_tables import stamp_plane
 
 pytestmark = [pytest.mark.integration, pytest.mark.deployment_org("acme")]
 
@@ -92,6 +94,7 @@ def _prepare():
         org_metadata.create_all(
             conn, tables=[t for t in org_metadata.sorted_tables if t is not query_audit_log]
         )
+        stamp_plane(conn)
         for domain_id in ("sales", "hr"):
             conn.execute(insert(domains).values(id=domain_id))
         for role_id, caps in _ROLE_CAPS.items():
@@ -131,7 +134,7 @@ def plane(monkeypatch):
     org_db = Database(create_engine_from_url(_URL), name="acme", search_path=_ORG_SCHEMA)
 
     from provisa.api.app import state as app_state
-    from provisa.api.org_runtime import OrgRegistry, OrgRuntime
+    from provisa.api.org_runtime import OrgRegistry
 
     monkeypatch.setattr(app_state, "admin_db", admin_db, raising=False)
     monkeypatch.setattr(app_state, "config", served_config(), raising=False)
@@ -140,12 +143,12 @@ def plane(monkeypatch):
     # What the runtime build loads from the entitlement store (store.load_held): sam's steward row.
     registry.set(
         "acme",
-        OrgRuntime(
+        org_runtime_with(
+            {"held_entitlements": {"sam": HeldEntitlements(lists=(_STEWARD_ROW,))}},
             org_id="acme",
             model_db=org_db,
             tenant_db=org_db,
             record_db=org_db,
-            held_entitlements={"sam": HeldEntitlements(lists=(_STEWARD_ROW,))},
         ),
     )
     monkeypatch.setattr(app_state, "org_registry", registry, raising=False)

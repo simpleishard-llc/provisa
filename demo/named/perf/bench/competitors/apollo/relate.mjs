@@ -9,11 +9,13 @@
 //
 // The relations the bench registers in every product (REQ-2396), added to the schema `prisma db
 // pull` wrote. The bench tables carry no foreign key constraint, so introspection finds no relation;
-// PostGraphile reads the same two from smart tags and Hasura from manual relationships. Each is a
-// list field on the parent model and an object field on the child, as Prisma declares a relation.
-// The relations are grouped by dataset (Hasura's metadata_tlc.json holds the tlc one): the bench
-// database holds the datasets it was loaded with, and the container is told which
-// (BENCH_DATASETS, comma-separated). A model or column a named dataset's
+// PostGraphile reads the same ones from smart tags and Hasura from manual relationships. Each is a
+// list field on the parent model and an object field on the child, as Prisma declares a relation,
+// named by its object field: two relations between the same models (a zone's trips begun there and
+// those ended there) are told apart by name. The relations are grouped by dataset (Hasura's
+// metadata_tlc.json holds the tlc ones; wide is the nested comparison's many parents,
+// nested_index.wide_sql): the bench database holds the datasets it was loaded with, and the
+// container is told which (BENCH_DATASETS, comma-separated). A model or column a named dataset's
 // relation needs that introspection did not produce is an error; so is an unknown dataset.
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -30,6 +32,17 @@ export const DATASETS = {
       many: "taxi_trips",
       one: "pickup_zone",
     },
+    {
+      parent: "taxi_zones",
+      key: "location_id",
+      child: "taxi_trips",
+      column: "dropoff_zone_id",
+      many: "dropoff_trips",
+      one: "dropoff_zone",
+    },
+  ],
+  wide: [
+    { parent: "bench_parents", key: "parent_id", child: "bench_children", column: "of_parent", many: "children", one: "parent" },
   ],
 };
 
@@ -78,11 +91,11 @@ export function relate(schema, relations) {
     fieldType(modelBlock(out, r.parent).body, r.parent, r.key);
     // Prisma requires the object field to be optional exactly when its scalar column is.
     const optional = fieldType(modelBlock(out, r.child).body, r.child, r.column).endsWith("?") ? "?" : "";
-    out = addField(out, r.parent, `${r.many} ${r.child}[]`);
+    out = addField(out, r.parent, `${r.many} ${r.child}[] @relation("${r.one}")`);
     out = addField(
       out,
       r.child,
-      `${r.one} ${r.parent}${optional} @relation(fields: [${r.column}], references: [${r.key}])`,
+      `${r.one} ${r.parent}${optional} @relation("${r.one}", fields: [${r.column}], references: [${r.key}])`,
     );
   }
   return out;

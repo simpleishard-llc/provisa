@@ -307,6 +307,7 @@
     "bulkApproveDone_many": "{{count}} de termes approuvés",
     "groundingReachColumns_many": "Ancré : atteint les données dans {{count}} de colonnes",
     "groundingReachTables_many": "Ancré : atteint les données dans {{count}} de tables",
-    "piiOnTip_many": "PII : activé. Marque {{count}} de colonnes. Désactivez pour retirer la marque du terme."
+    "piiOnTip_many": "PII : activé. Marque {{count}} de colonnes. Désactivez pour retirer la marque du terme.",
+    "definedTitle": "Défini dans"
   }
 }

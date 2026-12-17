@@ -203,6 +203,7 @@
         "column": "{{column}} (Alias zweier Namen)",
         "mention": "Gescannter Text"
       }
-    }
+    },
+    "definedTitle": "Definiert in"
   }
 }

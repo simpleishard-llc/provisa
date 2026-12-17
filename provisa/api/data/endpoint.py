@@ -55,7 +55,7 @@ from provisa.cache.middleware import build_cache_headers
 from provisa.federation.replica_state import ReplicaBuilding
 from provisa.compiler.hints import extract_graphql_hints
 from provisa.compiler.parser import GraphQLValidationError, coerce_variable_defaults, parse_query
-from provisa.compiler.sql_gen import compile_query
+from provisa.compiler.sql_gen import SampleRefused, compile_query
 from provisa.executor import stats as _qs_mod
 from provisa.observability.request_facts import DocumentResponse
 from provisa.observability.request_facts import TimedJSONResponse as JSONResponse  # REQ-1910
@@ -1511,19 +1511,26 @@ async def _handle_query(
                 )
             return JSONResponse(content={"data": data}, headers=build_cache_headers(None))
 
-        if command_sels:
-            prepared = compile_query(_without_root_fields(document, command_sels), ctx, variables)
-            # Not recorded as a kept plan (REQ-1877): a plan holds compiled table fields only, so
-            # a kept plan of this document would answer it without its command fields.
-        else:
-            if plan_request is None:
-                prepared = compile_query(document, ctx, variables)
-            else:
-                prepared = plan_request.compiled(
-                    directives, lambda: compile_query(document, ctx, variables)
+        # REQ-478: a sample the compiler cannot apply is the argument's fault, answered as a
+        # GraphQL error naming it, never a server error.
+        try:
+            if command_sels:
+                prepared = compile_query(
+                    _without_root_fields(document, command_sels), ctx, variables
                 )
-            if not prepared:
-                raise ApiError(400, "data.no_query_fields", "No query fields found")
+                # Not recorded as a kept plan (REQ-1877): a plan holds compiled table fields
+                # only, so a kept plan of this document would answer it without its command fields.
+            else:
+                if plan_request is None:
+                    prepared = compile_query(document, ctx, variables)
+                else:
+                    prepared = plan_request.compiled(
+                        directives, lambda: compile_query(document, ctx, variables)
+                    )
+        except SampleRefused as exc:
+            raise GraphQLDocumentError([str(exc)]) from exc
+        if not command_sels and not prepared:
+            raise ApiError(400, "data.no_query_fields", "No query fields found")
 
     # REQ-1194/REQ-137: the X-Provisa-Redirect* headers and @redirect name a delivery, handled by
     # the pipeline like every transport's: forced, or, when they name a threshold, landed only

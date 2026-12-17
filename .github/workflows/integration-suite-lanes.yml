@@ -416,6 +416,8 @@ jobs:
       python-runtime-wheels: true
       image-cache: true
       splunk-cim-cache: true
+      # A code table's server resolves its code host's runtimes from PyPI (tests/code_runtimes_cache.py).
+      code-runtimes-cache: true
       env: |
         PYTEST_DOCKER_KEEP=
         PYTHONFAULTHANDLER=1

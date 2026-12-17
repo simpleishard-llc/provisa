@@ -767,3 +767,15 @@ def served_build(base_url: str, name: str, role: str = "org_admin") -> str:
     )
     assert listed.status_code == 200, listed.text
     return build_of_table([mv["id"] for mv in listed.json()["data"]["mvList"]], name)
+
+
+def org_runtime_with(parts: dict[str, Any], **fields: Any):
+    """An ``OrgRuntime`` built from its fields, then given ``parts``: the parts of its governed
+    model by name (``roles``, ``held_entitlements`` ...). A part is no constructor field
+    (REQ-1914): it is set on the runtime once built, as a build puts it in force."""
+    from provisa.api.org_runtime import OrgRuntime
+
+    runtime = OrgRuntime(**fields)
+    for name, value in parts.items():
+        setattr(runtime, name, value)
+    return runtime
