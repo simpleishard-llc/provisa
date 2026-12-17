@@ -144,7 +144,11 @@ export function LibraryAddForm({
       </FormField>
       {mode === "folder" && (
         <>
-          <FormField help={t("referenceLibrary.sourceHelp")} size="medium">
+          <FormField
+            docs="admin/#tags-library-sections-and-objects"
+            help={t("referenceLibrary.sourceHelp")}
+            size="medium"
+          >
             <Select
               label={t("referenceLibrary.fieldFilesSource")}
               data-testid="reflib-add-source"
@@ -155,7 +159,11 @@ export function LibraryAddForm({
               searchable
             />
           </FormField>
-          <FormField help={t("referenceLibrary.rootHelp")} size="long">
+          <FormField
+            docs="admin/#tags-library-sections-and-objects"
+            help={t("referenceLibrary.rootHelp")}
+            size="long"
+          >
             <TextInput
               label={t("referenceLibrary.fieldRoot")}
               data-testid="reflib-add-root"
@@ -168,6 +176,7 @@ export function LibraryAddForm({
       {mode === "github" && (
         <>
           <FormField
+            docs="admin/#tags-library-sections-and-objects"
             help={t("referenceLibrary.repositoryHelp", { address: `${GITHUB}<owner>/<name>` })}
             size="long"
           >
@@ -180,7 +189,11 @@ export function LibraryAddForm({
               onChange={(e) => setRepository(e.currentTarget.value)}
             />
           </FormField>
-          <FormField help={t("referenceLibrary.refHelp")} size="medium">
+          <FormField
+            docs="admin/#tags-library-sections-and-objects"
+            help={t("referenceLibrary.refHelp")}
+            size="medium"
+          >
             <TextInput
               label={t("referenceLibrary.fieldRef")}
               data-testid="reflib-add-ref"
@@ -188,7 +201,11 @@ export function LibraryAddForm({
               onChange={(e) => setRef(e.currentTarget.value)}
             />
           </FormField>
-          <FormField help={t("referenceLibrary.tokenHelp")} size="medium">
+          <FormField
+            docs="admin/#tags-library-sections-and-objects"
+            help={t("referenceLibrary.tokenHelp")}
+            size="medium"
+          >
             <TextInput
               label={t("referenceLibrary.fieldToken")}
               data-testid="reflib-add-token"
@@ -201,7 +218,11 @@ export function LibraryAddForm({
       )}
       {many && (
         <>
-          <FormField help={t("referenceLibrary.globHelp")} size="medium">
+          <FormField
+            docs="admin/#tags-library-sections-and-objects"
+            help={t("referenceLibrary.globHelp")}
+            size="medium"
+          >
             <TextInput
               label={t("referenceLibrary.fieldGlob")}
               data-testid="reflib-add-glob"
@@ -210,7 +231,11 @@ export function LibraryAddForm({
               onChange={(e) => setGlob(e.currentTarget.value)}
             />
           </FormField>
-          <FormField help={t("referenceLibrary.excludeDirsHelp")} size="long">
+          <FormField
+            docs="admin/#tags-library-sections-and-objects"
+            help={t("referenceLibrary.excludeDirsHelp")}
+            size="long"
+          >
             <TagsInput
               label={t("referenceLibrary.fieldExcludeDirs")}
               data-testid="reflib-add-exclude"
