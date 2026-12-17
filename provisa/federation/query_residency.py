@@ -2200,3 +2200,24 @@ async def prepare_engine_residency(state: Any, plan: Any) -> None:
         reader_role=plan.role_id,
     )
     await make_resident(state, plan)
+    if await _reads_row_level(state, plan.physical_tree):
+        # REQ-2404: its rows are landed by key for each read (REQ-1865), which no age decides.
+        plan.replicas_aged = False
+
+
+async def _reads_row_level(state: Any, physical: exp.Expr) -> bool:
+    """Whether ``physical`` reads a table replicated row by row (REQ-1865), at its replica's
+    address (REQ-1912)."""
+    import sqlglot.expressions as exp
+
+    backend = state.federation_engine.engine.backend
+    row_level = await active_row_materialize_tables(state)
+    if not row_level:
+        return False
+    addresses = {
+        backend.replica_address(
+            state, source_id=t.source_id, schema_name=t.schema_name, table_name=t.table_name
+        ).table
+        for t in row_level
+    }
+    return any(table.name in addresses for table in physical.find_all(exp.Table))

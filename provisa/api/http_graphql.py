@@ -830,10 +830,12 @@ _OF_THE_RUN = frozenset(
 def _check_answer(plan: Any, *, cached: bool) -> None:
     """Whether the field's answer is one statement's and nothing more, or one the response cache
     keeps (``cached``), and the role's."""
+    if not cached and not plan.replicas_aged:
+        raise _Pythons("more than their age says the replicas it reads are fresh")
     for name in _MORE_THAN_A_READ:
         if not getattr(plan, name) or (cached and name in _OF_THE_RUN):
             continue
-        if name == "replicas_read" and not cached and plan.replicas_aged:
+        if name == "replicas_read" and not cached:
             # REQ-2404: fresh for its reader by their age alone, the read is kept until the first
             # is not (Observed._compiled), and a new generation of any ends it (replica_state_view).
             continue
