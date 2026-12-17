@@ -15,15 +15,22 @@ import { SecurityTab } from "./SecurityTab";
 import { EncryptionTab } from "./EncryptionTab";
 import { AuthTab } from "./AuthTab";
 import { SecretsServicePanel } from "./SecretsTab";
+import { ApprovalHookTab } from "./ApprovalHookTab";
 
-// Consolidated Security area (cache-page style sub-tabs): posture, encryption, authentication and
-// the deployment's secrets service. REQ-1560 moved the vaults out — they are two surfaces now, one
-// per vault, and neither is a description of the deployment the way these four are. REQ-1327: local
-// users are the org's people, on Team.
-const TAB_KEYS = ["posture", "encryption", "authentication", "secretsService"] as const;
+// Consolidated Security area (cache-page style sub-tabs): posture, encryption, authentication, the
+// approval hook (REQ-203) and the deployment's secrets service. REQ-1560 moved the vaults out —
+// they are two surfaces now, one per vault, and neither is a description of the deployment the way
+// these five are. REQ-1327: local users are the org's people, on Team.
+const TAB_KEYS = [
+  "posture",
+  "encryption",
+  "authentication",
+  "approvalHook",
+  "secretsService",
+] as const;
 type TabKey = (typeof TAB_KEYS)[number];
 
-// REQ-1361, REQ-1327: all four answer to the deployment check, which is what the /admin/security
+// REQ-1361, REQ-1327: all five answer to the deployment check, which is what the /admin/security
 // route itself requires — so there is no per-tab gate here. Nobody reaches this component without it.
 
 interface SecurityManagerProps {
@@ -49,6 +56,7 @@ export function SecurityManager({ initialTab }: SecurityManagerProps) {
       {tab === "posture" && <SecurityTab />}
       {tab === "encryption" && <EncryptionTab />}
       {tab === "authentication" && <AuthTab />}
+      {tab === "approvalHook" && <ApprovalHookTab />}
       {tab === "secretsService" && <SecretsServicePanel />}
     </div>
   );

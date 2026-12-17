@@ -6,7 +6,8 @@
       "authentication": "Authenticatie",
       "localUsers": "Lokale gebruikers",
       "secrets": "Secrets",
-      "secretsService": "Secrets-service"
+      "secretsService": "Secrets-service",
+      "approvalHook": "Goedkeuringshook"
     }
   }
 }

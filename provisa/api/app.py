@@ -6419,6 +6419,11 @@ def create_app() -> FastAPI:
     from provisa.api.admin.security_router import router as security_router
 
     app.include_router(security_router)
+    from provisa.api.admin.approval_hook_router import (  # REQ-203
+        router as approval_hook_router,
+    )
+
+    app.include_router(approval_hook_router)
     from provisa.api.admin.ai_models_router import router as ai_models_router
 
     app.include_router(ai_models_router)

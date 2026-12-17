@@ -809,7 +809,7 @@ Ein gespeichertes Flag wirkt sofort, wie eine angewendete Konfiguration, und wir
 
 Eine abgedeckte Tabelle löst den Hook auf jedem Protokoll aus, für Lese- und Schreibzugriffe, und wenn sie über eine Sicht gelesen wird. Für Zeilen, die an `POST /data/ingest/{source}/{table}` gesendet werden, wird gefragt, bevor eine davon geschrieben wird. Für eine Anweisung, die keine registrierte Tabelle liest, wie `SELECT 1`, wird nicht gefragt.
 
-Solange ein Hook gesetzt ist, wird nichts, was Provisa vorhält, ohne Nachfrage beantwortet. Für die Wiederholung einer vorbereiteten Anweisung wird erneut gefragt, ebenso für eine Anfrage, deren Antwort im Antwort-Cache liegt. In einer Umgebung, deren Mutationen Reversible sind, wird für eine Mutation einmal gefragt, als `mutation`. Das Lesen der Zeilen, die sie ändern würde, gehört dazu, trägt denselben zusätzlichen Filter und wird nicht erneut erfragt.
+Solange ein Hook gesetzt ist, wird nichts, was Provisa vorhält, ohne Nachfrage beantwortet, es sei denn, Sie schalten [gemerkte Genehmigungen](#remembered-approvals) ein. Für die Wiederholung einer vorbereiteten Anweisung wird erneut gefragt, ebenso für eine Anfrage, deren Antwort im Antwort-Cache liegt. In einer Umgebung, deren Mutationen Reversible sind, wird für eine Mutation einmal gefragt, als `mutation`. Das Lesen der Zeilen, die sie ändern würde, gehört dazu, trägt denselben zusätzlichen Filter und wird nicht erneut erfragt.
 
 Für den Aufbau einer materialisierten Sicht über einer abgedeckten Tabelle wird als `build` gefragt. Ihre Richtlinie muss `build` erlauben. Lehnt sie Operationen ab, die sie nicht kennt, werden diese Sichten nicht mehr aktualisiert und über ihre Definitionen gelesen.
 
@@ -956,6 +956,31 @@ Zwei Ablehnungen, beide 403:
 
 - `functions.approval_unavailable`: Kein Hook ist konfiguriert. Anders als eine Abfrage wird ein Command, der eine Genehmigung braucht, ohne einen Hook nie durchgelassen.
 - `functions.approval_denied`: Der Hook hat nicht genehmigt, oder er hat einen Filter hinzugefügt, den ein Command nicht tragen kann. Der Grund steht in der Meldung.
+
+### Gemerkte Genehmigungen {: #remembered-approvals }
+
+Sie können Provisa die Antworten des Dienstes für kurze Zeit merken lassen, damit für dieselbe Abfrage derselben Person innerhalb dieser Zeit nicht erneut gefragt wird. Standardmäßig ist dies aus. Schalten Sie es unter **Admin > Security > Approval Hook** ein, oder setzen Sie `remember_s` im Block des Hooks. In der Seite eingeschaltet, beginnt es bei 5 Sekunden; einstellbar ist es von 1 bis 60. Die Einstellung wirkt nach einem Neustart.
+
+```yaml
+auth:
+  approval_hook:
+    type: webhook
+    url: "http://opa.internal:8181/v1/data/provisa/allow"
+    remember_s: 5       # 0 (the default) asks the service for every query
+```
+
+Ist es eingeschaltet, sieht Ihr Genehmigungsdienst nicht mehr jede Abfrage, und eine Änderung, die Sie am Dienst vornehmen, wird erst nach bis zu `remember_s` Sekunden wirksam. Die Seite sagt das neben der Einstellung.
+
+Was gemerkt wird, und wofür:
+
+- Eine Antwort wird nur für eine Frage erneut verwendet, die in allem übereinstimmt, was an den Dienst gesendet wird: `user`, `roles`, `tables`, `columns`, `operation` und die Sitzungswerte. Bei einer anderen Spalte oder einer anderen Person wird gefragt.
+- Nur Abfragen werden gemerkt. Für eine Mutation, einen `build` und einen Command-Aufruf wird jedes Mal gefragt.
+- Eine Ablehnung wird genauso lange gemerkt wie eine Genehmigung.
+- Der `additional_filter` einer Genehmigung wird mit ihr gemerkt und jedes Mal angewendet, wenn die Genehmigung verwendet wird.
+- Eine Antwort, die der Dienst nicht gegeben hat, wird nie gemerkt: Die `fallback`-Antwort für einen Dienst, der nicht erreichbar, zu langsam oder hinter einem offenen Circuit Breaker ist, gilt nur für diese Anfrage.
+- Antworten werden im Speicher jedes Provisa-Prozesses gehalten. Eine Änderung an der Konfiguration des Hooks beginnt ohne gemerkte Antworten.
+
+Das Abfrage-Audit-Log zeigt, wann eine Anweisung aufgrund einer gemerkten Antwort durchgelassen oder abgelehnt wurde: Seine Spalte `enforced` enthält `"approval": "remembered"`.
 
 ### Timeout und Fallback {: #timeout-and-fallback }
 

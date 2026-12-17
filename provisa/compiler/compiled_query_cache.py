@@ -370,11 +370,22 @@ class CompiledQueryCache:
 
     def clear(self) -> None:
         """Drop every cached entry. Exposed for tests and for an explicit invalidation caller;
-        production invalidation is generation-keyed (see module docstring); a retired runtime's
-        store is closed (:meth:`close`)."""
+        production invalidation is generation-keyed (see module docstring); a rebuilt model's store
+        is renewed (:meth:`renew`), and a retired runtime's closed (:meth:`close`)."""
         with self._lock:
             self._entries.clear()
         self.plans.clear()
+
+    def renew(self) -> None:
+        """Keep the new model's outcomes from here on: a rebuild has put it in force (REQ-2149).
+        Every key names the model it was made under, so none of the old one's answers a request of
+        the new one, and each plan holds the old model whole. The old plans are let go of, not
+        cleared: a statement still running on the old model holds their registry through its own
+        slots (``pgwire.governed_plan``) and finds its plans there until it ends, and the registry
+        goes with the last of them."""
+        with self._lock:
+            self._entries = {}
+        self.plans = plans.Registry(_MAX_ENTRIES)
 
     def close(self) -> None:
         """Keep nothing from here on: the runtime this is on is served no more (REQ-2149). A plan

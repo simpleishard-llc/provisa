@@ -66,6 +66,9 @@ CREATE TABLE tag_assignments (
     table_id INTEGER, column_name TEXT, relationship_id TEXT, command_name TEXT,
     object_key TEXT, reason TEXT, expires_on TEXT, tenant_id TEXT, product_id TEXT,
     term_id INTEGER);
+CREATE TABLE lineage_edges (
+    target_table_id INTEGER, target_column_name TEXT,
+    passthrough BOOLEAN NOT NULL DEFAULT 0);
 """
 
 _VIEWS = (
