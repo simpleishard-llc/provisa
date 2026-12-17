@@ -148,10 +148,11 @@ async def _resolve(governed, entity: Entity, normalized: str | dict, weights=Non
         return {n: held[n] for n in names if n in held}
 
     async def kept_reads(_conn, role):
-        # The caller reads the CRM's names as they are.
+        # The caller reads every name of the entity as it is: a weight is counted over every
+        # domain feeding it.
         assert role == "analyst"
         return SimpleNamespace(
-            domain=lambda entity, domain, _roles: (entity, domain) == ("lei", "crm"),
+            entity=lambda entity, _roles: entity == "lei",
             approved=AsyncMock(),
         )
 
