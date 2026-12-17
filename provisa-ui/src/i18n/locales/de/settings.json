@@ -82,6 +82,10 @@
         "label": "Speicherlimit der DuckDB-Engine",
         "help": "Der meiste Arbeitsspeicher, den eine DuckDB-Engine dieser Bereitstellung nutzen darf. Darüber hinaus lagert eine Abfrage auf die Festplatte aus oder wird abgelehnt. Nicht gesetzt: das eigene Limit von DuckDB, der größte Teil des Arbeitsspeichers des Hosts."
       },
+      "pg_fdw_fetch_size": {
+        "label": "Abrufgröße der PostgreSQL-Engine",
+        "help": "Wie viele Zeilen die PostgreSQL-Engine pro Roundtrip aus einer PostgreSQL-Quelle liest (fetch_size von postgres_fdw). Eine größere Abrufgröße liest eine große Tabelle mit weniger Roundtrips und hält beim Lesen mehr Zeilen im Arbeitsspeicher. Wird wirksam, wenn Provisa neu startet."
+      },
       "ready_timeout": {
         "label": "Zeitlimit für Engine-Bereitschaft",
         "help": "Wie lange der Start wartet, bis die Föderations-Engine bereit ist, bevor er fehlschlägt."

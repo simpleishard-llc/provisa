@@ -1,0 +1,6854 @@
+{
+ "settings": {
+  "scale": 1.0,
+  "sizes": [
+   100,
+   1000,
+   10000,
+   100000
+  ],
+  "rounds": 3,
+  "timeout_s": 120.0,
+  "queries": [
+   "Q2",
+   "Q3",
+   "Q4",
+   "Q5",
+   "Q7",
+   "Q8",
+   "Q9",
+   "Q10",
+   "Q11",
+   "Q12",
+   "Q18",
+   "M101",
+   "M102",
+   "M103",
+   "M104",
+   "M105",
+   "M106",
+   "M107",
+   "M108",
+   "M109",
+   "M110"
+  ],
+  "left_out": [
+   "Q20",
+   "Q21"
+  ],
+  "tie_share": 0.05
+ },
+ "servers": [
+  {
+   "size": 100,
+   "round": 0,
+   "held": {
+    "fdw_tpch_sales": "100",
+    "fdw_tpch_supply": "100"
+   },
+   "wrong": {}
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "held": {
+    "fdw_tpch_sales": "1000",
+    "fdw_tpch_supply": "1000"
+   },
+   "wrong": {}
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "held": {
+    "fdw_tpch_sales": "10000",
+    "fdw_tpch_supply": "10000"
+   },
+   "wrong": {}
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "held": {
+    "fdw_tpch_sales": "100000",
+    "fdw_tpch_supply": "100000"
+   },
+   "wrong": {}
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "held": {
+    "fdw_tpch_sales": "1000",
+    "fdw_tpch_supply": "1000"
+   },
+   "wrong": {}
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "held": {
+    "fdw_tpch_sales": "10000",
+    "fdw_tpch_supply": "10000"
+   },
+   "wrong": {}
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "held": {
+    "fdw_tpch_sales": "100000",
+    "fdw_tpch_supply": "100000"
+   },
+   "wrong": {}
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "held": {
+    "fdw_tpch_sales": "100",
+    "fdw_tpch_supply": "100"
+   },
+   "wrong": {}
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "held": {
+    "fdw_tpch_sales": "10000",
+    "fdw_tpch_supply": "10000"
+   },
+   "wrong": {}
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "held": {
+    "fdw_tpch_sales": "100000",
+    "fdw_tpch_supply": "100000"
+   },
+   "wrong": {}
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "held": {
+    "fdw_tpch_sales": "100",
+    "fdw_tpch_supply": "100"
+   },
+   "wrong": {}
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "held": {
+    "fdw_tpch_sales": "1000",
+    "fdw_tpch_supply": "1000"
+   },
+   "wrong": {}
+  }
+ ],
+ "warm": [
+  {
+   "size": 100,
+   "round": 0,
+   "query": 2,
+   "seconds": 5.748860836999938,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 3,
+   "seconds": 19.943571433999978,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 4,
+   "seconds": 13.539758771000038,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 5,
+   "seconds": 22.01003593300004,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 7,
+   "seconds": 18.040528463999976,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 8,
+   "seconds": 27.036226516000056,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 9,
+   "seconds": 40.23863664399994,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 10,
+   "seconds": 12.308063803999971,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 11,
+   "seconds": 5.074385258000007,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 12,
+   "seconds": 7.373213561000057,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 18,
+   "seconds": 33.336573020999936,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 101,
+   "seconds": 21.248566265000022,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 102,
+   "seconds": 25.086851724999974,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 103,
+   "seconds": 0.15348212000003514,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 104,
+   "seconds": 8.15963418199999,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 105,
+   "seconds": 19.605233656999985,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 106,
+   "seconds": 0.09664658100007273,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 107,
+   "seconds": 6.94210220399998,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 108,
+   "seconds": 20.65221833800001,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 109,
+   "seconds": 11.99411890400006,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 110,
+   "seconds": 3.1547978090000015,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 2,
+   "seconds": 3.4377531469999667,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 3,
+   "seconds": 8.762977795000097,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 4,
+   "seconds": 6.269896127000038,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 5,
+   "seconds": 10.603107429000147,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 7,
+   "seconds": 7.684146013000145,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 8,
+   "seconds": 12.470266945000049,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 9,
+   "seconds": 19.824557582000125,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 10,
+   "seconds": 5.25553388000003,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 11,
+   "seconds": 2.535929526000018,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 12,
+   "seconds": 4.539717991000089,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 18,
+   "seconds": 16.127155652000056,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 101,
+   "seconds": 10.625955648999934,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 102,
+   "seconds": 11.611214868000161,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 103,
+   "seconds": 0.11845290100018246,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 104,
+   "seconds": 4.492968989000019,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 105,
+   "seconds": 10.593998201999966,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 106,
+   "seconds": 0.11834987899987937,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 107,
+   "seconds": 4.073301863999859,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 108,
+   "seconds": 9.375371770999891,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 109,
+   "seconds": 5.710826535000024,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 110,
+   "seconds": 1.7035290339999847,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 2,
+   "seconds": 3.0662766660000216,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 3,
+   "seconds": 8.25455772500004,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 4,
+   "seconds": 5.596758499000089,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 5,
+   "seconds": 9.271643539000024,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 7,
+   "seconds": 6.857497740000099,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 8,
+   "seconds": 10.713557478999974,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 9,
+   "seconds": 16.81766054500008,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 10,
+   "seconds": 4.808467516000064,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 11,
+   "seconds": 2.179383537000149,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 12,
+   "seconds": 3.770581595000067,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 18,
+   "seconds": 14.289695646000155,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 101,
+   "seconds": 8.338219702999822,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 102,
+   "seconds": 9.381499574000145,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 103,
+   "seconds": 0.13030509899999743,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 104,
+   "seconds": 3.5101847050000288,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 105,
+   "seconds": 8.01928593699995,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 106,
+   "seconds": 0.12285994499984554,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 107,
+   "seconds": 3.5096096849999867,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 108,
+   "seconds": 8.380347548000145,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 109,
+   "seconds": 5.003712898000003,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 110,
+   "seconds": 1.8336327559998153,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 2,
+   "seconds": 3.486141009000221,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 3,
+   "seconds": 8.59065775199997,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 4,
+   "seconds": 5.612708644000122,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 5,
+   "seconds": 9.304761568999766,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 7,
+   "seconds": 6.289986320000025,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 8,
+   "seconds": 10.246419748000335,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 9,
+   "seconds": 16.314823228000023,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 10,
+   "seconds": 4.693988835999789,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 11,
+   "seconds": 2.3758869650000634,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 12,
+   "seconds": 3.5889744149999387,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 18,
+   "seconds": 13.377338970999972,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 101,
+   "seconds": 8.701188930000171,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 102,
+   "seconds": 8.454936583999825,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 103,
+   "seconds": 0.12490953699989404,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 104,
+   "seconds": 3.453783985999962,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 105,
+   "seconds": 8.243959960999746,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 106,
+   "seconds": 0.0982564320001984,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 107,
+   "seconds": 3.3556334180002523,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 108,
+   "seconds": 7.016257351000149,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 109,
+   "seconds": 3.807913681000173,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 110,
+   "seconds": 1.417406604000007,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 2,
+   "seconds": 3.3699597459999495,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 3,
+   "seconds": 9.563277203000325,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 4,
+   "seconds": 7.707407197000066,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 5,
+   "seconds": 11.435750639000162,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 7,
+   "seconds": 7.843625804000112,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 8,
+   "seconds": 11.462829303000035,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 9,
+   "seconds": 19.28310594100003,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 10,
+   "seconds": 4.98354504100007,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 11,
+   "seconds": 2.35272579399998,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 12,
+   "seconds": 4.189220199999909,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 18,
+   "seconds": 16.8024040600003,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 101,
+   "seconds": 10.92216434699958,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 102,
+   "seconds": 11.414690475000043,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 103,
+   "seconds": 0.1473960910002461,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 104,
+   "seconds": 4.411092559999815,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 105,
+   "seconds": 9.858573388999957,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 106,
+   "seconds": 0.12883806400031972,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 107,
+   "seconds": 4.362625612000102,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 108,
+   "seconds": 9.668471483999838,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 109,
+   "seconds": 6.305867628999749,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 110,
+   "seconds": 1.7467095819997667,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 2,
+   "seconds": 3.0658512119998704,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 3,
+   "seconds": 8.106692554999881,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 4,
+   "seconds": 5.584845903999849,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 5,
+   "seconds": 9.199124555999788,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 7,
+   "seconds": 6.57211653000013,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 8,
+   "seconds": 10.276395805999982,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 9,
+   "seconds": 16.96910689000015,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 10,
+   "seconds": 4.74336227799995,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 11,
+   "seconds": 1.9959997739997561,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 12,
+   "seconds": 3.544525517999773,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 18,
+   "seconds": 13.231354671999725,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 101,
+   "seconds": 8.063065414999983,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 102,
+   "seconds": 8.90302924200023,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 103,
+   "seconds": 0.12346454599992285,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 104,
+   "seconds": 3.5184680160000426,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 105,
+   "seconds": 7.627342572999623,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 106,
+   "seconds": 0.12466024099967399,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 107,
+   "seconds": 3.176954717999706,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 108,
+   "seconds": 7.105322931000046,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 109,
+   "seconds": 4.294355981000081,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 110,
+   "seconds": 1.38148013,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 2,
+   "seconds": 4.614361397999801,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 3,
+   "seconds": 9.048881124000218,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 4,
+   "seconds": 6.205811332999929,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 5,
+   "seconds": 10.566779219000182,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 7,
+   "seconds": 6.9471814110002015,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 8,
+   "seconds": 10.651483700999961,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 9,
+   "seconds": 17.13180968200004,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 10,
+   "seconds": 4.701200139000321,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 11,
+   "seconds": 2.5887928470001498,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 12,
+   "seconds": 3.5793181209996874,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 18,
+   "seconds": 14.603405843000019,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 101,
+   "seconds": 8.662905173999661,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 102,
+   "seconds": 8.835896459000196,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 103,
+   "seconds": 0.1094171780000579,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 104,
+   "seconds": 3.310187471000063,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 105,
+   "seconds": 8.403747251999903,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 106,
+   "seconds": 0.1349361120001049,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 107,
+   "seconds": 3.1790882539999075,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 108,
+   "seconds": 7.525984729000356,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 109,
+   "seconds": 4.2951304359999085,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 110,
+   "seconds": 1.4824085479999667,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 2,
+   "seconds": 4.836902352999914,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 3,
+   "seconds": 18.867734805000055,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 4,
+   "seconds": 16.07120499599978,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 5,
+   "seconds": 23.783851933999813,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 7,
+   "seconds": 14.937094662999698,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 8,
+   "seconds": 26.698589601000094,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 9,
+   "seconds": 48.719109785,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 10,
+   "seconds": 12.663054102999922,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 11,
+   "seconds": 5.129935405999731,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 12,
+   "seconds": 6.221300637999775,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 18,
+   "seconds": 29.295636354999715,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 101,
+   "seconds": 20.870961225999963,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 102,
+   "seconds": 24.195192432999647,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 103,
+   "seconds": 0.14374995799971657,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 104,
+   "seconds": 6.374803579999934,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 105,
+   "seconds": 17.17533573100036,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 106,
+   "seconds": 0.11580437600014193,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 107,
+   "seconds": 6.8467881540000235,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 108,
+   "seconds": 20.885763234000024,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 109,
+   "seconds": 11.061637854999844,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 110,
+   "seconds": 3.221332032999726,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 2,
+   "seconds": 2.9987559470000633,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 3,
+   "seconds": 7.368848807000177,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 4,
+   "seconds": 5.186511702000189,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 5,
+   "seconds": 8.688879639999868,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 7,
+   "seconds": 6.1670984740003405,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 8,
+   "seconds": 10.710278317999837,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 9,
+   "seconds": 15.950428138000007,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 10,
+   "seconds": 4.425610022000001,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 11,
+   "seconds": 1.8448958469998615,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 12,
+   "seconds": 3.5062193520006986,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 18,
+   "seconds": 13.062868611999875,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 101,
+   "seconds": 7.63534395500028,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 102,
+   "seconds": 8.435918148000383,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 103,
+   "seconds": 0.11449826000080066,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 104,
+   "seconds": 2.9297963020007955,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 105,
+   "seconds": 7.2148259430005055,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 106,
+   "seconds": 0.11566724099975545,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 107,
+   "seconds": 3.1193835809999655,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 108,
+   "seconds": 7.3829840560001685,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 109,
+   "seconds": 4.38412658300058,
+   "error": null
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 110,
+   "seconds": 1.2167699920000814,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 2,
+   "seconds": 3.745545165000294,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 3,
+   "seconds": 9.204360384999745,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 4,
+   "seconds": 6.349225965000187,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 5,
+   "seconds": 11.099209072000122,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 7,
+   "seconds": 7.0158989840001595,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 8,
+   "seconds": 11.65655493200029,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 9,
+   "seconds": 18.697896667999885,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 10,
+   "seconds": 5.185540381999999,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 11,
+   "seconds": 2.4064359600006355,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 12,
+   "seconds": 4.093045266000445,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 18,
+   "seconds": 15.02964517000055,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 101,
+   "seconds": 9.358103173999552,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 102,
+   "seconds": 9.73316664000049,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 103,
+   "seconds": 0.1330690949998825,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 104,
+   "seconds": 3.8811299730004976,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 105,
+   "seconds": 9.06545348599957,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 106,
+   "seconds": 0.1389530240003296,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 107,
+   "seconds": 3.594814658999894,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 108,
+   "seconds": 8.42873074399995,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 109,
+   "seconds": 4.275313248000202,
+   "error": null
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 110,
+   "seconds": 1.4765284169998267,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 2,
+   "seconds": 5.703262686000016,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 3,
+   "seconds": 16.46781343800012,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 4,
+   "seconds": 12.138994710999214,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 5,
+   "seconds": 20.896465360999173,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 7,
+   "seconds": 12.930795769000724,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 8,
+   "seconds": 26.224806126999283,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 9,
+   "seconds": 37.66557377200024,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 10,
+   "seconds": 9.133115544000248,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 11,
+   "seconds": 4.8516267470004095,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 12,
+   "seconds": 6.699183701999573,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 18,
+   "seconds": 29.778004957999656,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 101,
+   "seconds": 20.339345530999708,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 102,
+   "seconds": 23.699825087000136,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 103,
+   "seconds": 0.14430468899990956,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 104,
+   "seconds": 6.523980745999324,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 105,
+   "seconds": 22.550910157000544,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 106,
+   "seconds": 0.1520934970003509,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 107,
+   "seconds": 6.6787207380002656,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 108,
+   "seconds": 18.593517276000057,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 109,
+   "seconds": 9.281796127000234,
+   "error": null
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 110,
+   "seconds": 2.983280053999806,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 2,
+   "seconds": 3.025783291999687,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 3,
+   "seconds": 8.120135957999992,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 4,
+   "seconds": 5.746017606999885,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 5,
+   "seconds": 10.54788555399955,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 7,
+   "seconds": 7.373097334000704,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 8,
+   "seconds": 11.268186349000644,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 9,
+   "seconds": 18.866860615000405,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 10,
+   "seconds": 4.931672543999412,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 11,
+   "seconds": 2.262087678000171,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 12,
+   "seconds": 3.597063702000014,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 18,
+   "seconds": 14.38724436800021,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 101,
+   "seconds": 9.743809020999834,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 102,
+   "seconds": 9.74482238300061,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 103,
+   "seconds": 0.1095628779994513,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 104,
+   "seconds": 3.3078820000000633,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 105,
+   "seconds": 8.444571289000123,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 106,
+   "seconds": 0.09613789899958647,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 107,
+   "seconds": 3.336617519000356,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 108,
+   "seconds": 8.486696134999875,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 109,
+   "seconds": 4.576518161999957,
+   "error": null
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 110,
+   "seconds": 1.4052890279999701,
+   "error": null
+  }
+ ],
+ "runs": [
+  {
+   "size": 100,
+   "round": 0,
+   "query": 2,
+   "label": "Q2",
+   "seconds": 4.5963328909999746,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.0835300000000245,
+    "provisa": 0.2297360000000026,
+    "sales": 0.2549030000000059,
+    "supply": 2.008650999999986,
+    "client": 0.021957536000002165
+   }
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 3,
+   "label": "Q3",
+   "seconds": 16.912100829999986,
+   "error": null,
+   "cpu_s": {
+    "engine": 6.610817999999995,
+    "provisa": 0.4979319999999987,
+    "sales": 2.1191359999999975,
+    "supply": 6.645945000000012,
+    "client": 0.026993172000004506
+   }
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 4,
+   "label": "Q4",
+   "seconds": 12.684105488,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.043087999999983,
+    "provisa": 0.46364900000000375,
+    "sales": 1.019010999999999,
+    "supply": 5.396794,
+    "client": 0.02389263099999539
+   }
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 5,
+   "label": "Q5",
+   "seconds": 22.928782055999932,
+   "error": null,
+   "cpu_s": {
+    "engine": 8.912338000000005,
+    "provisa": 0.6425800000000024,
+    "sales": 1.6931300000000036,
+    "supply": 9.886301000000003,
+    "client": 0.02948424000001637
+   }
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 7,
+   "label": "Q7",
+   "seconds": 15.876801442999977,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.924962999999991,
+    "provisa": 0.5459109999999967,
+    "sales": 2.4664459999999977,
+    "supply": 6.133576000000005,
+    "client": 0.026566104000011137
+   }
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 8,
+   "label": "Q8",
+   "seconds": 28.863313653999967,
+   "error": null,
+   "cpu_s": {
+    "engine": 11.253008000000023,
+    "provisa": 1.1404070000000033,
+    "sales": 2.440907000000003,
+    "supply": 11.972490999999991,
+    "client": 0.03904371499999115
+   }
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 9,
+   "label": "Q9",
+   "seconds": 40.67410675299993,
+   "error": null,
+   "cpu_s": {
+    "engine": 18.58976199999998,
+    "provisa": 1.2353389999999962,
+    "sales": 3.6196660000000023,
+    "supply": 14.130987000000005,
+    "client": 0.04253496299998005
+   }
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 10,
+   "label": "Q10",
+   "seconds": 11.261206246000029,
+   "error": null,
+   "cpu_s": {
+    "engine": 3.5257390000000157,
+    "provisa": 0.48502100000000326,
+    "sales": 1.4315330000000017,
+    "supply": 4.942688000000004,
+    "client": 0.03307923999997797
+   }
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 11,
+   "label": "Q11",
+   "seconds": 6.226204900000084,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.2825739999999826,
+    "provisa": 0.25486899999999935,
+    "sales": 0.2986319999999978,
+    "supply": 2.8764579999999853,
+    "client": 0.026078151999996635
+   }
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 12,
+   "label": "Q12",
+   "seconds": 9.215093345000014,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.6443669999999884,
+    "provisa": 0.3800409999999914,
+    "sales": 2.4394630000000035,
+    "supply": 3.7314119999999775,
+    "client": 0.028743038000015986
+   }
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 18,
+   "label": "Q18",
+   "seconds": 30.9959585590002,
+   "error": null,
+   "cpu_s": {
+    "engine": 12.55511899999999,
+    "provisa": 0.8722090000000122,
+    "sales": 3.7278769999999923,
+    "supply": 11.89708300000001,
+    "client": 0.03396564099998045
+   }
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 101,
+   "label": "M101",
+   "seconds": 16.94517771699998,
+   "error": null,
+   "cpu_s": {
+    "engine": 6.562517000000014,
+    "provisa": 0.5278959999999984,
+    "sales": 1.1416990000000027,
+    "supply": 7.747066000000018,
+    "client": 0.02532670799999437
+   }
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 102,
+   "label": "M102",
+   "seconds": 17.94251072599991,
+   "error": null,
+   "cpu_s": {
+    "engine": 7.157996999999995,
+    "provisa": 0.46034199999999714,
+    "sales": 1.3197699999999912,
+    "supply": 7.560146999999972,
+    "client": 0.025469211999990193
+   }
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 103,
+   "label": "M103",
+   "seconds": 0.06317328299996916,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.01686300000000074,
+    "provisa": 0.023411999999993327,
+    "sales": 0.001872000000005869,
+    "supply": 0.020992000000035205,
+    "client": 0.007871090999998387
+   }
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 104,
+   "label": "M104",
+   "seconds": 7.744737034000082,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.230660999999998,
+    "provisa": 0.2948999999999984,
+    "sales": 1.9083940000000013,
+    "supply": 3.3213010000000054,
+    "client": 0.020767814999999246
+   }
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 105,
+   "label": "M105",
+   "seconds": 19.929500135999888,
+   "error": null,
+   "cpu_s": {
+    "engine": 7.465141999999986,
+    "provisa": 0.7192190000000096,
+    "sales": 1.1718460000000022,
+    "supply": 8.84272900000002,
+    "client": 0.029529299000017772
+   }
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 106,
+   "label": "M106",
+   "seconds": 0.05395230299996001,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.0032170000000064647,
+    "provisa": 0.03421000000000163,
+    "sales": 0.001926999999994905,
+    "supply": 0.013903999999968164,
+    "client": 0.009886139000002458
+   }
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 107,
+   "label": "M107",
+   "seconds": 6.379708429999937,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.050332999999995,
+    "provisa": 0.45364800000000116,
+    "sales": 1.6297229999999985,
+    "supply": 2.342154999999991,
+    "client": 0.018260327000007237
+   }
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 108,
+   "label": "M108",
+   "seconds": 17.622540154000035,
+   "error": null,
+   "cpu_s": {
+    "engine": 7.086272000000008,
+    "provisa": 0.49881899999999746,
+    "sales": 1.211782999999997,
+    "supply": 7.249183000000016,
+    "client": 0.025364781000007497
+   }
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 109,
+   "label": "M109",
+   "seconds": 10.087228515000106,
+   "error": null,
+   "cpu_s": {
+    "engine": 3.455015000000003,
+    "provisa": 0.3319460000000021,
+    "sales": 0.7379020000000054,
+    "supply": 4.604757000000006,
+    "client": 0.021613124999987576
+   }
+  },
+  {
+   "size": 100,
+   "round": 0,
+   "query": 110,
+   "label": "M110",
+   "seconds": 2.9857780469999398,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.154297999999983,
+    "provisa": 0.1292270000000002,
+    "sales": 0.14398599999999817,
+    "supply": 1.4160829999999578,
+    "client": 0.017547528999983797
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 2,
+   "label": "Q2",
+   "seconds": 3.066869214999997,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.6129470000000197,
+    "provisa": 0.17345900000000825,
+    "sales": 0.13178800000000024,
+    "supply": 1.4667910000000006,
+    "client": 0.021713768000012124
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 3,
+   "label": "Q3",
+   "seconds": 9.320123384999988,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.071590000000015,
+    "provisa": 0.3744119999999924,
+    "sales": 1.3705250000000007,
+    "supply": 4.287123000000008,
+    "client": 0.026213870999981737
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 4,
+   "label": "Q4",
+   "seconds": 6.859031442999822,
+   "error": null,
+   "cpu_s": {
+    "engine": 3.4188749999999573,
+    "provisa": 0.3735460000000046,
+    "sales": 0.5843279999999993,
+    "supply": 3.2004029999999943,
+    "client": 0.023413042999976597
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 5,
+   "label": "Q5",
+   "seconds": 11.711863795,
+   "error": null,
+   "cpu_s": {
+    "engine": 6.760098000000028,
+    "provisa": 0.43950900000000104,
+    "sales": 0.9074109999999962,
+    "supply": 6.194911999999988,
+    "client": 0.027004845999982763
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 7,
+   "label": "Q7",
+   "seconds": 8.322879659000137,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.357338999999968,
+    "provisa": 0.36599599999999555,
+    "sales": 1.4886949999999928,
+    "supply": 3.943873999999994,
+    "client": 0.02760272199998326
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 8,
+   "label": "Q8",
+   "seconds": 13.727376291000155,
+   "error": null,
+   "cpu_s": {
+    "engine": 7.750207000000046,
+    "provisa": 0.6289359999999959,
+    "sales": 1.2512040000000013,
+    "supply": 7.208748000000014,
+    "client": 0.03127638600000182
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 9,
+   "label": "Q9",
+   "seconds": 20.289885120000008,
+   "error": null,
+   "cpu_s": {
+    "engine": 13.41873099999998,
+    "provisa": 0.8554990000000089,
+    "sales": 1.91580900000001,
+    "supply": 8.70132000000001,
+    "client": 0.03533267900002102
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 10,
+   "label": "Q10",
+   "seconds": 5.5212712550001015,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.324764000000016,
+    "provisa": 0.3996630000000039,
+    "sales": 0.7786369999999891,
+    "supply": 2.906497999999999,
+    "client": 0.02700047299998687
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 11,
+   "label": "Q11",
+   "seconds": 2.5597225610001715,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.3143139999999676,
+    "provisa": 0.15406300000000783,
+    "sales": 0.14002800000000093,
+    "supply": 1.587974000000031,
+    "client": 0.028594690000005585
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 12,
+   "label": "Q12",
+   "seconds": 4.413304874000005,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.5163310000000365,
+    "provisa": 0.21077900000000227,
+    "sales": 1.2048300000000012,
+    "supply": 2.5402199999999766,
+    "client": 0.022543406000011146
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 18,
+   "label": "Q18",
+   "seconds": 17.747869351999952,
+   "error": null,
+   "cpu_s": {
+    "engine": 9.044235999999955,
+    "provisa": 0.7448920000000072,
+    "sales": 2.2024120000000096,
+    "supply": 8.632195000000024,
+    "client": 0.03407473400000072
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 101,
+   "label": "M101",
+   "seconds": 11.693179848000227,
+   "error": null,
+   "cpu_s": {
+    "engine": 6.2476970000000165,
+    "provisa": 0.5674309999999991,
+    "sales": 0.9938019999999881,
+    "supply": 6.540769999999952,
+    "client": 0.030086952000004885
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 102,
+   "label": "M102",
+   "seconds": 12.715822032999995,
+   "error": null,
+   "cpu_s": {
+    "engine": 7.038877000000014,
+    "provisa": 0.6202279999999973,
+    "sales": 1.1746530000000064,
+    "supply": 6.735095000000001,
+    "client": 0.030958752999993067
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 103,
+   "label": "M103",
+   "seconds": 0.06349492599997575,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.016526999999996406,
+    "provisa": 0.03458100000000286,
+    "sales": 0.00242099999999823,
+    "supply": 0.007982000000026801,
+    "client": 0.008670724000012342
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 104,
+   "label": "M104",
+   "seconds": 4.977058903999932,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.752523999999994,
+    "provisa": 0.2364819999999952,
+    "sales": 1.3747419999999977,
+    "supply": 2.6888720000000035,
+    "client": 0.024532773000004227
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 105,
+   "label": "M105",
+   "seconds": 10.517231738999953,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.479541999999981,
+    "provisa": 0.8997640000000047,
+    "sales": 0.8222080000000034,
+    "supply": 5.808623000000011,
+    "client": 0.028599313000000848
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 106,
+   "label": "M106",
+   "seconds": 0.047534469000083845,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.0035560000000032232,
+    "provisa": 0.031047000000000935,
+    "sales": 0.002357000000003495,
+    "supply": 0.011002999999959684,
+    "client": 0.009174606999977186
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 107,
+   "label": "M107",
+   "seconds": 4.176161950000051,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.6254860000000235,
+    "provisa": 0.18991899999998907,
+    "sales": 1.1106529999999992,
+    "supply": 2.1181660000000306,
+    "client": 0.023719397000007802
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 108,
+   "label": "M108",
+   "seconds": 9.613165678000087,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.2531549999999925,
+    "provisa": 0.3835819999999899,
+    "sales": 0.647482999999994,
+    "supply": 4.805279999999982,
+    "client": 0.025724655999994184
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 109,
+   "label": "M109",
+   "seconds": 6.2498542319999615,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.504924000000017,
+    "provisa": 0.325885999999997,
+    "sales": 0.6289589999999947,
+    "supply": 3.5400829999999814,
+    "client": 0.024254921999983026
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "query": 110,
+   "label": "M110",
+   "seconds": 1.6486018949999561,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.812562000000014,
+    "provisa": 0.10607000000000255,
+    "sales": 0.0022330000000039263,
+    "supply": 0.8710320000000138,
+    "client": 0.0164221280000163
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 2,
+   "label": "Q2",
+   "seconds": 2.963120212000149,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.567643999999973,
+    "provisa": 0.1674380000000042,
+    "sales": 0.1322889999999859,
+    "supply": 1.4385150000000522,
+    "client": 0.02349796500001844
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 3,
+   "label": "Q3",
+   "seconds": 8.264118563000011,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.486518000000046,
+    "provisa": 0.41463699999999903,
+    "sales": 1.0549239999999998,
+    "supply": 4.171497999999929,
+    "client": 0.026021582999987913
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 4,
+   "label": "Q4",
+   "seconds": 5.476235401999929,
+   "error": null,
+   "cpu_s": {
+    "engine": 3.047999999999945,
+    "provisa": 0.27372600000001057,
+    "sales": 0.5954640000000211,
+    "supply": 2.898278000000005,
+    "client": 0.027940906999987192
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 5,
+   "label": "Q5",
+   "seconds": 9.37223082499986,
+   "error": null,
+   "cpu_s": {
+    "engine": 6.207120999999972,
+    "provisa": 0.40693899999999417,
+    "sales": 0.7532829999999819,
+    "supply": 5.136005000000068,
+    "client": 0.027450383000001466
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 7,
+   "label": "Q7",
+   "seconds": 6.686061628000061,
+   "error": null,
+   "cpu_s": {
+    "engine": 3.6830870000000004,
+    "provisa": 0.3487829999999974,
+    "sales": 1.2397400000000118,
+    "supply": 3.359102999999891,
+    "client": 0.025701958000013292
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 8,
+   "label": "Q8",
+   "seconds": 10.438306128000022,
+   "error": null,
+   "cpu_s": {
+    "engine": 6.376965000000041,
+    "provisa": 0.56713400000001,
+    "sales": 1.2449709999999925,
+    "supply": 5.762838000000102,
+    "client": 0.030189242000005834
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 9,
+   "label": "Q9",
+   "seconds": 16.005168812999955,
+   "error": null,
+   "cpu_s": {
+    "engine": 11.346152999999958,
+    "provisa": 0.6196769999999958,
+    "sales": 1.3569200000000023,
+    "supply": 6.866592999999966,
+    "client": 0.030439253999986704
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 10,
+   "label": "Q10",
+   "seconds": 4.59450449100018,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.8284380000000056,
+    "provisa": 0.2151360000000011,
+    "sales": 0.734611000000001,
+    "supply": 2.6470709999999826,
+    "client": 0.02202741100001049
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 11,
+   "label": "Q11",
+   "seconds": 2.0279431430001296,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.2229370000000017,
+    "provisa": 0.11266399999999521,
+    "sales": 0.11271600000000603,
+    "supply": 1.3158049999999548,
+    "client": 0.01972516499998278
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 12,
+   "label": "Q12",
+   "seconds": 3.502262834000021,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.1369310000000041,
+    "provisa": 0.21826599999999985,
+    "sales": 0.8263029999999958,
+    "supply": 2.033499000000006,
+    "client": 0.021581407999974545
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 18,
+   "label": "Q18",
+   "seconds": 14.831577267000057,
+   "error": null,
+   "cpu_s": {
+    "engine": 8.659927000000039,
+    "provisa": 0.6353169999999864,
+    "sales": 1.9017920000000004,
+    "supply": 7.593534999999974,
+    "client": 0.027027379999992718
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 101,
+   "label": "M101",
+   "seconds": 8.777062051999792,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.374647999999979,
+    "provisa": 0.37059099999999034,
+    "sales": 0.7606739999999945,
+    "supply": 4.941865000000007,
+    "client": 0.025549492000010332
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 102,
+   "label": "M102",
+   "seconds": 9.113463909000075,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.646215999999981,
+    "provisa": 0.4622310000000027,
+    "sales": 0.874449999999996,
+    "supply": 4.793536000000017,
+    "client": 0.028531184000001986
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 103,
+   "label": "M103",
+   "seconds": 0.05756478600005721,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.01442100000008395,
+    "provisa": 0.029503000000005386,
+    "sales": 0.0044750000000135515,
+    "supply": 0.00924299999996947,
+    "client": 0.010186673000021074
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 104,
+   "label": "M104",
+   "seconds": 3.52974118599991,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.183353000000011,
+    "provisa": 0.1595880000000136,
+    "sales": 0.9399349999999913,
+    "supply": 2.0610169999999925,
+    "client": 0.021664322999981778
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 105,
+   "label": "M105",
+   "seconds": 7.563928080000096,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.557985999999914,
+    "provisa": 0.3351159999999993,
+    "sales": 0.5711809999999957,
+    "supply": 4.2140960000000405,
+    "client": 0.024044962000004944
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 106,
+   "label": "M106",
+   "seconds": 0.09180139599993709,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.09020500000008269,
+    "provisa": 0.04328499999999735,
+    "sales": 0.1038560000000075,
+    "supply": 0.15186799999992218,
+    "client": 0.00897754700000064
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 107,
+   "label": "M107",
+   "seconds": 3.216739385999972,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.3812630000001036,
+    "provisa": 0.13120899999998414,
+    "sales": 1.0455740000000162,
+    "supply": 1.3353799999999865,
+    "client": 0.01777050799998392
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 108,
+   "label": "M108",
+   "seconds": 7.66816120500016,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.133498999999915,
+    "provisa": 0.3340249999999969,
+    "sales": 0.46195799999998144,
+    "supply": 3.8972510000000966,
+    "client": 0.024069701999991366
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 109,
+   "label": "M109",
+   "seconds": 4.774356905999866,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.0919440000000122,
+    "provisa": 0.26105899999998883,
+    "sales": 0.5700600000000122,
+    "supply": 3.238040999999953,
+    "client": 0.021862676000012016
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "query": 110,
+   "label": "M110",
+   "seconds": 1.4023337899998296,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.6681120000000647,
+    "provisa": 0.10231399999997848,
+    "sales": 0.01205299999998033,
+    "supply": 0.89071899999999,
+    "client": 0.020468485000009196
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 2,
+   "label": "Q2",
+   "seconds": 2.52537796300021,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.3824200000000246,
+    "provisa": 0.12250399999999217,
+    "sales": 0.11602400000001012,
+    "supply": 1.3317690000000084,
+    "client": 0.020253518000004078
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 3,
+   "label": "Q3",
+   "seconds": 7.131167842000195,
+   "error": null,
+   "cpu_s": {
+    "engine": 3.835303999999951,
+    "provisa": 0.261320000000012,
+    "sales": 1.0412550000000067,
+    "supply": 3.611584999999991,
+    "client": 0.024044754999977158
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 4,
+   "label": "Q4",
+   "seconds": 4.9913853210000525,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.5696609999999964,
+    "provisa": 0.20363199999999892,
+    "sales": 0.3886070000000075,
+    "supply": 2.6940589999999247,
+    "client": 0.019086603000005198
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 5,
+   "label": "Q5",
+   "seconds": 8.76107016800006,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.50768800000003,
+    "provisa": 0.3284940000000063,
+    "sales": 0.7205739999999992,
+    "supply": 4.959951000000046,
+    "client": 0.0219576840000002
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 7,
+   "label": "Q7",
+   "seconds": 5.566001085000153,
+   "error": null,
+   "cpu_s": {
+    "engine": 3.156221999999957,
+    "provisa": 0.23058899999998062,
+    "sales": 1.0223239999999976,
+    "supply": 2.7155930000000126,
+    "client": 0.020838493000013614
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 8,
+   "label": "Q8",
+   "seconds": 9.477724919999673,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.6006190000000515,
+    "provisa": 0.35998700000001804,
+    "sales": 0.8388149999999825,
+    "supply": 5.390541999999982,
+    "client": 0.021945448999986183
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 9,
+   "label": "Q9",
+   "seconds": 15.748994357000356,
+   "error": null,
+   "cpu_s": {
+    "engine": 10.909914999999955,
+    "provisa": 0.7058889999999849,
+    "sales": 1.3247490000000255,
+    "supply": 6.943546999999967,
+    "client": 0.02909977999999569
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 10,
+   "label": "Q10",
+   "seconds": 4.297006808999868,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.8317400000000816,
+    "provisa": 0.19468499999999267,
+    "sales": 0.7417689999999766,
+    "supply": 2.4174170000000004,
+    "client": 0.020270293999999467
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 11,
+   "label": "Q11",
+   "seconds": 2.1245645349999904,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.2667739999999412,
+    "provisa": 0.10562500000000341,
+    "sales": 0.10075199999999995,
+    "supply": 1.3930390000000443,
+    "client": 0.01703909600001907
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 12,
+   "label": "Q12",
+   "seconds": 3.2645892139998978,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.04386599999998,
+    "provisa": 0.14493299999998044,
+    "sales": 0.9255510000000129,
+    "supply": 1.8556939999999713,
+    "client": 0.02002570199999809
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 18,
+   "label": "Q18",
+   "seconds": 13.25876492999987,
+   "error": null,
+   "cpu_s": {
+    "engine": 7.015297000000032,
+    "provisa": 0.46089000000000624,
+    "sales": 1.8525960000000055,
+    "supply": 7.041181000000051,
+    "client": 0.030873313000000735
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 101,
+   "label": "M101",
+   "seconds": 8.565986846000214,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.124421999999981,
+    "provisa": 0.3115410000000054,
+    "sales": 0.46758800000000633,
+    "supply": 4.791877999999997,
+    "client": 0.023310014999992745
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 102,
+   "label": "M102",
+   "seconds": 8.422965854999802,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.226551000000086,
+    "provisa": 0.3070199999999943,
+    "sales": 0.7454580000000135,
+    "supply": 4.572919999999954,
+    "client": 0.021079128000025094
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 103,
+   "label": "M103",
+   "seconds": 0.055317866999757825,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.14403900000002068,
+    "provisa": 0.032153999999991356,
+    "sales": 0.0021500000000003183,
+    "supply": 0.006080999999994674,
+    "client": 0.0086178910000001
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 104,
+   "label": "M104",
+   "seconds": 3.1780811529997663,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.1935310000000072,
+    "provisa": 0.11600899999999115,
+    "sales": 0.9214449999999772,
+    "supply": 1.6307239999999865,
+    "client": 0.019760604999987663
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 105,
+   "label": "M105",
+   "seconds": 7.4181448839999575,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.5070120000000315,
+    "provisa": 0.39767499999999245,
+    "sales": 0.5274250000000222,
+    "supply": 4.589315000000056,
+    "client": 0.024142398999998704
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 106,
+   "label": "M106",
+   "seconds": 0.04707802699977037,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.008853999999928419,
+    "provisa": 0.026809999999983347,
+    "sales": 0.0013849999999990814,
+    "supply": 0.010202000000049338,
+    "client": 0.0069802349999861235
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 107,
+   "label": "M107",
+   "seconds": 2.8817672210002456,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.2215979999999718,
+    "provisa": 0.0968689999999981,
+    "sales": 0.8497639999999933,
+    "supply": 1.2852829999999358,
+    "client": 0.015089528000004293
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 108,
+   "label": "M108",
+   "seconds": 7.383059549999871,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.2346220000000585,
+    "provisa": 0.24086600000001113,
+    "sales": 0.48019400000001156,
+    "supply": 4.1571969999999965,
+    "client": 0.02069857399999364
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 109,
+   "label": "M109",
+   "seconds": 3.9040126540003257,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.5992619999999533,
+    "provisa": 0.1574290000000076,
+    "sales": 0.3893239999999878,
+    "supply": 2.5568889999999556,
+    "client": 0.02276474299998199
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "query": 110,
+   "label": "M110",
+   "seconds": 1.4340759779997825,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.8239399999999932,
+    "provisa": 0.0855410000000063,
+    "sales": 0.09543899999999894,
+    "supply": 0.9642860000000155,
+    "client": 0.014415989000013951
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 2,
+   "label": "Q2",
+   "seconds": 2.933842266999818,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.6494930000000068,
+    "provisa": 0.18909800000000132,
+    "sales": 0.1302259999999933,
+    "supply": 1.3547210000000405,
+    "client": 0.027065036999999847
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 3,
+   "label": "Q3",
+   "seconds": 9.602555867999854,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.129772000000003,
+    "provisa": 0.4553130000000465,
+    "sales": 1.451043999999996,
+    "supply": 4.785657000000015,
+    "client": 0.029341808999987506
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 4,
+   "label": "Q4",
+   "seconds": 6.675178364999738,
+   "error": null,
+   "cpu_s": {
+    "engine": 3.4929239999999027,
+    "provisa": 0.49529500000005555,
+    "sales": 0.5795239999999922,
+    "supply": 3.125541999999996,
+    "client": 0.026358108000010816
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 5,
+   "label": "Q5",
+   "seconds": 12.426720442999795,
+   "error": null,
+   "cpu_s": {
+    "engine": 7.113749000000098,
+    "provisa": 0.6442860000000223,
+    "sales": 1.1123150000000237,
+    "supply": 6.470670999999925,
+    "client": 0.028202612999990606
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 7,
+   "label": "Q7",
+   "seconds": 7.685299024000415,
+   "error": null,
+   "cpu_s": {
+    "engine": 3.960523999999964,
+    "provisa": 0.3567950000000337,
+    "sales": 1.1865319999999997,
+    "supply": 3.5769280000000663,
+    "client": 0.02676488600002358
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 8,
+   "label": "Q8",
+   "seconds": 11.911942841999917,
+   "error": null,
+   "cpu_s": {
+    "engine": 6.814043999999967,
+    "provisa": 0.4909719999999993,
+    "sales": 1.2148939999999868,
+    "supply": 6.239071999999965,
+    "client": 0.026967567999975017
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 9,
+   "label": "Q9",
+   "seconds": 19.86579296500031,
+   "error": null,
+   "cpu_s": {
+    "engine": 13.567348000000038,
+    "provisa": 0.8212090000000103,
+    "sales": 1.7035820000000115,
+    "supply": 8.252877000000012,
+    "client": 0.03344917900000155
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 10,
+   "label": "Q10",
+   "seconds": 5.446892318000209,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.5236149999999498,
+    "provisa": 0.33136000000001786,
+    "sales": 0.8229679999999746,
+    "supply": 3.0521830000000136,
+    "client": 0.02191718499997819
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 11,
+   "label": "Q11",
+   "seconds": 2.532156456999928,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.309594000000061,
+    "provisa": 0.12425199999995584,
+    "sales": 0.11335600000001023,
+    "supply": 1.565388999999982,
+    "client": 0.0196361399999887
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 12,
+   "label": "Q12",
+   "seconds": 3.887347535999652,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.3350710000000845,
+    "provisa": 0.14094699999998284,
+    "sales": 0.9794270000000154,
+    "supply": 1.955981999999949,
+    "client": 0.022926869000002625
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 18,
+   "label": "Q18",
+   "seconds": 15.302307576000203,
+   "error": null,
+   "cpu_s": {
+    "engine": 8.204338000000007,
+    "provisa": 0.5006859999999733,
+    "sales": 1.945309999999978,
+    "supply": 6.993351000000075,
+    "client": 0.027116627999987486
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 101,
+   "label": "M101",
+   "seconds": 9.81337355100004,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.46764399999995,
+    "provisa": 0.3567619999999465,
+    "sales": 0.6239450000000204,
+    "supply": 5.1290729999999485,
+    "client": 0.029641968999982282
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 102,
+   "label": "M102",
+   "seconds": 10.754554768999697,
+   "error": null,
+   "cpu_s": {
+    "engine": 6.20446000000004,
+    "provisa": 0.3633179999999925,
+    "sales": 0.9526099999999929,
+    "supply": 5.348588000000063,
+    "client": 0.022418880999993007
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 103,
+   "label": "M103",
+   "seconds": 0.04732444299997951,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.014316000000007989,
+    "provisa": 0.022972999999979038,
+    "sales": 0.0018430000000080327,
+    "supply": 0.007549999999923784,
+    "client": 0.007918211000003339
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 104,
+   "label": "M104",
+   "seconds": 3.6275398819998372,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.2528149999999414,
+    "provisa": 0.12957099999999855,
+    "sales": 0.9251989999999921,
+    "supply": 1.831007999999997,
+    "client": 0.01991511200000673
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 105,
+   "label": "M105",
+   "seconds": 8.615158417999737,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.721206000000052,
+    "provisa": 0.28971200000000863,
+    "sales": 0.622523000000001,
+    "supply": 4.643869999999993,
+    "client": 0.02435687100000905
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 106,
+   "label": "M106",
+   "seconds": 0.039495337000062136,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.0035189999999829524,
+    "provisa": 0.02319199999999455,
+    "sales": 0.0016669999999976426,
+    "supply": 0.009897000000023581,
+    "client": 0.00811823800000866
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 107,
+   "label": "M107",
+   "seconds": 3.9123050970001714,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.4303989999999658,
+    "provisa": 0.4259670000000142,
+    "sales": 0.9059949999999901,
+    "supply": 1.95293300000003,
+    "client": 0.01805854500000237
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 108,
+   "label": "M108",
+   "seconds": 8.681255611000324,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.010456999999974,
+    "provisa": 0.2896780000000376,
+    "sales": 0.611598000000015,
+    "supply": 4.182879999999955,
+    "client": 0.023951361000001725
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 109,
+   "label": "M109",
+   "seconds": 4.619936481999957,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.041731000000027,
+    "provisa": 0.19699400000001788,
+    "sales": 0.5004169999999988,
+    "supply": 2.6380750000000717,
+    "client": 0.018606754999979103
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "query": 110,
+   "label": "M110",
+   "seconds": 1.4587719739997738,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.7048110000000634,
+    "provisa": 0.07248299999997698,
+    "sales": 0.0016029999999886968,
+    "supply": 0.7992639999999938,
+    "client": 0.017317834000010635
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 2,
+   "label": "Q2",
+   "seconds": 2.2477521650002927,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.299082999999996,
+    "provisa": 0.14460500000001275,
+    "sales": 0.08739599999998404,
+    "supply": 1.0872180000000071,
+    "client": 0.018846203999999034
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 3,
+   "label": "Q3",
+   "seconds": 6.869648926999616,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.048526000000038,
+    "provisa": 0.25764499999996815,
+    "sales": 1.0651380000000188,
+    "supply": 3.174119000000019,
+    "client": 0.024454959999985704
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 4,
+   "label": "Q4",
+   "seconds": 4.987265326999932,
+   "error": null,
+   "cpu_s": {
+    "engine": 3.055635999999936,
+    "provisa": 0.19971700000002102,
+    "sales": 0.40628300000000195,
+    "supply": 2.310306999999966,
+    "client": 0.018995048000022052
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 5,
+   "label": "Q5",
+   "seconds": 8.599545142999887,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.67499399999997,
+    "provisa": 0.3067600000000539,
+    "sales": 0.7090770000000077,
+    "supply": 4.568867000000068,
+    "client": 0.02123039599999288
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 7,
+   "label": "Q7",
+   "seconds": 5.975712782999835,
+   "error": null,
+   "cpu_s": {
+    "engine": 3.345056999999997,
+    "provisa": 0.23705799999999044,
+    "sales": 1.0562779999999918,
+    "supply": 2.778776999999991,
+    "client": 0.020689616999987948
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 8,
+   "label": "Q8",
+   "seconds": 10.162564271000065,
+   "error": null,
+   "cpu_s": {
+    "engine": 6.310004000000049,
+    "provisa": 0.4319280000000276,
+    "sales": 0.9043920000000014,
+    "supply": 5.652707999999961,
+    "client": 0.02394613600000639
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 9,
+   "label": "Q9",
+   "seconds": 16.19078713099998,
+   "error": null,
+   "cpu_s": {
+    "engine": 11.911461000000031,
+    "provisa": 0.803732000000025,
+    "sales": 1.3389510000000087,
+    "supply": 6.751469000000043,
+    "client": 0.03189278400000717
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 10,
+   "label": "Q10",
+   "seconds": 4.815358672000002,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.3417230000000018,
+    "provisa": 0.25769900000000234,
+    "sales": 0.833707000000004,
+    "supply": 2.761115000000018,
+    "client": 0.02624407199999723
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 11,
+   "label": "Q11",
+   "seconds": 1.945074405000014,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.1750839999999698,
+    "provisa": 0.09547300000002679,
+    "sales": 0.12385100000000193,
+    "supply": 1.2633560000000443,
+    "client": 0.01739227299998447
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 12,
+   "label": "Q12",
+   "seconds": 3.603021176999846,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.2480600000000095,
+    "provisa": 0.15053000000000338,
+    "sales": 0.8626500000000021,
+    "supply": 2.0331579999999576,
+    "client": 0.02583982900000592
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 18,
+   "label": "Q18",
+   "seconds": 13.640127151999877,
+   "error": null,
+   "cpu_s": {
+    "engine": 7.894886000000042,
+    "provisa": 0.5488899999999717,
+    "sales": 1.7610809999999901,
+    "supply": 6.705251999999973,
+    "client": 0.02980413399998838
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 101,
+   "label": "M101",
+   "seconds": 8.373514764999982,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.4382759999999735,
+    "provisa": 0.354898999999989,
+    "sales": 0.6825849999999889,
+    "supply": 4.674465000000055,
+    "client": 0.027204823999994687
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 102,
+   "label": "M102",
+   "seconds": 8.74372287999995,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.64448399999992,
+    "provisa": 0.3794680000000312,
+    "sales": 0.8110990000000129,
+    "supply": 4.4532879999999295,
+    "client": 0.026532295000009753
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 103,
+   "label": "M103",
+   "seconds": 0.05544512999995277,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.016139999999950305,
+    "provisa": 0.02708800000004885,
+    "sales": 0.002714999999994916,
+    "supply": 0.008373000000119646,
+    "client": 0.010629118000025528
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 104,
+   "label": "M104",
+   "seconds": 3.369299225999839,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.1975370000000112,
+    "provisa": 0.16440600000004224,
+    "sales": 0.9387869999999907,
+    "supply": 1.8217449999999644,
+    "client": 0.018223517999985006
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 105,
+   "label": "M105",
+   "seconds": 7.410290981999879,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.52073600000017,
+    "provisa": 0.3616089999999872,
+    "sales": 0.5249089999999796,
+    "supply": 4.13466399999993,
+    "client": 0.02200188500000877
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 106,
+   "label": "M106",
+   "seconds": 0.056452389000241965,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.010138999999981024,
+    "provisa": 0.02696600000001581,
+    "sales": 0.0030330000000162727,
+    "supply": 0.01555699999994431,
+    "client": 0.010174386000016966
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 107,
+   "label": "M107",
+   "seconds": 3.3485005500001535,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.5302540000000135,
+    "provisa": 0.1260740000000169,
+    "sales": 0.8748009999999908,
+    "supply": 1.7539540000000216,
+    "client": 0.022646325000010847
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 108,
+   "label": "M108",
+   "seconds": 7.337142579000101,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.830353000000059,
+    "provisa": 0.2797289999999748,
+    "sales": 0.5496200000000044,
+    "supply": 3.6803859999999986,
+    "client": 0.02234384999999861
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 109,
+   "label": "M109",
+   "seconds": 3.7946918540001207,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.7549870000000283,
+    "provisa": 0.15005700000000388,
+    "sales": 0.3596249999999941,
+    "supply": 2.2821109999999862,
+    "client": 0.022052349999995613
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "query": 110,
+   "label": "M110",
+   "seconds": 1.2275183560000187,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.7513810000000376,
+    "provisa": 0.07746099999997114,
+    "sales": 0.12151700000003984,
+    "supply": 0.8352619999998296,
+    "client": 0.013744825999992827
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 2,
+   "label": "Q2",
+   "seconds": 2.6885971679998875,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.443463999999949,
+    "provisa": 0.16560900000001766,
+    "sales": 0.12509499999998752,
+    "supply": 1.3741680000000542,
+    "client": 0.021771776999997883
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 3,
+   "label": "Q3",
+   "seconds": 7.479197817000113,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.204541000000063,
+    "provisa": 0.4286290000000008,
+    "sales": 1.0367260000000442,
+    "supply": 3.80982199999994,
+    "client": 0.026848050000012336
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 4,
+   "label": "Q4",
+   "seconds": 4.929912543999762,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.6992139999999836,
+    "provisa": 0.2170099999999593,
+    "sales": 0.4910009999999829,
+    "supply": 2.6726850000000013,
+    "client": 0.021086262000011402
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 5,
+   "label": "Q5",
+   "seconds": 9.04284225299989,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.635694000000058,
+    "provisa": 0.40948900000000776,
+    "sales": 0.7181229999999914,
+    "supply": 5.119414000000006,
+    "client": 0.02420247000000586
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 7,
+   "label": "Q7",
+   "seconds": 5.880966127999727,
+   "error": null,
+   "cpu_s": {
+    "engine": 3.2148979999999483,
+    "provisa": 0.2785000000000082,
+    "sales": 1.0044670000000337,
+    "supply": 2.919255000000021,
+    "client": 0.02376403899998536
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 8,
+   "label": "Q8",
+   "seconds": 9.953587393999896,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.856088,
+    "provisa": 0.6253609999999981,
+    "sales": 0.8676529999999616,
+    "supply": 5.767204999999876,
+    "client": 0.023195914000012863
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 9,
+   "label": "Q9",
+   "seconds": 16.073903044999952,
+   "error": null,
+   "cpu_s": {
+    "engine": 11.219565999999986,
+    "provisa": 0.6331069999999954,
+    "sales": 1.3225810000000138,
+    "supply": 7.157440000000179,
+    "client": 0.029311796000001777
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 10,
+   "label": "Q10",
+   "seconds": 4.292034430000058,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.9680040000000645,
+    "provisa": 0.17168400000002748,
+    "sales": 0.8286410000000046,
+    "supply": 2.537542999999914,
+    "client": 0.018902042999997093
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 11,
+   "label": "Q11",
+   "seconds": 2.0987628709999626,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.0753919999999653,
+    "provisa": 0.11711700000000747,
+    "sales": 0.002323999999987336,
+    "supply": 1.2365119999999479,
+    "client": 0.018249281000009887
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 12,
+   "label": "Q12",
+   "seconds": 3.204272953999862,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.1154089999999997,
+    "provisa": 0.19119200000000092,
+    "sales": 0.9167390000000069,
+    "supply": 1.7468639999999596,
+    "client": 0.018857569000005014
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 18,
+   "label": "Q18",
+   "seconds": 13.499506734000079,
+   "error": null,
+   "cpu_s": {
+    "engine": 7.779324000000088,
+    "provisa": 0.5377419999999802,
+    "sales": 1.9483809999999835,
+    "supply": 6.782583000000159,
+    "client": 0.02834989599998039
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 101,
+   "label": "M101",
+   "seconds": 8.318066903000272,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.9870129999999335,
+    "provisa": 0.3183440000000246,
+    "sales": 0.43984400000005053,
+    "supply": 4.444422000000031,
+    "client": 0.02225441999999589
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 102,
+   "label": "M102",
+   "seconds": 8.369921620000241,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.058358999999882,
+    "provisa": 0.4460879999999747,
+    "sales": 0.7341069999999945,
+    "supply": 4.575404999999819,
+    "client": 0.02286311500000693
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 103,
+   "label": "M103",
+   "seconds": 0.05030745400017622,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.016311000000087006,
+    "provisa": 0.02586700000000519,
+    "sales": 0.0023759999999697357,
+    "supply": 0.0061920000000554865,
+    "client": 0.007759351000004244
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 104,
+   "label": "M104",
+   "seconds": 3.1056295329999557,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.141018000000031,
+    "provisa": 0.14566600000000562,
+    "sales": 0.8918909999999869,
+    "supply": 1.5862529999999424,
+    "client": 0.022586199999977907
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 105,
+   "label": "M105",
+   "seconds": 7.88784587400005,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.688233999999966,
+    "provisa": 0.365380000000016,
+    "sales": 0.6067420000000538,
+    "supply": 4.904907000000094,
+    "client": 0.025035599999995384
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 106,
+   "label": "M106",
+   "seconds": 0.05873253500021747,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.012707000000091284,
+    "provisa": 0.03029199999997445,
+    "sales": 0.0017969999999536412,
+    "supply": 0.017714999999952852,
+    "client": 0.010597154000009823
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 107,
+   "label": "M107",
+   "seconds": 3.4683634269999857,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.4322460000000774,
+    "provisa": 0.17829600000004575,
+    "sales": 1.117082000000039,
+    "supply": 1.5267679999999473,
+    "client": 0.019990065999991202
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 108,
+   "label": "M108",
+   "seconds": 7.535266654000225,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.493363999999929,
+    "provisa": 0.33325999999999567,
+    "sales": 0.5766339999999559,
+    "supply": 4.289590000000089,
+    "client": 0.02370838499999195
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 109,
+   "label": "M109",
+   "seconds": 4.190103273999739,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.656507000000147,
+    "provisa": 0.23073999999996886,
+    "sales": 0.3872310000000425,
+    "supply": 2.7630079999998998,
+    "client": 0.02481166199999052
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "query": 110,
+   "label": "M110",
+   "seconds": 1.3865642129999287,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.6929920000000038,
+    "provisa": 0.1374749999999949,
+    "sales": 0.0025979999999776737,
+    "supply": 0.8147530000001098,
+    "client": 0.020715531999996983
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 2,
+   "label": "Q2",
+   "seconds": 3.983840527999746,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.8516270000000077,
+    "provisa": 0.2212729999999965,
+    "sales": 0.1472180000000094,
+    "supply": 1.6029469999998582,
+    "client": 0.02245198299999629
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 3,
+   "label": "Q3",
+   "seconds": 13.558846382999945,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.931867000000011,
+    "provisa": 0.5463950000000182,
+    "sales": 1.6012939999999958,
+    "supply": 4.890656000000035,
+    "client": 0.028534197999988464
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 4,
+   "label": "Q4",
+   "seconds": 9.27769809900019,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.142430999999988,
+    "provisa": 0.3044840000000022,
+    "sales": 0.6085800000000177,
+    "supply": 3.868438999999853,
+    "client": 0.022761811000009402
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 5,
+   "label": "Q5",
+   "seconds": 16.38055012699988,
+   "error": null,
+   "cpu_s": {
+    "engine": 7.306757999999945,
+    "provisa": 0.6151219999999853,
+    "sales": 1.1549150000000168,
+    "supply": 6.689616999999998,
+    "client": 0.027660854000004065
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 7,
+   "label": "Q7",
+   "seconds": 12.214508653999928,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.187432000000172,
+    "provisa": 0.447969999999998,
+    "sales": 1.6727879999999686,
+    "supply": 4.40185200000019,
+    "client": 0.024239378000004308
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 8,
+   "label": "Q8",
+   "seconds": 24.658237590000226,
+   "error": null,
+   "cpu_s": {
+    "engine": 10.026614999999993,
+    "provisa": 0.8832270000000335,
+    "sales": 1.718667000000039,
+    "supply": 9.558732999999847,
+    "client": 0.03569481900001392
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 9,
+   "label": "Q9",
+   "seconds": 36.061746004999804,
+   "error": null,
+   "cpu_s": {
+    "engine": 17.15761999999995,
+    "provisa": 1.3830559999999537,
+    "sales": 2.888643000000002,
+    "supply": 11.976325999999972,
+    "client": 0.04204240799998615
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 10,
+   "label": "Q10",
+   "seconds": 7.784169925999777,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.7924239999999827,
+    "provisa": 0.25956299999995736,
+    "sales": 0.8854539999999815,
+    "supply": 3.2522989999999936,
+    "client": 0.021822912000004635
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 11,
+   "label": "Q11",
+   "seconds": 4.785066914999788,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.9404069999998228,
+    "provisa": 0.22278800000003685,
+    "sales": 0.16344300000002931,
+    "supply": 2.0044820000000527,
+    "client": 0.023414741999999933
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 12,
+   "label": "Q12",
+   "seconds": 6.0904593549998935,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.901459000000159,
+    "provisa": 0.22798099999999977,
+    "sales": 1.5368839999999864,
+    "supply": 2.2853130000000874,
+    "client": 0.021744030000007797
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 18,
+   "label": "Q18",
+   "seconds": 28.623422302000108,
+   "error": null,
+   "cpu_s": {
+    "engine": 12.105491000000029,
+    "provisa": 0.9879250000000184,
+    "sales": 3.1252489999999966,
+    "supply": 10.430409000000054,
+    "client": 0.037499778000011474
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 101,
+   "label": "M101",
+   "seconds": 18.596809014999963,
+   "error": null,
+   "cpu_s": {
+    "engine": 7.343246999999792,
+    "provisa": 0.6469840000000318,
+    "sales": 0.9235080000000266,
+    "supply": 7.962379999999939,
+    "client": 0.027222623000000112
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 102,
+   "label": "M102",
+   "seconds": 19.06940549000001,
+   "error": null,
+   "cpu_s": {
+    "engine": 8.304206000000022,
+    "provisa": 0.6437889999999697,
+    "sales": 1.1675809999999842,
+    "supply": 7.274507999999969,
+    "client": 0.027103146000001743
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 103,
+   "label": "M103",
+   "seconds": 0.06518226800017146,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.01725099999998747,
+    "provisa": 0.02647500000000491,
+    "sales": 0.0024899999999661304,
+    "supply": 0.012066000000004351,
+    "client": 0.00888493100001142
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 104,
+   "label": "M104",
+   "seconds": 5.75246243499987,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.9334460000000036,
+    "provisa": 0.21075899999999592,
+    "sales": 1.4192659999999933,
+    "supply": 1.9884130000000368,
+    "client": 0.02045107700001836
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 105,
+   "label": "M105",
+   "seconds": 17.335135896999873,
+   "error": null,
+   "cpu_s": {
+    "engine": 7.243015000000014,
+    "provisa": 0.6286819999999693,
+    "sales": 0.9759660000000281,
+    "supply": 7.1507059999999,
+    "client": 0.02830853099999331
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 106,
+   "label": "M106",
+   "seconds": 0.04265948300007949,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.0034660000001167646,
+    "provisa": 0.024427000000002863,
+    "sales": 0.00307700000001887,
+    "supply": 0.010277000000087355,
+    "client": 0.008588097000000516
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 107,
+   "label": "M107",
+   "seconds": 5.142102969999996,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.8704700000000685,
+    "provisa": 0.21762999999998556,
+    "sales": 1.3602750000000015,
+    "supply": 1.740385999999944,
+    "client": 0.019417399000019486
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 108,
+   "label": "M108",
+   "seconds": 16.4017134540004,
+   "error": null,
+   "cpu_s": {
+    "engine": 6.790637999999944,
+    "provisa": 0.5528630000000021,
+    "sales": 0.9840719999999692,
+    "supply": 6.6639430000000175,
+    "client": 0.024928354999985913
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 109,
+   "label": "M109",
+   "seconds": 10.164388248999785,
+   "error": null,
+   "cpu_s": {
+    "engine": 3.5268099999998412,
+    "provisa": 0.340974000000017,
+    "sales": 0.5829489999999851,
+    "supply": 4.478446000000076,
+    "client": 0.022956814999986364
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "query": 110,
+   "label": "M110",
+   "seconds": 2.987723300000198,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.182030000000168,
+    "provisa": 0.1421179999999822,
+    "sales": 0.1172690000000216,
+    "supply": 1.2535570000000007,
+    "client": 0.018267308000019966
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 2,
+   "label": "Q2",
+   "seconds": 2.2281293660007577,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.1881120000000465,
+    "provisa": 0.1157100000000355,
+    "sales": 0.010542999999984204,
+    "supply": 0.9545740000000933,
+    "client": 0.01931001900001661
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 3,
+   "label": "Q3",
+   "seconds": 7.1889404819994525,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.460502000000133,
+    "provisa": 0.2527780000000348,
+    "sales": 1.0299870000000055,
+    "supply": 3.5497929999999087,
+    "client": 0.021345518999993374
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 4,
+   "label": "Q4",
+   "seconds": 5.047564504999173,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.8528850000000148,
+    "provisa": 0.1918990000000349,
+    "sales": 0.35525200000000723,
+    "supply": 2.420182999999952,
+    "client": 0.019578862999992452
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 5,
+   "label": "Q5",
+   "seconds": 8.830094386000383,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.590986999999814,
+    "provisa": 0.3861699999999928,
+    "sales": 0.7051930000000084,
+    "supply": 4.7108790000002045,
+    "client": 0.024740449000006492
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 7,
+   "label": "Q7",
+   "seconds": 5.857527991000097,
+   "error": null,
+   "cpu_s": {
+    "engine": 3.414410000000089,
+    "provisa": 0.240587000000005,
+    "sales": 1.0034129999999664,
+    "supply": 2.808132999999998,
+    "client": 0.021397253999992927
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 8,
+   "label": "Q8",
+   "seconds": 9.279083645000355,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.907302000000072,
+    "provisa": 0.33760399999994206,
+    "sales": 0.8497020000000362,
+    "supply": 4.92265499999985,
+    "client": 0.020713657000015928
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 9,
+   "label": "Q9",
+   "seconds": 16.25633937999919,
+   "error": null,
+   "cpu_s": {
+    "engine": 11.741518999999926,
+    "provisa": 0.7688529999999218,
+    "sales": 1.3107049999999845,
+    "supply": 6.800698000000011,
+    "client": 0.03140792700000361
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 10,
+   "label": "Q10",
+   "seconds": 4.671643392999613,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.3459929999999076,
+    "provisa": 0.20738600000004226,
+    "sales": 0.7477609999999686,
+    "supply": 2.597933000000012,
+    "client": 0.02303267100000994
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 11,
+   "label": "Q11",
+   "seconds": 1.9288429860007454,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.2704570000000786,
+    "provisa": 0.12270100000000639,
+    "sales": 0.11073300000003883,
+    "supply": 1.1401270000001205,
+    "client": 0.02417925299999979
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 12,
+   "label": "Q12",
+   "seconds": 3.5926142669995897,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.2992249999999785,
+    "provisa": 0.16271199999994224,
+    "sales": 0.8742330000000038,
+    "supply": 1.9580269999999018,
+    "client": 0.024285343000002513
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 18,
+   "label": "Q18",
+   "seconds": 13.966156813000453,
+   "error": null,
+   "cpu_s": {
+    "engine": 8.01506900000004,
+    "provisa": 0.5612219999999297,
+    "sales": 1.6948559999999588,
+    "supply": 6.767657999999983,
+    "client": 0.03277666799999679
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 101,
+   "label": "M101",
+   "seconds": 8.465991737999502,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.454345000000103,
+    "provisa": 0.350048999999899,
+    "sales": 0.6142280000000255,
+    "supply": 4.706537000000026,
+    "client": 0.028922241999993048
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 102,
+   "label": "M102",
+   "seconds": 9.16276999999991,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.93778199999997,
+    "provisa": 0.3840979999999945,
+    "sales": 0.7206199999999967,
+    "supply": 4.755738999999949,
+    "client": 0.03106513699998459
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 103,
+   "label": "M103",
+   "seconds": 0.06399250300000858,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.017556000000013228,
+    "provisa": 0.03579500000000735,
+    "sales": 0.002881999999999607,
+    "supply": 0.008017000000108965,
+    "client": 0.009197563000014952
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 104,
+   "label": "M104",
+   "seconds": 3.05423853100001,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.1549059999999827,
+    "provisa": 0.1325449999999364,
+    "sales": 0.8205839999999966,
+    "supply": 1.6386889999998857,
+    "client": 0.020981510000012804
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 105,
+   "label": "M105",
+   "seconds": 7.580851513999733,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.801138000000037,
+    "provisa": 0.30162399999994705,
+    "sales": 0.5515020000000277,
+    "supply": 4.347300000000132,
+    "client": 0.026604797999993934
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 106,
+   "label": "M106",
+   "seconds": 0.06160541000008379,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.010487000000011903,
+    "provisa": 0.03361599999993814,
+    "sales": 0.0028579999999465144,
+    "supply": 0.015647999999828244,
+    "client": 0.00981300800000895
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 107,
+   "label": "M107",
+   "seconds": 3.714824967999448,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.5239359999998214,
+    "provisa": 0.3869849999999815,
+    "sales": 0.9250840000000267,
+    "supply": 1.798236000000088,
+    "client": 0.022650169999991476
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 108,
+   "label": "M108",
+   "seconds": 8.103898884000046,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.257055000000037,
+    "provisa": 0.34866199999999026,
+    "sales": 0.6475530000000163,
+    "supply": 4.2317370000000665,
+    "client": 0.026995008000000098
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 109,
+   "label": "M109",
+   "seconds": 4.484591196999645,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.9474749999999403,
+    "provisa": 0.2308659999999918,
+    "sales": 0.38530299999996487,
+    "supply": 2.7287669999998343,
+    "client": 0.024800789000011036
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "query": 110,
+   "label": "M110",
+   "seconds": 1.3109253530001297,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.846766000000116,
+    "provisa": 0.06224499999996169,
+    "sales": 0.1226130000000012,
+    "supply": 0.8351000000000113,
+    "client": 0.022123176000008016
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 2,
+   "label": "Q2",
+   "seconds": 3.2443840339992676,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.758291999999983,
+    "provisa": 0.20224899999993795,
+    "sales": 0.12987099999998009,
+    "supply": 1.5325480000001335,
+    "client": 0.025354566000004297
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 3,
+   "label": "Q3",
+   "seconds": 7.736433021999801,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.5340940000000955,
+    "provisa": 0.35940400000004047,
+    "sales": 1.2352579999999875,
+    "supply": 3.807681999999886,
+    "client": 0.02488026400001786
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 4,
+   "label": "Q4",
+   "seconds": 5.058506970000053,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.7699740000000475,
+    "provisa": 0.22275600000000395,
+    "sales": 0.37014200000004394,
+    "supply": 2.6509260000000268,
+    "client": 0.026311165999999275
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 5,
+   "label": "Q5",
+   "seconds": 9.497231855000791,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.952784999999949,
+    "provisa": 0.509412999999995,
+    "sales": 0.8067739999999617,
+    "supply": 5.323767000000089,
+    "client": 0.027277889999993477
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 7,
+   "label": "Q7",
+   "seconds": 6.340668551999443,
+   "error": null,
+   "cpu_s": {
+    "engine": 3.695451999999932,
+    "provisa": 0.38802399999997306,
+    "sales": 1.1850390000000175,
+    "supply": 3.0573759999999766,
+    "client": 0.026636859000007007
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 8,
+   "label": "Q8",
+   "seconds": 11.086373345000538,
+   "error": null,
+   "cpu_s": {
+    "engine": 6.641217999999981,
+    "provisa": 0.4929730000000063,
+    "sales": 1.0352619999999888,
+    "supply": 6.739310999999816,
+    "client": 0.028803770999985545
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 9,
+   "label": "Q9",
+   "seconds": 16.89228277500024,
+   "error": null,
+   "cpu_s": {
+    "engine": 12.11556900000005,
+    "provisa": 0.685139999999933,
+    "sales": 1.4097320000000195,
+    "supply": 7.395398000000114,
+    "client": 0.033275580999998056
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 10,
+   "label": "Q10",
+   "seconds": 4.471903735000524,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.289252000000033,
+    "provisa": 0.20367899999996553,
+    "sales": 0.7695979999999736,
+    "supply": 2.4806499999999687,
+    "client": 0.024394749000009597
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 11,
+   "label": "Q11",
+   "seconds": 2.116753993999737,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.4008590000000822,
+    "provisa": 0.13540799999998399,
+    "sales": 0.12261000000000877,
+    "supply": 1.316686000000118,
+    "client": 0.023437854000007974
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 12,
+   "label": "Q12",
+   "seconds": 3.44529966600021,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.2770510000000286,
+    "provisa": 0.17933700000003228,
+    "sales": 0.9879500000000121,
+    "supply": 1.76968799999986,
+    "client": 0.024322384000015518
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 18,
+   "label": "Q18",
+   "seconds": 14.306802781000442,
+   "error": null,
+   "cpu_s": {
+    "engine": 8.061018999999987,
+    "provisa": 0.6300789999999097,
+    "sales": 1.9543130000000133,
+    "supply": 7.076802000000043,
+    "client": 0.03853573699998947
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 101,
+   "label": "M101",
+   "seconds": 8.866413075999844,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.601020999999946,
+    "provisa": 0.5154099999999744,
+    "sales": 0.5641509999999812,
+    "supply": 4.890959000000066,
+    "client": 0.029014021999984152
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 102,
+   "label": "M102",
+   "seconds": 9.32135454499985,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.941819000000123,
+    "provisa": 0.38700600000004215,
+    "sales": 0.7438539999999989,
+    "supply": 5.207239999999956,
+    "client": 0.03315110399998389
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 103,
+   "label": "M103",
+   "seconds": 0.06627011199998378,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.015327999999954045,
+    "provisa": 0.053341000000045824,
+    "sales": 0.003532000000006974,
+    "supply": 0.008213999999952648,
+    "client": 0.00972887700001479
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 104,
+   "label": "M104",
+   "seconds": 3.239135649999298,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.3228529999998955,
+    "provisa": 0.1349559999999883,
+    "sales": 0.9217469999999821,
+    "supply": 1.7100869999999304,
+    "client": 0.022207514000001538
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 105,
+   "label": "M105",
+   "seconds": 8.536018849999891,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.199917000000141,
+    "provisa": 0.4117740000000367,
+    "sales": 0.5835350000000403,
+    "supply": 4.940667000000076,
+    "client": 0.02855749799999785
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 106,
+   "label": "M106",
+   "seconds": 0.06176234899976407,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.010738999999830412,
+    "provisa": 0.0398010000000113,
+    "sales": 0.002510999999969954,
+    "supply": 0.017693000000008396,
+    "client": 0.011116254000000936
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 107,
+   "label": "M107",
+   "seconds": 3.2820198620001975,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.5210430000001907,
+    "provisa": 0.1936719999999923,
+    "sales": 0.9526610000000346,
+    "supply": 1.500009000000091,
+    "client": 0.020593510999987075
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 108,
+   "label": "M108",
+   "seconds": 7.694912017999741,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.843067999999903,
+    "provisa": 0.30727300000000923,
+    "sales": 0.6630710000000022,
+    "supply": 4.292236999999886,
+    "client": 0.023766494999989618
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 109,
+   "label": "M109",
+   "seconds": 3.9796833430000333,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.7213759999999638,
+    "provisa": 0.21999099999993632,
+    "sales": 0.361300999999969,
+    "supply": 2.6392390000000887,
+    "client": 0.02329755099998465
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "query": 110,
+   "label": "M110",
+   "seconds": 1.3520347510002466,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.9193099999999959,
+    "provisa": 0.07685399999991205,
+    "sales": 0.12846700000000055,
+    "supply": 0.8865989999999329,
+    "client": 0.020864783999996916
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 2,
+   "label": "Q2",
+   "seconds": 4.133343251000042,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.9140709999999217,
+    "provisa": 0.43337499999995543,
+    "sales": 0.11298199999998815,
+    "supply": 1.5155680000000302,
+    "client": 0.019875536999990118
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 3,
+   "label": "Q3",
+   "seconds": 13.960237133999726,
+   "error": null,
+   "cpu_s": {
+    "engine": 6.188578999999891,
+    "provisa": 0.4503109999999424,
+    "sales": 1.6742619999999988,
+    "supply": 4.840333000000101,
+    "client": 0.026372643999991396
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 4,
+   "label": "Q4",
+   "seconds": 11.81987863699942,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.968016000000034,
+    "provisa": 0.4156880000000456,
+    "sales": 0.5925700000000234,
+    "supply": 4.44987900000001,
+    "client": 0.023138047000003326
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 5,
+   "label": "Q5",
+   "seconds": 22.226770627000406,
+   "error": null,
+   "cpu_s": {
+    "engine": 9.21256500000004,
+    "provisa": 0.8554289999999583,
+    "sales": 1.4685989999999833,
+    "supply": 8.642712999999958,
+    "client": 0.03388076100000603
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 7,
+   "label": "Q7",
+   "seconds": 13.458781323999574,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.416922000000113,
+    "provisa": 0.6291279999999233,
+    "sales": 1.813648999999998,
+    "supply": 4.474473000000216,
+    "client": 0.02750905900001044
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 8,
+   "label": "Q8",
+   "seconds": 26.28726876500059,
+   "error": null,
+   "cpu_s": {
+    "engine": 10.954721999999947,
+    "provisa": 1.0273469999999634,
+    "sales": 1.834574000000032,
+    "supply": 9.983225999999831,
+    "client": 0.03418037700001264
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 9,
+   "label": "Q9",
+   "seconds": 35.39865123599975,
+   "error": null,
+   "cpu_s": {
+    "engine": 17.30614700000001,
+    "provisa": 1.319387000000006,
+    "sales": 2.5356109999999603,
+    "supply": 11.563833000000159,
+    "client": 0.04556128600000875
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 10,
+   "label": "Q10",
+   "seconds": 8.69181329499952,
+   "error": null,
+   "cpu_s": {
+    "engine": 3.091171999999915,
+    "provisa": 0.35869100000002163,
+    "sales": 0.9855079999999816,
+    "supply": 3.620257000000038,
+    "client": 0.02421925000001579
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 11,
+   "label": "Q11",
+   "seconds": 4.514589180999792,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.910278000000062,
+    "provisa": 0.16703599999993912,
+    "sales": 0.2206719999999791,
+    "supply": 1.9039899999997942,
+    "client": 0.020611712000004445
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 12,
+   "label": "Q12",
+   "seconds": 5.981876773000295,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.8908899999998994,
+    "provisa": 0.21264900000005582,
+    "sales": 1.6153889999999933,
+    "supply": 2.055655999999999,
+    "client": 0.020656645000002527
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 18,
+   "label": "Q18",
+   "seconds": 28.71621093000067,
+   "error": null,
+   "cpu_s": {
+    "engine": 12.42237,
+    "provisa": 1.0323999999999387,
+    "sales": 3.187910000000045,
+    "supply": 10.341633999999885,
+    "client": 0.034933828000021094
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 101,
+   "label": "M101",
+   "seconds": 19.486143596999682,
+   "error": null,
+   "cpu_s": {
+    "engine": 8.055172999999968,
+    "provisa": 0.7403449999999339,
+    "sales": 0.9465289999999982,
+    "supply": 7.976719000000003,
+    "client": 0.029291388000018515
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 102,
+   "label": "M102",
+   "seconds": 18.9283462150006,
+   "error": null,
+   "cpu_s": {
+    "engine": 8.180481999999984,
+    "provisa": 0.6809420000000728,
+    "sales": 1.161233999999979,
+    "supply": 7.381538999999975,
+    "client": 0.031795575999979064
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 103,
+   "label": "M103",
+   "seconds": 0.06978691299991624,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.01986099999999169,
+    "provisa": 0.027379999999993743,
+    "sales": 0.0029719999999997526,
+    "supply": 0.012856000000056156,
+    "client": 0.009861639999996896
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 104,
+   "label": "M104",
+   "seconds": 5.996247973999743,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.034648000000061,
+    "provisa": 0.23281300000007832,
+    "sales": 1.516413,
+    "supply": 1.8744269999999688,
+    "client": 0.019107018999989123
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 105,
+   "label": "M105",
+   "seconds": 19.165989056999933,
+   "error": null,
+   "cpu_s": {
+    "engine": 7.880820000000085,
+    "provisa": 0.7770600000000059,
+    "sales": 0.9806459999999788,
+    "supply": 7.674291000000039,
+    "client": 0.032031262000003835
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 106,
+   "label": "M106",
+   "seconds": 0.043289262000143935,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.003701999999975669,
+    "provisa": 0.02458599999999933,
+    "sales": 0.002361000000007607,
+    "supply": 0.01040299999999661,
+    "client": 0.00730229000001259
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 107,
+   "label": "M107",
+   "seconds": 5.359008636999533,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.022508000000016,
+    "provisa": 0.219400999999948,
+    "sales": 1.4801590000000147,
+    "supply": 1.6624890000000505,
+    "client": 0.017827119000003222
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 108,
+   "label": "M108",
+   "seconds": 17.443347931000062,
+   "error": null,
+   "cpu_s": {
+    "engine": 7.653262999999924,
+    "provisa": 0.6415309999999863,
+    "sales": 1.0910709999999995,
+    "supply": 6.672579000000042,
+    "client": 0.03000950500000954
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 109,
+   "label": "M109",
+   "seconds": 10.027906490000532,
+   "error": null,
+   "cpu_s": {
+    "engine": 3.5878660000000764,
+    "provisa": 0.42054400000006353,
+    "sales": 0.5444689999999923,
+    "supply": 4.4122809999998935,
+    "client": 0.024059305000008635
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "query": 110,
+   "label": "M110",
+   "seconds": 2.726208580000275,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.074038999999857,
+    "provisa": 0.13174399999991238,
+    "sales": 0.1257370000000151,
+    "supply": 1.2077650000001086,
+    "client": 0.01843515100000559
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 2,
+   "label": "Q2",
+   "seconds": 2.5865956389998246,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.4039130000001023,
+    "provisa": 0.11869999999998981,
+    "sales": 0.11134000000004107,
+    "supply": 1.2860860000000685,
+    "client": 0.019785622999989982
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 3,
+   "label": "Q3",
+   "seconds": 7.737793154999963,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.419995000000199,
+    "provisa": 0.2762209999999641,
+    "sales": 0.9770059999999603,
+    "supply": 3.589566999999988,
+    "client": 0.019769844000023795
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 4,
+   "label": "Q4",
+   "seconds": 5.386233758999879,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.959766999999829,
+    "provisa": 0.1778789999999617,
+    "sales": 0.3834540000000288,
+    "supply": 2.483169000000089,
+    "client": 0.01906595200000538
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 5,
+   "label": "Q5",
+   "seconds": 10.121279097999832,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.821126000000277,
+    "provisa": 0.30847799999992276,
+    "sales": 0.6748469999999998,
+    "supply": 5.219255999999859,
+    "client": 0.02130002200001968
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 7,
+   "label": "Q7",
+   "seconds": 6.122818140999698,
+   "error": null,
+   "cpu_s": {
+    "engine": 3.4744309999996403,
+    "provisa": 0.18038400000000365,
+    "sales": 0.8915310000000432,
+    "supply": 2.642471999999998,
+    "client": 0.02080333199998563
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 8,
+   "label": "Q8",
+   "seconds": 11.64805396599968,
+   "error": null,
+   "cpu_s": {
+    "engine": 6.303250000000389,
+    "provisa": 0.4770690000000286,
+    "sales": 0.9319319999999607,
+    "supply": 6.3136530000001585,
+    "client": 0.02229489499998749
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 9,
+   "label": "Q9",
+   "seconds": 17.127550643000177,
+   "error": null,
+   "cpu_s": {
+    "engine": 11.87642599999981,
+    "provisa": 0.5545290000000023,
+    "sales": 1.2793460000000323,
+    "supply": 6.5206909999999425,
+    "client": 0.02564633099999014
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 10,
+   "label": "Q10",
+   "seconds": 4.1556277820000105,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.9866969999998219,
+    "provisa": 0.14153199999998378,
+    "sales": 0.46554700000001503,
+    "supply": 2.145328000000063,
+    "client": 0.017090515999996114
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 11,
+   "label": "Q11",
+   "seconds": 1.7434722340003646,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.0086420000002363,
+    "provisa": 0.06628000000000611,
+    "sales": 0.09619699999996101,
+    "supply": 1.0036089999998694,
+    "client": 0.0164469899999915
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 12,
+   "label": "Q12",
+   "seconds": 3.2517063729992515,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.2132159999996475,
+    "provisa": 0.10790099999996983,
+    "sales": 0.7829730000000268,
+    "supply": 1.574688000000151,
+    "client": 0.014343512000010605
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 18,
+   "label": "Q18",
+   "seconds": 13.5676275550004,
+   "error": null,
+   "cpu_s": {
+    "engine": 7.646412999999939,
+    "provisa": 0.4019140000000334,
+    "sales": 1.6832789999999704,
+    "supply": 6.139682999999877,
+    "client": 0.02211168200000202
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 101,
+   "label": "M101",
+   "seconds": 8.74214859299991,
+   "error": null,
+   "cpu_s": {
+    "engine": 4.82254200000034,
+    "provisa": 0.2829789999999548,
+    "sales": 0.4213110000000029,
+    "supply": 4.4474740000000565,
+    "client": 0.01943908300000885
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 102,
+   "label": "M102",
+   "seconds": 10.739027703999454,
+   "error": null,
+   "cpu_s": {
+    "engine": 6.282639999999901,
+    "provisa": 0.46814199999994344,
+    "sales": 0.8139280000000326,
+    "supply": 5.352034999999887,
+    "client": 0.02777751700000408
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 103,
+   "label": "M103",
+   "seconds": 0.0660696029999599,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.018681000000015047,
+    "provisa": 0.028276000000005297,
+    "sales": 0.002934999999979482,
+    "supply": 0.009889000000157466,
+    "client": 0.011873494000013807
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 104,
+   "label": "M104",
+   "seconds": 3.534234061999996,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.4568189999999959,
+    "provisa": 0.128908000000024,
+    "sales": 0.9202000000000226,
+    "supply": 1.4431439999998474,
+    "client": 0.017884032000011985
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 105,
+   "label": "M105",
+   "seconds": 9.995875014000376,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.570626000000175,
+    "provisa": 0.353116,
+    "sales": 0.5898179999999797,
+    "supply": 5.147040000000061,
+    "client": 0.027250399999985575
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 106,
+   "label": "M106",
+   "seconds": 0.054807686999993166,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.00582299999996394,
+    "provisa": 0.0272420000000011,
+    "sales": 0.00380000000001246,
+    "supply": 0.012756000000081258,
+    "client": 0.009251300000016727
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 107,
+   "label": "M107",
+   "seconds": 4.138522155000828,
+   "error": null,
+   "cpu_s": {
+    "engine": 1.9260880000001634,
+    "provisa": 0.16486699999995835,
+    "sales": 1.1758239999999773,
+    "supply": 1.6617119999998522,
+    "client": 0.017379758999993555
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 108,
+   "label": "M108",
+   "seconds": 10.538178340999366,
+   "error": null,
+   "cpu_s": {
+    "engine": 5.958882999999787,
+    "provisa": 0.43182500000000346,
+    "sales": 0.696721000000025,
+    "supply": 4.7953939999999875,
+    "client": 0.028760238999979038
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 109,
+   "label": "M109",
+   "seconds": 5.783257467999647,
+   "error": null,
+   "cpu_s": {
+    "engine": 2.4909520000001066,
+    "provisa": 0.2553769999999531,
+    "sales": 0.4464529999999627,
+    "supply": 3.0202730000000884,
+    "client": 0.024085288000009086
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "query": 110,
+   "label": "M110",
+   "seconds": 1.611017252000238,
+   "error": null,
+   "cpu_s": {
+    "engine": 0.9157620000000861,
+    "provisa": 0.10893600000008519,
+    "sales": 0.11511100000001306,
+    "supply": 0.9082060000000638,
+    "client": 0.018184276999988924
+   }
+  }
+ ],
+ "passes": [
+  {
+   "size": 100,
+   "round": 0,
+   "wall_s": 304.28818187599984,
+   "sources": {
+    "sales": {
+     "calls": 116606,
+     "rows": 11645124,
+     "statements": [
+      {
+       "query": "FETCH 100 FROM c1",
+       "calls": 48580,
+       "rows": 4857258
+      },
+      {
+       "query": "FETCH 100 FROM c2",
+       "calls": 39831,
+       "rows": 3982603
+      },
+      {
+       "query": "FETCH 100 FROM c3",
+       "calls": 23500,
+       "rows": 2349262
+      },
+      {
+       "query": "FETCH 100 FROM c4",
+       "calls": 4564,
+       "rows": 455913
+      },
+      {
+       "query": "COMMIT TRANSACTION",
+       "calls": 21,
+       "rows": 0
+      }
+     ]
+    },
+    "supply": {
+     "calls": 670161,
+     "rows": 66644702,
+     "statements": [
+      {
+       "query": "FETCH 100 FROM c1",
+       "calls": 398703,
+       "rows": 39869697
+      },
+      {
+       "query": "FETCH 100 FROM c2",
+       "calls": 244023,
+       "rows": 24285667
+      },
+      {
+       "query": "FETCH 100 FROM c4",
+       "calls": 16311,
+       "rows": 1630664
+      },
+      {
+       "query": "FETCH 100 FROM c3",
+       "calls": 8089,
+       "rows": 808674
+      },
+      {
+       "query": "CLOSE c2",
+       "calls": 1219,
+       "rows": 0
+      }
+     ]
+    }
+   },
+   "fetches": {
+    "sales": 116482,
+    "supply": 667631
+   }
+  },
+  {
+   "size": 1000,
+   "round": 0,
+   "wall_s": 170.05012153500002,
+   "sources": {
+    "sales": {
+     "calls": 11806,
+     "rows": 11645149,
+     "statements": [
+      {
+       "query": "FETCH 1000 FROM c1",
+       "calls": 4866,
+       "rows": 4857258
+      },
+      {
+       "query": "FETCH 1000 FROM c2",
+       "calls": 3988,
+       "rows": 3982603
+      },
+      {
+       "query": "FETCH 1000 FROM c3",
+       "calls": 2358,
+       "rows": 2349262
+      },
+      {
+       "query": "FETCH 1000 FROM c4",
+       "calls": 461,
+       "rows": 455938
+      },
+      {
+       "query": "START TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+       "calls": 21,
+       "rows": 0
+      }
+     ]
+    },
+    "supply": {
+     "calls": 70404,
+     "rows": 66645602,
+     "statements": [
+      {
+       "query": "FETCH 1000 FROM c1",
+       "calls": 39877,
+       "rows": 39870597
+      },
+      {
+       "query": "FETCH 1000 FROM c2",
+       "calls": 25496,
+       "rows": 24285667
+      },
+      {
+       "query": "FETCH 1000 FROM c4",
+       "calls": 1635,
+       "rows": 1630664
+      },
+      {
+       "query": "CLOSE c2",
+       "calls": 1219,
+       "rows": 0
+      },
+      {
+       "query": "DECLARE c2 CURSOR FOR\nSELECT r6.ps_supplycost, r8.s_nationkey FROM (public.partsupp r6 INNER JOIN public.supplier r8 ON (((r6.ps_suppkey = r8.s_suppkey)) AND (($1::bigint = r6.ps_partkey))))",
+       "calls": 1207,
+       "rows": 0
+      }
+     ]
+    }
+   },
+   "fetches": {
+    "sales": 11680,
+    "supply": 67874
+   }
+  },
+  {
+   "size": 10000,
+   "round": 0,
+   "wall_s": 134.88607962800006,
+   "sources": {
+    "sales": {
+     "calls": 1319,
+     "rows": 11645124,
+     "statements": [
+      {
+       "query": "FETCH 10000 FROM c1",
+       "calls": 493,
+       "rows": 4857258
+      },
+      {
+       "query": "FETCH 10000 FROM c2",
+       "calls": 403,
+       "rows": 3982603
+      },
+      {
+       "query": "FETCH 10000 FROM c3",
+       "calls": 242,
+       "rows": 2349262
+      },
+      {
+       "query": "FETCH 10000 FROM c4",
+       "calls": 50,
+       "rows": 455913
+      },
+      {
+       "query": "COMMIT TRANSACTION",
+       "calls": 21,
+       "rows": 0
+      }
+     ]
+    },
+    "supply": {
+     "calls": 10431,
+     "rows": 66654602,
+     "statements": [
+      {
+       "query": "FETCH 10000 FROM c1",
+       "calls": 3995,
+       "rows": 39879597
+      },
+      {
+       "query": "FETCH 10000 FROM c2",
+       "calls": 3644,
+       "rows": 24285667
+      },
+      {
+       "query": "CLOSE c2",
+       "calls": 1219,
+       "rows": 0
+      },
+      {
+       "query": "DECLARE c2 CURSOR FOR\nSELECT r6.ps_supplycost, r8.s_nationkey FROM (public.partsupp r6 INNER JOIN public.supplier r8 ON (((r6.ps_suppkey = r8.s_suppkey)) AND (($1::bigint = r6.ps_partkey))))",
+       "calls": 1207,
+       "rows": 0
+      },
+      {
+       "query": "FETCH 10000 FROM c4",
+       "calls": 168,
+       "rows": 1630664
+      }
+     ]
+    }
+   },
+   "fetches": {
+    "sales": 1195,
+    "supply": 7901
+   }
+  },
+  {
+   "size": 100000,
+   "round": 0,
+   "wall_s": 124.57958896199989,
+   "sources": {
+    "sales": {
+     "calls": 274,
+     "rows": 11645124,
+     "statements": [
+      {
+       "query": "FETCH 100000 FROM c1",
+       "calls": 57,
+       "rows": 4857258
+      },
+      {
+       "query": "FETCH 100000 FROM c2",
+       "calls": 47,
+       "rows": 3982603
+      },
+      {
+       "query": "FETCH 100000 FROM c3",
+       "calls": 31,
+       "rows": 2349262
+      },
+      {
+       "query": "COMMIT TRANSACTION",
+       "calls": 21,
+       "rows": 0
+      },
+      {
+       "query": "START TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+       "calls": 21,
+       "rows": 0
+      }
+     ]
+    },
+    "supply": {
+     "calls": 4433,
+     "rows": 66654602,
+     "statements": [
+      {
+       "query": "FETCH 100000 FROM c2",
+       "calls": 1458,
+       "rows": 24285667
+      },
+      {
+       "query": "CLOSE c2",
+       "calls": 1219,
+       "rows": 0
+      },
+      {
+       "query": "DECLARE c2 CURSOR FOR\nSELECT r6.ps_supplycost, r8.s_nationkey FROM (public.partsupp r6 INNER JOIN public.supplier r8 ON (((r6.ps_suppkey = r8.s_suppkey)) AND (($1::bigint = r6.ps_partkey))))",
+       "calls": 1207,
+       "rows": 0
+      },
+      {
+       "query": "FETCH 100000 FROM c1",
+       "calls": 407,
+       "rows": 39879597
+      },
+      {
+       "query": "START TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+       "calls": 21,
+       "rows": 0
+      }
+     ]
+    }
+   },
+   "fetches": {
+    "sales": 150,
+    "supply": 1903
+   }
+  },
+  {
+   "size": 1000,
+   "round": 1,
+   "wall_s": 154.13614634199985,
+   "sources": {
+    "sales": {
+     "calls": 11806,
+     "rows": 11645149,
+     "statements": [
+      {
+       "query": "FETCH 1000 FROM c1",
+       "calls": 4866,
+       "rows": 4857258
+      },
+      {
+       "query": "FETCH 1000 FROM c2",
+       "calls": 3988,
+       "rows": 3982603
+      },
+      {
+       "query": "FETCH 1000 FROM c3",
+       "calls": 2358,
+       "rows": 2349262
+      },
+      {
+       "query": "FETCH 1000 FROM c4",
+       "calls": 461,
+       "rows": 455938
+      },
+      {
+       "query": "START TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+       "calls": 21,
+       "rows": 0
+      }
+     ]
+    },
+    "supply": {
+     "calls": 70404,
+     "rows": 66645602,
+     "statements": [
+      {
+       "query": "FETCH 1000 FROM c1",
+       "calls": 39877,
+       "rows": 39870597
+      },
+      {
+       "query": "FETCH 1000 FROM c2",
+       "calls": 25496,
+       "rows": 24285667
+      },
+      {
+       "query": "FETCH 1000 FROM c4",
+       "calls": 1635,
+       "rows": 1630664
+      },
+      {
+       "query": "CLOSE c2",
+       "calls": 1219,
+       "rows": 0
+      },
+      {
+       "query": "DECLARE c2 CURSOR FOR\nSELECT r6.ps_supplycost, r8.s_nationkey FROM (public.partsupp r6 INNER JOIN public.supplier r8 ON (((r6.ps_suppkey = r8.s_suppkey)) AND (($1::bigint = r6.ps_partkey))))",
+       "calls": 1207,
+       "rows": 0
+      }
+     ]
+    }
+   },
+   "fetches": {
+    "sales": 11680,
+    "supply": 67874
+   }
+  },
+  {
+   "size": 10000,
+   "round": 1,
+   "wall_s": 127.0185241600002,
+   "sources": {
+    "sales": {
+     "calls": 1323,
+     "rows": 11645149,
+     "statements": [
+      {
+       "query": "FETCH 10000 FROM c1",
+       "calls": 494,
+       "rows": 4857258
+      },
+      {
+       "query": "FETCH 10000 FROM c2",
+       "calls": 403,
+       "rows": 3982603
+      },
+      {
+       "query": "FETCH 10000 FROM c3",
+       "calls": 242,
+       "rows": 2349262
+      },
+      {
+       "query": "FETCH 10000 FROM c4",
+       "calls": 51,
+       "rows": 455938
+      },
+      {
+       "query": "COMMIT TRANSACTION",
+       "calls": 21,
+       "rows": 0
+      }
+     ]
+    },
+    "supply": {
+     "calls": 10431,
+     "rows": 66654602,
+     "statements": [
+      {
+       "query": "FETCH 10000 FROM c1",
+       "calls": 3995,
+       "rows": 39879597
+      },
+      {
+       "query": "FETCH 10000 FROM c2",
+       "calls": 3644,
+       "rows": 24285667
+      },
+      {
+       "query": "CLOSE c2",
+       "calls": 1219,
+       "rows": 0
+      },
+      {
+       "query": "DECLARE c2 CURSOR FOR\nSELECT r6.ps_supplycost, r8.s_nationkey FROM (public.partsupp r6 INNER JOIN public.supplier r8 ON (((r6.ps_suppkey = r8.s_suppkey)) AND (($1::bigint = r6.ps_partkey))))",
+       "calls": 1207,
+       "rows": 0
+      },
+      {
+       "query": "FETCH 10000 FROM c4",
+       "calls": 168,
+       "rows": 1630664
+      }
+     ]
+    }
+   },
+   "fetches": {
+    "sales": 1197,
+    "supply": 7901
+   }
+  },
+  {
+   "size": 100000,
+   "round": 1,
+   "wall_s": 127.79648141000007,
+   "sources": {
+    "sales": {
+     "calls": 274,
+     "rows": 11645124,
+     "statements": [
+      {
+       "query": "FETCH 100000 FROM c1",
+       "calls": 57,
+       "rows": 4857258
+      },
+      {
+       "query": "FETCH 100000 FROM c2",
+       "calls": 47,
+       "rows": 3982603
+      },
+      {
+       "query": "FETCH 100000 FROM c3",
+       "calls": 31,
+       "rows": 2349262
+      },
+      {
+       "query": "COMMIT TRANSACTION",
+       "calls": 21,
+       "rows": 0
+      },
+      {
+       "query": "START TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+       "calls": 21,
+       "rows": 0
+      }
+     ]
+    },
+    "supply": {
+     "calls": 4433,
+     "rows": 66654602,
+     "statements": [
+      {
+       "query": "FETCH 100000 FROM c2",
+       "calls": 1458,
+       "rows": 24285667
+      },
+      {
+       "query": "CLOSE c2",
+       "calls": 1219,
+       "rows": 0
+      },
+      {
+       "query": "DECLARE c2 CURSOR FOR\nSELECT r6.ps_supplycost, r8.s_nationkey FROM (public.partsupp r6 INNER JOIN public.supplier r8 ON (((r6.ps_suppkey = r8.s_suppkey)) AND (($1::bigint = r6.ps_partkey))))",
+       "calls": 1207,
+       "rows": 0
+      },
+      {
+       "query": "FETCH 100000 FROM c1",
+       "calls": 407,
+       "rows": 39879597
+      },
+      {
+       "query": "START TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+       "calls": 21,
+       "rows": 0
+      }
+     ]
+    }
+   },
+   "fetches": {
+    "sales": 150,
+    "supply": 1903
+   }
+  },
+  {
+   "size": 100,
+   "round": 1,
+   "wall_s": 262.98162058200023,
+   "sources": {
+    "sales": {
+     "calls": 116606,
+     "rows": 11645124,
+     "statements": [
+      {
+       "query": "FETCH 100 FROM c1",
+       "calls": 48580,
+       "rows": 4857258
+      },
+      {
+       "query": "FETCH 100 FROM c2",
+       "calls": 24830,
+       "rows": 2482603
+      },
+      {
+       "query": "FETCH 100 FROM c3",
+       "calls": 23380,
+       "rows": 2337256
+      },
+      {
+       "query": "FETCH 100 FROM c4",
+       "calls": 19565,
+       "rows": 1955913
+      },
+      {
+       "query": "FETCH 100 FROM c5",
+       "calls": 123,
+       "rows": 12038
+      }
+     ]
+    },
+    "supply": {
+     "calls": 670161,
+     "rows": 66644702,
+     "statements": [
+      {
+       "query": "FETCH 100 FROM c1",
+       "calls": 398703,
+       "rows": 39869697
+      },
+      {
+       "query": "FETCH 100 FROM c2",
+       "calls": 244124,
+       "rows": 24295667
+      },
+      {
+       "query": "FETCH 100 FROM c4",
+       "calls": 16210,
+       "rows": 1620664
+      },
+      {
+       "query": "FETCH 100 FROM c3",
+       "calls": 8089,
+       "rows": 808674
+      },
+      {
+       "query": "CLOSE c2",
+       "calls": 1220,
+       "rows": 0
+      }
+     ]
+    }
+   },
+   "fetches": {
+    "sales": 116482,
+    "supply": 667631
+   }
+  },
+  {
+   "size": 10000,
+   "round": 2,
+   "wall_s": 129.44861882999976,
+   "sources": {
+    "sales": {
+     "calls": 1323,
+     "rows": 11645149,
+     "statements": [
+      {
+       "query": "FETCH 10000 FROM c1",
+       "calls": 494,
+       "rows": 4857258
+      },
+      {
+       "query": "FETCH 10000 FROM c2",
+       "calls": 403,
+       "rows": 3982603
+      },
+      {
+       "query": "FETCH 10000 FROM c3",
+       "calls": 242,
+       "rows": 2349262
+      },
+      {
+       "query": "FETCH 10000 FROM c4",
+       "calls": 51,
+       "rows": 455938
+      },
+      {
+       "query": "COMMIT TRANSACTION",
+       "calls": 21,
+       "rows": 0
+      }
+     ]
+    },
+    "supply": {
+     "calls": 10431,
+     "rows": 66654602,
+     "statements": [
+      {
+       "query": "FETCH 10000 FROM c1",
+       "calls": 3995,
+       "rows": 39879597
+      },
+      {
+       "query": "FETCH 10000 FROM c2",
+       "calls": 3644,
+       "rows": 24285667
+      },
+      {
+       "query": "CLOSE c2",
+       "calls": 1219,
+       "rows": 0
+      },
+      {
+       "query": "DECLARE c2 CURSOR FOR\nSELECT r6.ps_supplycost, r8.s_nationkey FROM (public.partsupp r6 INNER JOIN public.supplier r8 ON (((r6.ps_suppkey = r8.s_suppkey)) AND (($1::bigint = r6.ps_partkey))))",
+       "calls": 1207,
+       "rows": 0
+      },
+      {
+       "query": "FETCH 10000 FROM c4",
+       "calls": 168,
+       "rows": 1630664
+      }
+     ]
+    }
+   },
+   "fetches": {
+    "sales": 1197,
+    "supply": 7901
+   }
+  },
+  {
+   "size": 100000,
+   "round": 2,
+   "wall_s": 135.13280598599977,
+   "sources": {
+    "sales": {
+     "calls": 277,
+     "rows": 11645149,
+     "statements": [
+      {
+       "query": "FETCH 100000 FROM c1",
+       "calls": 57,
+       "rows": 4857258
+      },
+      {
+       "query": "FETCH 100000 FROM c3",
+       "calls": 31,
+       "rows": 2337256
+      },
+      {
+       "query": "FETCH 100000 FROM c2",
+       "calls": 31,
+       "rows": 2482603
+      },
+      {
+       "query": "FETCH 100000 FROM c4",
+       "calls": 25,
+       "rows": 1955938
+      },
+      {
+       "query": "START TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+       "calls": 21,
+       "rows": 0
+      }
+     ]
+    },
+    "supply": {
+     "calls": 4433,
+     "rows": 66654602,
+     "statements": [
+      {
+       "query": "FETCH 100000 FROM c2",
+       "calls": 1459,
+       "rows": 24295667
+      },
+      {
+       "query": "CLOSE c2",
+       "calls": 1220,
+       "rows": 0
+      },
+      {
+       "query": "DECLARE c2 CURSOR FOR\nSELECT r6.ps_supplycost, r8.s_nationkey FROM (public.partsupp r6 INNER JOIN public.supplier r8 ON (((r6.ps_suppkey = r8.s_suppkey)) AND (($1::bigint = r6.ps_partkey))))",
+       "calls": 1207,
+       "rows": 0
+      },
+      {
+       "query": "FETCH 100000 FROM c1",
+       "calls": 407,
+       "rows": 39879597
+      },
+      {
+       "query": "COMMIT TRANSACTION",
+       "calls": 21,
+       "rows": 0
+      }
+     ]
+    }
+   },
+   "fetches": {
+    "sales": 151,
+    "supply": 1903
+   }
+  },
+  {
+   "size": 100,
+   "round": 2,
+   "wall_s": 278.3422472929997,
+   "sources": {
+    "sales": {
+     "calls": 116606,
+     "rows": 11645124,
+     "statements": [
+      {
+       "query": "FETCH 100 FROM c2",
+       "calls": 39831,
+       "rows": 3982603
+      },
+      {
+       "query": "FETCH 100 FROM c1",
+       "calls": 33580,
+       "rows": 3357283
+      },
+      {
+       "query": "FETCH 100 FROM c3",
+       "calls": 23380,
+       "rows": 2337256
+      },
+      {
+       "query": "FETCH 100 FROM c4",
+       "calls": 19565,
+       "rows": 1955913
+      },
+      {
+       "query": "FETCH 100 FROM c5",
+       "calls": 123,
+       "rows": 12038
+      }
+     ]
+    },
+    "supply": {
+     "calls": 670161,
+     "rows": 66644702,
+     "statements": [
+      {
+       "query": "FETCH 100 FROM c1",
+       "calls": 398703,
+       "rows": 39869697
+      },
+      {
+       "query": "FETCH 100 FROM c2",
+       "calls": 184111,
+       "rows": 18294452
+      },
+      {
+       "query": "FETCH 100 FROM c4",
+       "calls": 76116,
+       "rows": 7611215
+      },
+      {
+       "query": "FETCH 100 FROM c3",
+       "calls": 8089,
+       "rows": 808674
+      },
+      {
+       "query": "CLOSE c2",
+       "calls": 1219,
+       "rows": 0
+      }
+     ]
+    }
+   },
+   "fetches": {
+    "sales": 116482,
+    "supply": 667631
+   }
+  },
+  {
+   "size": 1000,
+   "round": 2,
+   "wall_s": 142.53416263000054,
+   "sources": {
+    "sales": {
+     "calls": 11806,
+     "rows": 11645149,
+     "statements": [
+      {
+       "query": "FETCH 1000 FROM c1",
+       "calls": 4866,
+       "rows": 4857258
+      },
+      {
+       "query": "FETCH 1000 FROM c2",
+       "calls": 3988,
+       "rows": 3982603
+      },
+      {
+       "query": "FETCH 1000 FROM c3",
+       "calls": 2358,
+       "rows": 2349262
+      },
+      {
+       "query": "FETCH 1000 FROM c4",
+       "calls": 461,
+       "rows": 455938
+      },
+      {
+       "query": "START TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+       "calls": 21,
+       "rows": 0
+      }
+     ]
+    },
+    "supply": {
+     "calls": 70404,
+     "rows": 66645602,
+     "statements": [
+      {
+       "query": "FETCH 1000 FROM c1",
+       "calls": 39877,
+       "rows": 39870597
+      },
+      {
+       "query": "FETCH 1000 FROM c2",
+       "calls": 25496,
+       "rows": 24285667
+      },
+      {
+       "query": "FETCH 1000 FROM c4",
+       "calls": 1635,
+       "rows": 1630664
+      },
+      {
+       "query": "CLOSE c2",
+       "calls": 1219,
+       "rows": 0
+      },
+      {
+       "query": "DECLARE c2 CURSOR FOR\nSELECT r6.ps_supplycost, r8.s_nationkey FROM (public.partsupp r6 INNER JOIN public.supplier r8 ON (((r6.ps_suppkey = r8.s_suppkey)) AND (($1::bigint = r6.ps_partkey))))",
+       "calls": 1207,
+       "rows": 0
+      }
+     ]
+    }
+   },
+   "fetches": {
+    "sales": 11680,
+    "supply": 67874
+   }
+  }
+ ],
+ "load": {
+  "generate_s": 7.344947773000001,
+  "load_s": 72.79248457499995,
+  "rows": {
+   "customer": 150000,
+   "nation": 25,
+   "orders": 1500000,
+   "region": 5,
+   "lineitem": 6001215,
+   "part": 200000,
+   "partsupp": 800000,
+   "supplier": 10000
+  },
+  "columns": {
+   "customer": [
+    [
+     "c_custkey",
+     "BIGINT"
+    ],
+    [
+     "c_name",
+     "VARCHAR"
+    ],
+    [
+     "c_address",
+     "VARCHAR"
+    ],
+    [
+     "c_nationkey",
+     "INTEGER"
+    ],
+    [
+     "c_phone",
+     "VARCHAR"
+    ],
+    [
+     "c_acctbal",
+     "DECIMAL(15,2)"
+    ],
+    [
+     "c_mktsegment",
+     "VARCHAR"
+    ],
+    [
+     "c_comment",
+     "VARCHAR"
+    ]
+   ],
+   "orders": [
+    [
+     "o_orderkey",
+     "BIGINT"
+    ],
+    [
+     "o_custkey",
+     "BIGINT"
+    ],
+    [
+     "o_orderstatus",
+     "VARCHAR"
+    ],
+    [
+     "o_totalprice",
+     "DECIMAL(15,2)"
+    ],
+    [
+     "o_orderdate",
+     "DATE"
+    ],
+    [
+     "o_orderpriority",
+     "VARCHAR"
+    ],
+    [
+     "o_clerk",
+     "VARCHAR"
+    ],
+    [
+     "o_shippriority",
+     "INTEGER"
+    ],
+    [
+     "o_comment",
+     "VARCHAR"
+    ]
+   ],
+   "nation": [
+    [
+     "n_nationkey",
+     "INTEGER"
+    ],
+    [
+     "n_name",
+     "VARCHAR"
+    ],
+    [
+     "n_regionkey",
+     "INTEGER"
+    ],
+    [
+     "n_comment",
+     "VARCHAR"
+    ]
+   ],
+   "region": [
+    [
+     "r_regionkey",
+     "INTEGER"
+    ],
+    [
+     "r_name",
+     "VARCHAR"
+    ],
+    [
+     "r_comment",
+     "VARCHAR"
+    ]
+   ],
+   "lineitem": [
+    [
+     "l_orderkey",
+     "BIGINT"
+    ],
+    [
+     "l_partkey",
+     "BIGINT"
+    ],
+    [
+     "l_suppkey",
+     "BIGINT"
+    ],
+    [
+     "l_linenumber",
+     "BIGINT"
+    ],
+    [
+     "l_quantity",
+     "DECIMAL(15,2)"
+    ],
+    [
+     "l_extendedprice",
+     "DECIMAL(15,2)"
+    ],
+    [
+     "l_discount",
+     "DECIMAL(15,2)"
+    ],
+    [
+     "l_tax",
+     "DECIMAL(15,2)"
+    ],
+    [
+     "l_returnflag",
+     "VARCHAR"
+    ],
+    [
+     "l_linestatus",
+     "VARCHAR"
+    ],
+    [
+     "l_shipdate",
+     "DATE"
+    ],
+    [
+     "l_commitdate",
+     "DATE"
+    ],
+    [
+     "l_receiptdate",
+     "DATE"
+    ],
+    [
+     "l_shipinstruct",
+     "VARCHAR"
+    ],
+    [
+     "l_shipmode",
+     "VARCHAR"
+    ],
+    [
+     "l_comment",
+     "VARCHAR"
+    ]
+   ],
+   "part": [
+    [
+     "p_partkey",
+     "BIGINT"
+    ],
+    [
+     "p_name",
+     "VARCHAR"
+    ],
+    [
+     "p_mfgr",
+     "VARCHAR"
+    ],
+    [
+     "p_brand",
+     "VARCHAR"
+    ],
+    [
+     "p_type",
+     "VARCHAR"
+    ],
+    [
+     "p_size",
+     "INTEGER"
+    ],
+    [
+     "p_container",
+     "VARCHAR"
+    ],
+    [
+     "p_retailprice",
+     "DECIMAL(15,2)"
+    ],
+    [
+     "p_comment",
+     "VARCHAR"
+    ]
+   ],
+   "partsupp": [
+    [
+     "ps_partkey",
+     "BIGINT"
+    ],
+    [
+     "ps_suppkey",
+     "BIGINT"
+    ],
+    [
+     "ps_availqty",
+     "BIGINT"
+    ],
+    [
+     "ps_supplycost",
+     "DECIMAL(15,2)"
+    ],
+    [
+     "ps_comment",
+     "VARCHAR"
+    ]
+   ],
+   "supplier": [
+    [
+     "s_suppkey",
+     "BIGINT"
+    ],
+    [
+     "s_name",
+     "VARCHAR"
+    ],
+    [
+     "s_address",
+     "VARCHAR"
+    ],
+    [
+     "s_nationkey",
+     "INTEGER"
+    ],
+    [
+     "s_phone",
+     "VARCHAR"
+    ],
+    [
+     "s_acctbal",
+     "DECIMAL(15,2)"
+    ],
+    [
+     "s_comment",
+     "VARCHAR"
+    ]
+   ]
+  }
+ },
+ "chosen": 10000
+}
