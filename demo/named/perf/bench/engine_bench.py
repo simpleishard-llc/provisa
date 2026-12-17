@@ -1744,19 +1744,18 @@ def profile_query(
     scale: float,
     timeout_s: float,
     connectors: Mapping[str, str],
+    trino_before: set[str],
 ) -> dict[str, Any]:
     """One more run of a query on ``engine``, read as it runs: the engine's plans, the statements
     each source ran, the engine's busy time on each of its CPUs (/proc/stat) against its cgroups'
-    CPU time, and the engine processes that were busy."""
+    CPU time, and the engine processes that were busy. ``trino_before``: Trino's query ids before
+    it (none for the PostgreSQL engine)."""
     import cores
 
     proc_stat = Path("/proc/stat")
     tables = tq.tables_of(number)
     stack.sources_reset()
     offset = stack.plan_log_size() if engine == "pg" else 0
-    trino_before = stack.trino_query_ids() if engine == "trino" else set()
-    if engine == "trino":
-        stack.settle(engine)  # the listing of Trino's queries is itself work for Trino
     watches = [cores.Watch(stack.cgroup(s), every_s=0.05) for s in ENGINE_CONTAINERS[engine]]
     # the /proc/stat and cgroup readings side by side, so both cover the same window
     ticks_before = cpu_ticks(proc_stat.read_text())
@@ -1824,8 +1823,10 @@ def plans_pass(
     try:
         out = []
         for number in numbers:
+            # Trino's queries are listed before the engine settles: the listing is work for Trino
+            before = stack.trino_query_ids() if engine == "trino" else set()
             stack.settle(engine)
-            out.append(profile_query(stack, engine, number, scale, timeout_s, connectors))
+            out.append(profile_query(stack, engine, number, scale, timeout_s, connectors, before))
             if out[-1]["error"] and "not finished" in out[-1]["error"]:
                 stack.recover(engine)
         return out
@@ -1930,6 +1931,7 @@ def run_all(args: argparse.Namespace) -> int:
             result["profile"] += plans_pass(stack, engine, same, args.scale, args.timeout_s)
             result["staging"][f"plans_pass_s_{engine}"] = time.perf_counter() - began
             save()
+        stack.only("pg")  # the PostgreSQL engine answers only while it runs
         result["read_back_after_plans"] = {"pg_relations": stack.engine_relations()}
         timed = timed_queries(result)
         texts = {n: tq.text(n, DOMAIN, args.scale) for n in timed}
