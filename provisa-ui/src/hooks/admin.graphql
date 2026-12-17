@@ -1292,6 +1292,59 @@ query ScheduledTasks {
   }
 }
 
+fragment TriggerLoadTotalFields on TriggerLoadTotalType {
+  triggerId
+  ownerKind
+  ownerId
+  runs
+  skipped
+  failed
+  totalMs
+  cpuMs
+  engineMs
+  rows
+  maxWaitMs
+}
+
+fragment TriggerLoadRunFields on TriggerLoadRunType {
+  triggerId
+  ownerKind
+  ownerId
+  firedBy
+  dueAt
+  startedAt
+  waitMs
+  durationMs
+  cpuMs
+  rows
+  engineMs
+  outcome
+  error
+}
+
+query TriggerLoad($windowHours: Int!, $rankBy: String!) {
+  triggerLoad(windowHours: $windowHours, rankBy: $rankBy) {
+    since
+    windowHours
+    rankBy
+    topTriggers {
+      ...TriggerLoadTotalFields
+    }
+    topOwners {
+      ...TriggerLoadTotalFields
+    }
+    overlapped {
+      ...TriggerLoadRunFields
+    }
+    skipped {
+      ...TriggerLoadRunFields
+    }
+    waited {
+      ...TriggerLoadRunFields
+    }
+  }
+}
+
 # Mutations
 
 mutation CreateDomain(

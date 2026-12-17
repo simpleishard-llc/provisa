@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -21,6 +23,16 @@ from provisa.scheduler.jobs import build_scheduler
 from provisa.scheduler.trigger_runs import run_trigger
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session")]
+_DUE = datetime(2026, 12, 16, 2, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _runs_kept(monkeypatch):
+    """REQ-2054 (TRIGGER LOAD): a run's measure is kept and sent (trigger_load.keep); these tests
+    are about the run itself, so where it is kept is a stand-in they read back."""
+    kept = AsyncMock()
+    monkeypatch.setattr("provisa.scheduler.trigger_load.keep", kept)
+    return kept
 
 
 # ---------------------------------------------------------------------------
@@ -67,7 +79,7 @@ class TestScheduledTriggers:
             patch("provisa.scheduler.trigger_runs.record", recorded),
         ):
             outcome = await run_trigger(
-                _webhook_row("trigger-1"), "default", given={}, fired_by=None
+                _webhook_row("trigger-1"), "default", given={}, fired_by=None, due_at=_DUE
             )
         assert outcome == "succeeded"
         assert recorded.await_args.args[1:] == ("trigger-1", "succeeded", None, None)
@@ -98,6 +110,7 @@ class TestScheduledTriggers:
                 "default",
                 given={},
                 fired_by=None,
+                due_at=_DUE,
             )
         assert outcome == "succeeded"
         mock_client.post.assert_called_once_with(
@@ -154,7 +167,7 @@ class TestScheduledTriggers:
             # Should not raise
             url = "https://bad-host.example.com/hook"
             outcome = await run_trigger(
-                _webhook_row("trigger-err", url), "default", given={}, fired_by=None
+                _webhook_row("trigger-err", url), "default", given={}, fired_by=None, due_at=_DUE
             )
 
         assert outcome == "failed"

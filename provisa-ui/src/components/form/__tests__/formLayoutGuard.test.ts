@@ -39,6 +39,8 @@ const NOT_A_FORM: Readonly<Record<string, string>> = {
   "components/admin/ontologyImport/ImportReviewPanel.tsx":
     "the undecided-only filter tick above an import's items; its edit and align forms are held to the shared layout",
   "components/admin/RegionSelect.tsx": "one reusable control, placed by the form that uses it",
+  "components/admin/TriggerLoad.tsx":
+    "the window and ranking pickers above the trigger load view's lists, each applied on its choice",
   "components/admin/RepoBrowser.tsx": "the pickers of what the repository browser shows",
   "components/admin/ReplicateSelect.tsx": "one reusable control, placed by the form that uses it",
   "components/RegionSelector.tsx": "the region switch in the page header",

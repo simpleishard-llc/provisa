@@ -2675,6 +2675,55 @@ export interface ScheduledTask {
   nextRunAt: string | null;
 }
 
+/** REQ-2054 (TRIGGER LOAD): one trigger's, or one owner's, runs over the load view's window. */
+export interface TriggerLoadTotal {
+  /** The trigger, in the top triggers; null in the top owners. */
+  triggerId: string | null;
+  /** hand | mv | bot. */
+  ownerKind: string;
+  /** The owning MV's or bot's id; null for a trigger made by hand. */
+  ownerId: string | null;
+  runs: number;
+  skipped: number;
+  failed: number;
+  totalMs: number;
+  cpuMs: number;
+  engineMs: number;
+  rows: number;
+  maxWaitMs: number;
+}
+
+/** REQ-2054 (TRIGGER LOAD): one trigger run, or one skipped firing. */
+export interface TriggerLoadRun {
+  triggerId: string;
+  ownerKind: string;
+  ownerId: string | null;
+  firedBy: string | null;
+  dueAt: string;
+  startedAt: string;
+  waitMs: number;
+  durationMs: number;
+  cpuMs: number;
+  rows: number | null;
+  engineMs: number | null;
+  /** succeeded | refused | failed | skipped. */
+  outcome: string;
+  error: string | null;
+}
+
+/** REQ-2054 (TRIGGER LOAD): the load of the org's triggers over a window. */
+export interface TriggerLoad {
+  since: string;
+  windowHours: number;
+  /** time | cpu. */
+  rankBy: string;
+  topTriggers: TriggerLoadTotal[];
+  topOwners: TriggerLoadTotal[];
+  overlapped: TriggerLoadRun[];
+  skipped: TriggerLoadRun[];
+  waited: TriggerLoadRun[];
+}
+
 export interface LocalUser {
   id: string;
   username: string;
