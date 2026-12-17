@@ -129,6 +129,8 @@ export function buildTableUpdateInput(t: RegisteredTable): Record<string, unknow
     uniqueConstraints: (t.uniqueConstraints ?? [])
       .filter((u) => u.name.trim() && u.columns.length > 0)
       .map((u) => ({ name: u.name.trim(), columns: u.columns })),
+    // REQ-2378: the computed columns as the form holds them; [] clears them.
+    computedColumns: t.computedColumns.map((c) => ({ name: c.name, expression: c.expression })),
     columns: t.columns.map((c) => ({
       name: c.columnName,
       ...governanceInput(c, withheld),

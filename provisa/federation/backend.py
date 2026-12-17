@@ -1203,6 +1203,21 @@ class EngineBackend:
             f"live ENGINE-terminal execution for engine {self.engine.name!r} is not wired"
         )
 
+    def lends(self, state: Any, statement: BoundStatement) -> bool:
+        """REQ-2404: whether ``statement`` is read on a connection lent as a direct PostgreSQL
+        source's is (:meth:`lent_read`), which the compiled adapter can be lent too. Only
+        PostgreSQL's engine lends one."""
+        del state, statement
+        return False
+
+    def lent_read(self, state: Any, statement: BoundStatement) -> Any:
+        """REQ-2404: ``statement`` (one :meth:`lends`) as a ``DirectResultStream``."""
+        raise NotImplementedError(f"engine {self.engine.name!r} lends no connection")
+
+    def lent_pool(self, state: Any) -> Any:
+        """REQ-2404: the ``PostgreSQLDriver`` whose lender lends a read's connections."""
+        raise NotImplementedError(f"engine {self.engine.name!r} lends no connection")
+
     def describe_sync(self, state: Any, statement: BoundStatement) -> ResultStream | None:
         """Describe a statement's result shape without running it (REQ-589). ``None``: this
         engine has no describe-without-running (Trino, the Arrow warehouse engines — the pgwire

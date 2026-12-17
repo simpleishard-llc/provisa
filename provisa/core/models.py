@@ -537,6 +537,18 @@ class Source(BaseModel):  # REQ-012, REQ-052, REQ-053, REQ-204, REQ-229, REQ-250
         return self
 
     @model_validator(mode="after")
+    def _native_port_is_a_clickhouse_port(self) -> "Source":  # REQ-1870, issue #432
+        """A source's ``federation_hints.native_port`` is refused when saved unless the source is
+        ClickHouse and the value is a TCP port. A reference stands for its value here; what it
+        resolves to is read at use."""
+        from provisa.core.clickhouse_native_port import native_port_refusal
+
+        refused = native_port_refusal(self.id, self.type.value, self.federation_hints)
+        if refused is not None:
+            raise ValueError(refused)
+        return self
+
+    @model_validator(mode="after")
     def _connection_string_has_no_port(self) -> "Source":  # REQ-1985
         """A MongoDB source given by a connection string carries its hosts in it; a port beside it
         is refused. A host held as a secret reference is checked where it is resolved, at use."""
@@ -1400,8 +1412,9 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
     Tag(
         id="identifier",
         description=(
-            "Column identifies its row's thing though it is not declared unique, such as a name -- "
-            "its table's class holds it"
+            "Identifies the thing each row stands for (such as an account), though the column is "
+            "not declared unique: a name, code or number. The table's class in the ontology lists "
+            "it as an identifier."
         ),
         applies_to=["column"],
         is_system=True,

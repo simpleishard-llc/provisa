@@ -16,7 +16,7 @@ from pathlib import Path
 
 import yaml
 
-from provisa.core.config_loader import _merge_fragment
+from provisa.core.config_loader import _merge_fragment, own_overrides
 
 REPO = Path(__file__).resolve().parents[2]
 CONFIG = "tests/smoke/smoke.yaml"
@@ -40,12 +40,13 @@ def installed_smoke_config(installed: dict) -> dict:
     assert engine.get("federation_engine"), installed
     smoke_path = REPO / CONFIG
     smoke = yaml.safe_load(smoke_path.read_text())
+    overrides = own_overrides(smoke)
     for include in smoke.pop("includes"):
         fragment_path = (smoke_path.parent / include).resolve()
         fragment = yaml.safe_load(fragment_path.read_text())
         assert "includes" not in fragment, f"{fragment_path} includes further files"
         fragment = {k: v for k, v in fragment.items() if not k.startswith("federation_engine")}
-        _merge_fragment(smoke, fragment, fragment_path)
+        _merge_fragment(smoke, fragment, fragment_path, overrides)
     assert not any(k.startswith("federation_engine") for k in smoke), smoke_path
     return {**smoke, **engine}
 

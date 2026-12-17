@@ -94,7 +94,14 @@ vi.mock("../../hooks/useTableQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../hooks/useTableQueries")>()),
   useReadTableDetails: () => async () =>
     TABLES.tables.map(
-      (t) => ({ ...t, version: 7, roleTtl: [], rootFields: {} }) as unknown as RegisteredTable,
+      (t) =>
+        ({
+          ...t,
+          version: 7,
+          roleTtl: [],
+          rootFields: {},
+          computedColumns: [],
+        }) as unknown as RegisteredTable,
     ),
   useUpdateTable: () => UPDATE,
 }));

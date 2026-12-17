@@ -251,7 +251,7 @@ async def domains_needing_tables(conn: "Connection") -> set[str]:
     return out
 
 
-async def _registered(conn: "Connection") -> dict[tuple[str, str], int]:
+async def registered(conn: "Connection") -> dict[tuple[str, str], int]:
     """The owned library tables registered now: (kind, domain) to table id."""
     from provisa.core.schema_org import registered_tables as rt
 
@@ -312,7 +312,7 @@ async def sync(conn: "Connection") -> bool:
     from provisa.core.repositories import table as table_repo
 
     wanted = await domains_needing_tables(conn)
-    held = await _registered(conn)
+    held = await registered(conn)
     changed = False
     for domain_id in sorted(wanted):
         for kind in (DOCUMENTS, SECTIONS):

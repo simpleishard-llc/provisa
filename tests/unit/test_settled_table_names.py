@@ -26,6 +26,7 @@ from __future__ import annotations
 import pytest
 
 from provisa.core.config_loader import _settle_table_names, parse_config_dict
+from provisa.core.models import TagAssignment
 
 pytestmark = pytest.mark.unit
 
@@ -94,3 +95,35 @@ def test_an_api_table_on_duckdb_is_named_by_the_naming_authority():
     _settle_table_names(engine, config)
 
     assert [t.table_name for t in config.tables] == ["animal_breed"]
+
+
+def test_a_tag_on_a_landed_table_follows_the_table_to_its_registered_name():
+    """A tag's ``table_ref`` names the table as declared; when the table is landed under the
+    naming authority's name, the tag names it so too, or the load finds no table to tag."""
+    from provisa.federation.engine import build_engine
+
+    engine = build_engine("duckdb")
+    config = _config(
+        {"id": "pets", "type": "openapi", "base_url": "https://pets.example.test"}, "animalBreed"
+    )
+    config.tag_assignments = [
+        TagAssignment(
+            tag_id="natural_language",
+            object_type="column",
+            table_ref="pets.SYSTEM.animalBreed",
+            column_name="id",
+        ),
+        TagAssignment(
+            tag_id="pii",
+            object_type="column",
+            table_ref="other.SYSTEM.animalBreed",
+            column_name="id",
+        ),
+    ]
+
+    _settle_table_names(engine, config)
+
+    assert [ta.table_ref for ta in config.tag_assignments] == [
+        "pets.SYSTEM.animal_breed",
+        "other.SYSTEM.animalBreed",
+    ]
