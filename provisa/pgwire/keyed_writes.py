@@ -208,7 +208,11 @@ def kept_where(
     a term reading a table of a source other than the target's, which the key read has applied
     and the target cannot read). Each of the target's ``columns`` such a term reads -- named by
     the target's alias, or bare -- is read with the keys and held on the live row by the write by
-    key (compare-and-set): a row that no longer matches what the key read judged is not written."""
+    key (compare-and-set): a row that no longer matches what the key read judged is not written.
+    A column is found by its registered name however the term spells it
+    (:func:`cte_utils.registered_spelling`): ``REGION`` unquoted is the column ``region``."""
+    from provisa.compiler.cte_utils import registered_spelling
+
     assert two.read is not None, "a write by key reads its keys first"
     alias = two.write.this.alias_or_name
     terms: list[exp.Expr] = []
@@ -220,8 +224,10 @@ def kept_where(
             terms.append(term)
             continue
         for column in term.find_all(exp.Column):
-            name = column.name
-            if column.table in (alias, "") and name in columns and name not in key | set(held):
+            if column.table not in (alias, "") or not isinstance(column.this, exp.Identifier):
+                continue
+            name = registered_spelling(column.this, columns)
+            if name is not None and name not in key | set(held):
                 held.append(name)
     for at, name in enumerate(held):
         two.read.select(

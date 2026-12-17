@@ -18,7 +18,7 @@ pipeline (compiler/stage2) ANDs each table's filter into every SELECT that reads
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 import functools
@@ -29,6 +29,8 @@ from sqlglot import exp
 
 from provisa.compiler.cte_utils import (
     ColumnsOf,
+    folded_identifier,
+    registered_spelling,
     relation_gives,
     relation_name,
     relation_named,
@@ -680,7 +682,10 @@ def _reads_own_table(column: exp.Column, names: frozenset[str]) -> bool:
 
 
 def _qualified_predicate(
-    rule: Rule, alias: str | None, names: frozenset[str] = frozenset()
+    rule: Rule,
+    alias: str | None,
+    names: frozenset[str] = frozenset(),
+    registered: Collection[str] = (),
 ) -> Rule:
     """A copy of ``rule`` with every unqualified column, and every one that names the rule's own
     table by one of its ``names``, qualified with ``alias`` (AST).
@@ -690,6 +695,8 @@ def _qualified_predicate(
     keeps its table. Column identifiers are rendered quoted to match the compiler convention.
     A column inside a subquery of the rule is the subquery's to resolve: qualified to ``alias``,
     ``region IN (SELECT region FROM allowed)`` would compare each row's region with itself.
+    A column of the row takes the spelling of the one of its table's ``registered`` columns it
+    reads (:func:`cte_utils.registered_spelling`).
     """
     refuse_unresolved_tables(rule)
     pred = rule.copy()
@@ -703,6 +710,14 @@ def _qualified_predicate(
                 col.set("table", exp.to_identifier(alias, quoted=True))
                 col.set("db", None)
                 col.set("catalog", None)
+                if isinstance(col.this, exp.Identifier):
+                    # Quoted below, the row's column keeps the name it reads: ``REGION`` unquoted
+                    # is ``region``, not ``"REGION"``. A name the table does not register (a
+                    # published one, lowered later without case) keeps PostgreSQL's reading.
+                    col.this.set(
+                        "this",
+                        registered_spelling(col.this, registered) or folded_identifier(col.this),
+                    )
             if isinstance(col.this, exp.Identifier):
                 col.this.set("quoted", True)
     return pred
@@ -731,7 +746,7 @@ def qualified_filter(
     problem = unanswered(rule, names, columns_of)
     if problem is not None:
         raise RuleNameUnanswered(f"Row rule: {problem}")
-    pred = _qualified_predicate(rule, alias, names)
+    pred = _qualified_predicate(rule, alias, names, list(column_types or ()))
     _refuse_open_names(pred, alias, whole_row, columns_of)
     if column_types:
         cast_session_terms(pred, column_types)

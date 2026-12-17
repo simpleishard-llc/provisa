@@ -3605,6 +3605,19 @@ async def _keyed_write_plan(
                 f"own ({target_source}); only an UPDATE or a DELETE is carried across sources, "
                 "by its keys"
             )
+        if write is not tree:
+            # The write's RETURNING list, read over the rows it returns (stage2._read_returned):
+            # the write by key returns its target's served columns, and no step reads a list
+            # that reads another source, so it is refused rather than answered with those.
+            returned = tree.copy()
+            returned.set("with_", None)
+            beyond = sorted({held[t] for t in read_table_ids(returned, gov_ctx)} - {target_source})
+            if beyond:
+                raise PermissionError(
+                    f"[V006] the RETURNING of a write to {name!r} reads source(s) "
+                    f"{', '.join(beyond)} besides its own ({target_source}); a write carried "
+                    "across sources by its keys returns only its target's columns"
+                )
         key = list(
             gov_ctx.pk_columns.get(table_id)
             or (gov_ctx.kept[table_id][1] if table_id in gov_ctx.kept else [])
