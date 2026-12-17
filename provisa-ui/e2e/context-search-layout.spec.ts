@@ -93,23 +93,36 @@ for (const width of [1280, 1900]) {
       (url) => url.pathname === "/admin/context/search",
       (route) => route.fulfill({ json: SCOPE }),
     );
-    // The role's domains are the results' own, as the server answers the domains of the columns it
-    // searches (REQ-1327): the page shows a result only in a domain in view (REQ-2277).
+    // The role's domains: the results' own (the server answers the domains of the columns it
+    // searches, REQ-1327), one with no searchable text, and a system domain, which Search never
+    // shows (REQ-2277).
     await page.route(
       (url) => url.pathname === "/data/domains",
-      (route) => route.fulfill({ json: ["support", "sales"] }),
+      (route) => route.fulfill({ json: ["support", "sales", "hr", "meta"] }),
+    );
+    // The search streams its answer by database (REQ-2282): the columns not searched as it starts,
+    // then the one database's results.
+    await page.route(
+      (url) => url.pathname === "/data/sql/search_text",
+      (route) => {
+        const sse = (message: unknown) => `data: ${JSON.stringify(message)}\n\n`;
+        const skipped = ROWS.filter((r) => r.not_searched !== null);
+        const hits = ROWS.filter((r) => r.not_searched === null);
+        return route.fulfill({
+          contentType: "text/event-stream",
+          body:
+            sse({ type: "start", sources: ["main"], rows: skipped }) +
+            sse({ type: "source", source: "main", rows: hits, remaining: [] }) +
+            sse({ type: "done" }),
+        });
+      },
     );
     await page.route(
       (url) => url.pathname === "/data/sql",
       (route) => {
         const { sql } = route.request().postDataJSON() as { sql: string };
-        const rows = sql.includes("provisa.search_text(")
-          ? ROWS
-          : sql.includes('"support"."tickets"')
-            ? [ROW]
-            : null;
-        if (rows === null) return route.continue();
-        return route.fulfill({ json: { data: { sql: rows }, columns: Object.keys(rows[0]) } });
+        if (!sql.includes('"support"."tickets"')) return route.continue();
+        return route.fulfill({ json: { data: { sql: [ROW] }, columns: Object.keys(ROW) } });
       },
     );
     await page.setViewportSize({ width, height: 900 });
@@ -169,10 +182,11 @@ for (const width of [1280, 1900]) {
     await shot("search-row");
     expect(await overflow(), "page wider than the window, a row open").toBeLessThanOrEqual(0);
 
-    // A domain unticked in the navbar narrows the search: the statement names the rest. None of
+    // Domains unticked in the navbar narrow the search: the statement names the rest. None of
     // them is a domain the scope above says has searchable text, and the page says so.
     await page.getByTestId("navbar-domain-trigger").click();
-    await page.locator('input[data-testid^="navbar-domain-item-"]').first().uncheck();
+    for (const id of ["sales", "support"])
+      await page.locator(`input[data-testid="navbar-domain-item-${id}"]`).uncheck();
     await expect(page.getByTestId("search-nothing-in-domains")).toContainText("Domains picker");
     const statement = page.getByTestId("search-sql");
     await expect(statement).not.toContainText("20, '', ''");
