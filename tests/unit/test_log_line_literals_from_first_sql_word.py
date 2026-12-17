@@ -51,3 +51,16 @@ def test_prose_before_the_first_sql_word_keeps_its_quoted_name():
 def test_a_value_after_a_credential_word_in_prose_is_still_hidden():
     said = redaction.redact("source 'graph' login failed password 73914826", "acme")
     assert "73914826" not in said
+
+
+def test_a_call_named_for_a_credential_before_the_first_sql_word_hides_its_literals():
+    said = redaction.redact("password_reset('Zq7plainVal9') then SELECT 1", "acme")
+    assert "Zq7plainVal9" not in said
+
+
+def test_a_line_with_no_sql_word_still_hides_every_literal():
+    said = redaction.redact("connect(host='h', password='x')", "acme")
+    assert (
+        said
+        == "connect(host='[REDACTED:credential_field]', password='[REDACTED:credential_field]')"
+    )

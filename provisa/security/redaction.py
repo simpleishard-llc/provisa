@@ -1214,25 +1214,23 @@ class _Statements:
             )
         return self._prose_pair
 
-    def statement_from(self, begin: int, end: int, *, identifier: bool) -> tuple[int, bool] | None:
-        """Where the statement from ``begin`` to ``end`` that names a credential field begins as a
-        statement, its literals and numbers hidden from there on, and whether it is a log line with
-        no SQL word read as one; None where none of it is statement. A kept statement is all
-        statement. In a log line the statement begins at the line's first SQL word, once per line:
-        prose before it is no statement, so a quoted name there (``sparql source 'graph' reads
-        ...``) stays as its numbers do (REQ-2087, amended 2026-12-16 after review 19: in a log
-        line the statement begins at its first SQL word); a line with no SQL word is a statement
-        where it names a credential through an ``identifier`` and writes no prose key=value."""
+    def literals_from(self, begin: int, end: int) -> int | None:
+        """Where the literals of the statement from ``begin`` to ``end`` that names a credential
+        field are hidden from; None where none is. A kept statement, and a log line with no SQL
+        word, hide every literal the statement writes (REQ-2087, amended 2026-12-16 after review
+        16). In a log line the statement begins at the line's first SQL word (amended 2026-12-16
+        after review 19), for its literals as for its numbers (:meth:`numbers`): prose before it
+        is no statement, so a quoted name there stays (``sparql source 'graph' reads ... no
+        credential: declare ...``), and a credential the prose writes is hidden by the prose
+        readers (:func:`_prose_values`, the key-value rule)."""
         if not self.line:
-            return begin, False
+            return begin
         first = self.first_sql_word()
         if first < 0:
-            if not identifier or self._holds_prose_pair():
-                return None
-            return begin, True
+            return begin
         if first >= end:
             return None
-        return max(begin, first), False
+        return max(begin, first)
 
     def numbers(
         self, begin: int, end: int, *, identifier: bool, call: bool = False
@@ -1255,13 +1253,20 @@ class _Statements:
         text = self.text
         found: list[tuple[int, int]] = []
         end = min(end, self.stop)
+        at = begin
+        prose = False  # a line with no SQL word, read as a statement
         if self.line and call:
-            at, prose = begin, True  # a number a hyphen joins to a word is still a word of prose
-        else:
-            statement = self.statement_from(begin, end, identifier=identifier)
-            if statement is None:
+            prose = True  # a number a hyphen joins to a word is still a word of prose
+        elif self.line:
+            first = self.first_sql_word()
+            if first < 0:
+                if not identifier or self._holds_prose_pair():
+                    return found
+                prose = True
+            elif first >= end:
                 return found
-            at, prose = statement
+            else:
+                at = max(at, first)
         i = bisect_right(self.starts, at)
         while at < end:
             gap_end = min(end, self.regions[i][0]) if i < len(self.regions) else end
@@ -1689,14 +1694,10 @@ def _credential_word_statements(
         head = sql.head(at)
         end = sql.end(at)
         if head not in named:
-            # Marked once its literals are read: a log line with no SQL word is read again where a
-            # later word names the credential through an identifier, as its numbers are.
-            statement = sql.statement_from(head, end, identifier=identifier)
-            if statement is not None:
-                named.add(head)
-                found.extend(
-                    span for span in sql.hide_literals(statement[0], end) if span[0] not in keys
-                )
+            named.add(head)
+            begin = sql.literals_from(head, end)
+            if begin is not None:
+                found.extend(span for span in sql.hide_literals(begin, end) if span[0] not in keys)
         if numbered.get(head) in (None, False) and (identifier or head not in numbered):
             numbered[head] = identifier
             found.extend(sql.numbers(head, end, identifier=identifier))
@@ -1734,6 +1735,9 @@ def _credential_word_statements(
             if call is not None and sql.head(call) not in called:
                 called.add(sql.head(call))
                 found.extend(sql.numbers(call, end, identifier=True, call=True))
+                # A call named for a credential is a statement wherever it stands, its literals
+                # hidden from its name on as its numbers are (REQ-2087, amended after review 20).
+                found.extend(span for span in sql.hide_literals(call, end) if span[0] not in keys)
             continue
         if identifier or not by_identifier:
             at = max(at, end + 1)
@@ -2051,18 +2055,16 @@ def _sql_credential_positions(
         # (REQ-2087, amended 2026-12-16; supersedes the per-form comparison list). An option's key
         # written as a string names the field and stays. Each statement is read once.
         head = sql.head(start)
-        statement = (
-            None
-            if head in named
-            else sql.statement_from(head, sql.end(start), identifier=bare or start in sql.name_at)
-        )
-        if statement is not None:
+        if head not in named:
             named.add(head)
-            found += [
-                span
-                for span in sql.hide_literals(statement[0], sql.end(start))
-                if span[0] not in keys
-            ]
+            statement_end = sql.end(start)
+            hidden_from = sql.literals_from(head, statement_end)
+            if hidden_from is not None:
+                found += [
+                    span
+                    for span in sql.hide_literals(hidden_from, statement_end)
+                    if span[0] not in keys
+                ]
         # A double-quoted value compared value first (``"x" = password``): the one exception to
         # the PostgreSQL reading (REQ-2087, amended 2026-12-15).
         before = _quoted_before(sql, first)
