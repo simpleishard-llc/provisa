@@ -86,6 +86,7 @@ def _plan(sql: str = "SELECT id, amount, ts FROM t", *, params=None, role="analy
         audit=audit,
         role_id=role,
         table_ids=(7, 8),
+        read_table_ids=kw.pop("read_table_ids", (7, 8)),
         # As the planner sets it on an opted-in read: every table it reads (_pipeline._kept_by).
         cache_table_ids=kw.pop("cache_table_ids", (7, 8)),
         response_cacheable=kw.pop("response_cacheable", True),

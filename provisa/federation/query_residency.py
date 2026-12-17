@@ -277,11 +277,15 @@ def put_on_plan(plan: Any, residency: Residency) -> None:
 
 async def make_resident(state: Any, plan: Any) -> None:
     """Have every replica and stored view ``plan`` reads there to be read (:func:`ensure_resident`),
-    and put on it what it is answered from, for its audit record."""
+    and put on it what it is answered from, for its audit record. Every table the governed
+    statement reads is judged (``plan.read_table_ids``), a row rule's included (REQ-1366): a
+    replica only a rule reads is built, waited for and judged fresh for the reader before the rule
+    decides access, and listed among the replicas read."""
+    assert plan.read_table_ids is not None, "a plan built without the tables it reads"
     put_on_plan(
         plan,
         await ensure_resident(
-            state, plan.sources, reader_role=plan.role_id, table_ids=plan.table_ids
+            state, plan.sources, reader_role=plan.role_id, table_ids=plan.read_table_ids
         ),
     )
     await note_stored_views(state, plan)

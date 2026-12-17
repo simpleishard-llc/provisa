@@ -82,7 +82,7 @@ def _plan(route: Route = Route.DIRECT, **over) -> _Plan:
         source_id="s",
         dialect="postgres",
         audit=PendingAudit("alice", "pgwire", "analyst", "SELECT 1", [7], 0.0, 1, {}),
-        **over,
+        **{"read_table_ids": (), **over},
     )
 
 

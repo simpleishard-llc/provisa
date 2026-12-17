@@ -366,6 +366,12 @@ class _Plan:
     # drops it, and that table's source is asked whether it may be kept. ``table_ids`` stay the
     # statement's own (the audit's). None on a plan that did not opt in.
     cache_table_ids: tuple[int, ...] | None = field(default=None)
+    # REQ-1366, REQ-1661, REQ-1909: every registered table the governed statement reads, a row
+    # rule's included (:func:`_read_by`, as routing counts them): residency builds, waits for and
+    # judges each of them for the reader, and a capped source read live through any of them holds
+    # its permit. ``table_ids`` stay the statement's own (the audit's). Set by every constructor
+    # of a plan; None only on a plan built outside the pipeline, which nothing runs.
+    read_table_ids: tuple[int, ...] | None = field(default=None)
     # REQ-2190: what the admin terminal tells a statement's catalog views, set in the statement's
     # own transaction (provisa.transpiler.metadata_settings). None for every other statement.
     catalog_settings: dict[str, str] | None = field(default=None)
@@ -1256,15 +1262,11 @@ async def _route_by_model(exec_tree: Any, governed_sql: str, gov_ctx, ctx, state
     from provisa.mv.view_rebuild import refuse_redefined
 
     await refuse_redefined(state, kw["governed_tree"], gov_ctx, building=kw.get("building"))
-    from provisa.compiler.stage2 import read_table_ids
-
     # REQ-1366: a row rule may read a table the statement does not name, held hot, kept in a
     # replica, an API source or a windowed view: the checks below and in the routing stage
     # (replica, window, live, hot and API inlining) count every table the governed statement
     # reads, as its routing does (stage2.extract_sources).
-    kw["table_ids"] = tuple(
-        dict.fromkeys((*kw["table_ids"], *read_table_ids(kw["governed_tree"], gov_ctx)))
-    )
+    kw["table_ids"] = _read_by(kw["table_ids"], kw["governed_tree"], gov_ctx)
     memo = kw.get("memo")
     answers = (
         answers_in_force(state)
@@ -3341,6 +3343,7 @@ async def _two_step_plan(
         ),
         role_id=governed.role_id,
         table_ids=governed.table_ids,
+        read_table_ids=_read_by(governed.table_ids, governed.tree, governed.gov_ctx),
         sources=frozenset({*read.sources, two.target_source}),
         writes_tables=True,
         written_table_id=written_table_id(governed.parsed, governed.gov_ctx),
@@ -3387,6 +3390,7 @@ def _staged_plan(
         ),
         role_id=governed.role_id,
         table_ids=governed.table_ids,
+        read_table_ids=_read_by(governed.table_ids, governed.tree, governed.gov_ctx),
         staged=_StagedRead(governed, staged, params, as_of),
     )
 
@@ -3531,6 +3535,7 @@ async def _code_write_plan(
         route_reason="a write to a code table, carried out by its source's bound command",
         role_id=governed.role_id,
         table_ids=governed.table_ids,
+        read_table_ids=_read_by(governed.table_ids, governed.tree, governed.gov_ctx),
         sources=frozenset({write.table["source_id"], *(read_plan.sources if read_plan else ())}),
         writes_tables=True,
         written_table_id=table_id,
@@ -3593,6 +3598,7 @@ async def _keyed_write_plan(
         ),
         role_id=governed.role_id,
         table_ids=governed.table_ids,
+        read_table_ids=_read_by(governed.table_ids, governed.tree, governed.gov_ctx),
         sources=frozenset({target_source, *(read_plan.sources if read_plan else ())}),
         writes_tables=True,
         written_table_id=table_id,
@@ -3989,6 +3995,7 @@ async def route_governed(
             route_reason="kept in the environment's change log (Reversible)",
             role_id=role_id,
             table_ids=_table_ids,
+            read_table_ids=_read_by(_table_ids, governed.tree, gov_ctx),
             kept=KeptMutation(
                 # REQ-039: the write as admitted; the kept path reads its rows as a governed read.
                 # REQ-913: as its tree, the governed statement's where none was admitted apart.
@@ -4549,6 +4556,7 @@ async def route_governed(
             written_table_id=_written_table_id,
             role_id=role_id,  # REQ-1897
             table_ids=_table_ids,  # REQ-1897
+            read_table_ids=_read_by(_table_ids, governed.tree, gov_ctx),
             cache_table_ids=_kept_by(_cache_hint, _table_ids, governed.tree, gov_ctx),
             cache_opt_in=_cache_hint.opt_in,  # REQ-544 (amended)
             cache_ttl=_cache_hint.ttl,
@@ -4693,6 +4701,7 @@ async def route_governed(
             written_table_id=_written_table_id,
             role_id=role_id,  # REQ-1897
             table_ids=_table_ids,  # REQ-1897
+            read_table_ids=_read_by(_table_ids, governed.tree, gov_ctx),
             cache_table_ids=_kept_by(_cache_hint, _table_ids, governed.tree, gov_ctx),
             cache_opt_in=_cache_hint.opt_in,  # REQ-544 (amended)
             cache_ttl=_cache_hint.ttl,
@@ -5882,6 +5891,9 @@ def _cached_plan(
     looked for yet (``_Plan.route_when_missed``)."""
     from provisa.transpiler.router import Route
 
+    # REQ-544, REQ-1366: only an opted-in read is answered from the cache, and its answer is kept
+    # by every table the governed statement reads (_kept_by) -- the tables it reads (_read_by).
+    assert cache_table_ids is not None, "a cached answer of a read that did not opt in"
     return _Plan(
         route=Route.CACHE,
         sql=governed_sql,
@@ -5899,6 +5911,7 @@ def _cached_plan(
         role_id=role_id,
         table_ids=table_ids,
         cache_table_ids=cache_table_ids,
+        read_table_ids=cache_table_ids,
         cache_opt_in=True,
         cache_ttl=cache_hint.ttl,
         cache_sql=governed_sql,
@@ -5918,6 +5931,15 @@ def _kept_by(
     routing counts them). None when the request did not opt in: no answer of it is kept."""
     if not cache_hint.opt_in:
         return None
+    return _read_by(table_ids, governed_tree, gov_ctx)
+
+
+def _read_by(
+    table_ids: tuple[int, ...], governed_tree: Any, gov_ctx: Any
+) -> tuple[int, ...]:  # REQ-1366
+    """Every registered table the governed statement reads: the statement's own (``table_ids``)
+    and each a row rule reads (``stage2.read_table_ids``), in that order -- the set routing,
+    residency, live caps and an opted-in answer's keeping all count."""
     from provisa.compiler.stage2 import read_table_ids
 
     return tuple(dict.fromkeys((*table_ids, *read_table_ids(governed_tree, gov_ctx))))
@@ -8537,6 +8559,7 @@ async def _route_compiled(
             cache_missed=cache_missed,
             role_id=role_id,  # REQ-1897
             table_ids=_table_ids,  # REQ-1897
+            read_table_ids=_read_by(_table_ids, governed_tree, gov_ctx),
             cache_table_ids=_kept_by(_cache_hint, _table_ids, governed_tree, gov_ctx),
             cache_opt_in=_cache_hint.opt_in,  # REQ-544 (amended)
             cache_ttl=_cache_hint.ttl,
@@ -8662,6 +8685,7 @@ async def _route_compiled(
             cache_missed=cache_missed,
             role_id=role_id,  # REQ-1897
             table_ids=_table_ids,  # REQ-1897
+            read_table_ids=_read_by(_table_ids, governed_tree, gov_ctx),
             cache_table_ids=_kept_by(_cache_hint, _table_ids, governed_tree, gov_ctx),
             cache_opt_in=_cache_hint.opt_in,  # REQ-544 (amended)
             cache_ttl=_cache_hint.ttl,

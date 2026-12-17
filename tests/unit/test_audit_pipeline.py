@@ -303,7 +303,14 @@ def _plan_with_audit(pending: PendingAudit | None):
     from provisa.pgwire._pipeline import _Plan
     from provisa.transpiler.router import Route
 
-    return _Plan(route=Route.ENGINE, sql="SELECT 1", source_id="s", dialect="duckdb", audit=pending)
+    return _Plan(
+        read_table_ids=(),
+        route=Route.ENGINE,
+        sql="SELECT 1",
+        source_id="s",
+        dialect="duckdb",
+        audit=pending,
+    )
 
 
 def test_finalize_audit_writes_once_per_plan(captured):

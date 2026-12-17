@@ -120,6 +120,7 @@ def _plan(**kw) -> _Plan:
         audit=audit,
         role_id="analyst",
         table_ids=(7,),
+        read_table_ids=(7,),
         # As the planner sets it: every table an opted-in read reads (_pipeline._kept_by).
         cache_table_ids=(7,) if kw.get("cache_opt_in") else None,
         response_cacheable=True,
