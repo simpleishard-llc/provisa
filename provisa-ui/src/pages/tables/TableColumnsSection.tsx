@@ -15,7 +15,7 @@ import { Select } from "../../components/Select";
 import { Tip } from "../../components/Tip";
 import { GrantPicker } from "../../components/GrantPicker";
 import { MaskListEditor } from "../../components/MaskListEditor";
-import type { RegisteredTable, Source, TableColumn } from "../../types/admin";
+import type { ComputedColumn, RegisteredTable, Source, TableColumn } from "../../types/admin";
 import type { Role } from "../../types/auth";
 import { fetchIrTypes } from "../../api/admin";
 import { IR_TYPES_FALLBACK, isMeasured, shownType, toIrType } from "../../irTypes";
@@ -38,6 +38,7 @@ import {
 import type { UpdateEditCol } from "./tableEditTypes";
 import { SensitiveHintText, SensitiveScanBar } from "./SensitiveScan";
 import { useSensitiveScan } from "./useSensitiveScan";
+import { ComputedColumnEditor, ComputedColumnRows } from "./ComputedColumnRows";
 
 /** The Columns section of a table's form: the same when it is created and when it is edited. */
 export function TableColumnsSection({
@@ -50,6 +51,7 @@ export function TableColumnsSection({
   discover,
   describeColumn,
   scanTableId,
+  onComputedChange,
 }: {
   editingTable: RegisteredTable;
   updateEditCol: UpdateEditCol;
@@ -65,6 +67,8 @@ export function TableColumnsSection({
   /** REQ-2147: the saved table a scan for sensitive values reads; absent while it is being
    * created, when there is nothing saved to read yet. */
   scanTableId?: number;
+  /** REQ-2378: replaces the table's computed columns; absent where they are not edited. */
+  onComputedChange?: (computed: ComputedColumn[]) => void;
 }) {
   const { t } = useTranslation();
   const roleOptions = roles.map((r) => ({ id: r.id, label: r.id }));
@@ -105,6 +109,15 @@ export function TableColumnsSection({
   const [tab, setTab] = useColumnTab(shownTabs);
   const scan = useSensitiveScan(scanTableId);
   const hinted = (scan.state?.hints.length ?? 0) > 0;
+  // REQ-2378: the computed column the dialog edits ("new" for one being added).
+  const [editingComputed, setEditingComputed] = useState<number | "new" | null>(null);
+  // The table's column count on the tab in view, which the computed columns' rows span.
+  const tabWidth =
+    tab === "naming"
+      ? 3 + (editSource?.type === "ingest" ? 1 : 0)
+      : tab === "type"
+        ? 4
+        : 3 + (hinted ? 1 : 0);
   // A column's full definition for the hover on its name: every attribute, whichever tab edits it.
   const definitionOf = (c: TableColumn): ColumnDefinitionLine[] => [
     { label: t("tableEditForm.columnHeader"), value: c.columnName },
@@ -366,9 +379,23 @@ export function TableColumnsSection({
                   )}
                 </Fragment>
               ))}
+              <ComputedColumnRows
+                computed={editingTable.computedColumns}
+                width={tabWidth}
+                onEdit={onComputedChange && setEditingComputed}
+                onChange={onComputedChange}
+              />
             </Table.Tbody>
           </Table>
         </Table.ScrollContainer>
+      )}
+      {onComputedChange && tab !== "writeGrants" && tab !== "testing" && (
+        <ComputedColumnEditor
+          computed={editingTable.computedColumns}
+          onChange={onComputedChange}
+          editing={editingComputed}
+          setEditing={setEditingComputed}
+        />
       )}
     </div>
   );
