@@ -49,6 +49,7 @@ export function IdentifierRulesFields({
           <MultiSelect
             label={t("entitiesPage.identifierRulesLabel", { kind })}
             ariaLabel={t("entitiesPage.identifierRulesLabel", { kind })}
+            role="combobox"
             placeholder={t("entitiesPage.identifierRulesPick")}
             options={ruleOptions}
             value={rules[kind] ?? []}
