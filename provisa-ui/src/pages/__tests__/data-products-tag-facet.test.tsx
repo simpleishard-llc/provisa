@@ -188,7 +188,7 @@ const listed = () =>
   );
 
 /** The facet's input, named as the list's tag filter. */
-const facet = () => screen.getByRole("textbox", { name: "Tags" });
+const facet = () => screen.getByRole("combobox", { name: "Tags" });
 
 /** The options of the dropdown ``input`` controls; each facet keeps its own list. */
 const optionsOf = (input: HTMLElement) => {

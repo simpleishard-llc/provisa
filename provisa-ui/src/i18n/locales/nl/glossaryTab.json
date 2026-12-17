@@ -293,6 +293,7 @@
     "noTermEdge": "geen termrand",
     "rejectEdge": "Afwijzen",
     "rejectedEdges": "Afgewezen",
-    "restoreEdge": "Herstellen"
+    "restoreEdge": "Herstellen",
+    "definedTitle": "Gedefinieerd in"
   }
 }

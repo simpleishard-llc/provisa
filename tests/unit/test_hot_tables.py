@@ -675,6 +675,13 @@ _HOT_ADDRESSING = {
 }
 
 
+def _sized(engine_key: str, rows: int) -> str:
+    """The sizing read in the engine's own naming: it counts no further than ``rows``."""
+    return (
+        f"SELECT COUNT(*) FROM (SELECT 1 FROM {_HOT_ADDRESSING[engine_key]} LIMIT {rows}) AS sized"
+    )
+
+
 class TestEngineAddressing:
     @pytest.mark.parametrize("engine_key", sorted(_HOT_ADDRESSING))
     @pytest.mark.asyncio
@@ -682,8 +689,8 @@ class TestEngineAddressing:
         from provisa.cache.hot_tables import count_table_rows
 
         runtime, sent = _recording_runtime(engine_key)
-        assert await count_table_rows(runtime, "regions", "public", "bench_postgresql") == 1
-        assert sent == [f"SELECT COUNT(*) FROM {_HOT_ADDRESSING[engine_key]}"]
+        assert await count_table_rows(runtime, "regions", "public", "bench_postgresql", 1_000) == 1
+        assert sent == [_sized(engine_key, 1_001)]
 
     @pytest.mark.parametrize("engine_key", sorted(_HOT_ADDRESSING))
     @pytest.mark.asyncio
@@ -712,4 +719,4 @@ class TestEngineAddressing:
             runtime, [("regions", "public", "bench_postgresql")], 1_000, {}
         )
         assert hot == ["regions"]
-        assert sent == [f"SELECT COUNT(*) FROM {_HOT_ADDRESSING[engine_key]}"]
+        assert sent == [_sized(engine_key, 1_001)]

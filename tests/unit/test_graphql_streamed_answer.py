@@ -334,6 +334,34 @@ async def test_several_roots_lists_and_values_are_the_buffered_document(monkeypa
     assert _keys(store) == []  # parts the cache does not keep are gone once the body is sent
 
 
+async def test_an_answer_the_request_did_not_ask_to_cache_sends_redis_nothing(monkeypatch):
+    """REQ-2399: an answer the cache will not keep is held in the process while it fits in one
+    batch's room; a small one sends Redis no command at all (no push, range read or delete)."""
+
+    class _Counting(SharedRedis):
+        def __init__(self) -> None:
+            super().__init__(fakeredis.FakeRedis(server=fakeredis.FakeServer()))
+            self.sent: list[str] = []
+
+        def pipeline(self, *args: Any, **kwargs: Any) -> Any:
+            self.sent.append("pipeline")
+            return super().pipeline(*args, **kwargs)
+
+        def __getattr__(self, name: str) -> Any:
+            self.sent.append(name)
+            return super().__getattr__(name)
+
+    prepared = [_compiled("orders", _ORDERS), _compiled("pets", _FLAT)]
+    rows = {"orders": _ORDER_ROWS, "pets": [(i, f"p{i}") for i in range(3)]}
+    _Reads(monkeypatch, {k: (lambda v=v: (["a"], None, _batches(v, 1))) for k, v in rows.items()})
+    store = RedisCacheStore(None)
+    counting = _Counting()
+    store._redis = counting
+    _response, body = await _answer(prepared, store)
+    assert body == _buffered(prepared, rows)
+    assert counting.sent == []
+
+
 @pytest.mark.parametrize("size", [1, 2, 100])
 async def test_the_compiled_read_streams_every_row_of_equal_parents_and_children(monkeypatch, size):
     """REQ-2405: the statement's row numbers reach the streamed writer, so two zones equal in
@@ -736,6 +764,15 @@ async def test_a_request_past_its_deadline_still_drops_them(monkeypatch):
     assert scratch.drops == [("a", None)]
 
 
+def _no_room_in_the_process(monkeypatch: Any) -> None:
+    """Every list lands in Redis: an answer the cache does not keep is otherwise held in the
+    process while it fits in one batch's room, and these small answers would never reach the
+    store whose room they test."""
+    import provisa.cache.parts as parts_mod
+
+    monkeypatch.setattr(parts_mod, "HELD_ANSWER_BYTES", 0)
+
+
 async def test_a_client_that_left_before_a_field_was_read_leaves_none_of_its_tables(monkeypatch):
     """The store has no room, so the later root is read as the body is sent (REQ-2399)."""
 
@@ -743,6 +780,7 @@ async def test_a_client_that_left_before_a_field_was_read_leaves_none_of_its_tab
         return False
 
     monkeypatch.setattr(PartsStore, "_push", _full)
+    _no_room_in_the_process(monkeypatch)
     prepared, reads = _two_roots(monkeypatch)
     scratch = _Scratch(monkeypatch)
     with collecting():
@@ -771,6 +809,7 @@ async def test_a_client_gone_before_the_first_byte_leaves_nothing_landed(monkeyp
         return len(pushes) == 1 and await push(self, key, batch)
 
     monkeypatch.setattr(PartsStore, "_push", _one)
+    _no_room_in_the_process(monkeypatch)
     rows = {"a": [(1, "x")], "b": [(2, "y")], "c": [(3, "z")]}
     reads = _Reads(
         monkeypatch,

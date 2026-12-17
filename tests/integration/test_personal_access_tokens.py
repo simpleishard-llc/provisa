@@ -40,7 +40,7 @@ from provisa.core.schema_org import metadata as org_metadata
 from provisa.core.schema_org import roles as org_roles
 from provisa.core.schema_org import user_role_assignments
 from tests.integration.test_auth_integration import _FirebaseLikeProvider
-from tests.integration.signin_tables import SIGN_IN_TABLES
+from tests.integration.signin_tables import SIGN_IN_TABLES, stamp_plane
 
 # The app serves acme as its own org, so a request acting in acme binds the runtime the boot
 # built rather than building one (this app is assembled from its routers; it has no boot).
@@ -68,6 +68,7 @@ def _prepare_sync():
         conn.execute(text(f"CREATE SCHEMA {_TENANT_SCHEMA}"))
         conn.execute(text(f"SET search_path TO {_TENANT_SCHEMA}"))
         org_metadata.create_all(conn, tables=SIGN_IN_TABLES)
+        stamp_plane(conn)
         conn.execute(text(f"SET search_path TO {_ADMIN_SCHEMA}"))
         admin_metadata.create_all(conn, tables=REGISTRY_TABLES)
         conn.execute(insert(orgs).values(id=_ORG, name="Acme", created_by="super"))

@@ -43,9 +43,18 @@ _PULL_TRANSIENT_NEEDLES = (
     "context deadline exceeded",
     "read: connection reset",
     "unexpected end of JSON input",
+    # Docker Hub refusing an anonymous pull from a shared runner address (CI run 49896646439):
+    # its token service answers 429, or "authentication required - incorrect username or
+    # password" with no credential configured at all.  Both pass once the limit window moves,
+    # so they are retried with a doubling wait.  "pull access denied ... may require 'docker
+    # login'" (a repository that does not exist) is not among them.
+    "429 Too Many Requests",
+    "toomanyrequests",
+    "authentication required - incorrect username or password",
 )
 
-_DEFAULT_MAX_ATTEMPTS = 3
+# Five attempts with a doubling wait from 5 s: 5 + 10 + 20 + 40 = 75 s of waiting in all.
+_DEFAULT_MAX_ATTEMPTS = 5
 _DEFAULT_BACKOFF_SECONDS = 5
 
 
@@ -64,6 +73,7 @@ def pull_images_with_retry(
     services: list[str] | None = None,
     *,
     _runner: Callable[..., subprocess.CompletedProcess] | None = None,
+    _sleep: Callable[[float], None] | None = None,
 ) -> None:
     """Run ``<compose_cmd> pull [services]`` and retry on transient download errors.
 
@@ -80,7 +90,7 @@ def pull_images_with_retry(
     max_attempts:
         How many pull attempts to make before giving up.  Must be >= 1.
     backoff_seconds:
-        Seconds to wait between attempts.
+        Seconds to wait after the first failed attempt; each later wait doubles the last.
     services:
         Explicit service names to pull.  When given, only those images are
         pulled — the same list the matching ``compose up`` will start.  When
@@ -88,8 +98,11 @@ def pull_images_with_retry(
         kept for call sites that have no service list yet).
     _runner:
         Injected for unit tests.  Defaults to ``subprocess.run``.
+    _sleep:
+        Injected for unit tests.  Defaults to ``time.sleep``.
     """
     runner = _runner if _runner is not None else subprocess.run
+    sleep = _sleep if _sleep is not None else time.sleep
 
     pull_cmd = [*compose_cmd, "pull", *(services or [])]
     last_stderr = ""
@@ -121,7 +134,7 @@ def pull_images_with_retry(
             )
 
         if attempt < max_attempts:
-            time.sleep(backoff_seconds)
+            sleep(backoff_seconds * 2 ** (attempt - 1))
 
     raise RuntimeError(
         f"docker compose pull failed after {max_attempts} attempts. "

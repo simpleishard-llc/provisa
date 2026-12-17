@@ -203,6 +203,7 @@
         "column": "{{column}} (2 つの名前の別名)",
         "mention": "スキャンしたテキスト"
       }
-    }
+    },
+    "definedTitle": "定義箇所"
   }
 }

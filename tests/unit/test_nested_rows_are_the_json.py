@@ -20,6 +20,7 @@ under masks and row rules."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import uuid
 from dataclasses import replace
@@ -287,6 +288,41 @@ def test_an_array_of_exact_decimals_is_its_digits_wherever_it_is_read(types, pla
     assert read[1] == ["1.10", None, "-2.00"] and read[2] is None
 
 
+@pytest.fixture(scope="module")
+def grids(embedded_postgres):
+    """A table whose array of decimals holds one of two dimensions."""
+
+    def fill(con) -> None:
+        con.execute(
+            "CREATE TABLE public.vals (id int PRIMARY KEY, parent_id int, tolls numeric(10,2)[])"
+        )
+        con.execute("CREATE INDEX ON public.vals (parent_id)")
+        con.execute(
+            "INSERT INTO public.vals VALUES (1, 1, '{{1.10,NULL},{-2.00,3}}'), (2, 2, NULL)"
+        )
+
+    yield from _made(embedded_postgres, fill)
+
+
+@_EITHER
+@pytest.mark.parametrize("rows", [True, False], ids=["rows", "json"])
+@pytest.mark.parametrize("exact", [True, False], ids=["exact decimals", "numbers"])
+@pytest.mark.parametrize("place", PLACES)
+def test_an_array_of_decimals_keeps_its_dimensions(grids, place, exact, rows, indexed):
+    """Its type records no dimensions; the array read from its table keeps the two it has."""
+
+    def run(_root, sql: str):
+        return je.result_batches(
+            _Result(grids.streamed(grids.stated(sql, rows=rows, indexed=indexed)))
+        )
+
+    read = nested_values("tolls", run, place, exact_decimals=exact)
+    assert read[2] is None
+    texts = [[None if v is None else str(v) for v in inner] for inner in read[1]]
+    assert texts == [["1.10", None], ["-2.00", "3.00"]], read[1]
+    assert all(isinstance(v, str) is exact for inner in read[1] for v in inner if v is not None)
+
+
 def _others(names: dict[str, str]) -> str:
     members = ", ".join(f'\'{said}\': "t1"."{c}"' for said, c in names.items())
     return f"""
@@ -426,24 +462,25 @@ def test_a_to_one_whose_key_is_unique_is_joined_as_it_is(zones):
         zones.values = held
 
 
-#: A to-one's key and the column of its parent that names it, each of a type, with two keys that a
-#: parent's value equals where it does not compare exactly; and whether it does.
+#: A key and the column of its parent that names it, each of a type, with two keys that a parent's
+#: value equals where it does not compare exactly; and the form a to-one of it is read in by its
+#: index: joined as it is (where it compares exactly), per row, or grouped by the parents' values.
 _KEYS = {
-    "bigint by double": ("bigint", "float8", ("9007199254740992", "9007199254740993"), False),
-    "numeric by double": ("numeric", "float8", ("0.1", "0.10000000000000001"), False),
+    "bigint by double": ("bigint", "float8", ("9007199254740992", "9007199254740993"), "once"),
+    "numeric by double": ("numeric", "float8", ("0.1", "0.10000000000000001"), "once"),
     "timestamp by timestamptz": (
         "timestamp",
         "timestamptz",
         ("2024-03-10 03:30:00", "2024-03-10 02:30:00"),
-        False,
+        "per row",
     ),
-    "varchar by char": ("varchar", "char(3)", ("a", "a  "), False),
-    "double by double": ("float8", "float8", ("9007199254740992", "1"), True),
-    "bigint by integer": ("bigint", "integer", ("1", "2"), True),
-    "integer by numeric": ("integer", "numeric", ("1", "2"), True),
-    "numeric by bigint": ("numeric", "bigint", ("9007199254740992", "9007199254740993"), True),
-    "text by varchar": ("text", "varchar(3)", ("a", "a  "), True),
-    "uuid by uuid": ("uuid", "uuid", (str(uuid.UUID(int=1)), str(uuid.UUID(int=2))), True),
+    "varchar by char": ("varchar", "char(3)", ("a", "a  "), "once"),
+    "double by double": ("float8", "float8", ("9007199254740992", "1"), "plain"),
+    "bigint by integer": ("bigint", "integer", ("1", "2"), "plain"),
+    "integer by numeric": ("integer", "numeric", ("1", "2"), "plain"),
+    "numeric by bigint": ("numeric", "bigint", ("9007199254740992", "9007199254740993"), "plain"),
+    "text by varchar": ("text", "varchar(3)", ("a", "a  "), "plain"),
+    "uuid by uuid": ("uuid", "uuid", (str(uuid.UUID(int=1)), str(uuid.UUID(int=2))), "plain"),
 }
 _TO_ONE = """
   SELECT "t0"."id", "t1_read"."_value" AS "one" FROM "{s}"."parents" AS "t0" LEFT JOIN (
@@ -463,9 +500,49 @@ def keyed(embedded_postgres):
             con.execute(f"INSERT INTO k{i}.ones VALUES ('{first}', 'n'), ('{second}', 'n')")
             con.execute(f"CREATE TABLE k{i}.parents (id int PRIMARY KEY, one_id {names})")
             con.execute(f"INSERT INTO k{i}.parents VALUES (1, '{first}'), (2, NULL)")
+            con.execute(f"CREATE TABLE k{i}.many (k {key}, note text)")
+            con.execute(f"CREATE INDEX ON k{i}.many (k)")
+            con.execute(f"INSERT INTO k{i}.many VALUES ('{first}', 'a'), ('{second}', 'b')")
 
     # A zone whose clocks go forward at 02:00 that day.
     yield from _made(embedded_postgres, fill, "America/St_Johns")
+
+
+_LISTS = {
+    "a list": """
+      SELECT "t0"."id", COALESCE("t1_read"."_value", CAST('[]' AS JSON)) AS "many"
+      FROM "{s}"."parents" AS "t0" LEFT JOIN (
+        SELECT "t1"."k" AS "_key0", JSON_AGG(JSON_OBJECT('note': "t1"."note")) AS "_value"
+        FROM "{s}"."many" AS "t1" GROUP BY "t1"."k"
+      ) AS "t1_read" ON "t1_read"."_key0" = "t0"."one_id"
+""",
+    "an ordered list": """
+      SELECT "t0"."id", COALESCE("t1_read"."_value", CAST('[]' AS JSON)) AS "many"
+      FROM "{s}"."parents" AS "t0" LEFT JOIN (
+        SELECT "_key0", JSON_AGG("_rows"."_value" ORDER BY "_rows"."_row" ASC) AS "_value" FROM (
+          SELECT "t1"."k" AS "_key0", JSON_OBJECT('note': "t1"."note") AS "_value",
+            ROW_NUMBER() OVER (PARTITION BY "t1"."k" ORDER BY "t1"."note" ASC) AS "_row"
+          FROM "{s}"."many" AS "t1") AS "_rows" WHERE "_row" <= 5 GROUP BY "_key0"
+      ) AS "t1_read" ON "t1_read"."_key0" = "t0"."one_id"
+""",
+}
+
+
+@contextlib.contextmanager
+def _told_of_no_index(source: _Source):
+    """``source``'s tables, their columns' types told, with no index."""
+    held = source.indexes
+    source.indexes = {table: replace(told, indexes=()) for table, told in held.items()}
+    try:
+        yield
+    finally:
+        source.indexes = held
+
+
+def _form(sent: str) -> str:
+    if "_provisa_parent_keys" in sent:
+        return "once"
+    return "per row" if "LATERAL" in sent else "plain"
 
 
 @pytest.mark.parametrize("pair", _KEYS)
@@ -475,7 +552,30 @@ def test_a_to_one_never_answers_its_parent_twice(keyed, pair):
     # Parsed: PostgreSQL spaces the object of a grouped read, as one is whose index finds no such key.
     read = sorted(_same(keyed, sql, indexed=True))
     assert [(i, one and json.loads(one)) for i, one in read] == [(1, {"note": "n"}), (2, None)]
-    assert ("LATERAL" not in keyed.stated(sql, rows=True).text()) == _KEYS[pair][-1]
+    assert _form(keyed.stated(sql, rows=True).text()) == _KEYS[pair][-1]
+    with _told_of_no_index(keyed):
+        read = sorted(_same(keyed, sql, indexed=True))
+        assert [(i, one and json.loads(one)) for i, one in read] == [(1, {"note": "n"}), (2, None)]
+        exact = _KEYS[pair][-1] == "plain"
+        assert ("_provisa_parent_keys" in keyed.stated(sql, rows=True).text()) is not exact
+
+
+@pytest.mark.parametrize("told", [True, False], ids=["by its index", "told of no index"])
+@pytest.mark.parametrize("listed", _LISTS)
+@pytest.mark.parametrize("pair", _KEYS)
+def test_a_list_holds_every_row_its_parent_equals_once(keyed, pair, listed, told):
+    """A parent's list holds both keys it equals, as it would read per row, and is answered once."""
+    sql = _LISTS[listed].format(s=f"k{[*_KEYS].index(pair)}")
+    with contextlib.nullcontext() if told else _told_of_no_index(keyed):
+        read = sorted(_same(keyed, sql, indexed=True))
+        sent = keyed.stated(sql, rows=True).text()
+    both = _KEYS[pair][-1] != "plain"
+    assert [(i, sorted(m["note"] for m in json.loads(many))) for i, many in read] == [
+        (1, ["a", "b"] if both else ["a"]),
+        (2, []),
+    ]
+    if not told:
+        assert ("_provisa_parent_keys" in sent) is both
 
 
 def test_a_list_is_gathered_as_text_and_never_as_an_array(zones):

@@ -19,7 +19,14 @@ import httpx
 import pytest
 import yaml
 
-from tests.integration.test_code_table_mutations_e2e import _ADMIN, _archive, _config
+# The config the code table mutations are served with, its approval hook answered by the policy
+# that module serves (fixture ``policy``, which approves every read as it is).
+from tests.integration.test_code_table_mutations_e2e import (  # noqa: F401 -- fixture
+    _ADMIN,
+    _archive,
+    _config,
+    policy,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.local_platform]
 
@@ -44,12 +51,12 @@ def orders() -> list[Order]:
 
 
 @pytest.fixture(scope="module")
-def server(tmp_path_factory):
+def server(tmp_path_factory, policy):  # noqa: F811 -- the imported fixture
     from tests.integration.isolated_server import IsolatedServer
 
     work = tmp_path_factory.mktemp("code_ttl_zero")
     path = work / "config.yaml"
-    path.write_text(yaml.safe_dump(_config()))
+    path.write_text(yaml.safe_dump(_config(policy)))
     srv = IsolatedServer(
         "code_ttl_zero",
         engine="duckdb",

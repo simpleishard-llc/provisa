@@ -47,6 +47,10 @@ a role, and those of every term that is a kind of it.
 * A term becomes an entity only with a text grounding -- a name or identifier whose column is
   text -- and the last one cannot be removed while it is an entity: each refusal names the term or
   the entity.
+* REQ-2281 (amended 2026-12-16): a library documents or sections table holds no instances of a
+  term. A grounding on one is no source: it takes no role, is not listed, and feeds no entity's
+  canonical record (:func:`library_tables`); a term grounded only on them is refused Make entity
+  by name (:func:`refuse_library_grounding_only`).
 """
 
 # Requirements: REQ-2281
@@ -89,7 +93,7 @@ from provisa.entities.model import (
     WITHDRAWN_ROLE,
     EntityRefused,
 )
-from provisa.entities.reading import once
+from provisa.entities.reading import in_one_reading, once
 from provisa.security.masking import is_text_type
 from provisa.security.rights import Capability
 
@@ -180,6 +184,7 @@ async def _other_entity_terms(conn: "Connection", term_id: int) -> set[int]:
 
 
 @once
+@in_one_reading
 async def owned_groundings(conn: "Connection", term_id: int) -> list[dict]:
     """REQ-2281 (amended 2026-12-04, AN ENTITY OWNS ITS PROPERTIES): the groundings of the entity
     of ``term_id`` beyond its kind-of closure's, each a :func:`term_groundings` row (``role`` None
@@ -229,27 +234,41 @@ async def owned_groundings(conn: "Connection", term_id: int) -> list[dict]:
         for r in refs
         if (r.table_id in own or r.table_id in reference) and owned_ref(r.table_id, r.term_id)
     }
-    rows = [
-        g
-        for g in await term_groundings(conn, sorted(set(pairs.values())))
-        if (g["table_id"], g["column_name"]) in pairs
-    ]
-    on_own = [g for g in rows if g["table_id"] in own]
+    on_own = await _groundings_on(conn, pairs, own)
     key_spaces = {
         g["key_space"]
         for g in [*await term_groundings(conn, sorted(closure)), *on_own]
         if g["role"] == "identifier" and g["key_space"]
     }
-    related = {
-        g["table_id"]
-        for g in rows
-        if g["table_id"] in reference and g["role"] == "identifier" and g["key_space"] in key_spaces
-    }
+    related: set[int] = set()
     for rel in await _column_relationships(conn, RelationKind.identity):
         ends = {rel["source_table_id"], rel["target_table_id"]}
         if ends & own:
             related |= ends & reference
+    # A reference table is related by a key space only when the entity holds one: with none, only
+    # the tables an identity relationship relates are read, not every reference table's
+    # groundings (each traced for the hubs it reads, term_groundings), which a start paid for
+    # every entity declared.
+    if not key_spaces:
+        return on_own + await _groundings_on(conn, pairs, related)
+    rows = await _groundings_on(conn, pairs, reference)
+    related |= {
+        g["table_id"] for g in rows if g["role"] == "identifier" and g["key_space"] in key_spaces
+    }
     return on_own + [g for g in rows if g["table_id"] in related]
+
+
+async def _groundings_on(
+    conn: "Connection", pairs: "dict[tuple[int, str], int]", tables: "set[int]"
+) -> list[dict]:
+    """The :func:`term_groundings` rows of the ``pairs`` (``(table, column)`` -> term) on
+    ``tables``, in its order."""
+    held = {k: v for k, v in pairs.items() if k[0] in tables}
+    return [
+        g
+        for g in await term_groundings(conn, sorted(set(held.values())))
+        if (g["table_id"], g["column_name"]) in held
+    ]
 
 
 @once
@@ -334,11 +353,16 @@ async def term_groundings(conn: "Connection", term_ids: list[int]) -> list[dict]
     # REQ-2281 (amended 2026-12-08, 2026-12-09): a parameterized table is left out of entity
     # analysis entirely: its columns are no grounding any entity reads or lists.
     needing = await parameterized_tables(conn, sorted({r.table_id for r in rows}))
+    # REQ-2281 (amended 2026-12-16): a library table holds no instances: its columns are no
+    # grounding any entity reads or lists.
+    library = await library_tables(conn, sorted({r.table_id for r in rows}))
     own_hub = await _own_hub_terms(conn, {r.table_id for r in rows})
     return [
         _with_text_array(_withdrawn_unconfirmed(_without_retired_role(dict(r._mapping))))
         for r in rows
-        if r.table_id not in needing and r.term_id not in own_hub.get(r.table_id, set())
+        if r.table_id not in needing
+        and r.table_id not in library
+        and r.term_id not in own_hub.get(r.table_id, set())
     ]
 
 
@@ -905,6 +929,7 @@ async def withdrawn_columns(conn: "Connection", term_id: int) -> set[tuple[int, 
 DEFAULT_ATTRIBUTE_SURVIVORSHIP = "most_complete"
 
 
+@in_one_reading
 async def entity_attributes(conn: "Connection", term_id: int) -> list[dict]:
     """REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): the attributes of the entity of
     ``term_id``, never declared on it but derived from its term: the union of the attribute
@@ -1086,6 +1111,7 @@ async def _identity_sources(conn: "Connection", closure: set[int], held: set[int
 
 
 @once
+@in_one_reading
 async def entity_sources(conn: "Connection", name: str | None = None) -> list[dict]:
     """Every source feeding an entity in service (entity ``name``, or every one): each confirmed
     grounding and (REQ-2281 amended 2026-12-07, ATTRIBUTES FROM THE TERM) each attribute
@@ -1123,7 +1149,14 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
         # REQ-2281 (amended a2d88dfd65, 2026-12-09): a parameterized table is left out of entity
         # analysis; no build, refresh or scan reads it.
         needing = await parameterized_tables(conn, ids)
-        keyed = [g for g in held if keys[g["table_id"]] and g["table_id"] not in needing]
+        # REQ-2281 (amended 2026-12-16): a library documents or sections table is never a source
+        # of an entity's canonical record, whatever reaches it.
+        library = await library_tables(conn, ids)
+        keyed = [
+            g
+            for g in held
+            if keys[g["table_id"]] and g["table_id"] not in needing and g["table_id"] not in library
+        ]
         locators = await row_locators(conn, keyed)
         suggested = await suggested_locators(conn, keyed)
         for g in keyed:
@@ -1289,6 +1322,7 @@ async def confirm_role(
         )
     check_role(role, key_space, separator)
     await refuse_parameterized(conn, table_id, column_name)
+    await refuse_library_table(conn, table_id, column_name)
     await refuse_foreign_key(conn, table_id, column_name, term_id)
     await refuse_by_type(conn, table_id, column_name, role, key_space)
     if role == "alias":
@@ -1326,6 +1360,87 @@ async def confirm_role(
         ],
     )
     return term_id
+
+
+@once
+async def library_tables(conn: "Connection", table_ids: list[int]) -> dict[int, str]:
+    """REQ-2281 (amended 2026-12-16): those of ``table_ids`` that are a domain's library documents
+    or sections table (:func:`provisa.reference_library.domain_tables.owned_kind`), each with its
+    registered name. They hold no instances of any term: no grounding on one takes a source role
+    or feeds an entity's canonical record. They reach an entity only as its mentions and its
+    term's Defined sections."""
+    from provisa.reference_library.domain_tables import owned_kind
+
+    if not table_ids:
+        return {}
+    rows = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.id,
+                registered_tables.c.source_id,
+                registered_tables.c.schema_name,
+                registered_tables.c.domain_id,
+                registered_tables.c.table_name,
+                registered_tables.c.view_sql,
+            ).where(registered_tables.c.id.in_(sorted(set(table_ids))))
+        )
+    ).fetchall()
+    return {int(r.id): str(r.table_name) for r in rows if owned_kind(dict(r._mapping)) is not None}
+
+
+async def refuse_library_table(conn: "Connection", table_id: int, column_name: str) -> None:
+    """Refuse, naming the table, a role on a column of a library table (:func:`library_tables`):
+    it holds no records of a term, so it is never an entity's source."""
+    table = (await library_tables(conn, [table_id])).get(table_id)
+    if table is not None:
+        raise EntityRefused(
+            f"Table {table!r} is a library table, so column {column_name!r} cannot be an entity "
+            "source: it holds no records of the term",
+            "entity.library_table_source",
+            tableId=table_id,
+            table=table,
+            column=column_name,
+        )
+
+
+async def refuse_library_grounding_only(conn: "Connection", term_id: int) -> None:
+    """REQ-2281 (amended 2026-12-16): refuse, naming the term, Make entity on a term whose only
+    groundings -- its own and those of every term that is a kind of it, on a column or as a
+    table's Class -- are on library tables: it has no data grounding, and must first be grounded
+    to a table that holds its records. A term grounded nowhere is not this refusal's: the one for
+    a term with no name or identifier names it."""
+    closure = await kind_of_closure(conn, term_id)
+    grounded = {
+        int(r.table_id)
+        for r in (
+            await conn.execute_core(
+                select(glossary_term_refs.c.table_id).where(
+                    glossary_term_refs.c.term_id.in_(closure)
+                )
+            )
+        ).fetchall()
+    } | {
+        int(r.id)
+        for r in (
+            await conn.execute_core(
+                select(registered_tables.c.id).where(registered_tables.c.class_term_id.in_(closure))
+            )
+        ).fetchall()
+    }
+    if not grounded:
+        return
+    library = await library_tables(conn, sorted(grounded))
+    if grounded - library.keys():
+        return
+    name = await term_name(conn, term_id)
+    tables = ", ".join(sorted(library.values()))
+    raise EntityRefused(
+        f"Term {name!r} is grounded only on library tables ({tables}): they hold no records of "
+        "it, so it cannot be an entity. Ground it to a table that holds its records first",
+        "entity.library_grounding_only",
+        term=name,
+        tables=tables,
+    )
 
 
 @once

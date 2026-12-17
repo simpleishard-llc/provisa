@@ -15,7 +15,7 @@ parameter set per row through ``executemany``, and every row naming its tables b
 model's whole table list. 1,000 records are flushed the way a single connection hands them over
 (about ten per batch window), against a model of 300 tables, through the real control plane. Every
 record must land, named as the model named its tables, and the writer's CPU per record must stay
-under the bound.
+under a bound stated against one control-plane read measured in the same window.
 """
 
 # Requirements: REQ-074, REQ-1386, REQ-2403
@@ -37,10 +37,20 @@ TABLES = [
     {"id": n, "source_id": "trips-pg", "schema_name": "public", "table_name": f"t{n}"}
     for n in range(1, 301)
 ]
-# CPU per record, µs, writer and enqueue together. Measured on the maintainer's machine (Apple
-# silicon, embedded PostgreSQL in its own process, not counted): 407 before the change, 126 after.
-# The bound leaves a slower CI runner room without admitting a control-plane read per record.
-BOUND_US = 300
+# The writer's CPU per record (writer and enqueue together), as a share of the CPU one
+# control-plane read of the environment row takes in the same process, in the same window.
+#
+# An absolute bound (300 µs, against 126 measured on the maintainer's Apple silicon) failed on a
+# CI runner at 350 µs for unchanged code (run 49608861618). Measured on GitHub's 4-vCPU runners
+# (job audit-cost-bound, 2026-12-15): the same code cost 137-255 µs per record from one runner to
+# the next and with the shard's other workers busy; the writer's own thread was all of it (every
+# other thread of the process together under 2 µs per record), every batch held its ten records,
+# and nothing an earlier test left behind (instrumentation, log handlers, threads) changed it. The
+# runner's speed and load moved it, and they move a control-plane read the same way: the share
+# held at 0.18-0.23 on those runners and on the dev server (Linux, 16 vCPUs), with four
+# CPU-burning processes beside the test or none. A control-plane read per record measures 0.95;
+# the writer before REQ-2403's fix (3.2 times today's cost) about 0.65. The bound sits between.
+BOUND_SHARE_OF_A_READ = 0.4
 
 
 def _record(n: int, db: object, meter_pool: object) -> AuditRecord:
@@ -79,22 +89,33 @@ def test_a_thousand_audit_records_land_at_a_bounded_cpu_cost_each(control_plane)
 
     from provisa.core.schema_org import query_audit_log as log
 
+    from provisa.core.env_store import get_env
+
     db = control_plane.org()
     platform = control_plane.platform
     writer = AuditWriter(interval_s=0.002, retry_s=0.05).start()
+    loop = asyncio.new_event_loop()
     try:
-        # Warm: the first batch opens the pool's connection and compiles the statement.
+        # Warm: the first batch opens the pool's connection and compiles the statement; the first
+        # read does the same for the environment row.
         writer.enqueue(_record(0, db, platform))
         assert writer.flush(10.0), writer.status()
+        assert loop.run_until_complete(get_env(platform, "default", "prod")) is not None
+        write_s = read_s = 0.0
         with heap_frozen_as_a_ready_worker_freezes_it():
-            cpu = time.process_time()
+            # A read after each batch, so the reads see the runner as the batches around them do.
             for start in range(0, RECORDS, PER_BATCH):
+                cpu = time.process_time()
                 for n in range(start, start + PER_BATCH):
                     writer.enqueue(_record(n + 1, db, platform))
                 assert writer.flush(10.0), writer.status()
-            per_record_us = (time.process_time() - cpu) / RECORDS * 1e6
+                read_from = time.process_time()
+                loop.run_until_complete(get_env(platform, "default", "prod"))
+                write_s += read_from - cpu
+                read_s += time.process_time() - read_from
     finally:
         writer.close(10.0)
+        loop.close()
 
     with db.engine.connect() as conn:
         count = conn.execute(select(func.count()).select_from(log)).scalar_one()
@@ -104,8 +125,15 @@ def test_a_thousand_audit_records_land_at_a_bounded_cpu_cost_each(control_plane)
     assert stages == RECORDS + 1
     assert names is not None
     assert names[0] == ["trips-pg.public.t17", "trips-pg.public.t42", "trips-pg.public.t299"]
-    print(f"audit writer: {per_record_us:.0f} µs CPU per record")
-    assert per_record_us < BOUND_US, f"{per_record_us:.0f} µs CPU per audit record"
+    per_record_us = write_s / RECORDS * 1e6
+    per_read_us = read_s / (RECORDS // PER_BATCH) * 1e6
+    share = per_record_us / per_read_us
+    measured = (
+        f"{per_record_us:.0f} µs CPU per audit record, {per_read_us:.0f} µs per control-plane "
+        f"read: {share:.2f} of a read"
+    )
+    print(f"audit writer: {measured}")
+    assert share < BOUND_SHARE_OF_A_READ, measured
 
 
 def test_a_batch_reaches_the_audit_log_in_one_statement_execution_whatever_its_size(control_plane):

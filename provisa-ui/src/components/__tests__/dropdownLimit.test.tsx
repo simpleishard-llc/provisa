@@ -50,7 +50,9 @@ describe("a dropdown of 5,000 options", () => {
     const onChange = vi.fn();
     render(<Select label="Pick" data={names} searchable onChange={onChange} />);
     await userEvent.click(screen.getByRole("textbox", { name: "Pick" }));
-    await userEvent.click(await screen.findByText("4900 more options match. Type to narrow the list."));
+    await userEvent.click(
+      await screen.findByText("4900 more options match. Type to narrow the list."),
+    );
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -113,7 +115,7 @@ describe("a dropdown of 5,000 options", () => {
         onChange={vi.fn()}
       />,
     );
-    await userEvent.click(screen.getByRole("textbox", { name: "Tables" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Tables" }));
     const shown = await listed();
     expect(shown).toHaveLength(DROPDOWN_LIMIT + 1);
     expect(shown[DROPDOWN_LIMIT]).toBe("4900 more options match. Type to narrow the list.");

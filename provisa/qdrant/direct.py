@@ -52,7 +52,14 @@ from provisa.compiler.governed_relation import inline
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
 from provisa.federation.mail_write import WriteRefused
-from provisa.qdrant.fetch import ID_PATH, SCORE_PATH, VECTOR_PATH, QdrantConnection, document
+from provisa.qdrant.fetch import (
+    ID_PATH,
+    SCORE_PATH,
+    VECTOR_PATH,
+    QdrantConnection,
+    document,
+    read_limit,
+)
 
 _SIMILARITY = "cosine_similarity"
 _TEXT = frozenset({"text", "varchar", "char", "string", "uuid"})
@@ -650,6 +657,7 @@ class QdrantDriver(DirectDriver):  # REQ-2000
                 ids=bind(plan.ids, params),
                 with_payload=True,
                 with_vectors=vectors,
+                timeout=read_limit(),
             )
             docs = [document(p) for p in points][: plan.limit]
         elif plan.kind == "query":
@@ -664,6 +672,7 @@ class QdrantDriver(DirectDriver):  # REQ-2000
                 limit=plan.limit,
                 with_payload=True,
                 with_vectors=vectors,
+                timeout=read_limit(),
             )
             docs = [document(p) for p in response.points]
             # Qdrant chose the nearest points through its own index, as a replica's index does.
@@ -696,6 +705,7 @@ class QdrantDriver(DirectDriver):  # REQ-2000
                 offset=offset,
                 with_payload=True,
                 with_vectors=vectors,
+                timeout=read_limit(),
             )
             docs.extend(document(p) for p in points)
             if offset is None or (plan.limit is not None and len(docs) >= plan.limit):

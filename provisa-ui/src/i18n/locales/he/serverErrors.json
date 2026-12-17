@@ -1110,6 +1110,29 @@
       "run_started": "ההטמעה של {{column}} התחילה",
       "was_paused": "ההטמעה של {{column}} הושהתה",
       "was_resumed": "ההטמעה של {{column}} חודשה"
+    },
+    "entity": {
+      "library_table_source": "הטבלה {{table}} היא טבלת ספרייה, ולכן העמודה {{column}} אינה יכולה להיות מקור של ישות: אין בה רשומות של המונח.",
+      "library_grounding_only": "המונח {{term}} מעוגן רק בטבלאות ספרייה ({{tables}}): אין בהן רשומות שלו, ולכן הוא אינו יכול להיות ישות. תחילה יש לעגן אותו בטבלה שמכילה את הרשומות שלו."
+    },
+    "channel": {
+      "already_invited": "ל-{{invitee}} כבר יש הזמנה ל-#{{channel}}",
+      "already_member": "{{invitee}} כבר חבר ב-#{{channel}}",
+      "archived": "#{{channel}} נמצא בארכיון ומיועד לקריאה בלבד",
+      "invitation_not_found": "אין לך הזמנה ממתינה לערוץ {{invitation}}",
+      "invitee_not_in_org": "{{invitee}} אינו בארגון הזה: ערוץ מזמין רק אנשים מהארגון שלו",
+      "name_invalid": "זה אינו שם ערוץ: {{name}}. השתמשו באותיות קטנות, ספרות, '-' ו-'_'",
+      "name_taken": "#{{channel}} כבר קיים",
+      "not_a_member": "{{member}} אינו חבר ב-#{{channel}}",
+      "not_found": "אין ערוץ #{{channel}}",
+      "owner_cannot_be_removed": "הבעלים של #{{channel}} עוזב אותו במקום להסיר את עצמו",
+      "owner_only": "רק הבעלים של #{{channel}} רשאי לעשות זאת",
+      "parameter_invalid": "פרמטר של פרסום הוא מחרוזת, מספר, ערך בוליאני או null",
+      "question_required": "פרסום מציין מה הוא שואל",
+      "read_only": "#{{channel}} לקריאה בלבד: הבעלים שלו עזב, ומנהל צריך למנות בעלים חדש",
+      "role_required": "ציינו את התפקיד שבו ייקראו הפרסומים",
+      "sign_in_required": "היכנסו כדי להשתמש בערוצים",
+      "statement_required": "פרסום כולל את המשפט שהריץ"
     }
   }
 }

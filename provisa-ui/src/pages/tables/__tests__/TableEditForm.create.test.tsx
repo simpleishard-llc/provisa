@@ -178,7 +178,7 @@ describe("TableEditForm creating a table (REQ-2109)", () => {
       (registrationInput(table, registration, null).columns as Record<string, unknown>[]).at(-1);
     expect(sent(supplied)).toMatchObject({ suppliedTags: ["natural_language"] });
 
-    const input = screen.getByRole("textbox", { name: "Natural language columns" });
+    const input = screen.getByRole("combobox", { name: "Natural language columns" });
     fireEvent.keyDown(input, { key: "Backspace", code: "Backspace" });
     const removed = setEditingTable.mock.calls[0][0] as RegisteredTable;
     expect(sent(removed)).toMatchObject({ suppliedTags: [] });

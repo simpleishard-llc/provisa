@@ -21,20 +21,16 @@ import { generateKeyPairSync, verify } from "node:crypto";
 import path from "node:path";
 import { formPost } from "../test-utils/siteD1";
 
-// prettier-ignore
-// @ts-expect-error plain ESM outside the UI's tsconfig
 import { onRequestPost as register } from "../../../site/functions/api/register.js";
-// prettier-ignore
-// @ts-expect-error plain ESM outside the UI's tsconfig
-import { onRequestGet as registerConfirm } from "../../../site/functions/api/register/confirm.js";
-// prettier-ignore
-// @ts-expect-error plain ESM outside the UI's tsconfig
+import {
+  onRequestGet as registerConfirmPage,
+  onRequestPost as registerConfirm,
+} from "../../../site/functions/api/register/confirm.js";
 import { onRequestPost as subscribe } from "../../../site/functions/api/subscribe.js";
-// prettier-ignore
-// @ts-expect-error plain ESM outside the UI's tsconfig
-import { onRequestGet as subscribeConfirm } from "../../../site/functions/api/subscribe/confirm.js";
-// prettier-ignore
-// @ts-expect-error plain ESM outside the UI's tsconfig
+import {
+  onRequestGet as subscribeConfirmPage,
+  onRequestPost as subscribeConfirm,
+} from "../../../site/functions/api/subscribe/confirm.js";
 import { canonicalPayload } from "../../../site/functions/_lib/license.js";
 
 const SITE = path.resolve(__dirname, "../../../site");
@@ -146,13 +142,34 @@ const REG = {
   machine_id: "m-123",
 };
 
-function post(handler: (c: unknown) => Promise<Response>, body: unknown) {
+function post(handler: typeof register, body: unknown) {
   return handler({ request: formPost("https://provisa.dev/api/x", body), env });
 }
 
-function get(handler: (c: unknown) => Promise<Response>, route: string, token: string) {
+// Opening the emailed link: what a person, a mail security scanner or a link previewer does.
+function open(handler: typeof register, route: string, token: string) {
   const request = new Request(`https://provisa.dev/api/${route}/confirm?token=${token}`);
   return handler({ request, env });
+}
+
+// Pressing Confirm on the page the link opens: the form POSTs the token.
+function click(handler: typeof register, route: string, token: string) {
+  const request = new Request(`https://provisa.dev/api/${route}/confirm`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ token }).toString(),
+  });
+  return handler({ request, env });
+}
+
+// The page's single form: POST to the confirm route with the token, and one Confirm button.
+function expectConfirmForm(body: string, route: string, token: string) {
+  const forms = body.match(/<form\b[^>]*>/g) ?? [];
+  expect(forms).toHaveLength(1);
+  expect(forms[0]).toMatch(/method="post"/i);
+  expect(forms[0]).toContain(`action="/api/${route}/confirm"`);
+  expect(body).toContain(`<input type="hidden" name="token" value="${token}">`);
+  expect(body.match(/<button\b[^>]*>Confirm<\/button>/g)).toHaveLength(1);
 }
 
 function row(table: string, where = "1=1") {
@@ -251,7 +268,7 @@ describe("REQ-1793 POST /api/register", () => {
     await post(register, REG);
     expect(db.prepare("SELECT count(*) c FROM license_registrations").get()).toEqual({ c: 1 });
     expect(row("license_registrations").token).not.toBe(first);
-    expect((await get(registerConfirm, "register", first)).status).toBe(404);
+    expect((await click(registerConfirm, "register", first)).status).toBe(404);
   });
 
   it("reports a failed confirmation email as an error", async () => {
@@ -260,18 +277,62 @@ describe("REQ-1793 POST /api/register", () => {
   });
 });
 
-describe("REQ-1793 GET /api/register/confirm", () => {
+describe("REQ-1793 GET and POST /api/register/confirm", () => {
   async function registered() {
     await post(register, { ...REG, phone: "555-0100" });
     resend.sent.length = 0;
+    resend.calls.length = 0;
     return row("license_registrations").token as string;
   }
+
+  it("opening the link changes nothing: no license is signed or sent, and the page asks for a click", async () => {
+    const token = await registered();
+    const res = await open(registerConfirmPage, "register", token);
+    expect(res.status).toBe(200);
+    expectConfirmForm(await res.text(), "register", token);
+    expect(row("license_registrations").confirmed_at).toBeNull();
+    expect(resend.calls).toEqual([]);
+    expect(resend.sent).toHaveLength(0);
+  });
+
+  it("opening the link with the release box ticked adds no contact", async () => {
+    await post(register, { ...REG, releases: true });
+    resend.calls.length = 0;
+    const token = row("license_registrations").token as string;
+    await open(registerConfirmPage, "register", token);
+    await open(registerConfirmPage, "register", token);
+    expect(resend.calls).toEqual([]);
+    expect(row("release_signups").confirmed_at).toBeNull();
+    expect(row("license_registrations").confirmed_at).toBeNull();
+  });
+
+  it("opening a malformed, unknown or expired link shows the error without a Confirm button", async () => {
+    const token = await registered();
+    expect((await open(registerConfirmPage, "register", "abc")).status).toBe(400);
+    expect((await open(registerConfirmPage, "register", "0".repeat(64))).status).toBe(404);
+    ageRow("license_registrations", 49);
+    const res = await open(registerConfirmPage, "register", token);
+    expect(res.status).toBe(410);
+    expect(await res.text()).not.toContain("<form");
+    expect(resend.calls).toEqual([]);
+  });
+
+  it("opening an already confirmed link says so without a Confirm button", async () => {
+    const token = await registered();
+    await click(registerConfirm, "register", token);
+    resend.calls.length = 0;
+    const res = await open(registerConfirmPage, "register", token);
+    const body = await res.text();
+    expect(body).toContain("Already confirmed");
+    expect(body).not.toContain("<form");
+    expect(resend.calls).toEqual([]);
+  });
 
   it("signs the license and emails it as license.json only on click", async () => {
     const token = await registered();
     expect(resend.sent).toHaveLength(0);
 
-    const res = await get(registerConfirm, "register", token);
+    const res = await click(registerConfirm, "register", token);
     expect(res.status).toBe(200);
     expect(await res.text()).toContain("Registration confirmed");
     expect(row("license_registrations").confirmed_at).not.toBeNull();
@@ -313,16 +374,16 @@ describe("REQ-1793 GET /api/register/confirm", () => {
   it("omits phone from the license when none was given", async () => {
     await post(register, REG);
     resend.sent.length = 0;
-    await get(registerConfirm, "register", row("license_registrations").token as string);
+    await click(registerConfirm, "register", row("license_registrations").token as string);
     const license = JSON.parse(Buffer.from(resend.sent[0].attachments![0].content, "base64").toString("utf8"));
     expect(license).not.toHaveProperty("phone");
   });
 
   it("a second click does not send the license again", async () => {
     const token = await registered();
-    await get(registerConfirm, "register", token);
+    await click(registerConfirm, "register", token);
     resend.sent.length = 0;
-    const res = await get(registerConfirm, "register", token);
+    const res = await click(registerConfirm, "register", token);
     expect(res.status).toBe(200);
     expect(await res.text()).toContain("Already confirmed");
     expect(resend.sent).toHaveLength(0);
@@ -331,7 +392,7 @@ describe("REQ-1793 GET /api/register/confirm", () => {
   it("refuses a link older than 48 hours and sends nothing", async () => {
     const token = await registered();
     ageRow("license_registrations", 49);
-    const res = await get(registerConfirm, "register", token);
+    const res = await click(registerConfirm, "register", token);
     expect(res.status).toBe(410);
     expect(resend.sent).toHaveLength(0);
     expect(row("license_registrations").confirmed_at).toBeNull();
@@ -340,30 +401,30 @@ describe("REQ-1793 GET /api/register/confirm", () => {
   it("accepts a link just inside 48 hours", async () => {
     const token = await registered();
     ageRow("license_registrations", 47);
-    expect((await get(registerConfirm, "register", token)).status).toBe(200);
+    expect((await click(registerConfirm, "register", token)).status).toBe(200);
   });
 
   it("refuses a malformed and an unknown token", async () => {
     await registered();
-    expect((await get(registerConfirm, "register", "abc")).status).toBe(400);
-    expect((await get(registerConfirm, "register", "0".repeat(64))).status).toBe(404);
+    expect((await click(registerConfirm, "register", "abc")).status).toBe(400);
+    expect((await click(registerConfirm, "register", "0".repeat(64))).status).toBe(404);
     expect(resend.sent).toHaveLength(0);
   });
 
   it("a failed license email leaves the registration unconfirmed so the link can be retried", async () => {
     const token = await registered();
     resend.failEmail = true;
-    expect((await get(registerConfirm, "register", token)).status).toBe(502);
+    expect((await click(registerConfirm, "register", token)).status).toBe(502);
     expect(row("license_registrations").confirmed_at).toBeNull();
     resend.failEmail = false;
-    expect((await get(registerConfirm, "register", token)).status).toBe(200);
+    expect((await click(registerConfirm, "register", token)).status).toBe(200);
     expect(resend.sent).toHaveLength(1);
   });
 
   it("a signing failure sends no license", async () => {
     const token = await registered();
     env.LICENSE_PRIVATE_KEY_PKCS8_B64 = "AAAA";
-    expect((await get(registerConfirm, "register", token)).status).toBe(500);
+    expect((await click(registerConfirm, "register", token)).status).toBe(500);
     expect(resend.sent).toHaveLength(0);
     expect(row("license_registrations").confirmed_at).toBeNull();
   });
@@ -419,7 +480,7 @@ describe("REQ-2362 POST /api/subscribe", () => {
     const first = linkToken(resend.sent[0]);
     await post(subscribe, { name: "Ada", email: "ada@example.com" });
     expect(db.prepare("SELECT count(*) c FROM release_signups").get()).toEqual({ c: 1 });
-    expect((await get(subscribeConfirm, "subscribe", first)).status).toBe(404);
+    expect((await click(subscribeConfirm, "subscribe", first)).status).toBe(404);
   });
 
   it("reports a failed confirmation email as an error", async () => {
@@ -428,17 +489,53 @@ describe("REQ-2362 POST /api/subscribe", () => {
   });
 });
 
-describe("REQ-2362 GET /api/subscribe/confirm", () => {
+describe("REQ-2362 GET and POST /api/subscribe/confirm", () => {
   async function signedUp() {
     await post(subscribe, { name: "Ada", email: "ada@example.com" });
     resend.sent.length = 0;
     return row("release_signups").token as string;
   }
 
+  it("opening the link changes nothing: no contact, no segment, nothing saved, and the page asks for a click", async () => {
+    const token = await signedUp();
+    resend.calls.length = 0;
+    const res = await open(subscribeConfirmPage, "subscribe", token);
+    expect(res.status).toBe(200);
+    expectConfirmForm(await res.text(), "subscribe", token);
+    await open(subscribeConfirmPage, "subscribe", token);
+    expect(row("release_signups").confirmed_at).toBeNull();
+    expect(resend.calls).toEqual([]);
+    expect(resend.contacts.size).toBe(0);
+    expect(resend.inSegment("ada@example.com")).toBe(false);
+    expect(resend.sent).toHaveLength(0);
+  });
+
+  it("opening a malformed, unknown or expired link shows the error without a Confirm button", async () => {
+    const token = await signedUp();
+    resend.calls.length = 0;
+    expect((await open(subscribeConfirmPage, "subscribe", "abc")).status).toBe(400);
+    expect((await open(subscribeConfirmPage, "subscribe", "0".repeat(64))).status).toBe(404);
+    ageRow("release_signups", 49);
+    const res = await open(subscribeConfirmPage, "subscribe", token);
+    expect(res.status).toBe(410);
+    expect(await res.text()).not.toContain("<form");
+    expect(resend.calls).toEqual([]);
+  });
+
+  it("opening an already confirmed link says so without a Confirm button", async () => {
+    const token = await signedUp();
+    await click(subscribeConfirm, "subscribe", token);
+    resend.calls.length = 0;
+    const body = await (await open(subscribeConfirmPage, "subscribe", token)).text();
+    expect(body).toContain("already confirmed");
+    expect(body).not.toContain("<form");
+    expect(resend.calls).toEqual([]);
+  });
+
   it("adds the address to the release segment on click", async () => {
     const token = await signedUp();
     expect(resend.inSegment("ada@example.com")).toBe(false);
-    const res = await get(subscribeConfirm, "subscribe", token);
+    const res = await click(subscribeConfirm, "subscribe", token);
     expect(res.status).toBe(200);
     expect(resend.inSegment("ada@example.com")).toBe(true);
     expect(resend.contacts.get("ada@example.com")).toEqual({ first_name: "Ada", unsubscribed: false });
@@ -447,7 +544,7 @@ describe("REQ-2362 GET /api/subscribe/confirm", () => {
 
   it("re-subscribes an existing contact that had unsubscribed", async () => {
     resend.contacts.set("ada@example.com", { unsubscribed: true });
-    await get(subscribeConfirm, "subscribe", await signedUp());
+    await click(subscribeConfirm, "subscribe", await signedUp());
     expect(resend.contacts.get("ada@example.com")!.unsubscribed).toBe(false);
     expect(resend.inSegment("ada@example.com")).toBe(true);
   });
@@ -455,7 +552,7 @@ describe("REQ-2362 GET /api/subscribe/confirm", () => {
   it("refuses a link older than 48 hours and adds nothing", async () => {
     const token = await signedUp();
     ageRow("release_signups", 49);
-    expect((await get(subscribeConfirm, "subscribe", token)).status).toBe(410);
+    expect((await click(subscribeConfirm, "subscribe", token)).status).toBe(410);
     expect(resend.inSegment("ada@example.com")).toBe(false);
     expect(row("release_signups").confirmed_at).toBeNull();
   });
@@ -463,29 +560,31 @@ describe("REQ-2362 GET /api/subscribe/confirm", () => {
   it("accepts a link just inside 48 hours", async () => {
     const token = await signedUp();
     ageRow("release_signups", 47);
-    expect((await get(subscribeConfirm, "subscribe", token)).status).toBe(200);
+    expect((await click(subscribeConfirm, "subscribe", token)).status).toBe(200);
     expect(resend.inSegment("ada@example.com")).toBe(true);
   });
 
   it("refuses a malformed and an unknown token", async () => {
     await signedUp();
-    expect((await get(subscribeConfirm, "subscribe", "abc")).status).toBe(400);
-    expect((await get(subscribeConfirm, "subscribe", "0".repeat(64))).status).toBe(404);
+    expect((await click(subscribeConfirm, "subscribe", "abc")).status).toBe(400);
+    expect((await click(subscribeConfirm, "subscribe", "0".repeat(64))).status).toBe(404);
+    const noBody = new Request("https://provisa.dev/api/subscribe/confirm", { method: "POST" });
+    expect((await subscribeConfirm({ request: noBody, env })).status).toBe(400);
     expect(resend.calls.filter((c) => c.includes("/contacts"))).toEqual([]);
   });
 
   it("a Resend failure leaves the signup unconfirmed", async () => {
     const token = await signedUp();
     resend.failSegment = true;
-    expect((await get(subscribeConfirm, "subscribe", token)).status).toBe(502);
+    expect((await click(subscribeConfirm, "subscribe", token)).status).toBe(502);
     expect(row("release_signups").confirmed_at).toBeNull();
   });
 
   it("a second click does not add again", async () => {
     const token = await signedUp();
-    await get(subscribeConfirm, "subscribe", token);
+    await click(subscribeConfirm, "subscribe", token);
     resend.calls.length = 0;
-    const res = await get(subscribeConfirm, "subscribe", token);
+    const res = await click(subscribeConfirm, "subscribe", token);
     expect(await res.text()).toContain("already confirmed");
     expect(resend.calls).toEqual([]);
   });
@@ -504,7 +603,7 @@ describe("REQ-2362 release box on the license form", () => {
     expect(resend.sent).toHaveLength(1); // the license confirmation only
     expect(resend.inSegment("ada@example.com")).toBe(false);
 
-    const res = await get(registerConfirm, "register", lic.token as string);
+    const res = await click(registerConfirm, "register", lic.token as string);
     expect(res.status).toBe(200);
     expect(resend.inSegment("ada@example.com")).toBe(true);
     expect(row("release_signups").confirmed_at).not.toBeNull();
@@ -513,7 +612,7 @@ describe("REQ-2362 release box on the license form", () => {
   it("unticked: nothing is stored and the address never joins the segment", async () => {
     await post(register, REG);
     expect(db.prepare("SELECT count(*) c FROM release_signups").get()).toEqual({ c: 0 });
-    await get(registerConfirm, "register", row("license_registrations").token as string);
+    await click(registerConfirm, "register", row("license_registrations").token as string);
     expect(resend.inSegment("ada@example.com")).toBe(false);
     expect(resend.calls.filter((c) => c.includes("/contacts"))).toEqual([]);
   });
@@ -526,14 +625,14 @@ describe("REQ-2362 release box on the license form", () => {
   it("a license link past 48 hours adds nothing to the segment", async () => {
     await post(register, { ...REG, releases: true });
     ageRow("license_registrations", 49);
-    await get(registerConfirm, "register", row("license_registrations").token as string);
+    await click(registerConfirm, "register", row("license_registrations").token as string);
     expect(resend.inSegment("ada@example.com")).toBe(false);
   });
 
   it("a segment failure still confirms the license and reports the signup as failed", async () => {
     await post(register, { ...REG, releases: true });
     resend.failSegment = true;
-    const res = await get(registerConfirm, "register", row("license_registrations").token as string);
+    const res = await click(registerConfirm, "register", row("license_registrations").token as string);
     expect(res.status).toBe(502);
     expect(await res.text()).toContain("couldn't add you to release emails");
     expect(row("license_registrations").confirmed_at).not.toBeNull();

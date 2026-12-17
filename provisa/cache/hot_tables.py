@@ -499,7 +499,11 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         if candidate is None or table_id in place.too_large:
             return
         count = await count_table_rows(
-            engine, candidate.table_name, candidate.schema, candidate.catalog
+            engine,
+            candidate.table_name,
+            candidate.schema,
+            candidate.catalog,
+            self._auto_threshold,
         )
         if count > self._auto_threshold:
             place.too_large.add(table_id)
@@ -593,14 +597,24 @@ def _registered(catalog: str, schema: str, table_name: str) -> exp.Table:
     return exp.table_(table_name, db=schema, catalog=catalog, quoted=True)
 
 
-async def count_table_rows(engine, table_name: str, schema: str, catalog: str) -> int:  # REQ-544
-    """SELECT COUNT(*) for auto-detection sizing, through the engine terminal."""
+async def count_table_rows(  # REQ-544, REQ-236
+    engine, table_name: str, schema: str, catalog: str, past: int
+) -> int:
+    """The table's rows for auto-detection sizing, through the engine terminal, counted no further
+    than ``past + 1``: sizing asks only whether the table holds more than ``past`` rows. A whole
+    ``COUNT(*)`` scanned the whole table, and DuckDB's postgres extension scans a large one on every
+    thread, a connection to the source each, past the source's pool size: a worker's start held
+    that many idle connections to the source through its first requests."""
     # In the bound engine's own table addressing and dialect — see HotTableManager.load_table.
+    rows = (
+        exp.select(exp.Literal.number(1))
+        .from_(_registered(catalog, schema, table_name))
+        .limit(past + 1)
+        .subquery("sized")
+    )
     res = await run_as_system(
         engine,
-        engine.engine_physical(
-            exp.select(exp.Count(this=exp.Star())).from_(_registered(catalog, schema, table_name))
-        ),
+        engine.engine_physical(exp.select(exp.Count(this=exp.Star())).from_(rows)),
         "hot-table load",
     )
     return res.rows[0][0] if res.rows else 0
@@ -623,7 +637,7 @@ async def detect_hot_tables_by_count(  # REQ-236
         if hot_overrides.get(table_name) is False:
             continue
         try:
-            count = await count_table_rows(engine, table_name, schema, catalog)
+            count = await count_table_rows(engine, table_name, schema, catalog, auto_threshold)
         # complexity-gate: allow-ble=1 reason="Best-effort hot-table auto-detection over a pluggable engine backend (Trino/DuckDB/…) whose COUNT(*) failure taxonomy is unbounded — any failure just leaves this one table non-hot and is logged; it must not abort sizing of the remaining candidates."
         except Exception:
             log.debug("COUNT(*) failed for hot-detect of %s; leaving non-hot", table_name)

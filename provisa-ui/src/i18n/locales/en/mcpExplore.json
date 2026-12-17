@@ -1,6 +1,5 @@
 {
   "mcpExplore": {
-    "title": "MCP",
     "intro": "Chat with an AI assistant that explores the catalog and runs SQL for you through the governed MCP tools that external agents use.",
     "roleNote": "Acting as role: {{role}}",
     "noRole": "(no role)",

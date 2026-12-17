@@ -36,6 +36,7 @@ import {
   useCombobox,
 } from "@mantine/core";
 import { DROPDOWN_LIMIT, TagsInput } from "../Select";
+import { usePublishedPicker } from "../../mcp/pickers";
 import { TriangleAlert, X } from "lucide-react";
 import type { KindInfo } from "../../api/entitlements";
 import { Tip } from "../Tip";
@@ -331,6 +332,15 @@ function LevelPicker({
     ? t(`entitlements.picker.${name}.chooseAbove`)
     : t(`entitlements.picker.${name}.${noneAbove ? "searchAll" : "search"}`);
   const isChosen = new Set(chosen);
+  // REQ-2115 (#434): published for Polly (mcp/pickers.ts): every choice of the level, named by its
+  // identifier as the chosen pills are (a short name repeats across domains and tables), and the
+  // ones chosen.
+  usePublishedPicker(inputId, {
+    multiple: true,
+    searchable: true,
+    options: groups.flatMap((g) => g.options.map((o) => ({ value: o.id, label: o.id, disabled }))),
+    selected: chosen,
+  });
 
   return (
     <>
@@ -385,6 +395,8 @@ function LevelPicker({
                       <Combobox.Option
                         key={o.id}
                         value={o.id}
+                        // Named by its identifier, as Polly reads it (mcp/pickers.ts).
+                        aria-label={o.id}
                         active={isChosen.has(o.id)}
                         aria-selected={isChosen.has(o.id)}
                         data-testid={`${testId}-option-${o.id}`}

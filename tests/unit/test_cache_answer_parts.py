@@ -28,6 +28,7 @@ import fakeredis
 import pytest
 
 from provisa.cache.parts import (
+    HELD_ANSWER_BYTES,
     IN_FLIGHT_TTL,
     Keep,
     ListRoot,
@@ -51,6 +52,12 @@ class _Metered(SharedRedis):
         self.maxmemory = maxmemory
         self.pushes: list[int] = []
         self.ranges: list[tuple[int, int]] = []
+        # Every command sent, by name: a pipeline is one ("pipeline").
+        self.sent: list[str] = []
+
+    def __getattr__(self, name: str) -> Any:
+        self.sent.append(name)
+        return super().__getattr__(name)
 
     @property
     def embedded(self) -> bool:
@@ -65,6 +72,7 @@ class _Metered(SharedRedis):
         return {"maxmemory": self.maxmemory, "used_memory": used}
 
     def pipeline(self, *args: Any, **kwargs: Any) -> Any:
+        self.sent.append("pipeline")
         pipe = super().pipeline(*args, **kwargs)
         rpush, lrange = pipe.rpush, pipe.lrange
 
@@ -131,6 +139,66 @@ async def test_each_root_list_lands_as_its_own_part_in_batches_and_streams_back(
     }
     # Read back in ranges of 2, never whole.
     assert redis.ranges == [(0, 1), (2, 3), (4, 5), (6, 6), (0, 1)]
+
+
+async def test_an_answer_the_cache_does_not_keep_is_held_in_the_process_while_it_fits():
+    """An answer that will not be kept and fits in one batch's room never reaches Redis: no
+    push, no range read, no delete. Its body is the landed answer's, byte for byte."""
+    roots = lambda: [  # noqa: E731
+        ListRoot("orders", _rows(3)),
+        ValueRoot("n", b"3"),
+        ListRoot("pets", _rows(0)),
+    ]
+    store, redis = _store()
+    parts = await PartsStore.open(store, TENANT, batch_rows=1, range_rows=1)
+    landed = await parts.land(roots())
+    want = await _body(landed)
+    await landed.finish(None)
+    redis.sent.clear()
+
+    landing = await parts.land(roots(), held_bytes=HELD_ANSWER_BYTES)
+    assert landing.complete and landing.held and landing.keys == []
+    assert await _body(landing) == want
+    assert await landing.finish(None) is False
+    assert redis.sent == []
+    assert json.loads(want) == {
+        "data": {"orders": [{"id": i} for i in range(3)], "n": 3, "pets": []}
+    }
+
+
+async def test_a_list_past_the_room_in_the_process_lands_and_so_does_every_later_one():
+    """The room is the answer's, not each list's: the list that passes it lands in its part, as
+    every list after it does, so what the process holds stays within the room."""
+    store, redis = _store()
+    parts = await PartsStore.open(store, TENANT, batch_rows=2, range_rows=2)
+    row = len(json.dumps({"id": 0}).encode())
+    landing = await parts.land(
+        [ListRoot("a", _rows(2)), ListRoot("b", _rows(3)), ListRoot("c", _rows(1))],
+        held_bytes=2 * row + 1,
+    )
+    assert landing.complete and landing.held
+    assert len(landing.keys) == 2  # b and c: a was held
+    assert [redis.client().llen(k) for k in landing.keys] == [3, 1]
+    assert json.loads(await _body(landing)) == {
+        "data": {
+            "a": [{"id": 0}, {"id": 1}],
+            "b": [{"id": 0}, {"id": 1}, {"id": 2}],
+            "c": [{"id": 0}],
+        }
+    }
+    assert await landing.finish(None) is False
+    assert _parts_keys(redis) == []
+
+
+async def test_an_answer_held_in_the_process_is_never_kept():
+    store, redis = _store()
+    parts = await PartsStore.open(store, TENANT)
+    landing = await parts.land([ListRoot("a", _rows(1)), ListRoot("b", _rows(5))], held_bytes=12)
+    await _body(landing)
+    with pytest.raises(RuntimeError, match="not kept"):
+        await landing.finish(Keep(key="answer:k", ttl=60))
+    assert _parts_keys(redis) == []
+    assert await parts.kept("answer:k") is None
 
 
 async def test_parts_not_kept_are_gone_once_the_body_is_sent():
