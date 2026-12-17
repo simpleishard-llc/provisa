@@ -557,7 +557,7 @@ describe("EntitiesPage", () => {
       "true",
     );
     const sectionsOf: Record<string, string[]> = {
-      overview: ["entity-read-party", "entity-scan-detail-party"],
+      overview: ["entity-read-party", "entity-defined", "entity-scan-detail-party"],
       sources: ["entity-groundings", "entity-canonical"],
       matching: [
         "entity-normalization",

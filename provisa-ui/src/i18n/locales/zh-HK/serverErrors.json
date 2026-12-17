@@ -1110,6 +1110,10 @@
       "run_started": "已啟動 {{column}} 的嵌入",
       "was_paused": "已暫停 {{column}} 的嵌入",
       "was_resumed": "已恢復 {{column}} 的嵌入"
+    },
+    "entity": {
+      "library_table_source": "表 {{table}} 是資料庫表，因此欄 {{column}} 不能作為實體來源：它不包含該術語的記錄。",
+      "library_grounding_only": "術語 {{term}} 僅關聯到資料庫表（{{tables}}）：這些表不包含它的記錄，因此它不能成為實體。請先將它關聯到包含其記錄的表。"
     }
   }
 }

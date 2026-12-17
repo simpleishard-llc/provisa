@@ -1110,6 +1110,10 @@
       "run_started": "De embedding van {{column}} is gestart",
       "was_paused": "De embedding van {{column}} is gepauzeerd",
       "was_resumed": "De embedding van {{column}} is hervat"
+    },
+    "entity": {
+      "library_table_source": "Tabel {{table}} is een bibliotheektabel, dus kolom {{column}} kan geen entiteitsbron zijn: deze bevat geen records van de term.",
+      "library_grounding_only": "Term {{term}} is alleen verankerd in bibliotheektabellen ({{tables}}): die bevatten geen records ervan, dus het kan geen entiteit zijn. Veranker het eerst aan een tabel die de records bevat."
     }
   }
 }

@@ -1110,6 +1110,10 @@
       "run_started": "L'embedding de {{column}} a été lancé",
       "was_paused": "L'embedding de {{column}} a été mis en pause",
       "was_resumed": "L'embedding de {{column}} a été repris"
+    },
+    "entity": {
+      "library_table_source": "La table {{table}} est une table de bibliothèque, la colonne {{column}} ne peut donc pas être une source d'entité : elle ne contient aucun enregistrement du terme.",
+      "library_grounding_only": "Le terme {{term}} n'est ancré que dans des tables de bibliothèque ({{tables}}) : elles ne contiennent aucun enregistrement de ce terme, il ne peut donc pas être une entité. Ancrez-le d'abord à une table qui contient ses enregistrements."
     }
   }
 }

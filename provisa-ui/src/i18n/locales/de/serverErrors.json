@@ -1110,6 +1110,10 @@
       "run_started": "Das Embedding von {{column}} wurde gestartet",
       "was_paused": "Das Embedding von {{column}} wurde pausiert",
       "was_resumed": "Das Embedding von {{column}} wurde fortgesetzt"
+    },
+    "entity": {
+      "library_table_source": "Tabelle {{table}} ist eine Bibliothekstabelle, daher kann Spalte {{column}} keine Entitätsquelle sein: Sie enthält keine Datensätze des Begriffs.",
+      "library_grounding_only": "Begriff {{term}} ist nur in Bibliothekstabellen verankert ({{tables}}): Sie enthalten keine Datensätze davon, daher kann er keine Entität sein. Verankern Sie ihn zuerst in einer Tabelle, die seine Datensätze enthält."
     }
   }
 }

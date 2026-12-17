@@ -35,6 +35,8 @@
     "citationsLabel": "Cita",
     "neededForCoverage": "Obligatoria",
     "definitionLabel": "Fuente de la definición",
-    "definitionDesc": "El documento y la sección que definen esta etiqueta. Una cita para una asignación va en esa asignación."
+    "definitionDesc": "El documento y la sección que definen esta etiqueta. Una cita para una asignación va en esa asignación.",
+    "definedLoading": "Cargando las secciones que lo definen…",
+    "definedNone": "Ninguna sección de documento lo define todavía"
   }
 }

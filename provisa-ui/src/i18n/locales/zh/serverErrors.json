@@ -1110,6 +1110,10 @@
       "run_started": "已启动 {{column}} 的嵌入",
       "was_paused": "已暂停 {{column}} 的嵌入",
       "was_resumed": "已恢复 {{column}} 的嵌入"
+    },
+    "entity": {
+      "library_table_source": "表 {{table}} 是资料库表，因此列 {{column}} 不能作为实体来源：它不包含该术语的记录。",
+      "library_grounding_only": "术语 {{term}} 仅关联到资料库表（{{tables}}）：这些表不包含它的记录，因此它不能成为实体。请先将它关联到包含其记录的表。"
     }
   }
 }
