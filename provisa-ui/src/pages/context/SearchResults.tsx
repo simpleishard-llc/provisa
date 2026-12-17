@@ -18,6 +18,7 @@ import { Badge, Button, Group, Highlight, Loader, Table, Text } from "@mantine/c
 import {
   NOT_SEARCHED_REASONS,
   keywordsOf,
+  type HitDocument,
   type NotSearched,
   type SearchColumn,
   type SearchHit,
@@ -79,8 +80,25 @@ export function SearchProgress({ search }: { search: StreamedSearch }) {
 const placeText = (p: { domain: string; table: string; column: string }) =>
   `${p.domain} · ${p.table} · ${p.column}`;
 
-/** A result's domain, table and column, each a link to its own page. */
+/** A library document's result: its document and its section, by heading or else by page
+ *  (REQ-2282, amended 2026-12-17). */
+function documentText(document: HitDocument, t: (key: string, o?: object) => string): string {
+  const section =
+    document.heading ??
+    (document.page === null ? null : t("searchPage.page", { page: document.page }));
+  return [document.title, section].filter((part) => part !== null).join(" · ");
+}
+
+/** A result's domain, table and column, each a link to its own page; a document's result names its
+ *  document and section. */
 function HitPlace({ hit, column }: { hit: SearchHit; column: SearchColumn | undefined }) {
+  const { t } = useTranslation();
+  if (hit.document !== undefined)
+    return (
+      <Text size="sm" component="span" data-testid="search-document">
+        {documentText(hit.document, t)}
+      </Text>
+    );
   // Untagged since the search's columns were read: its names, without their pages.
   if (column === undefined) return <>{placeText(hit)}</>;
   return (
@@ -173,7 +191,11 @@ export function SearchResults({
       testId="search-results"
       rows={hits}
       columns={[
-        { key: "place", label: t("searchPage.columnPlace"), sortValue: placeText },
+        {
+          key: "place",
+          label: t("searchPage.columnPlace"),
+          sortValue: (h) => (h.document === undefined ? placeText(h) : documentText(h.document, t)),
+        },
         { key: "text", label: t("searchPage.columnText"), sortValue: (h) => h.snippet },
         {
           key: "foundBy",
