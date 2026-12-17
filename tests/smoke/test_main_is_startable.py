@@ -745,8 +745,11 @@ def test_cypher_over_bolt(instance: Instance):
 
 
 def test_sparql(instance: Instance):
+    # REQ-2163 (A TERM-BOUND COLUMN'S PROPERTY IS THE TERM'S): pets.name is grounded to the approved
+    # term pet (the demo's pet entity, config/provisa-install.yaml, REQ-2281), so SPARQL publishes it
+    # under the term's property IRI, not the table's own #name.
     query = (
-        f"SELECT ?name WHERE {{ ?p <http://localhost:{instance.api}/vocab/pet-store/pets#name> ?name }} "
+        f"SELECT ?name WHERE {{ ?p <http://localhost:{instance.api}/vocab/term/pet> ?name }} "
         "ORDER BY ?name"
     )
     resp = httpx.post(
