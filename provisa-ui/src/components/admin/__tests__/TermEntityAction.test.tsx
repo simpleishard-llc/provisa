@@ -196,7 +196,7 @@ describe("TermEntityAction", () => {
     expect(within(form).queryByTestId("term-entity-kind-rules-email_address")).toBeNull();
     await user.click(screen.getByTestId("term-entity-submit"));
     expect(api.createEntity).not.toHaveBeenCalled();
-    const rules = within(form).getByRole("textbox", { name: "e164_phone rules" });
+    const rules = within(form).getByRole("combobox", { name: "e164_phone rules" });
     expect(rules).toHaveAttribute("aria-invalid", "true");
     await user.click(rules);
     await user.click(screen.getByRole("option", { name: "Phone number (E.164)", hidden: true }));
@@ -410,7 +410,7 @@ describe("TermEntityAction", () => {
     ]);
     await user.click(offered[1]);
     // REQ-2281: a kind the requirement states no rules for asks for the entity's own.
-    await user.click(screen.getByRole("textbox", { name: "tax_idnt rules" }));
+    await user.click(screen.getByRole("combobox", { name: "tax_idnt rules" }));
     await user.click(screen.getByRole("option", { name: "Digits only", hidden: true }));
     await user.click(screen.getByTestId("term-entity-submit"));
     expect(api.createEntity).toHaveBeenCalledWith({
