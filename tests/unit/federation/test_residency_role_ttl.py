@@ -354,6 +354,8 @@ def wiring(monkeypatch):
             build_state="requested" if building else "failed" if failed else "idle",
             completed_at=built,
             current_at=built,  # never verified by a probe since its build
+            # The engine's native store (replica_store_backend above), where exists_in finds it.
+            built_store="postgres" if at is not None else None,
             last_error=None,
             partial=False,
             exists_in=lambda store: at is not None,
