@@ -7,19 +7,25 @@
 # NOTICE: Use of this software for training artificial intelligence or
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
-"""The 22 TPC-H queries, as the engine comparison sends them (REQ-2396, PostgreSQL as the engine
-against Trino).
+"""The queries of the engine comparison (REQ-2396, PostgreSQL as the engine against Trino): the 22
+TPC-H queries and a moderate-analytics set.
 
-Each query is the TPC-H specification's text with its validation substitution parameters, in
+Each TPC-H query is the TPC-H specification's text with its validation substitution parameters, in
 PostgreSQL's dialect (the dialect Provisa's SQL front ends read), with one change: query 15's view
 is a common table expression, since a client of Provisa creates no view. Every table is written
 ``{s}name``: Provisa reads it as ``tpch.name`` (the domain ``tpch``), the reference DuckDB as
 ``name``.
 
-The tables are split across two sources, so most joins cross them:
+The moderate-analytics set (``MODERATE``, numbered from 101) is the typical BI work the requirement
+names as moderate: filtered aggregates over a month or a quarter, top-N lists and small joins of
+the dimension tables, each over the same tables and each joining across the two sources. Every
+top-N list orders on a key after its measure, so its rows are one answer.
 
-* PostgreSQL: ``customer``, ``orders``, ``nation``, ``region``;
-* ClickHouse: ``lineitem``, ``part``, ``partsupp``, ``supplier``.
+The tables are split across two PostgreSQL databases (REQ-2396, amended 2026-12-15: two live
+PostgreSQL sources), so most joins cross them:
+
+* sales: ``customer``, ``orders``, ``nation``, ``region``;
+* supply: ``lineitem``, ``part``, ``partsupp``, ``supplier``.
 
 A query whose tables are all in one source is still sent and timed; the tables say which queries
 cross sources, and the findings rest on those.
@@ -31,18 +37,21 @@ from __future__ import annotations
 
 import re
 
-POSTGRESQL, CLICKHOUSE = "postgresql", "clickhouse"
+SALES, SUPPLY = "sales", "supply"
+SOURCES = (SALES, SUPPLY)
 
 PLACEMENT: dict[str, str] = {
-    "customer": POSTGRESQL,
-    "orders": POSTGRESQL,
-    "nation": POSTGRESQL,
-    "region": POSTGRESQL,
-    "lineitem": CLICKHOUSE,
-    "part": CLICKHOUSE,
-    "partsupp": CLICKHOUSE,
-    "supplier": CLICKHOUSE,
+    "customer": SALES,
+    "orders": SALES,
+    "nation": SALES,
+    "region": SALES,
+    "lineitem": SUPPLY,
+    "part": SUPPLY,
+    "partsupp": SUPPLY,
+    "supplier": SUPPLY,
 }
+
+TPCH, MODERATE_SET = "tpch", "moderate"
 
 QUERIES: dict[int, str] = {
     1: """
@@ -306,6 +315,107 @@ order by cntrycode
 """,
 }
 
+MODERATE: dict[int, str] = {
+    # a filtered aggregate: one month's revenue by order priority
+    101: """
+select o_orderpriority, count(*) as line_count,
+       sum(l_extendedprice * (1 - l_discount)) as revenue
+from {s}orders, {s}lineitem
+where l_orderkey = o_orderkey
+  and o_orderdate >= date '1995-06-01' and o_orderdate < date '1995-07-01'
+group by o_orderpriority
+order by o_orderpriority
+""",
+    # top-N: a quarter's ten best customers
+    102: """
+select c_custkey, c_name, sum(l_extendedprice * (1 - l_discount)) as revenue
+from {s}customer, {s}orders, {s}lineitem
+where c_custkey = o_custkey and l_orderkey = o_orderkey
+  and o_orderdate >= date '1996-01-01' and o_orderdate < date '1996-04-01'
+group by c_custkey, c_name
+order by revenue desc, c_custkey
+limit 10
+""",
+    # a small join: suppliers and their balances by region
+    103: """
+select r_name, count(*) as suppliers, sum(s_acctbal) as balance
+from {s}supplier, {s}nation, {s}region
+where s_nationkey = n_nationkey and n_regionkey = r_regionkey
+group by r_name
+order by r_name
+""",
+    # top-N: the parts most shipped to one nation in one month
+    104: """
+select p_partkey, p_name, sum(l_quantity) as quantity
+from {s}lineitem, {s}part, {s}orders, {s}customer, {s}nation
+where l_partkey = p_partkey and l_orderkey = o_orderkey and o_custkey = c_custkey
+  and c_nationkey = n_nationkey and n_name = 'GERMANY'
+  and l_shipdate >= date '1997-03-01' and l_shipdate < date '1997-04-01'
+group by p_partkey, p_name
+order by quantity desc, p_partkey
+limit 10
+""",
+    # a filtered aggregate: one market segment's revenue a day over one week
+    105: """
+select o_orderdate, count(distinct o_orderkey) as order_count,
+       sum(l_extendedprice * (1 - l_discount)) as revenue
+from {s}customer, {s}orders, {s}lineitem
+where c_custkey = o_custkey and l_orderkey = o_orderkey and c_mktsegment = 'AUTOMOBILE'
+  and o_orderdate >= date '1994-09-05' and o_orderdate < date '1994-09-12'
+group by o_orderdate
+order by o_orderdate
+""",
+    # a small join, top-N: Europe's twenty suppliers with the highest balances
+    106: """
+select s_suppkey, s_name, n_name, s_acctbal
+from {s}supplier, {s}nation, {s}region
+where s_nationkey = n_nationkey and n_regionkey = r_regionkey and r_name = 'EUROPE'
+order by s_acctbal desc, s_suppkey
+limit 20
+""",
+    # a filtered aggregate: the customers a ship mode served in one month
+    107: """
+select l_shipmode, count(distinct o_custkey) as customers
+from {s}lineitem, {s}orders
+where l_orderkey = o_orderkey
+  and l_shipdate >= date '1995-11-01' and l_shipdate < date '1995-12-01'
+group by l_shipmode
+order by l_shipmode
+""",
+    # a filtered aggregate: a quarter's average line price by region
+    108: """
+select r_name, avg(l_extendedprice) as avg_price, count(*) as line_count
+from {s}lineitem, {s}orders, {s}customer, {s}nation, {s}region
+where l_orderkey = o_orderkey and o_custkey = c_custkey and c_nationkey = n_nationkey
+  and n_regionkey = r_regionkey
+  and o_orderdate >= date '1993-04-01' and o_orderdate < date '1993-07-01'
+group by r_name
+order by r_name
+""",
+    # top-N: one week's most valuable orders with a line received late
+    109: """
+select o_orderkey, o_totalprice, count(*) as late_lines
+from {s}orders, {s}lineitem
+where l_orderkey = o_orderkey and l_receiptdate > l_commitdate
+  and o_orderdate >= date '1996-08-05' and o_orderdate < date '1996-08-12'
+group by o_orderkey, o_totalprice
+order by o_totalprice desc, o_orderkey
+limit 25
+""",
+    # a filtered aggregate: one brand's stock value by the supplier's nation
+    110: """
+select n_name, count(*) as offers, sum(ps_supplycost * ps_availqty) as stock_value
+from {s}partsupp, {s}part, {s}supplier, {s}nation
+where ps_partkey = p_partkey and ps_suppkey = s_suppkey and s_nationkey = n_nationkey
+  and p_brand = 'Brand#23'
+group by n_name
+order by n_name
+""",
+}
+
+#: Every query of the comparison, TPC-H's and the moderate set's.
+ALL: dict[int, str] = {**QUERIES, **MODERATE}
+
 _TABLE = re.compile(r"\{s\}([a-z]+)")
 
 
@@ -317,11 +427,20 @@ def fraction(scale: float) -> str:
 def text(number: int, schema: str, scale: float) -> str:
     """Query ``number`` with its tables in ``schema`` (``""`` for none) at scale factor ``scale``."""
     prefix = f"{schema}." if schema else ""
-    return QUERIES[number].replace("{s}", prefix).replace("{fraction}", fraction(scale)).strip()
+    return ALL[number].replace("{s}", prefix).replace("{fraction}", fraction(scale)).strip()
+
+
+def query_set(number: int) -> str:
+    """Which set a query is of: TPC-H's or the moderate-analytics set."""
+    return MODERATE_SET if number in MODERATE else TPCH
+
+
+def label(number: int) -> str:
+    return f"M{number}" if number in MODERATE else f"Q{number}"
 
 
 def tables_of(number: int) -> frozenset[str]:
-    return frozenset(_TABLE.findall(QUERIES[number]))
+    return frozenset(_TABLE.findall(ALL[number]))
 
 
 def sources_of(number: int) -> frozenset[str]:

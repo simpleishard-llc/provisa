@@ -19,9 +19,9 @@
 # with it and one or two without, the many parents, every statement's plan, the pool sizes and three rounds
 # of the table by CPUs. nested_rounds.py makes its tables. "raw" is raw_bench.py: Provisa's HTTP
 # GraphQL read against the statement it sent PostgreSQL, run straight against PostgreSQL by pgbench.
-# "engines" is engine_bench.py: the 22 TPC-H queries over a PostgreSQL and a ClickHouse source,
-# through Provisa on PostgreSQL as the engine and on Trino, at the scale factor --scale (1 or 10;
-# one VM a scale: --machine n2-standard-32).
+# "engines" is engine_bench.py: the 22 TPC-H queries and a moderate-analytics set over two
+# PostgreSQL sources read live, through Provisa on PostgreSQL as the engine and on Trino, at the
+# scale factor --scale (1 or 10; one VM a scale: --machine n2-standard-32).
 # "raw-sources" is raw_sources.py, the same on MySQL, SQL Server and Oracle as direct sources and on
 # PostgreSQL as the engine, one step a target (SQL Server's and Oracle's figures stay internal).
 # "cores" is the smoke of every core used (REQ-2396, amended 2026-12-15; cores.py): the flat timing
