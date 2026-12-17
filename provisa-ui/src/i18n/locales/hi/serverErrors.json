@@ -643,7 +643,9 @@
       "federation_role_unknown": "फ़ेडरेशन भूमिका '{{role}}' इस संगठन की भूमिका नहीं है",
       "columns_unknown_key": "कॉलम सेटिंग नहीं: {{fields}}",
       "default_read_roles_invalid": "डिफ़ॉल्ट पठन भूमिकाएँ भूमिका आईडी की सूची होनी चाहिए",
-      "default_read_roles_unknown": "इस संगठन की भूमिका नहीं: {{roles}}"
+      "default_read_roles_unknown": "इस संगठन की भूमिका नहीं: {{roles}}",
+      "approval_hook_remember": "याद रखे गए अनुमोदन ({{field}}) 0 (बंद) या 1 से 60 तक सेकंड की संख्या लेते हैं।",
+      "approval_hook_not_configured": "कोई अनुमोदन हुक कॉन्फ़िगर नहीं है (auth.approval_hook), इसलिए याद रखने के लिए कोई अनुमोदन नहीं है।"
     },
     "setup": {
       "admin_credentials_required": "admin_username और admin_password आवश्यक हैं",

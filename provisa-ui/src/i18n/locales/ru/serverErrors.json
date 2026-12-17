@@ -643,7 +643,9 @@
       "federation_role_unknown": "Роль федерации '{{role}}' не является ролью этой организации",
       "columns_unknown_key": "Не настройка столбцов: {{fields}}",
       "default_read_roles_invalid": "Роли чтения по умолчанию должны быть списком идентификаторов ролей",
-      "default_read_roles_unknown": "Не роль этой организации: {{roles}}"
+      "default_read_roles_unknown": "Не роль этой организации: {{roles}}",
+      "approval_hook_remember": "Запоминание одобрений ({{field}}) принимает 0 (выключено) или число секунд от 1 до 60.",
+      "approval_hook_not_configured": "Хук одобрения не настроен (auth.approval_hook), поэтому запоминать нечего."
     },
     "setup": {
       "admin_credentials_required": "требуются admin_username и admin_password",
