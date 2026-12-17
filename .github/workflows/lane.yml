@@ -368,6 +368,12 @@ jobs:
         if: inputs.python-runtime-wheels
         uses: ./.github/actions/python-runtime-wheels
 
+      # Docker Hub refuses anonymous pulls from shared runner addresses (run 49896646439): the
+      # action points the daemon at mirror.gcr.io, which needs no account. Before any step that
+      # loads or pulls an image, since it restarts the daemon.
+      - name: Docker Hub registry mirror
+        uses: ./.github/actions/dockerhub-mirror
+
       # Images this lane pulled last time, so a run is not dominated by pulls. Keyed on the compose
       # files: a changed image tag or digest pin is a new key. REQ-1989: the key names no branch, and only main
       # and release/* save one (Cache images below), so a feature, fix or merge/* run restores
