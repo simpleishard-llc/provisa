@@ -154,6 +154,21 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("reflib-collection-skipped")).toContainText(
       "copy-of-retention.md",
     );
+    // The list fits its card beside the panel, and no scan badge is cut.
+    const fit = await page.evaluate(() => {
+      const card = document.querySelector("[data-testid='reflib-collections']")!;
+      const table = document.querySelector("[data-testid='reflib-collections-table']")!;
+      const badges = [...document.querySelectorAll("[data-testid^='reflib-scan-']")];
+      return {
+        over: table.getBoundingClientRect().right - card.getBoundingClientRect().right,
+        cut: badges.filter((b) => {
+          const label = b.querySelector(".mantine-Badge-label") ?? b;
+          return label.scrollWidth > label.clientWidth;
+        }).length,
+      };
+    });
+    expect(fit.over, "the folders list is wider than its card").toBeLessThanOrEqual(0.5);
+    expect(fit.cut, "scan badges cut short").toBe(0);
     await testInfo.attach(`library-folder-panel-${width}.png`, {
       body: await page.screenshot(),
       contentType: "image/png",

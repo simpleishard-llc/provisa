@@ -90,13 +90,14 @@ export function LibraryCollectionList({
                 style={{ cursor: "pointer" }}
                 onClick={() => onSelect(c.id)}
               >
-                <Table.Td>
-                  <Text size="sm" fw={600}>
+                {/* The title column takes what the others leave, its lines cut to it. */}
+                <Table.Td style={{ maxWidth: 0, width: "100%" }}>
+                  <Text size="sm" fw={600} truncate="end">
                     {c.title}
                   </Text>
-                  {/* Where it reads from, under its title: one line, cut with its whole in the tip. */}
+                  {/* Where it reads from, under its title, with its whole in the tip. */}
                   <Tip text={collectionSource(c)}>
-                    <Text size="xs" c="dimmed" ff="monospace" truncate="end" maw={360}>
+                    <Text size="xs" c="dimmed" ff="monospace" truncate="end">
                       {collectionSource(c)}
                     </Text>
                   </Tip>
