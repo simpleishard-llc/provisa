@@ -7,7 +7,7 @@
     "tables": "Tabelas",
     "all": "Todos",
     "helpFound": "Um resultado é encontrado por significado, por palavra-chave ou por ambos. Os resultados e sua ordem são os de provisa.search_text, que o Polly, os clientes MCP e o SQL também usam.",
-    "helpTag": "Somente as colunas marcadas com natural_language são pesquisadas, e somente como sua função as lê.",
+    "helpTag": "As colunas marcadas com natural_language e os documentos da biblioteca que você pode ler são pesquisados, e somente como sua função os lê.",
     "prompt": "Digite uma pergunta e pressione Enter.",
     "searching": "Pesquisando…",
     "running": "Pesquisando. Ainda em execução: {{sources}}",
@@ -16,15 +16,15 @@
     "library": "Biblioteca de documentos",
     "newResults_one": "{{count}} resultado novo",
     "newResults_other": "{{count}} resultados novos",
-    "newResults_many": "{{count}} resultados novos",
     "nothingFound": "Nada do que você pode ler corresponde a esta pergunta.",
     "columnPlace": "Encontrado em",
+    "page": "Página {{page}}",
     "columnText": "Texto",
     "columnFoundBy": "Encontrado por",
     "columnEntities": "Menções",
     "meaning": "Significado",
     "keyword": "Palavra-chave",
-    "nothingTagged": "Nenhuma coluna que você pode ler está marcada com natural_language ainda, então não há nada para pesquisar. Marque uma coluna de texto nas colunas da tabela.",
+    "nothingTagged": "Nenhuma coluna que você pode ler está marcada com natural_language e você não pode ler nenhum documento da biblioteca, então não há nada para pesquisar. Marque uma coluna de texto nas colunas da tabela.",
     "openTables": "Abrir Tabelas",
     "nothingInDomains": "Os domínios marcados no seletor Domínios da barra de navegação não contêm nenhum texto que você possa pesquisar.",
     "noVectorModel": "Nenhum modelo vetorial está definido, então a pesquisa é somente por palavra-chave.",
@@ -48,6 +48,7 @@
     },
     "panelLabel": "Resultado",
     "rowLoading": "Lendo a linha…",
-    "rowGone": "Você não lê mais esta linha: ela foi excluída ou sua função não pode lê-la."
+    "rowGone": "Você não lê mais esta linha: ela foi excluída ou sua função não pode lê-la.",
+    "newResults_many": "{{count}} resultados novos"
   }
 }

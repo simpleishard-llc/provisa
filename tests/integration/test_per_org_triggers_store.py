@@ -22,12 +22,14 @@ the real pipeline, and every assertion is on the rows AT THE SOURCE, read direct
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
 from provisa.core.request_context import current_org, reset_current_org, set_current_org
+from provisa.scheduler.executor import _due_at
 from tests.helpers import config_write_grants
 from tests import source_login
 
@@ -272,13 +274,15 @@ async def test_each_orgs_trigger_writes_only_its_own_orgs_table(two_orgs):
         for job in (f"nightly:org_{org}", *(f"{name}:org_{org}" for name in per_org))
     }
 
-    # Fire org trga's job alone, with nothing bound, as the scheduler fires it.
+    # Fire org trga's job alone, with no org bound, as the scheduler fires it.
     job = scheduler.get_job("nightly:org_trga")
     assert job is not None
     unbound = current_org.set(None)
+    due = _due_at.set(datetime.now(UTC))  # REQ-2054: the executor binds when the firing was due
     try:
         await job.func(*job.args)
     finally:
+        _due_at.reset(due)
         current_org.reset(unbound)
     assert await _rows(state, "trig_a") == [(1, "trga")]
     assert await _rows(state, "trig_b") == []
@@ -287,9 +291,11 @@ async def test_each_orgs_trigger_writes_only_its_own_orgs_table(two_orgs):
     job = scheduler.get_job("nightly:org_trgb")
     assert job is not None
     unbound = current_org.set(None)
+    due = _due_at.set(datetime.now(UTC))  # REQ-2054: the executor binds when the firing was due
     try:
         await job.func(*job.args)
     finally:
+        _due_at.reset(due)
         current_org.reset(unbound)
     assert await _rows(state, "trig_a") == [(1, "trga")]
     assert await _rows(state, "trig_b") == [(1, "trgb")]

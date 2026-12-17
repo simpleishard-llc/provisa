@@ -300,6 +300,7 @@ class TestTheNodesOwnWork:
 
         async def _invoke(_name, _args, _state, role):
             ran.append(role)
+            return [], None  # invoke_command answers (rows, enforcement)
 
         monkeypatch.setattr("provisa.api.data.action_exec.invoke_command", _invoke)
         monkeypatch.setattr(

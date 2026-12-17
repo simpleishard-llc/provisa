@@ -273,10 +273,12 @@ class Sessions:
             conn = None
             try:
                 conn = self._connect()
-                self._joined()
+                # The reconnection is logged before the worker counts itself connected, so
+                # whoever sees ``connected`` finds the line already written.
                 if said:
                     log.info("graph-session channel heard again; this worker keeps copies again")
                     said = False
+                self._joined()
                 while not self._stopping.is_set():
                     for n in conn.notifies(timeout=_BEAT_S):
                         self._heard_of(n.payload)
