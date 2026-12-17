@@ -80,7 +80,12 @@ const SECTIONS = {
   column: "body",
   section: { document: "documentId", heading: "heading", page: "page" },
 };
-const scope = { vectorModel: true, tagged: true, columns: [NOTES, LINES, SECTIONS] };
+const scope = {
+  vectorModel: true,
+  tagged: true,
+  documents: true,
+  columns: [NOTES, LINES, SECTIONS],
+};
 
 const hit = (over: Record<string, unknown>) => ({
   domain: "sales_eu",
@@ -451,8 +456,46 @@ describe("the Search page (REQ-2282)", () => {
     expect(lastSearch().role).toBe("restricted");
   });
 
+  it("names a document's result by its document and section in Found in", async () => {
+    answers = [
+      hit({
+        domain: "crm",
+        table: "library_sections",
+        row_key: "41:1",
+        snippet: "A currency transaction report is filed",
+        ranked_by: "keyword",
+        document: { title: "31 CFR 1010.311", heading: "Scope", page: null },
+      }),
+      hit({
+        domain: "crm",
+        table: "library_sections",
+        row_key: "41:2",
+        snippet: "Records are kept",
+        ranked_by: "keyword",
+        score: 0.2,
+        document: { title: "31 CFR 1010.311", heading: null, page: 3 },
+      }),
+    ];
+    open("/context/search?q=transaction");
+    const [first, second] = await screen.findAllByTestId("search-hit");
+    expect(within(first).getByTestId("search-document")).toHaveTextContent(
+      "31 CFR 1010.311 · Scope",
+    );
+    expect(within(second).getByTestId("search-document")).toHaveTextContent(
+      "31 CFR 1010.311 · Page 3",
+    );
+    expect(first).not.toHaveTextContent("library_sections");
+  });
+
+  it("searches the documents when nothing is tagged, without saying there is nothing", async () => {
+    served = { vectorModel: true, tagged: false, documents: true, columns: [SECTIONS] };
+    open("/context/search?q=late");
+    expect(await screen.findAllByTestId("search-hit")).not.toHaveLength(0);
+    expect(screen.queryByTestId("search-nothing-tagged")).toBeNull();
+  });
+
   it("says that nothing is tagged and where to tag", async () => {
-    served = { vectorModel: true, tagged: false, columns: [] };
+    served = { vectorModel: true, tagged: false, documents: false, columns: [] };
     open("/context/search");
     expect(await screen.findByTestId("search-nothing-tagged")).toBeInTheDocument();
     expect(screen.getByTestId("search-open-tables")).toHaveAttribute("href", "/tables");
