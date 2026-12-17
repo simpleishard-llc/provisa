@@ -8876,6 +8876,8 @@
   "ru/settings.json::settings.engine.fault_tolerant_task_memory.label": "Fault-tolerant task memory",
   "ru/settings.json::settings.engine.jvm_heap_gb.help": "The memory given to the federation engine's Java process. Takes effect when the engine restarts.",
   "ru/settings.json::settings.engine.jvm_heap_gb.label": "Engine JVM heap (GB)",
+  "ru/settings.json::settings.engine.pg_fdw_fetch_size.help": "How many rows the PostgreSQL engine reads from a PostgreSQL source in one round trip (postgres_fdw's fetch_size). A larger size reads a big table in fewer trips and holds more rows in memory while it reads. Takes effect when Provisa restarts.",
+  "ru/settings.json::settings.engine.pg_fdw_fetch_size.label": "PostgreSQL engine fetch size",
   "ru/settings.json::settings.engine.query_max_memory.help": "The most memory one query may use across the engine cluster. Takes effect when the engine restarts.",
   "ru/settings.json::settings.engine.query_max_memory.label": "Query memory limit",
   "ru/settings.json::settings.engine.query_max_memory_per_node.help": "The most memory one query may use on a single engine node. Takes effect when the engine restarts.",

@@ -19,7 +19,7 @@ engine's config files at once from the stored value, and the running engine keep
 it is restarted.
 """
 
-# Requirements: REQ-1913, REQ-055, REQ-250
+# Requirements: REQ-1913, REQ-055, REQ-250, REQ-2404
 
 from __future__ import annotations
 
@@ -116,8 +116,28 @@ ENGINE_MEMORY = Setting(
     unit="bytes",
 )
 
+# REQ-2404: the rows postgres_fdw fetches a round trip on every foreign server Provisa makes for
+# the PostgreSQL engine, set on each server when it is attached (an existing one is altered). The
+# wrapper's own default, 100, cost about 782,554 FETCH round trips a scale-factor-1 TPC-H run in the
+# 2026-12-16 engine comparison; the default here is the size that run's rerun measured best
+# (demo/named/perf/bench/results/engines-2026-12-17.md). postgres_fdw refuses 0 and anything past a
+# PostgreSQL integer.
+PG_FDW_FETCH_SIZE = Setting(
+    key="engine.pg_fdw_fetch_size",
+    card="engine",
+    type="int",
+    effect="restart",  # set on each foreign server when this process attaches its source
+    req="REQ-2404",
+    env="PROVISA_ENGINE_PG_FDW_FETCH_SIZE",
+    default=10000,
+    min=1,
+    max=2_147_483_647,
+    unit="rows",
+)
+
 DECLARED: list[Setting] = [
     *(_sizing(field, type_) for field, type_ in SIZING.items()),
     *INTERNAL_TLS,
     ENGINE_MEMORY,
+    PG_FDW_FETCH_SIZE,
 ]
