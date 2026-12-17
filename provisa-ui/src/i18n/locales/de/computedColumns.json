@@ -1,0 +1,15 @@
+{
+  "computedColumns": {
+    "title": "Berechnete Spalten",
+    "badge": "berechnet",
+    "add": "Berechnete Spalte hinzufügen",
+    "addTitle": "Berechnete Spalte hinzufügen",
+    "editTitle": "Berechnete Spalte bearbeiten",
+    "edit": "{{name}} bearbeiten",
+    "remove": "{{name}} entfernen",
+    "nameLabel": "Name",
+    "expressionLabel": "Ausdruck",
+    "help": "Ein SQL-Ausdruck (PostgreSQL) über die eigenen Spalten dieser Tabelle, etwa first_name || ' ' || last_name. Nur skalare Funktionen; er darf eine andere berechnete Spalte der Tabelle verwenden. Er wird beim Speichern der Tabelle geprüft.",
+    "apply": "Anwenden"
+  }
+}

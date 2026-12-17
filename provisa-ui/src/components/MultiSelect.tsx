@@ -161,6 +161,9 @@ export function MultiSelect({
       error={error}
       onBlur={onBlur}
       ref={ref}
+      // REQ-2115 (#434): Mantine gives the input the listbox it opens (aria-haspopup,
+      // aria-controls) but no role, so assistive technology would read it as a text box.
+      role="combobox"
       // Callers historically render this with no visible label; supply an
       // accessible name so the combobox is never anonymous to screen readers.
       aria-labelledby={labelledBy}

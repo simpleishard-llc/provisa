@@ -1509,6 +1509,19 @@ async def _untag_identifier(conn, table_id: int, column: str) -> None:
     assert await tag_repo.unassign(conn, "identifier", f"column:{table_id}:{column}", "column")
 
 
+def test_the_identifier_tag_describes_itself_in_plain_words():
+    """The identifier badge's tooltip is the system tag's description; it says what the
+    column identifies and where the ontology records it, in plain words."""
+    from provisa.core.models import SYSTEM_TAGS
+
+    (tag,) = [t for t in SYSTEM_TAGS if t.id == "identifier"]
+    assert tag.description == (
+        "Identifies the thing each row stands for (such as an account), though the column is "
+        "not declared unique: a name, code or number. The table's class in the ontology lists "
+        "it as an identifier."
+    )
+
+
 def test_the_identifier_rule_names_keys_and_tagged_columns_by_kind():
     from provisa.core.class_identifiers import identifier_kinds
 

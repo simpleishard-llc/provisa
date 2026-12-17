@@ -252,6 +252,10 @@ class _Plan:
     # its read was answered from (``query_residency.Residency.replicas_read``) — the audit
     # record's data age. Empty: no replica was read (a live read, or residency never ran).
     replicas_read: dict[tuple[str, str, str], datetime] = field(default_factory=dict)
+    # REQ-2404: whether those replicas are fresh by their age alone, and until when
+    # (``query_residency.Residency.aged``, ``fresh_until``): how long a kept read of it lasts.
+    replicas_aged: bool = True
+    replicas_fresh_until: datetime | None = None
     # REQ-1920: the stored views this region builds whose rows the physical statement reads, found
     # as it was planned (``view_read.stored_views_read``), by build id.
     stored_views: tuple[str, ...] = ()
@@ -408,6 +412,7 @@ class _Plan:
     def read_live(self) -> None:
         """The source itself answers: its rows are no replica's and no stored view's."""
         self.replicas_read, self.views_read = {}, {}
+        self.replicas_aged, self.replicas_fresh_until = True, None
 
     def refuse_moved(self) -> None:
         """Refuse the plan when a source it reads has changed its connection since its model was
@@ -6334,6 +6339,8 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
             await ensure_engine_awake(state)  # REQ-1448
         await prepare_engine_residency(state, plan)  # REQ-1661/REQ-1865
         statement = engine_statement(plan, engine)
+        if plan.tier_caps is None and not plan.session_hints and engine.lends(statement):
+            return await _lent_plan_rows(plan, state, statement)
         permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
         try:
             async with _org_secrets_bound(plan, state):
@@ -6354,6 +6361,51 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
         list(stream.column_names),
         stream.column_types,
         _drained(plan, state, _thread_batches(stream.batches()), stream.close),
+    )
+
+
+async def _lent_plan_rows(plan: _Plan, state: Any, statement: "BoundStatement") -> PlanRows:
+    """REQ-2404: an ENGINE read the engine reads on a connection its read pool lends, as a direct
+    PostgreSQL read is (``EngineRuntime.lends``): read as :func:`_direct_plan_rows` reads a
+    source, so the compiled adapter can keep it. A plan with a tier ceiling, whose stream the
+    commercial plugin ends past it (``LivePermits.wrap_stream``), or with session settings, is
+    read by the engine's stream instead."""
+    from provisa.federation.live_concurrency import acquire_plan_permits
+    from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
+
+    permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
+    try:
+        handed_failure.raise_for_read()  # REQ-2404
+        async with _org_secrets_bound(plan, state):
+            cursor = await asyncio.to_thread(
+                state.federation_engine.execute_engine_lent,
+                statement,
+                authorization=plan_authorization(plan),
+            )
+    except BaseException as exc:
+        permits.release()
+        if isinstance(exc, Exception):
+            await finalize_audit(plan, 500, state)
+        raise
+
+    async def _fetched() -> AsyncIterator[list[tuple]]:
+        while True:
+            batch = await cursor.fetch(_STREAM_BATCH_ROWS)
+            if not batch:
+                return
+            yield batch
+
+    async def _close() -> None:
+        try:
+            await cursor.close()
+        finally:
+            permits.release()
+
+    return PlanRows(
+        list(cursor.column_names),
+        cursor.column_types,
+        _drained(plan, state, _fetched(), _close),
+        cursor.libpq_columns,
     )
 
 

@@ -7,7 +7,7 @@
     "tables": "Tabelle",
     "all": "Tutti",
     "helpFound": "Un risultato viene trovato per significato, per parola chiave o per entrambi. I risultati e il loro ordine sono quelli di provisa.search_text, usato anche da Polly, dai client MCP e da SQL.",
-    "helpTag": "Vengono cercate solo le colonne con il tag natural_language, e solo come le legge il tuo ruolo.",
+    "helpTag": "Vengono cercate le colonne con il tag natural_language e i documenti della libreria che puoi leggere, e solo come li legge il tuo ruolo.",
     "prompt": "Scrivi una domanda e premi Invio.",
     "searching": "Ricerca in corso…",
     "running": "Ricerca in corso. Ancora attive: {{sources}}",
@@ -16,15 +16,15 @@
     "library": "Libreria documenti",
     "newResults_one": "{{count}} nuovo risultato",
     "newResults_other": "{{count}} nuovi risultati",
-    "newResults_many": "{{count}} nuovi risultati",
     "nothingFound": "Nulla di ciò che puoi leggere corrisponde a questa domanda.",
     "columnPlace": "Trovato in",
+    "page": "Pagina {{page}}",
     "columnText": "Testo",
     "columnFoundBy": "Trovato per",
     "columnEntities": "Menzioni",
     "meaning": "Significato",
     "keyword": "Parola chiave",
-    "nothingTagged": "Nessuna colonna che puoi leggere ha ancora il tag natural_language, quindi non c'è nulla da cercare. Assegna il tag a una colonna di testo nelle colonne della sua tabella.",
+    "nothingTagged": "Nessuna colonna che puoi leggere ha il tag natural_language e non puoi leggere alcun documento della libreria, quindi non c'è nulla da cercare. Assegna il tag a una colonna di testo nelle colonne della sua tabella.",
     "openTables": "Apri Tabelle",
     "nothingInDomains": "I domini selezionati nel selettore Domini della barra di navigazione non contengono testo in cui puoi cercare.",
     "noVectorModel": "Nessun modello vettoriale è impostato, quindi la ricerca è solo per parola chiave.",
@@ -48,6 +48,7 @@
     },
     "panelLabel": "Risultato",
     "rowLoading": "Lettura della riga…",
-    "rowGone": "Non leggi più questa riga: è stata eliminata, oppure il tuo ruolo non può leggerla."
+    "rowGone": "Non leggi più questa riga: è stata eliminata, oppure il tuo ruolo non può leggerla.",
+    "newResults_many": "{{count}} nuovi risultati"
   }
 }

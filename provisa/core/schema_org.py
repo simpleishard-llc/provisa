@@ -48,6 +48,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     MetaData,
@@ -2885,6 +2886,34 @@ trigger_runs = Table(
     Column("fired_by", Text),
 )
 
+# REQ-2054 (amended 2026-12-16, TRIGGER LOAD): one row per trigger run, read by the admin load view
+# (provisa/scheduler/trigger_load.py) from any worker: when it was due and started (so how long it
+# waited), how long it ran, the CPU of the worker thread it ran on, the rows it wrote and the time
+# the engine spent on it (None for a run with no engine statement: a webhook, a skipped run), how
+# it ended (succeeded | refused | failed | skipped), and the trigger's owner. A run is also sent as
+# a span and metrics through the telemetry pipeline (trigger_runs.run_trigger). Rows older than
+# trigger_load.RETENTION are pruned on each write. V1: schema-defined, no migration.
+trigger_run_log = Table(
+    "trigger_run_log",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("trigger_id", Text, nullable=False),
+    Column("owner_kind", Text, nullable=False),  # hand | mv | bot
+    Column("owner_id", Text),  # the owning MV's or bot's id; None for a trigger made by hand
+    Column("fired_by", Text),
+    Column("due_at", DateTime(timezone=True), nullable=False),
+    Column("started_at", DateTime(timezone=True), nullable=False),
+    Column("wait_ms", Float, nullable=False),
+    Column("duration_ms", Float, nullable=False),
+    Column("cpu_ms", Float, nullable=False),
+    Column("rows", BigInteger),
+    Column("engine_ms", Float),
+    Column("outcome", Text, nullable=False),
+    Column("error", Text),
+    Index("trigger_run_log_started", "started_at"),
+    Index("trigger_run_log_trigger_started", "trigger_id", "started_at"),
+)
+
 # REQ-2282: the embedding of each natural_language column as a job: whether it is paused, a refresh
 # asked for and not started, when its last refresh finished and what it added, changed and removed,
 # and why its last one stopped short. Its counts and model are the materialization store's record
@@ -3675,6 +3704,75 @@ access_review_rows = Table(
         "source IN ('provisa', 'identity_provider')", name="access_review_rows_source_check"
     ),
     UniqueConstraint("review_id", "user_id", "role_id", "domain_id"),
+)
+
+# REQ-2411: shared channels, their members, invitations and posts. See the matching block in
+# schema.sql.
+channels = Table(
+    "channels",
+    metadata,
+    Column("id", BigInteger(), primary_key=True, autoincrement=True),
+    Column("name", Text, nullable=False, unique=True),
+    Column("owner_id", Text, nullable=False),
+    Column("members_may_invite", Boolean, nullable=False, server_default=false()),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("archived_at", DateTime(timezone=True)),
+    Column("owner_left_at", DateTime(timezone=True)),
+)
+
+channel_members = Table(
+    "channel_members",
+    metadata,
+    Column(
+        "channel_id",
+        BigInteger(),
+        ForeignKey("channels.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("user_id", Text, nullable=False),
+    Column("joined_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    # The newest post the member has read: the new-post notice counts the posts after it.
+    Column("last_seen_post", BigInteger(), nullable=False, server_default="0"),
+    PrimaryKeyConstraint("channel_id", "user_id"),
+)
+
+channel_invitations = Table(
+    "channel_invitations",
+    metadata,
+    Column("id", BigInteger(), primary_key=True, autoincrement=True),
+    Column(
+        "channel_id",
+        BigInteger(),
+        ForeignKey("channels.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("invitee_id", Text, nullable=False),
+    Column("invited_by", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("decision", Text),
+    Column("decided_at", DateTime(timezone=True)),
+    CheckConstraint(
+        "decision IN ('accepted', 'declined')", name="channel_invitations_decision_check"
+    ),
+)
+
+channel_posts = Table(
+    "channel_posts",
+    metadata,
+    Column("id", BigInteger(), primary_key=True, autoincrement=True),
+    Column(
+        "channel_id",
+        BigInteger(),
+        ForeignKey("channels.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("poster_id", Text, nullable=False),  # the label only, never used for access
+    Column("question", Text, nullable=False),
+    Column("statement", Text, nullable=False),
+    # The values of the statement's $1..$n placeholders, as resolved when posted.
+    Column("parameters", JSON, nullable=False, default=list, server_default="[]"),
+    Column("model_version", BigInteger(), nullable=False),
+    Column("posted_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 
 admin_audit_log = Table(

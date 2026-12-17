@@ -25,7 +25,7 @@ reads of one replica makes one control-plane read and one build request per proc
 The copy is derived state: it is never written anywhere and is rebuilt by the reads themselves.
 """
 
-# Requirements: REQ-1661, REQ-1915, REQ-1920
+# Requirements: REQ-1661, REQ-1915, REQ-1920, REQ-2404
 
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ import threading
 import time
 from typing import Any
 
+from provisa.core import model_epochs
 from provisa.core.connection_loop import CrossLoopLock
 from provisa.federation.replica_state import ReplicaKey, ReplicaRecord
 
@@ -62,9 +63,15 @@ class ReplicaStateView:
             return None if held is None else time.monotonic() - held[1]
 
     def read(self, org_id: str | None, key: ReplicaKey, record: ReplicaRecord | None) -> None:
-        """What the control plane just returned for this replica."""
+        """What the control plane just returned for this replica. A new generation of it (a
+        build completed, or its probe found the source unchanged, since the copy held) ends the
+        reads kept under the one before (REQ-2404): their records say when it was built, and
+        their freshness is reckoned from then."""
         with self._guard:
+            held = self._records.get((org_id, key))
             self._records[(org_id, key)] = (record, time.monotonic())
+        if held is not None and _generation(held[0]) != _generation(record):
+            model_epochs.moved()
 
     def await_definition(self, org_id: str | None, key: ReplicaKey, wanted: str | None) -> None:
         """Convergence found that the standing replica cannot answer the model any more (a
@@ -72,9 +79,12 @@ class ReplicaStateView:
         read treats the table as having no replica. None: the standing replica serves."""
         with self._guard:
             if wanted is None:
-                self._awaited.pop((org_id, key), None)
+                moved = self._awaited.pop((org_id, key), None) is not None
             else:
+                moved = self._awaited.get((org_id, key)) != wanted
                 self._awaited[(org_id, key)] = wanted
+        if moved:
+            model_epochs.moved()  # REQ-2404: a kept read of the replica decided it serves
 
     def serves(self, org_id: str | None, key: ReplicaKey, record: ReplicaRecord | None) -> bool:
         """Whether the replica ``record`` describes can answer the model this process has
@@ -96,6 +106,14 @@ class ReplicaStateView:
         threads of this process."""
         with self._guard:
             return self._locks.setdefault((org_id, key), CrossLoopLock())
+
+
+def _generation(record: ReplicaRecord | None) -> tuple[Any, ...]:
+    """What a read of the replica is answered from and reckons its freshness by: the build that
+    made the copy, where it is, and when the copy was last found current."""
+    if record is None:
+        return ()
+    return (record.completed_at, record.built_store, record.current_at)
 
 
 _ATTR = "_req_1915_replica_state_view"

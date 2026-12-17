@@ -60,7 +60,7 @@ describe("DefaultReadRolesCard", () => {
 
   it("saves the picked roles as the org's columns block alone, then the cells read it again", async () => {
     render(<DefaultReadRolesCard />);
-    const field = await screen.findByRole("textbox", {
+    const field = await screen.findByRole("combobox", {
       name: "Roles a new column is restricted to",
     });
     await userEvent.click(field);

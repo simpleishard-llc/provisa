@@ -196,6 +196,14 @@ _JOBS: dict[str, tuple[str, ...]] = {
         "discover_relationships",
     ),
     "MCP-CMD-EXTERNAL": ("jev_evaluate", "search_govdata_subjects", "search_kaggle_datasets"),
+    # REQ-2411: the signed-in person's own channels.
+    "MCP-CMD-CHANNELS": (
+        "create_channel",
+        "invite_to_channel",
+        "post_to_channel",
+        "read_channel",
+        "list_channels",
+    ),
 }
 
 PENDING: dict[str, str] = {tool: job for job, tools in _JOBS.items() for tool in tools}

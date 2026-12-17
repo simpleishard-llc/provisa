@@ -1110,6 +1110,29 @@
       "run_started": "已啟動 {{column}} 的嵌入",
       "was_paused": "已暫停 {{column}} 的嵌入",
       "was_resumed": "已恢復 {{column}} 的嵌入"
+    },
+    "entity": {
+      "library_table_source": "表 {{table}} 是資料庫表，因此欄 {{column}} 不能作為實體來源：它不包含該術語的記錄。",
+      "library_grounding_only": "術語 {{term}} 僅關聯到資料庫表（{{tables}}）：這些表不包含它的記錄，因此它不能成為實體。請先將它關聯到包含其記錄的表。"
+    },
+    "channel": {
+      "already_invited": "{{invitee}} 已收到加入 #{{channel}} 的邀請",
+      "already_member": "{{invitee}} 已是 #{{channel}} 的成員",
+      "archived": "#{{channel}} 已封存，為唯讀",
+      "invitation_not_found": "你沒有待處理的頻道邀請 {{invitation}}",
+      "invitee_not_in_org": "{{invitee}} 不在此組織中：頻道只能邀請本組織的人員",
+      "name_invalid": "不是有效的頻道名稱：{{name}}。請使用小寫字母、數字、'-' 和 '_'",
+      "name_taken": "#{{channel}} 已存在",
+      "not_a_member": "{{member}} 不是 #{{channel}} 的成員",
+      "not_found": "沒有頻道 #{{channel}}",
+      "owner_cannot_be_removed": "#{{channel}} 的擁有者應退出頻道，而不是移除自己",
+      "owner_only": "只有 #{{channel}} 的擁有者可以執行此操作",
+      "parameter_invalid": "帖子的參數應為字串、數字、布林值或 null",
+      "question_required": "帖子需要說明所提的問題",
+      "read_only": "#{{channel}} 為唯讀：其擁有者已離開，需由管理員指定新的擁有者",
+      "role_required": "請指定用於讀取帖子的角色",
+      "sign_in_required": "登入後才能使用頻道",
+      "statement_required": "帖子需包含其執行的陳述式"
     }
   }
 }

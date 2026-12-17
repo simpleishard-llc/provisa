@@ -384,13 +384,31 @@ async def unresolvable_tables(
     """REQ-2281 (amended 2026-12-02, Context Health): each table feeding an entity whose rows
     cannot be located, having no key, declared or inferred, in the domains the caller reaches;
     the others are counted. REQ-2259 (amended 2026-12-04): only those of the navbar's selected
-    ``domains``."""
+    ``domains``. REQ-1387 (amended 2026-12-15): never a table of a system domain or a derived or
+    internal table (provisa.core.health_scope)."""
+    from provisa.core.health_scope import health_table_ids
+
     _require_steward(request)
     allowed = allowed_domains_request(request)
     pool = await _pool()
     async with pool.acquire() as conn:
-        rows = await groundings.unresolvable_tables(cast("Connection", conn))
+        _conn = cast("Connection", conn)
+        held = await health_table_ids(_conn)
+        rows = [r for r in await groundings.unresolvable_tables(_conn) if r["table_id"] in held]
     return _reached(rows, allowed, selection(domains), "tables")
+
+
+async def _health_fed_by(conn: "Connection") -> dict[str, set[str]]:
+    """Each entity's domains, as Context Health reads them: those of the tables feeding it, none
+    of a system domain or a derived or internal table (REQ-1387, amended 2026-12-15:
+    provisa.core.health_scope)."""
+    from provisa.core.health_scope import health_table
+
+    fed_by: dict[str, set[str]] = {}
+    for s in await groundings.entity_sources(conn):
+        if health_table(s["domain_id"], s["source_id"]):
+            fed_by.setdefault(s["entity"], set()).add(s["domain_id"])
+    return fed_by
 
 
 def _reached(
@@ -416,7 +434,8 @@ async def vetoed_pairs(
     different values of one identifier kind, which no refresh merges -- each with both rows and
     both identifiers, in the domains the caller reaches and from columns it reads as they are; the
     others are counted. REQ-2259 (amended 2026-12-04): only those of the navbar's selected
-    ``domains``."""
+    ``domains``. REQ-1387 (amended 2026-12-15): none of a system domain or a derived or internal
+    table (:func:`_health_fed_by`)."""
     from provisa.api import _entity_tables
     from provisa.api._entity_admission import BLOCKED, VETOED, kept_reads
 
@@ -424,11 +443,8 @@ async def vetoed_pairs(
     allowed = allowed_domains_request(request)
     pool = await _pool()
     async with pool.acquire() as conn:
-        sources = await groundings.entity_sources(cast("Connection", conn))
+        fed_by = await _health_fed_by(cast("Connection", conn))
         reads = await kept_reads(cast("Connection", conn), request.state.role)
-    fed_by: dict[str, set[str]] = {}
-    for s in sources:
-        fed_by.setdefault(s["entity"], set()).add(s["domain_id"])
     rows: list[dict] = []
     for name, fed in sorted(fed_by.items()):
         rows.extend(await _entity_tables.vetoes(name, sorted(fed)))
@@ -455,7 +471,8 @@ async def oversized_blocks(
     """REQ-2374 (Context Health): every entity's blocks past its block size limit -- never
     compared, so no fuzzy candidate comes of them -- each with its key, value and size, in the
     domains the caller reaches whose values it reads as they are; the others are counted. REQ-2259
-    (amended 2026-12-04): only those of the navbar's selected ``domains``."""
+    (amended 2026-12-04): only those of the navbar's selected ``domains``. REQ-1387 (amended
+    2026-12-15): none of a system domain or a derived or internal table (:func:`_health_fed_by`)."""
     from provisa.api import _entity_tables
     from provisa.api._entity_admission import BLOCKED, kept_reads
 
@@ -463,11 +480,8 @@ async def oversized_blocks(
     allowed = allowed_domains_request(request)
     pool = await _pool()
     async with pool.acquire() as conn:
-        sources = await groundings.entity_sources(cast("Connection", conn))
+        fed_by = await _health_fed_by(cast("Connection", conn))
         reads = await kept_reads(cast("Connection", conn), request.state.role)
-    fed_by: dict[str, set[str]] = {}
-    for s in sources:
-        fed_by.setdefault(s["entity"], set()).add(s["domain_id"])
     rows: list[dict] = []
     for name, fed in sorted(fed_by.items()):
         rows.extend(await _entity_tables.blocks(name, sorted(fed)))

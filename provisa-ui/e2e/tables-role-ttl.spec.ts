@@ -8,7 +8,7 @@
 
 import type { Page } from "@playwright/test";
 import { test, expect } from "./coverage";
-import { openListRowDetail } from "./source-to-query-helpers";
+import { openListRowDetail, openTablesPage } from "./source-to-query-helpers";
 
 test.beforeEach(async ({ page }) => {
   // Demo mode auto-starts the guided tour in a fresh profile, which navigates away from /tables.
@@ -16,8 +16,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function openPetsEditor(page: Page) {
-  await page.goto("/tables");
-  await page.waitForSelector(".page-header", { timeout: 15000 });
+  await openTablesPage(page);
   const petsRow = page
     .locator("tr")
     .filter({ hasText: "pet-store-sqlite" })

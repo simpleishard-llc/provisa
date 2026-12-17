@@ -212,10 +212,11 @@ def test_the_adapter_binds_the_variables_beside_one_the_compiler_read(env):
             {"v": "x"},
             [("v", "x")],
         ),
+        # REQ-1877 (amended 2026-12-14): a date compared with a text column is text, bound
         (
             "query($v: String) { orders(where: {region: {eq: $v}}) { id } }",
             {"v": "2026-01-01"},
-            [("v", "2026-01-01")],
+            [],
         ),
         # a variable's default is used where the variable is
         (
@@ -295,3 +296,82 @@ def test_a_nested_limit_below_nothing_is_refused_after_one_that_is_kept(env):
         env.fresh(query % -1)
     with pytest.raises(ValueError, match="must be non-negative"):
         env.run(query % -1)
+
+
+# -- a date is a value (REQ-1877, amended 2026-12-14) -----------------------------------------
+
+#: ISO dates and timestamps in each form the compiler reads as one, and a UUID.
+_DATES = (
+    "2026-01-01",
+    "2026-01-01T10:00:00",
+    "2026-01-01 10:00:00.25",
+    "2026-01-01T10:00:00Z",
+    "2026-01-01T10:00:00+05:30",
+    "00000000-0000-0000-0000-000000000007",
+)
+#: ``$v`` compared with a column of a registered type, on a root field and on a nested list.
+_COMPARED_WITH_A_COLUMN = (
+    "query($v: DateTime) { orders(where: {created_at: {gte: $v}}) { id } }",
+    "query($v: String) { orders(where: {region: {eq: $v}}) { id } }",
+    "query($v: DateTime) { customers { id orders(where: {created_at: {lt: $v}}, "
+    "order_by: {id: asc}) { id } } }",
+)
+
+
+@pytest.mark.parametrize("value", _DATES)
+@pytest.mark.parametrize("query", _COMPARED_WITH_A_COLUMN)
+def test_a_date_compared_with_a_column_is_bound(env, query, value):
+    """Bound as its column's type, the compiler reads nothing of it: the statement is the same
+    for every date, and the adapter binds the variable."""
+    ctx = env.state.contexts[_ROLE]
+    with recorded_uses() as uses:
+        compiled = compile_query(parse(query), ctx, {"v": value})
+    assert [(use.variable, use.value) for use in uses.deciding()] == []
+    other = compile_query(parse(query), ctx, {"v": "2001-02-03"})
+    assert [c.sql for c in compiled] == [c.sql for c in other]
+    _, binding = _bound(ctx, query, {"v": value})
+    assert binding.names == ["v"]
+
+
+@pytest.mark.parametrize("value", _DATES)
+def test_a_date_in_a_list_is_bound(env, value):
+    query = "query($v: DateTime) { orders(where: {created_at: {in: [$v, $v]}}) { id } }"
+    with recorded_uses() as uses:
+        (compiled,) = compile_query(parse(query), env.state.contexts[_ROLE], {"v": value})
+    assert uses.deciding() == []
+    assert len(compiled.params) == 2
+
+
+@pytest.mark.parametrize("value", _DATES)
+def test_a_date_written_in_the_text_is_bound(env, value):
+    query = '{ orders(where: {created_at: {gt: "%s"}, region: {neq: "%s"}}) { id } }'
+    _, binding = _bound(env.state.contexts[_ROLE], query % (value, value), {})
+    assert binding.names == ["0", "1"]
+
+
+def test_a_timestamp_is_bound_as_every_engine_reads_it(env):
+    """ISO 8601's 'T' is not read by every engine's cast of text to a timestamp: the compiler
+    binds the timestamp with a space in its place, and that is still a bound value."""
+    query = "query($v: DateTime) { orders(where: {created_at: {gte: $v}}) { id } }"
+    with recorded_uses() as uses:
+        (compiled,) = compile_query(
+            parse(query), env.state.contexts[_ROLE], {"v": "2026-01-01T10:00:00Z"}
+        )
+    assert compiled.params == ["2026-01-01 10:00:00Z"]
+    assert type(compiled.params[0]) is str
+    assert uses.deciding() == []
+
+
+def test_a_date_the_compiler_reads_stays_in_the_key(env):
+    """A date compared with a virtual column is folded into TRUE or FALSE as the statement is
+    compiled: no statement is kept for another date."""
+    query = (
+        "query($v: DateTime) { orders(where: {_or: [{created_at: {gte: $v}}, "
+        "{_name_: {eq: $v}}]}) { id } }"
+    )
+    ctx = env.state.contexts[_ROLE]
+    with recorded_uses() as uses:
+        compile_query(parse(query), ctx, {"v": "2026-01-01"})
+    assert [(use.variable, use.value) for use in uses.deciding()] == [("v", "2026-01-01")]
+    _, binding = _bound(ctx, query, {"v": "2026-01-01"})
+    assert binding.names == []

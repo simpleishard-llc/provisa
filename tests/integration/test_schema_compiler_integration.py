@@ -364,7 +364,7 @@ class TestViewComputedSemantics:
         )
         assert compiled == 'SELECT "id", "payload" FROM "public"."order_summary"', compiled
         assert "->>" not in compiled
-        assert '"order_summary"."payload" ->> \'total\' AS "payload"' in governed, governed
+        assert '"_provisa_source"."payload" ->> \'total\' AS "payload"' in governed, governed
 
 
 # ---------------------------------------------------------------------------
@@ -410,8 +410,8 @@ class TestJSONPathExpressions:
         # from its JSON column with ->>'order_id'.
         compiled, governed = _governed_read(self._make_path_si(), "{ events { id order_id } }")
         assert compiled == 'SELECT "id", "order_id" FROM "public"."events"', compiled
-        assert '"events"."payload" ->> \'order_id\' AS "payload"' in governed, governed
-        assert '"events"."payload" AS "order_id"' in governed, governed
+        assert '"_provisa_source"."payload" ->> \'order_id\' AS "payload"' in governed, governed
+        assert '"_provisa_source"."payload" AS "order_id"' in governed, governed
 
     def test_json_path_field_with_text_extraction(self):
         # REQ-151: the value is the text at the path (->>), not the JSON document

@@ -269,6 +269,29 @@ export async function fetchTermCitations(termId: number): Promise<TermDocumentCi
   return body.citations;
 }
 
+/** REQ-2179, REQ-2208 (amended 2026-12-16): a section that defines a term, cited by its Defined
+ * tag. */
+export interface DefiningSection {
+  key: string;
+  document_id: number | null;
+  document_title: string;
+  section_heading: string | null;
+  heading_path: string | null;
+  section_page: number | null;
+  state: "current" | "drifted" | "broken";
+  needs_review: boolean;
+  cited_by: string | null;
+}
+
+/** The library sections that define the term, among the documents the caller may read. */
+export async function fetchTermDefiningSections(termId: number): Promise<DefiningSection[]> {
+  const body = await ok<{ sections: DefiningSection[] }>(
+    await fetch(`${TERMS}/${termId}/defined`),
+    "Defining sections",
+  );
+  return body.sections;
+}
+
 /** The term cites ``place``; citing it again records its text as it reads now. */
 export async function citeForTerm(
   termId: number,
