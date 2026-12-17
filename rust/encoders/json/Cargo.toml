@@ -20,6 +20,8 @@ ryu = "1"
 hashbrown = "0.16"
 # REQ-2404: psycopg's libpq and the results the compiled execute reads (pgraw).
 ops_pgexec = { path = "../../ops/pgexec" }
+# REQ-2415: the results the MySQL driver reads (myraw), and its RawResult class.
+ops_mysqlexec = { path = "../../ops/mysqlexec", features = ["python"] }
 pgwire_encoder = { path = "../../pgwire" }
 # The pgwire crate's chrono-tz (its IANA tables): a zone's canonical name for its repr.
 chrono-tz = { path = "../../pgwire/third_party/chrono-tz", default-features = false, features = ["std", "filter-by-regex"] }
