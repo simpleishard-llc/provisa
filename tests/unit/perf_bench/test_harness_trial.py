@@ -28,6 +28,7 @@ import harness_trial as ht  # noqa: E402
 PORTS = {
     "bench-postgresql": 21100,
     "bench-clickhouse": 21101,
+    "bench-clickhouse-native": 21110,
     "bench-mongodb": 21102,
     "neo4j-http": 21103,
     "neo4j-bolt": 21104,
@@ -153,6 +154,12 @@ def test_duckdb_needs_no_host_network(tmp_path: Path) -> None:
     services = _stack(tmp_path, "duckdb")
     assert set(services) == {"postgresql", "mongodb", "clickhouse", "neo4j"}
     assert not any("network_mode" in s for s in services.values())
+
+
+def test_clickhouse_publishes_its_native_port(tmp_path: Path) -> None:
+    # Issue #432: config.yaml's native_port, which the PostgreSQL engine attaches over.
+    ports = _stack(tmp_path, "duckdb")["clickhouse"]["ports"]
+    assert f"127.0.0.1:{PORTS['bench-clickhouse-native']}:9000" in ports
 
 
 def test_pg_builds_the_perf_image_on_the_host_network(tmp_path: Path) -> None:
