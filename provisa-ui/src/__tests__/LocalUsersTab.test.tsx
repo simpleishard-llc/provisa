@@ -122,7 +122,7 @@ describe("LocalUsersTab", () => {
     ].join("-");
     await userEvent.type(until, picked);
     fireEvent.blur(until);
-    await userEvent.click(screen.getByRole("textbox", { name: t("localUsers.rolesLabel") }));
+    await userEvent.click(screen.getByRole("combobox", { name: t("localUsers.rolesLabel") }));
     await userEvent.click(await screen.findByRole("option", { name: "analyst", hidden: true }));
     fireEvent.click(screen.getByTestId("member-access-save"));
     await waitFor(() =>

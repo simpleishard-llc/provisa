@@ -116,8 +116,8 @@ class PendingAudit:
     # stamp in force, and what was enforced — or a resolver the writer thread calls.
     model_stamp: int | None
     enforced: "dict[str, Any] | Callable[[], dict[str, Any]]"
-    # REQ-203: the request was approved by a remembered answer of the approval service (a GraphQL
-    # request's fields, noted on its RequestAudit).
+    # REQ-203: the statement was approved by a remembered answer of the approval service (its
+    # plan's ``approval_remembered``; a GraphQL request's fields, noted on its RequestAudit).
     approval_remembered: bool = False
 
 
@@ -346,7 +346,6 @@ def build_audit_record(
 
     from datetime import datetime, timezone
 
-    from provisa.audit.context import take_approval_remembered
     from provisa.audit.writer import AuditRecord
     from provisa.auth.role_grants import used_roles_of
     from provisa.core import process_region
@@ -394,7 +393,7 @@ def build_audit_record(
         model_stamp=pending.model_stamp,
         enforced=_with_approval(
             _with_acting_roles(pending, state),
-            take_approval_remembered() or pending.approval_remembered,
+            pending.approval_remembered,
         ),
         route_reason=route_reason,
         sources=tuple(sources),
@@ -422,6 +421,7 @@ async def write_denial(
     state: Any = None,
     *,
     named: Sequence[int] = (),
+    approval_remembered: bool = False,
 ) -> None:
     """Record a governance refusal (403) — what ``policy_denials`` reports on.
 
@@ -449,6 +449,8 @@ async def write_denial(
             model_stamp=state.model_stamp,
             # A refused statement had nothing enforced on its rows: it was given none.
             enforced={},
+            # REQ-203: refused by a remembered answer of the approval service.
+            approval_remembered=approval_remembered,
         ),
         403,
         state,

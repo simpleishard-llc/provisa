@@ -162,6 +162,11 @@ def databases(monkeypatch) -> Databases:
 
     monkeypatch.setattr(scope, "load_targets", load_targets)
     monkeypatch.setattr(text_runtime, "declared_keys", declared_keys)
+
+    async def no_library(_conn: Any) -> dict[str, dict[str, int]]:
+        return {}
+
+    monkeypatch.setattr(text_runtime, "library_tables", no_library)
     monkeypatch.setattr(text_runtime, "companion_store", lambda state: None)
     monkeypatch.setattr(column_state, "column_state", lambda gov, tid, col: "plain")
     monkeypatch.setattr(catalog_commands, "_role_governance", lambda state, role: None)
@@ -236,6 +241,28 @@ async def test_sql_gives_one_ranked_answer_within_the_limit(databases, state, mo
     assert {r["table"]: r["not_searched"] for r in rows if r["not_searched"]} == _UNFINISHED
     assert SECRET not in str(rows)
     assert databases.none_running() and databases.cancelled == ["slow"]
+
+
+async def test_the_dictionary_is_read_before_the_time_limit_starts(databases, state, monkeypatch):
+    """The first search of a process reads the dictionary of word forms: that read is the
+    process's, not any database's, and is never counted against the time each database is given
+    to answer."""
+    from provisa.core.inflection import word_forms
+
+    def slow_forms(word: str) -> tuple[str, ...]:
+        time.sleep(0.6)  # a dictionary read for the first time, on a busy machine
+        return word_forms(word)
+
+    _limit(monkeypatch, 1)
+    monkeypatch.setattr(text_search, "word_forms", slow_forms)
+    text_search._forms.cache_clear()
+    try:
+        found = await text_runtime.search_as(state, "analyst", QUESTION, k=3)
+    finally:
+        text_search._forms.cache_clear()
+    assert [h["row_key"] for h in found["hits"]] == ["1", "2"]
+    assert {n["table"]: n["reason"] for n in found["not_searched"]} == _UNFINISHED
+    assert databases.none_running()
 
 
 async def test_the_mcp_tool_names_the_unfinished(databases, state, monkeypatch):

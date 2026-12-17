@@ -95,6 +95,7 @@ from provisa.api.app_schema_build import (
 )
 from provisa.api.app_startup import (
     _auto_register_graphql_demo,
+    _fill_demo_context,
     _capture_config_boot_snapshot,
     _seed_sandbox_org,
     _start_background_tasks,
@@ -4972,6 +4973,7 @@ async def _deployment_boot(log: logging.Logger) -> None:  # REQ-1900, REQ-2006
         await _seed_idp_accounts(_idp, state.admin_db)
 
     await _auto_register_graphql_demo(log)
+    _fill_demo_context(log)
 
 
 #: What :func:`_boot` did with the once-per-launch work: did it, found another worker of the
@@ -6664,6 +6666,9 @@ def create_app() -> FastAPI:
     from provisa.api.admin.access_requests_router import router as access_requests_router
 
     app.include_router(access_requests_router)  # REQ-2340
+    from provisa.api.admin.channels_router import router as channels_router
+
+    app.include_router(channels_router)  # REQ-2411
     from provisa.api.auth_router import router as auth_router
 
     app.include_router(auth_router)

@@ -78,7 +78,7 @@ describe("Polly's steps on the screen", () => {
     );
     expect(out.steps).toEqual([
       'Filled the element with test id "source-id" with "shop-db".',
-      'Chose "PostgreSQL" in the element with test id "source-type".',
+      'Chose "PostgreSQL" in the element with test id "source-type"; it now holds "PostgreSQL".',
     ]);
   });
 
@@ -231,7 +231,8 @@ describe("Polly's steps on the screen", () => {
       { do: "press", target: { testId: "x" }, changes: false },
     ] satisfies UiAction[]);
     expect(parseUiActions([{ do: "fill", target: { testId: "x" } }])).toBe(
-      'actions[0]: "do" must be fill (with value), choose (with option), press or show',
+      'actions[0]: "do" must be fill (with value), choose (with option, or a list of options), ' +
+        "press or show",
     );
     expect(parseUiActions([{ do: "press", target: {} }])).toBe(
       "actions[0].target names neither a testId nor a role and name",

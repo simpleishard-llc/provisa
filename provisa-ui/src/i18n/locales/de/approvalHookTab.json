@@ -7,6 +7,7 @@
     "rememberWarning": "Ist dies aktiviert, sieht der Genehmigungsdienst nicht mehr jede Abfrage: Dieselbe Abfrage derselben Person wird {{seconds}} Sekunden lang mit der letzten Antwort beantwortet, und eine Änderung am Dienst wird erst nach bis zu {{seconds}} Sekunden wirksam. Befehle und Schreibvorgänge werden weiterhin jedes Mal gefragt, und eine Antwort, die gegeben wurde, während der Dienst nicht erreichbar war, wird nie gemerkt.",
     "loading": "Wird geladen...",
     "saved": "Gespeichert.",
-    "savedRestartRequired": "Gespeichert. Starten Sie Provisa neu, damit die Änderung wirksam wird."
+    "savedRestartRequired": "Gespeichert. Starten Sie Provisa neu, damit die Änderung wirksam wird.",
+    "secondsRequired": "Geben Sie die Sekunden zum Merken ein, von 1 bis {{max}}."
   }
 }

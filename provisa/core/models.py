@@ -537,6 +537,18 @@ class Source(BaseModel):  # REQ-012, REQ-052, REQ-053, REQ-204, REQ-229, REQ-250
         return self
 
     @model_validator(mode="after")
+    def _native_port_is_a_clickhouse_port(self) -> "Source":  # REQ-1870, issue #432
+        """A source's ``federation_hints.native_port`` is refused when saved unless the source is
+        ClickHouse and the value is a TCP port. A reference stands for its value here; what it
+        resolves to is read at use."""
+        from provisa.core.clickhouse_native_port import native_port_refusal
+
+        refused = native_port_refusal(self.id, self.type.value, self.federation_hints)
+        if refused is not None:
+            raise ValueError(refused)
+        return self
+
+    @model_validator(mode="after")
     def _connection_string_has_no_port(self) -> "Source":  # REQ-1985
         """A MongoDB source given by a connection string carries its hosts in it; a port beside it
         is refused. A host held as a secret reference is checked where it is resolved, at use."""
@@ -1400,8 +1412,9 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
     Tag(
         id="identifier",
         description=(
-            "Column identifies its row's thing though it is not declared unique, such as a name -- "
-            "its table's class holds it"
+            "Identifies the thing each row stands for (such as an account), though the column is "
+            "not declared unique: a name, code or number. The table's class in the ontology lists "
+            "it as an identifier."
         ),
         applies_to=["column"],
         is_system=True,
@@ -1443,9 +1456,28 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
         reason_policy="hidden",  # the tag states its own purpose
         expires_policy="hidden",  # a declaration about the column, not a countdown
     ),
+    # REQ-2179, REQ-2208 (amended 2026-12-16): ties a term to the library sections that define
+    # it, one citation per section. Find terms puts it on each term it creates or matches from a
+    # library document, citing each section whose passage defines the term
+    # (provisa.term_finding.defined); those are proposals a steward accepts, corrects, moves to
+    # another section or removes. A section that only uses the term is no citation of it.
+    Tag(
+        id="defined",
+        description=(
+            "Term is defined by the library sections its assignment cites — its definition in "
+            "the documents"
+        ),
+        applies_to=["term"],
+        is_system=True,
+        reason_policy="hidden",  # the cited sections are the reason
+        expires_policy="hidden",  # a definition in a document is not a countdown
+        requires_citation=True,  # an assignment that cites no section is reported as a gap
+    ),
 )
 
 SYSTEM_TAG_IDS = tuple(tag.id for tag in SYSTEM_TAGS)
+#: REQ-2179, REQ-2208 (amended 2026-12-16): the system tag tying a term to the sections that define it.
+DEFINED_TAG = "defined"
 
 
 # REQ-1443: derived tags name what a table already IS, read off its registration. They are

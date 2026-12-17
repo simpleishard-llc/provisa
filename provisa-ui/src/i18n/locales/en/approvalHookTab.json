@@ -7,6 +7,7 @@
     "rememberWarning": "With this on, the approval service no longer sees every query: the same person's same query is answered from its last answer for {{seconds}} seconds, and a change at the service takes up to {{seconds}} seconds to take effect. Commands and writes are still asked every time, and an answer given while the service was down is never remembered.",
     "loading": "Loading...",
     "saved": "Saved.",
-    "savedRestartRequired": "Saved. Restart Provisa for the change to take effect."
+    "savedRestartRequired": "Saved. Restart Provisa for the change to take effect.",
+    "secondsRequired": "Enter the seconds to remember, from 1 to {{max}}."
   }
 }

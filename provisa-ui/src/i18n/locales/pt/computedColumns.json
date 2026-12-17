@@ -1,0 +1,15 @@
+{
+  "computedColumns": {
+    "title": "Colunas calculadas",
+    "badge": "calculada",
+    "add": "Adicionar coluna calculada",
+    "addTitle": "Adicionar uma coluna calculada",
+    "editTitle": "Editar uma coluna calculada",
+    "edit": "Editar {{name}}",
+    "remove": "Remover {{name}}",
+    "nameLabel": "Nome",
+    "expressionLabel": "Expressão",
+    "help": "Uma expressão SQL (PostgreSQL) sobre as colunas da própria tabela, como first_name || ' ' || last_name. Apenas funções escalares; pode usar outra coluna calculada da tabela. É verificada quando a tabela é salva.",
+    "apply": "Aplicar"
+  }
+}

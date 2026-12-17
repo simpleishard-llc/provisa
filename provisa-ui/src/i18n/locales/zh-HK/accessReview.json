@@ -1,7 +1,7 @@
 {
   "accessReview": {
     "heading": "存取審查",
-    "help": "每次審查按網域分組，列出每位成員的角色授予及其權限和最近使用情況。每個網域的擁有者確認或撤銷每一列並說明原因。撤銷會即時移除該授予。",
+    "help": "每次審查按網域分組，列出每位成員的角色授予及其權限和最近使用情況。每個網域的擁有者確認或撤銷每一列並說明原因。撤銷會即時記錄，並在 5 秒內對新請求生效。",
     "scheduleLabel": "審查排程",
     "scheduleHint": "UTC 的 cron：分 時 日 月 星期。留空：不進行定期審查。",
     "scheduleSaved": "審查排程已儲存",
@@ -34,7 +34,7 @@
     "revoke": "撤銷",
     "prompt": {
       "confirmed": "確認 {{member}} 在 {{domain}} 中的 {{role}} 授予。",
-      "revoked": "撤銷 {{member}} 在 {{domain}} 中的 {{role}} 授予。它將即時被移除。"
+      "revoked": "撤銷 {{member}} 在 {{domain}} 中的 {{role}} 授予。撤銷會即時記錄，並在 5 秒內對新請求生效。"
     },
     "reasonLabel": "原因",
     "reasonHint": "您確認或撤銷此存取的原因。它會與您的決定一併記錄。",

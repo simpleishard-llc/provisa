@@ -94,7 +94,7 @@ describe("Discovery dialog: the run's scope", () => {
 
   it("never offers a system domain", async () => {
     await openDialog();
-    await userEvent.click(screen.getByRole("textbox", { name: "Source domains" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Source domains" }));
     const offered = (await screen.findAllByRole("option", { hidden: true })).map(
       (o) => o.textContent,
     );
@@ -105,7 +105,7 @@ describe("Discovery dialog: the run's scope", () => {
   it("never offers a system domain's table, which a run would leave out", async () => {
     await openDialog();
     // Every domain ticked in the Domains picker is offered and chosen: every table a run could read.
-    await userEvent.click(screen.getByRole("textbox", { name: "Source tables" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Source tables" }));
     const offered = (await screen.findAllByRole("option", { hidden: true })).map(
       (o) => o.textContent,
     );
@@ -132,7 +132,7 @@ describe("Discovery dialog: the run's scope", () => {
 
   it("hides the target while Same as source is ticked, and sends the target set when it is not", async () => {
     await openDialog();
-    expect(screen.queryByRole("textbox", { name: "Target domains" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Target domains" })).not.toBeInTheDocument();
     fireEvent.click(sameBox());
     await pick("Target domains", "crm");
     await waitFor(

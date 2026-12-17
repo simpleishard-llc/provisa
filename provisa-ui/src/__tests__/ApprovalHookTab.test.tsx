@@ -70,6 +70,18 @@ describe("ApprovalHookTab", () => {
     await waitFor(() => expect(mockSet).toHaveBeenCalledWith({ remember_s: 0 }));
   });
 
+  it("an empty seconds box is refused with a message and never turns remembering off", async () => {
+    mockFetch.mockResolvedValue(state({ remember_s: 8 }));
+    render(<ApprovalHookTab />);
+    const box = await screen.findByTestId("approval-hook-remember-seconds");
+    await waitFor(() => expect(box).toHaveValue("8"));
+    await userEvent.clear(box);
+    expect(screen.getByTestId("approval-hook-remember")).toBeChecked();
+    await userEvent.click(screen.getByTestId("approval-hook-save-button"));
+    expect(await screen.findByText(/from 1 to 60/)).toBeInTheDocument();
+    expect(mockSet).not.toHaveBeenCalled();
+  });
+
   it("says so when no hook is configured", async () => {
     mockFetch.mockResolvedValue(state({ configured: false }));
     render(<ApprovalHookTab />);

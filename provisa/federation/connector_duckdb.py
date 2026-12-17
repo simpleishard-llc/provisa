@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from provisa.compiler.naming import attach_catalog, engine_attach_name
 from provisa.core import engine_memory
+from provisa.core.clickhouse_native_port import native_port
 from provisa.federation.connector_base import (
     Capability,
     Connector,
@@ -98,7 +99,7 @@ class PoolCapBelowWorkers(ValueError):  # REQ-1909
 def pg_pool_max_connections(source_id: str, cap: int | None) -> int | None:  # REQ-1909
     """The most connections one worker's DuckDB pool may hold to a source: its live-read ``cap``
     divided over the launch's workers, so every worker's pool together stays within the cap.
-    None for a source with no cap -- its pool is left as the extension builds it.
+    None for a source with no cap: its pool is its ``pool_max`` alone (``pg_pool_size``).
 
     Refused by name when the cap is below the worker count: a worker's pool cannot hold less than
     one connection, and rounding up would let idle connections exceed the cap."""
@@ -114,6 +115,15 @@ def pg_pool_max_connections(source_id: str, cap: int | None) -> int | None:  # R
             f"it to {workers} or more, or leave it empty for no cap"
         )
     return cap // workers
+
+
+def pg_pool_size(source_id: str, cap: int | None, pool_max: int) -> int:  # REQ-1909
+    """The connections the engine's pool for a PostgreSQL source may hold: ``pool_max``, or the
+    worker's share of the live-read ``cap`` when that is smaller (``pg_pool_max_connections``).
+    The extension's own pool opens one connection per engine thread on a parallel scan, past any
+    limit; every source's pool is sized here and waits for a free connection instead."""
+    share = pg_pool_max_connections(source_id, cap)
+    return pool_max if share is None else min(pool_max, share)
 
 
 class DuckDBPostgresConnector(Connector):
@@ -158,12 +168,12 @@ class DuckDBPostgresConnector(Connector):
             "raw_alias": alias,
         }
         # REQ-1909: the extension's pool otherwise keeps up to 18 connections and connects past its
-        # limit ('force'); a capped source's pool holds its share of the cap and waits for a free
-        # connection instead.
-        pool = pg_pool_max_connections(source.id, source.max_live_concurrency)
-        if pool is not None:
-            # The runtime configures the pool of the catalog it attaches (``configure_pool``).
-            details["pool_max_connections"] = int(pool)
+        # limit ('force'), one per engine thread on a parallel scan; every source's pool holds its
+        # pool_max, or its share of the cap when smaller, and waits for a free connection instead.
+        # The runtime configures the pool of the catalog it attaches (``configure_pool``).
+        details["pool_max_connections"] = pg_pool_size(
+            source.id, source.max_live_concurrency, source.pool_max
+        )
         return details
 
 
@@ -1092,8 +1102,10 @@ class PgClickHouseFdwConnector(Connector):  # REQ-1870
     bundled+built into provisa_pg_ext (scripts/ci/build_pg_extensions.sh), unlike the
     operator-installed FDWs (oracle_fdw, mongo_fdw candidate). The source's port is ClickHouse's
     HTTP port (as for the native driver and DuckDBClickHouseConnector), so the attach uses
-    pg_clickhouse's http driver; ``secure`` in federation_hints selects TLS, stated outright
-    because pg_clickhouse would infer it only from the default TLS ports.
+    pg_clickhouse's http driver there, unless the source declares ``federation_hints.native_port``
+    (issue #432): then the binary driver at that port, which keeps its connections where the http
+    driver opens one per remote statement. ``secure`` in federation_hints selects TLS, stated
+    outright because pg_clickhouse would infer it only from the default TLS ports.
     """
 
     engine = "postgres"
@@ -1119,7 +1131,14 @@ class PgClickHouseFdwConnector(Connector):  # REQ-1870
         local_schema = engine_attach_name("ch", attach_catalog(source))
         remote_database = source.database or source.federation_hints.get("database") or "default"
         secure = str(source.federation_hints.get("secure", "")).lower() in ("1", "true", "yes")
-        port = source.port or (8443 if secure else 8123)
+        # Issue #432: a declared native port takes the binary driver, which keeps its connections;
+        # the http driver opens one per remote statement, so a per-row subquery under concurrency
+        # can exhaust the engine's local ports (REQ-1870, amended 2026-12-15).
+        declared_native = native_port(source.federation_hints)
+        if declared_native is not None:
+            driver, port = "binary", declared_native
+        else:
+            driver, port = "http", source.port or (8443 if secure else 8123)
         return {
             "attach_ddl": [
                 "CREATE EXTENSION IF NOT EXISTS pg_clickhouse",
@@ -1127,7 +1146,7 @@ class PgClickHouseFdwConnector(Connector):  # REQ-1870
                     server,
                     "clickhouse_fdw",
                     [
-                        ("driver", "http"),
+                        ("driver", driver),
                         ("host", source.host),
                         ("port", port),
                         ("secure", "on" if secure else "off"),

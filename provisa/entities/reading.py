@@ -62,6 +62,20 @@ def one_reading(conn: "Connection") -> Iterator[None]:
         _READING.reset(token)
 
 
+def in_one_reading(
+    read: "Callable[Concatenate[Connection, P], Awaitable[T]]",
+) -> "Callable[Concatenate[Connection, P], Awaitable[T]]":
+    """``read``, a function of the model on a connection that writes nothing, run as one reading
+    of it (:func:`one_reading`): each question its steps ask one another is read once per call."""
+
+    @functools.wraps(read)
+    async def whole(conn: "Connection", *args: P.args, **kwargs: P.kwargs) -> T:
+        with one_reading(conn):
+            return await read(conn, *args, **kwargs)
+
+    return whole
+
+
 def _hashable(value: Any) -> Hashable:
     if isinstance(value, list):
         return tuple(value)

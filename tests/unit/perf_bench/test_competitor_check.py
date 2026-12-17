@@ -241,8 +241,8 @@ def test_the_apollo_aggregate_reads_its_own_aggregate_field() -> None:
         {"taxi_trips_aggregate": {"count": 3, "sum": {"total_amount": "42.25"}}}
     )
     assert rows == [{"n": 3, "revenue": "42.25"}]
-    server = (cc.COMPETITORS / "apollo" / "server.mjs").read_text()
-    assert "taxi_trips_aggregate: taxi_trips_aggregate!" in server
+    schema = (cc.COMPETITORS / "apollo" / "schema.graphql").read_text()
+    assert "taxi_trips_aggregate: taxi_trips_aggregate!" in schema
 
 
 def test_apollo_and_prisma_are_a_pinned_compose_service_off_by_default() -> None:
@@ -265,7 +265,9 @@ def test_apollo_and_prisma_are_a_pinned_compose_service_off_by_default() -> None
     assert 'node relate.mjs schema.prisma "$BENCH_DATASETS"' in start
     assert apollo["environment"]["BENCH_DATASETS"] == "tlc"
     server = (cc.COMPETITORS / "apollo" / "server.mjs").read_text()
-    assert 'relationLoadStrategy: "join"' in server
+    # relationJoins is a preview in Prisma 7.10.1: relations are loaded by its batching
+    assert 'relationLoadStrategy: "join"' not in server
+    assert "prisma[model].findUnique({ where: { [key]: parent[key] } })[field](" in server
     assert "ApolloServerPluginUsageReportingDisabled()" in server
 
 

@@ -749,6 +749,14 @@ async def call_api(  # REQ-295, REQ-297, REQ-298, REQ-316
         return ApiAnswer(pages, endpoint.pagination, paging.more)
 
     try:
+        if endpoint.body_encoding == "neo4j_tx":
+            from provisa.neo4j.stop import cancellable
+
+            # REQ-1905: the request's deadline ends the statement in Neo4j, not this call alone.
+            with cancellable(call.url, headers=call.headers) as mark:
+                [sent] = call.json_body["statements"]
+                sent["parameters"] = {**sent["parameters"], **mark}
+                return await asyncio.wait_for(_run(), timeout=total_timeout)
         return await asyncio.wait_for(_run(), timeout=total_timeout)
     except asyncio.TimeoutError as exc:
         raise ApiCallError(

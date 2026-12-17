@@ -1,7 +1,7 @@
 {
   "accessReview": {
     "heading": "Revisione degli accessi",
-    "help": "Ogni revisione elenca l'assegnazione di ruolo di ogni membro con i suoi diritti e l'ultimo utilizzo, raggruppate per dominio. Il proprietario di ogni dominio conferma o revoca ogni riga e ne indica il motivo. Una revoca rimuove l'assegnazione immediatamente.",
+    "help": "Ogni revisione elenca l'assegnazione di ruolo di ogni membro con i suoi diritti e l'ultimo utilizzo, raggruppate per dominio. Il proprietario di ogni dominio conferma o revoca ogni riga e ne indica il motivo. Una revoca viene registrata immediatamente e vale per le nuove richieste entro 5 secondi.",
     "scheduleLabel": "Pianificazione della revisione",
     "scheduleHint": "Cron in UTC: minuto ora giorno mese giorno della settimana. Vuoto: nessuna revisione pianificata.",
     "scheduleSaved": "Pianificazione della revisione salvata",
@@ -35,7 +35,7 @@
     "revoke": "Revoca",
     "prompt": {
       "confirmed": "Conferma l'assegnazione del ruolo {{role}} di {{member}} in {{domain}}.",
-      "revoked": "Revoca l'assegnazione del ruolo {{role}} di {{member}} in {{domain}}. Viene rimossa immediatamente."
+      "revoked": "Revoca l'assegnazione del ruolo {{role}} di {{member}} in {{domain}}. Viene registrata immediatamente e vale per le nuove richieste entro 5 secondi."
     },
     "reasonLabel": "Motivo",
     "reasonHint": "Perché confermi o revochi questo accesso. Viene registrato insieme alla tua decisione.",

@@ -71,7 +71,7 @@ describe("domain pickers offer data domains only", () => {
   it("the role form's Domain Access", async () => {
     render(<SecurityRolesPage />);
     await openNewRole();
-    fireEvent.click(screen.getByRole("textbox", { name: "Domain Access" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Domain Access" }));
     expect(await screen.findByRole("option", { name: "sales", hidden: true })).toBeTruthy();
     for (const system of ["meta", "ontology", "ops"]) {
       expect(screen.queryByRole("option", { name: system, hidden: true })).toBeNull();

@@ -45,7 +45,22 @@ async def set_approval_hook(request: Request):  # REQ-203, REQ-247
     """Store how long the approval hook's answers are remembered (``remember_s``, 0: off) in the
     configured hook's block. The hook is built with the model, so it holds after a restart."""
     require_deployment_settings(request)  # REQ-1913: platform administrators, everywhere
-    body = await request.json()
+    try:
+        body = await request.json()
+    except ValueError as unread:
+        raise ApiError(
+            400,
+            "settings.approval_hook_remember",
+            "the body is a JSON object with remember_s, and it is not JSON",
+            field="remember_s",
+        ) from unread
+    if not isinstance(body, dict):
+        raise ApiError(
+            400,
+            "settings.approval_hook_remember",
+            f"the body is a JSON object with remember_s, not {body!r}",
+            field="remember_s",
+        )
     try:
         seconds = remember_seconds(body.get("remember_s"))
     except ValueError as refused:

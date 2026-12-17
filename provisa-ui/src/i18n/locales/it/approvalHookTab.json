@@ -7,6 +7,7 @@
     "rememberWarning": "Con questa opzione attiva, il servizio di approvazione non vede più ogni query: la stessa query della stessa persona riceve la sua ultima risposta per {{seconds}} secondi, e una modifica al servizio impiega fino a {{seconds}} secondi per avere effetto. Comandi e scritture vengono comunque sottoposti ogni volta, e una risposta data mentre il servizio era irraggiungibile non viene mai ricordata.",
     "loading": "Caricamento...",
     "saved": "Salvato.",
-    "savedRestartRequired": "Salvato. Riavviare Provisa perché la modifica abbia effetto."
+    "savedRestartRequired": "Salvato. Riavviare Provisa perché la modifica abbia effetto.",
+    "secondsRequired": "Inserisci i secondi da ricordare, da 1 a {{max}}."
   }
 }

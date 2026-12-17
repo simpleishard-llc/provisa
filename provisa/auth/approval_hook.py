@@ -19,6 +19,7 @@ import secrets
 import threading
 import time
 from abc import ABC, abstractmethod
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from enum import Enum
 from http.cookiejar import CookieJar, DefaultCookiePolicy
@@ -166,19 +167,24 @@ class ApprovalHookConfig:  # REQ-247
     remember_s: float = 0.0
 
 
-# REQ-203: the time an operator turns remembering on with; the most it may be set to.
+# REQ-203: the time an operator turns remembering on with; the least and the most it may be set to.
 REMEMBER_ON_S = 5.0
+REMEMBER_MIN_S = 1.0
 REMEMBER_MAX_S = 60.0
 
 
 def remember_seconds(value: Any) -> float:
-    """``value`` as a time to remember approvals for: a number of seconds from 0 (off) to
-    :data:`REMEMBER_MAX_S`. Anything else is refused, naming it."""
+    """``value`` as a time to remember approvals for: 0 (off), or a number of seconds from
+    :data:`REMEMBER_MIN_S` to :data:`REMEMBER_MAX_S`, as docs/security.md and the settings page
+    say. Anything else is refused, naming it."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"remember_s takes a number of seconds, not {value!r}")
     seconds = float(value)
-    if not 0 <= seconds <= REMEMBER_MAX_S:
-        raise ValueError(f"remember_s is from 0 (off) to {REMEMBER_MAX_S:g} seconds, not {value!r}")
+    if seconds != 0 and not REMEMBER_MIN_S <= seconds <= REMEMBER_MAX_S:
+        raise ValueError(
+            f"remember_s is 0 (off) or from {REMEMBER_MIN_S:g} to {REMEMBER_MAX_S:g} seconds, "
+            f"not {value!r}"
+        )
     return seconds
 
 
@@ -197,13 +203,17 @@ class RememberedApprovals:  # REQ-203
     approval is used. Only a service's answer is held: a fallback (service down or slow, circuit
     open) never is. Commands, writes and builds are asked every time (:func:`remembers`). The
     store lives in memory, in the hook that made it: a hook made for a changed configuration
-    starts with none. It holds at most :attr:`MAX_ENTRIES`; past that the oldest go first."""
+    starts with none. It holds at most :attr:`MAX_ENTRIES`; past that the oldest go first.
+
+    Every entry is held for the same time, so the order entries were put in is the order they
+    expire in: a put drops expired entries and those past the bound from the front only, each in
+    constant time, and never reads the whole store under the lock."""
 
     MAX_ENTRIES = 65536
 
     def __init__(self, seconds: float) -> None:
         self._ttl_ns = int(seconds * 1_000_000_000)
-        self._entries: dict[bytes, tuple[int, bool, str, str | None]] = {}
+        self._entries: OrderedDict[bytes, tuple[int, bool, str, str | None]] = OrderedDict()
         self._lock = threading.Lock()
 
     def get(self, key: bytes) -> ApprovalResponse | None:
@@ -228,15 +238,17 @@ class RememberedApprovals:  # REQ-203
             answer.reason,
             answer.additional_filter,
         )
+        now = entry[0] - self._ttl_ns
+        entries = self._entries
         with self._lock:
-            self._entries.pop(key, None)  # last, as the newest
-            self._entries[key] = entry
-            if len(self._entries) > self.MAX_ENTRIES:
-                now = entry[0] - self._ttl_ns
-                for old in [k for k, held in self._entries.items() if held[0] <= now]:
-                    del self._entries[old]
-                while len(self._entries) > self.MAX_ENTRIES:
-                    del self._entries[next(iter(self._entries))]
+            entries.pop(key, None)  # last, as the newest
+            entries[key] = entry
+            while True:  # the front is the oldest: drop it while expired or past the bound
+                oldest, held = entries.popitem(last=False)
+                if held[0] > now and len(entries) < self.MAX_ENTRIES:
+                    entries[oldest] = held
+                    entries.move_to_end(oldest, last=False)
+                    break
 
     def __len__(self) -> int:
         with self._lock:

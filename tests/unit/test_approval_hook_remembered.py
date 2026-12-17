@@ -22,6 +22,7 @@ with none. The audit row says when an approval was a remembered one."""
 from __future__ import annotations
 
 import asyncio
+import collections
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -31,8 +32,8 @@ import pytest
 
 from provisa.api.app import AppState
 from provisa.api.app_loaders import _setup_approval_hook
-from provisa.audit.context import audit_identity_scope, note_approval, take_approval_remembered
-from provisa.audit.pipeline import PendingAudit, write_audit
+from provisa.audit.context import audit_identity_scope, note_approval
+from provisa.audit.pipeline import PendingAudit, write_audit, write_denial
 from provisa.auth import approval_hook
 from provisa.auth.approval_hook import (
     ApprovalHookConfig,
@@ -95,7 +96,7 @@ def test_remembering_is_off_by_default(service):
 def test_remember_s_is_seconds_from_off_to_a_minute():
     assert load_approval_hook_config({"url": "u", "remember_s": 5}).remember_s == 5.0
     assert load_approval_hook_config({"url": "u", "remember_s": 0}).remember_s == 0.0
-    for refused in (-1, 61, "5", True, None):
+    for refused in (-1, 61, "5", True, None, 0.5):
         with pytest.raises(ValueError, match="remember_s"):
             load_approval_hook_config({"url": "u", "remember_s": refused})
 
@@ -250,6 +251,56 @@ def test_the_store_keeps_at_most_its_bound_newest_last(monkeypatch):
     assert store.get(b"d") == ApprovalResponse(True, "d")
 
 
+class _NotScanned(collections.OrderedDict):
+    """A store's entries that refuse to be read through: a put reads only the front."""
+
+    def _scanned(self, *_args):
+        raise AssertionError("a put read the whole store")
+
+    __iter__ = keys = values = items = _scanned  # type: ignore[assignment]
+
+
+def _unscanned(store: RememberedApprovals) -> None:
+    held = _NotScanned()
+    for key, entry in dict.items(store._entries):
+        collections.OrderedDict.__setitem__(held, key, entry)
+    store._entries = held
+
+
+def test_a_put_into_a_full_store_never_reads_the_whole_store(monkeypatch):
+    """The time is the same for every entry, so the order they were put in is the order they
+    expire in: a put drops from the front only, in constant time, under the lock."""
+    monkeypatch.setattr(RememberedApprovals, "MAX_ENTRIES", 3)
+    store = RememberedApprovals(5)
+    _unscanned(store)
+    for key in (b"a", b"b", b"c", b"d", b"e"):
+        store.put(key, ApprovalResponse(True, key.decode()))
+    assert len(store) == 3
+    assert [store.get(k) is None for k in (b"a", b"b", b"c", b"d", b"e")] == [
+        True,
+        True,
+        False,
+        False,
+        False,
+    ]
+
+
+def test_a_put_drops_the_expired_answers_from_the_front(monkeypatch):
+    clock = [10**12]
+    monkeypatch.setattr(approval_hook.time, "monotonic_ns", lambda: clock[0])
+    store = RememberedApprovals(2)
+    _unscanned(store)
+    store.put(b"a", ApprovalResponse(True, "a"))
+    store.put(b"b", ApprovalResponse(True, "b"))
+    clock[0] += 1_000_000_000
+    store.put(b"c", ApprovalResponse(True, "c"))
+    assert len(store) == 3
+    clock[0] += 1_000_000_000  # a and b are past their time; c is not
+    store.put(b"d", ApprovalResponse(True, "d"))
+    assert len(store) == 2
+    assert store.get(b"c") == ApprovalResponse(True, "c")
+
+
 # --- the hook's configuration and flags change while requests run ------------------------------
 
 
@@ -311,16 +362,11 @@ def test_requests_at_once_each_get_the_answer_to_their_own_question(service):
 
 @pytest.mark.parametrize("remembered", [True, False])
 def test_the_audit_row_says_an_approval_was_remembered(captured, remembered):  # noqa: F811
-    pending = PendingAudit("alice", "pgwire", "analyst", "SELECT 1", [7], 0.0, 1, {})
-
-    async def run() -> None:
-        note_approval(remembered)
-        await write_audit(pending, 200, _CapturingState())
-        # Read once: the next statement of the same task starts from asked.
-        assert take_approval_remembered() is False
-
+    pending = PendingAudit(
+        "alice", "pgwire", "analyst", "SELECT 1", [7], 0.0, 1, {}, approval_remembered=remembered
+    )
     with audit_identity_scope("alice", "pgwire"):
-        _audited(run())
+        _audited(write_audit(pending, 200, _CapturingState()))
     (row,) = captured
     assert ("approval" in row["enforced"]) is remembered
     if remembered:
@@ -334,6 +380,17 @@ def test_a_graphql_request_row_says_its_approval_was_remembered(captured):  # no
     with audit_identity_scope("alice", "graphql"):
         _audited(write_audit(pending, 200, _CapturingState()))
     assert captured[0]["enforced"] == {"approval": "remembered"}
+
+
+def test_a_refusal_row_says_it_was_remembered(captured):  # noqa: F811
+    with audit_identity_scope("alice", "pgwire"):
+        _audited(
+            write_denial(
+                "SELECT 1", "analyst", None, None, _CapturingState(), approval_remembered=True
+            )
+        )
+    (row,) = captured
+    assert row["enforced"] == {"approval": "remembered"}
 
 
 def test_a_request_audit_notes_a_remembered_approval_of_any_of_its_fields():

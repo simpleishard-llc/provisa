@@ -244,6 +244,10 @@ class _Plan:
     # its read was answered from (``query_residency.Residency.replicas_read``) — the audit
     # record's data age. Empty: no replica was read (a live read, or residency never ran).
     replicas_read: dict[tuple[str, str, str], datetime] = field(default_factory=dict)
+    # REQ-2404: whether those replicas are fresh by their age alone, and until when
+    # (``query_residency.Residency.aged``, ``fresh_until``): how long a kept read of it lasts.
+    replicas_aged: bool = True
+    replicas_fresh_until: datetime | None = None
     # REQ-1920: the stored views this region builds whose rows the physical statement reads, found
     # as it was planned (``view_read.stored_views_read``), by build id.
     stored_views: tuple[str, ...] = ()
@@ -287,6 +291,10 @@ class _Plan:
     # A streamed result's audit record, built when the stream was opened and written when its
     # drain ends (see finalize_audit's ``defer_to_drain`` and audit_on_drain).
     audit_deferred: Any = field(default=None, repr=False)
+    # REQ-203: the approval hook answered this statement from what it remembered, not by asking
+    # its service: the audit row says so. Carried here, not in the context, since a surface may
+    # write the row on another run of its connection loop than the one that planned it.
+    approval_remembered: bool = False
     # REQ-074/REQ-1386 (ops `queries` report): the OTel span attributes for this statement —
     # provisa.table / provisa.domain / provisa.role / provisa.query_text, the attributes
     # TRACE_ATTR_COLS lifts into the trace table the report reads. Minted at the top of the
@@ -400,6 +408,7 @@ class _Plan:
     def read_live(self) -> None:
         """The source itself answers: its rows are no replica's and no stored view's."""
         self.replicas_read, self.views_read = {}, {}
+        self.replicas_aged, self.replicas_fresh_until = True, None
 
     def refuse_moved(self) -> None:
         """Refuse the plan when a source it reads has changed its connection since its model was
@@ -1757,6 +1766,37 @@ def _plan_span_attrs(
     return span_attrs_from_semantic_sql(semantic_sql, role_id, query_text, no_table_label="sql")
 
 
+def drop_scratch_later(scratch: Any, state: Any) -> None:  # REQ-1986
+    """Drop the scratch tables ``scratch`` a statement landed and no terminal will drop: its
+    routing failed once they were landed, or its plan was never run. On a background worker: no
+    answer waits for it, and it runs under no request deadline, since a statement under one that
+    has passed is refused."""
+    if not scratch:
+        return
+    from provisa.api.data.materialization import drop_scratch
+    from provisa.core.connection_loop import spawn_background
+
+    spawn_background(drop_scratch(tuple(scratch), state), name="scratch-drop")
+
+
+@contextlib.contextmanager
+def _dropped_if_failed(landed: Callable[[], Any], state: Any) -> Iterator[None]:  # REQ-1986
+    """The scratch tables ``landed()`` names dropped (:func:`drop_scratch_later`) when the block
+    fails or is cancelled: no plan carries them to a terminal then."""
+    try:
+        yield
+    except BaseException:
+        drop_scratch_later(landed(), state)
+        raise
+
+
+async def _capped(plan: _Plan, state: Any) -> _Plan:
+    """``plan`` with the org's tier ceilings (:func:`_attach_tier_caps`) and the capped sources it
+    reads live (:func:`_attach_live_caps`) bound; its scratch tables dropped where that fails."""
+    with _dropped_if_failed(lambda: plan.scratch, state):
+        return await _attach_live_caps(await _attach_tier_caps(plan, state), state)
+
+
 async def _attach_tier_caps(plan: _Plan, state: Any) -> _Plan:
     """Bind the org's REQ-1044 ceilings to ``plan`` and hand the scan-side ones to the engine.
 
@@ -2042,7 +2082,7 @@ async def _govern_and_route(
             refuse_named_outside_window(state, sql)
             plan = await _pre_keyed_plan(pending, state, role_id)
             if plan is not None:
-                return await _attach_live_caps(await _attach_tier_caps(plan, state), state)
+                return await _capped(plan, state)
 
     from provisa.pgwire import request_prekey
 
@@ -2067,7 +2107,7 @@ async def _govern_and_route(
             approved=approved,
         )
     plan.warnings = list(found)
-    return await _attach_live_caps(await _attach_tier_caps(plan, state), state)
+    return await _capped(plan, state)
 
 
 def _sql_opts_in(sql: str) -> bool:
@@ -3056,13 +3096,19 @@ async def _route_bounded(governed: "_Governed", *, approved: bool = False, **how
     from provisa.api.data.materialization import statement_scratch
     from provisa.api.governed_model import governed_on
 
-    with statement_scratch() as scratch, governed_on(state, governed.surface, governed.role_id):
+    with (
+        statement_scratch() as scratch,
+        governed_on(state, governed.surface, governed.role_id),
+        _dropped_if_failed(lambda: scratch, state),  # REQ-1986: landed, then routing failed
+    ):
         # REQ-203: the approval hook is asked here, once per execution of the statement: before
         # its cached answer is looked up, its route is chosen or any of its steps is planned.
+        remembered = False
         if not approved:
-            governed = await _approved(governed, state, how.get("building"))
+            governed, remembered = await _approved(governed, state, how.get("building"))
         plan = await route_governed(governed, **how)
         plan.refuse_moved()  # a kept route is decided without reading the sources again
+    plan.approval_remembered = remembered  # REQ-203
     plan.scratch = tuple(scratch)
     if how.get("explain") is None:
         plan.row_limit = governed.gov_ctx.row_limit
@@ -3072,10 +3118,12 @@ async def _route_bounded(governed: "_Governed", *, approved: bool = False, **how
     return plan
 
 
-async def _approved(governed: "_Governed", state: Any, building: str | None) -> "_Governed":
-    """``governed`` as the approval hook lets it run, its filter applied (REQ-203); raises
-    :class:`ApprovalDenied` where it does not."""
-    rules = await _approval_stage(
+async def _approved(
+    governed: "_Governed", state: Any, building: str | None
+) -> tuple["_Governed", bool]:
+    """``governed`` as the approval hook lets it run, its filter applied (REQ-203), and whether
+    the hook answered from what it remembered; raises :class:`ApprovalDenied` where it does not."""
+    rules, remembered = await _approval_stage(
         state,
         governed.role_id,
         governed.gov_ctx,
@@ -3088,7 +3136,9 @@ async def _approved(governed: "_Governed", state: Any, building: str | None) -> 
         session_vars=governed.session_vars,
         building=building,
     )
-    return await _narrowed_by_approval(governed, rules, state) if rules else governed
+    if rules:
+        governed = await _narrowed_by_approval(governed, rules, state)
+    return governed, remembered
 
 
 async def admit_read(sql: str, role_id: str, state: Any) -> None:  # REQ-2282, REQ-203
@@ -5135,6 +5185,8 @@ async def finalize_audit(
         _audit = dataclasses.replace(
             _audit, enforced=_enforced_with_limit_outcome(_audit.enforced, plan)
         )
+    if _audit is not None and plan.approval_remembered:
+        _audit = dataclasses.replace(_audit, approval_remembered=True)  # REQ-203
     if defer_to_drain and status_code == 200:  # noqa: PLR2004 - HTTP OK
         from provisa.audit.pipeline import build_audit_record
 
@@ -6202,7 +6254,7 @@ async def route_held(plan: _Plan, state: Any) -> _Plan:  # REQ-1897, REQ-2399
         return plan
     routed = await plan.route_when_missed()
     routed.answer_parts = True
-    return await _attach_live_caps(await _attach_tier_caps(routed, state), state)
+    return await _capped(routed, state)
 
 
 def graphql_part_keep(plan: _Plan, state: Any) -> Any:  # REQ-2399
@@ -6286,6 +6338,8 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
             await ensure_engine_awake(state)  # REQ-1448
         await prepare_engine_residency(state, plan)  # REQ-1661/REQ-1865
         statement = engine_statement(plan, engine)
+        if plan.tier_caps is None and not plan.session_hints and engine.lends(statement):
+            return await _lent_plan_rows(plan, state, statement)
         permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
         try:
             async with _org_secrets_bound(plan, state):
@@ -6306,6 +6360,51 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
         list(stream.column_names),
         stream.column_types,
         _drained(plan, state, _thread_batches(stream.batches()), stream.close),
+    )
+
+
+async def _lent_plan_rows(plan: _Plan, state: Any, statement: "BoundStatement") -> PlanRows:
+    """REQ-2404: an ENGINE read the engine reads on a connection its read pool lends, as a direct
+    PostgreSQL read is (``EngineRuntime.lends``): read as :func:`_direct_plan_rows` reads a
+    source, so the compiled adapter can keep it. A plan with a tier ceiling, whose stream the
+    commercial plugin ends past it (``LivePermits.wrap_stream``), or with session settings, is
+    read by the engine's stream instead."""
+    from provisa.federation.live_concurrency import acquire_plan_permits
+    from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
+
+    permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
+    try:
+        handed_failure.raise_for_read()  # REQ-2404
+        async with _org_secrets_bound(plan, state):
+            cursor = await asyncio.to_thread(
+                state.federation_engine.execute_engine_lent,
+                statement,
+                authorization=plan_authorization(plan),
+            )
+    except BaseException as exc:
+        permits.release()
+        if isinstance(exc, Exception):
+            await finalize_audit(plan, 500, state)
+        raise
+
+    async def _fetched() -> AsyncIterator[list[tuple]]:
+        while True:
+            batch = await cursor.fetch(_STREAM_BATCH_ROWS)
+            if not batch:
+                return
+            yield batch
+
+    async def _close() -> None:
+        try:
+            await cursor.close()
+        finally:
+            permits.release()
+
+    return PlanRows(
+        list(cursor.column_names),
+        cursor.column_types,
+        _drained(plan, state, _fetched(), _close),
+        cursor.libpq_columns,
     )
 
 
@@ -7068,7 +7167,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
         refuse_named_outside_window(state, sql)
         plan = await _pre_keyed_plan(pending, state, role_id)
         if plan is not None:
-            return await _attach_live_caps(await _attach_tier_caps(plan, state), state)
+            return await _capped(plan, state)
 
     await _wake_before_governing(state)
     with collecting() as found, request_prekey.recording(pending):
@@ -7109,13 +7208,14 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
                 explain=explain,
             )
             if plan.route_when_missed is None:
-                plan.refuse_moved()  # a kept route is decided without reading the sources again
+                with _dropped_if_failed(lambda: plan.scratch, state):  # REQ-1986
+                    plan.refuse_moved()  # a kept route is decided without reading the sources again
     plan.warnings = list(found)
     if plan.route_when_missed is not None:
         plan.route_when_missed = functools.partial(
             _routed_when_missed, plan.route_when_missed, state, surface, role_id, plan.warnings
         )
-    return await _attach_live_caps(await _attach_tier_caps(plan, state), state)
+    return await _capped(plan, state)
 
 
 async def _routed_when_missed(
@@ -7132,7 +7232,8 @@ async def _routed_when_missed(
 
     with collecting() as found, governed_on(state, surface, role_id):
         plan = await route()
-        plan.refuse_moved()
+        with _dropped_if_failed(lambda: plan.scratch, state):  # REQ-1986
+            plan.refuse_moved()
     plan.warnings = [*governed, *(w for w in found if w not in governed)]
     return plan
 
@@ -7283,7 +7384,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     refuse_outside(state, _table_ids)
     # REQ-203: the approval hook is asked here, once per call: after governance, on every compiled
     # surface, before its cached answer is looked up or it is routed.
-    _rules = await _approval_stage(
+    _rules, _remembered = await _approval_stage(
         state,
         role_id,
         gov_ctx,
@@ -7343,7 +7444,10 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     async def _routed() -> _Plan:
         from provisa.api.data.materialization import statement_scratch
 
-        with statement_scratch() as _scratch:
+        with (
+            statement_scratch() as _scratch,
+            _dropped_if_failed(lambda: _scratch, state),  # REQ-1986: landed, then routing failed
+        ):
             plan = await _route_compiled(
                 sql,
                 role_id,
@@ -7375,6 +7479,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
             )
         plan.scratch = tuple(_scratch)
         plan.reads_session = _reads_session
+        plan.approval_remembered = _remembered  # REQ-203
         if explain is None:  # an EXPLAIN of the statement is no read of its rows and carries none
             plan.row_limit = gov_ctx.row_limit  # REQ-1949
             plan.list_limit = gov_ctx.list_limit  # REQ-005
@@ -7437,6 +7542,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
                 travel=_travel,
                 result_shape=_result_shape,
             )
+            _cached.approval_remembered = _remembered  # REQ-203
             if _held:
                 # REQ-1910: as on the route, a window opened on one of them covers the request.
                 await extend_trace_scope_to_sources(state, role_id, _sources)
@@ -7488,7 +7594,7 @@ async def _approval_stage(
     columns: list[str] | None = None,
     session_vars: dict[str, str] | None = None,
     building: str | None = None,
-) -> dict[int, Any] | None:  # REQ-203, REQ-204, REQ-913
+) -> tuple[dict[int, Any] | None, bool]:  # REQ-203, REQ-204, REQ-913
     """The ABAC approval hook, the one stage every statement goes through, read or write: after
     governance, before its cached answer is looked up and before it is routed. It is asked only
     where it covers a table the statement reads or writes, or one a view it reads comes from, or
@@ -7496,18 +7602,16 @@ async def _approval_stage(
 
     It may deny the statement, which is refused and recorded, or add a filter, returned as the row
     rules the statement must be governed again with (``compiler.approval_filter``); None when it
-    adds none. It is told who asks (``audit.context.asking_user``): the person, or the named system
+    adds none. Returned with it: whether the hook answered from what it remembered (REQ-203),
+    which the caller puts on the statement's plan for its audit row. It is told who asks (``audit.context.asking_user``): the person, or the named system
     reader of Provisa's own work. A read that names neither is refused, loudly: it is a path that
     forgot to say whom it reads for. ``tree`` is the statement judged, ``governed_tree`` its governed form (both read and
     never changed), ``gov_ctx`` what it was governed with: each None for rows given as values, whose
     ``columns`` are given too. ``memo``: the governed statement's own, where which tables it reads is
     kept.
     ``building``: the view whose stored rows the statement makes."""
-    from provisa.audit.context import note_approval
-
-    note_approval(False)  # until the hook answers from what it remembers
     if not _asks_approval(state):
-        return None
+        return None, False
     from provisa.audit.context import asking_user
     from provisa.audit.pipeline import write_denial
     from provisa.auth.approval_hook import ApprovalRequest, should_check
@@ -7530,7 +7634,7 @@ async def _approval_stage(
             tables |= tables_behind(tree, view_map, state, gov_ctx)
         memo["approval_tables"] = tables
     if not tables:
-        return None
+        return None, False
     source_of = {t["id"]: t.get("source_id") for t in state.tables}
     hooked_tables = {str(t): on for t, on in (state.table_approval_hooks or {}).items()}
     hooked_sources = state.source_approval_hooks or {}
@@ -7545,7 +7649,7 @@ async def _approval_stage(
         )
 
     if not _covered(tables):
-        return None
+        return None, False
     writes = tree is None or is_write(tree)  # no tree: a bulk load's rows
     if columns is None:
         assert tree is not None  # only rows given as values have none, and their columns are given
@@ -7564,7 +7668,9 @@ async def _approval_stage(
             else session_vars_for(state.roles.get(role_id)),  # REQ-1682
         )
     )
-    note_approval(resp.remembered)  # REQ-203: the audit row says so
+    from provisa.audit.context import note_approval
+
+    note_approval(resp.remembered)  # REQ-203: a GraphQL request's row says so
     refused = None if resp.approved else str(resp.reason)
     rules: dict[int, Any] | None = None
     if resp.approved and resp.additional_filter is not None:
@@ -7584,9 +7690,11 @@ async def _approval_stage(
             except FilterNotApplicable as unheld:
                 refused = str(unheld)
     if refused is not None:
-        await write_denial(sql, role_id, tree, gov_ctx, state)  # REQ-1386
+        await write_denial(  # REQ-1386
+            sql, role_id, tree, gov_ctx, state, approval_remembered=resp.remembered
+        )
         raise ApprovalDenied(refused)
-    return rules
+    return rules, resp.remembered
 
 
 async def approved_load(
@@ -7596,7 +7704,7 @@ async def approved_load(
     ... FROM STDIN, the ingest endpoint), before any of them is written: the row rule its filter is,
     which each row must hold, or None when it adds none. ``sql``: the load as it is recorded if it
     is denied."""
-    rules = await _approval_stage(
+    rules, _remembered = await _approval_stage(
         state,
         role_id,
         gov_ctx,
@@ -8880,8 +8988,9 @@ async def plan_pgwire_statement(  # REQ-589
         deliver=deliver,
         as_of=governed.as_of,
     )
-    plan = await _attach_live_caps(await _attach_tier_caps(plan, state), state)
-    return await reporting_generated(plan, state)  # REQ-2167
+    plan = await _capped(plan, state)
+    with _dropped_if_failed(lambda: plan.scratch, state):  # REQ-1986
+        return await reporting_generated(plan, state)  # REQ-2167
 
 
 async def execute_pgwire_sql(sql: str, role_id: str) -> QueryResult:  # REQ-266, REQ-267, REQ-272

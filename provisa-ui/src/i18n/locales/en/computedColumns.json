@@ -1,0 +1,15 @@
+{
+  "computedColumns": {
+    "title": "Computed columns",
+    "badge": "computed",
+    "add": "Add computed column",
+    "addTitle": "Add a computed column",
+    "editTitle": "Edit a computed column",
+    "edit": "Edit {{name}}",
+    "remove": "Remove {{name}}",
+    "nameLabel": "Name",
+    "expressionLabel": "Expression",
+    "help": "A SQL (PostgreSQL) expression over this table's own columns, such as first_name || ' ' || last_name. Scalar functions only; it may use another computed column of the table. It is checked when the table is saved.",
+    "apply": "Apply"
+  }
+}

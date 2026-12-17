@@ -1784,7 +1784,7 @@ def _ops_table_usage_ddl() -> str:
     return """CREATE OR REPLACE VIEW ops_table_usage AS
         SELECT q.id, q.user_id, q.role_id, q.source,
                q.status_code, q.duration_ms, q.logged_at,
-               CAST(j.elem AS INTEGER) AS table_id
+               CAST(j.elem AS BIGINT) AS table_id
         FROM query_audit_log q,
              jsonb_array_elements_text(q.table_ids) AS j(elem)
         """

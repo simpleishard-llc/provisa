@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import pytest
 
-from provisa.audit.context import take_approval_remembered
 from provisa.auth import approval_hook
 from provisa.auth.approval_hook import ApprovalHookConfig, ApprovalRequest, ApprovalResponse
 from tests.unit.asked_as import _a_person_asks  # noqa: F401
@@ -47,10 +46,11 @@ _every_path = pytest.mark.parametrize("path", list(_PATHS))
 async def test_a_remembered_approval_is_not_asked_again_and_is_noted(pipeline, asked_of, path):  # noqa: F811
     hook = asked_of(_Remembering(ApprovalResponse(True, "yes")))
     run = _PATHS[path]
-    first = (await run(pipeline)).sql
-    assert take_approval_remembered() is False
-    assert (await run(pipeline)).sql == first
-    assert take_approval_remembered() is True
+    first = await run(pipeline)
+    assert first.approval_remembered is False
+    second = await run(pipeline)
+    assert second.sql == first.sql
+    assert second.approval_remembered is True
     assert len(hook.asked) == 1
 
 
@@ -74,8 +74,8 @@ async def test_a_remembered_refusal_is_recorded_as_remembered(
 ):
     noted: list[bool] = []
 
-    async def _denial(sql, role_id, *_args, **_named):
-        noted.append(take_approval_remembered())
+    async def _denial(sql, role_id, *_args, approval_remembered=False, **_named):
+        noted.append(approval_remembered)
 
     monkeypatch.setattr("provisa.audit.pipeline.write_denial", _denial)
     hook = asked_of(_Remembering(ApprovalResponse(False, "no")))
@@ -92,7 +92,6 @@ async def test_a_statement_after_a_remembered_one_is_not_noted_as_one(pipeline, 
     asked_of(_Remembering(ApprovalResponse(True, "yes")))
     run = _PATHS["raw"]
     await run(pipeline)
-    await run(pipeline)
+    assert (await run(pipeline)).approval_remembered is True
     asked_of(None)
-    await run(pipeline)
-    assert take_approval_remembered() is False
+    assert (await run(pipeline)).approval_remembered is False

@@ -171,7 +171,7 @@ async function picked(tables: string[], type = "postgresql") {
       initialSourceId="pg"
     />,
   );
-  const field = () => screen.getByRole("textbox", { name: "Tables" });
+  const field = () => screen.getByRole("combobox", { name: "Tables" });
   await waitFor(() => expect(field()).not.toBeDisabled());
   await user.click(field());
   for (const name of tables) {
@@ -283,7 +283,7 @@ describe("the natural language columns a sample proposes", () => {
     const user = await picked(["tickets"]);
     const field = await screen.findByTestId("register-prose-columns");
     expect(screen.getByText(new RegExp(said))).toBeInTheDocument();
-    await user.click(within(field).getByRole("textbox"));
+    await user.click(within(field).getByRole("combobox"));
     const option = (name: string) => screen.queryByRole("option", { name, hidden: true });
     expect(option("tickets.id")).toBeNull();
     await user.click(option("tickets.title") as HTMLElement);

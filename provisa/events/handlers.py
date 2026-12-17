@@ -302,6 +302,7 @@ def make_mv_generate(
         ctx: NodeContext | None = None,
         preprocess: Callable[..., Any] | None = None,
         forced: bool = False,
+        whole: bool = False,
     ) -> tuple[str, dict, str | None] | None:
         del pending  # an MV refresh recomputes to current state; the claimed events are the trigger
         rows = await run_query()
@@ -311,14 +312,15 @@ def make_mv_generate(
         await _apply_preflight(preprocess, rows, ctx, columns)
         digest = content_hash(rows, pk_columns)  # PK-keyed hash when the derived table has identity
         # REQ-968: a forced regen recomputes + re-lands regardless of an unchanged hash (gate bypass).
-        if not forced and digest == prior_hash:
+        # Rows held of another definition (``whole``) are never compared, kept or added to.
+        if not forced and not whole and digest == prior_hash:
             return None  # recomputed output identical → no land, no downstream ripple
         loc = await engine.persist_mv_table(
             schema=schema,
             table=table,
             columns=columns,
             rows=rows,
-            persist=persist,
+            persist="replace" if whole else persist,
             pk_columns=pk_columns,
         )
         return "replace", {"rows": len(rows), "landed": loc}, digest
@@ -345,13 +347,11 @@ def make_mv_bitemporal_generate(
         ctx: Any | None = None,
         preprocess: Callable[..., Any] | None = None,
         forced: bool = False,
+        whole: bool = False,
     ) -> tuple[str, dict, str | None] | None:
-        del (
-            pending,
-            prior_hash,
-            preprocess,
-            forced,
-        )  # append recomputes to current; trigger is the cue
+        # append recomputes to current; trigger is the cue. Rows of another definition are
+        # rebuilt whole by ``append`` itself, which asks the region's record (app_wiring).
+        del pending, prior_hash, preprocess, forced, whole
         window = getattr(ctx, "window", None) if ctx is not None else None
         window_id = getattr(ctx, "window_id", None) if ctx is not None else None
         # REQ-1166/1167: a periodic snapshot seals at window.end (deterministic); a live MV → wall-clock.
@@ -423,9 +423,11 @@ def make_mv_incremental(
         ctx: NodeContext | None = None,
         preprocess: Callable[..., Any] | None = None,
         forced: bool = False,
+        whole: bool = False,
     ) -> tuple[str, dict, str | None] | None:
         del ctx, preprocess
-        delta_rows = _collect_delta_rows(pending)
+        # Rows held of another definition (``whole``) take no delta: the view is rebuilt whole.
+        delta_rows = [] if whole else _collect_delta_rows(pending)
         if delta_rows and not forced and admit is not None:
             # REQ-1921/1922: a delta is what a full build would have read of its input, so it is
             # held to the same governance — the rows the region's administrator may keep. A delta
@@ -448,14 +450,14 @@ def make_mv_incremental(
         # re-land. Explicit and gated (REQ-981), never a silent wrong delta.
         rows = await run_query()
         digest = content_hash(rows, pk_columns)
-        if not forced and digest == prior_hash:
+        if not forced and not whole and digest == prior_hash:
             return None
         loc = await engine.persist_mv_table(
             schema=schema,
             table=table,
             columns=columns,
             rows=rows,
-            persist=persist,
+            persist="replace" if whole else persist,
             pk_columns=pk_columns,
         )
         return "delta", {"rows": len(rows), "delta": rows, "landed": loc}, digest

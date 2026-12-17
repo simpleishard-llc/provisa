@@ -325,3 +325,68 @@ class TestLiveNeo4jExecution:
         assert len(rows) == 1
         assert rows[0]["greeting"] == "hello"
         assert rows[0]["answer"] == 42
+
+
+@pytest.mark.requires_neo4j
+def test_a_request_that_ends_early_leaves_no_statement_running_in_neo4j():
+    """REQ-2282, REQ-1905: the deadline passes while Neo4j runs the statement, its transaction is
+    terminated, and Neo4j's own list of transactions then no longer holds it."""
+    import threading
+    import time
+
+    import httpx
+
+    from provisa.api_source.caller import call_api
+    from provisa.core.connection_loop import connection_loop
+
+    cfg = Neo4jSourceConfig(
+        source_id="neo4j-live", host="localhost", port=int(os.environ["NEO4J_HTTP_PORT"])
+    )
+    source = build_api_source(cfg)
+    tx = f"{source.base_url}/db/neo4j/tx/commit"
+
+    def said(cypher: str) -> list[list]:
+        answer = httpx.post(tx, json={"statements": [{"statement": cypher}]}, timeout=10).json()
+        assert answer["errors"] == [], answer["errors"]
+        return [entry["row"] for entry in answer["results"][0]["data"]]
+
+    # Neo4j looks for a termination where a statement reads the store: each row here reads a node.
+    said("UNWIND range(1, 10) AS i CREATE (:CancelHeld {i: i})")
+    long = (
+        "UNWIND range(1, 1000000000) AS held MATCH (n:CancelHeld {i: held % 10 + 1}) "
+        "RETURN count(n) AS n"
+    )
+    endpoint = build_endpoint(cfg, "held", long, [])
+
+    def running() -> list[str]:
+        """The statuses of the transactions running the statement."""
+        listed = said(
+            "SHOW TRANSACTIONS YIELD status, currentQuery "
+            "WHERE currentQuery CONTAINS 'AS held MATCH' AND NOT currentQuery CONTAINS 'SHOW' "
+            "RETURN status"
+        )
+        print(f"[neo4j] {listed}")
+        return [status for [status] in listed]
+
+    seen: list[list[str]] = []
+
+    def watch() -> None:
+        ends = time.monotonic() + 4
+        while not (seen and seen[-1]) and time.monotonic() < ends:
+            seen.append(running())
+            time.sleep(0.1)
+
+    try:
+        watching = threading.Thread(target=watch)
+        watching.start()
+        with connection_loop() as loop, pytest.raises(TimeoutError):
+            loop.run(call_api(endpoint, {}, source.base_url), timeout=5)
+        watching.join(30)
+        assert seen[-1] == ["Running"]  # it did run
+        ends = time.monotonic() + 15
+        # Uncancelled, it reads a billion rows.
+        while running():
+            assert time.monotonic() < ends, "the statement is still running"
+            time.sleep(0.2)
+    finally:
+        said("MATCH (n:CancelHeld) DELETE n")

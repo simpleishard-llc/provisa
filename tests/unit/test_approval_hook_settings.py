@@ -73,13 +73,24 @@ def test_turned_on_it_is_stored_in_the_hooks_block_and_the_hook_is_built_with_it
     assert client.get("/admin/approval-hook").json()["remember_s"] == 0.0
 
 
-@pytest.mark.parametrize("refused", [-1, 61, "5", None, True])
+@pytest.mark.parametrize("refused", [-1, 61, "5", None, True, 0.5])
 def test_a_time_out_of_range_is_refused(configured, refused):
     client, path = configured
     before = path.read_text()
     answer = client.put("/admin/approval-hook", json={"remember_s": refused})
     assert answer.status_code == 400
     assert "remember_s" in answer.json()["detail"]
+    assert path.read_text() == before
+
+
+@pytest.mark.parametrize("body", [b"[5]", b"5", b'"remember_s"', b"null", b"", b"{remember_s"])
+def test_a_body_that_is_not_an_object_is_refused(configured, body):
+    client, path = configured
+    before = path.read_text()
+    answer = client.put(
+        "/admin/approval-hook", content=body, headers={"content-type": "application/json"}
+    )
+    assert answer.status_code == 400
     assert path.read_text() == before
 
 

@@ -33,7 +33,14 @@ from sqlalchemy import insert, select
 
 from provisa.api.admin.source_types import source_types
 from provisa.core.models import Column, SourceType, Table
-from provisa.core.registration_tags import PROSE_TAG, SOURCE, offered, offered_by
+from provisa.core.registration_tags import (
+    PROSE_TAG,
+    SOURCE,
+    FieldTypeNotGiven,
+    offered,
+    offered_by,
+    prose_by_field_type,
+)
 from provisa.core.repositories import table as table_repo
 from provisa.core.schema_org import domains, sources, tag_assignments
 from provisa.core.source_type_descriptor import descriptor
@@ -47,9 +54,11 @@ from provisa.security.masking import is_text_type
 from provisa.sources.applications import (
     APPLICATION_BRANDS,
     APPLICATION_TYPES,
+    FIELD_TYPE_NOT_GIVEN,
     NO_PROSE,
     OTHER_BRANDS,
     OTHER_TYPES,
+    PROSE_FIELD_TYPES,
 )
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
@@ -81,7 +90,7 @@ def _undeclared(types: frozenset[str], brands: frozenset[str]) -> dict[str, str]
     """Each of the applications ``types`` and ``brands`` that does not either declare prose or say
     it has none, by name, with what is wrong."""
     carried = {**OPENAPI_BRANDS, **GRAPHQL_BRANDS}
-    declares = {t: descriptor(t).supplied_tags is not None for t in types}
+    declares = {t: descriptor(t).supplied_tags is not None or t in PROSE_FIELD_TYPES for t in types}
     declares |= {b: b in carried and bool(carried[b].prose) for b in brands}
     wrong = {}
     for name, declared in declares.items():
@@ -96,6 +105,24 @@ def test_every_application_declares_its_prose_or_that_it_has_none():
     assert _undeclared(APPLICATION_TYPES, APPLICATION_BRANDS) == {}
     assert set(NO_PROSE) - APPLICATION_TYPES - APPLICATION_BRANDS == set()
     assert [name for name, why in NO_PROSE.items() if not why] == []
+
+
+def test_the_applications_whose_tables_are_the_customers_declare_prose_by_field_type():
+    """Their tables are the customer's own, so no column of them can be named ahead."""
+    assert {"airtable", "notion", "sharepoint"} <= set(PROSE_FIELD_TYPES)
+    assert set(PROSE_FIELD_TYPES) <= APPLICATION_TYPES
+    assert set(PROSE_FIELD_TYPES) & set(NO_PROSE) == set()
+    assert [t for t, kinds in PROSE_FIELD_TYPES.items() if not kinds] == []
+
+
+def test_a_connector_gives_its_field_types_or_what_it_lacks_is_recorded():
+    """One that tags by field type has a ``supplied_tags`` hook; one that cannot yet says what
+    is missing, and a hook added later must take it off the list."""
+    hooked = {t for t in PROSE_FIELD_TYPES if descriptor(t).supplied_tags is not None}
+    assert hooked & set(FIELD_TYPE_NOT_GIVEN) == set()
+    assert set(PROSE_FIELD_TYPES) - hooked - set(FIELD_TYPE_NOT_GIVEN) == set()
+    assert set(FIELD_TYPE_NOT_GIVEN) <= set(PROSE_FIELD_TYPES)
+    assert [t for t, missing in FIELD_TYPE_NOT_GIVEN.items() if not missing] == []
 
 
 def test_an_application_that_declares_nothing_is_named():
@@ -220,7 +247,9 @@ def _not_held(prose: Mapping[str, tuple[str, ...]], schema: Schema) -> list[str]
 
 
 def test_every_application_that_declares_prose_is_checked_against_a_schema():
-    assert set(DECLARED) == (APPLICATION_TYPES | APPLICATION_BRANDS) - set(NO_PROSE)
+    assert set(DECLARED) == (APPLICATION_TYPES | APPLICATION_BRANDS) - set(NO_PROSE) - set(
+        PROSE_FIELD_TYPES
+    )
 
 
 @pytest.mark.parametrize("name", sorted(DECLARED))
@@ -240,6 +269,70 @@ def test_a_brand_that_ships_no_spec_declares_by_column_name_alone():
     for brand in OPENAPI_BRANDS.values():
         if not brand.ships_spec:
             assert set(brand.prose) <= {EVERY}, brand.id
+
+
+# ------------------------------------------------------------------------- the field types
+
+
+#: A table of each application whose prose is told by field type: each column's field type, as
+#: the application names it, and the columns that are prose.
+BY_FIELD_TYPE = {
+    "airtable": (
+        {
+            "name": "singleLineText",
+            "notes": "multilineText",
+            "brief": "richText",
+            "status": "singleSelect",
+            "email": "email",
+        },
+        {"notes", "brief"},
+    ),
+    "notion": (
+        {"name": "title", "summary": "rich_text", "stage": "select", "due": "date"},
+        {"summary"},
+    ),
+    "sharepoint": (
+        {"title": "Text", "comments": "Note", "category": "Choice", "modified": "DateTime"},
+        {"comments"},
+    ),
+}
+
+
+@pytest.mark.parametrize("source_type", sorted(BY_FIELD_TYPE))
+def test_a_column_is_prose_by_the_field_type_its_application_gives(source_type):
+    field_types, prose = BY_FIELD_TYPE[source_type]
+    table = _table("customers_own", list(field_types))
+    supplied = prose_by_field_type(table, field_types, PROSE_FIELD_TYPES[source_type])
+    assert supplied.table == ()
+    assert dict(supplied.columns) == {name: (PROSE_TAG,) for name in prose}
+
+
+def test_a_field_type_is_matched_as_the_application_spells_it():
+    """``note`` is not SharePoint's ``Note``: the application's own name is compared."""
+    table = _table("list", ["comments"])
+    given = {"comments": "note"}
+    assert prose_by_field_type(table, given, PROSE_FIELD_TYPES["sharepoint"]).columns == {}
+
+
+def test_a_column_with_no_field_type_given_is_refused_by_name():
+    table = _table("list", ["title", "comments"])
+    with pytest.raises(FieldTypeNotGiven, match="'comments'"):
+        prose_by_field_type(table, {"title": "Text"}, PROSE_FIELD_TYPES["sharepoint"])
+
+
+def test_a_tables_parameter_needs_no_field_type():
+    table = _table("base", ["notes"])
+    table.columns.append(
+        Column(
+            name="_nf_view",
+            data_type="text",
+            visible_to=[],
+            native_filter_type="query_param",
+            native_filter_required=False,
+        )
+    )
+    supplied = prose_by_field_type(table, {"notes": "multilineText"}, PROSE_FIELD_TYPES["airtable"])
+    assert dict(supplied.columns) == {"notes": (PROSE_TAG,)}
 
 
 # ------------------------------------------------------------------------- the tags
