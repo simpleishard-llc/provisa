@@ -568,14 +568,18 @@ class RegistryMarking:
         self._plan_indexes = plan_indexes
         self._started: dict[str, Any] = {}
 
-    def started(self, mv: Any) -> Callable[[], bool]:
+    def started(self, mv: Any) -> Callable[[], Awaitable[bool]]:
         """``() -> whether the rows held are of another definition``, told as each refresh of
-        ``mv`` starts."""
+        ``mv`` starts: as the build that ended here left them, else as this region's record says
+        (a save or a restart leaves the process knowing nothing of them)."""
         from provisa.mv.refresh import started_definition
 
-        def begin() -> bool:
+        async def begin() -> bool:
+            from provisa.api.app import state
+            from provisa.mv.view_rebuild import holds_another
+
             self._started[mv.id] = now = started_definition(mv)
-            return mv.holds_another(now)
+            return await holds_another(state, self._build_state, mv, now)
 
         return begin
 
@@ -903,9 +907,14 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
 
         def mv_bitemporal_append(mv: Any) -> Any:
             async def _append(system_ts: datetime | None) -> None:
-                from provisa.mv.refresh import apply_bitemporal_append
+                from provisa.mv.refresh import apply_bitemporal_append, started_definition
+                from provisa.mv.view_rebuild import holds_another
 
-                await apply_bitemporal_append(engine, mv, view_registry, system_ts=system_ts)
+                # Rows of another definition, by this region's record too, are rebuilt whole.
+                whole = await holds_another(state, state.tenant_db, mv, started_definition(mv))
+                await apply_bitemporal_append(
+                    engine, mv, view_registry, system_ts=system_ts, whole=whole
+                )
 
             return _append
 
