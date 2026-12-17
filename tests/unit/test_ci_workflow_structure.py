@@ -25,6 +25,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -1068,6 +1069,9 @@ _RELEASE_VERSION_CHECK = "version-check"
 #: What the publish jobs upload: this run's builds, or (publish_from_run) an earlier run's, checked
 #: by scripts/ci/publish_from_run.py, with the spaCy model rebuilt here.
 _RELEASE_SOURCE = "publish-source"
+#: REQ-1989 (amended 2026-12-17): where each leg built in a run that builds only some legs (the
+#: legs input) takes the artifacts of a leg it reads and that run does not build.
+_RELEASE_LEG_INPUTS = "leg-inputs"
 #: Every orchestrator job that is not a leg.
 _RELEASE_OWN = (
     *_RELEASE_PYPI,
@@ -1075,6 +1079,7 @@ _RELEASE_OWN = (
     _RELEASE_FULL_SET,
     _RELEASE_VERSION_CHECK,
     _RELEASE_SOURCE,
+    _RELEASE_LEG_INPUTS,
 )
 _RELEASE_PUBLISH = (
     "${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}"
@@ -1092,21 +1097,93 @@ _RELEASE_PYPI_END = (
     + " && (inputs.publish_from_run != ''"
     + " || (needs.install-host.result == 'success' && success())) }}"
 )
-#: Each build leg runs only when the run publishes its own builds.
-_RELEASE_BUILDS_HERE = "${{ inputs.publish_from_run == '' }}"
-#: Every download of a build's artifact by a publish job: this run's, or the named run's.
-_RELEASE_FROM_RUN = {
-    "run-id": "${{ inputs.publish_from_run || github.run_id }}",
-    "github-token": "${{ inputs.publish_from_run != '' && github.token || '' }}",
+#: The legs each leg reads the artifacts of: its needs among the legs.
+_RELEASE_LEG_READS = {
+    "python-runtime": (),
+    "prebuilt": (),
+    "packages": (),
+    "macos": ("prebuilt",),
+    "windows": ("prebuilt", "python-runtime"),
+    "linux": ("prebuilt",),
+    "install-host": ("prebuilt", "packages"),
 }
+#: The run a publish job takes each leg's artifacts from (publish-source's outputs).
+_RELEASE_SOURCE_OF = {
+    "publish-pypi": "installed",
+    "publish-python-runtime-pypi": "python_runtime",
+    "publish-provisa-pypi": "installed",
+    "publish-demo-image": "installed",
+}
+
+
+def _release_leg_if(job: str) -> str:
+    """A build leg's gate (REQ-1989, amended 2026-12-17): built only when the run publishes its own
+    builds and names it in legs (every leg when legs is empty); a leg it reads must pass when built
+    here, or be skipped (not named) and read from its latest green build (leg-inputs)."""
+    named = (
+        f"inputs.publish_from_run == '' && contains(needs.{_RELEASE_VERSION_CHECK}.outputs.legs,"
+        f" ' {job} ')"
+    )
+    reads = _RELEASE_LEG_READS[job]
+    if not reads:
+        return f"${{{{ {named} }}}}"
+    passed = "".join(
+        f" && (needs.{leg}.result == 'success' || needs.{leg}.result == 'skipped')" for leg in reads
+    )
+    return (
+        f"${{{{ !cancelled() && {named} && needs.{_RELEASE_LEG_INPUTS}.result == 'success'"
+        f"{passed} }}}}"
+    )
+
+
+def _release_from_run(output: str) -> dict:
+    """A publish job's download of a leg's artifact: this run's, or the run publish-source names."""
+    return {
+        "run-id": f"${{{{ needs.{_RELEASE_SOURCE}.outputs.{output} || github.run_id }}}}",
+        "github-token": (
+            f"${{{{ needs.{_RELEASE_SOURCE}.outputs.{output} != '' && github.token || '' }}}}"
+        ),
+    }
 
 
 def _version_check_step() -> dict:
     jobs = yaml.safe_load(_RELEASE.read_text())["jobs"]
     assert _RELEASE_VERSION_CHECK in jobs, f"build-dmg.yml has no {_RELEASE_VERSION_CHECK} job"
     steps = jobs[_RELEASE_VERSION_CHECK]["steps"]
-    assert len(steps) == 1, steps
+    assert len(steps) == 2, steps
     return steps[0]
+
+
+def _legs_check_step() -> dict:
+    steps = yaml.safe_load(_RELEASE.read_text())["jobs"][_RELEASE_VERSION_CHECK]["steps"]
+    assert steps[1]["id"] == "legs", steps[1]
+    return steps[1]
+
+
+def _run_legs_check(legs: str, from_run: str = "") -> tuple[subprocess.CompletedProcess, dict]:
+    """The legs check run on ``legs``, and the outputs it writes."""
+    step = _legs_check_step()
+    assert step["env"] == {
+        "LEGS": "${{ inputs.legs }}",
+        "FROM_RUN": "${{ inputs.publish_from_run }}",
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "out"
+        out.write_text("")
+        result = subprocess.run(  # nosec B603 B607 - the step's own script, a fixed bash argv
+            ["bash", "-e", "-c", step["run"]],
+            env={
+                "PATH": os.environ["PATH"],
+                "LEGS": legs,
+                "FROM_RUN": from_run,
+                "GITHUB_OUTPUT": str(out),
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        written = dict(line.split("=", 1) for line in out.read_text().splitlines())
+    return result, written
 
 
 def _run_version_check(version: str) -> subprocess.CompletedProcess:
@@ -1162,6 +1239,7 @@ def test_the_release_checks_its_version_first_and_every_job_waits_for_it():
         "packages",
         _RELEASE_FULL_SET,
         _RELEASE_SOURCE,
+        _RELEASE_LEG_INPUTS,
     }
     for job in roots:
         assert needs(job) == {_RELEASE_VERSION_CHECK}, job
@@ -1234,15 +1312,26 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
     full_set = jobs.pop(_RELEASE_FULL_SET)
     jobs.pop(_RELEASE_VERSION_CHECK)
     jobs.pop(_RELEASE_SOURCE)
-    assert full_set["if"] == _RELEASE_PUBLISH
-    # The install test runs on a release too: it takes the version alone.
+    jobs.pop(_RELEASE_LEG_INPUTS)
+    assert full_set["if"] == (
+        _RELEASE_PUBLISH.removesuffix(" }}")
+        + f" && needs.{_RELEASE_VERSION_CHECK}.outputs.partial != 'true' }}}}"
+    )
+    # The install test runs on a release too: it takes the version, and the run whose prebuilt
+    # inputs and packages it installs when they are not built here (REQ-1989, amended 2026-12-17).
     for job in _RELEASE_INSTALL_TEST:
-        assert jobs[job]["if"] == _RELEASE_BUILDS_HERE, job
-        assert jobs.pop(job)["with"] == {"version": "${{ inputs.version || github.ref_name }}"}
+        assert jobs[job]["if"] == _release_leg_if(job), job
+        assert jobs.pop(job)["with"] == {
+            "version": "${{ inputs.version || github.ref_name }}",
+            "run_id": f"${{{{ needs.{_RELEASE_LEG_INPUTS}.outputs.install_run }}}}",
+        }
     for job, body in jobs.items():
         if job != "publish":
-            assert body["if"] == _RELEASE_BUILDS_HERE, job
-    given = {job: body["with"] for job, body in jobs.items()}
+            assert body["if"] == _release_leg_if(job), job
+    given = {
+        job: {k: v for k, v in body["with"].items() if not k.endswith("_run")}
+        for job, body in jobs.items()
+    }
     first = next(iter(given.values()))
     assert set(first) == {"version", "publish"}
     assert all(w == first for w in given.values()), "the legs are not built for one version"
@@ -1316,17 +1405,25 @@ def test_a_release_can_publish_an_earlier_runs_builds_without_building_again():
     builds = {job for job, body in jobs.items() if job not in _RELEASE_OWN and job != "publish"}
     assert builds >= {"python-runtime", "prebuilt", "packages", "macos", "install-host"}
     for job in builds:
-        assert jobs[job]["if"] == _RELEASE_BUILDS_HERE, job
-    assert jobs[_RELEASE_FULL_SET]["if"] == _RELEASE_PUBLISH
+        assert "inputs.publish_from_run == ''" in jobs[job]["if"], job
+    assert jobs[_RELEASE_LEG_INPUTS]["if"] == "${{ inputs.publish_from_run == '' }}"
 
     src = jobs[_RELEASE_SOURCE]
-    assert src["needs"] == _RELEASE_VERSION_CHECK and "if" not in src
+    assert src["needs"] == _RELEASE_VERSION_CHECK
     assert src["permissions"] == {"contents": "read", "actions": "read"}
     steps = src["steps"]
     assert all(step["if"] == "inputs.publish_from_run != ''" for step in steps), steps
     runs = "\n".join(str(step.get("run", "")) for step in steps)
-    assert "scripts/ci/publish_from_run.py" in runs
-    assert '--run "$FROM_RUN"' in runs and '--sha "$GITHUB_SHA"' in runs
+    assert "scripts/ci/publish_from_run.py publish" in runs
+    assert '--runs "$FROM_RUN"' in runs and '--sha "$GITHUB_SHA"' in runs
+    # The run each publish job downloads from: the prebuilt inputs and packages the install test
+    # installed, and the Python runtime wheels (REQ-1989, amended 2026-12-17).
+    [check] = [s for s in steps if "publish_from_run.py" in str(s.get("run", ""))]
+    assert check["id"] == "source" and '>> "$GITHUB_OUTPUT"' in check["run"]
+    assert src["outputs"] == {
+        "installed": "${{ steps.source.outputs.prebuilt }}",
+        "python_runtime": "${{ steps.source.outputs.python_runtime }}",
+    }
     assert "packaging/spacy-model/repack.py" in runs
     assert "stage_local_registries.py record" in runs
     assert not _LEAVES_THE_RUN.search(runs)
@@ -1356,14 +1453,181 @@ def test_a_release_can_publish_an_earlier_runs_builds_without_building_again():
                     "provisa-spacy-model-rebuilt-dist,provisa-spacy-model-rebuilt-dist-sha256}"
                 )
             else:
-                assert {k: step["with"].get(k) for k in _RELEASE_FROM_RUN} == _RELEASE_FROM_RUN, (
-                    job,
-                    step["name"],
-                )
+                wanted = _release_from_run(_RELEASE_SOURCE_OF[job])
+                assert {k: step["with"].get(k) for k in wanted} == wanted, (job, step["name"])
         if job in _RELEASE_PYPI:
             [upload] = [s for s in jobs[job]["steps"] if "pypi-publish" in str(s.get("uses"))]
             assert upload["with"]["skip-existing"] is True, job
     assert downloads == 5, downloads
+
+
+def _publish_from_run():
+    return _script_at(REPO / "scripts" / "ci" / "publish_from_run.py")
+
+
+def _script_at(path: Path):
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_legs_input_builds_only_the_named_legs():
+    """REQ-1989 (amended 2026-12-17, A PACKAGING ERROR THAT NEEDS NO CODE FIX IS RESOLVED
+    SURGICALLY): 518's dry run was red only on the macOS DMG heap limit and one smoke check, and
+    the workflow could only build every leg again. The legs input names the legs a run builds
+    (empty: every leg); each leg's `if` looks itself up in the checked list, so a leg not named is
+    skipped cleanly, and a leg it reads, when not built here, is read from its latest green build
+    (leg-inputs). The legs are scripts/ci/publish_from_run.py's, under the names it judges by."""
+    workflow = yaml.safe_load(_RELEASE.read_text())
+    given = workflow[True]["workflow_dispatch"]["inputs"]["legs"]
+    assert given["type"] == "string" and given["default"] == "" and not given["required"]
+    jobs = workflow["jobs"]
+    script = _publish_from_run()
+    builds = {job for job in jobs if job not in _RELEASE_OWN and job != "publish"}
+    assert builds == set(script.LEGS) == set(_RELEASE_LEG_READS)
+    assert {leg: reads for leg, reads in _RELEASE_LEG_READS.items() if reads} == script.INPUTS
+    for job in builds:
+        body = jobs[job]
+        assert body["if"] == _release_leg_if(job), job
+        assert body["name"].startswith(script.LEGS[job]), job
+        needs = body["needs"] if isinstance(body["needs"], list) else [body["needs"]]
+        reads = _RELEASE_LEG_READS[job]
+        if not reads:
+            assert needs == [_RELEASE_VERSION_CHECK], job
+            assert body["name"] == script.LEGS[job], job
+            continue
+        assert needs == [_RELEASE_VERSION_CHECK, _RELEASE_LEG_INPUTS, *reads], job
+        # Where it reads each leg it needs from: empty when built here (leg-inputs).
+        passed = {k: v for k, v in body["with"].items() if k.endswith("_run") or k == "run_id"}
+        if job == "install-host":
+            expected = {"run_id": f"${{{{ needs.{_RELEASE_LEG_INPUTS}.outputs.install_run }}}}"}
+            # The release publishes the prebuilt inputs and packages the install test installed:
+            # its job names their run when not this one.
+            assert body["name"] == (
+                script.LEGS[job]
+                + f"${{{{ needs.{_RELEASE_LEG_INPUTS}.outputs.install_run != '' && format(' (run"
+                + f" {{0}})', needs.{_RELEASE_LEG_INPUTS}.outputs.install_run) || '' }}}}"
+            )
+        else:
+            expected = {
+                f"{leg.replace('-', '_')}_run": (
+                    f"${{{{ needs.{_RELEASE_LEG_INPUTS}.outputs.{leg.replace('-', '_')}_run }}}}"
+                )
+                for leg in reads
+            }
+            assert body["name"] == script.LEGS[job], job
+        assert passed == expected, job
+    # The checked list's own names are the legs.
+    known = re.search(r"known=\(([^)]*)\)", _legs_check_step()["run"]).group(1).split()
+    assert known == list(script.LEGS)
+
+
+@pytest.mark.parametrize(
+    ("legs", "built", "partial"),
+    [
+        ("", " python-runtime prebuilt packages macos windows linux install-host ", "false"),
+        ("macos", " macos ", "true"),
+        ("linux,macos", " linux macos ", "true"),
+        ("install-host  prebuilt, packages", " install-host prebuilt packages ", "true"),
+    ],
+)
+def test_the_legs_check_lists_the_named_legs_for_each_legs_if(legs, built, partial):
+    result, written = _run_legs_check(legs)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert written == {"legs": built, "partial": partial}
+
+
+@pytest.mark.parametrize(
+    ("legs", "from_run", "message"),
+    [
+        ("mac", "", "'mac' is not a leg: the legs are python-runtime prebuilt"),
+        ("linux install", "", "'install' is not a leg"),
+        ("macos", "123", "legs and publish_from_run together"),
+    ],
+)
+def test_the_legs_check_refuses_an_unknown_leg_or_legs_beside_publish_from_run(
+    legs, from_run, message
+):
+    result, written = _run_legs_check(legs, from_run)
+    assert result.returncode != 0
+    assert result.stdout.startswith("::error::") and message in result.stdout, result.stdout
+    assert written == {}
+
+
+def test_a_run_building_some_legs_publishes_nothing_beyond_their_attachments():
+    """A run given legs builds and attaches those legs and nothing else leaves it: publish-source
+    is skipped there, so every publish job (each needs it green) and the undraft are; the full-set
+    gate, which only publications need, is skipped too. The release publishes with
+    publish_from_run naming the runs it takes the legs from."""
+    jobs = yaml.safe_load(_RELEASE.read_text())["jobs"]
+    whole = f"needs.{_RELEASE_VERSION_CHECK}.outputs.partial != 'true'"
+    assert jobs[_RELEASE_SOURCE]["if"] == f"${{{{ {whole} }}}}"
+    assert jobs[_RELEASE_FULL_SET]["if"].endswith(f" && {whole} }}}}")
+    for job in (*_RELEASE_PYPI, *_RELEASE_IMAGE_PUSHES, "publish"):
+        assert f"needs.{_RELEASE_SOURCE}.result == 'success'" in jobs[job]["if"], job
+        assert _RELEASE_SOURCE in jobs[job]["needs"], job
+
+
+def test_leg_inputs_finds_each_leg_not_built_here_on_this_commit():
+    """leg-inputs runs scripts/ci/publish_from_run.py inputs on the checked legs of this commit,
+    reading other runs of this workflow (actions: read) and nothing else."""
+    job = yaml.safe_load(_RELEASE.read_text())["jobs"][_RELEASE_LEG_INPUTS]
+    assert job["needs"] == _RELEASE_VERSION_CHECK
+    assert job["permissions"] == {"contents": "read", "actions": "read"}
+    assert job["outputs"] == {
+        name: f"${{{{ steps.find.outputs.{name} }}}}"
+        for name in ("prebuilt_run", "python_runtime_run", "install_run")
+    }
+    [find] = [s for s in job["steps"] if s.get("id") == "find"]
+    run = " ".join(find["run"].split())
+    assert run == (
+        'python3 scripts/ci/publish_from_run.py inputs --legs "$LEGS" --version "$VERSION" '
+        '--repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" >> "$GITHUB_OUTPUT"'
+    )
+    assert find["env"]["LEGS"] == f"${{{{ needs.{_RELEASE_VERSION_CHECK}.outputs.legs }}}}"
+    assert not _LEAVES_THE_RUN.search(run)
+
+
+#: The artifacts each leg reads of a leg it needs, by that leg.
+_RELEASE_READ_ARTIFACTS = {
+    "prebuilt": {"docker-images-obs", "docker-images-demo", "trino-plugins", "provisa-ui-dist"},
+    "python-runtime": {"provisa-python-runtime-wheels"},
+}
+
+
+def test_a_leg_reads_a_leg_not_built_in_its_run_from_the_run_it_is_given():
+    """Every download in macOS, Windows and Linux of an artifact another leg builds takes the run
+    its input names (empty: this run's, with no token), and every job of those legs that sets its
+    own permissions reads actions."""
+    legs = _release_legs()
+    for job in ("macos", "windows", "linux"):
+        name, leg = legs[job]
+        declared = leg[True]["workflow_call"]["inputs"]
+        reads = _RELEASE_LEG_READS[job]
+        seen = set()
+        for inner, body in leg["jobs"].items():
+            downloads = [
+                s for s in body.get("steps") or [] if "download-artifact" in str(s.get("uses"))
+            ]
+            for step in downloads:
+                artifact = step["with"]["name"]
+                [source] = [r for r in reads if artifact in _RELEASE_READ_ARTIFACTS[r]]
+                var = f"{source.replace('-', '_')}_run"
+                assert declared[var]["default"] == "" and not declared[var]["required"], name
+                assert step["with"]["run-id"] == f"${{{{ inputs.{var} || github.run_id }}}}"
+                assert step["with"]["github-token"] == (
+                    f"${{{{ inputs.{var} != '' && github.token || '' }}}}"
+                )
+                seen.add(source)
+            if downloads and "permissions" in body:
+                assert body["permissions"].get("actions") == "read", (name, inner)
+        assert seen == set(reads), name
+    orchestrator = yaml.safe_load(_RELEASE.read_text())["jobs"]
+    for job in ("macos", "windows", "linux"):
+        assert orchestrator[job]["permissions"] == {"contents": "write", "actions": "read"}, job
 
 
 def test_every_step_of_the_release_that_leaves_the_run_waits_for_publish():
@@ -3543,8 +3807,16 @@ def test_the_packaging_lane_installs_with_install_host_after_the_legs_that_build
     jobs = yaml.safe_load(_RELEASE.read_text())["jobs"]
     leg = jobs["install-host"]
     assert leg["uses"] == "./.github/workflows/release-install-host.yml"
-    assert set(leg["needs"]) == {"prebuilt", "packages"}
-    assert leg["with"] == {"version": "${{ inputs.version || github.ref_name }}"}
+    assert set(leg["needs"]) == {
+        "prebuilt",
+        "packages",
+        _RELEASE_VERSION_CHECK,
+        _RELEASE_LEG_INPUTS,
+    }
+    assert leg["with"] == {
+        "version": "${{ inputs.version || github.ref_name }}",
+        "run_id": f"${{{{ needs.{_RELEASE_LEG_INPUTS}.outputs.install_run }}}}",
+    }
     # On a release too (REQ-1989, amended 2026-12-08): every PyPI job and the undraft wait on it.
     for job in (*_RELEASE_PYPI, "publish"):
         assert "install-host" in jobs[job]["needs"], job
@@ -3630,7 +3902,11 @@ def test_the_install_leg_runs_install_host_on_a_clean_runner_before_anything_of_
     dispatch = workflow[True]["workflow_dispatch"]["inputs"]
     assert set(dispatch) == {"version", "run_id", "overlay_python"}
     assert dispatch["version"]["required"] and dispatch["run_id"]["required"]
-    assert set(workflow[True]["workflow_call"]["inputs"]) == {"version"}
+    # Called with the run whose assets it installs when they are not the calling run's own
+    # (build-dmg.yml legs, REQ-1989 amended 2026-12-17): empty, this run's.
+    called = workflow[True]["workflow_call"]["inputs"]
+    assert set(called) == {"version", "run_id"}
+    assert called["run_id"]["default"] == "" and not called["run_id"]["required"]
 
 
 def test_a_dispatch_can_prove_a_python_fix_on_a_prior_runs_assets():
