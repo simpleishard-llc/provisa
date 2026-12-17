@@ -186,7 +186,7 @@ def test_findings_count_every_offending_value_and_name_the_first():
 
 def _tbl(name: str) -> Table:
     return Table(
-        source_id="__derived__",
+        source_id="pg",
         domain_id="sales",
         schema_name="s",
         table_name=name,
@@ -194,7 +194,6 @@ def _tbl(name: str) -> Table:
             Column(name="id", data_type="integer", visible_to=[], is_primary_key=True),
             Column(name="parent_id", data_type="integer", visible_to=[]),
         ],
-        view_sql="SELECT 1",
     )
 
 
@@ -203,7 +202,8 @@ async def plane(control_plane):
     db = control_plane.org()
     async with db.acquire() as conn:
         await conn.execute_core(insert(domains).values(id="sales", description=""))
-        await conn.execute_core(insert(sources).values(id="__derived__", type="derived"))
+        # REQ-1387 (amended 2026-12-15): Context Health reads no derived table, so these are a data source's.
+        await conn.execute_core(insert(sources).values(id="pg", type="postgresql"))
         for name in ("orgs", "teams"):
             await table_repo.upsert(conn, _tbl(name))
     return db

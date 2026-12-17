@@ -853,12 +853,10 @@ async def _run_table_selection(
         max_tokens=1024,
     )
     selected_raw = [t.strip().split(".")[-1] for t in pass1_text.split(",") if t.strip()]
-    selected_types: set[str] = {
-        table_name_to_type[name] for name in selected_raw if name in table_name_to_type
-    }
-    if not selected_types:
-        selected_types = set(user_nodes)
-    return selected_types
+    # REQ-603 (amended 2026-12-15): an empty set says the reply named no table. It never stands
+    # for every table: no path hint is given for it, and the schema the generation reads is
+    # chosen by _build_relevant_type_names.
+    return {table_name_to_type[name] for name in selected_raw if name in table_name_to_type}
 
 
 def _build_multihop_lines(selected_types: set[str], lm, sql_domain_fn) -> list[str]:
@@ -896,7 +894,13 @@ def _build_multihop_lines(selected_types: set[str], lm, sql_domain_fn) -> list[s
     return multihop_lines
 
 
-def _build_relevant_type_names(selected_types: set[str], lm) -> set[str]:
+def _build_relevant_type_names(selected_types: set[str], lm, user_nodes: dict) -> set[str]:
+    """The tables the generation's schema lists: the selected tables and those on the paths
+    between them. When the selection named no table (REQ-603, amended 2026-12-15), the generation
+    still reads a schema, every table of ``user_nodes`` the role may query, with no path between
+    them given."""
+    if not selected_types:
+        return set(user_nodes)
     hop_type_names: set[str] = set()
     for src_tn in selected_types:
         for tgt_tn in selected_types:
@@ -1276,7 +1280,7 @@ async def nl_to_sql_endpoint(  # REQ-354, REQ-355, REQ-356, REQ-357, REQ-358, RE
     )
 
     multihop_lines = _build_multihop_lines(selected_types, _lm, _sql_domain)
-    relevant_type_names = _build_relevant_type_names(selected_types, _lm)
+    relevant_type_names = _build_relevant_type_names(selected_types, _lm, _user_nodes)
     schema_block, table_columns = _build_schema_block(
         all_tables, relevant_type_names, ctx, _sql_domain, multihop_lines, scope
     )

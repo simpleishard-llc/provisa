@@ -168,12 +168,20 @@ export async function openSourceDiscovery(page: Page, sourceId: string) {
   await expect(page.getByTestId("schema-discovery")).toBeVisible({ timeout: 10000 });
 }
 
+/** Opens the Tables page and waits for its header. The header renders once the first TablesQuery
+ * answers (TablesPage's initial-load gate). Right after a registration or a save it runs beside
+ * every worker's after-answer pass (names table, role warm-up): measured at 7-16s on a shared CI
+ * runner, 6.4-7.0s server wait and ~15s from goto to the query on the swap lane (run 45170347899,
+ * saphana), and a 9.3s TablesQuery after a kafka table's save (run 49739230311). The same 60s
+ * openSourcesForm gives it. */
+export async function openTablesPage(page: Page) {
+  await page.goto("/tables");
+  await page.waitForSelector(".page-header", { timeout: 60000 });
+}
+
 /** Opens the Tables page's Register Table form, nothing chosen in it. */
 export async function openTablesAddForm(page: Page) {
-  await page.goto("/tables");
-  // The header renders once the first TablesQuery answers (TablesPage's initial-load gate), measured
-  // at 7-16s on a shared CI runner while schema rebuilds run: the same 60s openSourcesForm gives it.
-  await page.waitForSelector(".page-header", { timeout: 60000 });
+  await openTablesPage(page);
   await page.getByRole("button", { name: /\+ Table/i }).click();
   await page.waitForSelector(".form-card", { timeout: 5000 });
 }
@@ -601,12 +609,7 @@ async function continueRegister(page: Page, cacheTtlSeconds: number): Promise<vo
 
 /** Opens the registered table of `sourceId` named `table` in its panel's edit form. */
 export async function openTableEditor(page: Page, sourceId: string, table: string) {
-  await page.goto("/tables");
-  // The header renders once the first TablesQuery answers (TablesPage's initial-load gate). Right
-  // after a registration it runs beside every worker's after-answer pass (names table, role warm-up):
-  // 6.4-7.0s server wait and ~15s from goto to the query on the swap lane (run 45170347899, saphana).
-  // The same 60s openTablesAddForm gives it.
-  await page.waitForSelector(".page-header", { timeout: 60000 });
+  await openTablesPage(page);
   const rows = page.locator(".data-table tbody tr").filter({ hasText: sourceId });
   const named = rows.filter({ hasText: new RegExp(table.replace(/_/g, "[_ ]?"), "i") });
   const row = (await named.count()) > 0 ? named.first() : rows.first();

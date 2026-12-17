@@ -269,21 +269,35 @@ def decimal_digits(val: str) -> Decimal:
     return exact
 
 
+def timestamp_text(val: str) -> str:
+    """``val`` as a timestamp compared with a column of a timestamp type is bound: ISO 8601's 'T'
+    separator is not accepted by every engine's text-to-timestamp cast, so a space stands in its
+    place. PostgreSQL reads the two alike."""
+    return _ISO_T_SEPARATOR_RE.sub(r"\1 ", val)
+
+
 def _comparison_value(
     val: object,  # object-ok: truly-any payload — caller may pass str, int, float, bool, None
     collector: ParamCollector,
     cast_type: exp.DataType | None,
+    typed: bool = False,
 ) -> exp.Expr:
     """What a comparison value is compared as: bound and cast to ``cast_type`` when it is text
-    for a typed column, else as ``_timestamp_literal_or_param`` reads it. A value already written
-    as an expression (a money's amount, ``_money_amount``) is compared as it is."""
+    for a typed column, else bound as it is. ``typed``: the column's type is registered. A value
+    already written as an expression (a money's amount, ``_money_amount``) is compared as it is.
+
+    REQ-1877 (amended 2026-12-14, DATES, TIMESTAMPS AND UUIDS ARE VALUES TOO): an ISO date,
+    timestamp or UUID is bound as its column's own type, like any other value, so statements that
+    differ only in it are one. Only text compared with a column of no registered type is read
+    as ``_timestamp_literal_or_param`` reads it: an ISO date is written into the statement."""
     if isinstance(val, exp.Expr):
         return val
     if cast_type is None or not isinstance(val, str):
+        if typed:
+            return param(collector, val)
         return _timestamp_literal_or_param(val, collector)
     if cast_type.is_type(exp.DataType.Type.TIMESTAMP, exp.DataType.Type.TIMESTAMPTZ):
-        # ISO 8601's 'T' separator is not accepted by every engine's text-to-timestamp cast.
-        val = _ISO_T_SEPARATOR_RE.sub(r"\1 ", val)
+        val = same_use(val, timestamp_text(val))
     return exp.Cast(this=param(collector, val), to=cast_type.copy())
 
 
@@ -618,7 +632,7 @@ def _compile_column_filter(
             parts.append(_COMPARISONS[op](this=column.copy(), expression=value))
         elif op in _COMPARISONS:
             val = exact_decimal_value(val, data_type)
-            rhs = _comparison_value(val, collector, cast_type)
+            rhs = _comparison_value(val, collector, cast_type, data_type is not None)
             parts.append(_COMPARISONS[op](this=column.copy(), expression=rhs))
         elif op in ("in", "nin") and not val:
             # REQ-2398: of no value, IN keeps no row and NOT IN every row, a null column's too

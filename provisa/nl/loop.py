@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     import sqlglot.expressions as exp
 
     from provisa.gql.label_map import CypherLabelMap
-    from graphql import GraphQLSchema
+    from graphql import DocumentNode, GraphQLSchema
 
 log = logging.getLogger(__name__)
 
@@ -69,6 +69,7 @@ async def generation_loop(  # REQ-355, REQ-356
     max_iterations: int = MAX_ITERATIONS,
     relevant_entities: str = "",
     best_effort: bool = False,
+    paths: str = "",
 ) -> tuple[str | None, str | None]:
     """Run a single generate→validate loop for one target language.
 
@@ -81,6 +82,8 @@ async def generation_loop(  # REQ-355, REQ-356
         max_iterations: Maximum number of generate-validate cycles.
         best_effort: non-strict -- a retry whose error says the language cannot express part of
             the question answers with the closest query it can (build_prompt).
+        paths: the registered path connecting the tables the question names, in this language
+            (provisa.nl.paths.paths_first, REQ-603), given in every prompt from the first.
 
     Returns:
         (valid_query, None) on success, or (None, last_error) on exhaustion.
@@ -89,7 +92,13 @@ async def generation_loop(  # REQ-355, REQ-356
 
     for iteration in range(max_iterations):
         prompt = build_prompt(
-            nl_query, target, schema_sdl, prior_error, relevant_entities, best_effort=best_effort
+            nl_query,
+            target,
+            schema_sdl,
+            prior_error,
+            relevant_entities,
+            best_effort=best_effort,
+            paths=paths,
         )
         try:
             generated = await llm.complete(prompt)
@@ -156,7 +165,87 @@ def make_cypher_compiler(  # REQ-464
     return _compile
 
 
-def _check_single_root_field(doc: object) -> CompileResult:  # object-ok: graphql DocumentNode
+#: Where a GraphQL document can begin, for finding the query inside a response that has prose
+#: around it: an operation, an anonymous query or a fragment.
+_GRAPHQL_STARTS = ("query", "{", "fragment", "mutation", "subscription")
+
+
+def _query_lines_within(response: str) -> tuple[int, int] | None:
+    """The lines ``[start, end)`` of ``response`` that parse as a GraphQL document by themselves,
+    when the whole response does not: the first line a document can begin on, to the longest run
+    after it that parses. None when no such run exists (the response is a broken query, not a
+    query with text around it).
+
+    Used only to name the text around the query in the correction the model is given back
+    (REQ-355): the response itself stays the thing judged, so a query with prose around it is
+    refused, never extracted."""
+    from graphql import parse as gql_parse
+    from graphql.error import GraphQLSyntaxError
+
+    lines = response.splitlines()
+    for start, line in enumerate(lines):
+        if not line.lstrip().startswith(_GRAPHQL_STARTS):
+            continue
+        for end in range(len(lines), start, -1):
+            try:
+                gql_parse("\n".join(lines[start:end]))
+            except GraphQLSyntaxError:
+                continue
+            return start, end
+    return None
+
+
+def _excerpt(text: str, limit: int = 160) -> str:
+    flat = " ".join(text.split())
+    return flat if len(flat) <= limit else flat[: limit - 3] + "..."
+
+
+def _prose_correction(response: str, schema: GraphQLSchema) -> CompileResult | None:
+    """The correction for a response that is a GraphQL query with text before or after it, naming
+    that text and giving the query part's own error with it, so the next attempt fixes both. None
+    when the response holds no parseable query (an ordinary syntax error)."""
+    found = _query_lines_within(response)
+    if found is None:
+        return None
+    start, end = found
+    lines = response.splitlines()
+    before = "\n".join(lines[:start]).strip()
+    after = "\n".join(lines[end:]).strip()
+    parts = ["Return only the GraphQL query: no explanation, reasoning, notes or markdown fences."]
+    if before:
+        parts.append(
+            f"The response had text before the query (lines 1-{start}): {_excerpt(before)!r}."
+        )
+    if after:
+        parts.append(
+            f"The response had text after the query (from line {end + 1}): {_excerpt(after)!r}."
+        )
+    inner = _validate_graphql_document("\n".join(lines[start:end]), schema)
+    if not inner.valid:
+        parts.append(f"The query itself also failed: {inner.error}")
+    return CompileResult(valid=False, error=" ".join(parts))
+
+
+def _validate_graphql_document(query: str, schema: GraphQLSchema) -> CompileResult:
+    """Parse, schema-validate and single-root-check one GraphQL response."""
+    from graphql import parse as gql_parse
+    from graphql import validate as gql_validate
+    from graphql.error import GraphQLSyntaxError
+
+    try:
+        doc = gql_parse(query)
+    except GraphQLSyntaxError as exc:
+        prose = _prose_correction(query, schema)
+        if prose is not None:
+            return prose
+        return CompileResult(valid=False, error=f"Parse error: {exc}")
+    errors = gql_validate(schema, doc)
+    if errors:
+        return CompileResult(valid=False, error="; ".join(str(e) for e in errors))
+    return _check_single_root_field(doc, schema)
+
+
+def _check_single_root_field(doc: DocumentNode, schema: GraphQLSchema) -> CompileResult:
     """One question is one query: reject a document with more than one root field.
 
     Everything downstream of the generated GraphQL is single-query shaped — the strict chain
@@ -169,7 +258,7 @@ def _check_single_root_field(doc: object) -> CompileResult:  # object-ok: graphq
     """
     from graphql import FieldNode, OperationDefinitionNode
 
-    operations = [d for d in doc.definitions if isinstance(d, OperationDefinitionNode)]  # type: ignore[attr-defined]
+    operations = [d for d in doc.definitions if isinstance(d, OperationDefinitionNode)]
     if len(operations) != 1:
         return CompileResult(
             valid=False,
@@ -180,32 +269,33 @@ def _check_single_root_field(doc: object) -> CompileResult:  # object-ok: graphq
         )
     roots = operations[0].selection_set.selections
     if len(roots) != 1:
-        names = ", ".join(s.name.value for s in roots if isinstance(s, FieldNode))
-        return CompileResult(
-            valid=False,
-            error=(
-                f"The query selects {len(roots)} root fields ({names}). Return exactly one root "
-                "field: join the tables through a nested relationship field, or use the type's "
-                "_group_by/_aggregate field, rather than listing each table separately."
-            ),
+        field_names = [s.name.value for s in roots if isinstance(s, FieldNode)]
+        error = (
+            f"The query selects {len(roots)} root fields ({', '.join(field_names)}). Return "
+            "exactly one root field: join the tables through a nested relationship field, or use "
+            "the type's _group_by/_aggregate field, rather than listing each table separately."
         )
+        # A relationship field is followed only in the direction its type declares it, so the
+        # root that joins the tables may be one the question never names (REQ-355: the error is
+        # the correction signal; naming the root that reaches them is what lets the next attempt
+        # converge instead of re-rooting at a table that reaches none of the others).
+        from provisa.nl.paths import root_list_types, root_reaching
+
+        listed = root_list_types(schema)
+        reaching = root_reaching(
+            schema, [listed[name] for name in field_names if name in listed], "the query lists"
+        )
+        if reaching is not None:
+            error = f"{error} {reaching}"
+        return CompileResult(valid=False, error=error)
     return CompileResult(valid=True)
 
 
 def make_graphql_compiler(schema: GraphQLSchema) -> Callable[[str], CompileResult]:  # REQ-464
     """Return a compiler callable that validates a GraphQL query against schema."""
-    from graphql import parse as gql_parse
-    from graphql import validate as gql_validate
 
     def _compile(query: str) -> CompileResult:
-        try:
-            doc = gql_parse(query)
-        except Exception as exc:
-            return CompileResult(valid=False, error=f"Parse error: {exc}")
-        errors = gql_validate(schema, doc)
-        if errors:
-            return CompileResult(valid=False, error="; ".join(str(e) for e in errors))
-        return _check_single_root_field(doc)
+        return _validate_graphql_document(query, schema)
 
     return _compile
 
