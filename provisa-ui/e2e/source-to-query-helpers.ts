@@ -268,7 +268,7 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** REQ-2234: Register Table's one Tables field, the standard multi-select. */
 export function tablesField(page: Page) {
-  return page.getByTestId("register-tables-field").getByRole("textbox");
+  return page.getByTestId("register-tables-field").getByRole("combobox");
 }
 
 /** The Tables field's option for `table` in its open list. A native `<option>` (the Source

@@ -142,7 +142,7 @@ function renderForm(
 }
 
 const submit = () => screen.getByTestId("register-many-tables-submit");
-const tablesField = () => screen.getByRole("textbox", { name: "Tables" });
+const tablesField = () => screen.getByRole("combobox", { name: "Tables" });
 const option = (name: string) =>
   screen.getByRole("option", { name: new RegExp(`^${name}`), hidden: true });
 const held = (name: string) => option(name).hasAttribute("data-combobox-disabled");

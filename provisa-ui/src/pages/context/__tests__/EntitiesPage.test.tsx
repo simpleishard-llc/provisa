@@ -734,7 +734,7 @@ describe("EntitiesPage", () => {
     expect(limit).toHaveValue("500");
     await userEvent.clear(limit);
     await userEvent.type(limit, "250");
-    await userEvent.click(screen.getByRole("textbox", { name: "Blocking keys" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Blocking keys" }));
     // An identifier kind's prefix is offered for each identifier grounding's kind.
     expect(
       screen.getByRole("option", { name: "First 4 characters of email_address", hidden: true }),

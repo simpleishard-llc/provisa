@@ -59,5 +59,7 @@ fn encoders(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add_encoder(m, "redis", ops_redis::python::module(py, &operation("redis")?)?)?;
     add_encoder(m, "http_graphql", ops_http_graphql::python::module(py, &operation("http_graphql")?)?)?;
     add_encoder(m, "listener", ops_listener::python::module(py, &operation("listener")?)?)?;
+    // REQ-2415: the MySQL driver in Rust.
+    add_encoder(m, "mysqlexec", ops_mysqlexec::python::module(py, &operation("mysqlexec")?)?)?;
     Ok(())
 }
