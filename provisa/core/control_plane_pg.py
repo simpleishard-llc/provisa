@@ -456,7 +456,12 @@ def main() -> None:
     parser.add_argument("--file", default=None, help="apply: SQL file to run against the database")
     args = parser.parse_args()
     if args.command == "start":
-        host, port, password = start(args.datadir, args.init_sql)
+        # The call stands alone on its line: a failed start's traceback quotes it, and a credential
+        # word assigned on the line it quotes (``password = start(...)``) is a credential position
+        # to redaction (REQ-2087), which hides the traceback's every literal, the missing file's
+        # name included.
+        started = start(args.datadir, args.init_sql)
+        host, port, password = started
         print(f"PG_HOST={host}")
         print(f"PG_PORT={port}")
         print(f"PG_PASSWORD={password}")

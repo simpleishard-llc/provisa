@@ -368,6 +368,18 @@ def read_secret(grant: ServiceGrant, name: str) -> str:
 
 
 async def _read(grant: ServiceGrant, name: str) -> str:
+    """The read, bound to ``grant``'s org: what it resolves is noted as that org's, matched in its
+    text and not in another org's (REQ-2087), whatever org the proxy's thread was bound to."""
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    bound = set_current_org(grant.org_id)
+    try:
+        return await _read_in_org(grant, name)
+    finally:
+        reset_current_org(bound)
+
+
+async def _read_in_org(grant: ServiceGrant, name: str) -> str:
     from provisa.security.redaction import note_secret_value
 
     if name not in grant.secrets:
