@@ -136,3 +136,28 @@ async def test_probe_unavailable_when_extension_absent():
     r = await PgClickHouseFdwConnector().probe(_FakeFetch(installed=False, available=False))
     assert r.available is False
     assert r.remediation is not None
+
+
+# -- Issue #432: a declared native port attaches over the binary driver -------------------------
+
+
+def test_attach_of_a_source_with_a_native_port_uses_the_binary_driver_there():
+    # The binary driver keeps its connections; the http driver opens one per remote statement.
+    ddl = _server_ddl(port=21102, federation_hints={"native_port": "21900"})
+    assert "driver 'binary'" in ddl
+    assert "port '21900'" in ddl
+    assert "port '21102'" not in ddl
+    assert "secure 'off'" in ddl
+
+
+def test_attach_of_a_secure_source_with_a_native_port_uses_tls_over_the_binary_driver():
+    ddl = _server_ddl(federation_hints={"native_port": "21440", "secure": "true"})
+    assert "driver 'binary'" in ddl
+    assert "port '21440'" in ddl
+    assert "secure 'on'" in ddl
+
+
+def test_attach_of_a_source_with_no_native_port_keeps_the_http_driver():
+    ddl = _server_ddl(port=21102, federation_hints={"secure": "false"})
+    assert "driver 'http'" in ddl
+    assert "port '21102'" in ddl

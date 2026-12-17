@@ -154,6 +154,23 @@ def test_the_replica_ttl_reaches_the_tables_of_the_source() -> None:
     assert other["cache_ttl"] == 300
 
 
+def test_the_bench_clickhouse_declares_its_native_port() -> None:
+    # Issue #432: the PostgreSQL engine attaches it over the binary driver, which keeps its
+    # connections; the stack publishes that port and the server is told it.
+    cfg = yaml.safe_load((lp.PERF / "config.yaml").read_text())
+    [ch] = [s for s in cfg["sources"] if s["id"] == "bench-clickhouse"]
+    assert (
+        ch["federation_hints"]["native_port"] == "${env:PROVISA_BENCH_CLICKHOUSE_NATIVE_PORT:-9000}"
+    )
+    ports = {"bench-clickhouse": 21101, "bench-clickhouse-native": 21110}
+    assert (
+        lp._source_env({**ports, "bench-postgresql": 1, "bench-mongodb": 2, "neo4j-http": 3})[  # noqa: SLF001
+            "PROVISA_BENCH_CLICKHOUSE_NATIVE_PORT"
+        ]
+        == "21110"
+    )
+
+
 TEXT = "Table 'bench_order_node' is replicated row by row because it is large"
 
 

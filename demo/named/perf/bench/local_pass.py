@@ -240,13 +240,14 @@ def main() -> int:
 
     from provisa.core.port_lease import lease_ports
 
-    leased = lease_ports(7)
+    leased = lease_ports(8)
     ports = {
         "bench-postgresql": leased[0],
         "bench-clickhouse": leased[1],
         "bench-mongodb": leased[2],
         "neo4j-http": leased[3],
         "neo4j-bolt": leased[4],
+        "bench-clickhouse-native": leased[7],
     }
     receiver_port, mcp_port = leased[5], leased[6]
     project = f"provisa-benchpass-{os.getpid()}"
