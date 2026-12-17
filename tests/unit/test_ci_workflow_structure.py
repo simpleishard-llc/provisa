@@ -4197,6 +4197,15 @@ def test_the_nixos_ci_host_has_what_the_ubuntu_lanes_install_for_the_suites():
     assert "envfs" not in (REPO / "packaging" / "nixos" / "preinstall.nix").read_text()
 
 
+def test_the_unit_suite_runs_in_twelve_shards():
+    """At ten shards the slowest took 17:22 of tests in run 50112909632 and 20:20, over the
+    20-minute budget, in run 50079504437 (unit_shard.py BUDGET_SECONDS). By that run's file times
+    twelve shards leave the slowest near 14:30. The other workflows that split tests/unit take the
+    same list (their own tests compare it with this one)."""
+    jobs = yaml.safe_load((REPO / ".github" / "workflows" / "unit-tests.yml").read_text())["jobs"]
+    assert jobs["shard"]["strategy"]["matrix"]["shard"] == list(range(1, 13))
+
+
 def test_the_nixos_unit_tests_run_in_shards_that_fit_the_guest():
     """In one guest tests/unit took over an hour, the deploy job's limit cut it off, and four xdist
     workers of 3 to 4.5 GB each outgrew the guest's 12 GB, so the kernel killed them (runs
