@@ -461,6 +461,12 @@ export interface UniqueConstraint {
   columns: string[];
 }
 
+/** REQ-2378: a column whose value is a scalar SQL expression over the row's own columns. */
+export interface ComputedColumn {
+  name: string;
+  expression: string;
+}
+
 export interface LiveOutputConfig {
   type: "sse" | "kafka";
   topic: string | null;
@@ -592,6 +598,7 @@ export interface RegisteredTable {
   // REQ-2074: null for a caller without view_governance, as a column's grant lists are.
   writeGrants: WriteGrant[] | null;
   uniqueConstraints: UniqueConstraint[]; // REQ-1093
+  computedColumns: ComputedColumn[]; // REQ-2378
   apiEndpoint: string | null;
   /** Why the table names no endpoint: its OpenAPI source's document could not be read. */
   apiEndpointError: string | null;
