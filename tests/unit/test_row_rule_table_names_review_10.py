@@ -78,13 +78,13 @@ _READS = {
 @pytest.mark.asyncio
 @_every_path
 @pytest.mark.parametrize("form", list(_READS))
-async def test_a_served_tables_physical_name_is_held_by_its_rule(shadow, path, form, monkeypatch):
+async def test_a_served_tables_physical_name_is_held_by_its_rule(shadow, path, form):
     """``fin.payments`` is table 2's physical name, and the only name of a table in the analyst's
     surface it can be lowered to: the engine reads table 2, so table 2's rule must hold the read,
     or the read is refused."""
     shadow.state.rls_contexts["analyst"] = RLSContext({2: read_rule("amount > 100")})
     try:
-        governed, lowered = await engine_bound(shadow, path, _READS[form], monkeypatch)
+        governed, lowered = await engine_bound(shadow, path, _READS[form])
     except PermissionError:  # a refusal is the other acceptable answer
         return
     if _SERVED in lowered:
@@ -127,7 +127,7 @@ def test_governance_and_the_validator_name_the_unserved_table(shadow):
 
 @pytest.mark.asyncio
 @_every_path
-async def test_a_rule_naming_the_unserved_table_reads_that_table(shadow, path, monkeypatch):
+async def test_a_rule_naming_the_unserved_table_reads_that_table(shadow, path):
     """A rule on orders reads ``fin.payments``, which governance and the save-time validator name
     as table 3 (domain fin's, physical ``other.payments``). The engine must read table 3 for it:
     read against table 2, a table the analyst is served, the rule admits the orders whose ids are
@@ -140,7 +140,7 @@ async def test_a_rule_naming_the_unserved_table_reads_that_table(shadow, path, m
     saved = validate_rls_predicate(text, [state.tables[0]], state.tables, naming=PLAIN_NAMING)
     assert saved is None, saved
     state.rls_contexts["analyst"] = RLSContext({1: read_rule(text)})
-    _, lowered = await engine_bound(shadow, path, "SELECT id FROM sales.orders", monkeypatch)
+    _, lowered = await engine_bound(shadow, path, "SELECT id FROM sales.orders")
     assert _SERVED not in lowered, lowered
     assert _HIDDEN in lowered, lowered
 
@@ -163,7 +163,7 @@ def entitled(two):  # noqa: F811
 
 @pytest.mark.asyncio
 @_every_path
-async def test_a_rule_reading_a_table_outside_the_surface_reads_it(entitled, path, monkeypatch):
+async def test_a_rule_reading_a_table_outside_the_surface_reads_it(entitled, path):
     """A rule on orders reads domain ent's ``grants`` by its domain name: the engine reads that
     table's physical ``secure.grants``, or the read is refused -- never the text as written,
     which the engine resolves to whatever ``ent.grants`` is in its own catalogs."""
@@ -175,5 +175,5 @@ async def test_a_rule_reading_a_table_outside_the_surface_reads_it(entitled, pat
     saved = validate_rls_predicate(text, [state.tables[0]], state.tables, naming=PLAIN_NAMING)
     assert saved is None, saved
     state.rls_contexts["analyst"] = RLSContext({1: read_rule(text)})
-    _, lowered = await engine_bound(entitled, path, "SELECT id FROM sales.orders", monkeypatch)
+    _, lowered = await engine_bound(entitled, path, "SELECT id FROM sales.orders")
     assert '"secure"."grants"' in lowered, lowered

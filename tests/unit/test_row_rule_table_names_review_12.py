@@ -20,7 +20,7 @@ and the save-time validator named."""
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -52,9 +52,7 @@ def elsewhere(entitled):  # noqa: F811
 
 @pytest.mark.asyncio
 @_every_path
-async def test_a_rule_reading_a_table_in_another_source_routes_to_that_source(
-    elsewhere, path, monkeypatch
-):
+async def test_a_rule_reading_a_table_in_another_source_routes_to_that_source(elsewhere, path):
     """A rule on orders reads domain ent's ``grants``, kept in source ``pg2``. The engine-bound
     statement reads ``pg2.secure.grants``, so the sources the statement is routed by include
     ``pg2``: routed DIRECT to ``pg`` alone, every catalog is dropped and the rule reads ``pg``'s
@@ -73,11 +71,12 @@ async def test_a_rule_reading_a_table_in_another_source_routes_to_that_source(
         )
         return await _route(exec_sql, governed_sql, gov_ctx, ctx, state, **kwargs)
 
-    monkeypatch.setattr(elsewhere.mod, "_optimize_and_route", AsyncMock(side_effect=_capture))
     elsewhere.state.rls_contexts["analyst"] = RLSContext(
         {1: read_rule("id IN (SELECT id FROM ent.grants)")}
     )
-    await _PATHS[path](elsewhere, "SELECT id FROM sales.orders")
+    # patch.object, never monkeypatch: see test_row_rule_table_names_review_9.engine_bound.
+    with patch.object(elsewhere.mod, "_optimize_and_route", AsyncMock(side_effect=_capture)):
+        await _PATHS[path](elsewhere, "SELECT id FROM sales.orders")
     assert routed, "the statement was never routed"
     for lowered, sources in routed:
         assert '"pg2"."secure"."grants"' in lowered, lowered

@@ -22,7 +22,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -61,7 +61,7 @@ def collide(two):  # noqa: F811
     return two
 
 
-async def engine_bound(p, path: str, sql: str, monkeypatch) -> tuple[str, str]:
+async def engine_bound(p, path: str, sql: str) -> tuple[str, str]:
     """``sql`` governed on ``path`` for the analyst, and the statement the engine is handed for it:
     the tree routing is given (``_optimize_and_route``'s ``exec_sql``), catalogs included, in
     PostgreSQL text -- one line per statement routed. Read from the tree itself: the governed SQL
@@ -72,24 +72,23 @@ async def engine_bound(p, path: str, sql: str, monkeypatch) -> tuple[str, str]:
         bound.append(exec_sql.sql(dialect="postgres"))
         return await _route(exec_sql, governed_sql, gov_ctx, ctx, state, **kwargs)
 
-    monkeypatch.setattr(p.mod, "_optimize_and_route", AsyncMock(side_effect=_capture))
-    governed = await _PATHS[path](p, sql)
+    # patch.object, never monkeypatch: the pipeline fixture already holds this attribute under
+    # its own patch.object, and monkeypatch's undo (run after the fixture's exit) would put the
+    # fixture's stub back on the module for every later test in the worker.
+    with patch.object(p.mod, "_optimize_and_route", AsyncMock(side_effect=_capture)):
+        governed = await _PATHS[path](p, sql)
     assert bound, "the statement was never routed"
     return governed, "\n".join(bound)
 
 
 @pytest.mark.asyncio
 @_every_path
-async def test_a_read_held_by_the_domain_tables_rule_reads_the_domain_table(
-    collide, path, monkeypatch
-):
+async def test_a_read_held_by_the_domain_tables_rule_reads_the_domain_table(collide, path):
     """``SELECT id FROM sales.payments`` is held by table 2's rule (``amount > 100``); the engine
     must read table 2 (``public.payments``), not table 3 (``sales.payments``), which the analyst
     cannot reach and whose rows that rule was never written for."""
     collide.state.rls_contexts["analyst"] = RLSContext({2: read_rule("amount > 100")})
-    governed, lowered = await engine_bound(
-        collide, path, "SELECT id FROM sales.payments", monkeypatch
-    )
+    governed, lowered = await engine_bound(collide, path, "SELECT id FROM sales.payments")
     assert "> 100" in governed, governed  # governance read it as domain sales' table
     assert _SALES_PAYMENTS in lowered, lowered
     assert _HR_PAYMENTS not in lowered, lowered
@@ -97,12 +96,12 @@ async def test_a_read_held_by_the_domain_tables_rule_reads_the_domain_table(
 
 @pytest.mark.asyncio
 @_every_path
-async def test_a_rule_reading_the_domain_table_reads_it_at_the_engine(collide, path, monkeypatch):
+async def test_a_rule_reading_the_domain_table_reads_it_at_the_engine(collide, path):
     """A row rule on orders naming ``sales.payments`` is named as table 2 (governance); the
     engine must read table 2 for it, not hr's table 3."""
     collide.state.rls_contexts["analyst"] = RLSContext(
         {1: read_rule("id IN (SELECT id FROM sales.payments)")}
     )
-    _, lowered = await engine_bound(collide, path, "SELECT id FROM sales.orders", monkeypatch)
+    _, lowered = await engine_bound(collide, path, "SELECT id FROM sales.orders")
     assert _SALES_PAYMENTS in lowered, lowered
     assert _HR_PAYMENTS not in lowered, lowered

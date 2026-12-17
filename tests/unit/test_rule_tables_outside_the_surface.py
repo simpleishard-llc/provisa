@@ -76,9 +76,7 @@ def _writable(p, rule: str, by: str) -> None:
 @pytest.mark.parametrize("by", ["grant rows", "U or D rule"])
 @pytest.mark.parametrize("op", list(_WRITES))
 @pytest.mark.parametrize("fixture", list(_OUTSIDE))
-async def test_a_writes_rule_reads_the_table_outside_the_surface(
-    fixture, op, by, path, request, monkeypatch
-):
+async def test_a_writes_rule_reads_the_table_outside_the_surface(fixture, op, by, path, request):
     """A write's rule reading a table outside the role's surface: the write is refused (a write's
     rule is read as the role reads, and the role is served no column of that table), or the engine
     reads that table's own physical relation -- never a served table the name is the physical name
@@ -87,7 +85,7 @@ async def test_a_writes_rule_reads_the_table_outside_the_surface(
     rule, own, never = _OUTSIDE[fixture]
     _writable(p, rule, by)
     try:
-        _, lowered = await engine_bound(p, path, _WRITES[op], monkeypatch)
+        _, lowered = await engine_bound(p, path, _WRITES[op])
     except PermissionError:  # a refusal is the other acceptable answer
         return
     assert own in lowered, lowered
@@ -101,7 +99,6 @@ async def test_a_write_target_named_as_the_unserved_table_never_writes_the_serve
     shadow,  # noqa: F811
     op,
     path,
-    monkeypatch,
 ):
     """``fin.payments`` names table 3 (governance and the save-time validator rank its domain name
     above table 2's physical name), which the analyst is not served: a write to it is refused, or
@@ -114,7 +111,7 @@ async def test_a_write_target_named_as_the_unserved_table_never_writes_the_serve
     shadow.state.contexts["analyst"].pk_columns[2] = ["id"]
     sql = _WRITES[op].replace("sales.orders", "fin.payments").replace("note = 'x'", "amount = 1")
     try:
-        _, lowered = await engine_bound(shadow, path, sql, monkeypatch)
+        _, lowered = await engine_bound(shadow, path, sql)
     except (PermissionError, ValueError):  # refused: the table it names is not served
         return
     assert '"other"."payments"' in lowered, lowered

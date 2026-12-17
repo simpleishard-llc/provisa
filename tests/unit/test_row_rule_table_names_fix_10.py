@@ -73,7 +73,6 @@ async def test_every_read_of_the_domain_name_reads_the_domain_table(
     collide,  # noqa: F811
     path,
     form,
-    monkeypatch,
 ):
     from provisa.security.rights import Capability
 
@@ -81,7 +80,7 @@ async def test_every_read_of_the_domain_name_reads_the_domain_table(
     role = collide.state.roles["analyst"]
     role["capabilities"] = [*role["capabilities"], Capability.IGNORE_RELATIONSHIPS.value]
     collide.state.rls_contexts["analyst"] = RLSContext({2: read_rule("amount > 100")})
-    governed, lowered = await engine_bound(collide, path, _READS[form], monkeypatch)
+    governed, lowered = await engine_bound(collide, path, _READS[form])
     assert "> 100" in governed, governed
     assert _SALES_PAYMENTS in lowered, lowered
     assert _HR_PAYMENTS not in lowered, lowered
@@ -94,10 +93,9 @@ async def test_every_rule_read_of_the_domain_name_reads_the_domain_table(
     collide,  # noqa: F811
     path,
     form,
-    monkeypatch,
 ):
     collide.state.rls_contexts["analyst"] = RLSContext({1: read_rule(_RULE_READS[form])})
-    _, lowered = await engine_bound(collide, path, "SELECT id FROM sales.orders", monkeypatch)
+    _, lowered = await engine_bound(collide, path, "SELECT id FROM sales.orders")
     assert _SALES_PAYMENTS in lowered, lowered
     assert _HR_PAYMENTS not in lowered, lowered
 

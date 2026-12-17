@@ -361,6 +361,11 @@ class _Plan:
     # statement with no acting principal (an unsecured Flight ticket) has no audit record.
     role_id: str | None = field(default=None)
     table_ids: tuple[int, ...] = field(default=())
+    # REQ-544, REQ-1366: an opted-in read's answer is kept by every registered table the governed
+    # statement reads, a row rule's included (:func:`_kept_by`): a write to a table a rule reads
+    # drops it, and that table's source is asked whether it may be kept. ``table_ids`` stay the
+    # statement's own (the audit's). None on a plan that did not opt in.
+    cache_table_ids: tuple[int, ...] | None = field(default=None)
     # REQ-2190: what the admin terminal tells a statement's catalog views, set in the statement's
     # own transaction (provisa.transpiler.metadata_settings). None for every other statement.
     catalog_settings: dict[str, str] | None = field(default=None)
@@ -4541,6 +4546,7 @@ async def route_governed(
             written_table_id=_written_table_id,
             role_id=role_id,  # REQ-1897
             table_ids=_table_ids,  # REQ-1897
+            cache_table_ids=_kept_by(_cache_hint, _table_ids, governed.tree, gov_ctx),
             cache_opt_in=_cache_hint.opt_in,  # REQ-544 (amended)
             cache_ttl=_cache_hint.ttl,
             session_hints=(  # REQ-910
@@ -4684,6 +4690,7 @@ async def route_governed(
             written_table_id=_written_table_id,
             role_id=role_id,  # REQ-1897
             table_ids=_table_ids,  # REQ-1897
+            cache_table_ids=_kept_by(_cache_hint, _table_ids, governed.tree, gov_ctx),
             cache_opt_in=_cache_hint.opt_in,  # REQ-544 (amended)
             cache_ttl=_cache_hint.ttl,
         )
@@ -5895,6 +5902,19 @@ def _cached_plan(
     )
 
 
+def _kept_by(
+    cache_hint: CacheHint, table_ids: tuple[int, ...], governed_tree: Any, gov_ctx: Any
+) -> tuple[int, ...] | None:  # REQ-544, REQ-1366
+    """The registered tables an opted-in read's answer is kept by: the statement's own and every
+    table the governed statement reads, a row rule's included (``stage2.read_table_ids``, as
+    routing counts them). None when the request did not opt in: no answer of it is kept."""
+    if not cache_hint.opt_in:
+        return None
+    from provisa.compiler.stage2 import read_table_ids
+
+    return tuple(dict.fromkeys((*table_ids, *read_table_ids(governed_tree, gov_ctx))))
+
+
 def _response_cache_policy(plan: _Plan, state: Any) -> tuple[int, set[int]] | None:
     """(ttl, table_ids) for storing this OPTED-IN plan's result, or None when the operator's
     settings do not permit caching it.
@@ -5907,11 +5927,16 @@ def _response_cache_policy(plan: _Plan, state: Any) -> tuple[int, set[int]] | No
     mean "inherit" (source enabled, TTL from the next level) — REQ-544's resolution order."""
     from provisa.cache.policy import opt_in_ttl, resolve_policy
 
-    table_ids = set(plan.table_ids)
+    from provisa.compiler.stage2 import table_sources
+
+    # REQ-1366: every table the governed statement reads, a row rule's included -- set by the
+    # planner on every opted-in plan (_kept_by), which _response_cache_key gates on.
+    assert plan.cache_table_ids is not None, "an opted-in plan without the tables it is kept by"
+    table_ids = set(plan.cache_table_ids)
     # The role's compilation context is what governance resolved these table ids against, so it
-    # names each one's source.
+    # names each one's source: a table of the role's surface and a table only a rule reads alike.
     assert plan.role_id is not None  # _response_cache_key gates on it
-    source_of = {m.table_id: m.source_id for m in state.contexts[plan.role_id].tables.values()}
+    source_of = table_sources(state.contexts[plan.role_id])
     ttls: list[int] = []
     for table_id in table_ids:
         source_settings = state.source_cache.get(source_of[table_id], {})
@@ -8501,6 +8526,7 @@ async def _route_compiled(
             cache_missed=cache_missed,
             role_id=role_id,  # REQ-1897
             table_ids=_table_ids,  # REQ-1897
+            cache_table_ids=_kept_by(_cache_hint, _table_ids, governed_tree, gov_ctx),
             cache_opt_in=_cache_hint.opt_in,  # REQ-544 (amended)
             cache_ttl=_cache_hint.ttl,
         )
@@ -8625,6 +8651,7 @@ async def _route_compiled(
             cache_missed=cache_missed,
             role_id=role_id,  # REQ-1897
             table_ids=_table_ids,  # REQ-1897
+            cache_table_ids=_kept_by(_cache_hint, _table_ids, governed_tree, gov_ctx),
             cache_opt_in=_cache_hint.opt_in,  # REQ-544 (amended)
             cache_ttl=_cache_hint.ttl,
         )
