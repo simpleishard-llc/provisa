@@ -992,6 +992,17 @@ def _is_required_parameter_sql(alias: str) -> str:
     )
 
 
+def _passes_through_sql(alias: str) -> str:
+    """REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): whether the table_columns row ``alias`` is
+    a base column passed through unchanged, by the model's column lineage: the one edge the model
+    build wrote into it is a pass-through (provisa.lineage.edges.fold)."""
+    return (
+        "EXISTS (SELECT 1 FROM lineage_edges le"
+        f" WHERE le.target_table_id = {alias}.table_id"
+        f" AND le.target_column_name = {alias}.column_name AND le.passthrough)"
+    )
+
+
 def _real_column_kinds_sql() -> str:
     from provisa.core.parameters import REAL_COLUMN_KINDS
 
@@ -1429,6 +1440,7 @@ _META_TABLE_VIEWS: dict[str, str] = {
     # source (provisa.profiler.schema.result_table_name). Both are last, so an existing view is
     # replaced in place. REQ-2132: latest_outcome and latest_run_at are a checker's latest scan.
     # REQ-1986: requires_parameters states that a read of the table must give a parameter.
+    # REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): passes_through, for a view.
     "registered_tables": """
         CREATE OR REPLACE VIEW registered_tables_meta AS
         SELECT rt.id, rt.source_id, rt.domain_id, rt.schema_name, rt.table_name,
@@ -1462,11 +1474,24 @@ _META_TABLE_VIEWS: dict[str, str] = {
                -- withdrawn, itself or through its source; who reads its row is the
                -- statement's governance (compiler/stage2: a role holding table registration in
                -- its domain, and no other). Last, so the view is replaced in place.
-               (rt.withdrawn OR rt.source_id IN (SELECT ws.id FROM sources ws WHERE ws.withdrawn)) AS withdrawn
+               (rt.withdrawn OR rt.source_id IN (SELECT ws.id FROM sources ws WHERE ws.withdrawn)) AS withdrawn,
+               -- For a view (a __derived__ table), whether every column of it passes a base column through unchanged, by
+               -- the model's column lineage (lineage_edges.passthrough), so the view is where none
+               -- of its values originates; NULL for any other table. Last, so the view is replaced
+               -- in place.
+               CASE WHEN rt.source_id = '{derived}'
+                    THEN EXISTS (SELECT 1 FROM table_columns c
+                                 WHERE c.table_id = rt.id AND NOT c.retired)
+                         AND NOT EXISTS (
+                             SELECT 1 FROM table_columns c
+                             WHERE c.table_id = rt.id AND NOT c.retired
+                               AND NOT {passes_through_c}) END AS passes_through
         FROM registered_tables rt
         -- A retired table is not listed.
         WHERE NOT rt.retired
-    """.replace("{required_parameter}", _is_required_parameter_sql("p")),
+    """.replace("{required_parameter}", _is_required_parameter_sql("p"))
+    .replace("{passes_through_c}", _passes_through_sql("c"))
+    .replace("{derived}", DERIVED_SOURCE_ID),
     # REQ-2248: the relationships of the model, as registered_tables_meta lists its tables: a
     # retired relationship is not listed, so no retirement column is either.
     # REQ-2248: a retired domain is not listed; its retirement columns are not exposed.
@@ -1544,6 +1569,7 @@ _META_TABLE_VIEWS: dict[str, str] = {
         FROM object_owners WHERE object_kind = 'relationship'
     """,
     # REQ-1986: the parameter_* columns state a parameter's limits.
+    # REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): passes_through, for a view's column.
     "table_columns": """
         CREATE OR REPLACE VIEW table_columns_meta AS
         SELECT tc.id, tc.table_id, tc.domain_id, tc.column_name,
@@ -1570,13 +1596,20 @@ _META_TABLE_VIEWS: dict[str, str] = {
                    AS parameter_required,
                CASE WHEN tc.native_filter_type IS NOT NULL
                     THEN tc.native_filter_type NOT IN ({real_column_kinds}) END
-                   AS parameter_opaque
+                   AS parameter_opaque,
+               -- For a view's (a __derived__ table's) column, whether it passes a base column through unchanged, by the
+               -- model's column lineage (lineage_edges.passthrough); NULL for a column of any
+               -- other table. Last, so the view is replaced in place.
+               CASE WHEN rt.source_id = '{derived}' THEN {passes_through_tc} END
+                   AS passes_through
         -- registered_tables first: schema.sql locks it before table_columns (lock order).
         -- A withdrawn or retired table's columns are not listed, nor a retired column.
         FROM registered_tables rt
         JOIN table_columns tc ON tc.table_id = rt.id
         WHERE NOT rt.retired AND NOT rt.withdrawn AND rt.source_id NOT IN (SELECT ws.id FROM sources ws WHERE ws.withdrawn) AND NOT tc.retired
-    """.replace("{real_column_kinds}", _real_column_kinds_sql()),
+    """.replace("{real_column_kinds}", _real_column_kinds_sql())
+    .replace("{passes_through_tc}", _passes_through_sql("tc"))
+    .replace("{derived}", DERIVED_SOURCE_ID),
     # REQ-2080: description is the last column, so an existing view is replaced in place.
     "roles": """
         CREATE OR REPLACE VIEW roles_meta AS
