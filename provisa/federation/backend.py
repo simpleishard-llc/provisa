@@ -1242,6 +1242,14 @@ class TrinoBackend(EngineBackend):
     #: is seen, and on a provisioned shard, whose new coordinator is told by ``provision``.
     _start_seen: str | None = None
 
+    def __init__(self, engine: FederationEngine) -> None:
+        super().__init__(engine)
+        from provisa.federation.file_locks import ReadersWriterGate
+
+        # REQ-1895: no catalog of this process moves (register_source, drop_source) while a
+        # governed write of it runs (``execution_auth.write_held``).
+        self._attach_gate = ReadersWriterGate()
+
     @property
     def takes_arrow(self) -> bool:
         """Trino itself takes rows only as SQL, but its store is written beside it, through the
@@ -1801,7 +1809,8 @@ class TrinoBackend(EngineBackend):
         from provisa.core.operator_floor import floor_setting
         from provisa.jdbc_source.attach import attach_type, attach_view
 
-        with self._provisioning_conn(state) as conn:
+        # Not while a governed write of this process runs (REQ-1895, ``write_held``).
+        with self._attach_gate.write(), self._provisioning_conn(state) as conn:
             if conn is None:
                 return
             if floor_setting(source) is not None:
@@ -1813,7 +1822,9 @@ class TrinoBackend(EngineBackend):
             catalog.create_catalog(conn, source, resolved_password, catalog_name=catalog_name)
 
     def drop_source(self, state: Any, source_id: str, catalog_name: str | None = None) -> None:
-        with self._provisioning_conn(state) as conn:
+        """Drop the source's catalog; not while a governed write of this process runs (REQ-1895,
+        ``write_held``)."""
+        with self._attach_gate.write(), self._provisioning_conn(state) as conn:
             if conn is not None:
                 from provisa.core import catalog
 
@@ -1924,27 +1935,30 @@ class TrinoBackend(EngineBackend):
         """REQ-2194: the read reaches Provisa as Arrow through the Zaychik Flight SQL proxy; the
         rows are built from it on the executor thread. Every Flight statement is its own Trino
         session, so ``fresh`` is what every read already is; ``conn_kwargs`` name the session
-        (source, catalog, schema) when a caller passes its own."""
+        (source, catalog, schema) when a caller passes its own. A governed write is asked again
+        once it has its turn on the executor, and runs held (REQ-1895, ``write_held``)."""
         from provisa.executor.trino_flight import execute_trino_flight
+        from provisa.federation.execution_auth import kept_write, write_held
 
         del fresh  # every statement through the proxy runs in a session of its own
         transport = self._flight_transport(state)
         context = self._flight_context(state, session_hints, conn_kwargs)
+        ask = kept_write()  # on the request's own context: the executor thread has another
         # to_thread carries the bound org: a sidecar's start blocks, off the event loop.
         await asyncio.to_thread(self._serve_code_sources, state, statement)
-        loop = asyncio.get_event_loop()
-        return await loop.run_in_executor(
-            None,
-            carrying_zone(
-                lambda: execute_trino_flight(
+
+        def _run() -> QueryResult:
+            with write_held(self._attach_gate, ask):
+                return execute_trino_flight(
                     transport,
                     statement,
                     context=context,
                     span_attrs=span_attrs,
                     extra_table_attrs=extra_table_attrs,
                 )
-            ),
-        )
+
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(None, carrying_zone(_run))
 
     def execute_sync(
         self,
@@ -1954,15 +1968,19 @@ class TrinoBackend(EngineBackend):
         session_hints: dict[str, str] | None = None,
     ) -> ResultStream:
         """REQ-2194: the engine's Arrow batches as they arrive from the proxy; a consumer that
-        reads rows has each batch turned into them as it pulls it."""
-        from provisa.executor.trino_flight import execute_trino_flight_sync
+        reads rows has each batch turned into them as it pulls it. A governed write is read
+        whole, inside its hold (REQ-1895, ``write_held``)."""
+        from provisa.executor.trino_flight import execute_trino_flight, execute_trino_flight_sync
+        from provisa.federation.execution_auth import kept_write, write_held
 
         self._serve_code_sources(state, statement)
-        return execute_trino_flight_sync(
-            self._flight_transport(state),
-            statement,
-            context=self._flight_context(state, session_hints, None),
-        )
+        transport = self._flight_transport(state)
+        context = self._flight_context(state, session_hints, None)
+        ask = kept_write()
+        if ask is not None:
+            with write_held(self._attach_gate, ask):
+                return execute_trino_flight(transport, statement, context=context)
+        return execute_trino_flight_sync(transport, statement, context=context)
 
     def _flight_context(
         self, state: Any, session_hints: dict[str, str] | None, conn_kwargs: dict | None

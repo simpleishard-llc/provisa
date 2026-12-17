@@ -1142,7 +1142,10 @@ class EngineRuntime:  # REQ-825, REQ-840
         self.require(EngineCapability.ARROW_STREAM)
         bound = self._statement(statement)
         verify_execution_authorization(authorization, bound)
-        return self._backend.execute_read(self._state, bound, kept=kept)
+        refuse_moved(authorization)
+        with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
+            result = self._backend.execute_read(self._state, bound, kept=kept)
+        return answer(result, authorization)
 
     async def execute(
         self,

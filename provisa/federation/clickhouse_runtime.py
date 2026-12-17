@@ -891,12 +891,14 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
     def drop_source(self, source_id: str) -> None:
         """Drop what attach_source made for ``source_id``: a deleted source's, or one whose
         server is gone for good (REQ-2267: a dev-mode code source's sidecar stopped), so the next
-        attach mounts the source as it is then. Not while a governed write runs."""
+        attach mounts the source as it is then. Not while a governed write runs, and one worker
+        at a time in each catalog it was made under (``one_at_a_time``)."""
         with self._attach_gate.write():
             with self._made_lock:
                 keys = [key for key in self._made if key[0] == source_id]
             for key in keys:
-                self._drop_made(key)
+                with one_at_a_time(key[1]):
+                    self._drop_made(key)
 
     def release_source(self, source_id: str, catalog: str) -> None:
         """REQ-1914: drop what attach_source made for ``source_id`` under ``catalog``, whose
