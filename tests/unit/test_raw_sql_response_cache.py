@@ -71,6 +71,7 @@ def _plan(sql: str = "SELECT id, amount, ts FROM t", *, params=None, role="analy
         surface="pgwire",
         role_id=role,
         query_text=sql,
+        language="sql",
         table_ids=[7, 8],
         started=time.time(),
         model_stamp=1,

@@ -308,6 +308,7 @@ async def stored_openapi_auth(conn: Connection, source_id: str) -> dict | None: 
     """The auth stored for ``source_id``'s calls (:func:`store_openapi_auth`), decrypted, in
     the shape :func:`api_auth` writes. None where none is stored: the source's calls then carry
     no credential either, so neither does a re-read of its spec."""
+    from provisa.core.secrets import note_entered
     from provisa.encryption import encryption_service
 
     row = (
@@ -315,7 +316,9 @@ async def stored_openapi_auth(conn: Connection, source_id: str) -> dict | None: 
     ).fetchone()
     if row is None or row.auth is None:
         return None
-    return json.loads(encryption_service().decrypt(bytes(row.auth)).decode("utf-8"))
+    auth = json.loads(encryption_service().decrypt(bytes(row.auth)).decode("utf-8"))
+    note_entered(auth, stored=True)  # REQ-2087
+    return auth
 
 
 #: Where an OpenAPI source's row keeps what each registered table is read by: its mapping's

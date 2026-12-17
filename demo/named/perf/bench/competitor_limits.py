@@ -647,10 +647,9 @@ def container_cgroup(container: str) -> Path:
     return CGROUP_ROOT / "system.slice" / f"docker-{cid}.scope"
 
 
-def place_in_cgroup(name: str, pid: int, mem_limit_bytes: int, cpuset: str | None = None) -> Path:
-    """A cgroup of its own for ``pid`` and its children, memory limited to ``mem_limit_bytes`` with
-    no swap, as a container's is; with ``cpuset``, on those CPUs only, set before the processes
-    move in so they start there."""
+def make_cgroup(name: str, mem_limit_bytes: int, cpuset: str | None = None) -> Path:
+    """A cgroup of its own, memory limited to ``mem_limit_bytes`` with no swap, as a container's
+    is; with ``cpuset``, on those CPUs only. A process is started in it with ``join_cgroup``."""
     path = CGROUP_ROOT / name
     sudo = ["sudo", "-n"]
     subprocess.run([*sudo, "mkdir", "-p", str(path)], check=True)
@@ -665,16 +664,19 @@ def place_in_cgroup(name: str, pid: int, mem_limit_bytes: int, cpuset: str | Non
             check=True,
             stdout=subprocess.DEVNULL,
         )
-    proc = psutil.Process(pid)
-    for p in (proc, *proc.children(recursive=True)):
-        subprocess.run(
-            [*sudo, "tee", str(path / "cgroup.procs")],
-            input=str(p.pid),
-            text=True,
-            check=True,
-            stdout=subprocess.DEVNULL,
-        )
     return path
+
+
+# The shell writes its own pid to the cgroup's cgroup.procs, then becomes the command (exec): the
+# command and every process it starts begin in the cgroup, on its CPUs and charged to its memory.
+# A shell that cannot join it ends there, so the command never runs outside it.
+_JOIN = 'echo $$ | sudo -n tee "$0/cgroup.procs" > /dev/null && exec "$@"'
+
+
+def join_cgroup(path: Path) -> tuple[str, ...]:
+    """The words a command is started under to begin inside the cgroup ``path``: no process of it
+    is moved in after it runs (a worker forked before such a move stayed outside)."""
+    return ("sh", "-c", _JOIN, str(path))
 
 
 def docker_logs(container: str) -> Callable[[float], str]:
@@ -817,9 +819,10 @@ def run_all(args: argparse.Namespace) -> int:
                 "PROVISA_ENGINE_QUERY_TIMEOUT": "3600",
             },
         )
+        provisa_cg = make_cgroup("provisa-benchlimits", mem_bytes)
+        server.launch_prefix = join_cgroup(provisa_cg)
         server.start(timeout=900)
         urls["provisa"] = server.base_url
-        provisa_cg = place_in_cgroup("provisa-benchlimits", server._proc.pid, mem_bytes)  # noqa: SLF001
         containers = {p: f"{project}-{p}-1" for p in competitors}
         run_facts = facts(dsn, containers, provisa_cg, args.mem_limit)
         (out / "facts.json").write_text(json.dumps(run_facts, indent=2))

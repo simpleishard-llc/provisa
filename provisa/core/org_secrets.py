@@ -91,7 +91,7 @@ async def _resolved(value: str) -> str:
     from provisa.core.secrets_store import bound_to_request_org
 
     async with bound_to_request_org():
-        return resolve_secrets(value)
+        return resolve_secrets(value, credential=True)
 
 
 async def read_org_secret(model_db: Database, key: str) -> str | None:
@@ -164,8 +164,10 @@ async def write_org_secret(
             return
         # REQ-1557: checked before it is encrypted, where the write seam cannot read it.
         from provisa.core.secrets_providers import check_stored
+        from provisa.security.redaction import note_secret_value
 
         check_stored(value)
+        note_secret_value(key, value)
         value_enc = encryption_service().encrypt(value.encode("utf-8"))
         await conn.upsert(
             _org_secrets_t,

@@ -40,6 +40,8 @@ from typing import TypeVar
 
 import httpx
 
+from provisa.security.redaction import note_live_credential
+
 log = logging.getLogger(__name__)
 
 T = TypeVar("T")
@@ -72,7 +74,12 @@ def capacity_configured() -> bool:
 def _client() -> httpx.Client:
     from azure.identity import DefaultAzureCredential
 
-    token = DefaultAzureCredential().get_token(_ARM_SCOPE).token
+    token = note_live_credential(
+        "cloud_token",
+        DefaultAzureCredential().get_token(_ARM_SCOPE).token,
+        holder=_ARM_SCOPE,
+        platform=True,
+    )
     return httpx.Client(headers={"Authorization": f"Bearer {token}"}, timeout=60.0)
 
 

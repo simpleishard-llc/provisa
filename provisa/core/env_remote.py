@@ -52,6 +52,7 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit, urlunsplit
 
 from provisa.api.admin.secret_redaction import redact_url_password  # REQ-1575
+from provisa.security.redaction import note_live_credential
 
 log = logging.getLogger(__name__)
 
@@ -132,6 +133,7 @@ def _split_hosted(resolved: str) -> tuple[str, str, str, str]:
     # ``<user>:<token>@``, and GitLab's own docs write ``oauth2:<token>@``. The password wins when
     # both are present, which is the form every host documents.
     token = parts.password or parts.username or ""
+    note_live_credential("git_token", token, holder=f"{parts.hostname} {owner}/{repo}")
     return parts.hostname, owner, repo, token
 
 

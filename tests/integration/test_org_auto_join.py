@@ -36,8 +36,9 @@ from provisa.core.schema_admin import metadata as admin_metadata
 from provisa.core.schema_admin import orgs, user_org_memberships
 from provisa.core.schema_org import metadata as org_metadata
 from provisa.core.schema_org import roles, user_role_assignments
+from tests.helpers import org_runtime_with
 from tests.integration.test_auth_integration import _FirebaseLikeProvider
-from tests.integration.signin_tables import SIGN_IN_TABLES
+from tests.integration.signin_tables import SIGN_IN_TABLES, stamp_plane
 
 # The deployment org: the one the middleware serves as its default org, and so the one whose runtime
 # the platform rights are read from. Keyed by this id, never by whatever ``app_state.org_id`` an
@@ -78,6 +79,7 @@ def _prepare_sync(*, org_rows: list[dict]):
 
         conn.execute(text(f"SET search_path TO {_TENANT_SCHEMA}"))
         org_metadata.create_all(conn, tables=SIGN_IN_TABLES)
+        stamp_plane(conn)
         conn.execute(insert(roles).values(id="analyst"))
     return engine
 
@@ -113,7 +115,7 @@ def _planes(monkeypatch, *org_rows: dict):
     # resolve the runtime to a stub carrying tenant_db (same seam as test_redeem_invite).
     # REQ-1337: each org's roles registry is read from ITS runtime, so the stub is registered as
     # every seeded org's runtime (a fresh registry, put back by monkeypatch).
-    from provisa.api.org_runtime import OrgRegistry, OrgRuntime
+    from provisa.api.org_runtime import OrgRegistry
 
     # A served process boots its deployment id and the middleware's default org from one config.
     monkeypatch.setattr(app_state, "org_id", _DEPLOYMENT_ORG, raising=False)
@@ -121,19 +123,27 @@ def _planes(monkeypatch, *org_rows: dict):
     # The deployment's own runtime, built here: the platform rights are read from it (REQ-1327),
     # and a request that acts in no org reads its roles from its model store (platform_model_db),
     # here the one schema holding both stores. No earlier test is relied on to have registered it.
-    registry.set(_DEPLOYMENT_ORG, OrgRuntime(org_id=_DEPLOYMENT_ORG, model_db=tenant_db, roles={}))
+    registry.set(
+        _DEPLOYMENT_ORG, org_runtime_with({"roles": {}}, org_id=_DEPLOYMENT_ORG, model_db=tenant_db)
+    )
     for row in org_rows:
         registry.set(
             row["id"],
-            OrgRuntime(
+            org_runtime_with(
+                {
+                    "roles": {
+                        # Reads nothing on purpose: no capability, no domain (J354).
+                        "analyst": {
+                            "id": "analyst",
+                            "description": "Test role.",
+                            "capabilities": [],
+                        }
+                    }
+                },
                 org_id=row["id"],
                 model_db=tenant_db,
                 tenant_db=tenant_db,
                 record_db=tenant_db,
-                roles={
-                    # Reads nothing on purpose: no capability, no domain (J354).
-                    "analyst": {"id": "analyst", "description": "Test role.", "capabilities": []}
-                },
             ),
         )
     monkeypatch.setattr(app_state, "org_registry", registry, raising=False)

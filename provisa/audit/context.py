@@ -54,8 +54,8 @@ class AuditIdentity:
     surface    the protocol the statement arrived on — the audit log's ``source``, which
                ``surface_mix``/``query_health`` group by (e.g. ``http``, ``pgwire``, ``flight``,
                ``grpc``, ``mcp``, ``bolt``)
-    statement  the text the client sent, where the surface governs a text it wrote from it;
-               None where what is governed is what was sent
+    statement  the SQL text the client sent, where the surface governs a text it wrote from
+               it; None where what is governed is what was sent
     """
 
     user_id: str
