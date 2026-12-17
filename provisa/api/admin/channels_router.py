@@ -70,7 +70,7 @@ def _state() -> Any:
     return state
 
 
-def _person(request: Request) -> str:
+def _channel_person(request: Request) -> str:
     """The signed-in person: a channel is a person's, so an anonymous caller is refused."""
     user_id = getattr(getattr(request.state, "identity", None), "user_id", _ANONYMOUS)
     if user_id == _ANONYMOUS:
@@ -97,12 +97,12 @@ def _refused(exc: store.ChannelRefused) -> ApiError:
 
 @router.get("")
 async def my_channels(request: Request) -> dict[str, Any]:
-    return await service.listing(_state(), _person(request))
+    return await service.listing(_state(), _channel_person(request))
 
 
 @router.post("")
 async def create_channel(body: CreateBody, request: Request) -> dict[str, Any]:
-    person = _person(request)
+    person = _channel_person(request)
     try:
         return await service.create(
             _state(),
@@ -127,7 +127,7 @@ async def decline_invitation(invitation_id: int, request: Request) -> dict[str, 
 
 
 async def _decide(request: Request, invitation_id: int, *, accept: bool) -> dict[str, Any]:
-    person = _person(request)
+    person = _channel_person(request)
     try:
         return await service.decide(
             _state(), require_active_org_id(request), person, invitation_id, accept=accept
@@ -138,7 +138,7 @@ async def _decide(request: Request, invitation_id: int, *, accept: bool) -> dict
 
 @router.post("/{name}/invitations")
 async def invite(name: str, body: InviteBody, request: Request) -> dict[str, Any]:
-    person = _person(request)
+    person = _channel_person(request)
     org_id = require_active_org_id(request)
     try:
         return {
@@ -153,7 +153,7 @@ async def invite(name: str, body: InviteBody, request: Request) -> dict[str, Any
 @router.delete("/{name}/members/{user_id}")
 async def remove_member(name: str, user_id: str, request: Request) -> dict[str, Any]:
     """The owner removes ``user_id``; a member naming themselves leaves."""
-    person = _person(request)
+    person = _channel_person(request)
     org_id = require_active_org_id(request)
     try:
         if user_id == person:
@@ -174,7 +174,7 @@ async def unarchive(name: str, request: Request) -> dict[str, Any]:
 
 
 async def _archive(request: Request, name: str, *, archived: bool) -> dict[str, Any]:
-    person = _person(request)
+    person = _channel_person(request)
     try:
         return await service.archive(
             _state(), require_active_org_id(request), person, name, archived=archived
@@ -185,7 +185,7 @@ async def _archive(request: Request, name: str, *, archived: bool) -> dict[str, 
 
 @router.post("/{name}/posts")
 async def post(name: str, body: PostBody, request: Request) -> dict[str, Any]:
-    person = _person(request)
+    person = _channel_person(request)
     try:
         return await service.post(
             _state(),
@@ -205,7 +205,7 @@ async def read_posts(name: str, request: Request, after: int | None = None) -> d
     """The posts I have not read, each run now under my own role (the request's), labelled live."""
     from provisa.api.mcp import tools
 
-    person = _person(request)
+    person = _channel_person(request)
     role = getattr(request.state, "role", None)
     if not role:
         raise ApiError(400, "channel.role_required", "name the role to read the posts as")
