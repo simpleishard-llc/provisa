@@ -186,7 +186,15 @@ def server(tmp_path_factory, model):
                 "parents": ["viewer"],
             }
         ],
-        "ai_endpoints": [{"id": "scripted", "style": "openai", "base_url": model.url}],
+        # The OpenAI wire sends a key; the scripted endpoint reads none.
+        "ai_endpoints": [
+            {
+                "id": "scripted",
+                "style": "openai",
+                "base_url": model.url,
+                "api_key_env": "FIND_TERMS_SCRIPTED_KEY",
+            }
+        ],
         "ai_models": {"glossary_term_finding": {"vendor": "scripted", "model": _MODEL}},
     }
     cfg_path = work / "config.yaml"
@@ -196,7 +204,10 @@ def server(tmp_path_factory, model):
         engine="duckdb",
         config=str(cfg_path),
         control_plane="own",
-        env={"PROVISA_DATA_DIR": str(work / "data")},
+        env={
+            "PROVISA_DATA_DIR": str(work / "data"),
+            "FIND_TERMS_SCRIPTED_KEY": "scripted-endpoint-reads-no-key",
+        },
     )
     srv.start(timeout=300)
     try:
