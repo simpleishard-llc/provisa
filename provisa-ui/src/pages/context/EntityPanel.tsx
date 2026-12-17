@@ -60,6 +60,7 @@ import { DetailFields } from "../../components/detail/DetailFields";
 import { FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
 import { useRequiredFields } from "../../components/form/useRequiredFields";
 import { PanelBody, PanelSection } from "../../components/list/PanelBody";
+import { DefinedSections } from "../../components/DefinedSections";
 import { PanelActions } from "../../components/list/SplitPane";
 import { blockingKeyLabel, identifierKinds, placeOf } from "./entityPlaces";
 
@@ -485,6 +486,15 @@ export function EntityPanel({
                 },
               ]}
             />
+            {/* REQ-2281 (amended 2026-12-16): the sections that define the entity, read from its
+                term's Defined tags. */}
+            <PanelSection title={t("entitiesPage.definedTitle")} data-testid="entity-defined">
+              <DefinedSections
+                key={entity.term_id}
+                termId={entity.term_id}
+                testId={`entity-defined-${entity.name}`}
+              />
+            </PanelSection>
             <PanelSection title={t("entitiesPage.columnScan")}>
               <ScanStatus name={`detail-${entity.name}`} scan={entity.scan} />
             </PanelSection>

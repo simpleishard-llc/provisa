@@ -102,7 +102,9 @@ describe("Polly and the Tables field", () => {
       [{ do: "choose", target: { role: "combobox", name: "Tables" }, option: "shop__orders" }],
       steps,
     );
-    expect(out.steps).toEqual(['Chose "shop__orders" in the combobox named "Tables".']);
+    expect(out.steps).toEqual([
+      'Chose "shop__orders" in the combobox named "Tables"; it now holds "shop__orders".',
+    ]);
     const read = await readScreen(300);
     if (typeof read === "string") throw new Error(read);
     expect(screen.getByText("shop__orders", { selector: ".mantine-Pill-label" })).toBeVisible();

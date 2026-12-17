@@ -286,6 +286,7 @@ exclude_docs: |
   arch/node-connector.md
   arch/rag-features.md
   arch/row_level_materializer_design.md
+  arch/rust-drivers-survey.md
   arch/singlestore-bulk-probe.md
   arch/spikes/0001-time-travel-as-connector-capability.md
   arch/spikes/0002-deep-linking-convention.md

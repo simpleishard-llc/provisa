@@ -333,6 +333,16 @@ async def _post(
 NO_POLICY = ErrorPolicy()
 
 
+class RemoteErrors(ValueError):
+    """The remote answered a read with GraphQL errors it does not tolerate for a single field of
+    a row: it refused the read (an argument value of the wrong type, a value it rejects). The
+    errors are the remote's own, kept for the operator's log."""
+
+    def __init__(self, errors: list[dict]) -> None:
+        super().__init__(f"Remote GraphQL errors: {errors}")
+        self.errors = errors
+
+
 def _accept_row_field_errors(
     errors: list[dict], row_depth: int, tolerated: frozenset[str], table: str
 ) -> None:
@@ -349,7 +359,7 @@ def _accept_row_field_errors(
     for error in errors:
         path = error.get("path") or []
         if error_code(error) not in tolerated or len(path) <= row_depth:
-            raise ValueError(f"Remote GraphQL errors: {errors}")
+            raise RemoteErrors(errors)
     log.warning(
         "graphql_remote %s: %d field(s) returned null by the remote: %s",
         table,

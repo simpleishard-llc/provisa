@@ -35,6 +35,8 @@
     "citationsLabel": "引用",
     "neededForCoverage": "必填",
     "definitionLabel": "定义来源",
-    "definitionDesc": "定义此标签的文档和章节。针对某个分配的引用应放在该分配上。"
+    "definitionDesc": "定义此标签的文档和章节。针对某个分配的引用应放在该分配上。",
+    "definedLoading": "正在加载定义它的章节…",
+    "definedNone": "尚无文档章节定义它"
   }
 }

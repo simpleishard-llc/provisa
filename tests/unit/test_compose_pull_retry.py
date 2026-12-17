@@ -145,3 +145,63 @@ class TestPullNamesUpServices:
         )
         for call in runner.calls:
             assert call == [*_CMD, "pull", *services]
+
+
+# Docker Hub refusals seen in CI run 49896646439 (lanes core, isolated, bench): the anonymous
+# token service answered 429 or a spurious "authentication required" before any layer moved.
+_HUB_429 = (
+    "Error response from daemon: error from registry: failed to resolve reference "
+    '"docker.io/bitnamilegacy/minio:latest": failed to authorize: failed to fetch oauth token: '
+    "unexpected status from POST request to https://auth.docker.io/token: 429 Too Many Requests"
+)
+_HUB_TOOMANY = (
+    "Error response from daemon: toomanyrequests: You have reached your unauthenticated pull "
+    "rate limit. https://www.docker.com/increase-rate-limit"
+)
+_HUB_AUTH = (
+    " Image pgvector/pgvector:pg16-trixie Error authentication required - incorrect username "
+    "or password\nError response from daemon: authentication required - incorrect username "
+    "or password"
+)
+
+
+class TestDockerHubRefusalsAreRetried:
+    @pytest.mark.parametrize("stderr", [_HUB_429, _HUB_TOOMANY, _HUB_AUTH])
+    def test_hub_refusal_is_retried(self, stderr):
+        runner = _make_runner([(1, stderr), (0, "")])
+        pull_images_with_retry(_CMD, _runner=runner, max_attempts=3, backoff_seconds=0)
+        assert len(runner.calls) == 2
+
+    def test_hub_refusal_fails_by_name_after_max_attempts(self):
+        runner = _make_runner([(1, _HUB_429)] * 3)
+        with pytest.raises(RuntimeError) as exc_info:
+            pull_images_with_retry(_CMD, _runner=runner, max_attempts=3, backoff_seconds=0)
+        assert "429 Too Many Requests" in str(exc_info.value)
+        assert len(runner.calls) == 3
+
+    def test_backoff_doubles_between_attempts(self):
+        """A rate limit is not over in a fixed few seconds: each wait doubles the last."""
+        runner = _make_runner([(1, _HUB_429)] * 4 + [(0, "")])
+        sleeps: list[float] = []
+        pull_images_with_retry(
+            _CMD, _runner=runner, max_attempts=5, backoff_seconds=5, _sleep=sleeps.append
+        )
+        assert sleeps == [5, 10, 20, 40]
+        assert len(runner.calls) == 5
+
+    def test_default_attempts_outlast_a_short_rate_limit(self):
+        """With the defaults, four refusals in a row still end in a pull."""
+        runner = _make_runner([(1, _HUB_TOOMANY)] * 4 + [(0, "")])
+        sleeps: list[float] = []
+        pull_images_with_retry(_CMD, _runner=runner, _sleep=sleeps.append)
+        assert len(runner.calls) == 5
+        assert len(sleeps) == 4
+
+    def test_no_sleep_after_last_attempt(self):
+        runner = _make_runner([(1, _HUB_AUTH)] * 2)
+        sleeps: list[float] = []
+        with pytest.raises(RuntimeError):
+            pull_images_with_retry(
+                _CMD, _runner=runner, max_attempts=2, backoff_seconds=1, _sleep=sleeps.append
+            )
+        assert sleeps == [1]

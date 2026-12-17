@@ -33,3 +33,15 @@ export function isAssignableDomain(domainId: string): boolean {
 export function assignableDomainIds(domainIds: readonly string[]): string[] {
   return domainIds.filter(isAssignableDomain);
 }
+
+/** The system domains proper (provisa.security.rights.SYSTEM_DOMAINS): `meta`, `ontology` and
+ * `ops`, without `entities`, whose rows are ordinary domain data. */
+export const SYSTEM_DOMAIN_IDS: readonly string[] = ["meta", "ontology", "ops"];
+
+/** REQ-1387 (amended 2026-12-15, CONTEXT HEALTH NEVER INCLUDES THE SYSTEM DOMAINS): whether
+ * Context Health counts, lists or links something scoped to `domains` -- unless every one of them
+ * is a system domain. Something of no domain, or of another domain besides, is counted. The
+ * server's rule for the same reads (provisa/core/health_scope.py, health_scope). */
+export function inContextHealth(domains: readonly string[]): boolean {
+  return domains.length === 0 || !domains.every((d) => SYSTEM_DOMAIN_IDS.includes(d));
+}

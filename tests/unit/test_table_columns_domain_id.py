@@ -28,6 +28,15 @@ from provisa.core.models import Column, Table
 from provisa.core.schema_org import registered_tables, table_columns
 
 
+class _Row(SimpleNamespace):
+    """A fetched row: attributes like a SQLAlchemy ``Row``, and its ``_mapping`` too
+    (glossary.library_table reads the row as a mapping)."""
+
+    @property
+    def _mapping(self) -> dict:
+        return vars(self)
+
+
 class _FakeConn:
     """Enough of Connection for table_repo.upsert to run, capturing every table_columns insert."""
 
@@ -72,7 +81,7 @@ class _FakeConn:
             # its lineage (column_lineage._definition) and its data-quality contract
             # (dq.regulation.uncite_removed). It is in the domain it was saved to, is defined by no
             # query and holds no contract.
-            result.fetchone.return_value = SimpleNamespace(
+            result.fetchone.return_value = _Row(
                 domain_id=self.saved_domain,
                 technical_removed=False,
                 alias=None,

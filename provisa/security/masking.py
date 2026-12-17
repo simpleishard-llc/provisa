@@ -198,8 +198,16 @@ def _resolve_constant(value: int | float | str | None, data_type: str) -> exp.Ex
     constant as text; any other column (numeric, boolean, date and time, binary) reads it as NULL.
     """
     if value is None or not is_text_type(data_type):
-        return exp.Null()
+        return null_of(data_type)
     return exp.Literal.string(str(value))
+
+
+def null_of(data_type: str) -> exp.Cast:  # pyright: ignore[reportPrivateImportUsage]
+    """NULL of a column of ``data_type`` (an engine type, as the model records it): a filter, join
+    or order on a column masked as NULL compares as the column's own type and matches no row,
+    where a bare NULL is typed by the engine (as text on PostgreSQL). The transpiler writes the
+    type in each engine's own name."""
+    return exp.Cast(this=exp.Null(), to=exp.DataType.build(data_type, dialect="trino", udt=True))
 
 
 def mask_expression(  # REQ-040, REQ-263, REQ-913
@@ -264,6 +272,8 @@ def is_mask(value: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsag
     a regex or truncate mask of one column (the only column it reads). A mask keeps its column's
     declared type (REQ-2131)."""
     if isinstance(value, (exp.Null, exp.Literal)):
+        return True
+    if isinstance(value, exp.Cast) and isinstance(value.this, exp.Null):
         return True
     if isinstance(value, exp.Anonymous) and value.name.lower() == UNIVERSAL_REGEX_REPLACE:
         read = value.expressions[0] if value.expressions else None

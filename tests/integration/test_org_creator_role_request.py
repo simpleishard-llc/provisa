@@ -43,10 +43,11 @@ from provisa.core.schema_admin import REGISTRY_TABLES
 from provisa.core.schema_admin import metadata as admin_metadata
 from provisa.core.schema_admin import orgs, user_org_memberships
 from provisa.core.schema_org import metadata as org_metadata
-from provisa.api.org_runtime import OrgRegistry, OrgRuntime
+from provisa.api.org_runtime import OrgRegistry
 from provisa.core.schema_org import roles, user_role_assignments
+from tests.helpers import org_runtime_with
 from tests.integration.test_auth_integration import _FirebaseLikeProvider
-from tests.integration.signin_tables import SIGN_IN_TABLES
+from tests.integration.signin_tables import SIGN_IN_TABLES, stamp_plane
 
 pytestmark = [pytest.mark.integration]
 
@@ -80,6 +81,7 @@ def _prepare_sync():
 
         conn.execute(text(f"SET search_path TO {_TENANT_SCHEMA}"))
         org_metadata.create_all(conn, tables=SIGN_IN_TABLES)
+        stamp_plane(conn)
         # The org's schema carries the same seeded role catalog every org gets: `admin` exists as a
         # row, which is precisely why "is this role defined?" is the wrong question — the creator is
         # assigned org_admin and only org_admin.
@@ -134,15 +136,15 @@ def planes(monkeypatch):
     monkeypatch.setattr(app_state, "org_id", _DEPLOYMENT_ORG, raising=False)
     registry = OrgRegistry()
     # The deployment's own runtime.
-    registry.set(_DEPLOYMENT_ORG, OrgRuntime(org_id=_DEPLOYMENT_ORG, roles=root_roles))
+    registry.set(_DEPLOYMENT_ORG, org_runtime_with({"roles": root_roles}, org_id=_DEPLOYMENT_ORG))
     registry.set(
         _ORG,
-        OrgRuntime(
+        org_runtime_with(
+            {"roles": org_roles},
             org_id=_ORG,
             model_db=tenant_db,
             tenant_db=tenant_db,
             record_db=tenant_db,
-            roles=org_roles,
         ),
     )
     monkeypatch.setattr(app_state, "org_registry", registry, raising=False)

@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from provisa.api import _entity_tables
 from provisa.core.request_context import active_env, require_current_org
 from provisa.entities.schedule import entities_fed_by, register_refresh_job
@@ -29,6 +31,15 @@ _DECLARED = [
     {"entity": "product", "source_id": "pg", "schema_name": "public", "table_name": "customers"},
     {"entity": "place", "source_id": "pg", "schema_name": "geo", "table_name": "customers"},
 ]
+
+
+@pytest.fixture(autouse=True)
+def _no_start_holding(monkeypatch):
+    """No first build is held by a start another test of this process began
+    (``app_startup._start_background_tasks``)."""
+    from provisa.entities import schedule
+
+    monkeypatch.setattr(schedule, "_HELD", None)
 
 
 def test_a_tables_change_names_each_entity_one_of_its_columns_feeds():
@@ -179,3 +190,29 @@ def test_a_reported_table_change_asks_for_the_entity_refresh(monkeypatch):
     monkeypatch.setattr(table_triggers, "spawn_background", spawn)
     table_triggers.table_changed(object(), ("pg", "public", "customers"))
     assert "entities:changed:pg.public.customers" in spawned
+
+
+def test_a_first_build_held_by_the_start_is_added_once_the_worker_reports_ready():
+    """The default demo's first build ran beside its start's own work and slowed /ready; the start
+    holds it until the worker reports ready. A runtime built after that is built at once."""
+    from provisa.api import app_startup
+    from provisa.entities import schedule
+
+    jobs: list = []
+
+    class _Jobs:
+        def add_job(self, func, **_how):
+            jobs.append(func)
+
+    async def refresh() -> None:
+        return None
+
+    schedule.hold_first_builds()
+    try:
+        schedule.register_first_build(_Jobs(), wiring=("acme", "dev"), seconds=300, refresh=refresh)
+        assert jobs == []
+    finally:
+        app_startup._start_after_ready()
+    assert len(jobs) == 1
+    schedule.register_first_build(_Jobs(), wiring=("acme", "prod"), seconds=300, refresh=refresh)
+    assert len(jobs) == 2
