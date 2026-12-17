@@ -72,6 +72,7 @@ declare module "*.graphql" {
   export const MaterializeStoreInfo: DocumentNode;
   export const SystemHealth: DocumentNode;
   export const ScheduledTasks: DocumentNode;
+  export const TriggerLoad: DocumentNode;
   export const CreateDomain: DocumentNode;
   export const SetDomainStewards: DocumentNode;
   export const DeleteDomain: DocumentNode;
@@ -248,6 +249,7 @@ declare module "*.gql" {
   export const MaterializeStoreInfo: DocumentNode;
   export const SystemHealth: DocumentNode;
   export const ScheduledTasks: DocumentNode;
+  export const TriggerLoad: DocumentNode;
   export const CreateDomain: DocumentNode;
   export const SetDomainStewards: DocumentNode;
   export const DeleteDomain: DocumentNode;

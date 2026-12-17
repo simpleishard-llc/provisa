@@ -68,6 +68,7 @@
     "loadError": "Impossibile leggere il grafo: {{error}}",
     "zoomTo": "Zoom sull'elemento",
     "openInErd": "Apri nell'ERD",
+    "lineage": "Derivazione",
     "edge_column_lineage": "alimenta la colonna",
     "preset_taxonomy": "Tassonomia",
     "layer_domains": "Domini",

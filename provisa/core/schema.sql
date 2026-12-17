@@ -1892,8 +1892,12 @@ CREATE TABLE IF NOT EXISTS lineage_edges (
     source_table_id    INTEGER,
     source_column_name TEXT,
     target_table_id    INTEGER,
-    target_column_name TEXT
+    target_column_name TEXT,
+    -- REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): the target is the source passed through
+    -- unchanged (provisa.lineage.edges.fold), so the view is not where the value originates.
+    passthrough        BOOLEAN NOT NULL DEFAULT FALSE
 );
+ALTER TABLE lineage_edges ADD COLUMN IF NOT EXISTS passthrough BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- REQ-2229: what OpenLineage events reported: one row per dataset of a job's latest run. Kept apart
 -- from lineage_edges, which each model build replaces whole.
@@ -3178,6 +3182,28 @@ CREATE TABLE IF NOT EXISTS trigger_runs (
     error      TEXT,
     fired_by   TEXT            -- the table and event that fired it; NULL for a schedule
 );
+
+-- REQ-2054 (TRIGGER LOAD): one row per trigger run, for the admin load view (see schema_org.py).
+-- Mirrors provisa.core.schema_org.trigger_run_log.
+CREATE TABLE IF NOT EXISTS trigger_run_log (
+    id          UUID PRIMARY KEY,
+    trigger_id  TEXT NOT NULL,
+    owner_kind  TEXT NOT NULL,     -- hand | mv | bot
+    owner_id    TEXT,              -- the owning MV's or bot's id; NULL for one made by hand
+    fired_by    TEXT,
+    due_at      TIMESTAMPTZ NOT NULL,
+    started_at  TIMESTAMPTZ NOT NULL,
+    wait_ms     DOUBLE PRECISION NOT NULL,
+    duration_ms DOUBLE PRECISION NOT NULL,
+    cpu_ms      DOUBLE PRECISION NOT NULL,
+    rows        BIGINT,
+    engine_ms   DOUBLE PRECISION,
+    outcome     TEXT NOT NULL,     -- succeeded | refused | failed | skipped
+    error       TEXT
+);
+CREATE INDEX IF NOT EXISTS trigger_run_log_started ON trigger_run_log (started_at);
+CREATE INDEX IF NOT EXISTS trigger_run_log_trigger_started
+    ON trigger_run_log (trigger_id, started_at);
 
 -- REQ-2282: the embedding of each natural_language column as a job (see schema_org.py).
 -- Mirrors provisa.core.schema_org.text_embedding_runs.
