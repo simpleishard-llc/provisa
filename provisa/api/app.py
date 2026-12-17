@@ -3535,7 +3535,12 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     sandbox's PROD runtime is always built first, so ``prod_rt`` is never None here.
     """
     from provisa.core.env_classes import BINDING_COLUMN, OWN, TEST_FAKE, UNBOUND
-    from provisa.api.model_reload import connections_of, other_databases, registered_source_rows
+    from provisa.api.model_reload import (
+        connections_of,
+        other_api_places,
+        other_databases,
+        registered_source_rows,
+    )
 
     _rt = state._active_runtime()
 
@@ -3557,6 +3562,10 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     async with state.model_db.acquire() as conn:
         _source_rows = await registered_source_rows(conn)
         _source_versions = await source_version.read_on(conn)
+        # REQ-1895: the env's own API registrations, compared with PROD's below.
+        from provisa.api_source.loader import load_api_sources
+
+        _, _env_api_sources = await load_api_sources(conn, {})
         # REQ-1942: a source bound to a synthetic store is served from the store -- it is not
         # unbound. Use UNBOUND only, mirroring _reconcile_sources (model_reload.py).  The old
         # call to _unbound_sources also included SYNTHETIC, so generated envs got a 409.
@@ -3570,11 +3579,14 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     # them again.
     # REQ-1914: and so does one whose registration on PROD is of a connection older than PROD
     # knows: the env takes PROD's registrations as its own, made from the rows it shares.
+    # REQ-1895: and so does one whose API row in the env (its base URL, credential or type) is not
+    # PROD's: the env would call PROD's address with PROD's credential.
     if (
         _synthetic_bound
         or other_databases(prod_rt, connections_of(_source_rows))
         or _rt.source_pools.behind(_source_versions)
         or prod_rt.registrations_behind()
+        or other_api_places(prod_rt.api_sources, _env_api_sources)
     ):
         # R508g3: a SYNTHETIC binding changes what the schema is compiled from; nothing of PROD's
         # compiled state is the env's. The runtime build starts the replica convergence.

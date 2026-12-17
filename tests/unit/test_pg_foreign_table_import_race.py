@@ -28,6 +28,7 @@ import psycopg2
 import pytest
 
 from provisa.federation.attach_connection import connection_mark
+from provisa.federation.file_locks import ReadersWriterGate
 from provisa.federation.pg_runtime import PgFederationRuntime
 from tests.embedded_pg import PASSWORD, ROLE
 
@@ -110,6 +111,7 @@ def test_two_processes_ensuring_one_foreign_table_both_converge_on_it(engine_and
                 # Each thread stands for a process of its own.
                 runtime = PgFederationRuntime.__new__(PgFederationRuntime)
                 runtime._servers = {}
+                runtime._attach_gate = ReadersWriterGate()  # as __init__ sets it
                 runtime._ensure_foreign_table(
                     _PausesAfterItsCheck(cur, both_checked), details, source
                 )
@@ -167,6 +169,7 @@ def test_a_source_served_by_this_process_is_read_where_this_process_serves_it(en
                 """An attach by a process that has just started, serving the source there."""
                 runtime = PgFederationRuntime.__new__(PgFederationRuntime)
                 runtime._servers = {}
+                runtime._attach_gate = ReadersWriterGate()  # as __init__ sets it
                 at = {**details, "endpoint": f"127.0.0.1:{listening}"}
                 runtime._ensure_foreign_table(cur, at, source)
                 cur.execute("SELECT 'fdw_src.orders'::regclass::oid")
@@ -217,6 +220,7 @@ def test_a_server_another_process_moved_while_this_one_waited_is_left_to_it(engi
     def _process() -> PgFederationRuntime:
         runtime = PgFederationRuntime.__new__(PgFederationRuntime)
         runtime._servers = {}
+        runtime._attach_gate = ReadersWriterGate()  # as __init__ sets it
         return runtime
 
     con, other = psycopg2.connect(dsn), psycopg2.connect(dsn)

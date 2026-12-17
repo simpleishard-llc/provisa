@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import types
 
+from provisa.federation.file_locks import ReadersWriterGate
 from provisa.federation.pg_runtime import PgFederationRuntime
 
 
@@ -54,6 +55,7 @@ def _runtime(details: dict, log: list[str]) -> PgFederationRuntime:
     rt._con = _Con(log)
     rt._raw_attached = set()
     rt._servers, rt._views = {}, {}
+    rt._attach_gate = ReadersWriterGate()  # as __init__ sets it
     rt._engine = types.SimpleNamespace(
         resolve=lambda source: types.SimpleNamespace(details=details)
     )

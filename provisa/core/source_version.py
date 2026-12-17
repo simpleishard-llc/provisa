@@ -55,8 +55,9 @@ READS_FROM = (
     "pgbouncer_port",
 )
 
-#: The columns of an ``api_sources`` row that do: the address a source's API tables are read at.
-_API_READS_FROM = ("type", "base_url")
+#: The columns of an ``api_sources`` row that do: the address a source's API tables are read at,
+#: the credential they are called with, and whether this environment supplied them (REQ-1895).
+_API_READS_FROM = ("type", "base_url", "auth", BINDING_COLUMN)
 
 _of_api = object_versions.alias("api_versions")
 

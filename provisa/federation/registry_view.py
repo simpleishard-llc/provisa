@@ -95,6 +95,7 @@ async def registered_sources(state: Any, conn: Any | None = None) -> list[Source
         rows = await source_repo.list_in_production(conn)
         merged = _source_rows(rows)
         await _attach_file_glob_tables(merged, conn)
+        await _attach_api_places(merged, conn)
         return merged
 
     generation = registry_generation(state)
@@ -106,6 +107,7 @@ async def registered_sources(state: Any, conn: Any | None = None) -> list[Source
         rows = await source_repo.list_in_production(_conn)
         out = _source_rows(rows)
         await _attach_file_glob_tables(out, _conn)
+        await _attach_api_places(out, _conn)
         await raise_stored_versions(state, _conn)
     rs_cache.put(generation, out)
     return out
@@ -149,6 +151,42 @@ async def _attach_file_glob_tables(sources: list[Source], conn: Any) -> None:
             )
     for src in files:
         src.file_glob_tables = by_source.get(src.id, [])
+
+
+async def _attach_api_places(sources: list[Source], conn: Any) -> None:
+    """REQ-1895: attach to each source with an ``api_sources`` row the digest of what its API
+    calls reach and as whom -- the row's type, base URL and stored credential -- as its
+    ``api_place``. The credential is digested, never kept."""
+    import hashlib
+    import json
+
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import api_sources
+
+    if not sources:
+        return
+    rows = (
+        await conn.execute_core(
+            select(
+                api_sources.c.id, api_sources.c.type, api_sources.c.base_url, api_sources.c.auth
+            ).where(api_sources.c.id.in_([s.id for s in sources]))
+        )
+    ).fetchall()
+    places = {
+        r.id: hashlib.sha256(
+            json.dumps(
+                [
+                    r.type,
+                    r.base_url,
+                    None if r.auth is None else hashlib.sha256(bytes(r.auth)).hexdigest(),
+                ]
+            ).encode()
+        ).hexdigest()
+        for r in rows
+    }
+    for src in sources:
+        src.api_place = places.get(src.id)  # None: a source with no API row
 
 
 def operator_floor(state: Any, table_ids: Iterable[int]) -> dict[str, str]:  # REQ-030, REQ-826

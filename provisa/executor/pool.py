@@ -340,41 +340,44 @@ class RemoteEntries(Mapping[str, dict]):  # REQ-1914
     driver is taken (:meth:`SourcePool.of`): refused once the source has moved past the version it
     was made from, and when it was made from a connection newer than the statement's model."""
 
-    __slots__ = ("_entries", "_versions")
+    __slots__ = ("_held",)
 
     def __init__(self) -> None:
-        self._entries: dict[str, dict] = {}
-        self._versions: dict[str, int] = {}
+        # (version, entry) as one value: a reader takes both in one read, so an entry is never
+        # judged by another entry's version (REQ-1895).
+        self._held: dict[str, tuple[int, dict]] = {}
 
     def __getitem__(self, source_id: str) -> dict:
-        return self._entries[source_id]
+        return self._held[source_id][1]
 
     def __iter__(self) -> Iterator[str]:
-        return iter(self._entries)
+        return iter(self._held)
 
     def __len__(self) -> int:
-        return len(self._entries)
+        return len(self._held)
 
     def hold(self, source_id: str, entry: dict, *, version: int) -> None:
         """Hold ``entry`` as ``source_id``'s registration, made from its connection at
         ``version``, in place of any held before."""
-        self._versions[source_id] = version  # before the entry: RemoteHandles.get
-        self._entries[source_id] = entry
+        self._held[source_id] = (version, entry)
         model_epochs.moved()  # REQ-2404
 
     def drop(self, source_id: str) -> None:
         """Hold no registration of ``source_id`` from now."""
-        self._entries.pop(source_id, None)
-        self._versions.pop(source_id, None)
+        self._held.pop(source_id, None)
         model_epochs.moved()  # REQ-2404
 
     def version(self, source_id: str) -> int:
         """The version of ``source_id``'s connection its registration was made from."""
-        return self._versions[source_id]
+        return self._held[source_id][0]
+
+    def held(self, source_id: str) -> tuple[int, dict]:
+        """``source_id``'s registration with the version it was made from, read as one value."""
+        return self._held[source_id]
 
     def behind(self, versions: Mapping[str, int]) -> set[str]:
         """The sources whose registration is of a connection older than ``versions`` has."""
-        return {sid for sid in self._entries if versions.get(sid, 0) > self._versions[sid]}
+        return {sid for sid, (v, _) in list(self._held.items()) if versions.get(sid, 0) > v}
 
     def of(self, versions: SourceVersions | None) -> RemoteHandles:
         """The registrations for statements compiled under the model ``versions`` are of, as
@@ -400,11 +403,7 @@ class RemoteHandles:  # REQ-1914
 
     def get(self, source_id: str) -> dict:
         """The source's registration, for one call. KeyError when none is held."""
-        held = self._held
-        # Its version first: were another thread to hold a new one meanwhile, the new entry would
-        # be judged by the older version, never an old entry by the new one.
-        version = held._versions[source_id]  # noqa: SLF001 - the entries' own other half
-        entry = held._entries[source_id]  # noqa: SLF001
+        version, entry = self._held.held(source_id)
         if self._versions is not None:
             self._versions.refuse_entry(source_id, version)
         return entry

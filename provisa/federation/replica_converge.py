@@ -78,8 +78,12 @@ _SOURCE_IDENTITY = (
 
 
 def _place(source: Any) -> str:
-    """A digest of ``source``'s place (:data:`_SOURCE_IDENTITY`)."""
+    """A digest of ``source``'s place (:data:`_SOURCE_IDENTITY`) and, for one called through an
+    ``api_sources`` row, of that row's base URL and credential (``Source.api_place``, REQ-1895)."""
     identity = {name: _plain(getattr(source, name, None)) for name in _SOURCE_IDENTITY}
+    api_place = getattr(source, "api_place", None)
+    if api_place is not None:  # a source with no API row keeps the digest it always had
+        identity["api"] = api_place
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 

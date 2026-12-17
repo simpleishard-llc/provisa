@@ -43,6 +43,7 @@ from provisa.federation.clickhouse_quoting import bind_table, ch_ident, ch_lit
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.federation.duckdb_quoting import ado_dsn, ado_value, bigquery_dsn, firebird_url
 from provisa.federation.pg_quoting import pg_ident, pg_lit
+from provisa.federation.file_locks import ReadersWriterGate
 from provisa.federation.pg_runtime import PgFederationRuntime
 from provisa.federation.sql_nodes import select_all, table_function
 
@@ -279,6 +280,7 @@ def _pg_runtime(details: dict, log: list[str], fetch: Any = None) -> PgFederatio
     rt._con = _Con(log, fetch)  # type: ignore[assignment] -- a recording connection
     rt._raw_attached = set()
     rt._servers, rt._views = {}, {}
+    rt._attach_gate = ReadersWriterGate()  # as __init__ sets it
     rt._dbx_lock = threading.Lock()
     rt._dbx_relations = {}
     rt._engine = types.SimpleNamespace(  # type: ignore[assignment] -- resolves to ``details``

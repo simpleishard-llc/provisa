@@ -34,6 +34,7 @@ import json
 import logging
 import time
 from types import SimpleNamespace
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, cast
 
 from provisa.api import rebuild_trace
@@ -282,6 +283,19 @@ def other_databases(rt: "OrgRuntime", rows: dict[str, tuple]) -> set[str]:
         if sid in held
         and row[_BINDING] != json.dumps(UNBOUND)
         and any(row[i] != held[sid][i] for i in _DATABASE)
+    }
+
+
+def other_api_places(prod: Mapping[str, Any], env: Mapping[str, Any]) -> set[str]:
+    """REQ-1895: the sources registered as APIs in both ``prod`` and ``env`` (``ApiSource`` by id,
+    as ``load_api_sources`` reads them) that call another place: another type, base URL or
+    credential."""
+    return {
+        sid
+        for sid, api in env.items()
+        if sid in prod
+        and (api.type, api.base_url, api.auth)
+        != (prod[sid].type, prod[sid].base_url, prod[sid].auth)
     }
 
 

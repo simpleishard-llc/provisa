@@ -271,6 +271,15 @@ def before_kept() -> Callable[[], None]:
     return lambda: refuse_moved(auth)
 
 
+def kept_write() -> Callable[[], None] | None:
+    """:func:`before_kept` of a call that runs a governed write, None for one that runs none: an
+    engine with its own pool holds its attach still for a write alone (REQ-1895)."""
+    auth = _WRITING.get()
+    if auth is None:
+        return None
+    return lambda: refuse_moved(auth)
+
+
 def answer_stream(batches: Iterator[Any], auth: ExecutionAuthorization | None) -> Iterator[Any]:
     """:func:`answer` for a terminal that gives its batches bare."""
     if not isinstance(auth, GovernedPlanAuth) or auth.writes:

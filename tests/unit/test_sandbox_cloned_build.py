@@ -334,7 +334,10 @@ def _publishes(rt: SimpleNamespace):
 
 
 async def _stamp_rows(sql: str) -> list[dict]:
-    """The rows config_stamp.read gets from an environment's schema: its own stamps."""
+    """The rows config_stamp.read gets from an environment's schema: its own stamps. Its API
+    registrations, which the env compares with PROD's (REQ-1895), are none."""
+    if "FROM api_sources" in sql or "FROM api_endpoints" in sql:
+        return []
     assert sql == "SELECT kind, stamp FROM config_stamp", sql
     return [{"kind": kind, "stamp": stamp} for kind, stamp in _ENV_STAMPS.items()]
 
@@ -344,10 +347,13 @@ class _ConnClone:
     (SELECT sources WHERE NOT retired, REQ-2248), that of their versions (REQ-1914), SELECT …
     WHERE binding=SYNTHETIC, and the read of the env's own stamps (config_stamp.read)."""
 
-    def __init__(self, source_rows: list[_Row]) -> None:
+    def __init__(self, source_rows: list[_Row], api_rows: list[dict] | None = None) -> None:
         self._rows = source_rows
+        self._api_rows = api_rows or []
 
     async def fetch(self, sql: str) -> list[dict]:
+        if "FROM api_sources" in sql:  # the env's own API registrations (REQ-1895)
+            return self._api_rows
         return await _stamp_rows(sql)
 
     async def execute_core(self, stmt):
@@ -382,12 +388,13 @@ class _ConnClone:
 
 
 class _DbClone:
-    def __init__(self, rows: list[_Row]) -> None:
+    def __init__(self, rows: list[_Row], api_rows: list[dict] | None = None) -> None:
         self._rows = rows
+        self._api_rows = api_rows
 
     @asynccontextmanager
     async def acquire(self):
-        yield _ConnClone(self._rows)
+        yield _ConnClone(self._rows, self._api_rows)
 
 
 #: Every field of an env runtime derived from its sources' bindings: what a full build sets from
@@ -420,6 +427,8 @@ def _run_install_cloned(
     source_rows: list[_Row],
     install_surfaces=lambda rt, surfs: None,
     prod_source_rows: dict | None = None,
+    env_api_rows: list[dict] | None = None,
+    prod_api_sources: dict | None = None,
 ) -> SimpleNamespace:
     """Run _install_cloned_env_schema with minimal mocks; return _rt after the call.
 
@@ -434,7 +443,7 @@ def _run_install_cloned(
     # the patched _active_runtime, not the deployment runtime the monkeypatch setter wrote to).
     _rt = SimpleNamespace(
         env="synthetic",
-        model_db=_DbClone(source_rows),
+        model_db=_DbClone(source_rows, env_api_rows),
         full_builds=[],
         data_mode=None,
         source_pools=SimpleNamespace(behind=lambda _versions: set()),
@@ -497,7 +506,7 @@ def _run_install_cloned(
         replica_routes=None,
         metrics=None,
         schema_build_cache=None,
-        api_sources={},
+        api_sources=prod_api_sources or {},
         api_endpoints={},
         approval_hook=None,
         approval_hook_config=None,
@@ -711,6 +720,29 @@ def test_a_cloned_env_with_a_source_on_another_database_is_built_in_full(monkeyp
     assert _run(COPIED, "db1", "db1") == []
     assert _run(COPIED, "db1", "db2") == [False]
     assert _run(UNBOUND, "", "db2") == [], "an unbound source reaches no database"
+
+
+def test_a_cloned_env_whose_api_row_is_not_prods_is_built_in_full(monkeypatch):
+    """REQ-1895: the env takes PROD's API registrations as its own only while its own
+    ``api_sources`` rows call the same place: another base URL is built in full."""
+    from provisa.api_source.models import ApiSource, ApiSourceType
+
+    def _run(env_url: str) -> list[bool]:
+        row = {"id": "petstore", "type": "openapi", "base_url": env_url, "spec_url": None}
+        row |= {"auth": None, "spec_path": None, "source_mapping": None}
+        row |= {"source_username": None, "source_password": None}
+        prods = {
+            "petstore": ApiSource(
+                id="petstore", type=ApiSourceType("openapi"), base_url="https://prod.example"
+            )
+        }
+        sources = [_Row(id="petstore", binding="own")]
+        return _run_install_cloned(
+            monkeypatch, sources, env_api_rows=[row], prod_api_sources=prods
+        ).full_builds
+
+    assert _run("https://prod.example") == []
+    assert _run("https://env.example") == [False]
 
 
 def test_a_cloned_env_reads_its_registry_before_its_first_request(monkeypatch, registry_reads):
