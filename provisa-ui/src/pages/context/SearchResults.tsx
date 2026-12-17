@@ -82,10 +82,8 @@ const placeText = (p: { domain: string; table: string; column: string }) =>
 
 /** A library document's result: its document and its section, by heading or else by page
  *  (REQ-2282, amended 2026-12-17). */
-function documentText(document: HitDocument, t: (key: string, o?: object) => string): string {
-  const section =
-    document.heading ??
-    (document.page === null ? null : t("searchPage.page", { page: document.page }));
+function documentText(document: HitDocument, pageLabel: (page: number) => string): string {
+  const section = document.heading ?? (document.page === null ? null : pageLabel(document.page));
   return [document.title, section].filter((part) => part !== null).join(" · ");
 }
 
@@ -96,7 +94,7 @@ function HitPlace({ hit, column }: { hit: SearchHit; column: SearchColumn | unde
   if (hit.document !== undefined)
     return (
       <Text size="sm" component="span" data-testid="search-document">
-        {documentText(hit.document, t)}
+        {documentText(hit.document, (page) => t("searchPage.page", { page }))}
       </Text>
     );
   // Untagged since the search's columns were read: its names, without their pages.
@@ -194,7 +192,10 @@ export function SearchResults({
         {
           key: "place",
           label: t("searchPage.columnPlace"),
-          sortValue: (h) => (h.document === undefined ? placeText(h) : documentText(h.document, t)),
+          sortValue: (h) =>
+            h.document === undefined
+              ? placeText(h)
+              : documentText(h.document, (page) => t("searchPage.page", { page })),
         },
         { key: "text", label: t("searchPage.columnText"), sortValue: (h) => h.snippet },
         {
