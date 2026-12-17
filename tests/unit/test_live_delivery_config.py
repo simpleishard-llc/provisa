@@ -23,6 +23,16 @@ import pytest
 from provisa.core.config_loader import _validate_table_live_delivery
 from provisa.core.models import SourceCdcConfig
 
+
+class _Row(SimpleNamespace):
+    """A fetched row: attributes like a SQLAlchemy ``Row``, and its ``_mapping`` too
+    (glossary.library_table reads the row as a mapping)."""
+
+    @property
+    def _mapping(self) -> dict:
+        return vars(self)
+
+
 # The validator reads the block's registry settings (REQ-1951), so the stand-in is the real model.
 _CDC = SourceCdcConfig(bootstrap_servers="kafka:9092", topic_prefix="dbz")
 
@@ -188,7 +198,7 @@ def _result_of(stmt, empty):
     ):
         definition = MagicMock()
         definition.one.return_value = SimpleNamespace(view_sql=None, domain_id="default")
-        definition.fetchone.return_value = SimpleNamespace(
+        definition.fetchone.return_value = _Row(
             view_sql=None,
             source_definition=None,
             source_id="s1",
