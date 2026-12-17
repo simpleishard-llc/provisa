@@ -807,7 +807,7 @@ Explore 的 Python 和 Notebook 分頁在訪客的瀏覽器中執行 Python。�
 
 受涵蓋的資料表在每種協定上、讀取和寫入時、以及經由檢視讀取時都會呼叫掛鉤。推送至 `POST /data/ingest/{source}/{table}` 的列會在寫入任何一列之前詢問。不讀取任何已註冊資料表的陳述式（如 `SELECT 1`）不會詢問。
 
-只要設定了掛鉤，Provisa 保存的任何內容都不會不經詢問就作答。重複執行預備陳述式會再次詢問，答案在回應快取中的請求亦會再次詢問。在其變更操作為 Reversible 的環境中，變更操作只以 `mutation` 詢問一次。讀取它將變更的列是其一部分，帶有相同的附加篩選器，不會再次詢問。
+只要設定了掛鉤，除非開啟[記住審批](#remembered-approvals)，Provisa 保存的任何內容都不會不經詢問就作答。重複執行預備陳述式會再次詢問，答案在回應快取中的請求亦會再次詢問。在其變更操作為 Reversible 的環境中，變更操作只以 `mutation` 詢問一次。讀取它將變更的列是其一部分，帶有相同的附加篩選器，不會再次詢問。
 
 在受涵蓋的資料表上建立具體化檢視會以 `build` 詢問。你的政策必須允許 `build`。如果它拒絕自己不認識的操作，這些檢視將停止重新整理，並經由其定義讀取。
 
@@ -954,6 +954,31 @@ Provisa 從不使用空的 `user` 詢問。既不指明某個人亦不指明系�
 
 - `functions.approval_unavailable`：沒有設定掛鉤。與查詢不同，需要批准的命令在沒有掛鉤時從不放行。
 - `functions.approval_denied`：掛鉤沒有批准，或者加入了命令無法承載的篩選器。原因在訊息中。
+
+### 記住審批 {: #remembered-approvals }
+
+您可以讓 Provisa 在短時間內記住服務的答覆，這樣同一個人的同一查詢在這段時間內不會再次詢問。預設關閉。在 **Admin > Security > Approval Hook** 下開啟，或在掛鉤的設定區塊中設定 `remember_s`。在頁面中開啟時，初始為 5 秒；可設定為 1 至 60。該設定在重新啟動後生效。
+
+```yaml
+auth:
+  approval_hook:
+    type: webhook
+    url: "http://opa.internal:8181/v1/data/provisa/allow"
+    remember_s: 5       # 0 (the default) asks the service for every query
+```
+
+開啟後，您的審批服務將不再看到每一次查詢，您在服務端所作的更改最多需要 `remember_s` 秒才會生效。頁面會在該設定旁說明這一點。
+
+記住甚麼，用於甚麼：
+
+- 答覆只會再次用於在傳送給服務的所有內容上都一致的問題：`user`、`roles`、`tables`、`columns`、`operation` 以及工作階段值。換一欄或換一個人都會詢問。
+- 只記住查詢。變更操作、`build` 和命令呼叫每次都會詢問。
+- 拒絕與批准記住的時間相同。
+- 批准的 `additional_filter` 會隨批准一起記住，並在每次使用該批准時套用。
+- 服務未給出的答覆永遠不會被記住：服務停機、過慢或處於斷路器開啟狀態時的 `fallback` 答覆只用於該次請求。
+- 答覆保存在每個 Provisa 程序的記憶體中。掛鉤設定更改後，從沒有任何記住的答覆開始。
+
+查詢稽核記錄會說明陳述式何時依據記住的答覆被放行或拒絕：其 `enforced` 欄包含 `"approval": "remembered"`。
 
 ### 逾時與退路 {: #timeout-and-fallback }
 

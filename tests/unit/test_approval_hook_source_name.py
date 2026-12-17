@@ -182,15 +182,16 @@ async def test_a_filter_governance_would_not_put_on_the_row_is_a_denial(
     request is refused as the hook's answer and recorded, as any filter a table cannot hold."""
     denied = []
 
-    async def _denial(sql, *_args):
-        denied.append(sql)
+    async def _denial(sql, *_args, named=(), approval_remembered=False):
+        denied.append((sql, approval_remembered))
 
     monkeypatch.setattr("provisa.audit.pipeline.write_denial", _denial)
     p = trips()
     _install(p.state, _Hook(additional_filter=predicate), (1,))
     with pytest.raises(p.mod.ApprovalDenied, match="its filter is no row rule"):
         await _PATHS[path](p, "SELECT id FROM s.trips")
-    assert denied == ["SELECT id FROM s.trips"]
+    # The hook was asked, not answered from what it remembers (REQ-203).
+    assert denied == [("SELECT id FROM s.trips", False)]
 
 
 # --- a statement Provisa wrote --------------------------------------------------------------------

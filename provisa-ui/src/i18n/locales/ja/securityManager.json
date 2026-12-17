@@ -6,7 +6,8 @@
       "authentication": "認証",
       "localUsers": "ローカルユーザー",
       "secrets": "シークレット",
-      "secretsService": "シークレットサービス"
+      "secretsService": "シークレットサービス",
+      "approvalHook": "承認フック"
     }
   }
 }

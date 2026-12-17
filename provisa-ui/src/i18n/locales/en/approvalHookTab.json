@@ -1,0 +1,13 @@
+{
+  "approvalHookTab": {
+    "intro": "The approval hook asks your approval service before each query on the tables and sources that require approval.",
+    "notConfigured": "No approval hook is configured (auth.approval_hook in the configuration), so there are no approvals to remember.",
+    "rememberLabel": "Remember approvals for a short time",
+    "secondsLabel": "Seconds to remember",
+    "rememberWarning": "With this on, the approval service no longer sees every query: the same person's same query is answered from its last answer for {{seconds}} seconds, and a change at the service takes up to {{seconds}} seconds to take effect. Commands and writes are still asked every time, and an answer given while the service was down is never remembered.",
+    "loading": "Loading...",
+    "saved": "Saved.",
+    "savedRestartRequired": "Saved. Restart Provisa for the change to take effect.",
+    "secondsRequired": "Enter the seconds to remember, from 1 to {{max}}."
+  }
+}
