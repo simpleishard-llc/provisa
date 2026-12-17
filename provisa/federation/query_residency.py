@@ -702,9 +702,10 @@ async def ensure_resident(
     landing and reads the table as empty (``Residency.no_rows``). A replica that has landed and
     gone stale is waited for as before, bounded by the request.
 
-    ``table_ids`` are the registered tables the STATEMENT reads (REQ-826): only those are judged
-    and waited for. A statement that reads one table of a source does not wait on the source's
-    other tables, and is not moved onto a replica by a setting on a table it does not read.
+    ``table_ids`` are the registered tables the READ reads, each table a row rule reads included
+    (REQ-826, REQ-1366): only those are judged and waited for. A read that reads one table of a
+    source does not wait on the source's other tables, and is not moved onto a replica by a
+    setting on a table it does not read.
 
     ``reader_role`` is the governed role the query runs as (REQ-1907): staleness is judged against
     its effective TTL per table. None is a caller with no reader (it uses each table's cache_ttl).

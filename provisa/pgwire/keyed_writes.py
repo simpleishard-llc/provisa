@@ -24,6 +24,10 @@ same write runs in two steps:
    AND <rules>``, one a set of new values (a DELETE one a batch of keys), RETURNING the served,
    masked columns of the rows it wrote.
 
+An UPDATE or DELETE whose statement or row rules read a table of a source other than its target's
+takes the same two steps (REQ-1366): its key read is a governed, federated read, and the write by
+key keeps only the terms of its WHERE that read the target's source alone (:func:`kept_where`).
+
 The two steps are not one transaction: a row can change between them. The second step carries
 the grant's rows, the role's read row rule and its U or D rule in its WHERE, so it never writes a
 row the role may not both read and write, whatever the first step read."""
@@ -31,6 +35,7 @@ row the role may not both read and write, whatever the first step read."""
 # Requirements: REQ-039
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -83,9 +88,12 @@ def _reads(node: exp.Expr, name: str) -> bool:
     )
 
 
-def split(tree: exp.Expr) -> TwoStepWrite:
-    """``tree`` -- a governed write in the WITH-led form (:func:`leads_with_a_write`) -- as its two
-    steps. ``tree`` is not changed."""
+def split(tree: exp.Expr, key: list[str] | None = None) -> TwoStepWrite:
+    """``tree`` -- a governed write in the WITH-led form (:func:`leads_with_a_write`), or, given
+    the target's ``key``, any governed UPDATE or DELETE -- as its two steps. ``key`` carries an
+    UPDATE or DELETE that is not keyed by its key all the same (REQ-1366: a write whose statement
+    or rules read another source's table has its keys read as a federated read). ``tree`` is not
+    changed."""
     from provisa.compiler.cte_utils import ctes_read, lead_with
     from provisa.compiler.write_admission import WriteFormNotSupported, _target, the_write
     from provisa.core.domain_policy import KEY_MARK
@@ -101,6 +109,8 @@ def split(tree: exp.Expr) -> TwoStepWrite:
     keyed = f"{KEY_MARK}k"
     if isinstance(write, (exp.Update, exp.Delete)) and _reads(write, keyed):
         return _keyed(write, led, keyed)
+    if key is not None and isinstance(write, (exp.Update, exp.Delete)):
+        return _by_key(write, led, key)
     if led is None:
         return TwoStepWrite(write=write)
     source = write.args.get("expression")
@@ -151,6 +161,32 @@ def _keyed(write: exp.Expr, led: exp.With | None, keyed: str) -> TwoStepWrite:
         write.set(arg, None)
     write.set("where", exp.Where(this=exp.and_(*kept)) if kept else None)
     return TwoStepWrite(write=write, read=read, key=matches, columns=columns)
+
+
+def _by_key(write: exp.Expr, led: exp.With | None, key: list[str]) -> TwoStepWrite:
+    """An UPDATE or DELETE not keyed by stage 2, keyed by the target's ``key`` columns: its key
+    read over the write's own WITH and WHERE (rules included), and the write by key, whose WHERE
+    keeps the write's own."""
+    reader = write.copy()
+    reader.set("with_", led)
+    read, columns = key_select(reader, key)
+    alias = write.this.alias_or_name
+    for arg in ("from_", "using", "joins"):
+        write.set(arg, None)
+    return TwoStepWrite(
+        write=write,
+        read=read,
+        key=[exp.column(k, table=alias, quoted=True) for k in key],
+        columns=columns,
+    )
+
+
+def kept_where(two: TwoStepWrite, stays: Callable[[exp.Expr], bool]) -> None:
+    """Take out of the write by key, in place, each term of its WHERE ``stays`` refuses (REQ-1366:
+    a term reading a table of a source other than the target's, which the key read has applied
+    and the target cannot read)."""
+    terms = [t for t in _conjuncts(two.write.args.get("where")) if stays(t)]
+    two.write.set("where", exp.Where(this=exp.and_(*terms)) if terms else None)
 
 
 def _parameter(values: list[Any], value: Any) -> exp.Parameter:

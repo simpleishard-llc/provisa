@@ -292,10 +292,18 @@ def decide_route(  # REQ-027, REQ-028, REQ-030, REQ-031, REQ-066, REQ-067, REQ-1
             reason="result cache hit",
         )
 
-    if is_mutation and len(sources) >= 1:  # REQ-031, REQ-910
+    if is_mutation and len(sources) > 1:  # REQ-1366
+        # A write reading several sources is never sent to one of them: the pipeline carries an
+        # UPDATE or DELETE by its keys (pgwire._keyed_write_plan) and refuses the rest by name
+        # before routing; one reaching here is refused, never sent to a source picked of the set.
+        raise PermissionError(
+            f"[V006] a write may not be sent to one source while it reads sources "
+            f"{', '.join(sorted(sources))}"
+        )
+    if is_mutation and len(sources) == 1:  # REQ-031, REQ-910
         from provisa.executor.writable import WritePath, resolve_write_path
 
-        sid = next(iter(sources))
+        (sid,) = sources
         if resolve_write_path(source_types.get(sid, ""), engine) is WritePath.ENGINE:
             return RouteDecision(
                 route=Route.ENGINE,

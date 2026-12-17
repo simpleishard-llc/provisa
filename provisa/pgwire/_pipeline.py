@@ -3281,9 +3281,14 @@ def _two_step_write(governed: "_Governed", written_table_id: int | None, state: 
             return None  # its USING is rows already (the second step's own statement)
     else:
         return None
-    sources = {m.table_id: m.source_id for m in governed.ctx.tables.values()}
+    from provisa.compiler.stage2 import table_sources
+
+    # REQ-1366: every table the statement reads, a row rule's included, by its source.
+    sources = table_sources(governed.ctx)
+    assert written_table_id is not None, "a write names the table it writes (written_table_id)"
     target_source = sources[written_table_id]
-    reads = {sources[t] for t in governed.table_ids if t != written_table_id and t in sources}
+    read_ids = _read_by(governed.table_ids, governed.tree, governed.gov_ctx)
+    reads = {sources[t] for t in read_ids if t != written_table_id}
     folded = governed.memo.get("embed")
     transformed = governed.memo.get("columns")  # REQ-2131: its rows' outputs, computed once read
     if reads <= {target_source} and (folded is None or not folded.rows) and transformed is None:
@@ -3564,25 +3569,62 @@ async def _keyed_write_plan(
     route_write: Callable[[Any, list | None], Coroutine[Any, Any, "_Plan"]],
     ctx: Any,
 ) -> "_Plan | None":
-    """REQ-039: the plan of a governed write led by WITH to a table whose source cannot run one
-    (``with_write``, executor/writable.py), in two steps (pgwire/keyed_writes.py): its key read
-    planned by ``read`` -- the key-read path a code table's write takes -- then each write by key
-    routed by ``route_write`` (the statement, its bound values) at the terminal. None when the
-    write is not led by WITH or its source runs one."""
-    from provisa.pgwire.keyed_writes import leads_with_a_write, split
+    """REQ-039, REQ-1366: the plan of a governed write in two steps (pgwire/keyed_writes.py): its
+    key read planned by ``read`` -- the key-read path a code table's write takes -- then each write
+    by key routed by ``route_write`` (the statement, its bound values) at the terminal. Taken by a
+    write led by WITH to a table whose source cannot run one (``with_write``,
+    executor/writable.py), and by an UPDATE or DELETE whose statement or row rules read a table of
+    another source than its target's: its keys are read as a governed, federated read, and the
+    write by key, on the target, keeps only the terms of its WHERE the target's source can read.
+    Any other write that reads another source is refused by name: it is never sent whole to one
+    source. None when the write needs neither."""
+    import sqlglot.expressions as exp
+
+    from provisa.compiler.stage2 import read_table_ids, table_sources
+    from provisa.compiler.write_admission import the_write
+    from provisa.pgwire.keyed_writes import kept_where, leads_with_a_write, split
     from provisa.transpiler.router import Route
 
-    if "with_write" not in governed.gov_ctx.write_refused_forms.get(table_id, frozenset()):
-        return None
+    held = table_sources(ctx)
+    target_source = held[table_id]
+    gov_ctx = governed.gov_ctx
+    # The tables the governed statement itself reads, its rules' included: a write cut out of a
+    # two-step one keeps the statement's table ids, not the tables the step reads.
+    elsewhere = sorted({held[t] for t in read_table_ids(governed.tree, gov_ctx)} - {target_source})
     tree = governed.tree.copy()  # REQ-913: the governed statement, a copy of its own
-    if not leads_with_a_write(tree):
+    refused = "with_write" in gov_ctx.write_refused_forms.get(table_id, frozenset())
+    if not elsewhere and not (refused and leads_with_a_write(tree)):
         return None
-    two = split(tree)
+    key = None
+    if elsewhere:
+        write = the_write(tree)  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
+        name = write.this.name if write is not None else "?"
+        if not isinstance(write, (exp.Update, exp.Delete)):
+            raise PermissionError(
+                f"[V006] a write to {name!r} reads source(s) {', '.join(elsewhere)} besides its "
+                f"own ({target_source}); only an UPDATE or a DELETE is carried across sources, "
+                "by its keys"
+            )
+        key = list(
+            gov_ctx.pk_columns.get(table_id)
+            or (gov_ctx.kept[table_id][1] if table_id in gov_ctx.kept else [])
+        )
+        if not key:
+            raise PermissionError(
+                f"[V006] {name!r} has no registered primary key: a write that reads source(s) "
+                f"{', '.join(elsewhere)} besides its own ({target_source}) is carried by its keys"
+            )
+    two = split(tree, key)
+    if elsewhere:
+        # The terms reading another source were applied by the key read; the target cannot read
+        # those tables, so the write by key does not carry them.
+        kept_where(
+            two, lambda term: {held[t] for t in read_table_ids(term, gov_ctx)} <= {target_source}
+        )
     read_plan = None
     if two.read is not None:
         read_plan = await read(two.read)
         read_plan.audit = None  # the statement's one record is the write's
-    target_source = next(m.source_id for m in ctx.tables.values() if m.table_id == table_id)
     return _Plan(
         route=Route.DIRECT,
         sql=governed.governed_semantic,
@@ -3593,12 +3635,15 @@ async def _keyed_write_plan(
         audit=audit,
         stamp=_mint_stamp(),  # governed-provenance: minted at the top of the pipeline
         route_reason=(
-            "a write led by WITH, which its source cannot run: its keys read first, then "
+            f"a write reading source(s) {', '.join(elsewhere)} besides its own: its keys read "
+            "first, as a federated read, then written by key"
+            if elsewhere
+            else "a write led by WITH, which its source cannot run: its keys read first, then "
             "written by key"
         ),
         role_id=governed.role_id,
         table_ids=governed.table_ids,
-        read_table_ids=_read_by(governed.table_ids, governed.tree, governed.gov_ctx),
+        read_table_ids=_read_by(governed.table_ids, governed.tree, gov_ctx),
         sources=frozenset({target_source, *(read_plan.sources if read_plan else ())}),
         writes_tables=True,
         written_table_id=table_id,

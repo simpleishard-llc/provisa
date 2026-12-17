@@ -93,7 +93,9 @@ def _gov(*, two_steps: bool) -> GovernanceContext:
     return gov
 
 
-_CTX = SimpleNamespace(tables={"sales.orders": SimpleNamespace(table_id=1, source_id="shop")})
+_CTX = SimpleNamespace(
+    registry=(), tables={"sales.orders": SimpleNamespace(table_id=1, source_id="shop")}
+)
 _STATE = SimpleNamespace(source_dialects={"shop": "mysql"})
 
 
