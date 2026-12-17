@@ -178,9 +178,15 @@ build_ui() {
   info "Building React UI..."
   local venv="${SCRIPT_DIR}/.build-venv"
   "${venv}/bin/pip" install mkdocs-material pymdown-extensions mkdocs-static-i18n --quiet --upgrade
+  # The macos-15 arm64 runner has 7 GB of memory, so V8 sizes Node's default old space at
+  # about 2 GB (the 16 GB Ubuntu runners that build the UI elsewhere get about 4 GB). The
+  # UI's `tsc -b` outgrew 2 GB in 518 and the Core and Container builds died with "JavaScript
+  # heap out of memory" (dry run 50060501874). 4 GB matches the Ubuntu builds and leaves the
+  # rest of the runner's memory to the job.
   (cd "${REPO_ROOT}/provisa-ui" \
     && MKDOCS_BIN="${venv}/bin/mkdocs" PYTHON_BIN="${venv}/bin/python3" \
-       npm ci --silent && MKDOCS_BIN="${venv}/bin/mkdocs" PYTHON_BIN="${venv}/bin/python3" npm run build)
+       npm ci --silent && MKDOCS_BIN="${venv}/bin/mkdocs" PYTHON_BIN="${venv}/bin/python3" \
+       NODE_OPTIONS="--max-old-space-size=4096" npm run build)
   ok "React UI built."
 }
 
