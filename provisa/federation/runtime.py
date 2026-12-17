@@ -613,16 +613,17 @@ class EngineRuntime:  # REQ-825, REQ-840
 
         # REQ-1867: the passthrough runs the statement on a raw connection, past the runtime's own
         # per-statement preparation, so in-place reads it names are re-pointed here first.
-        self._backend.refresh_live_relations(self._state, sql)
-        result = self._pg_passthrough_stream(
-            open_passthrough(
-                lambda: self._backend.borrow_raw_pg_connection(self._state),
-                sql,
-                list(params or []),
-                result_formats,
-                described_oids,
+        with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
+            self._backend.refresh_live_relations(self._state, sql)
+            result = self._pg_passthrough_stream(
+                open_passthrough(
+                    lambda: self._backend.borrow_raw_pg_connection(self._state),
+                    sql,
+                    list(params or []),
+                    result_formats,
+                    described_oids,
+                )
             )
-        )
         return answer(result, authorization)
 
     def _pg_passthrough_stream(self, pr: Any) -> ResultStream:
@@ -1060,7 +1061,8 @@ class EngineRuntime:  # REQ-825, REQ-840
         written around at execute time with ``values`` (``$1`` first) (REQ-913)."""
         verify_governed_authorization(authorization)
         refuse_moved(authorization)
-        result = self._backend.ctas_redirect(self._state, physical, output_format, values)
+        with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
+            result = self._backend.ctas_redirect(self._state, physical, output_format, values)
         return answer(result, authorization)
 
     def writes_result_file(self, output_format: str) -> bool:
@@ -1081,7 +1083,8 @@ class EngineRuntime:  # REQ-825, REQ-840
         the governed plan's whose result it writes (REQ-2302)."""
         verify_governed_authorization(authorization)
         refuse_moved(authorization)
-        result = self._backend.write_result_file(self._state, statement, output_format, path)
+        with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
+            result = self._backend.write_result_file(self._state, statement, output_format, path)
         return answer(result, authorization)
 
     # -- engine-specific transports (REQ-825): designed, capability-gated ENGINE terminals ----
@@ -1102,7 +1105,8 @@ class EngineRuntime:  # REQ-825, REQ-840
         bound = self._statement(statement)
         verify_execution_authorization(authorization, bound)
         refuse_moved(authorization)
-        result = self._backend.execute_arrow(self._state, bound)
+        with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
+            result = self._backend.execute_arrow(self._state, bound)
         return answer(result, authorization)
 
     def execute_engine_stream(
@@ -1122,7 +1126,8 @@ class EngineRuntime:  # REQ-825, REQ-840
         bound = self._statement(statement)
         verify_execution_authorization(authorization, bound)
         refuse_moved(authorization)
-        schema, batches = self._backend.execute_stream(self._state, bound)
+        with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
+            schema, batches = self._backend.execute_stream(self._state, bound)
         return schema, answer_stream(batches, authorization)
 
     def execute_engine_read(

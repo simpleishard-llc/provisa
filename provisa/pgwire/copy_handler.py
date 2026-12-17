@@ -443,7 +443,13 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         )
 
         try:
-            if plan.route == Route.ENGINE and streams_from_terminal(plan):
+            # REQ-1914: a data write (COPY (<write> RETURNING ...) TO STDOUT) runs through the one
+            # write terminal every surface's write passes; only a read streams from the engine.
+            if (
+                plan.route == Route.ENGINE
+                and not plan.writes_tables
+                and streams_from_terminal(plan)
+            ):
                 messages, nrows = self._exec_engine_flight(plan, fmt)
             else:
                 messages, nrows = self._exec_direct_plan(plan, fmt)
