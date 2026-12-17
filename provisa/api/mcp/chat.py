@@ -1161,6 +1161,17 @@ _CLIENT_TOOLS: list[Any] = [
                     "items": {"type": "string"},
                     "description": "Required for 'single'/'multi'; omit for 'yes_no'.",
                 },
+                # REQ-1816: the options Polly recommends, as data, so they arrive selected.
+                "recommended": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "The options you recommend, each exactly as written in `options`; they "
+                        "arrive already selected (ticked for 'multi', chosen for 'single'), and "
+                        "the user submits as is or changes the selection. At most one for "
+                        "'single'; omit for 'yes_no' or when you recommend none."
+                    ),
+                },
             },
             "required": ["question", "mode"],
         },
@@ -1539,7 +1550,10 @@ _SYSTEM = (
     "listing options in prose and waiting for a typed reply; it's a real UI widget (multiple "
     "choice, checklist, or yes/no) and reads better than typing a number or a name back. Its "
     "`question` is all the user sees beside the options: put in it everything they need to "
-    "choose, since text you write beside the call is not shown. Never "
+    "choose, since text you write beside the call is not shown. Whenever you recommend some of "
+    "the options, list them in `recommended` (each exactly as in `options`, at most one for "
+    "'single'): they arrive already selected, so a recommendation named only in the question "
+    "leaves the user to tick it by hand. Never "
     "offer a choice between a picture in the chat and the Graph page, or between either and a "
     "Graph page view: do all that was asked (see PICTURES AND FILES). Once a "
     "tool call succeeds and accomplishes what the user actually asked for, the task is done — "
