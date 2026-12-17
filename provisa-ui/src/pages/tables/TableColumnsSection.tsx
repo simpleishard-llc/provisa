@@ -111,8 +111,7 @@ export function TableColumnsSection({
   const hinted = (scan.state?.hints.length ?? 0) > 0;
   // REQ-2378: the computed column the dialog edits ("new" for one being added).
   const [editingComputed, setEditingComputed] = useState<number | "new" | null>(null);
-  // The table's column count on the tab in view, which the computed columns' rows span; an
-  // editable row has its actions in a cell of its own.
+  // The table's column count on the tab in view, which the computed columns' rows span.
   const tabWidth =
     tab === "naming"
       ? 3 + (editSource?.type === "ingest" ? 1 : 0)

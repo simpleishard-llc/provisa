@@ -22,7 +22,7 @@ import { FormField, FormFooter, FormLayout } from "../../components/form/FormLay
 import { CodeEditorField } from "../../components/CodeEditorField";
 
 /** The rows of a column table holding the computed columns. `width` is the table's column count;
- * with `onChange` each row has its edit and remove actions in its last cell. */
+ * with `onChange` each row has its edit and remove actions at the end of its expression cell. */
 export function ComputedColumnRows({
   computed,
   width,
@@ -62,35 +62,35 @@ export function ComputedColumnRows({
               {t("computedColumns.badge")}
             </Badge>
           </Table.Td>
-          <Table.Td colSpan={Math.max(1, width - (editable ? 2 : 1))}>
-            <Text span ff="monospace" size="sm">
-              {c.expression}
-            </Text>
+          <Table.Td colSpan={Math.max(1, width - 1)}>
+            <Group gap="xs" wrap="nowrap" justify="space-between" align="center">
+              <Text span ff="monospace" size="sm">
+                {c.expression}
+              </Text>
+              {editable && (
+                <Group gap={4} wrap="nowrap">
+                  <ActionIcon
+                    variant="subtle"
+                    color="gray"
+                    aria-label={t("computedColumns.edit", { name: c.name })}
+                    onClick={() => onEdit(i)}
+                    data-testid={`computed-column-edit-${c.name}`}
+                  >
+                    <Pencil size={14} />
+                  </ActionIcon>
+                  <ActionIcon
+                    variant="subtle"
+                    color="gray"
+                    aria-label={t("computedColumns.remove", { name: c.name })}
+                    onClick={() => onChange(computed.filter((_, idx) => idx !== i))}
+                    data-testid={`computed-column-remove-${c.name}`}
+                  >
+                    <X size={14} />
+                  </ActionIcon>
+                </Group>
+              )}
+            </Group>
           </Table.Td>
-          {editable && (
-            <Table.Td>
-              <Group gap={4} wrap="nowrap" justify="flex-end">
-                <ActionIcon
-                  variant="subtle"
-                  color="gray"
-                  aria-label={t("computedColumns.edit", { name: c.name })}
-                  onClick={() => onEdit(i)}
-                  data-testid={`computed-column-edit-${c.name}`}
-                >
-                  <Pencil size={14} />
-                </ActionIcon>
-                <ActionIcon
-                  variant="subtle"
-                  color="gray"
-                  aria-label={t("computedColumns.remove", { name: c.name })}
-                  onClick={() => onChange(computed.filter((_, idx) => idx !== i))}
-                  data-testid={`computed-column-remove-${c.name}`}
-                >
-                  <X size={14} />
-                </ActionIcon>
-              </Group>
-            </Table.Td>
-          )}
         </Table.Tr>
       ))}
     </>

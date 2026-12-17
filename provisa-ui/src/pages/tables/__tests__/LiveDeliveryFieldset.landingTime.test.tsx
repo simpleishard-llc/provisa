@@ -30,6 +30,7 @@ const table = {
   changeSignal: "kafka",
   roleTtl: [],
   rootFields: { selectByPk: null, selectAggregate: null },
+  computedColumns: [],
   columns: [
     column("order_id", "varchar"),
     column("ordered_at", "timestamp"),
