@@ -609,11 +609,12 @@ def test_two_steps_return_the_served_masked_columns_of_the_rows_written(pg):
     }
     governed = apply_governance(
         "UPDATE sales.orders SET region = 'east' WHERE id IN (SELECT id FROM sales.orders) "
-        "RETURNING id",
+        "RETURNING id, note",
         gov,
     )
     written = pg.written(governed, _NOTED, two_steps=True)
-    assert sorted(written.returned) == [(1, "east", "***"), (3, "east", "***")]
+    # REQ-1366 (fix 19): the list asked for, each column served and masked.
+    assert sorted(written.returned) == [(1, "***"), (3, "***")]
     assert written.count == 2
 
 

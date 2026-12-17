@@ -3558,6 +3558,30 @@ async def _run_code_write(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2100
     return QueryResult(rows=[], column_names=[], rowcount=count)
 
 
+def _returning_reads(tree: Any, gov_ctx: Any) -> set[int]:  # REQ-1366
+    """The registered tables the RETURNING read of the wrapped write ``tree`` reads
+    (``WITH .., <w> AS (<write> RETURNING ..) SELECT <list> FROM <w>``): those its own parts read
+    and those of every CTE of the statement they read, in turn. The write's own CTE gives the
+    target's rows and nothing else: what the write reads is not the list's."""
+    import sqlglot.expressions as exp
+
+    from provisa.compiler.cte_utils import ctes_read
+    from provisa.compiler.stage2 import read_table_ids
+    from provisa.compiler.write_admission import the_write
+
+    returned = tree.copy()
+    write = the_write(returned)
+    assert write is not None and write is not returned, "a wrapped write stands in a CTE"
+    write.replace(exp.select(exp.Literal.number(1)))
+    with_ = returned.args.get("with_")
+    parts = [part for part in returned.iter_expressions() if part is not with_]
+    reached = [ctes_read(part, with_) for part in parts] if with_ is not None else []
+    # Each WITH of CTEs read leads a statement of its own, so a CTE reading one before it reads
+    # that CTE, never a table of its name.
+    led = [exp.Select(expressions=[exp.Literal.number(1)], with_=w) for w in reached if w]
+    return {table for part in [*parts, *led] for table in read_table_ids(part, gov_ctx)}
+
+
 async def _keyed_write_plan(
     governed: "_Governed | _CompiledWrite",
     table_id: int,
@@ -3607,11 +3631,11 @@ async def _keyed_write_plan(
             )
         if write is not tree:
             # The write's RETURNING list, read over the rows it returns (stage2._read_returned):
-            # the write by key returns its target's served columns, and no step reads a list
-            # that reads another source, so it is refused rather than answered with those.
-            returned = tree.copy()
-            returned.set("with_", None)
-            beyond = sorted({held[t] for t in read_table_ids(returned, gov_ctx)} - {target_source})
+            # the write by key returns its target's columns, and no step reads a list that reads
+            # another source, so it is refused rather than answered with those. The list reads
+            # the tables of each CTE it reads, in turn, as well as its own: the write's CTE
+            # aside, whose rows are the target's.
+            beyond = sorted({held[t] for t in _returning_reads(tree, gov_ctx)} - {target_source})
             if beyond:
                 raise PermissionError(
                     f"[V006] the RETURNING of a write to {name!r} reads source(s) "

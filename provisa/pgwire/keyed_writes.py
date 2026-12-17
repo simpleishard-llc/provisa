@@ -96,6 +96,108 @@ def _reads(node: exp.Expr, name: str) -> bool:
 
 
 def split(tree: exp.Expr, key: list[str] | None = None) -> TwoStepWrite:
+    """:func:`_split`, its write returning what the statement asked for: where ``tree`` is the
+    wrapped form of a write's RETURNING (``WITH .., <w> AS (<write> RETURNING <served>) SELECT
+    <list> FROM <w>``), the write by key returns ``<list>`` (:func:`_returns_as_asked`).
+    ``tree`` is not changed."""
+    from provisa.compiler.write_admission import the_write
+
+    found = the_write(tree)  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
+    two = _split(tree, key)
+    if found is not None and found is not tree:
+        _returns_as_asked(tree, found, two.write)
+    return two
+
+
+#: The parts of the wrapped form's read of the rows a write returns: its list, its one relation
+#: (the write's CTE) and the WITH it is led by. A read with any other part is the statement's own.
+_READ_PARTS = frozenset({"expressions", "from_", "with_"})
+
+
+def _returns_as_asked(tree: exp.Expr, found: exp.Expr, write: exp.Expr) -> None:
+    """REQ-1366: give ``write`` -- the write by key cut from ``found``, the write ``tree`` holds,
+    returning the target's served, masked columns -- the RETURNING list ``tree`` reads over those
+    rows, in place, each column of the rows written in its served, masked form: what the
+    statement reads, read on the rows it writes. A column of them the role is not served is
+    refused (V003), as it is not there to read. Left as it is where ``tree`` reads the rows in a
+    query of its own (more than the list over the write's CTE). The list reads no CTE of the
+    statement (refused): the write by key is led by none."""
+    from provisa.compiler.cte_utils import (
+        cte_in_scope,
+        folded_identifier,
+        relation_gives,
+        relation_named,
+        relations_around,
+        unregistered,
+    )
+
+    returning = write.args.get("returning")
+    if returning is None or not isinstance(tree, exp.Select):
+        return
+    if any(value for arg, value in tree.args.items() if arg not in _READ_PARTS):
+        return
+    read = tree.args["from_"].this
+    if not isinstance(read, exp.Table) or cte_in_scope(read) is not found.parent:
+        return
+    asked = tree.copy()
+    rows = asked.args["from_"].this
+    name = write.this.name
+    served = {e.alias: e.this for e in returning.expressions}
+    for table in (t for item in asked.expressions for t in item.find_all(exp.Table)):
+        if cte_in_scope(table) is not None:
+            raise PermissionError(
+                f"[V006] the RETURNING of a write to {name!r} reads {table.name!r}, a CTE of the "
+                "statement; a write carried across sources by its keys returns what it reads of "
+                "the rows it writes and its target's source, not a CTE"
+            )
+
+    def in_place(column: exp.Column) -> None:
+        said = folded_identifier(column.this)
+        if said not in served:
+            raise PermissionError(f"[V003] Column {column.name!r} is not visible to this role")
+        column.replace(exp.paren(served[said].copy()))
+
+    def reads_rows(column: exp.Column) -> bool:
+        if column.args.get("table") is not None:
+            return relation_named(column) is rows
+        for relation in relations_around(column):
+            if relation is rows:
+                return True
+            given = relation_gives(relation, column, unregistered)
+            if given:
+                return False
+            if given is None:
+                raise PermissionError(
+                    f"[V006] the RETURNING of a write to {name!r} reads {column.name!r}, and "
+                    "which relation of it answers that name cannot be decided"
+                )
+        return False
+
+    listed: list[exp.Expr] = []
+    for at, item in enumerate(list(asked.expressions)):
+        star = isinstance(item, exp.Star) or (
+            isinstance(item, exp.Column)
+            and isinstance(item.this, exp.Star)
+            and relation_named(item) is rows
+        )
+        if star:
+            listed.extend(e.copy() for e in returning.expressions)
+            continue
+        # A bare column is named as PostgreSQL names it, in its served, masked form too.
+        said = (
+            folded_identifier(item.this)
+            if isinstance(item, exp.Column) and isinstance(item.this, exp.Identifier)
+            else None
+        )
+        for column in list(item.find_all(exp.Column)):
+            if isinstance(column.this, exp.Identifier) and reads_rows(column):
+                in_place(column)
+        value = asked.expressions[at]
+        listed.append(exp.alias_(value, said, quoted=True) if said is not None else value)
+    write.set("returning", exp.Returning(expressions=listed))
+
+
+def _split(tree: exp.Expr, key: list[str] | None = None) -> TwoStepWrite:
     """``tree`` -- a governed write in the WITH-led form (:func:`leads_with_a_write`), or, given
     the target's ``key``, any governed UPDATE or DELETE -- as its two steps. ``key`` carries an
     UPDATE or DELETE that is not keyed by its key all the same (REQ-1366: a write whose statement
@@ -211,7 +313,7 @@ def kept_where(
     key (compare-and-set): a row that no longer matches what the key read judged is not written.
     A column is found by its registered name however the term spells it
     (:func:`cte_utils.registered_spelling`): ``REGION`` unquoted is the column ``region``."""
-    from provisa.compiler.cte_utils import registered_spelling
+    from provisa.compiler.cte_utils import folded_identifier, registered_spelling
 
     assert two.read is not None, "a write by key reads its keys first"
     alias = two.write.this.alias_or_name
@@ -224,7 +326,11 @@ def kept_where(
             terms.append(term)
             continue
         for column in term.find_all(exp.Column):
-            if column.table not in (alias, "") or not isinstance(column.this, exp.Identifier):
+            qualifier = column.args.get("table")
+            # A qualifier names the target as PostgreSQL reads it: ``O`` unquoted is ``o``.
+            if (qualifier is not None and folded_identifier(qualifier) != alias) or not isinstance(
+                column.this, exp.Identifier
+            ):
                 continue
             name = registered_spelling(column.this, columns)
             if name is not None and name not in key | set(held):
