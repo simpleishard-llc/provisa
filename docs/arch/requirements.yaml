@@ -67426,7 +67426,7 @@
     server tool results. The frontend executes the client tool(s) itself, appends the assistant message
     and tool_result(s), and POSTs the full history back to resume, all within one send() call, so the user sees the exchange complete without a break. Also fixes an async-event-loop catalog bug: _catalog()
     now calls _build_catalog_tables_async directly (not via sync wrapper) so state.tenant_db''s pool is
-    used on the caller''s own loop, never shared across event loops.'
+    used on the caller''s own loop, never shared across event loops. (Amended 2026-12-17, maintainer) Polly''s prompt box keeps a history of the prompts the user sent, saved across sessions (kept per user in the browser, newest last, at most 200). Up arrow, with the caret on the first line, steps back through it; Down arrow, with the caret on the last line, steps forward and, past the newest, returns the draft the user was typing. Sending a prompt adds it to the history; an identical repeat of the newest is not added twice.'
   use_case: App navigation and mutation triggers (refresh materialized view, future admin actions) integrate
     naturally into the agent's conversation flow without requiring the server to execute browser-specific
     actions. The catalog bug fix allows the chat agent to list schemas/tables/search without connection-pool
