@@ -1440,6 +1440,7 @@ _META_TABLE_VIEWS: dict[str, str] = {
     # source (provisa.profiler.schema.result_table_name). Both are last, so an existing view is
     # replaced in place. REQ-2132: latest_outcome and latest_run_at are a checker's latest scan.
     # REQ-1986: requires_parameters states that a read of the table must give a parameter.
+    # REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): passes_through, for a view.
     "registered_tables": """
         CREATE OR REPLACE VIEW registered_tables_meta AS
         SELECT rt.id, rt.source_id, rt.domain_id, rt.schema_name, rt.table_name,
@@ -1474,8 +1475,7 @@ _META_TABLE_VIEWS: dict[str, str] = {
                -- statement's governance (compiler/stage2: a role holding table registration in
                -- its domain, and no other). Last, so the view is replaced in place.
                (rt.withdrawn OR rt.source_id IN (SELECT ws.id FROM sources ws WHERE ws.withdrawn)) AS withdrawn,
-               -- REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): for a view (a __derived__
-               -- table), whether every column of it passes a base column through unchanged, by
+               -- For a view (a __derived__ table), whether every column of it passes a base column through unchanged, by
                -- the model's column lineage (lineage_edges.passthrough), so the view is where none
                -- of its values originates; NULL for any other table. Last, so the view is replaced
                -- in place.
@@ -1569,6 +1569,7 @@ _META_TABLE_VIEWS: dict[str, str] = {
         FROM object_owners WHERE object_kind = 'relationship'
     """,
     # REQ-1986: the parameter_* columns state a parameter's limits.
+    # REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): passes_through, for a view's column.
     "table_columns": """
         CREATE OR REPLACE VIEW table_columns_meta AS
         SELECT tc.id, tc.table_id, tc.domain_id, tc.column_name,
@@ -1596,8 +1597,7 @@ _META_TABLE_VIEWS: dict[str, str] = {
                CASE WHEN tc.native_filter_type IS NOT NULL
                     THEN tc.native_filter_type NOT IN ({real_column_kinds}) END
                    AS parameter_opaque,
-               -- REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): for a view's (a __derived__
-               -- table's) column, whether it passes a base column through unchanged, by the
+               -- For a view's (a __derived__ table's) column, whether it passes a base column through unchanged, by the
                -- model's column lineage (lineage_edges.passthrough); NULL for a column of any
                -- other table. Last, so the view is replaced in place.
                CASE WHEN rt.source_id = '{derived}' THEN {passes_through_tc} END
