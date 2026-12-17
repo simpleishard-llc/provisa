@@ -2602,7 +2602,7 @@ class TriggerLoadTotalType:  # REQ-2054 (TRIGGER LOAD)
 
 
 @strawberry.type
-class TriggerLoadRunType:  # REQ-2054 (TRIGGER LOAD)
+class TriggerLoadRunType(ClientText):  # REQ-2054 (TRIGGER LOAD)
     """One trigger run, or one skipped firing, as the load view lists it."""
 
     trigger_id: str
