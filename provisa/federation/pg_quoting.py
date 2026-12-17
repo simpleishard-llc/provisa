@@ -107,9 +107,10 @@ def move_server_ddl(server: str, host: str, port: str) -> str:
 def server_fetch_size_ddl(server: str, rows: int, held: bool) -> str:
     """``ALTER SERVER "server" OPTIONS (ADD|SET fetch_size '<rows>')`` (REQ-2404): SET when the
     server ``held`` the option already, ADD when it did not."""
-    # REQ-913: writer, SQLGlot reads ALTER SERVER only as a command; name and value quoted here.
     if held:
+        # REQ-913: writer, SQLGlot reads ALTER SERVER only as a command; name and value quoted here.
         return f"ALTER SERVER {pg_ident(server)} OPTIONS (SET fetch_size {pg_lit(str(rows))})"
+    # REQ-913: writer, SQLGlot reads ALTER SERVER only as a command; name and value quoted here.
     return f"ALTER SERVER {pg_ident(server)} OPTIONS (ADD fetch_size {pg_lit(str(rows))})"
 
 
