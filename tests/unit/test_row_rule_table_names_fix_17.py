@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: f7475da4-8b26-487e-9118-8e2891cf33af
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """Row-rule fix 17: the write carried across sources by its keys holds each target column a rule
 term it drops reads to the value the key read judged (compare-and-set), and never changes its key
 (REQ-1366, amended 2026-12-17; REQ-039)."""
