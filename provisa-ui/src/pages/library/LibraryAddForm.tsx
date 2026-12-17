@@ -10,55 +10,110 @@
 
 // REQ-2185: adding a document is one step, a file or a URL and its readers. The document exists at
 // once, and is read and indexed in the background.
+// REQ-2389: or a folder (a root under a files source and a glob) or a GitHub repository, each file
+// it holds a document; it exists at once and is scanned in the background.
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FileInput, SegmentedControl, TextInput } from "@mantine/core";
-import { DataMultiSelect as MultiSelect } from "../../components/Select";
-import { addLibraryDocument, type LibraryDocument } from "../../api/referenceLibrary";
+import { DataMultiSelect as MultiSelect, Select, TagsInput } from "../../components/Select";
+import {
+  addLibraryCollection,
+  addLibraryDocument,
+  type CollectionDefaults,
+  type LibraryCollection,
+  type LibraryDocument,
+} from "../../api/referenceLibrary";
+import { useSources } from "../../hooks/useAdminQueries";
 import { scopeChange } from "../../components/admin/referenceScope";
 import { FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
 import { ACCEPT, useReaderOptions } from "./libraryParts";
 
+type Mode = "file" | "url" | "folder" | "github";
+/** The source types a folder is read through (REQ-2389). */
+const FILES_TYPES = new Set(["files", "csv", "parquet"]);
+
 export function LibraryAddForm({
+  defaults,
   onAdded,
+  onAddedCollection,
   onCancel,
 }: {
+  /** What a folder or repository is read with unless changed; null until read. */
+  defaults: CollectionDefaults | null;
   onAdded: (d: LibraryDocument) => void;
+  onAddedCollection: (c: LibraryCollection) => void;
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
   const { options, error: optionsError } = useReaderOptions();
-  const [mode, setMode] = useState<"file" | "url">("file");
+  const { sources } = useSources();
+  const [mode, setMode] = useState<Mode>("file");
   const [file, setFile] = useState<File | null>(null);
   const [url, setUrl] = useState("");
+  const [sourceId, setSourceId] = useState<string | null>(null);
+  const [root, setRoot] = useState("");
+  const [repository, setRepository] = useState("");
+  const [ref, setRef] = useState("");
+  const [token, setToken] = useState("");
+  const [glob, setGlob] = useState("");
+  // The server's default excluded directories, shown to be changed; null until edited.
+  const [excludedEdit, setExcluded] = useState<string[] | null>(null);
+  const excluded = excludedEdit ?? defaults?.exclude_dirs ?? [];
   const [readers, setReaders] = useState<string[]>([]);
   const [problem, setProblem] = useState("");
+  const filesSources = sources
+    .filter((s) => FILES_TYPES.has(s.type) && !s.isSystem)
+    .map((s) => ({ value: s.id, label: s.id }));
+
+  const missing = (): string => {
+    if (mode === "file" && file === null) return t("referenceLibrary.fileRequired");
+    if (mode === "url" && !url.trim()) return t("referenceLibrary.urlRequired");
+    if (mode === "folder" && !sourceId) return t("referenceLibrary.sourceRequired");
+    if (mode === "github" && !repository.trim()) return t("referenceLibrary.repositoryRequired");
+    if (readers.length === 0) return t("referenceLibrary.domainsRequired");
+    return "";
+  };
 
   const save = async () => {
-    setProblem("");
-    if (mode === "file" ? file === null : !url.trim()) {
-      setProblem(
-        mode === "file" ? t("referenceLibrary.fileRequired") : t("referenceLibrary.urlRequired"),
-      );
-      return;
-    }
-    if (readers.length === 0) {
-      setProblem(t("referenceLibrary.domainsRequired"));
-      return;
-    }
+    const lacking = missing();
+    setProblem(lacking);
+    if (lacking) return;
+    const chosen = {
+      ...(glob.trim() ? { glob: glob.trim() } : {}),
+      ...(excludedEdit !== null ? { exclude_dirs: excludedEdit } : {}),
+      domains: readers,
+    };
     try {
-      onAdded(
-        await addLibraryDocument(
-          mode === "file" && file
-            ? { file, domains: readers }
-            : { url: url.trim(), domains: readers },
-        ),
-      );
+      if (mode === "folder" && sourceId) {
+        onAddedCollection(
+          await addLibraryCollection({ kind: "folder", source_id: sourceId, root, ...chosen }),
+        );
+      } else if (mode === "github") {
+        onAddedCollection(
+          await addLibraryCollection({
+            kind: "github",
+            repository: repository.trim(),
+            ...(ref.trim() ? { ref: ref.trim() } : {}),
+            ...(token.trim() ? { token: token.trim() } : {}),
+            ...chosen,
+          }),
+        );
+      } else {
+        onAdded(
+          await addLibraryDocument(
+            mode === "file" && file
+              ? { file, domains: readers }
+              : { url: url.trim(), domains: readers },
+          ),
+        );
+      }
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));
     }
   };
+
+  const many = mode === "folder" || mode === "github";
 
   return (
     <FormLayout>
@@ -74,13 +129,88 @@ export function LibraryAddForm({
         <SegmentedControl
           data-testid="reflib-add-mode"
           value={mode}
-          onChange={(v) => setMode(v as "file" | "url")}
+          onChange={(v) => setMode(v as Mode)}
           data={[
             { value: "file", label: t("referenceLibrary.byFile") },
             { value: "url", label: t("referenceLibrary.byUrl") },
+            { value: "folder", label: t("referenceLibrary.byFolder") },
+            { value: "github", label: t("referenceLibrary.byRepository") },
           ]}
         />
       </FormField>
+      {mode === "folder" && (
+        <>
+          <FormField help={t("referenceLibrary.sourceHelp")} size="medium">
+            <Select
+              label={t("referenceLibrary.fieldFilesSource")}
+              data-testid="reflib-add-source"
+              data={filesSources}
+              value={sourceId}
+              onChange={setSourceId}
+              searchable
+            />
+          </FormField>
+          <FormField help={t("referenceLibrary.rootHelp")} size="long">
+            <TextInput
+              label={t("referenceLibrary.fieldRoot")}
+              data-testid="reflib-add-root"
+              value={root}
+              onChange={(e) => setRoot(e.currentTarget.value)}
+            />
+          </FormField>
+        </>
+      )}
+      {mode === "github" && (
+        <>
+          <FormField help={t("referenceLibrary.repositoryHelp")} size="long">
+            <TextInput
+              label={t("referenceLibrary.fieldRepository")}
+              data-testid="reflib-add-repository"
+              placeholder="https://github.com/"
+              value={repository}
+              onChange={(e) => setRepository(e.currentTarget.value)}
+            />
+          </FormField>
+          <FormField help={t("referenceLibrary.refHelp")} size="medium">
+            <TextInput
+              label={t("referenceLibrary.fieldRef")}
+              data-testid="reflib-add-ref"
+              value={ref}
+              onChange={(e) => setRef(e.currentTarget.value)}
+            />
+          </FormField>
+          <FormField help={t("referenceLibrary.tokenHelp")} size="medium">
+            <TextInput
+              label={t("referenceLibrary.fieldToken")}
+              data-testid="reflib-add-token"
+              placeholder="${secret:GITHUB_TOKEN}"
+              value={token}
+              onChange={(e) => setToken(e.currentTarget.value)}
+            />
+          </FormField>
+        </>
+      )}
+      {many && (
+        <>
+          <FormField help={t("referenceLibrary.globHelp")} size="medium">
+            <TextInput
+              label={t("referenceLibrary.fieldGlob")}
+              data-testid="reflib-add-glob"
+              placeholder={defaults?.glob}
+              value={glob}
+              onChange={(e) => setGlob(e.currentTarget.value)}
+            />
+          </FormField>
+          <FormField help={t("referenceLibrary.excludeDirsHelp")} size="long">
+            <TagsInput
+              label={t("referenceLibrary.fieldExcludeDirs")}
+              data-testid="reflib-add-exclude"
+              value={excluded}
+              onChange={setExcluded}
+            />
+          </FormField>
+        </>
+      )}
       {mode === "file" ? (
         <FormField
           docs="admin/#tags-library-sections-and-objects"
@@ -96,7 +226,7 @@ export function LibraryAddForm({
             clearable
           />
         </FormField>
-      ) : (
+      ) : mode === "url" ? (
         <FormField
           docs="admin/#tags-library-sections-and-objects"
           help={t("referenceLibrary.urlBackgroundHelp")}
@@ -110,7 +240,7 @@ export function LibraryAddForm({
             onChange={(e) => setUrl(e.currentTarget.value)}
           />
         </FormField>
-      )}
+      ) : null}
       <FormField
         docs="admin/#tags-library-sections-and-objects"
         help={t("referenceLibrary.readersHelp")}

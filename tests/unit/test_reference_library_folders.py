@@ -233,6 +233,10 @@ async def test_each_matching_file_of_a_folder_is_a_document_of_its_domains(db, t
         scanned = await folders.collection(conn, cid)
     assert (scanned.scan_status, scanned.documents) == (folders.READY, 2)
     assert scanned.scan_report is not None and scanned.scan_report["added"] == 2
+    async with db.acquire() as conn:
+        await folders.begin_rescan(conn, cid, "L")
+        rescanning = await folders.collection(conn, cid)
+    assert (rescanning.scan_status, rescanning.scan_report) == (folders.SCANNING, None)
 
 
 async def test_a_rescan_adds_new_files_reindexes_changed_ones_and_retires_missing_ones(
@@ -561,6 +565,10 @@ async def test_the_api_adds_lists_rescans_and_removes_a_folder(api):
     assert api.refreshed == [(doc["id"], ("sales",))]
     listed = await router.list_collections(_request())
     assert [c["id"] for c in listed["collections"]] == [added["id"]]
+    assert listed["defaults"] == {
+        "glob": "**/*",
+        "exclude_dirs": list(readers.DEFAULT_EXCLUDED_DIRS),
+    }
 
     _write(api.root, "policies/new.md", "# New\n\nA new policy.")
     rescanned = await router.rescan_collection(added["id"], _request())

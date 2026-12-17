@@ -926,6 +926,8 @@ async def run_scan(
 
 @router.get("/collections")
 async def list_collections(request: Request) -> dict:
+    """The folders and repositories the caller may read, and what a new one is read with when
+    its glob and excluded directories are left as they are."""
     scope = _read_scope(request)
     async with _pool().acquire() as conn:
         return {
@@ -933,7 +935,11 @@ async def list_collections(request: Request) -> dict:
                 _collection(c)
                 for c in await folders.collections(conn)
                 if _may_read(scope, c.domains)
-            ]
+            ],
+            "defaults": {
+                "glob": readers.DEFAULT_GLOB,
+                "exclude_dirs": list(readers.DEFAULT_EXCLUDED_DIRS),
+            },
         }
 
 

@@ -268,6 +268,7 @@ async def begin_rescan(conn: Connection, collection_id: int, launch: str) -> Non
         .values(
             scan_status=SCANNING,
             scan_error=None,
+            scan_report=None,
             scan_launch=launch,
             scan_progress_at=func.now(),
         )
