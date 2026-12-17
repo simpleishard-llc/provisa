@@ -1110,6 +1110,29 @@
       "run_started": "Se inició el embedding de {{column}}",
       "was_paused": "Se pausó el embedding de {{column}}",
       "was_resumed": "Se reanudó el embedding de {{column}}"
+    },
+    "entity": {
+      "library_table_source": "La tabla {{table}} es una tabla de biblioteca, por lo que la columna {{column}} no puede ser fuente de una entidad: no contiene registros del término.",
+      "library_grounding_only": "El término {{term}} solo está anclado en tablas de biblioteca ({{tables}}): no contienen registros de él, por lo que no puede ser una entidad. Primero ánclelo a una tabla que contenga sus registros."
+    },
+    "channel": {
+      "already_invited": "{{invitee}} ya tiene una invitación a #{{channel}}",
+      "already_member": "{{invitee}} ya es miembro de #{{channel}}",
+      "archived": "#{{channel}} está archivado y es de solo lectura",
+      "invitation_not_found": "No tiene ninguna invitación a canal pendiente {{invitation}}",
+      "invitee_not_in_org": "{{invitee}} no pertenece a esta organización: un canal solo invita a personas de su propia organización",
+      "name_invalid": "No es un nombre de canal: {{name}}. Use minúsculas, dígitos, '-' y '_'",
+      "name_taken": "#{{channel}} ya existe",
+      "not_a_member": "{{member}} no es miembro de #{{channel}}",
+      "not_found": "No existe el canal #{{channel}}",
+      "owner_cannot_be_removed": "El propietario de #{{channel}} sale del canal en lugar de eliminarse a sí mismo",
+      "owner_only": "Solo el propietario de #{{channel}} puede hacer esto",
+      "parameter_invalid": "Un parámetro de una publicación es una cadena, un número, un booleano o null",
+      "question_required": "Una publicación indica lo que pregunta",
+      "read_only": "#{{channel}} es de solo lectura: su propietario lo abandonó y un administrador debe asignar un nuevo propietario",
+      "role_required": "Indique el rol con el que leer las publicaciones",
+      "sign_in_required": "Inicie sesión para usar los canales",
+      "statement_required": "Una publicación incluye la sentencia que ejecutó"
     }
   }
 }

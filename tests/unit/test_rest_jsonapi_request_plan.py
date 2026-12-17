@@ -297,6 +297,39 @@ async def test_the_probe_row_never_carries_a_page_over_the_requests_own_threshol
     assert len(resp.json()["data"]) == 30
 
 
+@pytest.mark.parametrize(
+    "asks",
+    [
+        {"X-Provisa-Redirect": "true", "X-Provisa-Redirect-Format": "csv"},
+        {"X-Provisa-Redirect-Threshold": "10", "X-Provisa-Redirect-Format": "csv"},
+    ],
+    ids=["forced", "over_its_threshold"],
+)
+async def test_a_saved_page_holds_the_page_and_no_probe_row(surface, monkeypatch, asks):
+    """REQ-1194, REQ-1224: a page that is saved holds the rows the same page answers inline. The
+    row read past the page only decides ``links.next``, and a saved page's answer has no links."""
+    monkeypatch.setenv("PROVISA_REDIRECT_ENABLED", "false")
+    resp = await surface.client.get(
+        "/data/jsonapi/sales/orders", params={"page[size]": "25"}, headers={**_JSONAPI, **asks}
+    )
+    assert resp.status_code == 200, resp.text
+    assert surface.pipeline.statements[-1][1][0] == 25
+
+
+async def test_a_page_over_the_threshold_that_fits_inline_has_no_next(surface, monkeypatch):
+    """60 rows, a page of 100 and a threshold of 80: the rows fit, the page is not full."""
+    monkeypatch.setenv("PROVISA_REDIRECT_ENABLED", "true")
+    monkeypatch.setenv("PROVISA_REDIRECT_THRESHOLD", "80")
+    resp = await surface.client.get(
+        "/data/jsonapi/sales/orders", params={"page[size]": "100"}, headers=_JSONAPI
+    )
+    assert resp.status_code == 200, resp.text
+    assert surface.pipeline.statements[-1][1][0] == 100
+    body = resp.json()
+    assert len(body["data"]) == _TABLE_ROWS
+    assert body["links"]["next"] is None
+
+
 async def test_jsonapi_total_is_counted_when_the_request_asks(surface):
     """``page[total]=true``: the governed COUNT(*) wrapper (REQ-1197) runs, and the document
     carries the exact total and the ``last`` link it makes known."""

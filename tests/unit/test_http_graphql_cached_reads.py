@@ -162,9 +162,10 @@ def _answered_as_python_does(
     assert 0 <= pythons_age - age <= 5
     expected = records.take(fields + 1)
     for rows, said in ((kept, age), (expected, pythons_age)):
-        assert {r["route"] for r in rows[:-1]} == {"cache"}
-        for age in [r["data_age"] for r in rows[:-1]]:
+        assert {r["route"] for r in rows} == {"cache"}
+        for age in [r["data_age"] for r in rows]:  # the request's own too, its last
             assert age.pop("cache_age_seconds") == said
+            assert age.pop("cached_region") == rows[0]["region"]
             assert list(age) == (["replicas"] if replicas else [])
             assert [r["table"] for r in age.get("replicas", [])] == (replicas or [])
     assert kept == expected
@@ -178,26 +179,30 @@ def test_a_cached_answer_is_given_and_recorded_as_python_does(server, records, n
 
 
 def test_a_cached_answer_names_the_replicas_its_entry_was_built_from(server, records, store):
-    """REQ-1920: each field's record names the replicas that field was read from, as the entry
-    keeps them, whichever answers."""
+    """REQ-1920: each field's record names the region, replicas and stored views that field was
+    read from, as the entry keeps them, and the request's own those of them all, whichever
+    answers."""
     name = next(n for n, (_, _, fields) in READS.items() if fields > 1)
     query, variables, fields = READS[name]
     query = _cached(query)
     _ask(server, query, variables, role="masked")
     held = redis.Redis.from_url(store.url())
     built = {"source": "s", "schema": "a", "table": "t", "built_at": "2026-01-02T03:04:05+00:00"}
-    replicas = [[], [built]] + [[]] * (fields - 2)
+    view = {"view": "views.v", "built_at": "2026-01-03T03:04:05+00:00"}
+    live = {"region": "eu", "replicas": [], "views": []}
+    reads = [{**live, "views": [view]}, {**live, "replicas": [built]}] + [live] * (fields - 2)
     for key in held.scan_iter("*:meta"):
         meta = json.loads(held.get(key))
-        if len(meta["replicas"]) == fields:
-            held.set(key, json.dumps({**meta, "replicas": replicas}), keepttl=True)
+        if len(meta["reads"]) == fields:
+            held.set(key, json.dumps({**meta, "reads": reads}), keepttl=True)
     _hit(server, query, variables, role="masked")
     records.settled()
 
-    said = [{}, {"replicas": [built]}] + [{}] * (fields - 2)
+    each = [{"views": [view]}, {"replicas": [built]}] + [{}] * (fields - 2)
+    said = [{"cached_region": "eu", **f} for f in (*each, {"replicas": [built], "views": [view]})]
     for how in ({}, _PYTHONS):
         _ask(server, query, variables, role="masked", **how)
-        ages = [r["data_age"] for r in records.take(fields + 1)[:-1]]
+        ages = [r["data_age"] for r in records.take(fields + 1)]
         assert [{k: v for k, v in a.items() if k != "cache_age_seconds"} for a in ages] == said
 
 
@@ -424,6 +429,9 @@ def test_a_signed_in_callers_cached_answer_ends_with_their_grant(postgres, store
         _ask(boot, query, **who)
         assert {row["user_id"] for row in records.take(2)} == {"cached-reader"}
         _write(boot, "DELETE FROM user_role_assignments WHERE user_id = 'cached-reader'")
+        saved = time.monotonic()
+        while (began := time.monotonic()) and _ask(boot, query, **who).status == 200:
+            assert began - saved < 5  # REQ-2404
         assert _ask(boot, query, **who).status in (401, 403)
 
 
@@ -449,6 +457,9 @@ def test_a_cached_answers_span_and_metrics_are_pythons(postgres, store):  # noqa
         differ = {k for k in facts.keys() | pythons.keys() if facts.get(k) != pythons.get(k)}
         differ.discard("net.peer.port")
         assert all(k.startswith("stage.") or k == "graphql.field" for k in differ), differ
+        for attrs in (facts, pythons):
+            assert attrs["db.row_count"] > 0, attrs
+            assert attrs["stage.cache.ms"] >= 0 and attrs["stage.encode.ms"] >= 0, attrs
 
 
 def _certified(where: Path) -> ssl.SSLContext:
@@ -905,7 +916,8 @@ def test_what_says_only_how_the_rows_are_read_says_nothing_of_a_cached_answer(na
     plan = _plan(**{name: ("hot-table inline: hubs",)})
     with pytest.raises(http_graphql._Pythons):
         http_graphql._check_answer(plan, cached=False)
-    if name in {"pk_bounds", "live_caps", "session_hints", "scratch", "optimizations"}:
+    of_the_run = {"pk_bounds", "live_caps", "session_hints", "scratch", "stored_views"}
+    if name in of_the_run | {"optimizations"}:
         http_graphql._check_answer(plan, cached=True)
     else:
         with pytest.raises(http_graphql._Pythons):

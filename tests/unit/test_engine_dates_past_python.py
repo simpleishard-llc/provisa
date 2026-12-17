@@ -256,8 +256,8 @@ def test_a_nested_column_of_any_engine_is_read():
     maps = pa.MapArray.from_arrays(
         pa.array([0, None, 1, 2]), pa.array(["a", "b"]), dates.slice(0, 2)
     )
-    assert column_values(maps) == [[("a", date(2024, 2, 29))], None, [("b", "10000-01-01")]]
-    assert column_values(maps.slice(1)) == [None, [("b", "10000-01-01")]]
+    assert column_values(maps) == [{"a": date(2024, 2, 29)}, None, {"b": "10000-01-01"}]
+    assert column_values(maps.slice(1)) == [None, {"b": "10000-01-01"}]
     fixed = pa.FixedSizeListArray.from_arrays(dates.slice(0, 2), 1, mask=pa.array([True, False]))
     assert column_values(fixed) == [None, ["10000-01-01"]]
 

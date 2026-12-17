@@ -70,7 +70,7 @@ test("the Glossary shows approved terms with their definitions and related terms
 
     await page.goto("/");
     await page.getByTestId("nav-group-context").click();
-    await page.locator(".subnav").getByRole("link", { name: "Glossary", exact: true }).click();
+    await page.locator(".section-nav").getByRole("link", { name: "Glossary", exact: true }).click();
     await expect(page).toHaveURL(/\/context\/glossary$/);
     await expect(page.getByTestId("glossary-page")).toBeVisible({ timeout: 60_000 });
 

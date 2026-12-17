@@ -208,6 +208,9 @@ class Residency:
 
     built: list[tuple[str, str]] = field(default_factory=list)
     replicas_read: dict[ReplicaKey, datetime] = field(default_factory=dict)
+    #: REQ-1920: the stored views read from the copy another region keeps, by name, each with the
+    #: completion time (UTC) of the build read.
+    views_read: dict[str, datetime] = field(default_factory=dict)
     #: REQ-1922: the region whose data answers the statement when it reads only what that one
     #: other region keeps, in place there; None when this node's region answers it.
     answered_in: str | None = None
@@ -251,10 +254,11 @@ def read_as_empty(tree: exp.Expr, no_rows: NoRows) -> exp.Expr:
 
 def put_on_plan(plan: Any, residency: Residency) -> None:
     """Put what ``residency`` says the statement was answered from on ``plan``, where its audit
-    record reads it: the replicas read (its data age) and the region whose data answered it. A
-    statement that reads a table with nothing landed (REQ-2224) is run reading it as empty, and its
-    answer is not kept: the next read after the landing has rows to find."""
+    record reads it: the replicas and views read (its data age) and the region whose data
+    answered it. A statement that reads a table with nothing landed (REQ-2224) is run reading it as
+    empty, and its answer is not kept: the next read after the landing has rows to find."""
     plan.replicas_read = residency.replicas_read
+    plan.views_read = residency.views_read
     plan.answered_in = residency.answered_in
     if residency.no_rows is not None:
         # REQ-913: the plan's physical tree is the one its statement is written from at execute
@@ -269,6 +273,56 @@ def put_on_plan(plan: Any, residency: Residency) -> None:
             text = wrap_explain(text, residency.no_rows.dialect, analyze=plan.engine_explain)
         plan.physical_tree, plan.physical_sql = tree, text
         plan.no_rows_yet = True
+
+
+async def make_resident(state: Any, plan: Any) -> None:
+    """Have every replica and stored view ``plan`` reads there to be read (:func:`ensure_resident`),
+    and put on it what it is answered from, for its audit record."""
+    put_on_plan(
+        plan,
+        await ensure_resident(
+            state, plan.sources, reader_role=plan.role_id, table_ids=plan.table_ids
+        ),
+    )
+    await note_stored_views(state, plan)
+
+
+async def note_stored_views(state: Any, plan: Any) -> None:
+    """REQ-1920: when the build of each stored view of this region ``plan`` reads completed, put on
+    it. Read from the region's record on every such read, not from this process's registry: any
+    worker of the region may have built the view since this one did. A view each process builds
+    for itself (``consistency: distributed``) has no such record: its own build is read."""
+    if not plan.stored_views:
+        return
+    from provisa.mv.coordination import built_at
+
+    mvs = []
+    for mv_id in plan.stored_views:
+        mv = state.mv_registry.get(mv_id)
+        if mv is None:
+            raise ViewAgeUnknown(mv_id)  # removed since the statement was planned
+        mvs.append(mv)
+    shared = [mv.id for mv in mvs if mv.consistency == "shared"]
+    recorded = await built_at(state.tenant_db, shared) if shared else {}
+    for mv in mvs:
+        at = recorded.get(mv.id)
+        if mv.consistency != "shared" and mv.built_at is not None:
+            at = datetime.fromtimestamp(mv.built_at, UTC)
+        if at is None:
+            raise ViewAgeUnknown(mv.name)
+        plan.views_read[mv.name] = at.astimezone(UTC)
+
+
+class ViewAgeUnknown(RuntimeError):
+    """A statement reads a view's stored rows and the record has no completion time for their
+    build. The read is not answered, as a replica's is not (:class:`ReplicaAgeUnknown`)."""
+
+    def __init__(self, view: str) -> None:
+        self.view = view
+        super().__init__(
+            f"the stored rows of the view {view} are read but their build has no completion time "
+            "in its region's record"
+        )
 
 
 class ReplicaAgeUnknown(RuntimeError):
@@ -440,11 +494,21 @@ async def read_home_replica(state: Any, backend: Any, table: Any, home: str) -> 
     return record
 
 
-async def read_home_views(state: Any, backend: Any, table_ids: Iterable[int]) -> set[str]:
+@dataclass(frozen=True)
+class HomeView:
+    """A view read from the copy another region keeps: the region, the view's name and when the
+    build read completed (UTC)."""
+
+    region: str
+    name: str
+    built_at: datetime
+
+
+async def read_home_views(state: Any, backend: Any, table_ids: Iterable[int]) -> list[HomeView]:
     """Make the read of each view in ``table_ids`` that names another region possible (REQ-1921,
     A VIEW MAY NAME A REGION): such a view is read only from its copy there — refused naming the
     region while that copy is not built (that region's record) or its store cannot be reached,
-    else that region's views store is attached for it. Returns the regions read."""
+    else that region's views store is attached for it. Returns the copies read."""
     from provisa.compiler.view_expand import view_key
     from provisa.core.models import DERIVED_SOURCE_ID
     from provisa.federation.registry_view import registered_tables
@@ -453,8 +517,8 @@ async def read_home_views(state: Any, backend: Any, table_ids: Iterable[int]) ->
 
     ids = frozenset(table_ids)
     if getattr(state, "mv_registry", None) is None or not ids:
-        return set()
-    homes: set[str] = set()
+        return []
+    read: list[HomeView] = []
     for t in await registered_tables(state):
         if t.id not in ids or t.source_id != DERIVED_SOURCE_ID:
             continue
@@ -462,17 +526,18 @@ async def read_home_views(state: Any, backend: Any, table_ids: Iterable[int]) ->
         if mv is None or builds_here(mv.region):
             continue
         assert mv.region is not None  # builds_here is True for a view naming no region
-        await read_home_view(state, backend, mv, t.table_name)
-        homes.add(mv.region)
-    return homes
+        built_at = await read_home_view(state, backend, mv, t.table_name)
+        read.append(HomeView(mv.region, mv.name, built_at.astimezone(UTC)))
+    return read
 
 
-async def read_home_view(state: Any, backend: Any, mv: Any, view: str) -> None:
+async def read_home_view(state: Any, backend: Any, mv: Any, view: str) -> datetime:
     """The copy of ``mv`` (view ``view``) its region keeps is built there, of the view as it is
     defined now, and attached here. A copy whose rows that region's record says are of another
     definition, or of none while a build replaces them, is refused by name until it is rebuilt:
     the reader's rules are judged on the definition of now. Rows copied in with a record that names
-    none are of the definition the model gives the view (``view_rebuild.settle``)."""
+    none are of the definition the model gives the view (``view_rebuild.settle``). Returns when
+    that build completed, by that region's record."""
     import asyncio
 
     from sqlalchemy import select
@@ -492,6 +557,7 @@ async def read_home_view(state: Any, backend: Any, mv: Any, view: str) -> None:
                     select(
                         mv_build_state.c.last_refresh_at,
                         mv_build_state.c.materialized_definition_version,
+                        mv_build_state.c.built_at,
                     ).where(mv_build_state.c.mv_id == mv.id)
                 )
             ).fetchone()
@@ -503,6 +569,8 @@ async def read_home_view(state: Any, backend: Any, mv: Any, view: str) -> None:
         raise HomeRegionUnavailable(
             view, home, "holds rows of another definition until it is rebuilt", kept_as="copy"
         )
+    if row[2] is None:
+        raise ViewAgeUnknown(mv.name)
     try:
         await asyncio.to_thread(
             backend.attach_region_read,
@@ -514,6 +582,7 @@ async def read_home_view(state: Any, backend: Any, mv: Any, view: str) -> None:
         )
     except RegionStoreUnreachable as exc:
         raise HomeRegionUnavailable(view, home, "cannot be reached", kept_as="copy") from exc
+    return row[2]
 
 
 async def home_view_builds(state: Any, mvs: Iterable[Any]) -> dict[str, dict[str, Any]]:
@@ -672,7 +741,9 @@ async def ensure_resident(
         if (await model_answers(state)).judged.isdisjoint(read):
             return Residency()
     # REQ-1921: a view the statement reads that names another region is read from its copy there.
-    view_homes = await read_home_views(state, backend, read) if backend is not None else set()
+    home_views = await read_home_views(state, backend, read) if backend is not None else []
+    views_read = {view.name: view.built_at for view in home_views}
+    view_homes = {view.region for view in home_views}
     only_there = next(iter(view_homes)) if len(view_homes) == 1 else None
     if (
         not wanted
@@ -682,7 +753,7 @@ async def ensure_resident(
         or model_db is None
         or db is None
     ):
-        return Residency(answered_in=only_there)
+        return Residency(views_read=views_read, answered_in=only_there)
     from provisa.federation.registry_view import registered_sources, tables_a_read_judges
 
     # REQ-1674: the registry, not the config file — see registry_view. A built-in source
@@ -690,7 +761,7 @@ async def ensure_resident(
     # tables is not judged here.
     sources = [s for s in await registered_sources(state) if s.id in wanted]
     if not sources:
-        return Residency(answered_in=only_there)
+        return Residency(views_read=views_read, answered_in=only_there)
     wanted = {s.id for s in sources}
     from provisa.federation.strategy import engine_attaches
     from provisa.jdbc_source.attach import reach_type
@@ -1025,7 +1096,9 @@ async def ensure_resident(
     if waiting or refreshing or no_rows is not None:
         replica_builds.kick(org_id)
     if not waiting and no_rows is None:
-        return Residency(replicas_read=replicas_read, answered_in=answered_in)
+        return Residency(
+            replicas_read=replicas_read, views_read=views_read, answered_in=answered_in
+        )
     built = [(key[0], key[2]) for _source, _table, key in waiting]
     started = time.monotonic()
     budget = request_deadline.remaining()
@@ -1073,7 +1146,11 @@ async def ensure_resident(
     if built:
         log.info("query residency: %s built before the read", built)
     return Residency(
-        built=built, replicas_read=replicas_read, answered_in=answered_in, no_rows=no_rows
+        built=built,
+        replicas_read=replicas_read,
+        views_read=views_read,
+        answered_in=answered_in,
+        no_rows=no_rows,
     )
 
 
@@ -2072,7 +2149,10 @@ async def prepare_engine_residency(state: Any, plan: Any) -> None:
     layering does not want)."""
     answers = answers_in_force(state)
     if answers is not None and not answers.asks_residency(plan):
-        return  # REQ-2403: the model answers it: every table the plan reads is read live here
+        # REQ-2403: the model answers it: every table the plan reads is read live here, or from a
+        # stored view.
+        await note_stored_views(state, plan)
+        return
     await ensure_rows_resident(state, plan.pk_bounds, reader_role=plan.role_id)
     await pushdown_row_materialize(
         state,
@@ -2080,9 +2160,4 @@ async def prepare_engine_residency(state: Any, plan: Any) -> None:
         plan.exec_params,
         reader_role=plan.role_id,
     )
-    put_on_plan(
-        plan,
-        await ensure_resident(
-            state, plan.sources, reader_role=plan.role_id, table_ids=plan.table_ids
-        ),
-    )
+    await make_resident(state, plan)

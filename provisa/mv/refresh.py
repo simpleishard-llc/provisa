@@ -944,6 +944,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                         input_version=target_token,
                         definition_version=started.version,
                         snapshot_id=None,
+                        unchanged=True,
                     )
                 registry.mark_unchanged(mv.id, started)
                 log.info("MV %s: sources unchanged (probe) — skipped rebuild", mv.id)
@@ -1022,6 +1023,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                     input_version=target_token,
                     definition_version=started.version,
                     snapshot_id=None,
+                    unchanged=True,
                 )
             registry.mark_unchanged(mv.id, started)
             log.info("MV %s: no input row changed since its watermark — nothing appended", mv.id)

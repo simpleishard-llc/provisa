@@ -15,7 +15,7 @@ import { expect } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { screen, waitFor } from "../../../test-utils/render";
 
-export const tablesField = () => screen.getByRole("textbox", { name: "Tables" });
+export const tablesField = () => screen.getByRole("combobox", { name: "Tables" });
 export const submitTables = () => screen.getByTestId("register-many-tables-submit");
 export const tableOption = (name: string) =>
   screen.getByRole("option", { name: new RegExp(`^${name}`), hidden: true });

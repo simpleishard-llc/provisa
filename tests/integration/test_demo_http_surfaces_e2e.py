@@ -225,7 +225,8 @@ def test_a_class_grounded_in_a_lookup_alone_is_no_label_of_the_graph_page(instan
     assert resp.status_code == 200, resp.text
     counts = resp.json()["label_counts"]
     assert "Ontology:Order" not in counts
-    assert "Ontology:User" in counts
+    # REQ-2281: the store's users are its customers (config/provisa-install.yaml).
+    assert "Ontology:Customer" in counts
     uncounted = {k: e["error"] for k, e in counts.items() if e["count"] is None}
     assert [k for k, why in uncounted.items() if "requires the parameter" in why] == [], uncounted
     terms = httpx.get(f"{instance.url}/admin/glossary/terms", headers=_ADMIN, timeout=_TIMEOUT)
@@ -238,13 +239,22 @@ def test_a_class_grounded_in_a_lookup_alone_is_no_label_of_the_graph_page(instan
 
 
 def test_a_class_is_read_without_its_parameterized_table(instance):
-    """The Class user is grounded in users and in get_user_by_name, which requires a name."""
+    """The store's users are the Class customer (REQ-2281), read from users. The Class user is
+    grounded in get_user_by_name alone, which requires a name: it gives the Class no rows, so the
+    Class is refused, naming why, and none of its rows is read as a customer."""
     users = len(smoke._sql_rows(instance, "SELECT id FROM pet_store.users"))
     assert users > 0
-    read = smoke._sql_rows(instance, 'SELECT _source_table FROM ontology."user"')
+    read = smoke._sql_rows(instance, 'SELECT _source_table FROM ontology."customer"')
     assert [r["_source_table"] for r in read] == ["pet_store.users"] * users
-    counted = _cypher_ok(instance, "MATCH (n:Ontology:User) RETURN count(n) AS n")
+    counted = _cypher_ok(instance, "MATCH (n:Ontology:Customer) RETURN count(n) AS n")
     assert counted["rows"] == [{"n": users}]
+    terms = httpx.get(f"{instance.url}/admin/glossary/terms", headers=_ADMIN, timeout=_TIMEOUT)
+    assert terms.status_code == 200, terms.text
+    (why,) = [t["class_refused"] for t in terms.json() if t["name"] == "user"]
+    assert why == (
+        "Class 'user' has no table that is read without a parameter: "
+        "pet_store.user_by_name requires username"
+    )
 
 
 # --- Cypher writes and their counts (REQ-670) ----------------------------------------------------

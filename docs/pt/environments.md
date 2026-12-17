@@ -164,7 +164,7 @@ Você também pode mudar o modelo enquanto o servidor está em execução, na in
 
 Cada worker de cada instância tem a mudança dentro do intervalo de propagação, 2 segundos por padrão. Uma requisição que já está em execução quando a mudança chega pode terminar com o modelo com que começou.
 
-Para garantir que uma mudança vale em toda parte, reinicie. Faça isso sempre depois de retirar um acesso.
+Para garantir que uma mudança vale em toda parte, reinicie. Faça isso sempre depois de restringir uma função ou seus filtros de linha. Retirar uma atribuição, uma associação, uma conta ou um token não exige reinício: vale [em até 5 segundos](security.md#when-a-change-takes-hold).
 
 Defina o intervalo na página Configurações da implantação, em Concorrência, como **Intervalo de recarga das configurações**. O arquivo de configuração o recebe como `server.config_reload_interval`:
 

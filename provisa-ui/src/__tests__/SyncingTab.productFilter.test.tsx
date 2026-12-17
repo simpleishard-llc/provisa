@@ -76,7 +76,7 @@ const rows = () =>
     .queryAllByTestId(/^syncing-row-[a-z]+$/)
     .map((r) => r.getAttribute("data-testid")?.replace("syncing-row-", ""));
 
-const filter = () => screen.getByRole("textbox", { name: "Data products" });
+const filter = () => screen.getByRole("combobox", { name: "Data products" });
 
 describe("Context Sync's data product filter", () => {
   beforeEach(() => {

@@ -46,7 +46,7 @@ _NESTED = {
     "list": ("[{}]", lambda v: [v]),
     "struct": ("{{'a': {}}}", lambda v: {"a": v}),
     "array": ("array_value({}, {})", lambda v: [v, v]),
-    "map": ("MAP {{'k': {}}}", lambda v: [["k", v]]),
+    "map": ("MAP {{'k': {}}}", lambda v: {"k": v}),
 }
 
 
@@ -75,8 +75,7 @@ async def test_rest_and_grpc_answer_the_value(value, held_by, nested):
     write, shaped = _NESTED[nested]
     result = _engine(write.format(expr, expr))
     assert _rest(result) == shaped(said)
-    if nested != "map":  # REST writes a row's map as an object and an Arrow map as its entries
-        assert _rest(_rows_of(result)) == shaped(said)
+    assert _rest(_rows_of(result)) == shaped(said)
     sent = await _grpc(result)
     assert isinstance(sent, list), sent
     assert text.encode() in sent[0] or str(said).encode() in sent[0]

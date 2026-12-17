@@ -1761,11 +1761,13 @@ CREATE TABLE IF NOT EXISTS mv_build_state (
     -- REQ-2249: a view kept by its code resolver's @change function: the cursor stored after its
     -- last successful apply (JSON; NULL = none yet) and when it was last rebuilt whole.
     change_cursor     TEXT,
-    change_rebuilt_at TIMESTAMPTZ
+    change_rebuilt_at TIMESTAMPTZ,
+    built_at          TIMESTAMPTZ  -- REQ-1920: when the build its stored rows are from completed
 );
 ALTER TABLE mv_build_state ADD COLUMN IF NOT EXISTS index_state JSONB;
 ALTER TABLE mv_build_state ADD COLUMN IF NOT EXISTS change_cursor TEXT;
 ALTER TABLE mv_build_state ADD COLUMN IF NOT EXISTS change_rebuilt_at TIMESTAMPTZ;
+ALTER TABLE mv_build_state ADD COLUMN IF NOT EXISTS built_at TIMESTAMPTZ;
 
 -- REQ-1317: governed metric definitions — named aggregates with query-time grain.
 -- from_fact marks a metric auto-registered from a fact spec's measure (REQ-1320).
@@ -3819,6 +3821,55 @@ CREATE TABLE IF NOT EXISTS access_review_rows (
     decided_at    TIMESTAMPTZ,
     reason        TEXT,
     UNIQUE (review_id, user_id, role_id, domain_id)
+);
+
+-- REQ-2411: shared channels. A channel is a conversation members of this org share on the MCP
+-- server and in Polly; its owner invites people of the same org, who join only by their own accept.
+-- A post is an immutable request: the statement and its resolved parameters, its poster (a label,
+-- never used for access), its time and the model version then; never rows. Each reader runs it as a
+-- new request under their own rights. A member's last_seen_post is the newest post they have read:
+-- the new-post notice counts the posts after it. Mirrors schema_org.channels and the rest.
+CREATE TABLE IF NOT EXISTS channels (
+    id                  BIGSERIAL PRIMARY KEY,
+    name                TEXT NOT NULL UNIQUE,
+    owner_id            TEXT NOT NULL,
+    members_may_invite  BOOLEAN NOT NULL DEFAULT false,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    archived_at         TIMESTAMPTZ,            -- read-only, kept and restorable
+    owner_left_at       TIMESTAMPTZ             -- the owner left: read-only until a new owner
+);
+
+CREATE TABLE IF NOT EXISTS channel_members (
+    channel_id      BIGINT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    user_id         TEXT NOT NULL,
+    joined_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen_post  BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (channel_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS channel_invitations (
+    id          BIGSERIAL PRIMARY KEY,
+    channel_id  BIGINT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    invitee_id  TEXT NOT NULL,
+    invited_by  TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    decision    TEXT CONSTRAINT channel_invitations_decision_check
+                    CHECK (decision IN ('accepted', 'declined')),
+    decided_at  TIMESTAMPTZ
+);
+-- One pending invitation per person and channel.
+CREATE UNIQUE INDEX IF NOT EXISTS channel_invitations_pending
+    ON channel_invitations (channel_id, invitee_id) WHERE decision IS NULL;
+
+CREATE TABLE IF NOT EXISTS channel_posts (
+    id             BIGSERIAL PRIMARY KEY,
+    channel_id     BIGINT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    poster_id      TEXT NOT NULL,           -- the label only, never used for access
+    question       TEXT NOT NULL,           -- what the poster typed, shown as theirs
+    statement      TEXT NOT NULL,
+    parameters     JSONB NOT NULL DEFAULT '[]'::jsonb,  -- the values of $1..$n, as resolved
+    model_version  BIGINT NOT NULL,         -- the model config stamp when posted
+    posted_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- REQ-2281: entity_exclusions.entity FK must be DEFERRABLE so a deploy can clear then re-insert

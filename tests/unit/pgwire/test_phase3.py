@@ -157,6 +157,7 @@ def _make_state(ctx=None):
     state.auth_config = {"provider": "simple", "default_role": "alice", "role_mapping": []}
     state.auth_middleware_active = True
     state.multitenancy = False
+    state.admin_db = None  # no control plane: no access stamps to hold (REQ-2404)
     return state
 
 
@@ -316,6 +317,7 @@ def mock_state_p3():
     state.auth_config = {"provider": "simple", "default_role": "alice", "role_mapping": []}
     state.auth_middleware_active = True
     state.multitenancy = False
+    state.admin_db = None  # no control plane: no access stamps to hold (REQ-2404)
     return state
 
 
@@ -434,6 +436,7 @@ async def test_tls_connection():
     mock_state.auth_config = {"provider": "simple", "default_role": "alice", "role_mapping": []}
     mock_state.auth_middleware_active = True
     mock_state.multitenancy = False
+    mock_state.admin_db = None  # no control plane: no access stamps to hold (REQ-2404)
 
     try:
         with (
@@ -554,6 +557,7 @@ def _make_state_er():
     state.auth_config = {"provider": "simple", "default_role": "alice", "role_mapping": []}
     state.auth_middleware_active = True
     state.multitenancy = False
+    state.admin_db = None  # no control plane: no access stamps to hold (REQ-2404)
     return state
 
 

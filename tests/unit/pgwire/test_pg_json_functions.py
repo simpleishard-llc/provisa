@@ -175,9 +175,10 @@ def test_a_read_of_a_column_is_not_typed_so_nothing_is_written_per_row_at_the_wi
 
 
 @pytest.mark.parametrize("dialect", _ENGINES)
-def test_a_column_compared_to_a_jsonb_literal_runs_as_it_did(dialect: str):
+def test_a_column_compared_to_a_jsonb_literal_is_no_comparison_of_texts(dialect: str):
+    """REQ-2398: served, and by its members (tests/unit/test_jsonb_equality.py holds the rows)."""
     written = _write("""SELECT * FROM t WHERE a = '{"x":1}'::jsonb""", dialect)
-    assert '{"x":1}' in written and " = " in written
+    assert '{"x":1}' not in written
 
 
 @pytest.mark.parametrize("dialect", _ENGINES)

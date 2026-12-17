@@ -293,6 +293,13 @@ def stand_in_plan(**fields: Any) -> _Plan:
     return plan
 
 
+def live_read() -> dict[str, Any]:
+    """What a response-cache entry keeps of a statement read live in this process's region."""
+    from provisa.audit.provenance import read_from
+
+    return read_from(stand_in_plan())
+
+
 def engine_state(dialect: str = "duckdb", **fields: Any) -> SimpleNamespace:
     """The app state a source reader types its rows by: the bound engine's dialect (REQ-826)."""
     return SimpleNamespace(federation_engine=SimpleNamespace(dialect=dialect), **fields)
@@ -760,3 +767,15 @@ def served_build(base_url: str, name: str, role: str = "org_admin") -> str:
     )
     assert listed.status_code == 200, listed.text
     return build_of_table([mv["id"] for mv in listed.json()["data"]["mvList"]], name)
+
+
+def org_runtime_with(parts: dict[str, Any], **fields: Any):
+    """An ``OrgRuntime`` built from its fields, then given ``parts``: the parts of its governed
+    model by name (``roles``, ``held_entitlements`` ...). A part is no constructor field
+    (REQ-1914): it is set on the runtime once built, as a build puts it in force."""
+    from provisa.api.org_runtime import OrgRuntime
+
+    runtime = OrgRuntime(**fields)
+    for name, value in parts.items():
+        setattr(runtime, name, value)
+    return runtime

@@ -282,6 +282,37 @@ async def scan_template(demo: "PublishedDemo", org_id: str) -> list[str]:
     return []
 
 
+def demo_entities(config: Any) -> list[str]:
+    """The entities a demo's configuration declares on its terms (REQ-2281), by name."""
+    return [t.name.strip().lower() for t in config.glossary_terms if t.entity is not None]
+
+
+async def build_entities(config: Any, org_id: str) -> list[str]:
+    """Build every entity the demo's ``config`` declares, and their edges, in template ``org_id``
+    (REQ-2006, REQ-2281): its hubs, links and edges stand in the template's store, which each
+    sandbox is given (demo_sandbox.carry_landed_data). Nothing else builds them before the
+    entities' first interval has passed, and a sandbox opened meanwhile refused every read of one
+    as no registered table. Returns the entities not built, each with why; empty when every one is
+    or the demo declares none."""
+    from provisa.api._entity_tables import refresh_all, scan_book
+    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.entities.model import EntityRefused
+    from provisa.entities.runner import EntityRefreshFailed
+
+    names = demo_entities(config)
+    if not names:
+        return []
+    token = set_current_org(org_id)
+    try:
+        await refresh_all()
+        statuses = {name: scan_book().status(name) for name in names}
+    except (EntityRefreshFailed, EntityRefused) as exc:
+        return [str(exc)]
+    finally:
+        reset_current_org(token)
+    return [f"{name}: {s.error or s.state}" for name, s in statuses.items() if s.state != "built"]
+
+
 def demo_environments(directory: Path) -> list[dict[str, str]]:
     """The environments demo ``directory``'s setup.yaml creates (REQ-2053): each ``environment``
     step's ``{name, data_mode}``, in order; none when it has no setup.yaml."""
@@ -2130,6 +2161,14 @@ async def _prepare(demo: PublishedDemo, build: bool) -> bool:
 
     from provisa.api.demo_template_views import build_view, build_views
 
+    if not exporting:
+        # REQ-2281: its entities, before its views: a golden record's view reads its entity's hub.
+        failed_entities = await build_entities(template_seed(org_id), org_id)
+        if failed_entities:
+            log.error(
+                "demo template %s: entities not built: %s", demo.name, "; ".join(failed_entities)
+            )
+            return False
     if not exporting and not regional():
         # REQ-2006 (amended 2026-11-30): and every view a sandbox is handed built. Nothing else
         # builds them here: the replicas they read were copied from the bundle's seed, which is no

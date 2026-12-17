@@ -67,6 +67,20 @@ async def _setting(request: Request) -> JSONResponse:
     return JSONResponse({})
 
 
+async def _watcher(request: Request) -> JSONResponse:
+    """Stop this worker's watcher from reading the access stamps, as a stalled thread does, or let
+    it read again."""
+    from provisa.api.app import state
+    from provisa.auth import access_watch
+
+    watch = access_watch.of(state)
+    if (await request.json())["reads"]:
+        vars(watch).pop("_tick", None)
+    else:
+        vars(watch)["_tick"] = lambda _conns: None
+    return JSONResponse({})
+
+
 async def _scratch(_request: Request) -> JSONResponse:
     """The scratch tables the engine holds (REQ-1986)."""
     from provisa.api.app import state
@@ -108,6 +122,7 @@ _OWN = Router(
     [
         Route("/test/state", _state),
         Route("/test/hold", _hold),
+        Route("/test/watcher", _watcher, methods=["PUT"]),
         Route("/test/scratch", _scratch),
         Route("/test/signals", _signals),
         Route("/test/setting", _setting, methods=["PUT"]),

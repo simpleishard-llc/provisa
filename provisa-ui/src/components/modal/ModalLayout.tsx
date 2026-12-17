@@ -14,10 +14,12 @@
 // dialog first did). modalGuard.test.ts fails a file that renders Mantine's Modal itself, or a
 // dialog button outside the bar.
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Modal, type ModalProps } from "@mantine/core";
 import { PanelActionsContext, PanelNoticeContext } from "../list/panelActions";
 import { ModalEscapeContext, ModalFooterContext } from "./modalFooter";
+import { isFormContent } from "./formDialog";
+import { inPolly, POLLY_ATTR, POLLY_DIALOG_Z, POLLY_PANEL_SHARD } from "./pollyLayer";
 
 export interface ModalLayoutProps extends ModalProps {
   /** The dialog's content. A `FormFooter` anywhere inside it (in this file or a component it
@@ -36,6 +38,9 @@ export interface ModalLayoutProps extends ModalProps {
   /** The content meets the dialog's edges: the body has no inset of its own (a canvas, a graph,
    *  a workbench that draws its own). The title and the bar keep theirs. */
   flush?: boolean;
+  /** A dialog Polly opens (her approval prompt): drawn above her panel, and part of her, so the
+   *  dialog beneath ignores clicks and keys in it (REQ-2277, amended 2026-12-16). */
+  polly?: boolean;
 }
 
 function join(...names: (string | undefined | false)[]): string {
@@ -43,10 +48,17 @@ function join(...names: (string | undefined | false)[]): string {
 }
 
 /**
- * A modal dialog: Mantine's Modal (focus trap, `role="dialog"`, Escape and overlay dismissal,
- * focus restored on close), with a scrolling body and a fixed button bar. It takes every prop
- * Mantine's Modal takes; `padding` sets the inset of both the body and the bar. The bar is not
- * drawn while no button is in it.
+ * A modal dialog: Mantine's Modal (focus trap, `role="dialog"`, focus restored on close), with a
+ * scrolling body and a fixed button bar. It takes every prop Mantine's Modal takes; `padding` sets
+ * the inset of both the body and the bar. The bar is not drawn while no button is in it.
+ *
+ * REQ-2277 (amended 2026-12-16), done here once for every dialog:
+ * - A form dialog (its content holds a field, `isFormContent`) never closes on a click outside it:
+ *   only Cancel, its close button or Escape close it. A confirmation or a picker still closes on
+ *   an outside click unless it says `closeOnClickOutside={false}`.
+ * - Polly sits above the dialog (pollyLayer.ts): a click in her lands on her, not on the overlay;
+ *   Escape pressed in her is hers; the dialog's scroll lock lets her scroll; the focus trap moves
+ *   focus only on Tab from the dialog's own edge, so she keeps focus and typing.
  */
 export function ModalLayout({
   children,
@@ -56,14 +68,55 @@ export function ModalLayout({
   // Mantine Modal's own default for the prop, stated here so the footer knows whether Cancel's
   // Esc hint is true (REQ-2369); it is passed on unchanged.
   closeOnEscape = true,
+  // Mantine Modal's own default, read here when the overlay is clicked.
+  closeOnClickOutside = true,
+  polly = false,
+  overlayProps,
+  removeScrollProps,
   ...rest
 }: ModalLayoutProps) {
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
+  const scroll = useRef<HTMLDivElement | null>(null);
+  const root = useRef<HTMLDivElement | null>(null);
   const own = typeof classNames === "object" && classNames !== null ? classNames : {};
+  const { opened, onClose } = rest;
+
+  // Escape is handled here, not by Mantine, so a key pressed in Polly (her panel or a dialog she
+  // opened) does not close a dialog beneath her. Mantine's check is kept: not while composing, and
+  // not from an element that stops it (`data-mantine-stop-propagation`).
+  useEffect(() => {
+    if (!opened || !closeOnEscape) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      const target = event.target;
+      if (target instanceof Element) {
+        if (target.getAttribute("data-mantine-stop-propagation") === "true") return;
+        if (inPolly(target) && !(root.current?.contains(target) ?? false)) return;
+      }
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, { capture: true });
+    return () => window.removeEventListener("keydown", onKey, { capture: true });
+  }, [opened, closeOnEscape, onClose]);
+
   return (
     <Modal
       {...rest}
-      closeOnEscape={closeOnEscape}
+      ref={root}
+      {...(polly ? { [POLLY_ATTR]: "dialog", zIndex: rest.zIndex ?? POLLY_DIALOG_Z } : {})}
+      closeOnEscape={false}
+      closeOnClickOutside={false}
+      overlayProps={{
+        ...overlayProps,
+        onClick: (event) => {
+          overlayProps?.onClick?.(event);
+          if (closeOnClickOutside && !isFormContent(scroll.current)) onClose();
+        },
+      }}
+      removeScrollProps={{
+        ...removeScrollProps,
+        shards: [...(removeScrollProps?.shards ?? []), POLLY_PANEL_SHARD],
+      }}
       classNames={{
         ...own,
         content: join("modal-layout__content", own.content),
@@ -77,6 +130,7 @@ export function ModalLayout({
           <ModalFooterContext.Provider value={bar}>
             <ModalEscapeContext.Provider value={closeOnEscape}>
               <div
+                ref={scroll}
                 className={join(
                   "modal-layout__scroll",
                   fill && "modal-layout__scroll--fill",

@@ -27,7 +27,7 @@ def act_for(monkeypatch: Any, state: Any = None, principal: str = "alice") -> No
         return {}
 
     monkeypatch.setenv("PROVISA_MCP_PRINCIPAL", principal)
-    monkeypatch.setattr(local_principal, "_in_org", _member)
+    monkeypatch.setattr(local_principal, "in_org", _member)
     monkeypatch.setattr(local_principal, "_provider_attributes", _supplied)
     if state is not None and not hasattr(state, "idp_entitlements"):
         state.idp_entitlements = {}  # as the real state: the mirror, empty until a sign-in

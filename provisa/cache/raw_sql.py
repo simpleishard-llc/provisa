@@ -87,7 +87,7 @@ _ORIGIN = b"provisa.cache.origin"
 _TYPES = b"provisa.cache.column_types"
 _NAMES = b"provisa.cache.column_names"
 _FORMATS = b"provisa.cache.wire_formats"
-# Rows-origin only: the type oid PostgreSQL gave each column, where it ran the statement (REQ-2190).
+# The type oid PostgreSQL gave each column, where it ran the statement (REQ-2190).
 _OIDS = b"provisa.cache.column_type_oids"
 # Rows-origin only: the columns that held a Decimal, which Flight reads as it reads a live row
 # stream's (runtime_support.arrow_array_for_rows) whatever form row_batch kept them in.
@@ -112,11 +112,18 @@ _READERS: dict[str, tuple[str, str]] = {
     "trino": ("provisa.executor.trino_flight", "trino_rows"),
     "oracle": ("provisa.executor.drivers.oracle_arrow", "oracle_rows"),
     "clickhouse": ("provisa.executor.drivers.clickhouse", "typed_rows"),
+    "postgres": ("provisa.federation.pg_runtime", "postgres_rows"),
 }
 _READER_OF = {function: name for name, function in _READERS.items()}
-# The engines whose rows are read from another Arrow form than their Arrow clients are streamed:
+# The readers whose batches are not what an Arrow encoder writes the miss's rows as: the PostgreSQL
+# engine's cast ADBC read holds an int4 as 64 bits, a numeric as its text, a timetz as text, where
+# its rows (psycopg2's) are an int4, a Decimal, a time. A hit on such an entry is its rows, by that
+# reader, with the type oids the miss described (REQ-1867).
+_ANSWERED_AS_ROWS = frozenset({"postgres"})
+# The engines and sources whose rows are read from another Arrow form than their Arrow clients are streamed:
 # what gives the batches the rows are read from in that form.
 _STREAMED_AS: dict[str, tuple[str, str]] = {
+    "duckdb": ("provisa.executor.drivers.duckdb_arrow", "client_export"),
     "duckdb-engine": ("provisa.executor.drivers.duckdb_arrow", "client_export"),
 }
 
@@ -222,6 +229,55 @@ def _of_schema(schema: pa.Schema, batches: Iterator[Any]) -> Iterator[Any]:
         close = getattr(batches, "close", None)
         if close is not None:
             close()
+
+
+def decimal_text_as_doubles(
+    schema: pa.Schema, batches: Iterator[Any], column_types: list[str] | None
+) -> tuple[pa.Schema, Iterator[Any]]:  # REQ-1867, REQ-1961
+    """An engine's Arrow stream with each column it gives as the exact text of a decimal of no
+    stated size, and that no registration typed (``declared_arrow_stream``), as floating point:
+    what the rows of such a column are typed as (``arrow_array_for_rows``), by way of the same
+    text. The PostgreSQL engine's ADBC read gives a numeric so (``pg_runtime.run_arrow_read``);
+    its registered decimals were read exact from that text."""
+    from provisa.federation.runtime_support import _UNSIZED_DECIMAL
+
+    def _text(t: pa.DataType) -> bool:
+        storage = t.storage_type if isinstance(t, pa.BaseExtensionType) else t
+        return pa.types.is_string(storage) or pa.types.is_large_string(storage)
+
+    doubles = [
+        i
+        for i, field in enumerate(schema)
+        if column_types is not None
+        and _UNSIZED_DECIMAL.match(column_types[i])
+        and _text(field.type)
+    ]
+    if not doubles:
+        return schema, batches
+    floating = pa.schema(
+        [
+            field.with_type(pa.float64()) if i in doubles else field
+            for i, field in enumerate(schema)
+        ],
+        metadata=schema.metadata,
+    )
+
+    def _as_doubles() -> Iterator[Any]:
+        try:
+            for batch in batches:
+                columns = list(batch.columns)
+                for i in doubles:
+                    column = columns[i]
+                    if isinstance(column, pa.ExtensionArray):
+                        column = column.storage
+                    columns[i] = column.cast(pa.float64())
+                yield pa.RecordBatch.from_arrays(columns, schema=floating)
+        finally:
+            close = getattr(batches, "close", None)
+            if close is not None:
+                close()
+
+    return floating, _as_doubles()
 
 
 def _encode(schema: pa.Schema, batches: Iterable[pa.RecordBatch], meta: dict[bytes, Any]) -> bytes:
@@ -394,6 +450,13 @@ def entry_as_result(entry: CacheEntry) -> QueryResult:
     from provisa.federation.runtime_support import arrow_type_name
 
     table = entry.table
+    if entry.rows_reader is not None and entry.rows_reader[0] in _ANSWERED_AS_ROWS:
+        return QueryResult(
+            rows=_reader(entry.rows_reader)(table),
+            column_names=list(table.column_names),
+            column_types=entry.column_types,
+            column_type_oids=entry.column_type_oids,
+        )
     if entry.rows_reader is not None:
         return ArrowResult(table, entry.column_types, to_rows=_reader(entry.rows_reader))
     held_text = [i for i in entry.decimal_columns if pa.types.is_string(table.schema.field(i).type)]
@@ -437,6 +500,8 @@ def entry_as_arrow(entry: CacheEntry, shape: list[tuple[str, str]] | None) -> pa
         if entry.rows_reader is not None:
             schema, batches = streamed_form(schema, batches, entry.rows_reader[0])
         schema, batches = declared_arrow_stream(schema, batches, shape)
+        # As Flight's ENGINE terminal streamed the miss (server._as_declared_arrow).
+        schema, batches = decimal_text_as_doubles(schema, batches, entry.column_types)
         return pa.Table.from_batches(list(batches), schema=schema)
     names = list(table.column_names)
     declared = entry.column_types if entry.column_types is not None else [None] * len(names)
@@ -533,8 +598,8 @@ class _Target:
     org_id: str | None
     ttl: int
     table_ids: set[int]
-    # The replicas the statement's rows were read from, asked once the stream has drained.
-    replicas: Callable[[], list[dict[str, str]]]
+    # What the statement's rows were read from, asked once the stream has drained.
+    read: Callable[[], dict[str, Any]]
 
 
 class ResponseCacheTee:
@@ -602,7 +667,9 @@ class ResponseCacheTee:
             to_rows = stream._to_rows
             return rewrapped(
                 stream,
-                lambda batches: self._arrow(schema, batches, column_types, to_rows),
+                lambda batches: self._arrow(
+                    schema, batches, column_types, to_rows, column_type_oids
+                ),
                 on_release=_releaser(stream),
             )
 
@@ -626,7 +693,11 @@ class ResponseCacheTee:
             self._keep(table, table.num_rows)
             self._finished(
                 lambda kept: encode_arrow_entry(
-                    table.schema, table.to_batches(), result.column_types, to_rows=result._to_rows
+                    table.schema,
+                    table.to_batches(),
+                    result.column_types,
+                    to_rows=result._to_rows,
+                    column_type_oids=result.column_type_oids,
                 )
             )
             return
@@ -662,11 +733,16 @@ class ResponseCacheTee:
         batches: Iterable[Any],
         column_types: list[str] | None,
         to_rows: _Rows,
+        column_type_oids: list[int] | None,
     ) -> Iterator[Any]:
         for batch in batches:
             self._keep(batch, batch.num_rows)
             yield batch
-        self._finished(lambda kept: encode_arrow_entry(schema, kept, column_types, to_rows=to_rows))
+        self._finished(
+            lambda kept: encode_arrow_entry(
+                schema, kept, column_types, to_rows=to_rows, column_type_oids=column_type_oids
+            )
+        )
 
     # -- store ---------------------------------------------------------------------------------
 
@@ -689,7 +765,7 @@ class ResponseCacheTee:
             ttl=t.ttl,
             table_ids=t.table_ids,
             org_id=t.org_id,
-            replicas=[t.replicas()],
+            reads=[t.read()],
         )
 
 
@@ -701,9 +777,9 @@ def new_tee(
     table_ids: set[int],
     bound: int,
     run: Callable[[Coroutine[Any, Any, Any]], Any] | None,
-    replicas: Callable[[], list[dict[str, str]]],
+    read: Callable[[], dict[str, Any]],
 ) -> ResponseCacheTee:
-    return ResponseCacheTee(_Target(store, key, org_id, ttl, table_ids, replicas), bound, run)
+    return ResponseCacheTee(_Target(store, key, org_id, ttl, table_ids, read), bound, run)
 
 
 __all__ = [

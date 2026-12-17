@@ -45,7 +45,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, case, insert, literal, or_, select, update
+from sqlalchemy import and_, case, func, insert, literal, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from provisa.core.schema_org import materialized_views as _definitions
@@ -230,10 +230,12 @@ async def commit_refresh(
     input_version: str | None,
     definition_version: str | None,
     snapshot_id: str | None,
+    unchanged: bool = False,
 ) -> bool:
     """Fenced commit: finalize the shared row ONLY while this instance still owns a live
     lease. Returns False when the lease was lost — the caller must DISCARD its result rather
-    than let a stale writer clobber a newer refresh."""
+    than let a stale writer clobber a newer refresh. ``unchanged``: the refresh found nothing to
+    build, so the rows stay those of the build recorded before it (``built_at``)."""
     now = datetime.now(UTC)
     stmt = (
         update(_mvt)
@@ -245,6 +247,7 @@ async def commit_refresh(
         .values(
             status="fresh",
             last_refresh_at=now,
+            built_at=func.coalesce(_mvt.c.built_at, now) if unchanged else now,
             row_count=row_count,
             last_error=None,
             materialized_input_version=input_version,
@@ -294,12 +297,15 @@ async def record_build(
     row_count: int | None = None,
     error: str | None = None,
     definition_version: str | None = None,
+    unchanged: bool = False,
 ) -> None:
     """Record on this region's ``mv_build_state`` row a build of ``mv_id`` the event loop ran
     (REQ-1922): it is the region's one builder of the view, so no lease is taken. A build is
     ``fresh`` as of now, with its rows when known (``row_count`` None keeps those recorded) and the
     definition they were built from (``definition_version``, None for one that failed); one
-    that failed is ``stale`` with ``error``, keeping when it was last built. Another region reads
+    that failed is ``stale`` with ``error``, keeping when it was last built. One that found nothing
+    to build (``unchanged``) is fresh with the rows of the build before it, which keeps its time
+    (``built_at``). Another region reads
     the row to know whether the view's copy here is built (``query_residency.read_home_view``)."""
     from provisa.core import process_region
 
@@ -307,12 +313,34 @@ async def record_build(
     if error is not None:
         values.update(status="stale", last_error=error)
     else:
-        values.update(status="fresh", last_refresh_at=datetime.now(UTC), last_error=None)
+        now = datetime.now(UTC)
+        values.update(status="fresh", last_refresh_at=now, last_error=None)
+        if not unchanged:
+            values["built_at"] = now
         values["materialized_definition_version"] = definition_version
         if row_count is not None:
             values["row_count"] = row_count
     async with store.acquire() as conn:
         await conn.upsert(_mvt, values, index_elements=["mv_id"])
+        if unchanged:
+            # A view whose first build had nothing to write was built by it.
+            await conn.execute_core(
+                update(_mvt)
+                .where(_mvt.c.mv_id == mv_id, _mvt.c.built_at.is_(None))
+                .values(built_at=values["last_refresh_at"])
+            )
+
+
+async def built_at(store: Database, mv_ids: list[str]) -> dict[str, datetime]:
+    """When the build each of ``mv_ids``' stored rows are from completed, by this region's record;
+    a view it records no build of is left out (REQ-1920)."""
+    async with store.acquire() as conn:
+        rows = await conn.execute_core(
+            select(_mvt.c.mv_id, _mvt.c.built_at).where(
+                _mvt.c.mv_id.in_(sorted(mv_ids)), _mvt.c.built_at.is_not(None)
+            )
+        )
+    return {r.mv_id: r.built_at for r in rows.fetchall()}
 
 
 async def stored_version(store: Database, mv_id: str) -> str | None:

@@ -39,6 +39,7 @@ from provisa.transpiler import (
     duckdb_quantified,
     function_macros,
     json_standard,
+    null_order,
     opengauss_bytea_like,
     opengauss_regexp,
     pg_forms_enum,
@@ -80,10 +81,12 @@ from provisa.transpiler.pg_literals import (
     array_inputs,
     duckdb_eras,
     exact_inputs,
+    numeric_operands,
     postgres_literals_tree,
 )
 from provisa.transpiler.pg_input_refusals import refuse_past_inputs
 from provisa.transpiler.polyfill.duckdb_literals import refuse_past_stamps
+from provisa.transpiler import row_sample
 from provisa.transpiler.row_fields import answered_rows_named
 from provisa.transpiler.to_char import to_char_tree
 from provisa.transpiler.typed_columns import TYPED_DIALECTS, ColumnTypes, typed
@@ -2759,6 +2762,10 @@ def _lowered(
         room = TIGHT if target_dialect in ("trino", "presto", "athena") else ROOM
         tree = exact_inputs(said, tree, room)
         said, before = _said_now(tree, said, before)
+    if target_dialect == "clickhouse":
+        # REQ-2171 (issue #429): a decimal literal computed or compared in as PostgreSQL's numeric.
+        tree = numeric_operands(said, tree)
+        said, before = _said_now(tree, said, before)
     # REQ-2320: the standard's JSON functions, before the steps that read what their forms call.
     tree = json_standard.resolved(said, tree, target_dialect)
     said, before = _said_now(tree, said, before)
@@ -2792,6 +2799,9 @@ def _lowered(
         from provisa.compiler.sql_rewrite import write_target_unaliased
 
         tree = write_target_unaliased(tree)
+    if row_sample.mentioned(said):
+        # REQ-478: a per-row sample, on a dialect whose writer has none, as a per-row filter.
+        tree = row_sample.rows_sampled(tree, target_dialect)
     tree = row_numbers.ordered(said, tree, target_dialect)  # REQ-2405
     said, before = _said_now(tree, said, before)
     tree = _every_match_unflagged(said, tree, target_dialect)
@@ -2915,6 +2925,8 @@ def _lowered(
         # REQ-2236: last, so a lower() or upper() any step wrote folds every letter as PostgreSQL's
         # does, in the form the ClickHouse product (engine_kind) runs.
         tree = clickhouse_case_fold.folded(tree, engine_kind)
+    # REQ-2404: after every step that writes an ORDER BY or a relation it reads.
+    tree = null_order.plain_keys(tree, target_dialect)
     if json_build_object:
         if target_dialect != "postgres":
             raise ValueError(f"json_build_object is PostgreSQL's; the target is {target_dialect}")

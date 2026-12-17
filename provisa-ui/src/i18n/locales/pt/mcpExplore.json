@@ -1,6 +1,5 @@
 {
   "mcpExplore": {
-    "title": "MCP",
     "intro": "Converse com um assistente de IA que explora o catálogo e executa SQL para você por meio das ferramentas MCP governadas que os agentes externos usam.",
     "roleNote": "Atuando como função: {{role}}",
     "noRole": "(sem função)",

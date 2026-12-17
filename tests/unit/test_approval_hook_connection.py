@@ -8,7 +8,7 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The webhook and unix socket approval hooks keep their connections between calls (REQ-203,
+"""The webhook (over HTTP or TLS) and unix socket approval hooks keep their connections between calls (REQ-203,
 REQ-2404), and no approval is lost, assumed or taken for another question's.
 
 Each test asks a real HTTP service on this machine, and each call runs on an event loop of its
@@ -20,9 +20,12 @@ from __future__ import annotations
 
 import json
 import os
+import datetime
+import ipaddress
 import shutil
 import socket
 import socketserver
+import ssl
 import tempfile
 import threading
 import time
@@ -46,9 +49,12 @@ class _Service:
     """An approval service. ``answer(user, nth)`` is what it says to the ``nth`` question of one
     connection: the body to answer, or None to end the connection without answering. Each answer
     names its question unless ``names_question`` is off. ``sends``, when set, writes what the
-    service sends to a question itself: ``sends(connection, user, question_id, nth)``."""
+    service sends to a question itself: ``sends(connection, user, question_id, nth)``. With
+    ``tls``, a certificate and its key in PEM, it is served over TLS."""
 
-    def __init__(self, unix: bool, address: Any = None) -> None:
+    def __init__(
+        self, unix: bool, address: Any = None, tls: tuple[bytes, bytes] | None = None
+    ) -> None:
         self.answer: Callable[[str, int], dict | None] = lambda user, nth: {"approved": True}
         self.sends: Callable[[socket.socket, str, str, int], None] | None = None
         self.names_question = True
@@ -58,7 +64,15 @@ class _Service:
         self.ids: list[str] = []
         self.cookies: list[str | None] = []
         self._open: list[socket.socket] = []
-        self._dir = tempfile.mkdtemp(prefix="hook") if unix and address is None else None
+        self._dir = tempfile.mkdtemp(prefix="hook") if (unix and address is None) or tls else None
+        secured: ssl.SSLContext | None = None
+        if tls is not None:
+            secured = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            files = [os.path.join(str(self._dir), name) for name in ("c.pem", "k.pem")]
+            for path, pem in zip(files, tls, strict=True):
+                with open(path, "wb") as out:
+                    out.write(pem)
+            secured.load_cert_chain(*files)
         service = self
 
         class _Handler(BaseHTTPRequestHandler):
@@ -110,14 +124,21 @@ class _Service:
             def handle_error(self, request, client_address) -> None:
                 pass  # a caller that stopped waiting
 
+            def get_request(self) -> tuple[socket.socket, Any]:
+                connection, client = super().get_request()
+                if secured is None:
+                    return connection, client
+                return secured.wrap_socket(connection, server_side=True), client
+
         if address is None:
             address = os.path.join(str(self._dir), "s") if unix else ("127.0.0.1", 0)
         self._server = _Server(address, _Handler)
         self.address = self._server.server_address
+        scheme = "http" if tls is None else "https"
         self.where = (
             {"type": "unix_socket", "socket_path": self.address}
             if unix
-            else {"type": "webhook", "url": f"http://127.0.0.1:{self.address[1]}/evaluate"}
+            else {"type": "webhook", "url": f"{scheme}://127.0.0.1:{self.address[1]}/evaluate"}
         )
         threading.Thread(target=self._server.serve_forever, args=(0.01,), daemon=True).start()
 
@@ -144,6 +165,52 @@ def unix(request) -> bool:
 @pytest.fixture
 def service(unix):
     served = _Service(unix)
+    yield served
+    served.remove()
+
+
+def _self_signed() -> tuple[bytes, bytes]:
+    """A certificate for 127.0.0.1 and its key, in PEM."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(hours=1))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]),
+            critical=False,
+        )
+        .sign(key, hashes.SHA256())
+    )
+    return (
+        cert.public_bytes(serialization.Encoding.PEM),
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        ),
+    )
+
+
+@pytest.fixture(params=["webhook", "unix", "tls"])
+def any_service(request, monkeypatch: pytest.MonkeyPatch):
+    """A service over HTTP, a unix socket or TLS; over TLS the hook trusts its certificate."""
+    tls = _self_signed() if request.param == "tls" else None
+    if tls is not None:
+        trusted = ssl.create_default_context(cadata=tls[0].decode())
+        monkeypatch.setattr(approval_hook.httpx, "create_ssl_context", lambda: trusted)
+    served = _Service(request.param == "unix", tls=tls)
     yield served
     served.remove()
 
@@ -409,17 +476,17 @@ def _first_then_own(service: _Service, kind: str) -> None:
 
 
 @pytest.mark.parametrize("fallback", ["allow", "deny"])
-def test_a_second_answer_after_the_next_question_went_out_is_a_failed_answer(service, fallback):
+def test_a_second_answer_after_the_next_question_went_out_is_not_used(any_service, fallback):
+    """It names ann's question, on bob's kept connection: as one naming none, it is not used, that
+    connection is closed, and bob's question is asked once more on a new one. Bob gets his own
+    answer, never ann's approval or filter, nor the fallback's."""
+    service = any_service
     _first_then_own(service, "again")
     hook = _hook(service, fallback=fallback)
     assert _ask(hook, "ann") == ApprovalResponse(**_ANNS)
-    said = _ask(hook, "bob")
-    assert (said.approved, said.additional_filter) == (fallback == "allow", None)
-    assert said.reason.startswith(f"fallback {fallback}")
-    assert _failures(hook) == 1
-    # That connection is closed: the next question is asked on another.
     assert _ask(hook, "bob") == ApprovalResponse(**_BOBS)
-    assert service.connections == 2
+    assert (service.connections, service.asked) == (2, ["ann", "bob", "bob"])
+    assert _failures(hook) == 0
 
 
 @pytest.mark.parametrize("fallback", ["allow", "deny"])
@@ -450,7 +517,10 @@ def test_a_service_that_returns_no_id_gets_a_new_connection_each_time(
 
 
 @pytest.mark.parametrize("fallback", ["allow", "deny"])
-def test_an_answer_naming_another_question_is_a_failed_answer(service, fallback):
+def test_an_answer_naming_another_question_on_a_new_connection_is_a_failed_answer(
+    any_service, fallback
+):
+    service = any_service
     service.sends = lambda connection, user, question, nth: connection.sendall(
         _message(_ANNS, "0" * len(question))
     )

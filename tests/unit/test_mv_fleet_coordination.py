@@ -36,6 +36,7 @@ from provisa.mv.coordination import (
     claim_refresh,
     commit_refresh,
     ensure_mv_row,
+    record_build,
     release_refresh,
     renew_lease,
 )
@@ -478,3 +479,42 @@ async def test_a_view_naming_another_region_is_never_claimed_or_recorded_here(
     async with us.acquire() as conn:
         assert (await conn.execute_core(select(MVT))).fetchall() == []
     assert "names region 'eu'" in (reg.get(MV_ID).last_error or "")
+
+
+@pytest.mark.asyncio
+async def test_a_build_is_dated_when_its_rows_were_written_not_when_found_unchanged(store):
+    """REQ-1920: a read of the view's stored rows is recorded with when their build completed. A
+    refresh that finds nothing to build leaves that time, by the claim and by the event loop."""
+
+    async def committed(**said) -> None:
+        assert await claim_refresh(
+            store, MV_ID, INST_A, target_input_version=None, definition_version="d1"
+        )
+        assert await commit_refresh(
+            store,
+            MV_ID,
+            INST_A,
+            row_count=1,
+            input_version=None,
+            definition_version="d1",
+            snapshot_id=None,
+            **said,
+        )
+
+    async def dates():
+        row = await _row(store)
+        return row["built_at"], row["last_refresh_at"]
+
+    await committed()
+    built, refreshed = await dates()
+    assert built == refreshed
+    for unchanged in (
+        lambda: committed(unchanged=True),
+        lambda: record_build(store, MV_ID, unchanged=True),
+        lambda: record_build(store, MV_ID, error="refused"),
+    ):
+        await unchanged()
+        assert (await dates())[0] == built
+    assert (await dates())[1] > refreshed
+    await record_build(store, MV_ID, row_count=2)
+    assert (await dates())[0] > built

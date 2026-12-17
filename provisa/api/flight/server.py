@@ -2627,7 +2627,7 @@ class ProvisaFlightServer(
     def _as_declared_arrow(self, plan, stream) -> tuple[Any, Any]:  # REQ-1961
         """A governed read's answer as ``(schema, record batches)``, each registered column as the
         type the model declares for it (the statement's result shape, kept with the plan)."""
-        from provisa.cache.raw_sql import arrow_client_stream
+        from provisa.cache.raw_sql import arrow_client_stream, decimal_text_as_doubles
         from provisa.codesource.columns import BATCH
         from provisa.executor.result import is_arrow
         from provisa.federation.runtime_support import (
@@ -2641,7 +2641,8 @@ class ProvisaFlightServer(
             # to its registered type and a lossy cast refused naming the column -- never rebuilt
             # from rows.
             schema, batches = arrow_client_stream(stream)
-            return declared_arrow_stream(schema, batches, shape)
+            schema, batches = declared_arrow_stream(schema, batches, shape)
+            return decimal_text_as_doubles(schema, batches, stream.column_types)
         # REQ-2131: a column transform's answered batches are passed on as each is answered, not
         # gathered into larger record batches.
         sized = {"batch_rows": BATCH} if plan.columns is not None else {}

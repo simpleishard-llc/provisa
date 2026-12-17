@@ -420,8 +420,13 @@ def arrow_batches_from_rows(
     the schema is LOCKED from the first batch (pyarrow type inference) and every later batch is cast
     to it, so all record batches share one schema. An incompatible later value (e.g. a column that was
     all-``NULL`` in the first batch but typed afterward) raises loudly rather than silently corrupting.
-    A zero-row result yields a null type for such a column."""
+    A zero-row result types such a column from the column type its driver described, by the
+    one rule (``core.catalog_types.column_arrow_type``), as an uncached read of it is typed; a
+    column with no described type, or one neither vocabulary names, has nothing to type it by
+    and is Arrow null."""
     import pyarrow as pa
+
+    from provisa.core.catalog_types import column_arrow_type
 
     def _to_batch(rows: list[tuple], schema: Any | None) -> Any:
         cols = [[r[i] for r in rows] for i in range(len(names))]
@@ -448,8 +453,13 @@ def arrow_batches_from_rows(
     names = result.column_names
     targets = read_targets(names, shape)
     if not first_rows:
+        # REQ-1961: a column nothing describes has no type to give it: Arrow null, as before.
+        described = result.column_types or [None] * len(names)
         empty = pa.schema(
-            [pa.field(n, pa.null() if t is None else t) for n, t in zip(names, targets)]
+            [
+                pa.field(n, t if t is not None else column_arrow_type(d) or pa.null())
+                for n, t, d in zip(names, targets, described)
+            ]
         )
         return empty, iter(())
     first_batch = _to_batch(first_rows, None)

@@ -11,14 +11,16 @@
 """The steward's decisions on a draft (REQ-2179): edit, accept, merge, reject.
 
 Accepting a draft adds its term to the glossary (a Concept, in the scan's domains) with its
-definition, and each variant kept as a synonym becomes a term SYNONYM_OF it. Merging a draft into
+definition, and each variant kept as a synonym becomes a term SYNONYM_OF it. The term a library
+document's draft becomes, or is merged into, carries the Defined tag citing each section of the
+document that defines it (:mod:`.defined`, REQ-2208). Merging a draft into
 a glossary term makes the draft's name and its kept variants synonyms of that term, and gives the
 term the draft's definition only when the steward says so. A synonym already in the glossary is
 linked, not added again. Who may make each change is the router's question (the glossary's
 curation rules, REQ-1591/REQ-1592), asked before any of these run.
 """
 
-# Requirements: REQ-2179
+# Requirements: REQ-2179, REQ-2208
 
 from __future__ import annotations
 
@@ -27,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 
 from provisa.core.repositories import glossary as glossary_repo
-from provisa.term_finding import queue
+from provisa.term_finding import defined, queue
 from provisa.term_finding.scan import normal
 
 if TYPE_CHECKING:
@@ -84,6 +86,19 @@ async def existing_terms(
         if term_id is not None:
             out[name] = term_id
     return out
+
+
+async def _tag_defined(
+    conn: Connection, found: queue.DraftRow, term_id: int, by: str | None
+) -> None:
+    """REQ-2179, REQ-2208 (amended 2026-12-16): the term a library document's draft became or was
+    merged into carries Defined, citing each section of the document that defines it
+    (:mod:`.defined`). A table's scan has no document, and tags nothing."""
+    held_scan = await queue.scan(conn, found.scan_id)
+    assert held_scan is not None  # a draft's scan exists (FK)
+    if held_scan.document_id is None:
+        return
+    await defined.tag_defined(conn, term_id, held_scan.document_id, found.payload["passages"], by)
 
 
 async def _link_synonym(
@@ -146,6 +161,7 @@ async def accept(
     for name in kept_synonyms(found):
         if name != found.name:
             await _link_synonym(conn, name, term_id, domains)
+    await _tag_defined(conn, found, term_id, by)
     await queue.decide(conn, found.id, queue.ACCEPTED, term_id=term_id, by=by)
     return term_id
 
@@ -169,6 +185,7 @@ async def merge(
         if found.definition is None:
             raise ReviewRefused(f"draft {found.id} ({found.name!r}) has no definition to use")
         await glossary_repo.set_definition(conn, target_id, found.definition)
+    await _tag_defined(conn, found, target_id, by)
     await queue.decide(conn, found.id, queue.MERGED, term_id=target_id, by=by)
 
 

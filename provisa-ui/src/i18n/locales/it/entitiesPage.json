@@ -205,6 +205,7 @@
         "column": "{{column}} (alias di due nomi)",
         "mention": "Testo analizzato"
       }
-    }
+    },
+    "definedTitle": "Definito in"
   }
 }

@@ -318,11 +318,15 @@ fn text(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(s.as_bytes());
 }
 
-fn str_text(v: &PyVal, out: &mut Vec<u8>) {
+/// The text a value is sent as in a column of text: a nested one (a struct, a map, a list) is its
+/// JSON, as a column of its own type is sent (REQ-589).
+fn str_text(v: &PyVal, out: &mut Vec<u8>) -> R<()> {
     match v {
         PyVal::Str(s) => text(out, s),
+        PyVal::List(_) | PyVal::Tuple(_) | PyVal::Dict(_) => json_text(v, out)?,
         _ => text(out, &str_of(v)),
     }
+    Ok(())
 }
 
 fn struct_error(what: &str) -> EncErr {
@@ -735,14 +739,17 @@ pub fn interval_parts(v: &PyVal) -> R<(i64, i64, i64)> {
     }
 }
 
-/// json.dumps(value) (default separators, ensure_ascii, allow_nan).
-pub fn json_dumps(v: &PyVal, out: &mut Vec<u8>) -> R<()> {
+/// The value as JSON: json.dumps' separators, and each value PostgreSQL's to_json form of it: a
+/// number its digits, one that is not finite its text, a date or timestamp in ISO form with its
+/// era, any other value its type's own text.
+pub fn json_text(v: &PyVal, out: &mut Vec<u8>) -> R<()> {
     match v {
         PyVal::None => text(out, "null"),
         PyVal::Bool(b) => text(out, if *b { "true" } else { "false" }),
         PyVal::Int(n) => text(out, itoa::Buffer::new().format(*n)),
         PyVal::BigInt(d) => text(out, d),
-        PyVal::Float(x) => crate::fmt_num::float_repr(*x, out),
+        PyVal::Float(x) => json::float(*x, out),
+        PyVal::Dec(d) if d.special == DecSpecial::Finite => numeric_out(d, out),
         PyVal::Str(s) => json::string(s, out),
         PyVal::List(items) | PyVal::Tuple(items) => {
             out.push(b'[');
@@ -750,7 +757,7 @@ pub fn json_dumps(v: &PyVal, out: &mut Vec<u8>) -> R<()> {
                 if k > 0 {
                     text(out, ", ");
                 }
-                json_dumps(item, out)?;
+                json_text(item, out)?;
             }
             out.push(b']');
         }
@@ -760,21 +767,57 @@ pub fn json_dumps(v: &PyVal, out: &mut Vec<u8>) -> R<()> {
                 if k > 0 {
                     text(out, ", ");
                 }
-                match key {
-                    PyVal::Str(s) => json::string(s, out),
-                    PyVal::Float(_) | PyVal::Int(_) | PyVal::BigInt(_) | PyVal::Bool(_) | PyVal::None => {
-                        out.push(b'"');
-                        json_dumps(key, out)?;
-                        out.push(b'"');
-                    }
-                    _ => return Err(type_error("keys must be str, int, float, bool or None, not", key)),
+                let mut name = Vec::new();
+                json_text(key, &mut name)?;
+                if name.first() == Some(&b'"') {
+                    out.extend_from_slice(&name);
+                } else {
+                    json::string(utf8(&name)?, out); // a key that is no string: the text of it
                 }
                 text(out, ": ");
-                json_dumps(value, out)?;
+                json_text(value, out)?;
             }
             out.push(b'}');
         }
-        _ => return Err(type_error("Object of this type is not JSON serializable", v)),
+        _ => {
+            let mut said = Vec::new();
+            member_text(v, &mut said)?;
+            json::string(utf8(&said)?, out);
+        }
+    }
+    Ok(())
+}
+
+fn utf8(b: &[u8]) -> R<&str> {
+    std::str::from_utf8(b).map_err(|e| EncErr::Value(e.to_string()))
+}
+
+/// What the string to_json makes of a value says.
+fn member_text(v: &PyVal, out: &mut Vec<u8>) -> R<()> {
+    match v {
+        PyVal::Date { inf, .. } | PyVal::DateTime(pyval::DateTime { inf, .. }) if *inf != 0 => {
+            text(out, if *inf > 0 { "infinity" } else { "-infinity" });
+        }
+        PyVal::Date { days, .. } => text(out, &pyval::dated(*days, "")),
+        PyVal::Past { iso, .. } => text(out, iso),
+        PyVal::DateTime(d) if d.tz != pyval::TzRepr::Clock => {
+            let mut rest = vec![b'T'];
+            temporal::clock_text(clock_of_day(d), &mut rest);
+            let mut zone = String::new();
+            if let Some(east) = d.offset {
+                pyval::push_iso_offset(&mut zone, east);
+            }
+            text(&mut rest, &zone);
+            text(out, &pyval::dated(d.local.div_euclid(DAY_US) as i64, utf8(&rest)?));
+        }
+        PyVal::Time(_) | PyVal::DateTime(_) => clock_of(v, out)?,
+        PyVal::TimeDelta(_) | PyVal::PdTimedelta(Some(_)) | PyVal::Interval(_) => {
+            let (months, days, micros) = interval_parts(v)?;
+            temporal::interval_text(months, days, micros, out);
+        }
+        PyVal::Dec(d) => numeric_out(d, out),
+        PyVal::Bytes(_) => convert(Bv::Bytes, false, v, out)?,
+        _ => text(out, &str_of(v)),
     }
     Ok(())
 }
@@ -786,9 +829,11 @@ fn bytes_of(v: &PyVal) -> R<&[u8]> {
     }
 }
 
-/// The value as the converters that read str(value) take it.
-fn s(v: &PyVal) -> String {
-    str_of(v)
+/// The value as the converters that read its text take it.
+fn s(v: &PyVal) -> R<String> {
+    let mut said = Vec::new();
+    str_text(v, &mut said)?;
+    Ok(utf8(&said)?.to_string())
 }
 
 /// Writes `v` (not None) as `bv` in text or binary.
@@ -797,8 +842,7 @@ pub fn convert(bv: Bv, binary: bool, v: &PyVal, out: &mut Vec<u8>) -> R<()> {
     match (bv, binary) {
         (Bv::Null, _) => Err(EncErr::Type("'NoneType' object has no attribute 'encode'".into())),
         (Bv::Unknown, _) => {
-            str_text(v, out);
-            Ok(())
+            str_text(v, out)
         }
         (Bv::Array, _) => {
             // "{" + ",".join(v) + "}"
@@ -824,8 +868,7 @@ pub fn convert(bv: Bv, binary: bool, v: &PyVal, out: &mut Vec<u8>) -> R<()> {
             Ok(())
         }
         (Bv::Int2 | Bv::Int4 | Bv::Int8 | Bv::Oid, false) => {
-            str_text(v, out);
-            Ok(())
+            str_text(v, out)
         }
         (Bv::Int2, true) => to_bytes(v, 2, true, out),
         (Bv::Int4, true) => to_bytes(v, 4, true, out),
@@ -847,14 +890,13 @@ pub fn convert(bv: Bv, binary: bool, v: &PyVal, out: &mut Vec<u8>) -> R<()> {
         (Bv::Numeric, false) => {
             match v {
                 PyVal::Dec(d) => numeric_out(d, out),
-                _ => str_text(v, out),
+                _ => str_text(v, out)?,
             }
             Ok(())
         }
         (Bv::Numeric, true) => numeric_send(&to_decimal(v)?, out),
         (Bv::Text, _) | (Bv::Xml, _) | (Bv::Name, _) | (Bv::PgNodeTree, _) | (Bv::Refcursor, _) => {
-            str_text(v, out);
-            Ok(())
+            str_text(v, out)
         }
         (Bv::Bytes, false) => {
             const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -973,7 +1015,7 @@ pub fn convert(bv: Bv, binary: bool, v: &PyVal, out: &mut Vec<u8>) -> R<()> {
             }
             match v {
                 PyVal::Str(s) => text(out, s),
-                _ => json_dumps(v, out)?,
+                _ => json_text(v, out)?,
             }
             Ok(())
         }
@@ -983,7 +1025,7 @@ pub fn convert(bv: Bv, binary: bool, v: &PyVal, out: &mut Vec<u8>) -> R<()> {
                 PyVal::Str(t) => out.extend_from_slice(t.as_bytes()),
                 PyVal::Uuid(b) => uuid_text(b, out),
                 PyVal::Bytes(b) => uuid_text(&sixteen(b)?, out),
-                _ => uuid_text(&uuid_bytes(&s(v))?, out),
+                _ => uuid_text(&uuid_bytes(&s(v)?)?, out),
             }
             Ok(())
         }
@@ -991,28 +1033,28 @@ pub fn convert(bv: Bv, binary: bool, v: &PyVal, out: &mut Vec<u8>) -> R<()> {
             match v {
                 PyVal::Uuid(b) => out.extend_from_slice(b),
                 PyVal::Bytes(b) => out.extend_from_slice(&sixteen(b)?),
-                _ => out.extend_from_slice(&uuid_bytes(&s(v))?),
+                _ => out.extend_from_slice(&uuid_bytes(&s(v)?)?),
             }
             Ok(())
         }
         (Bv::Inet, false) => {
             match v {
                 PyVal::Inet(a) => inet_out(a, false, out),
-                _ => str_text(v, out),
+                _ => str_text(v, out)?,
             }
             Ok(())
         }
         (Bv::Cidr, false) => {
             match v {
                 PyVal::Inet(a) => inet_out(a, true, out),
-                _ => str_text(v, out),
+                _ => str_text(v, out)?,
             }
             Ok(())
         }
         (Bv::Inet | Bv::Cidr, true) => {
             let a = match v {
                 PyVal::Inet(a) if bv == Bv::Inet => *a,
-                _ => parse_address(&s(v), bv == Bv::Cidr)?,
+                _ => parse_address(&s(v)?, bv == Bv::Cidr)?,
             };
             let len = if a.v6 { 16 } else { 4 };
             out.extend_from_slice(&[if a.v6 { 3 } else { 2 }, a.bits, (bv == Bv::Cidr) as u8, len]);
@@ -1020,11 +1062,10 @@ pub fn convert(bv: Bv, binary: bool, v: &PyVal, out: &mut Vec<u8>) -> R<()> {
             Ok(())
         }
         (Bv::MacAddr | Bv::MacAddr8, false) => {
-            str_text(v, out);
-            Ok(())
+            str_text(v, out)
         }
         (Bv::MacAddr, true) => {
-            let raw = mac_bytes(&s(v))?;
+            let raw = mac_bytes(&s(v)?)?;
             if raw.len() != 6 {
                 return Err(EncErr::Value("not a macaddr".into()));
             }
@@ -1032,7 +1073,7 @@ pub fn convert(bv: Bv, binary: bool, v: &PyVal, out: &mut Vec<u8>) -> R<()> {
             Ok(())
         }
         (Bv::MacAddr8, true) => {
-            let mut raw = mac_bytes(&s(v))?;
+            let mut raw = mac_bytes(&s(v)?)?;
             if raw.len() == 6 {
                 raw.splice(3..3, [0xff, 0xfe]);
             }
@@ -1053,15 +1094,14 @@ pub fn convert(bv: Bv, binary: bool, v: &PyVal, out: &mut Vec<u8>) -> R<()> {
                 Ok(())
             }
             _ => {
-                str_text(v, out);
-                Ok(())
+                str_text(v, out)
             }
         },
         (Bv::Point, true) => {
             let (x, y) = match v {
                 PyVal::List(items) | PyVal::Tuple(items) => point_parts(items)?,
                 _ => {
-                    let t = s(v);
+                    let t = s(v)?;
                     let t = t
                         .trim_matches(crate::is_py_space)
                         .trim_matches(|c| c == '(' || c == ')');
@@ -1122,13 +1162,12 @@ pub fn convert(bv: Bv, binary: bool, v: &PyVal, out: &mut Vec<u8>) -> R<()> {
             | Bv::JsonPath,
             false,
         ) => {
-            str_text(v, out);
-            Ok(())
+            str_text(v, out)
         }
-        (Bv::Line | Bv::Circle, true) => shape_binary(&s(v), 3, out),
-        (Bv::Lseg | Bv::Box, true) => shape_binary(&s(v), 4, out),
+        (Bv::Line | Bv::Circle, true) => shape_binary(&s(v)?, 3, out),
+        (Bv::Lseg | Bv::Box, true) => shape_binary(&s(v)?, 4, out),
         (Bv::Path, true) => {
-            let t = s(v);
+            let t = s(v)?;
             let values = floats(&t)?;
             let closed = t.trim_matches(crate::is_py_space).starts_with('(');
             out.push(closed as u8);
@@ -1139,7 +1178,7 @@ pub fn convert(bv: Bv, binary: bool, v: &PyVal, out: &mut Vec<u8>) -> R<()> {
             Ok(())
         }
         (Bv::Polygon, true) => {
-            let values = floats(&s(v))?;
+            let values = floats(&s(v)?)?;
             pack_int((values.len() / 2) as i128, 4, true, out)?;
             for x in values {
                 out.extend_from_slice(&x.to_be_bytes());
@@ -1150,20 +1189,20 @@ pub fn convert(bv: Bv, binary: bool, v: &PyVal, out: &mut Vec<u8>) -> R<()> {
             "geometry and geography are sent in text format only".into(),
         )),
         (Bv::Int4Range | Bv::Int8Range | Bv::NumRange | Bv::TsRange | Bv::TstzRange | Bv::DateRange, true) => {
-            range_binary(bv, &s(v), out)
+            range_binary(bv, &s(v)?, out)
         }
-        (Bv::Int4Multirange, true) => multirange_binary(Bv::Int4Range, &s(v), out),
-        (Bv::Int8Multirange, true) => multirange_binary(Bv::Int8Range, &s(v), out),
-        (Bv::NumMultirange, true) => multirange_binary(Bv::NumRange, &s(v), out),
-        (Bv::TsMultirange, true) => multirange_binary(Bv::TsRange, &s(v), out),
-        (Bv::TstzMultirange, true) => multirange_binary(Bv::TstzRange, &s(v), out),
-        (Bv::DateMultirange, true) => multirange_binary(Bv::DateRange, &s(v), out),
-        (Bv::Bit | Bv::VarBit, true) => bit_binary(&s(v), out),
-        (Bv::TsVector, true) => crate::tsearch::tsvector_send(&s(v), out),
-        (Bv::TsQuery, true) => crate::tsearch::tsquery_send(&s(v), out),
+        (Bv::Int4Multirange, true) => multirange_binary(Bv::Int4Range, &s(v)?, out),
+        (Bv::Int8Multirange, true) => multirange_binary(Bv::Int8Range, &s(v)?, out),
+        (Bv::NumMultirange, true) => multirange_binary(Bv::NumRange, &s(v)?, out),
+        (Bv::TsMultirange, true) => multirange_binary(Bv::TsRange, &s(v)?, out),
+        (Bv::TstzMultirange, true) => multirange_binary(Bv::TstzRange, &s(v)?, out),
+        (Bv::DateMultirange, true) => multirange_binary(Bv::DateRange, &s(v)?, out),
+        (Bv::Bit | Bv::VarBit, true) => bit_binary(&s(v)?, out),
+        (Bv::TsVector, true) => crate::tsearch::tsvector_send(&s(v)?, out),
+        (Bv::TsQuery, true) => crate::tsearch::tsquery_send(&s(v)?, out),
         (Bv::TextOnly(name), true) => Err(EncErr::Value(format!("{name} is sent in text format only"))),
         (Bv::Char, true) => {
-            for c in s(v).chars() {
+            for c in s(v)?.chars() {
                 let u = c as u32;
                 if u > 0xff {
                     return Err(EncErr::Value("'latin-1' codec can't encode character".into()));
@@ -1173,7 +1212,7 @@ pub fn convert(bv: Bv, binary: bool, v: &PyVal, out: &mut Vec<u8>) -> R<()> {
             Ok(())
         }
         (Bv::Tid, true) => {
-            let t = s(v);
+            let t = s(v)?;
             let parts: Vec<&str> = t.trim_matches(|c| c == '(' || c == ')').split(',').collect();
             if parts.len() != 2 {
                 return Err(EncErr::Value("not enough values to unpack".into()));
@@ -1184,7 +1223,7 @@ pub fn convert(bv: Bv, binary: bool, v: &PyVal, out: &mut Vec<u8>) -> R<()> {
         (Bv::Xid | Bv::Cid, true) => int_bytes(to_int(v)?, 4, false, out),
         (Bv::Xid8, true) => int_bytes(to_int(v)?, 8, false, out),
         (Bv::Snapshot, true) => {
-            let t = s(v);
+            let t = s(v)?;
             let parts: Vec<&str> = t.split(':').collect();
             if parts.len() != 3 {
                 return Err(EncErr::Value("not enough values to unpack".into()));
@@ -1204,8 +1243,7 @@ pub fn convert(bv: Bv, binary: bool, v: &PyVal, out: &mut Vec<u8>) -> R<()> {
         }
         (Bv::JsonPath, true) => {
             out.push(1);
-            str_text(v, out);
-            Ok(())
+            str_text(v, out)
         }
         (Bv::PgLsn, false) => {
             let p = lsn_position(v)?;
@@ -1233,7 +1271,7 @@ pub fn convert(bv: Bv, binary: bool, v: &PyVal, out: &mut Vec<u8>) -> R<()> {
                     match key {
                         Some(0) => text(out, "-"),
                         Some(k) if table.contains_key(&k) => text(out, &table[&k]),
-                        _ => str_text(v, out),
+                        _ => str_text(v, out)?,
                     }
                 }
             }
@@ -1454,7 +1492,7 @@ fn lsn_position(v: &PyVal) -> R<i128> {
         PyVal::Int(n) => Ok(*n),
         PyVal::Bool(b) => Ok(*b as i128),
         _ => {
-            let t = s(v);
+            let t = s(v)?;
             let parts: Vec<&str> = t.split('/').collect();
             if parts.len() != 2 {
                 return Err(EncErr::Value("not enough values to unpack".into()));

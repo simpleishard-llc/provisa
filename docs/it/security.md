@@ -557,6 +557,21 @@ Mappatura dei ruoli: claim di identità → ruolo Provisa tramite regole configu
 
 Un superutente configurato in `provisa.yaml` (nome utente più una password da un segreto d'ambiente) riceve sempre il ruolo admin e tutte le capacità, qualunque sia il provider configurato, un percorso di bootstrap per la configurazione iniziale.
 
+### Quando una modifica ha effetto {: #when-a-change-takes-hold }
+
+Togliere un'assegnazione di ruolo, un'appartenenza, un account o un token di accesso personale vale per ogni nuova richiesta entro 5 secondi dal salvataggio. Lo stesso vale per una modifica che concede accesso. È uguale su ogni superficie, worker e istanza, e nessuna impostazione lo cambia.
+
+- **Le richieste già in esecuzione** terminano con i diritti con cui sono iniziate.
+- **Le connessioni pgwire e Bolt aperte** vengono controllate prima di ogni istruzione. Una connessione i cui ruoli sono cambiati prosegue con quelli che il suo utente detiene ora e mantiene le sue istruzioni preparate. Un risultato o un cursore che stava ancora leggendo termina con un errore che lo dice; eseguite di nuovo l'istruzione. Una connessione il cui account, token, appartenenza o ruolo nominato non esiste più viene chiusa con "not permitted".
+- **Un risultato recuperato a parti** viene ricontrollato quando una richiesta successiva chiede altre righe (un `Execute` di pgwire dopo un `Sync`, un `FETCH` da un cursore).
+- **Le sottoscrizioni e i sink Kafka in esecuzione** controllano l'accesso del loro proprietario ogni 30 secondi.
+- **Un worker che non riesce a raggiungere il control plane** per 5 secondi rifiuta le richieste finché non ci riesce. A una connessione aperta viene detto di riprovare, e resta aperta. Le viene detto lo stesso mentre il suo worker carica un ruolo creato pochi istanti prima.
+- **Un'assegnazione o un token con una scadenza** termina in quell'istante. Una connessione pgwire o Bolt aperta che ha effettuato l'accesso con un token (un token di accesso personale, un token di sessione di Provisa o quello di un provider di identità) viene chiusa alla sua istruzione successiva dopo la scadenza del token, e l'errore dice che è scaduto. Una password non scade.
+
+La definizione stessa di un ruolo e i suoi filtri di riga fanno parte del modello. Una loro modifica si applica quando ogni worker carica il modello, entro l'[intervallo di ricaricamento delle impostazioni](environments.md#changing-the-model-of-a-running-server).
+
+Gli account presso un provider di identità esterno appartengono a quel provider. Disattivarne uno lì blocca l'accesso successivo. Una connessione pgwire o Bolt già aperta prosegue finché non scade il token con cui ha effettuato l'accesso o, se ha usato una password, finché non si disconnette. Un token di sessione funziona finché non scade. Per fermare l'uno o l'altro prima, rimuovete in Provisa l'appartenenza o le assegnazioni dell'utente.
+
 ### Superfici e credenziali {: #surfaces-and-credentials }
 
 Ogni superficie autentica chi chiama tramite lo stesso provider, quindi una credenziale che funziona su una funziona su tutte, ovunque il protocollo abbia posto per portarla.
@@ -608,6 +623,8 @@ Le sostituzioni per protocollo seguono la stessa denominazione delle impostazion
 ### Versioni TLS {: #tls-versions }
 
 Ogni listener che Provisa termina (l'API HTTP e la UI, pgwire, Bolt, MCP, gRPC e Arrow Flight) accetta TLS 1.2 e TLS 1.3 e rifiuta TLS 1.0 e 1.1. Provisa non imposta alcuna versione di protocollo né elenco di cifrari propri. I listener HTTP, pgwire e Bolt usano i valori predefiniti server del modulo `ssl` di Python (minimo TLS 1.2). gRPC e Arrow Flight usano i valori predefiniti di gRPC (minimo TLS 1.2). Le versioni non sono configurabili.
+
+**Modifica prevista al listener HTTP.** Un listener HTTP compilato viene distribuito con Provisa ma è disattivato, quindi HTTPS si comporta come descritto sopra. Una release successiva lo attiva. Da allora, l'API HTTP e la UI rifiutano un client TLS 1.2 che offre solo suite di cifratura DHE o CBC. Un client TLS 1.2 avrà bisogno di una suite ECDHE con AES-GCM o ChaCha20-Poly1305. I client TLS 1.3 non sono interessati, e nemmeno gli altri listener.
 
 ### Limitazione degli accessi {: #login-throttling }
 
@@ -773,9 +790,24 @@ L'hook scatta solo quando una query tocca una tabella o una sorgente incluse, qu
 
 | Configurazione | Effetto |
 | -------- | -------- |
-| `auth.approval_hook.scope: all` | Ogni query fa scattare l'hook |
+| `auth.approval_hook.scope: all` | Ogni tabella registrata attiva l'hook |
 | `sources[].approval_hook: true` | Tutte le tabelle di quella sorgente fanno scattare l'hook |
 | `tables[].approval_hook: true` | Quella tabella fa scattare l'hook |
+
+Il flag di una tabella o di una sorgente si imposta anche nella UI di amministrazione, come **Richiede approvazione**:
+
+- Per una tabella, nella sezione **API** del suo modulo. Richiede `table_registration`.
+- Per una sorgente, nella sezione **Governance** del suo modulo. Richiede `source_registration`.
+
+Il modulo della tabella indica quando il flag della sua sorgente o `scope: all` copre già la tabella. Entrambi i moduli indicano quando non è configurato alcun hook. Un flag impostato prima viene mantenuto e si applica non appena un hook è configurato. L'hook stesso si imposta solo nella configurazione.
+
+Un flag salvato ha effetto subito, come una configurazione applicata, e viene registrato nella cronologia delle modifiche. Nell'API di amministrazione è `approvalHook` su `tables`, `sources`, `updateTable`, `createSource`, `updateSource` e `updateSourceAllowedDomains`; vedere [Admin GraphQL](admin-graphql.md). Un salvataggio che lo omette mantiene il flag memorizzato, e null viene rifiutato.
+
+Una tabella coperta attiva l'hook su ogni protocollo, per letture e scritture, e quando viene letta tramite una vista. Per le righe inviate a `POST /data/ingest/{source}/{table}` si chiede prima che ne venga scritta alcuna. Per un'istruzione che non legge alcuna tabella registrata, come `SELECT 1`, non si chiede.
+
+Finché un hook è impostato, nulla di ciò che Provisa conserva riceve risposta senza chiedere. La ripetizione di un'istruzione preparata viene richiesta di nuovo, e così una richiesta la cui risposta è nella cache delle risposte. In un ambiente le cui mutazioni sono Reversible, per una mutazione si chiede una volta, come `mutation`. La lettura delle righe che modificherebbe ne fa parte, porta lo stesso filtro aggiunto e non viene richiesta di nuovo.
+
+La costruzione di una vista materializzata su una tabella coperta viene richiesta come `build`. La vostra policy deve consentire `build`. Se nega le operazioni che non conosce, quelle viste smettono di essere aggiornate e vengono lette tramite le loro definizioni.
 
 ### Protocolli {: #protocols }
 
@@ -808,10 +840,34 @@ message ApprovalRequest {
 message ApprovalResponse {
   bool approved = 1;
   string reason = 2;
+  string additional_filter = 3;  // a condition on the rows; empty for none
 }
 ```
 
 Il canale gRPC è persistente, con un canale per istanza di Provisa riutilizzato per tutte le chiamate a quell'endpoint dell'hook.
+
+#### Tenere aperta la connessione {: #keeping-the-connection-open }
+
+Ogni domanda inviata tramite `webhook` o `unix_socket` porta un nuovo id casuale nell'header `X-Provisa-Question-Id`. Restituitelo nello stesso header della risposta, e Provisa mantiene la connessione per le domande successive invece di aprirne una ogni volta. Per un servizio Flask, dove `is_allowed` è la vostra policy:
+
+```python
+@app.post("/evaluate")
+def evaluate():
+    return {"approved": is_allowed(request.json)}, {"X-Provisa-Question-Id": request.headers["X-Provisa-Question-Id"]}
+```
+
+Restituire l'header è facoltativo:
+
+| L'`X-Provisa-Question-Id` della risposta | Effetto |
+| -------- | -------- |
+| L'id della domanda | La risposta viene usata, e la connessione viene mantenuta |
+| Assente | La risposta viene usata, e la connessione viene chiusa |
+| Qualsiasi altro id, su una connessione mantenuta | La risposta non viene usata, la connessione viene chiusa, e Provisa ripone la domanda su una nuova connessione |
+| Qualsiasi altro id, su una nuova connessione | La risposta non viene usata, e si applica la policy `fallback` |
+
+Restituite l'id in ogni risposta o in nessuna, una volta e invariato: una risposta che lo ripete, o ne cambia maiuscole e minuscole, non nomina la domanda. Una risposta senza di esso su una connessione mantenuta non viene usata, e Provisa ripone la domanda su una nuova connessione. La ripone anche quando il servizio ha chiuso una connessione mantenuta prima di rispondere, quindi il vostro servizio può vedere la stessa domanda due volte.
+
+Una connessione mantenuta non viene più usata dopo 30 secondi senza domande, o quando ha 60 secondi. Un cambio dell'indirizzo o del certificato del servizio viene notato entro quel tempo. Le autorità di certificazione di cui Provisa si fida vengono lette una volta, quindi riavviate Provisa dopo averle cambiate.
 
 ### Richiesta / risposta {: #request-response }
 
@@ -819,15 +875,62 @@ Tutti e tre i trasporti portano lo stesso payload:
 
 | Campo | Tipo | Descrizione |
 | ------- | ------ | ------------- |
-| `user` | string | Identità dell'utente autenticato |
-| `roles` | string[] | Ruoli Provisa dell'utente |
-| `tables` | string[] | Id delle tabelle referenziate nella query |
-| `columns` | string[] | Colonne selezionate nella query |
-| `operation` | string | `"query"` o `"mutation"`; `"command"` per una chiamata di comando |
+| `user` | string | L'utente autenticato; `anonymous` dove non è configurato alcun accesso (pgwire e Bolt danno il nome inviato dal client), o un lettore di sistema con nome per il lavoro del server stesso. Mai vuoto. Vedere [A nome di chi si chiede](#who-is-asked-as) |
+| `roles` | string[] | Il ruolo Provisa con cui agisce la richiesta |
+| `tables` | string[] | ID delle tabelle che la query legge o scrive, incluse le tabelle dietro una vista |
+| `columns` | string[] | Nomi registrati delle colonne che la query legge o scrive, incluse quelle usate solo in un filtro o in un ordinamento |
+| `operation` | string | `"query"`, `"mutation"`, `"build"` per la costruzione di una vista materializzata, o `"command"` per una chiamata di comando |
 | `command` | string | Il nome del comando per una chiamata di comando; vuoto per una query |
 | `arguments` | object | Gli argomenti con cui viene chiamato un comando; vuoto per una query |
 
-I trasporti webhook e socket Unix scambiano JSON, con `command` e `arguments` come chiavi. Su gRPC gli argomenti viaggiano come testo JSON `arguments_json`. La risposta deve includere `approved` (bool) e facoltativamente `reason` (string).
+I trasporti webhook e Unix socket scambiano JSON, con `command` e `arguments` come chiavi. Su gRPC gli argomenti viaggiano come testo JSON `arguments_json`. La risposta deve includere `approved` e può includere `reason` (string) e `additional_filter` (string). Solo il booleano JSON `true` approva. Qualsiasi altro valore, come `"true"` o `1`, è un rifiuto che lo dice, qualunque sia il valore di `fallback`. Anche un corpo che non è un oggetto JSON è un rifiuto.
+
+Una query negata viene rifiutata con 403 e il codice `data.approval_denied`. Il motivo è nel messaggio.
+
+### A nome di chi si chiede {: #who-is-asked-as }
+
+Spesso le righe vengono lette dopo che la richiesta che le voleva è terminata. `user` è allora la persona per cui avviene la lettura:
+
+- Ogni interrogazione di una query in tempo reale chiede a nome del suo sottoscrittore. Una persona che la vostra policy nega dopo la sottoscrizione non riceve altre righe. Ogni interrogazione compare anche nel log di audit delle query a nome di quella persona.
+- Una mutazione conservata in un ambiente Reversible chiede a nome della persona che l'ha inviata.
+- Il lavoro che una richiesta lascia in esecuzione in background, come un'esecuzione di discovery, chiede a nome della persona che lo ha avviato.
+- Un trigger pianificato chiede come `scheduler:<trigger id>`, e la relazione pianificata controlla come `scheduler:relationships:kind_checks`.
+
+Una lettura fatta per nessuna persona viene richiesta con un nome fisso, che la vostra policy può consentire o negare:
+
+| `user` | Che cosa viene letto |
+| -------- | -------- |
+| `system:view-refresh` | Le righe che una vista materializzata memorizza, per ogni lettore. Vale anche quando l'aggiornamento è stato avviato dalla richiesta di una persona |
+| `system:build-check` | Ciò che un controllo delle righe di una costruzione chiede al servizio di qualità dei dati di Provisa |
+| `system:live-output` | Le righe che una query in tempo reale invia a un topic Kafka configurato |
+| `system:profiler` | L'esecuzione pianificata di una sorgente Data Profiler |
+| `system:fake-checks` | I controlli pianificati di ciò che rivelano i valori fittizi |
+| `system:model-build` | Ciò che una costruzione del modello misura per le colonne mascherate con valori fittizi |
+| `system:metadata-export` | Gli esiti di qualità dei dati che una pubblicazione pianificata invia a un catalogo dati |
+| `system:demo-data` | I profili e le righe generate di una demo |
+| `system:startup` | La lettura che un worker fa prima di dichiararsi pronto |
+
+Una policy che consente solo gli utenti che conosce deve consentire questi nomi, altrimenti il lavoro si ferma dove l'hook copre una tabella. Un accesso il cui nome utente è uguale a uno di questi nomi viene giudicato come quel nome, quindi non assegnate un nome utente simile.
+
+Provisa non chiede mai con un `user` vuoto. Una lettura che non nomina né una persona né un lettore di sistema viene rifiutata e registrata come errore, anche se `fallback` è `allow`.
+
+### Filtri aggiunti {: #added-filters }
+
+`additional_filter` è una condizione SQL su una riga, come `region = 'east'`. Omettetela, o inviate `null`, per non aggiungerne nessuna.
+
+La condizione vale su ogni tabella coperta che l'istruzione legge o scrive, in ogni ramo, sottoquery e vista, e limita quali righe una scrittura può toccare. Ogni parte unita da `AND` viene applicata separatamente. Per applicare una parte a una sola tabella, qualificate le sue colonne con il nome registrato della tabella, con o senza il suo dominio: `orders.region = 'east'` o `sales.orders.region = 'east'`. Un alias che l'istruzione dà a una tabella non è un nome che il filtro può usare.
+
+Una tabella in una sottoquery del filtro è sempre la tabella registrata con quel nome. Una CTE o una tabella temporanea a cui il chiamante dà lo stesso nome non viene mai letta al suo posto. Scrivete il dominio, come in `sales.payments`, quando due domini hanno una tabella con lo stesso nome.
+
+La richiesta viene rifiutata quando il filtro non può valere:
+
+- A una tabella coperta nell'istruzione manca una colonna che il filtro legge, e il filtro non nomina la sua tabella. Con `scope: all` anche una vista è una tabella coperta.
+- Il filtro nomina una tabella che l'istruzione non legge.
+- Una tabella coperta viene letta tramite una vista servita dalle sue righe memorizzate: una vista bitemporale, una vista di una trasformazione di colonna o di un comando di codice, o una copia che un'altra regione conserva. Vale anche se l'istruzione legge la tabella anche direttamente.
+- Il filtro non è una condizione: un'istruzione, più istruzioni, un valore, un aggregato, o una condizione con un parametro come `$1`.
+- Una sottoquery nel filtro legge un nome che nessuna tabella registrata ha, o che ne ha più di una.
+- Una sottoquery nel filtro legge la riga esterna. `id IN (SELECT order_id FROM sales.payments)` funziona; `EXISTS (SELECT 1 FROM sales.payments p WHERE p.order_id = orders.id)` no.
+- La richiesta è un `build`, le cui righe vengono memorizzate per ogni lettore, o un `command`.
 
 ### Chiamate di comandi {: #command-calls }
 
@@ -835,7 +938,7 @@ Un comando con `requires_approval` impostato (l'interruttore **Richiede approvaz
 
 ```json
 {
-  "user": "analyst",
+  "user": "dana@example.com",
   "roles": ["analyst"],
   "tables": [],
   "columns": [],
@@ -848,7 +951,7 @@ Un comando con `requires_approval` impostato (l'interruttore **Richiede approvaz
 Due rifiuti, entrambi 403:
 
 - `functions.approval_unavailable`: nessun hook è configurato. A differenza di una query, un comando che richiede approvazione non passa mai senza di esso.
-- `functions.approval_denied`: l'hook ha risposto `approved: false`. Il motivo è nel messaggio.
+- `functions.approval_denied`: l'hook non ha approvato, oppure ha aggiunto un filtro, che un comando non può portare. Il motivo è nel messaggio.
 
 ### Timeout e fallback {: #timeout-and-fallback }
 
@@ -857,12 +960,16 @@ auth:
   approval_hook:
     type: grpc          # webhook | grpc | unix_socket
     url: "localhost:50051"
-    timeout_ms: 500     # default 5000
+    timeout_ms: 500     # default 500
     fallback: deny      # allow | deny — applied on timeout or error
-    scope: ""           # "" = use per-table/per-source flags; "all" = every query
+    scope: ""           # "" = use per-table/per-source flags; "all" = every registered table
 ```
 
-In caso di timeout o errore di trasporto si applica la policy `fallback`. Un circuit breaker (predefinito: aperto dopo 5 errori consecutivi, semi-aperto dopo 30 s) previene guasti a cascata dovuti a un endpoint dell'hook lento.
+In caso di timeout o di errore di trasporto si applica la policy `fallback`. Il timeout predefinito è 500 ms, quindi un hook che impiega di più a rispondere non ha risposto. Con `fallback: allow`, una tale richiesta viene allora eseguita come se l'hook l'avesse approvata, senza filtro aggiunto, anche se l'hook l'avrebbe negata. Impostate `timeout_ms` sopra la risposta più lenta che vi aspettate, oppure mantenete `fallback: deny`.
+
+Una richiesta ha anche un proprio limite di tempo, impostato per il protocollo da cui è arrivata. Se scade prima che l'hook abbia risposto, la richiesta termina con il suo timeout: la risposta tardiva non viene usata, e nemmeno la policy `fallback`.
+
+Un circuit breaker impedisce che un endpoint hook lento trattenga ogni richiesta. Si apre dopo 5 errori consecutivi, e mentre è aperto risponde la policy `fallback`. Dopo 30 secondi una chiamata viene lasciata passare come prova: se riesce il breaker si chiude, e se fallisce il breaker si apre per altri 30 secondi.
 
 ### Esempio di configurazione {: #configuration-example }
 

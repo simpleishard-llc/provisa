@@ -587,11 +587,12 @@ class TestSearchPage:
         from pathlib import Path
 
         from provisa.vector.text_runtime import KEY_UNREADABLE, KEYLESS, MASKED
+        from provisa.vector.text_search import FAILED, NOT_READY, TOO_SLOW
 
         words = (
             Path(__file__).resolve().parents[2] / "provisa-ui/src/api/searchText.ts"
         ).read_text()
-        for reason in (KEYLESS, KEY_UNREADABLE, MASKED):
+        for reason in (KEYLESS, KEY_UNREADABLE, MASKED, FAILED, TOO_SLOW, NOT_READY):
             assert f'"{reason}"' in words
 
 

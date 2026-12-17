@@ -343,15 +343,16 @@ async def test_a_copy_another_region_keeps_of_the_definition_of_now_is_read(
     node_in_us,
     held,
 ):
-    from provisa.federation.query_residency import read_home_views
+    from provisa.federation.query_residency import HomeView, read_home_views
 
     backend = region_views._Backend()
     state = region_views._state(eu_state_db, backend, monkeypatch)
-    await region_views._built(eu_state_db, datetime(2026, 10, 5, tzinfo=UTC))
+    built_at = datetime(2026, 10, 5, tzinfo=UTC)
+    await region_views._built(eu_state_db, built_at)
     (mv,) = state.mv_registry.all()
     await _record(eu_state_db, None if held is None else mv.definition.version)
 
-    assert await read_home_views(state, backend, [42]) == {"eu"}
+    assert await read_home_views(state, backend, [42]) == [HomeView("eu", mv.name, built_at)]
 
 
 # --- a worker on an older model -------------------------------------------------------------------

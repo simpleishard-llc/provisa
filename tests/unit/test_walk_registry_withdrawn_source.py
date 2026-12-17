@@ -152,6 +152,7 @@ def _production_source() -> SimpleNamespace:
         base_url=None,
         path=None,
         max_live_concurrency=None,
+        pool_max=10,  # REQ-1909: a source always carries its pool
         download_from=None,
         mapping={},
         federation_hints={},

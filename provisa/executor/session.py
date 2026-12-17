@@ -19,6 +19,8 @@ driver calls to this module so every ``isolated_sync()`` backend can yield the s
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 
 
@@ -35,24 +37,36 @@ class EngineSession:
     quotes its identifiers, and renders any literal, for that dialect. ``placeholder`` is the
     marker the connection's driver binds a value at; None means the backend that built this
     session declares none, and a caller then renders each value as a literal of ``dialect``.
+    ``cancellable(cursor)`` wraps each call on a cursor so the request's deadline cancels its
+    statement (REQ-1905); None where the backend gives none.
     """
 
-    def __init__(self, conn: Any, *, dialect: str, placeholder: str | None = None) -> None:
+    def __init__(
+        self,
+        conn: Any,
+        *,
+        dialect: str,
+        placeholder: str | None = None,
+        cancellable: Callable[[Any], AbstractContextManager[None]] | None = None,
+    ) -> None:
         self._conn = conn
         self._cursor: Any = None
         self.dialect = dialect
         self.placeholder = placeholder
+        self._cancellable = cancellable or (lambda _cursor: nullcontext())
 
     def execute(self, sql: str, params: list | None = None) -> "EngineSession":
         self._cursor = self._conn.cursor()
-        if params is None:
-            self._cursor.execute(sql)
-        else:
-            self._cursor.execute(sql, params)
+        with self._cancellable(self._cursor):
+            if params is None:
+                self._cursor.execute(sql)
+            else:
+                self._cursor.execute(sql, params)
         return self
 
     def fetchall(self) -> list:
-        return self._cursor.fetchall()
+        with self._cancellable(self._cursor):
+            return self._cursor.fetchall()
 
     def close(self) -> None:
         self._conn.close()

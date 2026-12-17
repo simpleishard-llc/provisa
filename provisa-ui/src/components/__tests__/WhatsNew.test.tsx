@@ -73,9 +73,6 @@ vi.mock("../../tour/useTour", () => ({
     available: false,
   }),
 }));
-vi.mock("../../context/subnavExtraSlot", () => ({
-  useSubnavExtraSlot: () => ({ setNode: vi.fn() }),
-}));
 vi.mock("../OrgSwitcher", () => ({ OrgSwitcher: () => null }));
 vi.mock("../EnvSwitcher", () => ({ EnvSwitcher: () => null }));
 vi.mock("../RoleSelector", () => ({ RoleSelector: () => null }));

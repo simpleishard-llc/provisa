@@ -517,7 +517,7 @@ def _restore_of(t: CHType) -> Restore | None:  # noqa: C901 — one branch per C
     if base == "Map":
         key = _restore_of(t.key_type) or _same
         item = _restore_of(t.value_type) or _same
-        return _nullable(lambda v: {key(k): item(i) for k, i in v})
+        return _nullable(lambda v: {key(k): item(i) for k, i in v.items()})
     if base == "Tuple":
         elements = [_restore_of(et) or _same for et in t.element_types]
         return _nullable(lambda v: tuple(r(e) for r, e in zip(elements, v.values(), strict=True)))

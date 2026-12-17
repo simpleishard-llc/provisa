@@ -84,17 +84,17 @@ describe("the sidebar's chips name every label and type (REQ-2376)", () => {
     expect(q).not.toMatch(WILDCARD);
   });
 
-  it("a type's chip labels both ends of each relationship of the type", () => {
+  it("a type's chip names both ends of each relationship of the type and returns them (REQ-2376)", () => {
     expect(relTypeQuery("KNOWS", LABELS, RELS)).toBe(
-      "MATCH (:Person)-[r:KNOWS]->(:Person) RETURN r LIMIT 25",
+      "MATCH (a:Person)-[r:KNOWS]->(b:Person) RETURN a, r, b LIMIT 25",
     );
   });
 
   it("a type served between several label pairs is one MATCH per pair", () => {
     const rels = [...RELS, rel("PARENT", "Person", "Person")];
     expect(relTypeQuery("PARENT", LABELS, rels)).toBe(
-      "MATCH (:Company)-[r:PARENT]->(:Company) RETURN r LIMIT 25\nUNION ALL\n" +
-        "MATCH (:Person)-[r:PARENT]->(:Person) RETURN r LIMIT 25",
+      "MATCH (a:Company)-[r:PARENT]->(b:Company) RETURN a, r, b LIMIT 25\nUNION ALL\n" +
+        "MATCH (a:Person)-[r:PARENT]->(b:Person) RETURN a, r, b LIMIT 25",
     );
   });
 
