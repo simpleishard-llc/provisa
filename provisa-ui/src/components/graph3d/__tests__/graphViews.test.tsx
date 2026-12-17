@@ -1,3 +1,13 @@
+// Copyright (c) 2026 SimpleIsHard LLC
+// Canary: 5ed98860-a565-4a28-9421-1620893b54c6
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
 // REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): beside Include parameterized tables, the context
 // graphs have an Include views checkbox, off by default. Off, a term's groundings are drawn
 // through base tables only: a view (a __derived__ table) is drawn only where one of its columns

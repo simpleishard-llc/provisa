@@ -1,13 +1,3 @@
-// Copyright (c) 2026 Kenneth Stott
-// Canary: ca997f67-6189-4515-ae85-a029b2bba2aa
-//
-// This source code is licensed under the Business Source License 1.1
-// found in the LICENSE file in the root directory of this source tree.
-//
-// NOTICE: Use of this software for training artificial intelligence or
-// machine learning models is strictly prohibited without explicit written
-// permission from the copyright holder.
-
 // REQ-2174 (EVERY LANE NODE INFORMS AND LINKS): a table's facts as the graph reads them, for its
 // hover card and detail panel.
 

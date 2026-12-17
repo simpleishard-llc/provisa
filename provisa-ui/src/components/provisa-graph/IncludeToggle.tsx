@@ -1,13 +1,3 @@
-// Copyright (c) 2026 Kenneth Stott
-// Canary: 02f8847a-a3b1-4508-b3b7-60d7793205e7
-//
-// This source code is licensed under the Business Source License 1.1
-// found in the LICENSE file in the root directory of this source tree.
-//
-// NOTICE: Use of this software for training artificial intelligence or
-// machine learning models is strictly prohibited without explicit written
-// permission from the copyright holder.
-
 // REQ-2174 (amended 2026-12-05 and 2026-12-17): a graph's Include checkbox -- parameterized
 // tables, views -- and how many it left out, so nothing is silently missing.
 

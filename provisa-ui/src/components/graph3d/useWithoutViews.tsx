@@ -1,13 +1,3 @@
-// Copyright (c) 2026 Kenneth Stott
-// Canary: aff949cd-fa99-4d74-898c-fbf4f96721d6
-//
-// This source code is licensed under the Business Source License 1.1
-// found in the LICENSE file in the root directory of this source tree.
-//
-// NOTICE: Use of this software for training artificial intelligence or
-// machine learning models is strictly prohibited without explicit written
-// permission from the copyright holder.
-
 // REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): the context graphs draw a term's groundings
 // through base tables only, and a view only where it computes a value, unless the viewer includes
 // views; the node the graph is centred on is always drawn. The checkbox, with how many views it

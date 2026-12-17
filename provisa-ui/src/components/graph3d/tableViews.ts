@@ -1,13 +1,3 @@
-// Copyright (c) 2026 Kenneth Stott
-// Canary: 888df404-6795-499a-80a0-4e73a4e611d8
-//
-// This source code is licensed under the Business Source License 1.1
-// found in the LICENSE file in the root directory of this source tree.
-//
-// NOTICE: Use of this software for training artificial intelligence or
-// machine learning models is strictly prohibited without explicit written
-// permission from the copyright holder.
-
 // REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): whether a table read is a view (a __derived__
 // table), and whether it or a column of it passes base columns through unchanged -- the meta
 // views' passes_through, which the server reads off the model's column lineage; the UI never
