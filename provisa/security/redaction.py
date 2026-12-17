@@ -629,8 +629,10 @@ def _prose_values(text: str) -> list[tuple[int, int]]:
             after_colon = False
         # A comma or a period after the word parts it from what follows: no value of it.
         parted = word.endswith((".", ","))
-        after_word = not parted and any(
-            m["marker"] is None for m in _CREDENTIAL_WORD.finditer(word)
+        after_word = (
+            not parted
+            and not _counts_tokens(text, start, end)
+            and any(m["marker"] is None for m in _CREDENTIAL_WORD.finditer(word))
         )
         bare = text[start:end].lower()
         after_mark = bare in _PROSE_VALUE_MARKS or (in_clause and bare.endswith("="))
@@ -667,7 +669,8 @@ def _sql_positions(text: str, *, line: bool) -> list[tuple[int, int]]:
     2026-12-16 after review 19)."""
     found: list[tuple[int, int]] = []
     unclosed = False
-    first_parts = _sql_parts(text)
+    prose = line
+    first_parts = _sql_parts(text, prose=prose)
     line = line and first_parts.open_from is None
     # MySQL has no dollar quote: a text that writes one is Postgres's from there on, and the MySQL
     # reading adds nothing past it.
@@ -678,7 +681,9 @@ def _sql_positions(text: str, *, line: bool) -> list[tuple[int, int]]:
         begin = 0
         while True:
             parts = (
-                first_parts if begin == 0 and not mysql else _sql_parts(text, begin, mysql=mysql)
+                first_parts
+                if begin == 0 and not mysql
+                else _sql_parts(text, begin, mysql=mysql, prose=prose)
             )
             spans = _sql_credential_positions(
                 text, parts, begin=begin, unclosed=not mysql, mysql=mysql, line=line
@@ -783,6 +788,12 @@ _MYSQL_PART = re.compile(
     r"|(?P<open>['\"])",
     re.DOTALL,
 )
+#: An apostrophe inside a word of prose (``model's``, ``can't``): a letter on each side. In a log
+#: line, an error message or a span attribute it opens no quoted value (REQ-2087, amended
+#: 2026-12-17); a kept statement is read as its dialect reads it.
+_APOSTROPHE = r"(?P<apostrophe>(?<=[^\W\d_])'(?=[^\W\d_]))|"
+_SQL_PROSE_PART = re.compile(_APOSTROPHE + _SQL_PART.pattern, re.DOTALL)
+_MYSQL_PROSE_PART = re.compile(_APOSTROPHE + _MYSQL_PART.pattern, re.DOTALL)
 
 
 class _Edges(NamedTuple):
@@ -872,18 +883,26 @@ class _Parts(NamedTuple):
     open_from: int | None
 
 
-def _sql_parts(text: str, begin: int = 0, *, mysql: bool = False) -> _Parts:
+def _sql_parts(text: str, begin: int = 0, *, mysql: bool = False, prose: bool = False) -> _Parts:
     """The string literals and the comments of the SQL statement ``text`` from ``begin``, up to a
     quote or a comment of it never closed, as Postgres reads them, or as MySQL does where
-    ``mysql`` (:data:`_MYSQL_PART`). One scan, so a statement costs in proportion to its length."""
+    ``mysql`` (:data:`_MYSQL_PART`); in ``prose`` (a log line, an error message, a span attribute)
+    an apostrophe inside a word opens nothing (:data:`_APOSTROPHE`). One scan, so a statement costs
+    in proportion to its length."""
+    if prose:
+        lexer = _MYSQL_PROSE_PART if mysql else _SQL_PROSE_PART
+    else:
+        lexer = _MYSQL_PART if mysql else _SQL_PART
     literals: list[_Literal] = []
     comments: list[tuple[int, int]] = []
     names: list[tuple[int, int]] = []
     running = 0  # how many ``/*!`` MySQL runs the code of are open
     at = begin
     while at < len(text):
-        for part in (_MYSQL_PART if mysql else _SQL_PART).finditer(text, at):
+        for part in lexer.finditer(text, at):
             kind, start, end = part.lastgroup, part.start(), part.end()
+            if kind == "apostrophe":
+                continue
             if kind == "escaped" or kind == "quote":
                 # A prefix (E, U&, X, B, N) is at most two characters before the quote.
                 opened = start + next(
@@ -1609,6 +1628,24 @@ _CREDENTIAL_WORD = re.compile(
     r"|(?i:passw|passphrase|pass(?![a-z])|pwd|(?<![a-z])pw(?![a-z])|secret|token"
     r"|(?:api|access|private|account|master|signing)[_.\- ]?key|credential)"
 )
+#: A count of model tokens: a number (``900``, ``1,000``), then at most one word saying which
+#: tokens it counts, then ``token`` or ``tokens`` (``900 tokens``, ``512 output tokens``).
+_COUNTED_TOKENS = re.compile(
+    r"(?i)(?<![\w$.,])\d[\d,.]*+[ \t]++(?:(?:input|output|prompt|completion|total|cached"
+    r"|reasoning)[ \t]++)?tokens?(?![\w$])"
+)
+
+
+def _counts_tokens(text: str, start: int, end: int) -> bool:
+    """Whether the bare word from ``start`` to ``end`` is ``token`` or ``tokens`` counting model
+    tokens (:data:`_COUNTED_TOKENS`): no credential's name, so it names no credential field and no
+    value follows it (REQ-2087, amended 2026-12-17: ``role analyst spent 900 tokens`` and ``held a
+    call to 512 output tokens`` are shown whole). Reads only the two words before it."""
+    if text[start:end].lower() not in ("token", "tokens"):
+        return False
+    # The number and its one word stand within the 64 characters before: no count is longer.
+    window = max(0, start - 64)
+    return any(m.end() == end for m in _COUNTED_TOKENS.finditer(text, window, end))
 
 
 def _credential_word_statements(
@@ -1660,6 +1697,8 @@ def _credential_word_statements(
             if literal is not None and _is_body(sql, literal):
                 at = max(at, region[1])
                 continue
+        if region is None and _counts_tokens(text, *_name_around(sql, word.start(), word.end())):
+            continue
         identifier = region is None or region[0] in sql.name_at
         if region is None:
             identifier = not _hyphenated(text, word.start(), word.end())
@@ -1957,6 +1996,7 @@ def _sql_credential_positions(
         (m.start(), m.end(), m.group().lower(), first, text[first : m.end()].lower(), True)
         for m in _TRIGGER.finditer(text, begin, sql.stop)
         for first in (_dotted_before(text, m.start(), begin),)
+        if not _counts_tokens(text, m.start(), m.end())
     ]
     for start, end in parts.names:
         if end <= sql.stop:
@@ -2814,6 +2854,8 @@ def _quotes_as_they_come(text: str, begin: int) -> list[tuple[int, int]]:
         return close
 
     for m in _TRIGGER.finditer(text, begin):
+        if _counts_tokens(text, m.start(), m.end()):
+            continue
         if m.group().lower() == "identified":
             ahead = _IDENTIFIED_AHEAD.match(text, m.end())
         elif _names_credential(text[_dotted_before(text, m.start(), begin) : m.end()].lower()):
