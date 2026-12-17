@@ -46,6 +46,7 @@ from typing import Any
 import sqlglot.expressions as exp
 
 from provisa.codesource.mutations import BATCH, key_select
+from provisa.core.domain_policy import trusted_mark
 
 
 @dataclass
@@ -348,7 +349,7 @@ def _by_key(write: exp.Expr, led: exp.With | None, key: list[str]) -> TwoStepWri
 
 
 #: The meta key of a value the write by key holds a column to, bound per statement (:func:`writes`).
-_HELD = "provisa_held"
+_HELD = trusted_mark("provisa_held")  # REQ-039: keyed, as every trusted mark is
 #: The prefix of the key read's name for a held column's value.
 _HELD_PREFIX = "__held_"
 

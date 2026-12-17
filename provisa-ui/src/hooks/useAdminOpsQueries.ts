@@ -25,6 +25,7 @@ import type {
   MaterializeStoreInfo,
   SystemHealth,
   ScheduledTask,
+  TriggerLoad,
 } from "../api/admin";
 import {
   MVList as MV_LIST_QUERY,
@@ -35,6 +36,7 @@ import {
   MaterializeStoreInfo as MATERIALIZE_STORE_INFO_QUERY,
   SystemHealth as SYSTEM_HEALTH_QUERY,
   ScheduledTasks as SCHEDULED_TASKS_QUERY,
+  TriggerLoad as TRIGGER_LOAD_QUERY,
   RefreshMv,
   ToggleMv,
   UpdateVersionLog,
@@ -134,6 +136,15 @@ export function useScheduledTasks() {
     { fetchPolicy: "cache-and-network" },
   );
   return { scheduledTasks: data?.scheduledTasks ?? [], loading, error, refetch };
+}
+/** REQ-2054 (TRIGGER LOAD): the load of the org's triggers over the last ``windowHours``, its top
+ * lists ranked by total time or CPU (``rankBy``). ``load`` is null until the first answer. */
+export function useTriggerLoad(windowHours: number, rankBy: "time" | "cpu") {
+  const { data, loading, error } = useQuery<{ triggerLoad: TriggerLoad }>(TRIGGER_LOAD_QUERY, {
+    variables: { windowHours, rankBy },
+    fetchPolicy: "cache-and-network",
+  });
+  return { load: data?.triggerLoad ?? null, loading, error };
 }
 export function useRefreshMV() {
   const [refreshMv, { loading }] = useMutation<{ refreshMv: MutationResult }>(RefreshMv, {

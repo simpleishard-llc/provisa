@@ -88,10 +88,32 @@ class PgBackend(NativeEngineBackend):
     def _driver_errors(
         self,
     ) -> tuple[tuple[type[BaseException], ...], tuple[type[BaseException], ...]]:
-        """REQ-778: psycopg2's own (PEP 249)."""
+        """REQ-778: psycopg2's own (PEP 249), and psycopg's, which a read lent a connection runs
+        on (:meth:`lent_read`)."""
+        import psycopg
+
         from provisa.federation.dbapi_errors import dbapi_errors
 
-        return dbapi_errors(psycopg2)
+        (connection, query), (lent_connection, lent_query) = (
+            dbapi_errors(psycopg2),
+            dbapi_errors(psycopg),
+        )
+        return (*connection, *lent_connection), (*query, *lent_query)
+
+    def lends(self, state: Any, statement: BoundStatement) -> bool:
+        """REQ-2404: whether ``statement`` is read on a connection the engine's read pool lends,
+        as a direct PostgreSQL read is (``PgFederationRuntime.lends``)."""
+        return self._runtime_for(state).lends(statement)
+
+    def lent_read(self, state: Any, statement: BoundStatement) -> Any:
+        """REQ-2404: ``statement`` (one :meth:`lends`) read as a direct PostgreSQL read is, each
+        table it reads attached first, as for every read (``_reading``)."""
+        return self._reading(state, statement).lent_read(statement)
+
+    def lent_pool(self, state: Any) -> Any:
+        """REQ-2404: the pool whose lender lends the compiled adapter the connections of a kept
+        read on this engine (``PgFederationRuntime.lent_pool``)."""
+        return self._runtime_for(state).lent_pool()
 
     def write_result_file(
         self, state: Any, statement: BoundStatement, output_format: str, path: str
