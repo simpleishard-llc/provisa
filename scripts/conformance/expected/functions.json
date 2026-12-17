@@ -14,8 +14,8 @@
    },
    "edge": {
     "served": 2009,
-    "wrong_answer": 2,
-    "engine_error": 91,
+    "wrong_answer": 0,
+    "engine_error": 93,
     "documented_limit": 0
    }
   },
@@ -29,8 +29,8 @@
    },
    "edge": {
     "served": 2005,
-    "wrong_answer": 2,
-    "engine_error": 91,
+    "wrong_answer": 0,
+    "engine_error": 93,
     "documented_limit": 0
    }
   },
@@ -97,13 +97,13 @@
   "greenplum": {
    "total": 3319,
    "base": {
-    "passed": 1839,
-    "wrong_answer": 149,
+    "passed": 1840,
+    "wrong_answer": 148,
     "engine_error": 469,
     "refused_by_name": 0
    },
    "edge": {
-    "served": 1631,
+    "served": 1632,
     "wrong_answer": 153,
     "engine_error": 55,
     "documented_limit": 0
@@ -157,13 +157,13 @@
   "opengauss": {
    "total": 3319,
    "base": {
-    "passed": 1630,
-    "wrong_answer": 211,
+    "passed": 1631,
+    "wrong_answer": 210,
     "engine_error": 619,
     "refused_by_name": 0
    },
    "edge": {
-    "served": 1216,
+    "served": 1217,
     "wrong_answer": 357,
     "engine_error": 57,
     "documented_limit": 0
@@ -217,13 +217,13 @@
   "sqlalchemy": {
    "total": 3319,
    "base": {
-    "passed": 2292,
-    "wrong_answer": 131,
+    "passed": 2293,
+    "wrong_answer": 130,
     "engine_error": 33,
     "refused_by_name": 0
    },
    "edge": {
-    "served": 2279,
+    "served": 2280,
     "wrong_answer": 13,
     "engine_error": 0,
     "documented_limit": 0
@@ -262,13 +262,13 @@
   "yugabytedb": {
    "total": 3319,
    "base": {
-    "passed": 2247,
-    "wrong_answer": 135,
+    "passed": 2248,
+    "wrong_answer": 134,
     "engine_error": 74,
     "refused_by_name": 0
    },
    "edge": {
-    "served": 2231,
+    "served": 2232,
     "wrong_answer": 10,
     "engine_error": 6,
     "documented_limit": 0
@@ -309,10 +309,10 @@
   {"case": "clickhouse-server::lseg_send(lseg)", "at": "edge", "kind": "engine_error", "calls": 2, "statement": "SELECT pg_catalog.\"lseg_send\"('[(0,0),(NaN,1)]'::lseg) AS v LIMIT 1001", "edge": "lseg special", "said": "ERROR:  lseg_in does not read this value", "sqlstate": "0A000", "postgres": "answers", "job": "FUNCTIONS-MAIN-REBASE2", "since": "2026-11-23"},
   {"case": "clickhouse-server::max(date)", "at": "edge", "kind": "engine_error", "calls": 4, "statement": "SELECT pg_catalog.\"max\"(c1) AS v FROM (VALUES ('4713-01-01 BC'::date), ('4713-01-01 BC'::date)) AS t(c1) LIMIT 1001", "edge": "date least", "said": "ERROR:  date_in() of \"4713-01-01 BC\" has no form on clickhouse: only an ISO date (YYYY-MM-DD) of 1900 to 2299 is read", "sqlstate": "0A000", "postgres": "answers", "job": "CH-STACK-REGEN", "since": "2026-11-28"},
   {"case": "clickhouse-server::max(timestamp with time zone)", "at": "edge", "kind": "engine_error", "calls": 1, "statement": "SELECT pg_catalog.\"max\"(c1) AS v FROM (VALUES ('294276-12-31 23:59:59.999999+00'::timestamp with time zone), ('294276-12-31 23:59:59.999999+00'::timestamp with time zone)) AS t(c1) LIMIT 1001", "edge": "timestamp with time zone greatest", "said": "ERROR:  max() of a timestamp past 294247-01-10 04:00:54.775806 has no exact form on clickhouse", "sqlstate": "XX000", "postgres": "answers", "job": "CH-STACK-REGEN", "since": "2026-11-28"},
-  {"case": "clickhouse-server::max(timestamp without time zone)", "at": "edge", "kind": "wrong_answer", "calls": 1, "statement": "SELECT pg_catalog.\"max\"(c1) AS v FROM (VALUES ('4713-01-01 00:00:00 BC'::timestamp without time zone), ('4713-01-01 00:00:00 BC'::timestamp without time zone)) AS t(c1) LIMIT 1001", "edge": "timestamp without time zone least", "said": "'4713-01-01 00:00:00+00 BC', PostgreSQL '4713-01-01 00:00:00 BC'", "job": "CLICKHOUSE-BC-TIMESTAMP", "since": "2026-12-14"},
+  {"case": "clickhouse-server::max(timestamp without time zone)", "at": "edge", "kind": "engine_error", "calls": 1, "statement": "SELECT pg_catalog.\"max\"(c1) AS v FROM (VALUES ('294276-12-31 23:59:59.999999'::timestamp without time zone), ('294276-12-31 23:59:59.999999'::timestamp without time zone)) AS t(c1) LIMIT 1001", "edge": "timestamp without time zone greatest", "said": "ERROR:  max() of a timestamp past 294247-01-10 04:00:54.775806 has no exact form on clickhouse", "sqlstate": "XX000", "postgres": "answers", "job": "CASCADE-518-CONFORMANCE", "since": "2026-12-16"},
   {"case": "clickhouse-server::min(date)", "at": "edge", "kind": "engine_error", "calls": 4, "statement": "SELECT pg_catalog.\"min\"(c1) AS v FROM (VALUES ('4713-01-01 BC'::date), ('4713-01-01 BC'::date)) AS t(c1) LIMIT 1001", "edge": "date least", "said": "ERROR:  date_in() of \"4713-01-01 BC\" has no form on clickhouse: only an ISO date (YYYY-MM-DD) of 1900 to 2299 is read", "sqlstate": "0A000", "postgres": "answers", "job": "CH-STACK-REGEN", "since": "2026-11-28"},
   {"case": "clickhouse-server::min(timestamp with time zone)", "at": "edge", "kind": "engine_error", "calls": 1, "statement": "SELECT pg_catalog.\"min\"(c1) AS v FROM (VALUES ('294276-12-31 23:59:59.999999+00'::timestamp with time zone), ('294276-12-31 23:59:59.999999+00'::timestamp with time zone)) AS t(c1) LIMIT 1001", "edge": "timestamp with time zone greatest", "said": "ERROR:  min() of a timestamp past 294247-01-10 04:00:54.775806 has no exact form on clickhouse", "sqlstate": "XX000", "postgres": "answers", "job": "CH-STACK-REGEN", "since": "2026-11-28"},
-  {"case": "clickhouse-server::min(timestamp without time zone)", "at": "edge", "kind": "wrong_answer", "calls": 1, "statement": "SELECT pg_catalog.\"min\"(c1) AS v FROM (VALUES ('4713-01-01 00:00:00 BC'::timestamp without time zone), ('4713-01-01 00:00:00 BC'::timestamp without time zone)) AS t(c1) LIMIT 1001", "edge": "timestamp without time zone least", "said": "'4713-01-01 00:00:00+00 BC', PostgreSQL '4713-01-01 00:00:00 BC'", "job": "CLICKHOUSE-BC-TIMESTAMP", "since": "2026-12-14"},
+  {"case": "clickhouse-server::min(timestamp without time zone)", "at": "edge", "kind": "engine_error", "calls": 1, "statement": "SELECT pg_catalog.\"min\"(c1) AS v FROM (VALUES ('294276-12-31 23:59:59.999999'::timestamp without time zone), ('294276-12-31 23:59:59.999999'::timestamp without time zone)) AS t(c1) LIMIT 1001", "edge": "timestamp without time zone greatest", "said": "ERROR:  min() of a timestamp past 294247-01-10 04:00:54.775806 has no exact form on clickhouse", "sqlstate": "XX000", "postgres": "answers", "job": "CASCADE-518-CONFORMANCE", "since": "2026-12-16"},
   {"case": "clickhouse-server::mul_d_interval(double precision, interval)", "at": "edge", "kind": "engine_error", "calls": 1, "statement": "SELECT pg_catalog.\"mul_d_interval\"('-Infinity'::double precision, '1 day 02:03:04'::interval) AS v LIMIT 1001", "edge": "double precision special", "said": "ERROR:  mul_d_interval() of an infinite factor answers an infinite interval, which has no form on clickhouse", "sqlstate": "0A000", "postgres": "answers", "job": "FUNCTIONS-MAIN-REBASE2", "since": "2026-11-23"},
   {"case": "clickhouse-server::numeric_cmp(numeric, numeric)", "at": "edge", "kind": "engine_error", "calls": 2, "statement": "SELECT pg_catalog.\"numeric_cmp\"('123456789012345678901234567890.123456789012345678901234567890'::numeric, 2.5::numeric) AS v LIMIT 1001", "edge": "numeric greatest", "said": "ERROR:  Received ClickHouse exception, code: 407, server response: Code: 407. DB::Exception: Decimal convert overflow: 123456789012345678901234567890123456789012345678 is not in range (-170141183460469231731687303715884105728, 170141183460469231731687303715884105727): In scope SELECT multiIf(CAST(C…", "sqlstate": "XX000", "postgres": "answers", "job": "CH-STACK-REGEN", "since": "2026-11-28"},
   {"case": "clickhouse-server::numeric_eq(numeric, numeric)", "at": "edge", "kind": "engine_error", "calls": 2, "statement": "SELECT pg_catalog.\"numeric_eq\"('123456789012345678901234567890.123456789012345678901234567890'::numeric, 2.5::numeric) AS v LIMIT 1001", "edge": "numeric greatest", "said": "ERROR:  Received ClickHouse exception, code: 407, server response: Code: 407. DB::Exception: Decimal convert overflow: 123456789012345678901234567890123456789012345678 is not in range (-170141183460469231731687303715884105728, 170141183460469231731687303715884105727): In scope SELECT CAST(CAST('123…", "sqlstate": "XX000", "postgres": "answers", "job": "CH-STACK-REGEN", "since": "2026-11-28"},
@@ -402,10 +402,10 @@
   {"case": "clickhouse::lseg_send(lseg)", "at": "edge", "kind": "engine_error", "calls": 2, "statement": "SELECT pg_catalog.\"lseg_send\"('[(0,0),(NaN,1)]'::lseg) AS v LIMIT 1001", "edge": "lseg special", "said": "ERROR:  lseg_in does not read this value", "sqlstate": "0A000", "postgres": "answers", "job": "FUNCTIONS-MAIN-REBASE2", "since": "2026-11-23"},
   {"case": "clickhouse::max(date)", "at": "edge", "kind": "engine_error", "calls": 4, "statement": "SELECT pg_catalog.\"max\"(c1) AS v FROM (VALUES ('4713-01-01 BC'::date), ('4713-01-01 BC'::date)) AS t(c1) LIMIT 1001", "edge": "date least", "said": "ERROR:  date_in() of \"4713-01-01 BC\" has no form on clickhouse: only an ISO date (YYYY-MM-DD) of 1900 to 2299 is read", "sqlstate": "0A000", "postgres": "answers", "job": "CH-STACK-REGEN", "since": "2026-11-28"},
   {"case": "clickhouse::max(timestamp with time zone)", "at": "edge", "kind": "engine_error", "calls": 1, "statement": "SELECT pg_catalog.\"max\"(c1) AS v FROM (VALUES ('294276-12-31 23:59:59.999999+00'::timestamp with time zone), ('294276-12-31 23:59:59.999999+00'::timestamp with time zone)) AS t(c1) LIMIT 1001", "edge": "timestamp with time zone greatest", "said": "ERROR:  max() of a timestamp past 294247-01-10 04:00:54.775806 has no exact form on clickhouse", "sqlstate": "XX000", "postgres": "answers", "job": "CH-STACK-REGEN", "since": "2026-11-28"},
-  {"case": "clickhouse::max(timestamp without time zone)", "at": "edge", "kind": "wrong_answer", "calls": 1, "statement": "SELECT pg_catalog.\"max\"(c1) AS v FROM (VALUES ('4713-01-01 00:00:00 BC'::timestamp without time zone), ('4713-01-01 00:00:00 BC'::timestamp without time zone)) AS t(c1) LIMIT 1001", "edge": "timestamp without time zone least", "said": "'4713-01-01 00:00:00+00 BC', PostgreSQL '4713-01-01 00:00:00 BC'", "job": "CLICKHOUSE-BC-TIMESTAMP", "since": "2026-12-14"},
+  {"case": "clickhouse::max(timestamp without time zone)", "at": "edge", "kind": "engine_error", "calls": 1, "statement": "SELECT pg_catalog.\"max\"(c1) AS v FROM (VALUES ('294276-12-31 23:59:59.999999'::timestamp without time zone), ('294276-12-31 23:59:59.999999'::timestamp without time zone)) AS t(c1) LIMIT 1001", "edge": "timestamp without time zone greatest", "said": "ERROR:  max() of a timestamp past 294247-01-10 04:00:54.775806 has no exact form on clickhouse", "sqlstate": "XX000", "postgres": "answers", "job": "CASCADE-518-CONFORMANCE", "since": "2026-12-16"},
   {"case": "clickhouse::min(date)", "at": "edge", "kind": "engine_error", "calls": 4, "statement": "SELECT pg_catalog.\"min\"(c1) AS v FROM (VALUES ('4713-01-01 BC'::date), ('4713-01-01 BC'::date)) AS t(c1) LIMIT 1001", "edge": "date least", "said": "ERROR:  date_in() of \"4713-01-01 BC\" has no form on clickhouse: only an ISO date (YYYY-MM-DD) of 1900 to 2299 is read", "sqlstate": "0A000", "postgres": "answers", "job": "CH-STACK-REGEN", "since": "2026-11-28"},
   {"case": "clickhouse::min(timestamp with time zone)", "at": "edge", "kind": "engine_error", "calls": 1, "statement": "SELECT pg_catalog.\"min\"(c1) AS v FROM (VALUES ('294276-12-31 23:59:59.999999+00'::timestamp with time zone), ('294276-12-31 23:59:59.999999+00'::timestamp with time zone)) AS t(c1) LIMIT 1001", "edge": "timestamp with time zone greatest", "said": "ERROR:  min() of a timestamp past 294247-01-10 04:00:54.775806 has no exact form on clickhouse", "sqlstate": "XX000", "postgres": "answers", "job": "CH-STACK-REGEN", "since": "2026-11-28"},
-  {"case": "clickhouse::min(timestamp without time zone)", "at": "edge", "kind": "wrong_answer", "calls": 1, "statement": "SELECT pg_catalog.\"min\"(c1) AS v FROM (VALUES ('4713-01-01 00:00:00 BC'::timestamp without time zone), ('4713-01-01 00:00:00 BC'::timestamp without time zone)) AS t(c1) LIMIT 1001", "edge": "timestamp without time zone least", "said": "'4713-01-01 00:00:00+00 BC', PostgreSQL '4713-01-01 00:00:00 BC'", "job": "CLICKHOUSE-BC-TIMESTAMP", "since": "2026-12-14"},
+  {"case": "clickhouse::min(timestamp without time zone)", "at": "edge", "kind": "engine_error", "calls": 1, "statement": "SELECT pg_catalog.\"min\"(c1) AS v FROM (VALUES ('294276-12-31 23:59:59.999999'::timestamp without time zone), ('294276-12-31 23:59:59.999999'::timestamp without time zone)) AS t(c1) LIMIT 1001", "edge": "timestamp without time zone greatest", "said": "ERROR:  min() of a timestamp past 294247-01-10 04:00:54.775806 has no exact form on clickhouse", "sqlstate": "XX000", "postgres": "answers", "job": "CASCADE-518-CONFORMANCE", "since": "2026-12-16"},
   {"case": "clickhouse::mul_d_interval(double precision, interval)", "at": "edge", "kind": "engine_error", "calls": 1, "statement": "SELECT pg_catalog.\"mul_d_interval\"('-Infinity'::double precision, '1 day 02:03:04'::interval) AS v LIMIT 1001", "edge": "double precision special", "said": "ERROR:  mul_d_interval() of an infinite factor answers an infinite interval, which has no form on clickhouse", "sqlstate": "0A000", "postgres": "answers", "job": "FUNCTIONS-MAIN-REBASE2", "since": "2026-11-23"},
   {"case": "clickhouse::numeric_cmp(numeric, numeric)", "at": "edge", "kind": "engine_error", "calls": 2, "statement": "SELECT pg_catalog.\"numeric_cmp\"('123456789012345678901234567890.123456789012345678901234567890'::numeric, 2.5::numeric) AS v LIMIT 1001", "edge": "numeric greatest", "said": "ERROR:  Code: 407. DB::Exception: Decimal convert overflow: 123456789012345678901234567890123456789012345678 is not in range (-170141183460469231731687303715884105728, 170141183460469231731687303715884105727): In scope SELECT multiIf(CAST(CAST('123456789012345678901234567890.12345678901234567890123…", "sqlstate": "XX000", "postgres": "answers", "job": "CH-STACK-REGEN", "since": "2026-11-28"},
   {"case": "clickhouse::numeric_eq(numeric, numeric)", "at": "edge", "kind": "engine_error", "calls": 2, "statement": "SELECT pg_catalog.\"numeric_eq\"('123456789012345678901234567890.123456789012345678901234567890'::numeric, 2.5::numeric) AS v LIMIT 1001", "edge": "numeric greatest", "said": "ERROR:  Code: 407. DB::Exception: Decimal convert overflow: 123456789012345678901234567890123456789012345678 is not in range (-170141183460469231731687303715884105728, 170141183460469231731687303715884105727): In scope SELECT CAST(CAST('123456789012345678901234567890.123456789012345678901234567890'…", "sqlstate": "XX000", "postgres": "answers", "job": "CH-STACK-REGEN", "since": "2026-11-28"},
@@ -5560,7 +5560,6 @@
   {"case": "greenplum::timetz(time without time zone)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz\"('12:30:45'::time without time zone) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
   {"case": "greenplum::timetz(timestamp with time zone)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz\"('2024-06-15 12:30:45+00'::timestamp with time zone) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
   {"case": "greenplum::timetz_hash_extended(time with time zone, bigint)", "at": "base", "kind": "engine_error", "statement": "SELECT pg_catalog.\"timetz_hash_extended\"('12:30:45+02'::time with time zone, 3::bigint) AS v", "said": "ERROR:  function pg_catalog.timetz_hash_extended(time with time zone, bigint) does not exist", "sqlstate": "42883", "job": "J1388b", "since": "2026-11-22"},
-  {"case": "greenplum::timetz_in(cstring, oid, integer)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz_in\"('12:30:45+02'::cstring, 'time with time zone'::regtype::oid, (-1)::integer) AS v", "said": "'1970-01-01 12:30:45+02:00', PostgreSQL '12:30:45+02'", "job": "FUNCTIONS-MAIN-REBASE2", "since": "2026-11-23"},
   {"case": "greenplum::timetz_larger(time with time zone, time with time zone)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz_larger\"('12:30:45+02'::time with time zone, '12:30:45+02'::time with time zone) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
   {"case": "greenplum::timetz_mi_interval(time with time zone, interval)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz_mi_interval\"('12:30:45+02'::time with time zone, '1 day 02:03:04'::interval) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
   {"case": "greenplum::timetz_pl_interval(time with time zone, interval)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz_pl_interval\"('12:30:45+02'::time with time zone, '1 day 02:03:04'::interval) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
@@ -9583,7 +9582,6 @@
   {"case": "opengauss::timetz(time without time zone)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz\"('12:30:45'::time without time zone) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
   {"case": "opengauss::timetz(timestamp with time zone)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz\"('2024-06-15 12:30:45+00'::timestamp with time zone) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
   {"case": "opengauss::timetz_hash_extended(time with time zone, bigint)", "at": "base", "kind": "engine_error", "statement": "SELECT pg_catalog.\"timetz_hash_extended\"('12:30:45+02'::time with time zone, 3::bigint) AS v", "said": "ERROR:  function pg_catalog.timetz_hash_extended(time with time zone, bigint) does not exist", "sqlstate": "42883", "job": "J1388b", "since": "2026-11-22"},
-  {"case": "opengauss::timetz_in(cstring, oid, integer)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz_in\"('12:30:45+02'::cstring, 'time with time zone'::regtype::oid, (-1)::integer) AS v", "said": "'1970-01-01 12:30:45+02:00', PostgreSQL '12:30:45+02'", "job": "FUNCTIONS-MAIN-REBASE2", "since": "2026-11-23"},
   {"case": "opengauss::timetz_larger(time with time zone, time with time zone)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz_larger\"('12:30:45+02'::time with time zone, '12:30:45+02'::time with time zone) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
   {"case": "opengauss::timetz_mi_interval(time with time zone, interval)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz_mi_interval\"('12:30:45+02'::time with time zone, '1 day 02:03:04'::interval) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
   {"case": "opengauss::timetz_pl_interval(time with time zone, interval)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz_pl_interval\"('12:30:45+02'::time with time zone, '1 day 02:03:04'::interval) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
@@ -12497,7 +12495,6 @@
   {"case": "sqlalchemy::timetz(time with time zone, integer)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz\"('12:30:45+02'::time with time zone, 3::integer) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
   {"case": "sqlalchemy::timetz(time without time zone)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz\"('12:30:45'::time without time zone) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
   {"case": "sqlalchemy::timetz(timestamp with time zone)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz\"('2024-06-15 12:30:45+00'::timestamp with time zone) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
-  {"case": "sqlalchemy::timetz_in(cstring, oid, integer)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz_in\"('12:30:45+02'::cstring, 'time with time zone'::regtype::oid, (-1)::integer) AS v", "said": "'1970-01-01 12:30:45+02:00', PostgreSQL '12:30:45+02'", "job": "FUNCTIONS-MAIN-REBASE2", "since": "2026-11-23"},
   {"case": "sqlalchemy::timetz_larger(time with time zone, time with time zone)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz_larger\"('12:30:45+02'::time with time zone, '12:30:45+02'::time with time zone) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
   {"case": "sqlalchemy::timetz_mi_interval(time with time zone, interval)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz_mi_interval\"('12:30:45+02'::time with time zone, '1 day 02:03:04'::interval) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
   {"case": "sqlalchemy::timetz_pl_interval(time with time zone, interval)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz_pl_interval\"('12:30:45+02'::time with time zone, '1 day 02:03:04'::interval) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
@@ -13732,7 +13729,6 @@
   {"case": "yugabytedb::timetz(time with time zone, integer)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz\"('12:30:45+02'::time with time zone, 3::integer) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
   {"case": "yugabytedb::timetz(time without time zone)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz\"('12:30:45'::time without time zone) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
   {"case": "yugabytedb::timetz(timestamp with time zone)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz\"('2024-06-15 12:30:45+00'::timestamp with time zone) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
-  {"case": "yugabytedb::timetz_in(cstring, oid, integer)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz_in\"('12:30:45+02'::cstring, 'time with time zone'::regtype::oid, (-1)::integer) AS v", "said": "'1970-01-01 12:30:45+02:00', PostgreSQL '12:30:45+02'", "job": "FUNCTIONS-MAIN-REBASE2", "since": "2026-11-23"},
   {"case": "yugabytedb::timetz_larger(time with time zone, time with time zone)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz_larger\"('12:30:45+02'::time with time zone, '12:30:45+02'::time with time zone) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
   {"case": "yugabytedb::timetz_mi_interval(time with time zone, interval)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz_mi_interval\"('12:30:45+02'::time with time zone, '1 day 02:03:04'::interval) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
   {"case": "yugabytedb::timetz_pl_interval(time with time zone, interval)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"timetz_pl_interval\"('12:30:45+02'::time with time zone, '1 day 02:03:04'::interval) AS v", "said": "result type oids [1083], PostgreSQL [1266]", "job": "R512-FUNCTIONS-REBASE", "since": "2026-11-23"},
