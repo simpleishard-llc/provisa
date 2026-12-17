@@ -1,3 +1,13 @@
+// Copyright (c) 2026 SimpleIsHard LLC
+// Canary: 0f46e04c-fee5-448e-a0dd-f682e4a2bbca
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
 // REQ-2174 (amended 2026-12-05 and 2026-12-17): a graph's Include checkbox -- parameterized
 // tables, views -- and how many it left out, so nothing is silently missing.
 

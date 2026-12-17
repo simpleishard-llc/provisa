@@ -1,3 +1,13 @@
+// Copyright (c) 2026 SimpleIsHard LLC
+// Canary: 6107f192-d0ef-475f-90b7-b03e0f2b6023
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
 // REQ-2174 (EVERY LANE NODE INFORMS AND LINKS): a table's facts as the graph reads them, for its
 // hover card and detail panel.
 

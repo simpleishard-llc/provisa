@@ -1,3 +1,13 @@
+// Copyright (c) 2026 SimpleIsHard LLC
+// Canary: b83decb9-8588-496c-af2e-1e998d8ef3fa
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
 // REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): the context graphs draw a term's groundings
 // through base tables only, and a view only where it computes a value, unless the viewer includes
 // views; the node the graph is centred on is always drawn. The checkbox, with how many views it
