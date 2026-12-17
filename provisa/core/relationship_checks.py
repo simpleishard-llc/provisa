@@ -53,6 +53,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
+from provisa.core.health_scope import health_relationships
 from provisa.core.models import Cardinality, RelationKind, hierarchy_parent_end
 from provisa.core.schema_org import relationship_check_runs, relationships
 
@@ -134,13 +135,16 @@ def name_kind_disagreements(rows: Iterable[Mapping[str, Any]]) -> list[Suspiciou
 
 
 async def served_names(conn: "Connection") -> list[dict]:
-    """Every relationship in service served under a Cypher name, with its name and kind."""
+    """Every relationship in service served under a Cypher name, with its name and kind; none
+    joining a table of a system domain or a derived or internal table (REQ-1387, amended
+    2026-12-15: :mod:`provisa.core.health_scope`)."""
     rows = await conn.execute_core(
         select(relationships.c.id, relationships.c.cypher_type, relationships.c.relation_kind)
         .where(
             relationships.c.retired.is_(False),
             relationships.c.disable_cypher.is_(False),
             relationships.c.cypher_type.is_not(None),
+            health_relationships(),
         )
         .order_by(relationships.c.id)
     )
@@ -345,7 +349,8 @@ def findings(check: Check, rows: list[tuple]) -> Suspicious | None:
 
 async def checked_relationships(conn: "Connection") -> list[dict]:
     """Every relationship in service that asks a data check: a lookup, a hierarchy, or a
-    one-to-one of any kind."""
+    one-to-one of any kind; none joining a table of a system domain or a derived or internal
+    table (REQ-1387, amended 2026-12-15)."""
     rows = await conn.execute_core(
         select(
             relationships.c.id,
@@ -365,6 +370,7 @@ async def checked_relationships(conn: "Connection") -> list[dict]:
                 [RelationKind.lookup.value, RelationKind.hierarchical.value]
             )
             | (relationships.c.cardinality == Cardinality.one_to_one.value),
+            health_relationships(),
         )
         .order_by(relationships.c.id)
     )

@@ -200,7 +200,7 @@ describe("SecurityRolesPage: the right-hand detail panel", () => {
 
     // "steward" is in the list the mocked query answers, as a saved role would be.
     fireEvent.change(screen.getByTestId("role-id-input"), { target: { value: "steward" } });
-    fireEvent.click(screen.getByRole("textbox", { name: "Domain Access" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Domain Access" }));
     fireEvent.click(await screen.findByRole("option", { name: "sales", hidden: true }));
     fireEvent.click(screen.getByTestId("save-role"));
 

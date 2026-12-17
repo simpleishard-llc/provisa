@@ -196,7 +196,7 @@ def nested_form(
             ),
             "apollo": cc.Spelling(
                 "query($zone: Int!, $n: Int!) { "
-                "taxi_zones(where: {location_id: $zone}) { "
+                "taxi_zones(where: {location_id: {equals: $zone}}) { "
                 f"{_fields(zone_cols, _same)} "
                 f"taxi_trips(order_by: {{trip_id: asc}}, limit: $n) {{ {_fields(trip_cols, _same)} }} }} }}",
                 variables,

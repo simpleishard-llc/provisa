@@ -1111,6 +1111,29 @@
       "run_started": "L'embedding de {{column}} a été lancé",
       "was_paused": "L'embedding de {{column}} a été mis en pause",
       "was_resumed": "L'embedding de {{column}} a été repris"
+    },
+    "entity": {
+      "library_table_source": "La table {{table}} est une table de bibliothèque, la colonne {{column}} ne peut donc pas être une source d'entité : elle ne contient aucun enregistrement du terme.",
+      "library_grounding_only": "Le terme {{term}} n'est ancré que dans des tables de bibliothèque ({{tables}}) : elles ne contiennent aucun enregistrement de ce terme, il ne peut donc pas être une entité. Ancrez-le d'abord à une table qui contient ses enregistrements."
+    },
+    "channel": {
+      "already_invited": "{{invitee}} a déjà une invitation à #{{channel}}",
+      "already_member": "{{invitee}} est déjà membre de #{{channel}}",
+      "archived": "#{{channel}} est archivé et en lecture seule",
+      "invitation_not_found": "Vous n'avez aucune invitation de canal en attente {{invitation}}",
+      "invitee_not_in_org": "{{invitee}} n'appartient pas à cette organisation : un canal n'invite que les personnes de sa propre organisation",
+      "name_invalid": "Ce n'est pas un nom de canal : {{name}}. Utilisez des minuscules, des chiffres, '-' et '_'",
+      "name_taken": "#{{channel}} existe déjà",
+      "not_a_member": "{{member}} n'est pas membre de #{{channel}}",
+      "not_found": "Il n'existe aucun canal #{{channel}}",
+      "owner_cannot_be_removed": "Le propriétaire de #{{channel}} quitte le canal au lieu de se retirer lui-même",
+      "owner_only": "Seul le propriétaire de #{{channel}} peut faire cela",
+      "parameter_invalid": "Un paramètre d'une publication est une chaîne, un nombre, un booléen ou null",
+      "question_required": "Une publication indique ce qu'elle demande",
+      "read_only": "#{{channel}} est en lecture seule : son propriétaire l'a quitté et un administrateur doit désigner un nouveau propriétaire",
+      "role_required": "Indiquez le rôle sous lequel lire les publications",
+      "sign_in_required": "Connectez-vous pour utiliser les canaux",
+      "statement_required": "Une publication contient l'instruction qu'elle a exécutée"
     }
   }
 }

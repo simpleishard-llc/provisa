@@ -194,7 +194,7 @@ const WIKIDATA_MADE = source({
 async function pickStarters(...labels: RegExp[]): Promise<void> {
   const field = await panel().findByTestId("wikidata-starters-field");
   await waitFor(() => expect(wikidataApi.fetchWikidataStarters).toHaveBeenCalled());
-  const input = within(field).getByRole("textbox", { hidden: true });
+  const input = within(field).getByRole("combobox", { hidden: true });
   for (const label of labels) {
     await userEvent.click(input);
     await waitFor(() => expect(input.getAttribute("aria-controls")).toBeTruthy());

@@ -38,6 +38,7 @@ from sqlalchemy import func, select
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin._platform_guard import _require_right
 from provisa.api.admin.view_domains import in_view, selection
+from provisa.core.health_scope import health_tables
 from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
@@ -279,7 +280,7 @@ async def classification_awaiting(
                 await _conn.execute_core(
                     select(
                         rt.c.id, rt.c.source_id, rt.c.schema_name, rt.c.table_name, rt.c.domain_id
-                    ).where(rt.c.retired.is_(False))
+                    ).where(rt.c.retired.is_(False), health_tables(rt))
                 )
             ).fetchall()
             if in_view(selected, {r.domain_id})
@@ -401,7 +402,9 @@ async def tags_lost(request: Request, domains: Annotated[list[str] | None, Query
                     rt.c.domain_id,
                 )
                 .select_from(gtl.outerjoin(rt, rt.c.id == gtl.c.table_id))
-                .where(gtl.c.confirmed_at >= cutoff)
+                # REQ-1387 (amended 2026-12-15): none on a system or derived table; a loss whose
+                # table is gone has none to tell, and is kept.
+                .where(gtl.c.confirmed_at >= cutoff, rt.c.id.is_(None) | health_tables(rt))
                 .order_by(gtl.c.confirmed_at.desc(), gtl.c.id.desc())
             )
         ).fetchall()

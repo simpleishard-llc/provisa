@@ -1111,6 +1111,29 @@
       "run_started": "De embedding van {{column}} is gestart",
       "was_paused": "De embedding van {{column}} is gepauzeerd",
       "was_resumed": "De embedding van {{column}} is hervat"
+    },
+    "entity": {
+      "library_table_source": "Tabel {{table}} is een bibliotheektabel, dus kolom {{column}} kan geen entiteitsbron zijn: deze bevat geen records van de term.",
+      "library_grounding_only": "Term {{term}} is alleen verankerd in bibliotheektabellen ({{tables}}): die bevatten geen records ervan, dus het kan geen entiteit zijn. Veranker het eerst aan een tabel die de records bevat."
+    },
+    "channel": {
+      "already_invited": "{{invitee}} heeft al een uitnodiging voor #{{channel}}",
+      "already_member": "{{invitee}} is al lid van #{{channel}}",
+      "archived": "#{{channel}} is gearchiveerd en alleen-lezen",
+      "invitation_not_found": "U hebt geen openstaande kanaaluitnodiging {{invitation}}",
+      "invitee_not_in_org": "{{invitee}} hoort niet bij deze organisatie: een kanaal nodigt alleen mensen van de eigen organisatie uit",
+      "name_invalid": "Geen kanaalnaam: {{name}}. Gebruik kleine letters, cijfers, '-' en '_'",
+      "name_taken": "#{{channel}} bestaat al",
+      "not_a_member": "{{member}} is geen lid van #{{channel}}",
+      "not_found": "Er is geen kanaal #{{channel}}",
+      "owner_cannot_be_removed": "De eigenaar van #{{channel}} verlaat het kanaal in plaats van zichzelf te verwijderen",
+      "owner_only": "Alleen de eigenaar van #{{channel}} mag dit doen",
+      "parameter_invalid": "Een parameter van een bericht is een tekenreeks, getal, boolean of null",
+      "question_required": "Een bericht zegt wat het vraagt",
+      "read_only": "#{{channel}} is alleen-lezen: de eigenaar is vertrokken en een beheerder moet een nieuwe eigenaar aanwijzen",
+      "role_required": "Geef de rol op waarmee de berichten worden gelezen",
+      "sign_in_required": "Meld u aan om kanalen te gebruiken",
+      "statement_required": "Een bericht bevat de instructie die het heeft uitgevoerd"
     }
   }
 }

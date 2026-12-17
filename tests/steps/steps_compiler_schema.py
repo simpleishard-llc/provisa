@@ -1062,7 +1062,8 @@ def req403_assert(shared_data):
     import sqlglot
     import sqlglot.expressions as exp
 
-    from tests.rules import holds, mentions
+    from provisa.compiler.governed_relation import SOURCE_NAME
+    from tests.rules import mentions
 
     governed = shared_data["req403_result"]
     tree = sqlglot.parse_one(governed, read="postgres")
@@ -1075,7 +1076,10 @@ def req403_assert(shared_data):
     assert len(relations) == 1, governed
     where = relations[0].this.args.get("where")
     assert where is not None, governed
-    assert holds(where.this, '"orders"."owner_id" = CURRENT_USER'), governed
+    # The emitted predicate, not a row rule: the rule names the table; the relation reads it as
+    # SOURCE_NAME, a name a rule may not use (REQ-266).
+    owner = sqlglot.parse_one(f'"{SOURCE_NAME}"."owner_id" = CURRENT_USER', read="postgres")
+    assert any(node == owner for node in where.this.walk()), governed
     assert not mentions(tree, "us"), governed
     # Every read of public.orders is through that relation.
     assert all(t.find_ancestor(exp.Subquery) is relations[0] for t in tree.find_all(exp.Table)), (

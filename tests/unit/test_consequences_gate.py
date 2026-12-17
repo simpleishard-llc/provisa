@@ -14,7 +14,7 @@ A save that touches nothing else is HARMLESS and saved. One that does is CONSEQU
 affected object with its outcome, and is saved only on confirmation of exactly that list. One
 something blocks is NOT_FEASIBLE and names it."""
 
-# Requirements: REQ-1969, REQ-1918, REQ-020, REQ-2340
+# Requirements: REQ-1969, REQ-1918, REQ-020, REQ-2340, REQ-2411
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ import ast
 import pytest
 from sqlalchemy import insert, select, update
 
+from provisa.channels import store as channel_store
 from provisa.core.database import Database
 from provisa.core.models import Column, Table
 from provisa.core.repositories import integrity
@@ -171,6 +172,26 @@ async def test_a_request_held_on_another_does_not_block_its_deletion(plane):
         assert found.verdict is Verdict.HARMLESS
         with pytest.raises(NotImplementedError, match="creation_request"):
             await assess(conn, Change(ObjectRef("creation_request", role)))
+
+
+async def test_a_channels_members_invitations_and_posts_do_not_block_its_deletion(plane):
+    """REQ-2411: a channel's members, invitations and posts are the channel; they go with it."""
+    async with plane.acquire() as conn:
+        channel = await channel_store.create(conn, "deals", "ana")
+        await channel_store.invite(conn, "deals", "ana", "bo")
+        await channel_store.post(
+            conn,
+            "deals",
+            "ana",
+            question="open deals?",
+            statement="SELECT 1",
+            parameters=None,
+            model_version=1,
+        )
+        found = await assess(conn, Change(ObjectRef("channel", channel), deletes=True))
+        assert found.verdict is Verdict.HARMLESS
+        with pytest.raises(NotImplementedError, match="channel"):
+            await assess(conn, Change(ObjectRef("channel", channel)))
 
 
 async def test_a_kind_with_no_judgement_is_refused_by_name(plane):

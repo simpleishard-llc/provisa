@@ -46,7 +46,7 @@ from provisa.core.schema_org import (
 )
 from tests.integration.test_auth_integration import _FirebaseLikeProvider
 from tests.served_config import served_config
-from tests.integration.signin_tables import SIGN_IN_TABLES
+from tests.integration.signin_tables import SIGN_IN_TABLES, stamp_plane
 
 # The middleware here is built without the wiring, so it serves its own default org, root; the app
 # serves root as its own org to match (REQ-1266) -- every request reads that org's runtime.
@@ -92,6 +92,7 @@ def _prepare_sync():
                 table_columns,
             ],
         )
+        stamp_plane(conn)
         conn.execute(insert(roles).values(id="org_admin"))
         conn.execute(insert(sources).values(id="provisa-admin", type="postgres"))
         conn.execute(insert(domains).values(id="meta"))

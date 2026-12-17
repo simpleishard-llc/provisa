@@ -918,13 +918,16 @@ def measured_type(data_type: str | None, native_type: str | None) -> str | None:
     return data_type
 
 
-def unsized_numeric_column(data_type: str, subtype: str | None, array_depth: int) -> bool:
+def unsized_numeric_column(data_type: str | None, subtype: str | None, array_depth: int) -> bool:
     """Whether a registered column is one numeric value that declares no precision and scale
-    (REQ-826). Money is a sized decimal, and an array of numerics is no one value."""
+    (REQ-826). Money is a sized decimal, and an array of numerics is no one value. A column whose
+    type was never recorded (``table_columns.data_type`` is nullable, schema.sql) is no numeric,
+    as :func:`measured_type` reads it."""
     from provisa.core.ir_arrays import array_of
 
     return (
-        subtype != "money"
+        data_type is not None
+        and subtype != "money"
         and not array_depth
         and array_of(data_type) is None
         and unsized_numeric(data_type)

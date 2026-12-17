@@ -1447,9 +1447,28 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
         reason_policy="hidden",  # the tag states its own purpose
         expires_policy="hidden",  # a declaration about the column, not a countdown
     ),
+    # REQ-2179, REQ-2208 (amended 2026-12-16): ties a term to the library sections that define
+    # it, one citation per section. Find terms puts it on each term it creates or matches from a
+    # library document, citing each section whose passage defines the term
+    # (provisa.term_finding.defined); those are proposals a steward accepts, corrects, moves to
+    # another section or removes. A section that only uses the term is no citation of it.
+    Tag(
+        id="defined",
+        description=(
+            "Term is defined by the library sections its assignment cites — its definition in "
+            "the documents"
+        ),
+        applies_to=["term"],
+        is_system=True,
+        reason_policy="hidden",  # the cited sections are the reason
+        expires_policy="hidden",  # a definition in a document is not a countdown
+        requires_citation=True,  # an assignment that cites no section is reported as a gap
+    ),
 )
 
 SYSTEM_TAG_IDS = tuple(tag.id for tag in SYSTEM_TAGS)
+#: REQ-2179, REQ-2208 (amended 2026-12-16): the system tag tying a term to the sections that define it.
+DEFINED_TAG = "defined"
 
 
 # REQ-1443: derived tags name what a table already IS, read off its registration. They are

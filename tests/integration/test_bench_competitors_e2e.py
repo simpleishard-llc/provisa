@@ -39,6 +39,8 @@ import psycopg2
 import pytest
 import yaml
 
+from provisa.core.sync_pool import SOURCE_POOL_MAX
+
 pytestmark = [pytest.mark.integration, pytest.mark.e2e, pytest.mark.bench]
 
 REPO = Path(__file__).resolve().parents[2]
@@ -124,6 +126,9 @@ def _services(ports: dict[str, int]) -> dict[str, Any]:
         built = services[name]
         built["ports"] = [f"127.0.0.1:{ports[name]}:{port}"]
         built["build"] = {"context": str(lp.PERF / built["build"]["context"])}
+        # REQ-2396: each PM2 instance's pool is the bench's to size (start.sh refuses to start
+        # without it); here each holds what one Provisa worker's source pool holds by default.
+        built.setdefault("environment", {})["BENCH_POOL_MAX"] = str(SOURCE_POOL_MAX)
     for svc in services.values():
         svc.pop("restart", None)
         svc.pop("profiles", None)

@@ -39,6 +39,7 @@ import { GlossaryRelationships } from "./GlossaryRelationships";
 import { TermGroundingChip, TermRoleBadge, TermStatusBadge } from "./TermRoleBadge";
 import { RetiredTermRecord } from "./RetiredTermRecord";
 import { TermDocuments } from "./TermDocuments";
+import { DefinedSections } from "../DefinedSections";
 import { OntologySnippet } from "../graph3d/OntologyGraph";
 import { termPreset } from "../graph3d/ontologyPresets";
 import { type TermOption } from "./termLabel";
@@ -349,6 +350,12 @@ export function TermReadView({
           rejectGlossaryEdge={canEdit ? moved(rejectGlossaryEdge) : undefined}
           restoreGlossaryEdge={canEdit ? moved(restoreGlossaryEdge) : undefined}
         />
+      </TermSection>
+
+      {/* REQ-2179, REQ-2208 (amended 2026-12-16): the sections that define the term, its Defined
+          tag's citations. */}
+      <TermSection section="defined" title={t("glossaryTab.definedTitle")} mountWhenOpen>
+        <DefinedSections key={term.id} termId={term.id} testId="glossary-term-defined" />
       </TermSection>
 
       {/* REQ-2208, REQ-2179: the library documents the term cites, and what review proposes. */}

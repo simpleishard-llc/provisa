@@ -100,6 +100,38 @@ glossary_terms:
   edges:
   - to: shift coverage
     rel_type: PART_OF
+# REQ-2281: the demo's entities, each a kind of term. The inventory names a pet, the store's customer
+# list names a customer and the referral list names a vet. One row of its table is one of it.
+- name: pet
+  approve: true
+  definition: "An animal the store holds in inventory, for sale or in permanent care."
+  domains:
+  - pet-store
+  entity:
+    groundings:
+    - {table: pets, column: name, role: name}
+    canonical:
+    - {table: pets, column: name}
+- name: customer
+  approve: true
+  definition: "A person who has asked the store about a pet, to adopt it or to learn about it."
+  domains:
+  - pet-store
+  entity:
+    groundings:
+    - {table: users, column: name, role: name}
+    canonical:
+    - {table: users, column: name}
+- name: vet
+  approve: true
+  definition: "A veterinarian the store refers a pet to, at an outside practice."
+  domains:
+  - pet-store
+  entity:
+    groundings:
+    - {table: vets, column: name, role: name}
+    canonical:
+    - {table: vets, column: name}
 domains:
 - description: "Pet store \u2014 Petstore public API (OpenAPI), internal inventory\
     \ (PG), and customer inquiries (SQLite) federated into one virtual database"
@@ -313,7 +345,8 @@ relationships:
 # replica key (the "one" side holds it), and breed_name repeats on both tables -- several keepers per
 # breed, many pets per breed -- so the replica build failed with "The key (breed_name) could not be
 # built: the source repeats its values". Pets reach assignments through animal_breeds instead:
-# BREED_INFO (pets -> animal_breeds) and ASSIGNMENT_BREED (assignments -> animal_breeds).
+# BREED_INFO (pets -> animal_breeds), then BREED_ASSIGNMENTS (animal_breeds -> assignments, keyed on
+# animal_breeds.name as ASSIGNMENT_BREED is) and ASSIGNMENT_EMPLOYEE.
 - alias: ASSIGNMENT_BREED
   cardinality: many-to-one
   graphql_alias: breed
@@ -323,6 +356,14 @@ relationships:
   source_table_id: assignments
   target_column: name
   target_table_id: animal_breeds
+- alias: BREED_ASSIGNMENTS
+  cardinality: one-to-many
+  id: shelter-breed-to-assignments
+  relation_kind: related
+  source_column: name
+  source_table_id: animal_breeds
+  target_column: breed_name
+  target_table_id: assignments
 - alias: ASSIGNMENT_EMPLOYEE
   cardinality: many-to-one
   id: shelter-assignments-to-employees
@@ -610,7 +651,8 @@ tables:
   schema: graphql
   source_id: graphql-demo
   class_term: animal breed
-  table: animalBreeds
+  # The name a landed table is registered under (REQ-471), which its tag_assignments entry states.
+  table: animal_breeds
 - columns:
   - description: Breed the employee is assigned to care for
     name: breed_name
@@ -1740,7 +1782,7 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: inquiries-sqlite
-  class_term: user
+  class_term: customer
   table: users
   write_grants:
   - {role: org_admin, operation: insert, columns: [created_at, email, id, name, phone]}
@@ -1778,6 +1820,16 @@ tag_assignments:
   object_type: column
   table_ref: inquiries-sqlite.default.users
   column_name: phone
+# REQ-2282: the columns holding sentences. Context > Text Search finds their rows by meaning and by
+# word, each located by its table's declared key (a breed's name, an inquiry's id).
+- tag_id: natural_language
+  object_type: column
+  table_ref: graphql-demo.graphql.animal_breeds
+  column_name: description
+- tag_id: natural_language
+  object_type: column
+  table_ref: inquiries-sqlite.default.inquiries
+  column_name: message
 vector_models:
   # REQ-1008: MCP catalog search (search_catalog) needs an enabled embedding model registered
   # here, or it raises "catalog search requires an enabled embedding model" and the explore

@@ -424,8 +424,10 @@ async def documents_reviews_due(
     """Context Health's documents card: each document the caller reads whose citations hold a
     review item (:func:`reviews_due`), with how many, among the citations the caller reads.
     REQ-2259 (amended 2026-12-04): only the documents of the navbar's selected ``domains``, a
-    whole-org (``*``) document under every selection."""
+    whole-org (``*``) document under every selection. REQ-1387 (amended 2026-12-15): never a
+    document of the system domains only (provisa.core.health_scope)."""
     from provisa.api.admin.view_domains import in_view, selection
+    from provisa.core.health_scope import health_scope
 
     scope = _read_scope(request)
     selected = selection(domains)
@@ -433,7 +435,9 @@ async def documents_reviews_due(
         readable = [
             d
             for d in await store.documents(conn)
-            if _may_read(scope, d.domains) and in_view(selected, d.domains)
+            if health_scope(d.domains)
+            and _may_read(scope, d.domains)
+            and in_view(selected, d.domains)
         ]
     due = []
     for d in readable:
@@ -508,6 +512,31 @@ async def term_citations(term_id: int, request: Request) -> dict:  # REQ-2208, R
         and (c.origin != terms.SCAN or readable_term(scope, frozenset(c.domains)))
     ]
     return {"citations": [_term_citation(c) for c in shown]}
+
+
+def _defining_section(c: citations.Citation) -> dict:
+    return {
+        "key": citations.citation_key(c),
+        "document_id": c.document_id,
+        "document_title": c.document_title,
+        **_citation(c),
+    }
+
+
+@router.get("/terms/{term_id}/defined")
+async def term_defining_sections(term_id: int, request: Request) -> dict:  # REQ-2179, REQ-2208
+    """The library sections that define the term, among the documents the caller may read: the
+    citations of its Defined tag (amended 2026-12-16), each with its state. A cited document that
+    was removed is shown too, its citation broken."""
+    from provisa.term_finding import defined
+
+    scope = _read_scope(request)
+    async with _pool().acquire() as conn:
+        await _held_term(conn, term_id, request)
+        found = await defined.defining_sections(conn, term_id)
+        readable = {d.id for d in await store.documents(conn) if _may_read(scope, d.domains)}
+    shown = [c for c in found if c.document_id is None or c.document_id in readable]
+    return {"sections": [_defining_section(c) for c in shown]}
 
 
 def _place(body: dict) -> citations.Place:

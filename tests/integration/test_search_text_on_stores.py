@@ -564,3 +564,91 @@ async def test_the_keyword_read_finds_every_dictionary_form_on_the_store(built, 
     statement = _as_caller(_keyword_read(col, words(question), 10))
     result = await _pipeline.execute_sql_batch(statement, "analyst", built.state, True)
     assert sorted(str(row[0]) for row in result.rows) == keys
+
+
+#: The large table's rows: every one holds "late", and only its last three hold more of the
+#: question's words, behind more rows than any read returns.
+BIG_ROWS = 200_000
+BIG_QUESTION = "late deliveries warehouse"
+BIG_BEST = {
+    BIG_ROWS - 2: ("late delivery again", False),
+    BIG_ROWS - 1: ("late deliveries held at the warehouse", True),
+    BIG_ROWS: ("the warehouse logged late deliveries", False),
+}
+
+
+@pytest.fixture(scope="module")
+def big(built):
+    """A table of BIG_ROWS notes beside the tagged one, and the view a role whose row rule hides
+    the confidential ones reads."""
+    engine = built.engine
+    src, view = (
+        (f'mat_store."{s}"."big"' if engine.kind == "duckdb" else f'"{s}"."big"')
+        for s in (SOURCE_SCHEMA, ROLE_SCHEMA)
+    )
+    engine.setup(f'CREATE TABLE {src} ("id" INTEGER, "body" TEXT, "confidential" BOOLEAN)')
+    engine.setup(
+        f"INSERT INTO {src} SELECT g, 'note ' || g || ' was late', FALSE "
+        f"FROM generate_series(1, {BIG_ROWS - len(BIG_BEST)}) AS s(g)"
+    )
+    values = ", ".join(
+        f"({k}, '{body}', {'TRUE' if hidden else 'FALSE'})"
+        for k, (body, hidden) in BIG_BEST.items()
+    )
+    engine.setup(f"INSERT INTO {src} VALUES {values}")
+    engine.setup(f'CREATE VIEW {view} AS SELECT "id", "body" FROM {src} WHERE NOT "confidential"')
+    return built
+
+
+@pytest.mark.parametrize(
+    ("role", "first"),
+    [
+        ("analyst", [BIG_ROWS - 1, BIG_ROWS, BIG_ROWS - 2, 1]),
+        ("restricted", [BIG_ROWS, BIG_ROWS - 2, 1, 2]),
+    ],
+)
+async def test_the_keyword_read_returns_the_rows_matching_most_words_first(
+    big, role, first, capsys
+):
+    """REQ-2282: on a large table the rows holding the most of the question's words come first,
+    under the caller's row rules, wherever they lie in the table. What it costs there is printed
+    beside what the same read without its order costs."""
+    from provisa.vector.text_search import SearchColumn, _as_caller, _keyword_read, words
+
+    def quoted(name: str) -> sqlglot.exp.Column:
+        return sqlglot.exp.column(sqlglot.exp.to_identifier(name, quoted=True))
+
+    col = SearchColumn(
+        companion=_companion("body"),
+        domain=DOMAIN,
+        table="big",
+        column="body",
+        table_ref=sqlglot.exp.table_("big", db=DOMAIN, quoted=True),
+        column_sql=quoted("body"),
+        key_sql=(quoted("id"),),
+        state="plain",
+        source="notes_src",
+    )
+    schema = {"analyst": SOURCE_SCHEMA, "restricted": ROLE_SCHEMA}[role]
+    engine, runtime = big.engine, big.runtime
+
+    async def read(tree: sqlglot.exp.Expr) -> tuple[list[int], float]:
+        """``tree`` as the caller's read: written as the client statement, on the role's view."""
+        sql = _as_caller(tree).replace(f'"{DOMAIN}"."big"', engine.engine_ref(schema, "big"))
+        started = time.perf_counter()
+        result = await run_as_system(
+            runtime, runtime.engine_physical(sqlglot.parse_one(sql, read="postgres")), "test read"
+        )
+        return [int(r[0]) for r in result.rows], time.perf_counter() - started
+
+    ordered = _keyword_read(col, words(BIG_QUESTION), len(first))
+    got, took = await read(ordered)
+    unordered = ordered.copy()
+    unordered.set("order", None)
+    _, took_unordered = await read(unordered)
+    with capsys.disabled():  # the cost on a large table, in the log whether the test passes or not
+        print(  # noqa: T201
+            f"\nTIMING keyword read {engine.kind} {role} rows={BIG_ROWS} "
+            f"best_first={took:.3f}s unordered={took_unordered:.3f}s"
+        )
+    assert got == first
