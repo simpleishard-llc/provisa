@@ -307,3 +307,26 @@ def test_a_malformed_expression_fails_every_time_it_is_parsed():
     for _ in range(2):
         with pytest.raises(CypherExprParseError):
             parse_expression("o.orderId = = 3")
+
+
+def test_a_parsed_expression_leaves_its_callers_frames_to_go():
+    """REQ-2149: a request's frames, and what they hold (its surface, and with it a whole model),
+    go when it returns. The grammar's packrat cache kept each failed alternative's exception, and
+    one raised again from it took the frames it was raised through, up to the request's, until
+    the next parse emptied the cache: a model replaced since was kept by the last Cypher request
+    made on it."""
+    import gc
+    import weakref
+
+    class Surface:
+        pass
+
+    def request(n: int) -> weakref.ref:
+        surface = Surface()
+        held = weakref.ref(surface)
+        P(f"p.cb <> {n} AND p.ca = 1")
+        return held
+
+    held = request(918273)
+    gc.collect()
+    assert held() is None

@@ -15,8 +15,10 @@ ordinary server's model is rebuilt by every save of it, so a server whose caller
 it has not seen before kept the models of its last saves, each whole, until 4,096 newer plans had
 pushed theirs out.
 
-One server serves three hundred tables. Its model is changed thirty times, and between the changes
-it answers statements it has not seen before in SQL, GraphQL and Cypher."""
+One server serves three hundred tables. Its model is changed twenty times, and between the changes
+it answers statements it has not seen before in SQL, GraphQL and Cypher. What it holds is first
+read after one change and its statements: a model's first build leaves parts to be made when first
+read, which every later model has, and counted from before them they read as growth."""
 
 # Requirements: REQ-2149, REQ-2404
 
@@ -34,7 +36,7 @@ import yaml
 pytestmark = [pytest.mark.integration, pytest.mark.local_platform]
 
 _TABLES = 300
-_REBUILDS = 14  # DIAGNOSTIC rebuild-growth-found
+_REBUILDS = 20  # 30 took 848 s of the lane's 900 s bound
 #: How long the work a build leaves for after its answer may take to let go of the model before.
 _SETTLED_S = 60
 
@@ -191,18 +193,19 @@ def _settled(server) -> dict:
         time.sleep(2)
 
 
-def test_thirty_rebuilds_leave_no_old_model_and_no_growth(server, capsys):
+def test_twenty_rebuilds_leave_no_old_model_and_no_growth(server, capsys):
     def say(*lines: str) -> None:
         with capsys.disabled():  # a passing run states its figures too
             print(*lines, sep="\n    ", flush=True)
 
     process = psutil.Process(server._proc.pid)
-    _change(server, 0)
-    _read(server, 0)
+    for warm_up in (0, 1):
+        _change(server, warm_up)
+        _read(server, warm_up)
     first = _settled(server)
     say(f"before: {process.memory_info().rss // 2**20} MiB, {first['objects']} objects")
     counted = _counted(server)
-    for change in range(1, _REBUILDS + 1):
+    for change in range(2, _REBUILDS + 2):
         began = time.monotonic()
         _change(server, change)
         rebuilt = time.monotonic() - began
@@ -214,21 +217,6 @@ def test_thirty_rebuilds_leave_no_old_model_and_no_growth(server, capsys):
             f"a collection {held['collection_s']:.2f}s, the save {rebuilt:.2f}s, "
             f"a new statement {took[len(took) // 2]:.3f}s, the slowest {took[-1]:.3f}s"
         )
-        if change == 4:  # DIAGNOSTIC rebuild-growth-found
-            now = _counted(server)
-            fell = sorted((n - counted.get(t, 0), t) for t, n in now.items())[:15]
-            say("before held more than rebuild 4, by type:", *(f"{n} {t}" for n, t in fell))
-            httpx.get(
-                f"{server.base_url}/debug/leak-probe", params={"objects": "mark"}, timeout=600
-            )
-        if change == 14:
-            grown = httpx.get(
-                f"{server.base_url}/debug/leak-probe",
-                params={"objects": "grown", "of_type": "builtins.list"},
-                timeout=600,
-            ).json()
-            say("new 4..14, by type:", *(f"{n} {t}" for t, n in grown["types"].items()))
-            say("new lists 4..14, held by:", *(f"{n} {h}" for h, n in grown["held_by"].items()))
     last = _settled(server)
     say(f"after: {process.memory_info().rss // 2**20} MiB, {last['objects']} objects")
     say("the oldest model is held by:", *last["oldest_model_held_by"])
