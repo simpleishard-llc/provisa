@@ -139,7 +139,11 @@ Python's plans are Python objects of unknown size, so their registry is bounded 
 
 A request with no GIL does not wait: a miss goes to Python, and Python waits.
 
-**Eligible reads.** A single PostgreSQL source on the DIRECT route, buffered, with a raw-readable result. The plan has no response-cache opt-in, redirect, materialization, scratch table, code source, vector call, time travel, catalog setting or engine landing. Its answer raised no warning, and its org's plan sets no ceiling the engine must enforce. Any other read is not kept here, and Python keeps its own plan as it does now.
+**Eligible reads.** A single PostgreSQL source on the DIRECT route, or one statement on the PostgreSQL federation engine that states it returns at most one batch, buffered, with a raw-readable result. The plan has no response-cache opt-in, redirect, materialization, scratch table, code source, vector call, time travel, catalog setting or engine landing. Its answer raised no warning, and its org's plan sets no ceiling the engine must enforce. Any other read is not kept here, and Python keeps its own plan as it does now.
+
+**A read on the PostgreSQL engine** (amended 2026-12-16) is read by Python as a direct PostgreSQL read is, so the adapter can keep it. psycopg2, which reads every other engine statement, loads a libpq of its own, and pgexec cannot run on its connections. So the engine runtime also opens psycopg's pool on the engine's database, with a `Lender` of its own (`PgFederationRuntime.lent_pool`, at most 10 connections, as the psycopg2 pool). A GraphQL field whose engine statement fits one batch, has no session settings and no tier ceiling, and names no in-place Databricks view is read through that pool (`_lent_plan_rows`, `EngineRuntime.execute_engine_lent`). The adapter is lent the same connections, and Python gives them back to that lender. Every table the statement reads is attached first, as for every read, and the read is refused when the engine must be woken or a code source's sidecar started for it `[code]`.
+
+A replica it reads is fresh for its reader by its age alone, or the read is not kept. A replica answered while it is rebuilt, one kept in another region, and one of a source gated on freshness or on a probe all make the read Python's. A kept read lasts until the first replica it reads is past its reader's TTL (`valid_until`, from `Residency.fresh_until`), and a new generation of any replica this process reads ends it at once (`ReplicaStateView.read` moves the epoch). Measured 2026-12-16 on trips_1, a kept engine read takes 0.16 ms of server CPU a request, against 2.01 to 2.13 ms through the Python pipeline.
 
 **What a `Kept` holds.** Its `served` part is the adapter's: for HTTP GraphQL, each root field's `bind::Template`, `pgexec::Statement`, encoder plan and row bound, and the request's audit constant. A buffered read runs with the threshold bound of REQ-1224. An answer past it is discarded and the request goes to Python.
 
@@ -340,9 +344,9 @@ Every request of these is Python's too:
 
 | Where | Why |
 |---|---|
-| A root field read from anything but one PostgreSQL source, or from several, unless the response cache answers it | There is one executor, pgexec. A cached answer runs no statement, so its sources do not matter. |
+| A root field read from anything but one PostgreSQL source or one statement on the PostgreSQL engine, or from several, unless the response cache answers it | There is one executor, pgexec. A cached answer runs no statement, so its sources do not matter. |
 | A read that a row limit may cut, when one of its root fields may give more rows than a batch | The warning belongs in the answer's head, which is sent before the last row is read. |
-| A plan that reads a session value, a replica or a view within its load window | More than the plan decides the answer. |
+| A plan that reads a session value, a view within its load window, or a replica whose age alone does not say it is fresh for the reader | More than the plan decides the answer. |
 | A read that asks for the response cache, until the cache holds its answer; every one of them when the cache is off, embedded in the process, or at a URL with options of redis-py's | Python lands an answer and keeps it. The adapter reads a Redis over TCP or TLS, by host, port, login and database. |
 | An org with a role's `requests_per_second`, a person's own entitlement lists, a sandbox, an open debug-trace window | Python counts, narrows or records each request. |
 | A deployment with an approval hook, high security, or detailed traces | Each request passes a step Python owns. |

@@ -72,12 +72,14 @@ class Org:
         epochs: Epochs,
         source_id: str,
         pool: str,
+        valid_until: float | None,
         role_limit_ms: int | None,
         record: object | None,
         queue: Queue,
         trace: object | None,
     ) -> bool:
         """Keep a read for this request and those that differ in the variables ``bound`` alone.
+        ``valid_until``: seconds since the epoch at which it is served no more (None: never).
         ``record``: the AuditRecord of the whole request; ``trace``: what its server span is
         written from (``Adapter.take_traces``). False when ``epochs`` are no longer in force, or
         the request is one the adapter never reads."""
