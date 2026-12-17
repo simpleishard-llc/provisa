@@ -1,0 +1,28 @@
+name: Docker Hub registry mirror
+description: >-
+  Docker Hub refuses anonymous pulls from shared runner addresses: run 49896646439 lost its core,
+  isolated and bench lanes to "429 Too Many Requests" from auth.docker.io and to "authentication
+  required" for pgvector/pgvector and edoburu/pgbouncer before any test. This points the runner's
+  docker daemon at mirror.gcr.io, Google's public Docker Hub cache, which needs no account; for an
+  image it does not hold, the daemon goes on to Docker Hub itself (dockerd's registry-mirrors
+  behaviour), where tests/compose_pull_retry.py retries the refusal with backoff. It restarts the
+  daemon, so a job runs it before any step that loads, builds or pulls an image. Every job that
+  starts containers of its own uses it: the lane workflow (lane.yml) and the jobs of
+  integration-suite-lanes.yml that keep steps of their own.
+runs:
+  using: composite
+  steps:
+    - name: Point the docker daemon at mirror.gcr.io
+      shell: bash
+      run: |
+        set -euo pipefail
+        conf=/etc/docker/daemon.json
+        if [ -s "$conf" ]; then current=$(sudo cat "$conf"); else current='{}'; fi
+        jq '."registry-mirrors" = ["https://mirror.gcr.io"]' <<<"$current" | sudo tee "$conf" >/dev/null
+        sudo systemctl restart docker
+        mirrors=$(docker info --format '{{json .RegistryConfig.Mirrors}}')
+        echo "docker registry mirrors: $mirrors"
+        if ! grep -q 'https://mirror.gcr.io/' <<<"$mirrors"; then
+          echo "::error::the docker daemon did not take the mirror.gcr.io registry mirror"
+          exit 1
+        fi
