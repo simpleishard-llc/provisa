@@ -1890,6 +1890,17 @@ def read_back(stack: Stack) -> dict[str, Any]:
     return facts
 
 
+def skip_why(last_s: float | None, left_s: float) -> str | None:
+    """Why a step does not start: no budget left, or the last step of its kind (``last_s``; None
+    before the first) took longer than is left. A step that ran past the VM's end would lose the
+    whole run's results, since a step is fetched only when it ends."""
+    if left_s <= 0:
+        return f"the budget ended {abs(left_s):.0f} s ago"
+    if last_s is not None and last_s > left_s:
+        return f"{left_s:.0f} s left of the budget, the last took {last_s:.0f} s"
+    return None
+
+
 def run_all(args: argparse.Namespace) -> int:
     out_file = Path(args.out) / f"engines-sf{args.scale:g}.json"
     started = time.monotonic()
@@ -1963,15 +1974,10 @@ def run_all(args: argparse.Namespace) -> int:
                 stack.only(engine)
                 for clients in args.clients:
                     left = args.budget_s - (time.monotonic() - started)
-                    if took.get((engine, clients), 0.0) > left:
+                    why = skip_why(took.get((engine, clients)), left)
+                    if why is not None:
                         result["skipped"].append(
-                            {
-                                "engine": engine,
-                                "clients": clients,
-                                "round": round_,
-                                "why": f"{left:.0f} s left of the budget, the last took "
-                                f"{took[(engine, clients)]:.0f} s",
-                            }
+                            {"engine": engine, "clients": clients, "round": round_, "why": why}
                         )
                         continue
                     stack.settle(engine)

@@ -713,6 +713,15 @@ def test_a_part_using_nearly_all_its_cpus_limited_the_step() -> None:
     assert figures["cores_busy"]["engine"] == pytest.approx(12 * 0.95)
 
 
+def test_no_step_starts_once_the_budget_is_spent_or_too_short_for_it() -> None:
+    assert eb.skip_why(None, 600.0) is None
+    assert eb.skip_why(300.0, 600.0) is None
+    assert eb.skip_why(900.0, 600.0) == "600 s left of the budget, the last took 900 s"
+    # the first step of its kind does not start past the budget either
+    assert eb.skip_why(None, -5.0) == "the budget ended 5 s ago"
+    assert eb.skip_why(None, 0.0) == "the budget ended 0 s ago"
+
+
 def test_the_engine_comparison_is_a_stage_of_the_timed_run(tmp_path: Path) -> None:
     """``timing.sh --stages engines --scale 10``: one VM whose job smokes the comparison at a
     tenth of scale 1, then runs it at the scale asked for, within the VM's four hours."""
