@@ -255,7 +255,9 @@ def _runtimes() -> dict[str, Any]:
     """The org runtimes this process serves, and the ones it keeps though it serves them no more,
     each with the objects that keep it (:func:`holders`); how many governed models it keeps that
     are in force on none of them, and what keeps the oldest; and what a full collection costs,
-    which stops every thread: its seconds, and how many objects it walks."""
+    which stops every thread: its seconds, and how many objects it walks; and how many builds'
+    after-answer passes have not ended, whose work is the model's in force and not yet made."""
+    from provisa.api import build_after_answer
     from provisa.api.app import state
     from provisa.api.governed_model import GovernedModel
     from provisa.api.org_runtime import OrgRuntime
@@ -282,6 +284,7 @@ def _runtimes() -> dict[str, Any]:
         "oldest_model_held_by": holders(old[0], ignore=(every, kept, models, old)) if old else [],
         "collection_s": took,
         "objects": len(gc.get_objects()),
+        "after_answer_passes": build_after_answer.pending(),
     }
 
 

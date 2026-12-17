@@ -417,3 +417,29 @@ def test_what_grew_of_one_type_is_traced_from_that_type_alone(monkeypatch):
     ).json()
     assert grown["types"][named] >= 190_000
     assert any("held_sizes['_kept_of_test']" in chain for chain in grown["held_by"]), grown
+
+
+def test_runtimes_answers_the_after_answer_passes_not_ended(monkeypatch):
+    """REQ-2149: what a build makes after its answer (its role surfaces' warm-up) is the model's in
+    force; a count taken before it ends is not one of what the process keeps."""
+    import asyncio
+
+    from provisa.api import build_after_answer, rebuild_trace
+
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    client = TestClient(_app())
+    before = client.get("/debug/leak-probe?runtimes=true").json()["after_answer_passes"]
+
+    async def step() -> None:
+        return None
+
+    held = build_after_answer.Pass(
+        record=rebuild_trace.AfterAnswer(
+            runtime="passbytest", org_id="passbytest", env="prod", cause="a test", stamps={}
+        ),
+        steps={phase: step for phase in rebuild_trace.AFTER_PHASES},
+    )
+    build_after_answer.publish(held)
+    assert client.get("/debug/leak-probe?runtimes=true").json()["after_answer_passes"] == before + 1
+    asyncio.run(build_after_answer.run(held))
+    assert client.get("/debug/leak-probe?runtimes=true").json()["after_answer_passes"] == before

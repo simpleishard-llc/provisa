@@ -183,12 +183,15 @@ def _counted(server) -> dict[str, int]:
 
 
 def _settled(server) -> dict:
-    """The process once the work after the last change is done with the model before it, or what it
-    still holds when that takes too long."""
+    """The process once the work after the last change is done with the model before it, and has
+    made what the model in force is given after the answer (its role surfaces' warm-up), or what it
+    holds when that takes too long: one count taken before that work ended and one after it read
+    the same model as 15% grown (run 50058515914)."""
     deadline = time.monotonic() + _SETTLED_S
     while True:
         held = _probe(server)
-        if not held["old_models"] or time.monotonic() > deadline:
+        done = not held["old_models"] and not held["after_answer_passes"]
+        if done or time.monotonic() > deadline:
             return held
         time.sleep(2)
 
