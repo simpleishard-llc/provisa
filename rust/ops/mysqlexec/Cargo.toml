@@ -1,0 +1,26 @@
+# REQ-2415: the MySQL driver, in Rust: its own pool (connect, rustls TLS, sign-in, ageing), one
+# statement up to the request deadline, KILL QUERY from a second connection (REQ-1882), a large
+# answer as it arrives (REQ-1190), and the raw result for the encoders (rust/encoders/json myraw).
+# Interface and rules: docs/arch/compiled-operations.md. The core names no pyo3, so it cannot take
+# the GIL; the `python` feature (rust/encoders turns it on) adds provisa._encoders.mysqlexec.
+# Member of rust/encoders' workspace: one lock.
+[package]
+name = "ops_mysqlexec"
+version = "0.1.0"
+edition = "2021"
+publish = false
+workspace = "../../encoders"
+
+[lib]
+name = "ops_mysqlexec"
+crate-type = ["rlib"]
+
+[features]
+python = ["dep:pyo3"]
+
+[dependencies]
+pyo3 = { version = "0.25", optional = true }
+# TLS as the other operations have it (rustls, aws-lc), and aws-lc's SHA and RSA-OAEP for the
+# sign-in methods PyMySQL has (mysql_native_password, caching_sha2_password, sha256_password).
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
