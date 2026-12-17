@@ -259,7 +259,9 @@ def test_postgresql_engine_logs_its_plans_only_while_they_are_read() -> None:
     before any timing; its plans go to a JSON log the run reads."""
     settings = eb.pg_engine_settings(32 << 30, 5555, 12)
     assert "shared_preload_libraries=pg_duckdb,auto_explain" in settings
-    assert "auto_explain.log_min_duration=-1" in settings
+    # off by its default (-1): a command-line value would outrank ALTER SYSTEM, so the plans pass
+    # could not turn it on (the smoke of 2026-12-16 logged no plan)
+    assert not any(s.startswith("auto_explain.log_min_duration") for s in settings)
     assert "log_destination=stderr,jsonlog" in settings
     assert "logging_collector=on" in settings
     on = eb.explain_settings(True)
@@ -502,6 +504,10 @@ def test_a_query_sent_straight_to_its_source_reads_it_live_when_the_source_ran_i
     no_plan = {"reads": eb.NO_ENGINE_PLAN}
     assert eb.read_verdict(no_plan, sources, {tq.SALES}) == eb.LIVE_DIRECT
     assert eb.read_verdict(no_plan, sources, {tq.SALES, tq.SUPPLY}) == eb.NOT_SHOWN
+    # a query across both sources is never sent straight to one: without an engine plan it is
+    # not shown to read live, whatever the sources ran
+    both = {s: {"calls": 3, "rows": 5, "statements": []} for s in tq.SOURCES}
+    assert eb.read_verdict(no_plan, both, {tq.SALES, tq.SUPPLY}) == eb.NOT_SHOWN
     assert eb.read_verdict({"reads": eb.LIVE}, sources, {tq.SALES, tq.SUPPLY}) == eb.LIVE
     assert eb.read_verdict({"reads": eb.STAGED}, sources, {tq.SALES}) == eb.STAGED
 
@@ -585,6 +591,8 @@ def _step(engine: str, clients: int, round_: int, times: dict[int, float]) -> di
         "wall_s": wall,
         "samples": samples,
         "cpu_s": cpu,
+        "per_cpu_s": {"7": wall, "8": wall * 1.05},
+        "coverage": 2 / 2.05 - 0.01 * round_,
     }
 
 
@@ -594,6 +602,7 @@ def _profile(engine: str, query: int, reads: str = eb.LIVE) -> dict[str, Any]:
         "query": query,
         "seconds": 1.0,
         "cpu_s": {"engine": 1.0 if engine == "pg" else 6.0},
+        "per_cpu_s": {"7": 0.5, "8": 0.5} if engine == "pg" else {"7": 3.0, "8": 3.5},
         "cores_busy": 1.0 if engine == "pg" else 6.0,
         "coverage": 0.98,
         "processes_busy": 1 if engine == "pg" else 1,
@@ -669,7 +678,10 @@ def test_claims_split_the_sets_and_count_verdicts() -> None:
     assert moderate["timed"] == 2
     assert moderate["verdicts"]["tie"] == 1 and moderate["verdicts"]["behind"] == 1
     assert claims["not_timed"]["trino"] == {8: f"reads: {eb.STAGED}"}
-    assert claims["coverage_min"] == {"pg": 0.98, "trino": 0.98}
+    # the least of the steps' shares, and the plans pass's over all its queries together
+    assert claims["coverage"]["pg"]["steps_min"] == pytest.approx(2 / 2.05 - 0.02)
+    assert claims["coverage"]["pg"]["plans_pass"] == pytest.approx(1.0)
+    assert claims["coverage"]["trino"]["plans_pass"] == pytest.approx(6 / 6.5)
 
 
 def test_tables_show_cpu_a_query_only_beside_the_cores_kept_busy() -> None:

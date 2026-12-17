@@ -192,8 +192,10 @@ def pg_engine_settings(mem_bytes: int, port: int, cpus: int) -> tuple[str, ...]:
     max_parallel_workers, and one Gather takes up to max_parallel_workers_per_gather of them beside
     its leader. So the cluster may run a worker on every CPU (``max_parallel_workers = cpus``), one
     query alone may take every CPU (its leader and ``cpus - 1`` workers), and the pool keeps
-    PostgreSQL's default 8 background workers beside them. auto_explain is loaded and off, and the
-    log is also written as JSON: the plans pass turns it on to read every statement's plan."""
+    PostgreSQL's default 8 background workers beside them. auto_explain is loaded and off (its
+    log_min_duration at its default, -1: set here it would outrank ALTER SYSTEM, which turns it on),
+    and the log is also written as JSON: the plans pass turns it on to read every statement's
+    plan."""
     mb = mem_bytes >> 20
     return (
         f"port={port}",
@@ -204,7 +206,6 @@ def pg_engine_settings(mem_bytes: int, port: int, cpus: int) -> tuple[str, ...]:
         f"max_worker_processes={cpus + BACKGROUND_WORKERS}",
         f"max_parallel_workers={cpus}",
         f"max_parallel_workers_per_gather={cpus - 1}",
-        "auto_explain.log_min_duration=-1",
         "logging_collector=on",
         "log_destination=stderr,jsonlog",
         "log_filename=engine.log",
@@ -491,7 +492,9 @@ def read_verdict(
     engine's plans say."""
     if reading["reads"] != NO_ENGINE_PLAN:
         return reading["reads"]
-    if all(sources[s]["calls"] > 0 for s in wanted):
+    wanted = set(wanted)
+    # only a query of one source can be sent straight to it: one across both needs the engine
+    if len(wanted) == 1 and all(sources[s]["calls"] > 0 for s in wanted):
         return LIVE_DIRECT
     return NOT_SHOWN
 
@@ -847,17 +850,24 @@ def claims(result: Mapping[str, Any]) -> dict[str, Any]:
     out["errors_in_timing"] = sum(
         s["error"] is not None for step in result["steps"] for s in step["samples"]
     )
-    out["coverage_min"] = {
-        e: min(
-            (
-                p["coverage"]
-                for p in result.get("profile", [])
-                if p["engine"] == e and p["coverage"]
-            ),
-            default=None,
-        )
-        for e in ENGINES
-    }
+    out["coverage"] = engine_coverage(result)
+    return out
+
+
+def engine_coverage(result: Mapping[str, Any]) -> dict[str, dict[str, float | None]]:
+    """Each engine's cgroups' CPU time over the time its CPUs were busy (/proc/stat): the least of
+    its timed steps (each tens of seconds or more), and over its whole plans pass (each query alone
+    is too short for /proc/stat's 10 ms ticks to say much)."""
+    out: dict[str, dict[str, float | None]] = {}
+    for e in ENGINES:
+        steps = [s["coverage"] for s in result["steps"] if s["engine"] == e and s.get("coverage")]
+        plans = [p for p in result.get("profile", []) if p["engine"] == e and "per_cpu_s" in p]
+        busy = sum(sum(p["per_cpu_s"].values()) for p in plans)
+        cgroup = sum(p["cpu_s"]["engine"] for p in plans)
+        out[e] = {
+            "steps_min": min(steps, default=None),
+            "plans_pass": cgroup / busy if busy > 0 else None,
+        }
     return out
 
 
@@ -1293,6 +1303,8 @@ class Stack:
         self.server_cgroups: dict[str, Path] = {}
         self.columns: dict[str, list[tuple[str, str]]] = {}
         self.up_s = 0.0
+        # each service's container id, read once: a CPU reading must not wait on docker
+        self._containers: dict[str, str] = {}
 
     def __enter__(self) -> Stack:
         import harness_trial as ht
@@ -1351,9 +1363,11 @@ class Stack:
         return f"postgresql://provisa:provisa@127.0.0.1:{self.ports['engine-pg']}/engine"
 
     def container(self, service: str) -> str:
-        return subprocess.run(
-            [*self.compose, "ps", "-q", service], capture_output=True, text=True, check=True
-        ).stdout.strip()
+        if service not in self._containers:
+            self._containers[service] = subprocess.run(
+                [*self.compose, "ps", "-q", service], capture_output=True, text=True, check=True
+            ).stdout.strip()
+        return self._containers[service]
 
     def cgroup(self, service: str) -> Path:
         import competitor_limits as cl
@@ -1478,6 +1492,8 @@ class Stack:
         self.stop_server(engine)
         lp.run([*self.compose, "restart", *ENGINE_CONTAINERS[engine]])
         lp.run([*self.compose, "up", "-d", "--wait", *ENGINE_CONTAINERS[engine]])
+        for service in ENGINE_CONTAINERS[engine]:
+            self._containers.pop(service, None)
         self.start_server(engine)
 
     def settle(self, engine: str, window_s: float = 2.0, timeout_s: float = 300.0) -> None:
@@ -1739,9 +1755,12 @@ def profile_query(
     stack.sources_reset()
     offset = stack.plan_log_size() if engine == "pg" else 0
     trino_before = stack.trino_query_ids() if engine == "trino" else set()
+    if engine == "trino":
+        stack.settle(engine)  # the listing of Trino's queries is itself work for Trino
     watches = [cores.Watch(stack.cgroup(s), every_s=0.05) for s in ENGINE_CONTAINERS[engine]]
-    cpu_before = stack.cpu_seconds(engine)
+    # the /proc/stat and cgroup readings side by side, so both cover the same window
     ticks_before = cpu_ticks(proc_stat.read_text())
+    cpu_before = stack.cpu_seconds(engine)
     for w in watches:
         w.__enter__()
     began = time.perf_counter()
@@ -1754,8 +1773,8 @@ def profile_query(
     seconds = time.perf_counter() - began
     for w in watches:
         w.__exit__(None, None, None)
-    ticks_after = cpu_ticks(proc_stat.read_text())
     cpu_after = stack.cpu_seconds(engine)
+    ticks_after = cpu_ticks(proc_stat.read_text())
     cpu_s = {k: cpu_after[k] - cpu_before[k] for k in cpu_after}
     per_cpu = cpu_use(ticks_before, ticks_after, stack.plan.engine, hz=os.sysconf("SC_CLK_TCK"))
     tasks = [t for w in watches for t in w.tasks()]
@@ -1916,6 +1935,7 @@ def run_all(args: argparse.Namespace) -> int:
         texts = {n: tq.text(n, DOMAIN, args.scale) for n in timed}
         print(f"timed: {', '.join(tq.label(n) for n in timed)}", flush=True)
         took: dict[tuple[str, int], float] = {}
+        hz = os.sysconf("SC_CLK_TCK")
         for round_ in range(args.rounds):
             for engine in engine_order(round_):
                 stack.only(engine)
@@ -1933,11 +1953,14 @@ def run_all(args: argparse.Namespace) -> int:
                         )
                         continue
                     stack.settle(engine)
+                    ticks_before = cpu_ticks(Path("/proc/stat").read_text())
                     before = stack.cpu_seconds(engine)
                     wall, samples = run_streams(
                         stack.dsn(engine), texts, clients, args.seed, round_, args.timeout_s * 3
                     )
                     after = stack.cpu_seconds(engine)
+                    ticks_after = cpu_ticks(Path("/proc/stat").read_text())
+                    per_cpu = cpu_use(ticks_before, ticks_after, stack.plan.engine, hz=hz)
                     took[(engine, clients)] = wall
                     result["steps"].append(
                         {
@@ -1947,6 +1970,8 @@ def run_all(args: argparse.Namespace) -> int:
                             "wall_s": wall,
                             "samples": samples,
                             "cpu_s": {k: after[k] - before[k] for k in after},
+                            "per_cpu_s": {str(c): v for c, v in per_cpu.items()},
+                            "coverage": coverage(after["engine"] - before["engine"], per_cpu),
                         }
                     )
                     errors = sum(s["error"] is not None for s in samples)
