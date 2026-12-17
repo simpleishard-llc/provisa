@@ -34,7 +34,7 @@ export function ScanBadge({ c, testId }: { c: LibraryCollection; testId?: string
   const { t } = useTranslation();
   if (c.scan_status === "ready") {
     return (
-      <Badge size="xs" variant="light" color="green" data-testid={testId}>
+      <Badge size="xs" variant="light" color="green" miw="max-content" data-testid={testId}>
         {t("referenceLibrary.scanReady")}
       </Badge>
     );
@@ -42,7 +42,7 @@ export function ScanBadge({ c, testId }: { c: LibraryCollection; testId?: string
   if (c.scan_status === "failed") {
     return (
       <Tip text={c.scan_error ?? ""}>
-        <Badge size="xs" variant="light" color="red" data-testid={testId}>
+        <Badge size="xs" variant="light" color="red" miw="max-content" data-testid={testId}>
           {t("referenceLibrary.scanFailed")}
         </Badge>
       </Tip>
@@ -50,7 +50,7 @@ export function ScanBadge({ c, testId }: { c: LibraryCollection; testId?: string
   }
   const r = c.scan_report;
   return (
-    <Badge size="xs" variant="light" color="blue" data-testid={testId}>
+    <Badge size="xs" variant="light" color="blue" miw="max-content" data-testid={testId}>
       {r && r.to_read > 0
         ? t("referenceLibrary.scanProgress", { done: r.read, total: r.to_read })
         : t("referenceLibrary.scanScanning")}
