@@ -20082,7 +20082,7 @@ The Polly chat panel's Send button is now a media-style stop/go control that ren
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** ui
 
-The present_choice widget (yes_no, single, multi modes) now offers a free-text "Something else…" escape hatch so users are never forced into the model-supplied options. The "Something else…" choice renders as a radio/checkbox option (or toggle for yes_no) that reveals a TextInput field; typed text is what present_choice resolves with (ChoiceAnswer already permitted string values).
+The present_choice widget (yes_no, single, multi modes) now offers a free-text "Something else…" escape hatch so users are never forced into the model-supplied options. The "Something else…" choice renders as a radio/checkbox option (or toggle for yes_no) that reveals a TextInput field; typed text is what present_choice resolves with (ChoiceAnswer already permitted string values). (Amended 2026-12-17, maintainer) When Polly recommends among the options she offers, the recommended options arrive already selected (ticked for a multi-select, chosen for a single choice); the user submits as is or changes the selection. The question carries which options are recommended as data, not only in its prose.
 
 **Use case:** Users may wish to provide an answer not anticipated by the model; the escape hatch prevents frustration and allows the LLM to refine its search or strategy based on user feedback.
 
