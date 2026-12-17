@@ -25,6 +25,7 @@ import { SummaryMultiSelect } from "./SummaryMultiSelect";
 import { GRAPH_NODE_CAPS } from "../provisa-graph/cap";
 import { OverCapHint } from "../provisa-graph/OverCapHint";
 import { useWithoutParameterized } from "./useWithoutParameterized";
+import { useWithoutViews } from "./useWithoutViews";
 import { HopsControl } from "./HopsControl";
 import { depthOf, depthValue } from "./hops";
 import { useDomainFilter } from "../../context/DomainFilterContext";
@@ -77,7 +78,8 @@ import { OpenAsQuery, type CypherOf } from "./OpenAsQuery";
 import type { QueryLanguage, ViewCypher } from "./useOntology";
 import { focusOptions, type FocusOption } from "./useFocusCatalog";
 import { termNode } from "./ontologyData";
-import { erdHref, nodeHref } from "./nodeHref";
+import { nodeHref } from "./nodeHref";
+import { TableActions } from "./TableActions";
 import { LayersMenu, TermsMenu } from "./OntologyMenus";
 import { NodeFacts } from "./nodeFacts";
 import { BreakableName } from "../list/BreakableName";
@@ -467,6 +469,8 @@ export function GraphExplorer({
   );
   // REQ-2174 (amended 2026-12-05): parameterized tables are drawn on asking, a centre always.
   const params = useWithoutParameterized(data, [...filters.focus, ...stated], testId);
+  // REQ-2174 (amended 2026-12-17): views are drawn where they compute a value, all on asking.
+  const views = useWithoutViews(params.graph, [...filters.focus, ...stated], testId);
   const shown = useMemo(() => {
     // The page's search, when it drives the focus: what it matches, by title or definition.
     const items = search === undefined ? null : searchItems(search);
@@ -493,7 +497,7 @@ export function GraphExplorer({
         ? { domains: [], edgeTypes: [], hiddenStatuses: [], tags: narrowed.tags, sensitivities: [] }
         : narrowed),
     };
-    const all = visibleGraph(params.graph, on, narrowing, expanded, reachScope);
+    const all = visibleGraph(views.graph, on, narrowing, expanded, reachScope);
     // Lateral term edges are drawn on asking; they never place a node.
     const g = lateral
       ? all
@@ -513,7 +517,7 @@ export function GraphExplorer({
     return { nodes, edges: g.edges.filter((e) => kept.has(e.a) && kept.has(e.b)) };
   }, [
     data,
-    params.graph,
+    views.graph,
     on,
     filters,
     narrowed,
@@ -750,6 +754,7 @@ export function GraphExplorer({
         <Group justify="flex-end" gap="xs" className="g3d-panel-bar">
           {depthControl}
           {params.control}
+          {views.control}
           {relatedControl}
           <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />
           {onExpand && <ExpandButton onClick={onExpand} testId={`${testId}-expand`} />}
@@ -772,6 +777,7 @@ export function GraphExplorer({
         {!entityMap && <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />}
         {depthControl}
         {params.control}
+        {views.control}
         {restControl}
         {relatedControl}
         {/* A 2D graph is a lane diagram: it has one layout, no floor, never turns, and draws no
@@ -1104,17 +1110,7 @@ function GraphDetail({
             >
               {t("graph3d.zoomTo")}
             </Button>
-            {node.type === "table" && (
-              <Button
-                size="xs"
-                variant="default"
-                component={Link}
-                to={erdHref(node)}
-                data-testid={`${testId}-open-in-erd`}
-              >
-                {t("graph3d.openInErd")}
-              </Button>
-            )}
+            {node.type === "table" && <TableActions node={node} testId={testId} />}
             {hasColumns && (
               <Button
                 size="xs"

@@ -809,7 +809,7 @@ A saved flag takes effect at once, as an applied configuration does, and is reco
 
 A covered table triggers the hook on every protocol, for reads and writes, and when it is read through a view. Rows pushed to `POST /data/ingest/{source}/{table}` are asked for before any is written. A statement that reads no registered table, such as `SELECT 1`, is not asked for.
 
-While a hook is set, nothing Provisa keeps is answered without asking. A repeat of a prepared statement is asked for again, and so is a request whose answer is in the response cache. In an environment whose mutations are Reversible, a mutation is asked for once, as a `mutation`. The read of the rows it would change is part of it, holds the same added filter, and is not asked for again.
+While a hook is set, nothing Provisa keeps is answered without asking, unless you turn on [remembered approvals](#remembered-approvals). A repeat of a prepared statement is asked for again, and so is a request whose answer is in the response cache. In an environment whose mutations are Reversible, a mutation is asked for once, as a `mutation`. The read of the rows it would change is part of it, holds the same added filter, and is not asked for again.
 
 Building a materialized view over a covered table is asked for as a `build`. Your policy must allow `build`. If it denies operations it does not know, those views stop being refreshed and are read through their definitions.
 
@@ -957,6 +957,31 @@ Two refusals, both 403:
 
 - `functions.approval_unavailable`: no hook is configured. Unlike a query, a command that needs approval is never let through without one.
 - `functions.approval_denied`: the hook did not approve, or it added a filter, which a command cannot hold. The reason is in the message.
+
+### Remembered approvals
+
+You can have Provisa remember the service's answers for a short time, so that the same person's same query is not asked again within that time. It is off by default. Turn it on under **Admin > Security > Approval Hook**, or set `remember_s` in the hook's block. Turned on in the page, it starts at 5 seconds; it can be set from 1 to 60. The setting takes effect after a restart.
+
+```yaml
+auth:
+  approval_hook:
+    type: webhook
+    url: "http://opa.internal:8181/v1/data/provisa/allow"
+    remember_s: 5       # 0 (the default) asks the service for every query
+```
+
+With it on, your approval service no longer sees every query, and a change you make at the service takes up to `remember_s` seconds to take effect. The page says so beside the setting.
+
+What is remembered, and for what:
+
+- An answer is used again only for a question that matches in everything the service is sent: `user`, `roles`, `tables`, `columns`, `operation` and the session values. A different column or a different person is asked.
+- Only queries are remembered. A mutation, a `build` and a command call are asked every time.
+- A denial is remembered for the same time as an approval.
+- An approval's `additional_filter` is remembered with it and applied each time the approval is used.
+- An answer the service did not give is never remembered: the `fallback` answer for a service that is down, too slow, or behind an open circuit breaker is used for that request only.
+- Answers are held in each Provisa process's memory. A change to the hook's configuration starts with none remembered.
+
+The query audit log says when a statement was let through, or refused, on a remembered answer: its `enforced` column has `"approval": "remembered"`.
 
 ### Timeout and Fallback
 

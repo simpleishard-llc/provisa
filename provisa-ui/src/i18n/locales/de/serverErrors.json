@@ -643,7 +643,9 @@
       "federation_role_unknown": "Die Federation-Rolle „{{role}}“ ist keine Rolle dieser Organisation",
       "columns_unknown_key": "Keine Spalteneinstellung: {{fields}}",
       "default_read_roles_invalid": "Standard-Leserollen müssen eine Liste von Rollen-IDs sein",
-      "default_read_roles_unknown": "Keine Rolle dieser Organisation: {{roles}}"
+      "default_read_roles_unknown": "Keine Rolle dieser Organisation: {{roles}}",
+      "approval_hook_remember": "Gemerkte Genehmigungen ({{field}}) nehmen 0 (aus) oder eine Anzahl Sekunden von 1 bis 60.",
+      "approval_hook_not_configured": "Es ist kein Genehmigungs-Hook konfiguriert (auth.approval_hook), daher gibt es keine Genehmigungen zu merken."
     },
     "setup": {
       "admin_credentials_required": "admin_username und admin_password erforderlich",

@@ -801,7 +801,7 @@ Um sinalizador salvo entra em vigor imediatamente, como uma configuração aplic
 
 Uma tabela coberta aciona o hook em todos os protocolos, para leituras e gravações, e quando é lida por meio de uma view. Para as linhas enviadas a `POST /data/ingest/{source}/{table}`, pergunta-se antes de gravar qualquer uma. Para uma instrução que não lê nenhuma tabela registrada, como `SELECT 1`, não se pergunta.
 
-Enquanto um hook estiver definido, nada do que o Provisa guarda é respondido sem perguntar. A repetição de uma instrução preparada é perguntada de novo, assim como uma solicitação cuja resposta está no cache de respostas. Em um ambiente cujas mutações são Reversible, uma mutação é perguntada uma vez, como `mutation`. A leitura das linhas que ela mudaria faz parte dela, leva o mesmo filtro adicionado e não é perguntada de novo.
+Enquanto um hook estiver definido, nada do que o Provisa guarda é respondido sem perguntar, a menos que você ative as [aprovações lembradas](#remembered-approvals). A repetição de uma instrução preparada é perguntada de novo, assim como uma solicitação cuja resposta está no cache de respostas. Em um ambiente cujas mutações são Reversible, uma mutação é perguntada uma vez, como `mutation`. A leitura das linhas que ela mudaria faz parte dela, leva o mesmo filtro adicionado e não é perguntada de novo.
 
 A construção de uma exibição materializada sobre uma tabela coberta é perguntada como `build`. Sua política deve permitir `build`. Se ela negar as operações que não conhece, essas exibições deixam de ser atualizadas e são lidas por meio de suas definições.
 
@@ -948,6 +948,31 @@ Duas recusas, ambas 403:
 
 - `functions.approval_unavailable`: nenhum hook está configurado. Diferente de uma consulta, um comando que precisa de aprovação nunca passa sem um.
 - `functions.approval_denied`: o hook não aprovou, ou adicionou um filtro, que um comando não pode levar. O motivo está na mensagem.
+
+### Aprovações lembradas {: #remembered-approvals }
+
+Você pode fazer o Provisa lembrar as respostas do serviço por pouco tempo, para que a mesma consulta da mesma pessoa não seja perguntada de novo dentro desse tempo. Vem desativado por padrão. Ative-o em **Admin > Security > Approval Hook**, ou defina `remember_s` no bloco do hook. Ativado pela página, começa em 5 segundos; pode ser definido de 1 a 60. A configuração tem efeito após uma reinicialização.
+
+```yaml
+auth:
+  approval_hook:
+    type: webhook
+    url: "http://opa.internal:8181/v1/data/provisa/allow"
+    remember_s: 5       # 0 (the default) asks the service for every query
+```
+
+Com isto ativado, o seu serviço de aprovação deixa de ver cada consulta, e uma alteração que você fizer no serviço leva até `remember_s` segundos para ter efeito. A página diz isso ao lado da configuração.
+
+O que é lembrado, e para quê:
+
+- Uma resposta só é usada de novo para uma pergunta que coincide em tudo o que é enviado ao serviço: `user`, `roles`, `tables`, `columns`, `operation` e os valores de sessão. Para outra coluna ou outra pessoa, pergunta-se.
+- Só as consultas são lembradas. Uma mutação, um `build` e uma chamada de comando são perguntados todas as vezes.
+- Uma negação é lembrada pelo mesmo tempo que uma aprovação.
+- O `additional_filter` de uma aprovação é lembrado com ela e aplicado sempre que a aprovação é usada.
+- Uma resposta que o serviço não deu nunca é lembrada: a resposta de `fallback` para um serviço fora do ar, lento demais ou atrás de um circuit breaker aberto vale só para aquela solicitação.
+- As respostas ficam na memória de cada processo do Provisa. Uma alteração na configuração do hook começa sem nenhuma lembrada.
+
+O log de auditoria de consultas diz quando uma instrução foi liberada, ou recusada, com base numa resposta lembrada: a sua coluna `enforced` tem `"approval": "remembered"`.
 
 ### Timeout e fallback {: #timeout-and-fallback }
 
