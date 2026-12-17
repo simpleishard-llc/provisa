@@ -104,7 +104,7 @@ test("file connector: add northwind source and query customers", async ({ page }
   // The Northwind glob resolves to exactly one schema, which the form takes for itself: no
   // Schema field (REQ-2234). The Tables field lists its tables.
   await expect(page.getByTestId("register-table-schema-select")).toHaveCount(0);
-  const field = page.getByTestId("register-tables-field").getByRole("textbox");
+  const field = page.getByTestId("register-tables-field").getByRole("combobox");
   await expect(field).toBeEnabled({ timeout: 60000 });
   await field.click();
   await expect(page.getByRole("option", { name: /^customers/ })).toBeVisible({ timeout: 30000 });

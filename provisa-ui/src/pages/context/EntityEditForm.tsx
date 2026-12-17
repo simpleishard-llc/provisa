@@ -247,7 +247,6 @@ export function EntityEditForm({
           <MultiSelect
             label={t("entitiesPage.nameRulesLabel")}
             ariaLabel={t("entitiesPage.nameRulesLabel")}
-            role="combobox"
             options={ruleOptions}
             value={nameRules}
             onChange={setNameRules}
