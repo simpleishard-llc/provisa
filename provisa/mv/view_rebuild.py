@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 
     from provisa.compiler.stage2 import GovernanceContext
     from provisa.core.database import Database
-    from provisa.mv.models import MVDefinition
+    from provisa.mv.models import Definition, MVDefinition
 
 
 class ViewBeingRebuilt(ReadRefused):
@@ -145,6 +145,18 @@ async def _settle_by(
         if replaced:
             await _reload_hot(state, mv)
     return left
+
+
+async def holds_another(
+    state: Any, store: "Database", mv: "MVDefinition", now: "Definition"
+) -> bool:
+    """Whether the rows stored of ``mv`` are known to be of another definition than ``now``: as the
+    build that ended in this process left them, else as its region's record (``store``: the
+    region's state store) says. A save registers the view anew, and a process just started built
+    nothing: what neither knows is asked of the record (:func:`settle`), never taken for ``now``."""
+    if mv.built is None and mv.recorded is None:
+        await _settle_by(state, store, [mv], ours=True)
+    return mv.holds_another(now)
 
 
 async def _reload_hot(state: Any, mv: "MVDefinition") -> None:

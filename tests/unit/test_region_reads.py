@@ -757,7 +757,7 @@ async def test_a_view_the_event_loop_built_in_its_region_is_read_there_as_built(
         # fixtures set monkeypatch up first) and leave the process in us for later tests.
         launched("eu")
         marking = RegistryMarking(MVRegistry(), control_plane.org(), eu_state)
-        marking.started(mv)()
+        await marking.started(mv)()
         await marking(mv)(("replace", {"rows": 3, "landed": "x"}))
         await read_home_view(_state(eu_state), _Backend(), mv, "view_gold")
     finally:
