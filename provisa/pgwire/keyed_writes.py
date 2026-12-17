@@ -97,15 +97,17 @@ def _reads(node: exp.Expr, name: str) -> bool:
 
 
 def split(tree: exp.Expr, key: list[str] | None = None) -> TwoStepWrite:
-    """:func:`_split`, its write returning what the statement asked for: where ``tree`` is the
-    wrapped form of a write's RETURNING (``WITH .., <w> AS (<write> RETURNING <served>) SELECT
-    <list> FROM <w>``), the write by key returns ``<list>`` (:func:`_returns_as_asked`).
+    """:func:`_split`, a write carried across sources by its keys (given the target's ``key``)
+    returning what the statement asked for: where ``tree`` is the wrapped form of a write's
+    RETURNING (``WITH .., <w> AS (<write> RETURNING <served>) SELECT <list> FROM <w>``), the write
+    by key returns ``<list>`` (:func:`_returns_as_asked`, REQ-1366). A write led by WITH that its
+    source cannot run (REQ-039, no ``key``) returns its target's served columns, as it always has.
     ``tree`` is not changed."""
     from provisa.compiler.write_admission import the_write
 
     found = the_write(tree)  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
     two = _split(tree, key)
-    if found is not None and found is not tree:
+    if key is not None and found is not None and found is not tree:
         _returns_as_asked(tree, found, two.write, keyed=two.read is not None)
     return two
 
