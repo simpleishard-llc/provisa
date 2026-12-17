@@ -48,6 +48,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     MetaData,
@@ -2883,6 +2884,34 @@ trigger_runs = Table(
     Column("error", Text),
     # What fired it: the table and event of an on-change or on-event run; None for a schedule.
     Column("fired_by", Text),
+)
+
+# REQ-2054 (amended 2026-12-16, TRIGGER LOAD): one row per trigger run, read by the admin load view
+# (provisa/scheduler/trigger_load.py) from any worker: when it was due and started (so how long it
+# waited), how long it ran, the CPU of the worker thread it ran on, the rows it wrote and the time
+# the engine spent on it (None for a run with no engine statement: a webhook, a skipped run), how
+# it ended (succeeded | refused | failed | skipped), and the trigger's owner. A run is also sent as
+# a span and metrics through the telemetry pipeline (trigger_runs.run_trigger). Rows older than
+# trigger_load.RETENTION are pruned on each write. V1: schema-defined, no migration.
+trigger_run_log = Table(
+    "trigger_run_log",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("trigger_id", Text, nullable=False),
+    Column("owner_kind", Text, nullable=False),  # hand | mv | bot
+    Column("owner_id", Text),  # the owning MV's or bot's id; None for a trigger made by hand
+    Column("fired_by", Text),
+    Column("due_at", DateTime(timezone=True), nullable=False),
+    Column("started_at", DateTime(timezone=True), nullable=False),
+    Column("wait_ms", Float, nullable=False),
+    Column("duration_ms", Float, nullable=False),
+    Column("cpu_ms", Float, nullable=False),
+    Column("rows", BigInteger),
+    Column("engine_ms", Float),
+    Column("outcome", Text, nullable=False),
+    Column("error", Text),
+    Index("trigger_run_log_started", "started_at"),
+    Index("trigger_run_log_trigger_started", "trigger_id", "started_at"),
 )
 
 # REQ-2282: the embedding of each natural_language column as a job: whether it is paused, a refresh

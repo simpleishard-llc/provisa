@@ -2584,6 +2584,58 @@ class ScheduledTaskType:  # REQ-533, REQ-2054
 
 
 @strawberry.type
+class TriggerLoadTotalType:  # REQ-2054 (TRIGGER LOAD)
+    """One trigger's, or one owner's, runs over the load view's window: how many ran, were skipped
+    or did not succeed, and their total time, CPU, engine time and rows, and the longest wait."""
+
+    trigger_id: str | None  # the trigger, in the top triggers; None in the top owners
+    owner_kind: str  # hand | mv | bot (the trigger's owner, in the top triggers)
+    owner_id: str | None  # the owning MV's or bot's id; None for a trigger made by hand
+    runs: int
+    skipped: int
+    failed: int
+    total_ms: float
+    cpu_ms: float
+    engine_ms: float
+    rows: int
+    max_wait_ms: float
+
+
+@strawberry.type
+class TriggerLoadRunType:  # REQ-2054 (TRIGGER LOAD)
+    """One trigger run, or one skipped firing, as the load view lists it."""
+
+    trigger_id: str
+    owner_kind: str
+    owner_id: str | None
+    fired_by: str | None
+    due_at: str
+    started_at: str
+    wait_ms: float
+    duration_ms: float
+    cpu_ms: float
+    rows: int | None
+    engine_ms: float | None
+    outcome: str  # succeeded | refused | failed | skipped
+    error: str | None
+
+
+@strawberry.type
+class TriggerLoadType:  # REQ-2054 (TRIGGER LOAD)
+    """The load of the org's triggers since ``since``: top triggers and top owners by total time
+    or CPU, and the runs that overlapped another run of their trigger, were skipped, or waited."""
+
+    since: str
+    window_hours: int
+    rank_by: str  # time | cpu
+    top_triggers: list[TriggerLoadTotalType]
+    top_owners: list[TriggerLoadTotalType]
+    overlapped: list[TriggerLoadRunType]
+    skipped: list[TriggerLoadRunType]
+    waited: list[TriggerLoadRunType]
+
+
+@strawberry.type
 class TextEmbeddingType(ClientText):  # REQ-2282
     """The embedding of one ``natural_language`` column: how far it has got, and how its last
     refresh ended."""

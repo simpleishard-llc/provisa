@@ -135,6 +135,7 @@ async def test_execute_sql_substitutes_and_routes(monkeypatch):
 
     class _Result:
         rows = [(1,)]
+        rowcount = None
 
     async def _fake_govern(sql, role_id):
         captured["sql"] = sql
@@ -209,6 +210,7 @@ async def test_a_scheduled_row_write_is_audited_as_the_trigger(monkeypatch):
 
     class _Result:
         rows: list = []
+        rowcount = None
 
     async def _execute(plan):
         return _Result()
