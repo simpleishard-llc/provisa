@@ -74,50 +74,133 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def _merge_fragment(base: dict, fragment: dict, fragment_path: Path) -> None:  # REQ-1669
+def _merge_fragment(
+    base: dict, fragment: dict, fragment_path: Path, overrides: frozenset[str]
+) -> None:  # REQ-1669
     """Merge an included fragment into ``base`` in place.
 
     List-valued sections (sources, tables, domains, relationships, roles, …) append — the fragment's
     entries follow the including file's. A scalar or mapping key the including file does not set is
-    taken from the fragment; one both set to different values is a conflict and the load fails —
-    a fragment never silently overrides the file that included it.
+    taken from the fragment. A key in ``overrides`` — the including file's own non-list keys — keeps
+    the including file's value (REQ-1669, amended 2026-12-17). Two fragments setting one key to
+    different values is a conflict and the load fails.
     """
     for key, value in fragment.items():
         if key not in base:
             base[key] = value
         elif isinstance(base[key], list) and isinstance(value, list):
             base[key] = base[key] + value
+        elif key in overrides:
+            continue
         elif base[key] != value:
             raise ValueError(
-                f"config include {fragment_path}: key {key!r} conflicts with the including file; "
+                f"config include {fragment_path}: key {key!r} conflicts with another include; "
                 "only list sections merge"
             )
 
 
-def read_config_spliced(path: str | Path, _seen: frozenset[Path] = frozenset()) -> dict:  # REQ-1669
+def own_overrides(raw: dict) -> frozenset[str]:  # REQ-1669
+    """The keys an including file overrides its fragments on: its own top-level non-list keys."""
+    return frozenset(k for k, v in raw.items() if k != "includes" and not isinstance(v, list))
+
+
+def _read_mapping(file_path: Path) -> dict:
+    with open(file_path, encoding="utf-8") as f:
+        raw = yaml.safe_load(f) or {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"config {file_path}: top level must be a mapping")
+    return raw
+
+
+def _include_paths(raw: dict, file_path: Path) -> list[Path]:
+    """The fragment paths ``raw``'s ``includes:`` names, resolved relative to ``file_path``."""
+    includes = raw.get("includes") or []
+    if not isinstance(includes, list) or not all(isinstance(i, str) for i in includes):
+        raise ValueError(f"config {file_path}: includes must be a list of paths")
+    return [Path(i) if Path(i).is_absolute() else file_path.parent / i for i in includes]
+
+
+def _fragments_given(
+    file_path: Path, includes: list[Path], seen: frozenset[Path], read: list[Path] | None
+) -> dict:
+    """What the fragments ``includes`` give, spliced in order, before the including file's own."""
+    given: dict = {}
+    for inc_path in includes:
+        fragment = read_config_spliced(inc_path, seen | {file_path}, read)
+        _merge_fragment(given, fragment, inc_path, frozenset())
+    return given
+
+
+def read_config_spliced(
+    path: str | Path, _seen: frozenset[Path] = frozenset(), read: list[Path] | None = None
+) -> dict:  # REQ-1669
     """Read a YAML config and splice in its ``includes:`` fragments, recursively: the file as the
     start reads it, with nothing else done to it.
 
     Paths resolve relative to the including file. A file that includes itself (directly or through
     another fragment) is refused. The ``includes`` key never survives into the returned dict.
+    ``read``, when given, is appended every file read: the file and each fragment.
     """
     file_path = Path(path).resolve()
     if file_path in _seen:
         raise ValueError(f"config include cycle at {file_path}")
-    with open(file_path, encoding="utf-8") as f:
-        raw = yaml.safe_load(f) or {}
-    if not isinstance(raw, dict):
-        raise ValueError(f"config {file_path}: top level must be a mapping")
-    includes = raw.pop("includes", None) or []
-    if not isinstance(includes, list) or not all(isinstance(i, str) for i in includes):
-        raise ValueError(f"config {file_path}: includes must be a list of paths")
-    for inc in includes:
-        inc_path = Path(inc)
-        if not inc_path.is_absolute():
-            inc_path = file_path.parent / inc_path
-        fragment = read_config_spliced(inc_path, _seen | {file_path})
-        _merge_fragment(raw, fragment, inc_path)
+    raw = _read_mapping(file_path)
+    if read is not None:
+        read.append(file_path)
+    includes = _include_paths(raw, file_path)
+    raw.pop("includes", None)
+    _merge_fragment(
+        raw,
+        _fragments_given(file_path, includes, _seen, read),
+        file_path,
+        own_overrides(raw),
+    )
     return raw
+
+
+def included_config_to_write(path: Path, cfg: dict) -> dict:  # REQ-1669
+    """What a save of the spliced config ``cfg`` writes into ``path`` (amended 2026-12-17).
+
+    A file without ``includes:`` takes ``cfg`` whole. A file with ``includes:`` keeps it and holds
+    only the top-level sections whose value differs from what its fragments give; a fragment is
+    never edited. A list section a fragment gives cannot be changed or removed by a save, nor can
+    a section a fragment gives be removed: each is refused by name.
+    """
+    if not path.exists():
+        return cfg
+    file_path = path.resolve()
+    raw = _read_mapping(file_path)
+    includes = _include_paths(raw, file_path)
+    if not includes:
+        return cfg
+    given = _fragments_given(file_path, includes, frozenset(), None)
+    for key in given:
+        if key not in cfg:
+            raise ValueError(
+                f"config {file_path}: section {key!r} comes from an included file; "
+                "a save cannot remove it"
+            )
+    out: dict = {"includes": raw["includes"]}
+    for key, value in cfg.items():
+        if key == "includes":
+            continue
+        if key in given and (isinstance(given[key], list) or isinstance(value, list)):
+            own = raw.get(key)
+            spliced = (
+                (own if isinstance(own, list) else []) + given[key]
+                if isinstance(given[key], list)
+                else given[key]
+            )
+            if value != spliced:
+                raise ValueError(
+                    f"config {file_path}: list section {key!r} comes from an included file; "
+                    "a save cannot change it"
+                )
+            if key in raw:
+                out[key] = own
+        elif key not in given or value != given[key]:
+            out[key] = value
+    return out
 
 
 def read_config_with_includes(path: str | Path) -> dict:  # REQ-1669
@@ -1188,12 +1271,20 @@ def _settle_table_names(engine: Any, config: ProvisaConfig) -> None:  # REQ-471
     if engine is None:
         return
     sources_by_id = {src.id: src for src in config.sources}
+    settled: dict[str, str] = {}
     for tbl in config.tables:
         src = sources_by_id.get(tbl.source_id)
         if src is None or _read_by_its_name(src.type.value):
             continue
         if not engine_attaches(engine, reach_type(src, engine)):
+            declared = f"{tbl.source_id}.{tbl.schema_name}.{tbl.table_name}"
             tbl.table_name = apply_sql_name(tbl.table_name)
+            settled[declared] = f"{tbl.source_id}.{tbl.schema_name}.{tbl.table_name}"
+    # A tag names its table as declared ("source.schema.table"): it follows the table to the
+    # name the table is registered under.
+    for ta in config.tag_assignments:
+        if ta.table_ref in settled:
+            ta.table_ref = settled[ta.table_ref]
 
 
 def _read_by_its_name(source_type: str) -> bool:  # REQ-1730

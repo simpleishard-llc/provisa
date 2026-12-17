@@ -8,6 +8,7 @@
 
 # Requirements: REQ-164
 
+import time
 from pathlib import Path
 
 import yaml
@@ -18,27 +19,40 @@ from provisa.core.config_location import note_config_changed
 # Profiled live (REQ-1730 engine-swap investigation): a schema rebuild's landing loop calls
 # platform_config() -> read_config() once per materialized table (17-90+ times per rebuild,
 # depending on registered-table count), each a full disk read + yaml.safe_load of the SAME file.
-# Cached here, keyed by mtime, so a rebuild's N calls cost one real read — a config that changes
-# mid-process (PUT /admin/config writes the file, then always calls _rebuild_schemas itself) is
-# picked up on the next call because the mtime changed, so this never serves stale content.
-_read_config_cache: dict[str, tuple[float, dict]] = {}
+# Cached here, keyed by the mtime of every file read (the config and each fragment it includes), so
+# a rebuild's N calls cost one real read — a config that changes mid-process (PUT /admin/config
+# writes the file, then always calls _rebuild_schemas itself) is picked up on the next call because
+# an mtime changed, so this never serves stale content.
+_read_config_cache: dict[str, tuple[tuple[tuple[Path, float], ...], dict]] = {}
 
 
-def read_config() -> dict:  # REQ-164
-    path = _config_path()
+def _mtimes(files: list[Path]) -> tuple[tuple[Path, float], ...] | None:
     try:
-        mtime = path.stat().st_mtime
+        return tuple((f, f.stat().st_mtime) for f in files)
     except OSError:
+        return None
+
+
+def read_config() -> dict:  # REQ-164, REQ-1669
+    """The config as the start read it: the file with its ``includes:`` fragments spliced in."""
+    from provisa.core.config_loader import read_config_spliced
+
+    path = _config_path()
+    if not path.exists():
         return {}
     cached = _read_config_cache.get(str(path))
-    if cached is not None and cached[0] == mtime:
+    if cached is not None and _mtimes([f for f, _ in cached[0]]) == cached[0]:
         return cached[1]
+    read: list[Path] = []
+    started = time.time()
     try:
-        with open(path) as f:
-            parsed = yaml.safe_load(f) or {}
+        parsed = read_config_spliced(path, read=read)
     except Exception:
         return {}
-    _read_config_cache[str(path)] = (mtime, parsed)
+    stamp = _mtimes(read)
+    # A file written while it was being read may hold more than was read: not cached, read again.
+    if stamp is not None and all(mtime < started for _, mtime in stamp):
+        _read_config_cache[str(path)] = (stamp, parsed)
     return parsed
 
 
@@ -63,12 +77,16 @@ def read_config_for_setup() -> dict:  # REQ-164, REQ-120
         return yaml.safe_load(f) or {}
 
 
-def write_config(path: Path, cfg: dict) -> None:  # REQ-164
+def write_config(path: Path, cfg: dict) -> None:  # REQ-164, REQ-1669
     # Every settings path writes the configuration here, so a configuration the deployment
     # would refuse to start on is refused here, before it replaces the one that works.
     from provisa.core.assignments_source import require_assignments_source
+    from provisa.core.config_loader import included_config_to_write
 
     require_assignments_source(bool(cfg.get("multitenancy")), cfg.get("auth"))
+    # ``cfg`` is the spliced config (read_config); a file with includes: keeps them and takes
+    # only what differs from its fragments, so the next start reads the same config (REQ-1669).
+    cfg = included_config_to_write(path, cfg)
     # First-run setup creates the config for the first time — there is nothing to
     # back up and the config dir may not exist yet. Only snapshot an existing file.
     path.parent.mkdir(parents=True, exist_ok=True)
