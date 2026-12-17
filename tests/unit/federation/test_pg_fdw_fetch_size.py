@@ -116,10 +116,11 @@ def _store(db, value: int) -> None:
     settings_registry.store(db, {KEY: value}, updated_by="t")
 
 
-def test_the_setting_is_an_engine_setting_with_a_default_above_the_wrappers_own():
+def test_the_setting_is_an_engine_setting_with_the_measured_default():
     s = settings_registry.setting(KEY)
     assert (s.card, s.type, s.effect, s.env, s.min) == ("engine", "int", "restart", ENV, 1)
-    assert settings_registry.parse_default(s) > 100
+    # measured 2026-12-17 (demo/named/perf/bench/results/engines-2026-12-17.md)
+    assert settings_registry.parse_default(s) == 10000
 
 
 def test_a_new_postgres_fdw_server_carries_the_fetch_size_the_setting_states(plane):

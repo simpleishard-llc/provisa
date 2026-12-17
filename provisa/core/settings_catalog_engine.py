@@ -119,9 +119,10 @@ ENGINE_MEMORY = Setting(
 # REQ-2404: the rows postgres_fdw fetches a round trip on every foreign server Provisa makes for
 # the PostgreSQL engine, set on each server when it is attached (an existing one is altered). The
 # wrapper's own default, 100, cost about 782,554 FETCH round trips a scale-factor-1 TPC-H run in the
-# 2026-12-16 engine comparison; the default here is the size that run's rerun measured best
-# (demo/named/perf/bench/results/engines-2026-12-17.md). postgres_fdw refuses 0 and anything past a
-# PostgreSQL integer.
+# 2026-12-16 engine comparison. Measured 2026-12-17 at scale factor 1 (fetch_size_sweep.py, 3
+# rounds, demo/named/perf/bench/results/engines-2026-12-17.md): 10,000 rows took the cross-source
+# queries 125 s a round against 274 s at 100 and 150 s at 1,000; 100,000 was no faster (undecided)
+# and holds ten times the rows a scan. postgres_fdw refuses 0 and anything past a PostgreSQL integer.
 PG_FDW_FETCH_SIZE = Setting(
     key="engine.pg_fdw_fetch_size",
     card="engine",
