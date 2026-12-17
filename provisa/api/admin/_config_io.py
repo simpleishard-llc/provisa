@@ -77,12 +77,16 @@ def read_config_for_setup() -> dict:  # REQ-164, REQ-120
         return yaml.safe_load(f) or {}
 
 
-def write_config(path: Path, cfg: dict) -> None:  # REQ-164
+def write_config(path: Path, cfg: dict) -> None:  # REQ-164, REQ-1669
     # Every settings path writes the configuration here, so a configuration the deployment
     # would refuse to start on is refused here, before it replaces the one that works.
     from provisa.core.assignments_source import require_assignments_source
+    from provisa.core.config_loader import included_config_to_write
 
     require_assignments_source(bool(cfg.get("multitenancy")), cfg.get("auth"))
+    # ``cfg`` is the spliced config (read_config); a file with includes: keeps them and takes
+    # only what differs from its fragments, so the next start reads the same config (REQ-1669).
+    cfg = included_config_to_write(path, cfg)
     # First-run setup creates the config for the first time — there is nothing to
     # back up and the config dir may not exist yet. Only snapshot an existing file.
     path.parent.mkdir(parents=True, exist_ok=True)
