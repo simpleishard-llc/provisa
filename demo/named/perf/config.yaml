@@ -652,6 +652,10 @@ sources:
   port: ${env:PROVISA_BENCH_CLICKHOUSE_PORT:-28623}
   username: default
   password: provisa
+  # Issue #432: the PostgreSQL engine attaches over pg_clickhouse's binary driver at this port,
+  # which keeps its connections; the http driver opens one per remote statement.
+  federation_hints:
+    native_port: ${env:PROVISA_BENCH_CLICKHOUSE_NATIVE_PORT:-9000}
   description: Perf bench DW — order_events fact table, wide analytics shape (ClickHouse)
 - id: bench-mongodb
   type: mongodb

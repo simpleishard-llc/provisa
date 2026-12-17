@@ -55,7 +55,7 @@ def main() -> int:
 
     from provisa.core.port_lease import lease_ports
 
-    leased = lease_ports(7)
+    leased = lease_ports(8)
     ports = {
         "bench-postgresql": leased[0],
         "bench-clickhouse": leased[1],
@@ -64,6 +64,7 @@ def main() -> int:
         "neo4j-bolt": leased[4],
         "redis": leased[5],
         "mcp": leased[6],
+        "bench-clickhouse-native": leased[7],
     }
     project = f"provisa-benchsoak-{os.getpid()}"
     tmp = Path(tempfile.mkdtemp(prefix="benchsoak-"))
