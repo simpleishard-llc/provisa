@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 01a1c568-e12a-4e94-8f7a-196248817c2a
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """Row-rule fix 19 (REQ-1366, amended 2026-12-17; REQ-039, REQ-2074).
 
 A write's target alias written unquoted is the name PostgreSQL reads -- ``O`` is ``o`` -- so each
