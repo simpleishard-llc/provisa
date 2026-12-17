@@ -293,6 +293,7 @@
     "noTermEdge": "no term edge",
     "rejectEdge": "Reject",
     "rejectedEdges": "Rejected",
-    "restoreEdge": "Restore"
+    "restoreEdge": "Restore",
+    "definedTitle": "Defined in"
   }
 }

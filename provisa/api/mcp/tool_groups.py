@@ -54,13 +54,16 @@ PURPOSES: dict[str, str] = {
     "proposals": "Propose a new source or table for a person to review and register.",
     "entities": "Resolve a value to an entity, list a hub key's references, walk the entity "
     "graph, and ask the stewards to exclude a link or ground a column.",
+    "channels": "Share questions with people of your org in channels: create, invite, post, "
+    "list, and read new posts under your own access.",
     "test_data": "Test data and environments: profiling and constraints, classification kinds, "
     "fake and synthetic data, environment data modes and bindings, and exporting the model's "
     "config.",
 }
 
 # The groups a sip session is always listed.
-SIP_GROUPS = frozenset({"find", "describe_tables", "query", "metrics"})
+# REQ-2411: channels too, so read_channel is listed where the server's instructions name it.
+SIP_GROUPS = frozenset({"find", "describe_tables", "query", "metrics", "channels"})
 
 # Each tool's group, by tool name.
 GROUP_OF: dict[str, str] = {
@@ -146,6 +149,12 @@ GROUP_OF: dict[str, str] = {
     "entity_neighbors": "entities",
     "request_entity_exclusion": "entities",
     "request_entity_grounding": "entities",
+    # channels (REQ-2411)
+    "create_channel": "channels",
+    "invite_to_channel": "channels",
+    "post_to_channel": "channels",
+    "read_channel": "channels",
+    "list_channels": "channels",
     # proposals
     "propose_source": "proposals",
     "propose_table": "proposals",

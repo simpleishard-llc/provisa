@@ -60,7 +60,7 @@ def configured_principal() -> str:
     return str(value).strip()
 
 
-async def _in_org(state: Any, principal: str, org_id: str) -> bool:
+async def in_org(state: Any, principal: str, org_id: str) -> bool:
     """Whether ``principal`` is in ``org_id``. Under multitenancy: a member it can work in, as
     every session-binding path reads membership. One org: an active local account, a member, or
     someone who has signed in to it."""
@@ -107,7 +107,7 @@ async def resolve(state: Any, org_id: str, pinned_roles: Iterable[str]) -> AuthI
     Refused (:class:`LocalPrincipalRefused`) when none is named or the one named is not in the
     org."""
     principal = configured_principal()
-    if not await _in_org(state, principal, org_id):
+    if not await in_org(state, principal, org_id):
         raise LocalPrincipalRefused(
             f"{SETTING} ({ENV}) names {principal!r}, who is not in org {org_id!r}"
         )

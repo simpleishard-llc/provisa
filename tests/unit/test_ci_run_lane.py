@@ -212,6 +212,48 @@ def test_a_tarball_fetched_inside_the_lane_is_saved_under_the_restored_key():
     assert restore["with"]["path"] == "~/.cache/provisa-splunk-cim"
 
 
+def test_the_code_runtimes_a_test_fetches_are_kept_between_runs():
+    """Run 49697217168: a code table's server fetched the pinned pyarrow wheel (48.8 MB) from PyPI
+    into a cache of the test's own, every run, and lost 8 tests when the download stopped at
+    13.9 MB. The suite keeps the code runtimes a test resolves (tests/code_runtimes_cache.py) by
+    their pins: restored before the lane, saved after it whatever its outcome when it fetched any,
+    under the same path and key."""
+    from tests import code_runtimes_cache
+
+    assert _suite_job()["with"]["code-runtimes-cache"] is True
+    steps = _suite_steps()
+    names = [s.get("name") for s in steps]
+    restore = steps[names.index("Restore code runtimes")]
+    fetched = steps[names.index("Code runtimes fetched")]
+    save = steps[names.index("Cache code runtimes")]
+    assert restore["uses"] == "actions/cache/restore@v4"
+    assert save["uses"] == "actions/cache/save@v4"
+    assert restore["if"] == "inputs.code-runtimes-cache"
+    path = "~/" + str(code_runtimes_cache.SHARED.relative_to(Path.home()))
+    assert restore["with"]["path"] == save["with"]["path"] == path
+    key = "code-runtimes-${{ hashFiles('provisa/runtime_deps/code_runtimes.py') }}"
+    assert restore["with"]["key"] == save["with"]["key"] == key
+    assert fetched["if"] == (
+        "always() && inputs.code-runtimes-cache && steps.code-runtimes.outputs.cache-hit != 'true'"
+    )
+    assert save["if"] == "always() && steps.code-runtimes-fetched.outputs.present == 'true'"
+    assert restore["id"] == "code-runtimes" and fetched["id"] == "code-runtimes-fetched"
+    assert names.index("Restore code runtimes") < names.index("Run lane")
+    assert names.index("Run lane") < names.index("Code runtimes fetched")
+
+
+def test_a_test_server_resolves_its_code_runtimes_into_the_kept_cache(tmp_path, monkeypatch):
+    """The cache root a test gives its server is its own; the code runtimes in it are the kept
+    ones, where a resolution of the server's lands."""
+    from tests import code_runtimes_cache
+
+    monkeypatch.setattr(code_runtimes_cache, "SHARED", tmp_path / "kept")
+    root = code_runtimes_cache.runtime_deps_cache(tmp_path / "own")
+    assert root == tmp_path / "own"
+    (root / "code" / "pyarrow").mkdir(parents=True)
+    assert (tmp_path / "kept" / "pyarrow").is_dir()
+
+
 def _job_steps(job: str) -> list[dict]:
     import yaml
 

@@ -81,7 +81,7 @@ def test_the_interval_setting_is_in_the_catalog_the_admin_ui_renders():
 
 def _tbl(name: str, columns: list[str], domain: str = "sales") -> Table:
     return Table(
-        source_id="__derived__",
+        source_id="pg",
         domain_id=domain,
         schema_name="s",
         table_name=name,
@@ -89,7 +89,6 @@ def _tbl(name: str, columns: list[str], domain: str = "sales") -> Table:
             Column(name=c, data_type="varchar", visible_to=[], is_primary_key=c == columns[0])
             for c in columns
         ],
-        view_sql="SELECT 1",
     )
 
 
@@ -102,7 +101,8 @@ async def plane(control_plane, monkeypatch):
     async with db.acquire() as conn:
         await conn.execute_core(insert(domains).values(id="sales", description=""))
         await conn.execute_core(insert(domains).values(id="hr", description=""))
-        await conn.execute_core(insert(sources).values(id="__derived__", type="derived"))
+        # REQ-1387 (amended 2026-12-15): Context Health reads no derived table, so these are a data source's.
+        await conn.execute_core(insert(sources).values(id="pg", type="postgresql"))
         await table_repo.upsert(conn, _tbl("statuses", ["code", "label"]))
         await table_repo.upsert(conn, _tbl("orders", ["id", "status_code"]))
         await table_repo.upsert(conn, _tbl("teams", ["code", "label"], "hr"))

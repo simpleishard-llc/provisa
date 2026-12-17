@@ -369,3 +369,33 @@ def test_postgresql_ends_a_large_fetch_between_chunks_when_the_deadline_passes(
     monkeypatch.undo()
     # The pool's one place is free again.
     assert asyncio.run(pg_source.execute(authored("SELECT 1"))).rows == [(1,)]
+
+
+def test_a_borrower_whose_wait_began_in_a_line_waits_only_for_what_is_left_of_it() -> None:
+    """REQ-2404: a run taken from its source's line after part of its wait has passed there waits
+    in the pool only for what is left of the pool's wait, and its no-connection message names the
+    whole wait, as a borrower of Python's own path that waited it all is told."""
+    import time
+
+    from provisa.core import sync_pool
+
+    pool = _pool(1, wait_s=10.0)
+    pool.getconn()
+    began = time.monotonic()
+    with sync_pool.line_waited(left_s=0.2, whole_s=10.0):
+        with pytest.raises(PoolTimeout) as raised:
+            pool.getconn()
+    assert time.monotonic() - began < 2.0, "waited the pool's whole wait again"
+    assert str(raised.value) == str(pool.timed_out(10.0))
+
+
+def test_a_borrower_outside_a_line_waits_the_pools_whole_wait() -> None:
+    from provisa.core import sync_pool
+
+    pool = _pool(1, wait_s=0.2)
+    pool.getconn()
+    with sync_pool.line_waited(left_s=0.1, whole_s=10.0):
+        pass
+    with pytest.raises(PoolTimeout) as raised:
+        pool.getconn()
+    assert str(raised.value) == str(pool.timed_out(0.2))

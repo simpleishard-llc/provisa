@@ -71,15 +71,17 @@ Hasura v2 Community Edition has no OpenTelemetry export, so that part of its `ob
 
 `lean` runs twice, first and near the end. A cost no larger than the difference between those two runs is marked `~`. These figures come from the mixed workload and are internal.
 
-## Nested reads against Hasura
+## Nested reads against Hasura and PostGraphile
 
 ```bash
-demo/named/perf/bench/timing.sh --ref SHA --stages nested --machine n2-standard-32
+demo/named/perf/bench/timing.sh --ref SHA --stages nested --product hasura --machine n2-standard-32
 ```
+
+Every nested stage takes `--product hasura`, `--product postgraphile`, or both, to name the products Provisa is compared with. The stages `nested` and `nested-detail` are of Hasura alone, because their restricted role, flags, carried cases and breakdowns are read against Hasura.
 
 This is the whole nested comparison in one command. It uses two Spot VMs, one after the other, and deletes each: the first makes the tables, the second takes the slower cases apart and varies the CPUs. `TABLES=DIR ... --stages nested-detail` runs the second half alone over fetched tables. `--stages 'nested nested-detail' --parts 'lean statements'` does both halves on one VM for the unrestricted caller, without the earlier run's cases. `--stages nested-scaling` makes only the table by CPUs. Add `--product-ref OTHER` to time the product of another commit with the same bench, for the figures before a change.
 
-`nested_forms.py` holds the eight forms and draws every request's values from the keys in the data. Both products get the same sequence. `nested_bench.py` compares the answers of sampled draws before it times anything, and afterwards the row count of every timed request. Provisa's workers report who answered each request: the compiled path, a plan kept in Python, or a compile.
+`nested_forms.py` holds the eight forms and draws every request's values from the keys in the data. Every product gets the same sequence. PostGraphile is sent each form as a connection (`nodes`), with the filter of `postgraphile-plugin-connection-filter`. Its core `condition` argument tests equality only, and the forms ask for ranges. `nested_bench.py` compares the answers of sampled draws before it times anything, and afterwards the row count of every timed request. Provisa's workers report whether the compiled path, a plan kept in Python, or a compile answered each request.
 
 | Command | What it gives |
 |---|---|
@@ -91,14 +93,16 @@ A breakdown (`nested_paths.py`) shares out a request's time to the steps from th
 ### With and without an index on the child keys
 
 ```bash
-demo/named/perf/bench/timing.sh --ref SHA --stages nested-index --machine n2-standard-32
+demo/named/perf/bench/timing.sh --ref SHA --stages nested-index --product postgraphile --machine n2-standard-32
 ```
 
-This plays the comparison in rounds on one VM: three with an index on the columns each relationship reads its children by, and one without (two if the VM has time left). `nested_index.py` drops those indexes after the load and before either product starts, and tells neither. The same VM also times one, twenty, one in a hundred and all of 200,000 parents with their 600,000 children, reads every statement's plan, tries three pool sizes, and makes the table by CPUs three times.
+This plays the comparison in rounds on one VM: three with an index on the columns each relationship reads its children by, and one without (two if the VM has time left). `nested_index.py` drops those indexes after the load and before any product starts, and tells none of them. PostGraphile leaves the order and the filter of a column that no index holds out of its schema. One such column, `pickup_datetime`, is held only by a dropped index. Its smart tag in `postgraphile.tags.json5` keeps the same schema on both databases, so the same requests are sent. The tag does not change the SQL PostGraphile writes. The same VM also times one, twenty, one in a hundred and all of 200,000 parents with their 600,000 children, reads every statement's plan, tries three pool sizes, and makes the table by CPUs three times.
 
 A request has 30 seconds. One that takes longer is a timeout, counted in its step. A percentile that falls among the timeouts is printed as over the limit. PostgreSQL is told to stop what was given up before the next step starts.
 
 `nested_rounds.py --indexed DIR ... --no-index DIR ...` makes the tables: the median of the rounds with the lowest and highest beside it.
+
+Beside each p50 and req/s figure is Provisa's difference from each other product with its 95% confidence interval and verdict (`margin.py`). The interval is a bootstrap over the rounds, each round's requests resampled within it. A difference is ahead or behind only when its interval excludes zero. It is a tie only when the interval includes zero and lies within 5% of the other product's figure. Anything else is undecided, as is any comparison of fewer than 3 rounds. A case counts as level or ahead when both its verdicts are ahead or tie.
 
 `nested_flags.py` reads the defaults in which the two products differ. It asks each product, as shipped, and Provisa again with the settings that should make them match.
 
@@ -110,7 +114,18 @@ demo/named/perf/bench/timing.sh --ref SHA --stages raw --machine n2-standard-32
 
 `raw_bench.py` asks what Provisa adds over sending the same statement straight to PostgreSQL. It reads the first 1, 100 and 1,000 trips over HTTP GraphQL, uncached, at 1, 16 and 64 clients, as a role without rules and as `card_analyst`, whose row rule (card-paid trips) and mask (the fare as null) are in the SQL Provisa sends. For each read it takes from PostgreSQL's log the statements Provisa sent after its warm-up, and runs them with Provisa's values through pgbench in prepared mode, from the bench PostgreSQL's own image, on the harness's cores. pgbench reads every result whole. Both sides use one connection a client. Before timing, both sides' rows are checked against PostgreSQL's own rows for the role.
 
-Each step reads the CPU of the client, Provisa and PostgreSQL over its window. At one client the difference between the two sides is the time Provisa adds. At more clients it includes queueing, and the tables label it that way. `raw_bench.py tables DIR/raw.json` prints the tables and the figures behind the two claims.
+Each step reads the CPU of the client, Provisa and PostgreSQL over its window. At one client the difference between the two sides is the time Provisa adds. At more clients it includes queueing, and the tables label it that way. `raw_bench.py tables DIR/raw.json` prints the tables and the figures behind the two claims. Its tables give each p50 and req/s difference from the raw side with its interval and verdict, and it counts the verdicts.
+
+### MySQL, SQL Server, Oracle and PostgreSQL as the engine
+
+```bash
+demo/named/perf/bench/timing.sh --ref SHA --stages raw-sources --machine n2-standard-32
+demo/named/perf/bench/timing.sh --ref SHA --stages raw-sources --targets 'pg-engine oracle' --machine n2-standard-32
+```
+
+`raw_sources.py` measures the same reads the same way on three direct sources and on PostgreSQL as the engine, with Provisa running on the PostgreSQL engine. Each target is a table of the first 100,000 trips. A source runs on PostgreSQL's cores, and only while it is measured. The engine's table is replicated to the engine and read there.
+
+The raw side sends what the database logged while Provisa answered: MySQL's general log, SQL Server's Extended Events (`rpc_completed`, `sql_batch_completed`), Oracle's unified audit trail (each bind's type from `V$SQL_BIND_METADATA`), and the engine's PostgreSQL statement log. On the sources it runs through `source_client.py`, which uses the same driver Provisa uses for that source, one process a client, on the harness's cores. On the engine it runs through pgbench, in the protocol the engine was sent. Every statement the engine was sent for a request is sent again, the cursor's fetches and the pool's reset included, and the answer is the rows of every fetch. `--targets` runs only the targets named. `raw_sources.py tables DIR/TARGET/raw.json` prints a target's tables; it also reads the `raw.json.xz` a results page keeps. SQL Server's and Oracle's licences restrict publishing benchmark results, so their figures stay internal.
 
 ## Sanity and chaos
 

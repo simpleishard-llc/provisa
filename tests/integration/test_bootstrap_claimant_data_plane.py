@@ -46,6 +46,7 @@ from provisa.core.schema_org import metadata as org_metadata
 from provisa.core.schema_org import roles, user_role_assignments
 from provisa.security.rights import ORG_ADMIN_ROLE, PLATFORM_ADMIN_ROLE
 from tests.integration.test_auth_integration import _FirebaseLikeProvider
+from tests.integration.signin_tables import stamp_plane
 
 # The app serves 'root' as its own org, re-pointed and bound by the harness (REQ-1266).
 pytestmark = [pytest.mark.integration, pytest.mark.deployment_org("root")]
@@ -87,6 +88,7 @@ def _prepare_sync():
         # table for the secrets it names -- well past the sign-in tables.
         create_pgvector(conn)  # a fresh database: the org metadata has vector columns
         org_metadata.create_all(conn)
+        stamp_plane(conn)
         for role_id, caps in _ROLE_CAPS.items():
             conn.execute(insert(roles).values(id=role_id, capabilities=caps))
     return engine

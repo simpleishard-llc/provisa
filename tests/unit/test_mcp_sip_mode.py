@@ -28,6 +28,7 @@ import pytest
 from provisa.api.mcp import server as mcp_server
 from provisa.api.mcp import tool_groups
 from tests.role_state import RoleState
+from tests.unit.mcp_channel_notices import owing
 from tests.unit.mcp_local_principal import act_for
 from tests.unit.mcp_session_store import keeping_sessions
 
@@ -60,6 +61,8 @@ def _pinned(monkeypatch):
     its tool list is that role's (REQ-2246)."""
     monkeypatch.setenv("PROVISA_MCP_ROLE", "analyst")
     act_for(monkeypatch)
+    # REQ-2411: no channel notices; this state keeps no model store to read them from.
+    owing(monkeypatch)
 
 
 Connect = Callable[..., Any]

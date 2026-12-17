@@ -17,9 +17,11 @@ so no child fails at its bind."""
 from __future__ import annotations
 
 import asyncio
+import http.client
 import os
 import socket
 import sys
+import time
 from pathlib import Path
 
 import httpx
@@ -94,9 +96,36 @@ def _supervisor(tmp_path: Path, ports: range, *, slow_stop_s: float = 0.0) -> Su
     )
 
 
+_PID_TIMEOUT_S = 2.0
+
+
+def _read_pid(port: int) -> int:
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=_PID_TIMEOUT_S)
+    try:
+        connection.request("GET", "/")
+        return int(connection.getresponse().read())
+    finally:
+        connection.close()
+
+
 async def _pid(port: int) -> int:
-    async with httpx.AsyncClient(timeout=2.0) as client:
-        return int((await client.get(f"http://127.0.0.1:{port}/")).text)
+    """The pid the child on ``port`` answers with, read on a thread: its connect waits on the
+    socket, not on the event loop's timer, so a stall of the loop cannot time it out."""
+    return await asyncio.to_thread(_read_pid, port)
+
+
+async def test_reading_a_childs_pid_survives_a_stalled_event_loop(tmp_path):
+    """A loaded worker's loop can stall past a client timeout (a long garbage collection, another
+    test's thread holding the GIL). An asyncio connect then times out on its own timer even though
+    the kernel completed the handshake meanwhile (a CI shard's ConnectTimeout on a child that had
+    just answered /live), so reading a child's pid must not depend on the loop's timing."""
+    supervisor = _supervisor(tmp_path, _ports(1))
+    try:
+        child = await supervisor.ensure(SANDBOX_A)
+        asyncio.get_running_loop().call_later(0.0, time.sleep, _PID_TIMEOUT_S + 0.5)
+        assert await _pid(child.port) == child.pid
+    finally:
+        await supervisor.stop_all()
 
 
 async def test_a_child_answers_while_another_connection_sends_nothing(tmp_path):
