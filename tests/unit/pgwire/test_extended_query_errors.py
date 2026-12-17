@@ -143,7 +143,10 @@ def test_a_bind_with_the_right_parameter_count_binds():
 
 
 def _context():
-    return BVContext(MagicMock(), None, {})
+    # A session not yet admitted: served no org or environment (ProvisaSession.serving).
+    session = MagicMock()
+    session.serving.return_value = None
+    return BVContext(session, None, {})
 
 
 def test_closing_a_statement_or_portal_that_does_not_exist_is_no_error():
@@ -174,6 +177,7 @@ def test_a_simple_query_error_ends_at_its_ready_for_query():
     handler._shield = SimpleNamespace(lock=MagicMock(), settle=lambda: None)
     handler._close_request = lambda: None
     session = MagicMock(org_id=None)
+    session.serving.return_value = None  # not admitted, as org_id=None says
     session.in_transaction.return_value = False
     session.execute_sql.side_effect = RuntimeError("lastval is not yet defined in this session")
     ctx = BVContext(session, None, {})
