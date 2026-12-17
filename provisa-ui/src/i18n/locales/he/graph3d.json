@@ -68,6 +68,7 @@
     "loadError": "לא ניתן היה לקרוא את הגרף: {{error}}",
     "zoomTo": "התקרבות",
     "openInErd": "פתיחה ב-ERD",
+    "lineage": "Data Lineage",
     "edge_column_lineage": "מזין עמודה",
     "preset_taxonomy": "טקסונומיה",
     "layer_domains": "תחומים",
