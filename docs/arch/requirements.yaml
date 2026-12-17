@@ -61400,7 +61400,7 @@
     names an engine other than duckdb is refused under a native start. Shipped fragments: neo4j (source
     + two Cypher tables + relationships, seeded), mongodb (source only, seeded by db/mongo-init.js), elasticsearch
     (source + mapping, seeded). Purpose: exercising Register Table by hand against a live instance of
-    each source type.'
+    each source type. (Amended 2026-12-17, maintainer accepts the recommended option) The including file overrides its fragments per top-level key that is not a list; list sections still append. A save on a config with includes: reads the spliced config, keeps includes:, and writes into the including file only the top-level sections whose value now differs from what the fragments give; it never edits a fragment, and it refuses by name a changed list section on an included config.'
   code:
   - provisa/core/config_loader.py
   - start-ui-install.sh
