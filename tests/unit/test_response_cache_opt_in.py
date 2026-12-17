@@ -120,6 +120,8 @@ def _plan(**kw) -> _Plan:
         audit=audit,
         role_id="analyst",
         table_ids=(7,),
+        # As the planner sets it: every table an opted-in read reads (_pipeline._kept_by).
+        cache_table_ids=(7,) if kw.get("cache_opt_in") else None,
         response_cacheable=True,
         **kw,
     )
@@ -134,7 +136,10 @@ def _state(store, *, source_cache=None):
         org_id="org-a",
         model_stamp=1,
         contexts={
-            "analyst": SimpleNamespace(tables={"t": SimpleNamespace(table_id=7, source_id="pg")})
+            "analyst": SimpleNamespace(
+                tables={"t": SimpleNamespace(table_id=7, source_id="pg")},
+                registry=(),  # every registered table is served (CompilationContext.registry)
+            )
         },
         source_cache=source_cache if source_cache is not None else {},
         table_cache={},

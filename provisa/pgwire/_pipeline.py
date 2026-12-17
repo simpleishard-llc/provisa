@@ -4098,6 +4098,7 @@ async def route_governed(
         _result_shape = _kept_result_shape(
             governed.memo, governed.tree, gov_ctx.table_map, ctx, state
         )
+        _kept_tables = _kept_by(_cache_hint, _table_ids, governed.tree, gov_ctx)
         _hit, _cache_missed = await _cached_before_routing(
             state,
             sql=governed_semantic,
@@ -4116,6 +4117,7 @@ async def route_governed(
                 governed_sql=governed_semantic,
                 params=embedded_params or None,
                 table_ids=_table_ids,
+                cache_table_ids=_kept_tables,
                 cache_hint=_cache_hint,
                 sources=_cached_sources(governed.memo, governed.tree, gov_ctx, ctx),
                 semantic_sql=_metric_semantic_sql,
@@ -4129,6 +4131,7 @@ async def route_governed(
                 params=embedded_params or None,
                 role_id=role_id,
                 table_ids=_table_ids,
+                cache_table_ids=_kept_tables,
                 cache_hint=_cache_hint,
                 hit=_hit,
                 audit=_audit,
@@ -5778,6 +5781,8 @@ class _PreKeyed:  # REQ-1897 (amended 2026-11-23, REQUEST PRE-KEY)
     governed_sql: str
     params: list | None
     table_ids: tuple[int, ...]
+    # The tables its answer is kept by (_Plan.cache_table_ids).
+    cache_table_ids: tuple[int, ...] | None
     cache_hint: CacheHint
     sources: frozenset[str]
     semantic_sql: str | None
@@ -5826,6 +5831,7 @@ async def _pre_keyed_plan(pending: Any, state: Any, role_id: str) -> _Plan | Non
             params=kept.params,
             role_id=role_id,
             table_ids=kept.table_ids,
+            cache_table_ids=kept.cache_table_ids,
             cache_hint=kept.cache_hint,
             hit=(formats, cached),
             audit=audit,
@@ -5859,6 +5865,7 @@ def _cached_plan(
     params: list | None,
     role_id: str,
     table_ids: tuple[int, ...],
+    cache_table_ids: tuple[int, ...] | None,
     cache_hint: CacheHint,
     hit: tuple[list[int] | None, Any] | None,
     audit: PendingAudit | None,
@@ -5891,6 +5898,7 @@ def _cached_plan(
         response_cacheable=True,
         role_id=role_id,
         table_ids=table_ids,
+        cache_table_ids=cache_table_ids,
         cache_opt_in=True,
         cache_ttl=cache_hint.ttl,
         cache_sql=governed_sql,
@@ -7469,6 +7477,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
             _memo, _governed_tree, gov_ctx.table_map, surface.context, state
         )
         _sources = _cached_sources(_memo, _governed_tree, gov_ctx, surface.context)
+        _kept_tables = _kept_by(cache_hint, _table_ids, _governed_tree, gov_ctx)
         _hit = None
         if not _held:
             _hit, _cache_missed = await _cached_before_routing(
@@ -7489,6 +7498,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
                     governed_sql=governed_sql,
                     params=exec_params,
                     table_ids=_table_ids,
+                    cache_table_ids=_kept_tables,
                     cache_hint=cache_hint,
                     sources=_sources,
                     semantic_sql=None,
@@ -7502,6 +7512,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
                 params=exec_params,
                 role_id=role_id,
                 table_ids=_table_ids,
+                cache_table_ids=_kept_tables,
                 cache_hint=cache_hint,
                 hit=_hit,
                 audit=_audit,
