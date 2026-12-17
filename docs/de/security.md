@@ -881,7 +881,7 @@ Alle drei Transporte tragen dieselbe Payload:
 | ------- | ------ | ------------- |
 | `user` | string | Der angemeldete Benutzer; `anonymous`, wo keine Anmeldung konfiguriert ist (pgwire und Bolt geben den Namen an, den der Client gesendet hat), oder ein benannter Systemleser für die eigene Arbeit des Servers. Nie leer. Siehe [Als wer gefragt wird](#who-is-asked-as) |
 | `roles` | string[] | Die Provisa-Rolle, als die die Anfrage handelt |
-| `tables` | string[] | IDs der Tabellen, die die Abfrage liest oder schreibt, einschließlich Tabellen hinter einer Sicht |
+| `tables` | string[] | IDs der Tabellen, die die Abfrage liest oder schreibt, einschließlich Tabellen hinter einer Sicht und der Tabellen, aus denen die Hub-, Werte-, Link- oder Kantentabelle einer Entität ihre Werte übernimmt |
 | `columns` | string[] | Registrierte Namen der Spalten, die die Abfrage liest oder schreibt, einschließlich solcher, die nur in einem Filter oder einer Sortierung vorkommen |
 | `operation` | string | `"query"`, `"mutation"`, `"build"` für den Aufbau einer materialisierten Sicht oder `"command"` für einen Command-Aufruf |
 | `command` | string | Der Name des Commands bei einem Command-Aufruf; leer bei einer Abfrage |
@@ -931,6 +931,7 @@ Die Anfrage wird abgelehnt, wenn der Filter nicht gelten kann:
 - Einer abgedeckten Tabelle in der Anweisung fehlt eine Spalte, die der Filter liest, und der Filter nennt ihre Tabelle nicht. Mit `scope: all` ist auch eine Sicht eine abgedeckte Tabelle.
 - Der Filter nennt eine Tabelle, die die Anweisung nicht liest.
 - Eine abgedeckte Tabelle wird über eine Sicht gelesen, die aus ihren eigenen gespeicherten Zeilen beantwortet wird: eine bitemporale Sicht, eine Sicht einer Spaltentransformation oder eines Code-Commands oder eine Kopie, die eine andere Region vorhält. Das gilt auch, wenn die Anweisung die Tabelle zusätzlich direkt liest.
+- Die Werte einer abgedeckten Tabelle werden aus der Hub-, Werte-, Link- oder Kantentabelle einer Entität gelesen oder auf den Entitätsseiten eines Stewards (abgelehnte Paare, übergroße Blöcke, Alias-Konflikte, Alias-Vorschläge, Namenserklärungen).
 - Der Filter ist nicht eine Bedingung: eine Anweisung, mehrere Anweisungen, ein Wert, ein Aggregat oder eine Bedingung mit einem Parameter wie `$1`.
 - Eine Unterabfrage im Filter liest einen Namen, den keine registrierte Tabelle hat oder den mehr als eine hat.
 - Eine Unterabfrage im Filter liest die Zeile außerhalb von ihr. `id IN (SELECT order_id FROM sales.payments)` funktioniert; `EXISTS (SELECT 1 FROM sales.payments p WHERE p.order_id = orders.id)` nicht.

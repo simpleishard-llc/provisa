@@ -881,7 +881,7 @@ Los tres transportes llevan el mismo payload:
 | ------- | ------ | ------------- |
 | `user` | string | El usuario autenticado; `anonymous` donde no hay inicio de sesión configurado (pgwire y Bolt dan el nombre que envió el cliente), o un lector de sistema con nombre para el trabajo propio del servidor. Nunca vacío. Consulte [Con qué nombre se pregunta](#who-is-asked-as) |
 | `roles` | string[] | El rol de Provisa con el que actúa la solicitud |
-| `tables` | string[] | IDs de las tablas que la consulta lee o escribe, incluidas las tablas detrás de una vista |
+| `tables` | string[] | IDs de las tablas que la consulta lee o escribe, incluidas las tablas detrás de una vista y las tablas de las que la tabla hub, de valores, de vínculos o de aristas de una entidad toma sus valores |
 | `columns` | string[] | Nombres registrados de las columnas que la consulta lee o escribe, incluidas las que solo se usan en un filtro o una ordenación |
 | `operation` | string | `"query"`, `"mutation"`, `"build"` para la construcción de una vista materializada, o `"command"` para una llamada a un comando |
 | `command` | string | El nombre del comando en una llamada a un comando; vacío en una consulta |
@@ -931,6 +931,7 @@ La solicitud se rechaza cuando el filtro no puede regir:
 - A una tabla cubierta de la sentencia le falta una columna que el filtro lee, y el filtro no nombra su tabla. Con `scope: all` una vista también es una tabla cubierta.
 - El filtro nombra una tabla que la sentencia no lee.
 - Una tabla cubierta se lee a través de una vista que se responde con sus propias filas guardadas: una vista bitemporal, una vista de una transformación de columna o de un comando de código, o una copia que mantiene otra región. Esto vale aunque la sentencia también lea la tabla directamente.
+- Los valores de una tabla cubierta se leen de la tabla hub, de valores, de vínculos o de aristas de una entidad, o en las páginas de entidades de un steward (pares vetados, bloques demasiado grandes, conflictos de alias, sugerencias de alias, explicaciones de nombres).
 - El filtro no es una sola condición: una sentencia, varias sentencias, un valor, un agregado o una condición con un parámetro como `$1`.
 - Una subconsulta del filtro lee un nombre que no tiene ninguna tabla registrada, o que tiene más de una.
 - Una subconsulta del filtro lee la fila de fuera. `id IN (SELECT order_id FROM sales.payments)` funciona; `EXISTS (SELECT 1 FROM sales.payments p WHERE p.order_id = orders.id)` no.

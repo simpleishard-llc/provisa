@@ -879,7 +879,7 @@ Les trois transports portent la même charge utile :
 | ------- | ------ | ------------- |
 | `user` | string | L'utilisateur authentifié ; `anonymous` là où aucune connexion n'est configurée (pgwire et Bolt donnent le nom que le client a envoyé), ou un lecteur système nommé pour le travail propre du serveur. Jamais vide. Voir [Au nom de qui la question est posée](#who-is-asked-as) |
 | `roles` | string[] | Le rôle Provisa au titre duquel la requête agit |
-| `tables` | string[] | Les ID des tables que la requête lit ou écrit, y compris les tables derrière une vue |
+| `tables` | string[] | Les ID des tables que la requête lit ou écrit, y compris les tables derrière une vue et les tables dont la table hub, de valeurs, de liens ou d'arêtes d'une entité tire ses valeurs |
 | `columns` | string[] | Les noms enregistrés des colonnes que la requête lit ou écrit, y compris celles utilisées seulement dans un filtre ou un tri |
 | `operation` | string | `"query"`, `"mutation"`, `"build"` pour la construction d'une vue matérialisée, ou `"command"` pour un appel de commande |
 | `command` | string | Le nom de la commande pour un appel de commande ; vide pour une requête |
@@ -929,6 +929,7 @@ La requête est refusée quand le filtre ne peut pas s'appliquer :
 - Une table couverte de l'instruction n'a pas une colonne que le filtre lit, et le filtre ne nomme pas sa table. Avec `scope: all`, une vue est aussi une table couverte.
 - Le filtre nomme une table que l'instruction ne lit pas.
 - Une table couverte est lue à travers une vue servie à partir de ses propres lignes stockées : une vue bitemporelle, une vue d'une transformation de colonne ou d'une commande de code, ou une copie qu'une autre région conserve. Cela s'applique même si l'instruction lit aussi la table directement.
+- Les valeurs d'une table couverte sont lues depuis la table hub, de valeurs, de liens ou d'arêtes d'une entité, ou sur les pages d'entités d'un intendant (paires refusées, blocs trop grands, conflits d'alias, suggestions d'alias, explications de noms).
 - Le filtre n'est pas une condition : une instruction, plusieurs instructions, une valeur, un agrégat, ou une condition avec un paramètre comme `$1`.
 - Une sous-requête du filtre lit un nom qu'aucune table enregistrée ne porte, ou que plusieurs portent.
 - Une sous-requête du filtre lit la ligne extérieure. `id IN (SELECT order_id FROM sales.payments)` fonctionne ; `EXISTS (SELECT 1 FROM sales.payments p WHERE p.order_id = orders.id)` non.
