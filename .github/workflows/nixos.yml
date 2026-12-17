@@ -33,10 +33,6 @@ permissions:
   contents: read
   actions: read
 
-env:
-  # The Splunk CIM add-on tests/conftest.py fetches: integration-suite-lanes.yml's version.
-  SPLUNK_CIM_VERSION: "6.1.0"
-
 concurrency:
   group: nixos-${{ github.ref }}
   cancel-in-progress: true
@@ -587,6 +583,12 @@ jobs:
     needs: [plan, trino-plugins, duckdb-ext-wheels, zaychik-image, pgwire-bundles]
     if: needs.plan.outputs.any == 'true'
     runs-on: ubuntu-latest
+    # The workflow's grant, plus packages: read for the private Splunk CIM image the guest pulls
+    # (scripts/fetch-splunk-cim.sh).
+    permissions:
+      contents: read
+      actions: read
+      packages: read
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
@@ -676,13 +678,14 @@ jobs:
 
       - name: Run lane
         env:
-          # For the Splunk CIM fetch tests/conftest.py runs before starting splunk; ssh forwards
-          # them to the guest (SendEnv / AcceptEnv).
-          SPLUNKBASE_USERNAME: ${{ secrets.SPLUNKBASE_USERNAME }}
-          SPLUNKBASE_PASSWORD: ${{ secrets.SPLUNKBASE_PASSWORD }}
+          # The Splunk CIM fetch tests/conftest.py runs before starting splunk pulls the private
+          # image ghcr.io/simpleishard-llc/splunk-cim with the guest's docker; ssh forwards the
+          # job's token to the guest (SendEnv / AcceptEnv), which logs in with it.
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_ACTOR: ${{ github.actor }}
         run: |
           packaging/nixos/vm-run '
-            export SPLUNK_CIM_VERSION=${{ env.SPLUNK_CIM_VERSION }}
+            printf "%s" "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
             export PROVISA_TEST_SERVER_LOG_DIR="$HOME/provisa/results/server-logs"
             export PROVISA_NOTEBOOK_DOWNLOADS="$HOME/.cache/provisa-notebook-downloads"
             export PROVISA_DUCKDB_EXT_WHEELS="$HOME/duckdb-ext-wheels"

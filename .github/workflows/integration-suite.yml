@@ -107,12 +107,15 @@ jobs:
     name: lanes
     needs: resolve-ref
     uses: ./.github/workflows/integration-suite-lanes.yml
+    # The suite lanes read the private Splunk CIM image (scripts/fetch-splunk-cim.sh); a called
+    # workflow gets no more than this grant.
+    permissions:
+      contents: read
+      packages: read
     # Passed by name; nothing is inherited.
     secrets:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-      SPLUNKBASE_USERNAME: ${{ secrets.SPLUNKBASE_USERNAME }}
-      SPLUNKBASE_PASSWORD: ${{ secrets.SPLUNKBASE_PASSWORD }}
       FREE_ASKAMERICA_KEY: ${{ secrets.FREE_ASKAMERICA_KEY }}
       PROVISA_SAP_SANDBOX_API_KEY: ${{ secrets.PROVISA_SAP_SANDBOX_API_KEY }}
       ATHENA_AWS_ACCESS_KEY_ID: ${{ secrets.ATHENA_AWS_ACCESS_KEY_ID }}
