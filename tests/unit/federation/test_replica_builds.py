@@ -245,7 +245,9 @@ async def test_a_build_reads_the_table_and_replaces_its_replica_at_the_replicas_
     # how it copies is recorded as it starts; what it was built from goes with its completion
     assert wiring["started"] == (("s1", "public", "events"), "stream_batches", "bulk_stream")
     assert outcome.built_columns == [["id", "bigint"], ["status", "text"]]
-    assert outcome.definition_hash and len(outcome.definition_hash) == 64
+    # REQ-1914: the digest of its source's place, then of all it was built from
+    place, _, digest = (outcome.definition_hash or "").partition(":")
+    assert (len(place), len(digest)) == (64, 64)
     # REQ-1912: the org's replicas schema, under the one replica name — on every engine
     target = backend.target
     assert (target.address.schema, target.address.table) == (
@@ -356,7 +358,9 @@ async def test_a_gated_probe_reads_a_source_the_engine_does_not_attach_through_i
     source = _source()
     source.type, source.change_signal, source.freshness_gate = "postgresql", "probe", True
     state = _state(_Backend(), sources=[source])
-    state.source_pools = SimpleNamespace(has=lambda _id: True)
+    # REQ-1914: a source is reached through the handles of the model's version (SourcePool.of).
+    handles = SimpleNamespace(has=lambda _id: True)
+    state.source_pools = SimpleNamespace(of=lambda _read: handles)
     state.federation_engine.execute_native = through_driver
     assert await source_token(state, source, state.config.tables[0], [source]) == "7"
     assert ran == [("s1", 'SELECT COUNT(*) FROM "public"."events"')]

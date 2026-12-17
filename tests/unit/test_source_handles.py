@@ -34,11 +34,18 @@ pytestmark = pytest.mark.asyncio
 READ_AT, MOVED_AT = 5, 7
 
 
+class _NoApiRows:
+    """A connection that holds no ``api_sources`` row (registry_view._attach_api_places)."""
+
+    async def execute_core(self, _stmt: object) -> Any:  # noqa: ANN401
+        return SimpleNamespace(fetchall=lambda: [])
+
+
 class _Db:
     def acquire(self) -> Any:  # noqa: ANN401
         class _Conn:
             async def __aenter__(self) -> object:
-                return object()
+                return _NoApiRows()
 
             async def __aexit__(self, *_exc: object) -> None:
                 return None

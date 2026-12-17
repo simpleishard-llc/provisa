@@ -395,5 +395,7 @@ async def test_an_api_sources_address_is_a_place_of_its_source(db) -> None:
 
     first = await _api(base_url="http://a")
     assert await _api(base_url="http://a") == first
-    assert await _api(auth=b"{}") == first
-    assert await _api(base_url="http://b") > first
+    # REQ-1895 (amended 2026-12-16): its credential is part of its place too.
+    credential = await _api(auth=b"{}")
+    assert credential > first
+    assert await _api(base_url="http://b") > credential
