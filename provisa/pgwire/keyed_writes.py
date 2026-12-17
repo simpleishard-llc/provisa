@@ -105,7 +105,7 @@ def split(tree: exp.Expr, key: list[str] | None = None) -> TwoStepWrite:
     found = the_write(tree)  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
     two = _split(tree, key)
     if found is not None and found is not tree:
-        _returns_as_asked(tree, found, two.write)
+        _returns_as_asked(tree, found, two.write, keyed=two.read is not None)
     return two
 
 
@@ -114,14 +114,48 @@ def split(tree: exp.Expr, key: list[str] | None = None) -> TwoStepWrite:
 _READ_PARTS = frozenset({"expressions", "from_", "with_"})
 
 
-def _returns_as_asked(tree: exp.Expr, found: exp.Expr, write: exp.Expr) -> None:
-    """REQ-1366: give ``write`` -- the write by key cut from ``found``, the write ``tree`` holds,
+def _reads_its_rows_alone(tree: exp.Expr, found: exp.Expr) -> bool:
+    """Whether ``tree`` reads the rows ``found``, the write in its CTE, returns as a list alone:
+    a SELECT of no part but its list, its WITH and one relation, the write's CTE."""
+    from provisa.compiler.cte_utils import cte_in_scope
+
+    if not isinstance(tree, exp.Select):
+        return False
+    if any(value for arg, value in tree.args.items() if arg not in _READ_PARTS):
+        return False
+    source = tree.args.get("from_")
+    if source is None:
+        return False
+    read = source.this
+    return isinstance(read, exp.Table) and cte_in_scope(read) is found.parent
+
+
+def _returned_name(item: exp.Expr) -> str:
+    """The name a RETURNING item is read by, as PostgreSQL names it: its alias, else a bare
+    column's name as PostgreSQL folds it (``RETURNING id`` is read as ``id``)."""
+    from provisa.compiler.cte_utils import folded_identifier
+
+    if isinstance(item, exp.Alias):
+        return item.alias
+    if isinstance(item, exp.Column) and isinstance(item.this, exp.Identifier):
+        return folded_identifier(item.this)
+    return item.alias_or_name
+
+
+def _returns_as_asked(tree: exp.Expr, found: exp.Expr, write: exp.Expr, keyed: bool) -> None:
+    """REQ-1366: give ``write`` -- the write cut from ``found``, the write ``tree`` holds,
     returning the target's served, masked columns -- the RETURNING list ``tree`` reads over those
     rows, in place, each column of the rows written in its served, masked form: what the
     statement reads, read on the rows it writes. A column of them the role is not served is
-    refused (V003), as it is not there to read. Left as it is where ``tree`` reads the rows in a
-    query of its own (more than the list over the write's CTE). The list reads no CTE of the
-    statement (refused): the write by key is led by none."""
+    refused (V003), as it is not there to read. The list reads no CTE of the statement (refused):
+    the write by key is led by none.
+
+    Where ``tree`` reads the rows in a query of its own -- more than a list over the write's CTE
+    (a join, a filter, a grouping, DISTINCT, an order, a limit, a set operation, a derived table,
+    or no read of the CTE at all) -- a write that is not ``keyed`` is left as it is. A ``keyed``
+    write (one written by key, a set of keys a statement) cannot answer that query: it is refused
+    by name (V006, the maintainer's decision), never answered with the target's served set. So is
+    a list no write by key returns row by row: an aggregate or a window over the rows written."""
     from provisa.compiler.cte_utils import (
         cte_in_scope,
         folded_identifier,
@@ -132,17 +166,33 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, write: exp.Expr) -> None:
     )
 
     returning = write.args.get("returning")
-    if returning is None or not isinstance(tree, exp.Select):
+    if returning is None:
         return
-    if any(value for arg, value in tree.args.items() if arg not in _READ_PARTS):
-        return
-    read = tree.args["from_"].this
-    if not isinstance(read, exp.Table) or cte_in_scope(read) is not found.parent:
-        return
+    name = write.this.name
+    if not _reads_its_rows_alone(tree, found):
+        if not keyed:
+            return
+        raise PermissionError(
+            f"[V006] a write to {name!r} carried across sources by its keys returns a list of "
+            "the columns of the rows it writes; the statement reads those rows in a query of its "
+            "own (a join, a filter, a grouping, DISTINCT, an order, a limit, a set operation, a "
+            "derived table or no read of them), which a write by key cannot answer"
+        )
+    assert isinstance(tree, exp.Select)
     asked = tree.copy()
     rows = asked.args["from_"].this
-    name = write.this.name
-    served = {e.alias: e.this for e in returning.expressions}
+    if keyed:
+        for item in asked.expressions:
+            if item.find(exp.AggFunc, exp.Window) is not None:
+                raise PermissionError(
+                    f"[V006] the RETURNING of a write to {name!r} carried across sources by its "
+                    f"keys holds {item.sql(dialect='postgres')}, an aggregate or a window over "
+                    "the rows it writes; a write by key returns its rows one by one, a set of "
+                    "keys a statement, so it returns no aggregate or window over all of them"
+                )
+    served = {
+        _returned_name(e): e.this if isinstance(e, exp.Alias) else e for e in returning.expressions
+    }
     for table in (t for item in asked.expressions for t in item.find_all(exp.Table)):
         if cte_in_scope(table) is not None:
             raise PermissionError(

@@ -724,6 +724,18 @@ def written_columns(tree: exp.Expression, gov: "GovernanceContext", table_id: in
     return every_column
 
 
+def _fold_insert_columns(tree: exp.Expression) -> None:
+    """REQ-1366: the columns an INSERT lists, each unquoted one as PostgreSQL reads it -- in lower
+    case -- in place, quoted: ``INSERT INTO t (id, REGION)`` writes the column ``region``, which
+    the grant names. A quoted name is exact and stays as written (``"REGION"`` is no column
+    ``region``)."""
+    if not isinstance(tree, exp.Insert) or not isinstance(tree.this, exp.Schema):
+        return
+    for listed in tree.this.expressions:
+        if isinstance(listed, exp.Identifier) and not listed.quoted:
+            listed.replace(exp.to_identifier(folded_identifier(listed), quoted=True))
+
+
 def _fold_target_alias(tree: exp.Expression, table: exp.Table) -> None:
     """REQ-1366: the write's target alias, written unquoted, as PostgreSQL reads it -- in lower
     case -- in place, with every unquoted qualifier of ``tree`` that is the same name: ``UPDATE
@@ -773,6 +785,8 @@ def admit_write(
     table_id = _resolve(table, gov)
     name = table.name
     _fold_target_alias(tree, table)
+    _fold_insert_columns(tree)
+    table, listed = _target(tree)
     if isinstance(tree, (exp.Insert, exp.Update, exp.Delete)) and gov.published.get(table_id):
         # A column the write names by its published name is its physical column, which the
         # grant states (REQ-2074): named so from here on, as lowering names it.
