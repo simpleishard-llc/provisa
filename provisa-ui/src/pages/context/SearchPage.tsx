@@ -252,7 +252,9 @@ export function SearchPage() {
           {view.error.message}
         </Alert>
       )}
-      {scope?.value?.tagged === false && (
+      {/* REQ-2282 (amended 2026-12-17): nothing to search only when the reader reads neither a
+          tagged column nor a library document. */}
+      {scope?.value !== undefined && !scope.value.tagged && !scope.value.documents && (
         <Alert color="blue" mb="sm" data-testid="search-nothing-tagged">
           {t("searchPage.nothingTagged")}{" "}
           <EntityPageLink href="/tables" inherit testId="search-open-tables">
@@ -260,11 +262,14 @@ export function SearchPage() {
           </EntityPageLink>
         </Alert>
       )}
-      {scope?.value?.tagged === true && view.narrowed && !settling && inView.length === 0 && (
-        <Alert color="blue" mb="sm" data-testid="search-nothing-in-domains">
-          {t("searchPage.nothingInDomains")}
-        </Alert>
-      )}
+      {(scope?.value?.tagged === true || scope?.value?.documents === true) &&
+        view.narrowed &&
+        !settling &&
+        inView.length === 0 && (
+          <Alert color="blue" mb="sm" data-testid="search-nothing-in-domains">
+            {t("searchPage.nothingInDomains")}
+          </Alert>
+        )}
       {scope?.value?.vectorModel === false && (
         <Alert color="blue" mb="sm" data-testid="search-no-model">
           {t("searchPage.noVectorModel")}{" "}
