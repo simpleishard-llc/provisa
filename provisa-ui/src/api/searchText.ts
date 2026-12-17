@@ -39,7 +39,11 @@ export interface SearchColumn {
 
 export interface SearchScope {
   vectorModel: boolean;
+  /** A column the reader reads is tagged natural_language, the library's sections aside. */
   tagged: boolean;
+  /** The reader reads a library document: a domain's sections table (REQ-2282, amended
+   *  2026-12-17). */
+  documents: boolean;
   columns: SearchColumn[];
 }
 
@@ -75,6 +79,15 @@ export interface SearchHit {
   score: number;
   byMeaning: boolean;
   mentions: SearchMention[];
+  /** A library document's result: its document's title and its section's heading and page, as the
+   *  reader reads them (REQ-2282, amended 2026-12-17); absent for any other result. */
+  document?: HitDocument;
+}
+
+export interface HitDocument {
+  title: string | null;
+  heading: string | null;
+  page: number | null;
 }
 
 export interface NotSearched {
@@ -126,6 +139,8 @@ export function answerOf(rows: readonly Record<string, unknown>[]): SearchAnswer
       score: Number(r.score),
       byMeaning: String(r.ranked_by).split("+").includes("meaning"),
       mentions: JSON.parse(String(r.mentions)) as SearchMention[],
+      // Only the streamed answer names a document hit's document (text_search_stream.py).
+      ...(r.document === undefined ? {} : { document: r.document as HitDocument }),
     });
   }
   return answer;

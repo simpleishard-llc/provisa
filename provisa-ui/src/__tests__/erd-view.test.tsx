@@ -109,6 +109,7 @@ function table(id: number, tableName: string, domainId: string): RegisteredTable
     columns: [],
     writeGrants: [],
     uniqueConstraints: [],
+    computedColumns: [],
     graphqlFieldName: null,
     timeTravel: null,
     dqDataset: null,
