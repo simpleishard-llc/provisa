@@ -126,10 +126,10 @@ describe("TriggerLoad", () => {
     renderView();
     expect(held.asked.at(-1)).toEqual([24, "time"]);
     fireEvent.click(screen.getByTestId("trigger-load-window"));
-    fireEvent.click(await screen.findByRole("option", { name: "Last 7 days" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Last 7 days", hidden: true }));
     await waitFor(() => expect(held.asked.at(-1)).toEqual([168, "time"]));
     fireEvent.click(screen.getByTestId("trigger-load-rank"));
-    fireEvent.click(await screen.findByRole("option", { name: "CPU" }));
+    fireEvent.click(await screen.findByRole("option", { name: "CPU", hidden: true }));
     await waitFor(() => expect(held.asked.at(-1)).toEqual([168, "cpu"]));
   });
 
