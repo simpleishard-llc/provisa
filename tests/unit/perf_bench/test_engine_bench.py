@@ -540,6 +540,9 @@ def test_each_cpus_busy_time_is_read_from_proc_stat_without_idle_or_iowait() -> 
 def test_the_engine_cgroup_is_checked_to_hold_all_the_cpu_its_cpus_were_busy() -> None:
     assert eb.coverage(1.9, {0: 1.0, 1: 1.0}) == pytest.approx(0.95)
     assert eb.coverage(0.0, {0: 0.0, 1: 0.0}) is None
+    # the interrupt time on its CPUs (network receive work) is charged to no cgroup
+    assert eb.coverage(1.6, {0: 1.0, 1: 1.0}, {0: 0.3, 1: 0.1}) == pytest.approx(1.0)
+    assert eb.irq_ticks(STAT_AFTER)[0] == 4 and eb.irq_ticks(STAT_BEFORE)[0] == 2
     assert eb.covered(0.95) and not eb.covered(0.5) and eb.covered(None)
 
 
@@ -593,6 +596,7 @@ def _step(engine: str, clients: int, round_: int, times: dict[int, float]) -> di
         "cpu_s": cpu,
         "per_cpu_s": {"7": wall, "8": wall * 1.05},
         "coverage": 2 / 2.05 - 0.01 * round_,
+        "coverage_less_irq": 1.0 - 0.01 * round_,
     }
 
 
@@ -680,6 +684,7 @@ def test_claims_split_the_sets_and_count_verdicts() -> None:
     assert claims["not_timed"]["trino"] == {8: f"reads: {eb.STAGED}"}
     # the least of the steps' shares, and the plans pass's over all its queries together
     assert claims["coverage"]["pg"]["steps_min"] == pytest.approx(2 / 2.05 - 0.02)
+    assert claims["coverage"]["pg"]["steps_min_less_irq"] == pytest.approx(0.98)
     assert claims["coverage"]["pg"]["plans_pass"] == pytest.approx(1.0)
     assert claims["coverage"]["trino"]["plans_pass"] == pytest.approx(6 / 6.5)
 

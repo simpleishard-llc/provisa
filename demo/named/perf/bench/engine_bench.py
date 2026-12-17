@@ -508,15 +508,25 @@ def read_verdict(
 _BUSY_FIELDS = (0, 1, 2, 5, 6, 7)
 
 
-def cpu_ticks(stat: str) -> dict[int, int]:
-    """Each logical CPU's busy ticks so far, from /proc/stat."""
+#: Its interrupt fields: irq and softirq. The kernel's network receive work for a process runs
+#: there, and is not charged to the process's cgroup.
+_IRQ_FIELDS = (5, 6)
+
+
+def cpu_ticks(stat: str, fields: Sequence[int] = _BUSY_FIELDS) -> dict[int, int]:
+    """Each logical CPU's busy ticks so far, from /proc/stat (``fields``: which of its fields
+    count; its interrupt time alone with ``_IRQ_FIELDS``)."""
     out = {}
     for line in stat.splitlines():
         name, _, rest = line.partition(" ")
         if name.startswith("cpu") and name[3:].isdigit():
-            fields = [int(v) for v in rest.split()]
-            out[int(name[3:])] = sum(fields[i] for i in _BUSY_FIELDS)
+            values = [int(v) for v in rest.split()]
+            out[int(name[3:])] = sum(values[i] for i in fields)
     return out
+
+
+def irq_ticks(stat: str) -> dict[int, int]:
+    return cpu_ticks(stat, _IRQ_FIELDS)
 
 
 def cpu_use(
@@ -526,10 +536,13 @@ def cpu_use(
     return {c: (after[c] - before[c]) / hz for c in cpus}
 
 
-def coverage(cgroup_s: float, per_cpu: Mapping[int, float]) -> float | None:
+def coverage(
+    cgroup_s: float, per_cpu: Mapping[int, float], irq: Mapping[int, float] | None = None
+) -> float | None:
     """The engine's cgroups' CPU time over the time its CPUs were busy: near 1 when the cgroups
-    hold every process that ran there. None when the CPUs did nothing to compare."""
-    busy = sum(per_cpu.values())
+    hold every process that ran there. With ``irq`` (each CPU's interrupt seconds), over the busy
+    time less the interrupts, which no cgroup is charged. None when the CPUs did nothing."""
+    busy = sum(per_cpu.values()) - (sum(irq.values()) if irq else 0.0)
     return cgroup_s / busy if busy > 0 else None
 
 
@@ -860,12 +873,15 @@ def engine_coverage(result: Mapping[str, Any]) -> dict[str, dict[str, float | No
     is too short for /proc/stat's 10 ms ticks to say much)."""
     out: dict[str, dict[str, float | None]] = {}
     for e in ENGINES:
-        steps = [s["coverage"] for s in result["steps"] if s["engine"] == e and s.get("coverage")]
+        mine = [s for s in result["steps"] if s["engine"] == e]
+        steps = [s["coverage"] for s in mine if s.get("coverage")]
+        less_irq = [s["coverage_less_irq"] for s in mine if s.get("coverage_less_irq")]
         plans = [p for p in result.get("profile", []) if p["engine"] == e and "per_cpu_s" in p]
         busy = sum(sum(p["per_cpu_s"].values()) for p in plans)
         cgroup = sum(p["cpu_s"]["engine"] for p in plans)
         out[e] = {
             "steps_min": min(steps, default=None),
+            "steps_min_less_irq": min(less_irq, default=None),
             "plans_pass": cgroup / busy if busy > 0 else None,
         }
     return out
@@ -1758,7 +1774,7 @@ def profile_query(
     offset = stack.plan_log_size() if engine == "pg" else 0
     watches = [cores.Watch(stack.cgroup(s), every_s=0.05) for s in ENGINE_CONTAINERS[engine]]
     # the /proc/stat and cgroup readings side by side, so both cover the same window
-    ticks_before = cpu_ticks(proc_stat.read_text())
+    stat_before = proc_stat.read_text()
     cpu_before = stack.cpu_seconds(engine)
     for w in watches:
         w.__enter__()
@@ -1773,9 +1789,11 @@ def profile_query(
     for w in watches:
         w.__exit__(None, None, None)
     cpu_after = stack.cpu_seconds(engine)
-    ticks_after = cpu_ticks(proc_stat.read_text())
+    stat_after = proc_stat.read_text()
     cpu_s = {k: cpu_after[k] - cpu_before[k] for k in cpu_after}
-    per_cpu = cpu_use(ticks_before, ticks_after, stack.plan.engine, hz=os.sysconf("SC_CLK_TCK"))
+    hz = os.sysconf("SC_CLK_TCK")
+    per_cpu = cpu_use(cpu_ticks(stat_before), cpu_ticks(stat_after), stack.plan.engine, hz=hz)
+    irq = cpu_use(irq_ticks(stat_before), irq_ticks(stat_after), stack.plan.engine, hz=hz)
     tasks = [t for w in watches for t in w.tasks()]
     sources = stack.source_statements()
     if engine == "pg":
@@ -1791,8 +1809,10 @@ def profile_query(
         "error": error,
         "cpu_s": cpu_s,
         "per_cpu_s": {str(c): s for c, s in per_cpu.items()},
+        "irq_s": sum(irq.values()),
         "cores_busy": cpu_s["engine"] / seconds,
         "coverage": share,
+        "coverage_less_irq": coverage(cpu_s["engine"], per_cpu, irq),
         "covered": covered(share),
         "processes_busy": processes_busy(tasks),
         "cpus_seen": cpus_seen(tasks),
@@ -1955,14 +1975,19 @@ def run_all(args: argparse.Namespace) -> int:
                         )
                         continue
                     stack.settle(engine)
-                    ticks_before = cpu_ticks(Path("/proc/stat").read_text())
+                    stat_before = Path("/proc/stat").read_text()
                     before = stack.cpu_seconds(engine)
                     wall, samples = run_streams(
                         stack.dsn(engine), texts, clients, args.seed, round_, args.timeout_s * 3
                     )
                     after = stack.cpu_seconds(engine)
-                    ticks_after = cpu_ticks(Path("/proc/stat").read_text())
-                    per_cpu = cpu_use(ticks_before, ticks_after, stack.plan.engine, hz=hz)
+                    stat_after = Path("/proc/stat").read_text()
+                    per_cpu = cpu_use(
+                        cpu_ticks(stat_before), cpu_ticks(stat_after), stack.plan.engine, hz=hz
+                    )
+                    irq = cpu_use(
+                        irq_ticks(stat_before), irq_ticks(stat_after), stack.plan.engine, hz=hz
+                    )
                     took[(engine, clients)] = wall
                     result["steps"].append(
                         {
@@ -1973,7 +1998,11 @@ def run_all(args: argparse.Namespace) -> int:
                             "samples": samples,
                             "cpu_s": {k: after[k] - before[k] for k in after},
                             "per_cpu_s": {str(c): v for c, v in per_cpu.items()},
+                            "irq_s": sum(irq.values()),
                             "coverage": coverage(after["engine"] - before["engine"], per_cpu),
+                            "coverage_less_irq": coverage(
+                                after["engine"] - before["engine"], per_cpu, irq
+                            ),
                         }
                     )
                     errors = sum(s["error"] is not None for s in samples)
