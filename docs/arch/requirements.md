@@ -28985,3 +28985,15 @@ Maintainer 2026-12-16, relayed by session 'Yes, send it (Branch)'; post 518 (rel
 **Code:** —
 
 **Tests:** —
+
+## 4. Source Connectors
+
+### REQ-2418 · Multi-Route Write Dispatch {#REQ-2418}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-17 (relates to [REQ-910](#REQ-910), [REQ-1366](#REQ-1366)). ATOMIC WRITES ACROSS SOURCES. A request whose writes go to tables in more than one source runs them as one unit when every target source supports prepared (two-phase) transactions: PostgreSQL PREPARE TRANSACTION (max_prepared_transactions above 0), MySQL and MariaDB XA, SQL Server and Oracle XA. Provisa opens a transaction on each target, runs and verifies each write, then asks every target to prepare; only when all have prepared does it commit them all, and if any write, verification or prepare fails, or a target does not answer within the time limit, it rolls back every one. Provisa is the coordinator: before it tells the targets to commit, it records the decision (commit or roll back) with the transaction's id and its targets in the control plane, and at start it reads that record and finishes every transaction left prepared, so no prepared transaction holds locks after a crash. A multi-source write with any target that does not support prepared transactions (Snowflake, BigQuery, Databricks, ClickHouse and the like), or a PostgreSQL target with prepared transactions turned off, is refused by name, naming the source. Reads inside the unit are not one consistent snapshot across sources; the guarantee is that the writes all happen or none do. Order of work: PostgreSQL and MySQL/MariaDB first, then SQL Server and Oracle. Until this lands, [REQ-1366](#REQ-1366)'s refusals of multi-source writes stand.
+
+**Code:** —
+
+**Tests:** —
