@@ -27,6 +27,9 @@ edges; the relationships waiting on term approval and the proposed term edges; a
 entities, counted as keyed (:mod:`provisa.core.relationship_consistency`). A relationship is
 listed when the caller reads both its tables and counted otherwise. Same right.
 
+REQ-1387 (amended 2026-12-15): neither counts, lists or links a relationship joining a table of a
+system domain or a derived or internal table (:mod:`provisa.core.health_scope`), for any caller.
+
 REQ-2259 (amended 2026-12-04): both take the navbar's selected ``domains``
 (:mod:`provisa.api.admin.view_domains`) and count only what is in them: a relationship is in a
 domain of its source or its target table, a term edge in a domain of either term, an entity in its
@@ -44,6 +47,7 @@ from fastapi import APIRouter, Query, Request
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin._platform_guard import _require_right
 from provisa.api.admin.view_domains import in_view, selection
+from provisa.core.health_scope import health_relationship, health_scope, health_table_ids
 from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
@@ -96,12 +100,14 @@ async def run_checks(
     async with state.model_db.acquire() as conn:
         _conn = cast("Connection", conn)
         found = checks.name_kind_disagreements(await checks.served_names(_conn))
-        across = rc.identities_across_terms(await rc.load_model(_conn))
+        model = await health_model(_conn)
+        across = rc.identities_across_terms(model)
         names = await rc.term_names(_conn) if across else {}
         planned: list[Check] = [
             c for rel in await checks.checked_relationships(_conn) for c in checks.plan(rel)
         ]
-        planned += await identity_names.planned(_conn)
+        kept = {str(r["id"]) for r in model.rels}
+        planned += [c for c in await identity_names.planned(_conn) if c.relationship in kept]
     found += [
         checks.Suspicious(
             checks.IDENTITY_ACROSS_TERMS,
@@ -130,6 +136,19 @@ async def run_checks(
     return found, unread
 
 
+async def health_model(conn: "Connection") -> "Model":
+    """The relationship model (:func:`provisa.core.relationship_consistency.load_model`) as
+    Context Health reads it: no relationship joining a table of a system domain or a derived or
+    internal table (REQ-1387, amended 2026-12-15)."""
+    from dataclasses import replace
+
+    from provisa.core import relationship_consistency as rc
+
+    tables = await health_table_ids(conn)
+    model = await rc.load_model(conn)
+    return replace(model, rels=[r for r in model.rels if health_relationship(r, tables)])
+
+
 async def table_domains(conn: "Connection") -> dict[int, str]:
     """Each registered table's domain."""
     from sqlalchemy import select
@@ -155,9 +174,7 @@ async def _viewed_relationships(
     """The ids of the relationships in ``selected`` (None: no narrowing)."""
     if selected is None:
         return None
-    from provisa.core import relationship_consistency as rc
-
-    model = await rc.load_model(conn)
+    model = await health_model(conn)
     domains = await table_domains(conn)
     return frozenset(str(r["id"]) for r in model.rels if relationship_in_view(selected, r, domains))
 
@@ -256,18 +273,26 @@ async def consistency(
     assert state.model_db is not None
     async with state.model_db.acquire() as conn:
         _conn = cast("Connection", conn)
-        model = await rc.load_model(_conn)
+        model = await health_model(_conn)
         kinds, stated = await _entity_inputs(_conn)
         names = await rc.term_names(_conn)
         tables = await table_domains(_conn)
         scopes = await term_domains(_conn)
     selected = selection(domains)
 
+    def term_held(term: int) -> bool:
+        return health_scope(scopes.get(term, set()))
+
     def term_viewed(term: int) -> bool:
-        return in_view(selected, scopes.get(term, set()))
+        return term_held(term) and in_view(selected, scopes.get(term, set()))
 
     def edges_viewed(edges: Any) -> list:
-        return [e for e in edges if term_viewed(e[0]) or term_viewed(e[1])]
+        # REQ-1387 (amended 2026-12-15): an edge to a term of the system domains only is left out.
+        return [
+            e
+            for e in edges
+            if term_held(e[0]) and term_held(e[1]) and (term_viewed(e[0]) or term_viewed(e[1]))
+        ]
 
     viewed = {str(r["id"]) for r in model.rels if relationship_in_view(selected, r, tables)}
     readable = readable_ids(request, model)

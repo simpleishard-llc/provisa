@@ -29,8 +29,8 @@ from typing import Any, cast
 import sqlglot
 import sqlglot.expressions as exp
 
-from provisa.compiler.cte_utils import is_write_target, names_a_cte_in_scope
-from provisa.compiler.governed_relation import ReadThrough, read_name, read_through
+from provisa.compiler.cte_utils import is_write_target, lead_with, names_a_cte_in_scope
+from provisa.compiler.governed_relation import RULE_NAME, ReadThrough, read_name, read_through
 from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.core.domain_policy import trusted_mark
@@ -716,7 +716,8 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
 GOVERNED_STATEMENT = trusted_mark("provisa_governed_statement")  # REQ-039: keyed
 #: The meta key of a table reference left standing in the governed statement as it is: governance
 #: ruled it has no rule to apply, or its rules are in the statement itself
-#: (:func:`answered_reads_stand`). Of a view's derived table, that the reference it replaced was one.
+#: (:func:`answered_reads_stand`; a write's target, read for the rows the write writes). Of a
+#: view's derived table, that the reference it replaced was one.
 RULE_FREE = trusted_mark("provisa_rule_free")  # REQ-039: keyed
 
 
@@ -734,10 +735,12 @@ def refuse_ungoverned_reads(tree: exp.Expr, ctx: CompilationContext) -> None:  #
     the role's relation (``stage2._govern_relations``), so a table that stands bare was brought in
     by a later rewrite, and no row filter, mask or hidden column was applied to it. Not refused:
     the table a write writes (its admission governs it) and one governance ruled rule-free
-    (:data:`RULE_FREE`). An unqualified name that is still a registered table's, no CTE's and no
-    temporary table's, is refused alike. A statement is judged once, as governance left it and
-    before optimization answers its relations from elsewhere: the mark is taken off. What a later
-    stage brings in is judged there (:func:`refuse_brought_in`)."""
+    (:data:`RULE_FREE`). An unqualified name is refused alike, whatever it names: each table the
+    model knows is named in full by now, so one that is no CTE's in scope and no temporary
+    table's lost what it read there, and a source would read its own table of that name. A
+    statement is judged once, as governance left it and before optimization answers its relations
+    from elsewhere: the mark is taken off. What a later stage brings in is judged there
+    (:func:`refuse_brought_in`)."""
     if tree.meta.pop(GOVERNED_STATEMENT, None):
         refuse_brought_in(tree, ctx)
 
@@ -750,6 +753,26 @@ def refuse_brought_in(tree: exp.Expr, ctx: CompilationContext) -> None:  # REQ-0
         raise PermissionError(
             f"[V006] Relation {tbl.name!r} is read outside the role's governed relations"
         )
+
+
+def governed_step(tree: exp.Expr) -> exp.Expr:  # REQ-039, REQ-203
+    """``tree``, marked in place as a governed statement: a statement the pipeline made of a
+    governed one and routes on its own (the read of a two-step write, a keyed write's key read and
+    writes, a staged statement's reads). Its lowering checks every table it reads, as it checks
+    the statement it was made of (:func:`refuse_ungoverned_reads`)."""
+    tree.meta[GOVERNED_STATEMENT] = True
+    return tree
+
+
+def split_read(write: exp.Expr, query: exp.Expr) -> exp.Expr:  # REQ-039
+    """``query``, a query standing in the governed write ``write``, as a statement of its own: a
+    copy, led by the CTEs the write is led by, which it may read. A query that is the inside of
+    a governed relation (a MERGE's USING table) is governance's own there and stays so."""
+    from provisa.compiler.stage2 import as_governed_inside
+
+    read = as_governed_inside(query)
+    lead_with(read, write.args.get("with_"))
+    return read
 
 
 def answered_reads_stand(tree: exp.Expr, ctx: CompilationContext) -> None:  # REQ-849, REQ-039
@@ -772,22 +795,26 @@ def _stands_free(tbl: exp.Table) -> bool:
 
 
 def _ungoverned_reads(tree: exp.Expr, ctx: CompilationContext) -> Iterator[exp.Table]:
-    """Each registered table ``tree`` reads outside every governed relation, and not left standing
-    there (:data:`RULE_FREE`)."""
+    """Each registered table, and each bare name no CTE in scope and no temporary table answers,
+    that ``tree`` reads outside every governed relation, and not left standing there
+    (:data:`RULE_FREE`); and each name of a rule's own (:data:`RULE_NAME`) the role defines."""
     from provisa.compiler import temp_tables
     from provisa.compiler.stage2 import _inside_governed
 
     registered = context_derived(ctx, "registered_relations", _registered_relations)
-    by_name, _, by_field, _ = context_derived(ctx, "table_lookups", _table_lookups)
     for tbl in tree.find_all(exp.Table):
         if not isinstance(tbl.this, exp.Identifier):
             continue
-        name = tbl.name.lower()
+        if tbl.meta.get(RULE_NAME):
+            # An administrator's rule names it: the source's own, never what the role calls so.
+            if names_a_cte_in_scope(tbl) or tbl.name in temp_tables.names():
+                yield tbl
+            continue
         if tbl.db:
-            known = (tbl.db.lower(), name) in registered
+            judged = (tbl.db.lower(), tbl.name.lower()) in registered
         else:
-            known = (name in by_name or name in by_field) and tbl.name not in temp_tables.names()
-        if not known or _stands_free(tbl) or _inside_governed(tbl):
+            judged = tbl.name not in temp_tables.names()
+        if not judged or _stands_free(tbl) or _inside_governed(tbl):
             continue
         if not is_write_target(tbl) and not names_a_cte_in_scope(tbl):
             yield tbl

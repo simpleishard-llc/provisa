@@ -14,10 +14,12 @@ and that a step's CPU is read over its window. The figures themselves are the Sp
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -180,3 +182,48 @@ def test_an_answer_of_another_length_than_the_request_had_before_is_an_error(bin
     row, _ = loadgen.play(binary, server.url, sent, 1, 0.0, 0.2, {}, samples=True)
     server.httpd.shutdown()
     assert row["requests"] == 1 and row["errors"] > 0
+
+
+class _Slow(_Server):
+    """A server whose every other answer takes ``seconds``."""
+
+    def __init__(self, seconds: float) -> None:
+        super().__init__()
+        self.httpd.daemon_threads = True
+        self.httpd.block_on_close = False
+        turn = itertools.count()
+        answer = self.httpd.RequestHandlerClass.do_POST  # type: ignore[attr-defined]
+
+        def do_POST(handler) -> None:  # noqa: N802, ANN001
+            if next(turn) % 2:
+                time.sleep(seconds)
+            # the client may have given up and gone
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                answer(handler)
+
+        self.httpd.RequestHandlerClass.do_POST = do_POST  # type: ignore[attr-defined]
+
+
+def _play(binary: Path, server: _Server, window_s: float, **more: float):
+    sent = [loadgen.Sent(loadgen.request_bytes(server.url, {"query": "{a}"}, {}))]
+    return loadgen.play(binary, server.url, sent, 1, 0.0, window_s, {}, samples=True, **more)
+
+
+def test_a_request_past_its_limit_is_a_timeout_and_no_error(binary: Path) -> None:
+    server = _Slow(5.0)
+    row, answers = _play(binary, server, 1.0, limit_s=0.2, grace_s=0.1)
+    server.httpd.shutdown()
+    assert row["errors"] == 0 and row["timeouts"] in (3, 4, 5)
+    assert row["requests"] == len(answers) >= row["timeouts"]
+    assert row["p95_ms"] < 200
+
+
+def test_a_request_open_at_the_end_of_the_window_is_given_up_and_counts_as_nothing(
+    binary: Path,
+) -> None:
+    server = _Slow(20.0)
+    began = time.monotonic()
+    row, _ = _play(binary, server, 0.3, limit_s=10.0, grace_s=0.2)
+    server.httpd.shutdown()
+    assert time.monotonic() - began < 5
+    assert (row["requests"], row["errors"], row["timeouts"]) == (1, 0, 0)

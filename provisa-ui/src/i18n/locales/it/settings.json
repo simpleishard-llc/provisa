@@ -874,7 +874,7 @@
     "config": {
       "reload_interval": {
         "label": "Intervallo di ricaricamento delle impostazioni",
-        "help": "Ogni quanto ciascun worker verifica se il modello o un'impostazione sono cambiati e, in tal caso, li ricarica. Una modifica fatta in un worker raggiunge gli altri entro questo tempo."
+        "help": "Ogni quanto ciascun worker verifica se il modello o un'impostazione sono cambiati e, in tal caso, li ricarica. Una modifica fatta in un worker raggiunge gli altri entro questo tempo. La definizione di un ruolo e i suoi filtri di riga fanno parte del modello. Una modifica a un'assegnazione di ruolo, a un'appartenenza, a un account o a un token vale entro 5 secondi, qualunque sia questo valore."
       }
     },
     "hot_tables": {
@@ -913,12 +913,6 @@
         "help": "Quanti sink Kafka una persona può avere in esecuzione contemporaneamente. Una richiesta di avviarne un altro viene rifiutata finché uno dei suoi non si ferma."
       }
     },
-    "search": {
-      "text_time_limit": {
-        "label": "Limite di tempo della ricerca di testo",
-        "help": "Quanto può durare una ricerca di testo via SQL o MCP per dare la sua unica risposta ordinata per rilevanza. Un database che non ha risposto entro quel tempo viene indicato come non consultato. La pagina di ricerca mostra i risultati di ogni database appena ha finito e non usa questo limite."
-      }
-    },
     "sparql": {
       "query_timeout": {
         "label": "Timeout delle query SPARQL",
@@ -939,6 +933,12 @@
           "on": "Attivando i decimali esatti, ogni decimale viene inviato come stringa. I client che si aspettano numeri devono convertirli, le risposte sono più grandi e scrivere i valori annidati richiede più lavoro.",
           "off": "Disattivando i decimali esatti, ogni decimale viene inviato come numero. Le cifre inviate restano esatte, ma un client che legge i numeri come double, come JavaScript, arrotonda oltre circa 15 cifre."
         }
+      }
+    },
+    "search": {
+      "text_time_limit": {
+        "label": "Limite di tempo della ricerca di testo",
+        "help": "Quanto può durare una ricerca di testo via SQL o MCP per dare la sua unica risposta ordinata per rilevanza. Un database che non ha risposto entro quel tempo viene indicato come non consultato. La pagina di ricerca mostra i risultati di ogni database appena ha finito e non usa questo limite."
       }
     }
   }

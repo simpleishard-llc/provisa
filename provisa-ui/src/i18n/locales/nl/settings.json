@@ -874,7 +874,7 @@
     "config": {
       "reload_interval": {
         "label": "Herlaadinterval van instellingen",
-        "help": "Hoe vaak elke worker controleert of het model of een instelling is gewijzigd, en die zo nodig herlaadt. Een wijziging in één worker bereikt de andere binnen deze tijd."
+        "help": "Hoe vaak elke worker controleert of het model of een instelling is gewijzigd, en die zo nodig herlaadt. Een wijziging in één worker bereikt de andere binnen deze tijd. De definitie van een rol en de rijfilters ervan horen bij het model. Een gewijzigde roltoewijzing, een gewijzigd lidmaatschap, account of token geldt binnen 5 seconden, ongeacht deze instelling."
       }
     },
     "hot_tables": {
@@ -913,12 +913,6 @@
         "help": "Hoeveel Kafka-sinks één persoon tegelijk actief mag hebben. Een verzoek om er nog een te starten wordt geweigerd tot een van de eigen sinks stopt."
       }
     },
-    "search": {
-      "text_time_limit": {
-        "label": "Tijdslimiet voor tekst zoeken",
-        "help": "Hoelang een tekstzoekopdracht via SQL of MCP mag duren om haar ene gerangschikte antwoord te geven. Een database die dan nog niet heeft geantwoord, wordt genoemd als niet doorzocht. De zoekpagina toont de resultaten van elke database zodra die klaar is en gebruikt deze limiet niet."
-      }
-    },
     "sparql": {
       "query_timeout": {
         "label": "Time-out voor SPARQL-query's",
@@ -939,6 +933,12 @@
           "on": "Als u exacte decimalen inschakelt, wordt elke decimaal als tekenreeks verzonden. Clients die getallen verwachten moeten ze omzetten, antwoorden zijn groter en geneste waarden kosten meer werk om te schrijven.",
           "off": "Als u exacte decimalen uitschakelt, wordt elke decimaal als getal verzonden. De verzonden cijfers zijn nog steeds exact, maar een client die getallen als double leest, zoals JavaScript, rondt af na ongeveer 15 cijfers."
         }
+      }
+    },
+    "search": {
+      "text_time_limit": {
+        "label": "Tijdslimiet voor tekst zoeken",
+        "help": "Hoelang een tekstzoekopdracht via SQL of MCP mag duren om haar ene gerangschikte antwoord te geven. Een database die dan nog niet heeft geantwoord, wordt genoemd als niet doorzocht. De zoekpagina toont de resultaten van elke database zodra die klaar is en gebruikt deze limiet niet."
       }
     }
   }

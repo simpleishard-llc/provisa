@@ -833,7 +833,7 @@ def admit_write(
         return tree
 
     from provisa.compiler.rls import qualified_filter  # noqa: PLC0415
-    from provisa.compiler.stage2 import _alias_for  # noqa: PLC0415
+    from provisa.compiler.stage2 import _alias_for, rule_in_full  # noqa: PLC0415
 
     assert isinstance(tree, (exp.Update, exp.Delete))
     operation = "update" if isinstance(tree, exp.Update) else "delete"
@@ -859,6 +859,6 @@ def admit_write(
         if _every_row(predicate):
             continue
         assert predicate is not None
-        touched = qualified_filter(predicate, _alias_for(table), column_types)
+        touched = qualified_filter(rule_in_full(predicate, gov), _alias_for(table), column_types)
         tree = tree.where(exp.paren(touched), append=True)
     return tree

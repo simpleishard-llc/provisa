@@ -21,6 +21,7 @@ The interface each compiled operation of REQ-2404 offers, and how an adapter com
 | `rust/encoders/json` | `provisa._encoders.json` | the answer's JSON (exists) | done, REQ-2194 |
 | `rust/ops/listener` | `provisa._encoders.listener` | the worker's HTTP socket, TLS, and the hand-over of a connection to uvicorn | rust-ops-listener |
 | `rust/ops/http_graphql` | `provisa._encoders.http_graphql` | HTTP framing and the order of the calls | rust-ops-http-graphql |
+| `rust/ops/mysqlexec` | `provisa._encoders.mysqlexec` | the MySQL driver: its pool, sign-in, TLS, one statement up to the deadline, its raw result (REQ-2415) | mysql-rust-driver |
 
 Each crate has two halves. `src/lib.rs` is the core. It does not name pyo3, so it cannot take the GIL, and `cargo test -p ops_<name>` in `rust/encoders` runs it with no Python. `src/python.rs`, behind the `python` feature, is the module Python imports. `tests/unit/test_compiled_operations.py` holds both rules and runs the crates' tests.
 
@@ -75,11 +76,22 @@ The unsecured role header is parsed to a `RoleHeader`. Which roles it may name, 
 - `AccessStamp.serving`, the authentication configuration's generation and the model stamp the org's runtime was loaded at. The process knows both without a read;
 - `valid_until`, the earliest of the token's end, the end of the keys it was checked with and the first grant to expire.
 
-**A revocation holds from the next request.** `Principals::find` gives a `Candidate`, which says nothing about the caller until its stamps are read. `Planes` holds the one statement that reads all three and the database's clock, through the PostgreSQL execute and without the GIL: `Planes::read` blocks, and `Planes::exchange` is for a caller that waits for the socket itself. `Principals::settle` then gives the `Principal`, or drops everything that rested on a stamp that moved. A read that fails is no verdict, and the request goes to Python.
+**A revocation holds within 5 seconds of its save** `[code]` (REQ-2404). Each worker has a watcher (`auth/access_watch.py`) that reads the `access` stamps its requests rest on once a second, on a thread and connections of its own. `token::Watch` keeps each reading with the moment its read began. `Principals::find` gives a `Candidate`, which says nothing about the caller. `Principals::settle` compares it with the reading in memory, then gives the `Principal` or drops everything that rested on a stamp that moved. No request asks the control plane for this.
+
+The 5 seconds rest on the reading's age alone:
+
+- A reading serves requests for less than 5 seconds from the instant its read began. A write it did not see was saved after that instant. Age is taken by whichever of the machine's two clocks says more, so a suspended machine's readings are old when it wakes.
+- A watcher that stalls, dies or loses its connection lets the readings lapse. The next request then reads the stamps itself (`AccessWatch.reading`), in Python: the adapter hands it over, and serves again from that reading. So a stalled watcher costs one request in 5 seconds its place in the adapter.
+- A request that cannot read them has no verdict. The adapter hands it to Python, whose own reads fail with the control plane. A pgwire or Bolt statement is refused, and its connection stays open.
+- The interval is fixed. `config.reload_interval` says how soon a changed model is loaded and has no part in this.
+
+There is no notification. One would shorten the second between two reads, and the bound would still have to hold with the notification lost.
+
+**pgwire and Bolt** sign in once and stay connected, so each connection keeps a `Standing` (`auth/standing.py`): the stamps as they were before its credential was checked, and the moment its first grant or token ends. Before each statement it is compared in memory. When a stamp moved, the connection resolves its sign-in again: it goes on with the roles it now holds, or it ends when its account, token, membership or role is gone. The other protocols authenticate each request in full and keep nothing.
 
 Three rules keep the Python half (`auth/kept_principals.py`) as strict:
 
-- The stamps are read before the credential is resolved, so a write made meanwhile ends the result.
+- The stamps a principal is kept under were read before its credential was resolved, so a write made meanwhile ends the result.
 - When a stamp has moved, the org's model is brought current before the request is resolved, so a redefined role takes effect on that request too.
 - A principal is kept only when the stamps and an instant say everything that can end it. Python resolves every request of the others: a password, a directory (ldap), an environment other than production, a derived role, entitlements of the person's own, a sandbox, and the break-glass and superuser accounts.
 
@@ -145,7 +157,7 @@ A request with no GIL does not wait: a miss goes to Python, and Python waits.
 | `engine` | the federation engine replaced |
 | `valid_until` | a load window opening or closing, a freshness bound |
 
-A change made on another worker arrives when the config watcher reloads, within `config.reload_interval` (2 seconds by default) `[code]`. That is today's rule and stays.
+A change made on another worker arrives when the config watcher reloads, within `config.reload_interval` (2 seconds by default) `[code]`. That is today's rule and stays. A role's own definition and row filters are part of the model and arrive this way; who holds the role does not (section 2).
 
 `keep` refuses a plan whose epochs are not those in force, so a model change during a first compile keeps nothing. A request that found its plan before a `publish` finishes on it, as a request already past its lookup does now.
 
@@ -224,6 +236,20 @@ The Python pipeline still writes session values into the governed statement as l
 **Invalidation.** Changed source credentials or address replace the source's pool. Its lender is closed with it, and lent connections are discarded as they return. A model change needs nothing, because a statement's name follows its text.
 
 **Without the GIL.** Everything from `lend` to `give_back`, except opening a connection. On the Python path the GIL is also taken for each result psycopg takes.
+
+### MySQL execute (REQ-2415)
+
+**Owns.** The whole driver for MySQL, MariaDB and SingleStore, which REQ-2415 moves to Rust: the connection (TCP, TLS by rustls against the authorities Python's default context trusts, and every sign-in method PyMySQL 1.2 has), the pool, one statement, its cancel and its rows. Python's part (`provisa/executor/drivers/mysql_rust.py`) writes a statement's values with PyMySQL's escaping and raises PyMySQL's exceptions, so the descriptors name it in place of the PyMySQL driver and nothing above the driver changes.
+
+**The wire.** The text protocol, as PyMySQL speaks it: the same capability flags, utf8mb4, and the session the PyMySQL driver sets (`SET NAMES utf8mb4`, `SET time_zone = '+00:00'`, autocommit on). A cell is the server's bytes. `RawResult` holds a batch's cells in one buffer, copied once from the socket's.
+
+**The pool.** At most the source's `pool_max`, the connection returned last lent first, a caller waiting in arrival order for `min(10 s, the time left)`. One older than an hour is closed as it comes back; one idle for ten minutes is closed while more than the smallest size are open.
+
+**Rows as they arrive.** `Lent.start` reads a statement's columns, `Lent.next_rows(n)` up to `n` more rows. Rows the caller has not asked for wait in the socket, and the server waits behind them. A stream closed before its last row has its statement killed and its connection closed.
+
+**The deadline (REQ-1882).** MySQL has no cancel in its protocol: `Lent.kill` sends `KILL QUERY <thread>` on a connection opened for it. A connection whose statement was killed is closed when given back, as the kill may reach the server after the statement has ended.
+
+**The result.** Each column carries the rule PyMySQL reads it by (`Rule`: its encoding and converter). `value::read` applies it, PyMySQL's fallbacks included: a zero date is its text. `RawResult.rows()` builds the Python values PyMySQL would. `myraw.rs` reads the same cells into the encoders' values with the GIL released (`json.MyBatches`), and builds no Python object.
 
 ## 6. Audit queue
 
@@ -403,20 +429,20 @@ Fields run one after another, as they do now.
 | Rate limit per org and role, 429 and `Retry-After` | A role with `requests_per_second` goes to Python, which holds the one shared counter. A role without one has no counter to update. |
 | `X-Provisa-Cache`, `Cache-Control`, `Date`, `Server`, content type with charset | Written as Python writes them. A served answer is `MISS`, as a request with no cache opt-in is now, or `HIT` with its age. |
 | Access log line | The same line, logged in batches by the drain thread. |
-| Server span, request facts | With tracing off nothing is recorded (REQ-2403). With it on, the drain thread emits the same span with the request's own start and end, without the times of the pipeline's stages, which it does not run, and counts each statement with its own time. A request in a debug-trace window goes to Python. |
+| Server span, request facts | With tracing off nothing is recorded (REQ-2403). With it on, the drain thread emits the same span with the request's own start and end, with the rows it answered, without the times of the pipeline's stages, which it does not run, and counts each statement with its own time. An answer of the response cache has the times of its two stages: finding it (`stage.cache.ms`) and writing it (`stage.encode.ms`). A request in a debug-trace window goes to Python. |
 
 `tests/unit/test_http_graphql_adapter.py` sends each request to both paths and compares status, headers other than `Date`, body and audit records, with callers anonymous and signed in. It answers kept reads while a thread holds the GIL for four seconds, and measures the processor's time.
 
-What a kept read of the trips_1 shape (one row of nine columns, its LIMIT a variable) costs `[measured]`, server process only, mean of 4,000 requests on one connection to a PostgreSQL on the same machine (the Linux development server, 2026-12-12):
+What a kept read of the trips_1 shape (one row of nine columns, its LIMIT a variable) costs `[measured]`, server process only, mean of 4,000 requests on one connection to a PostgreSQL on the same machine (the Linux development server, 2026-12-14):
 
 | Callers | `audit.query_log` | CPU | Elapsed |
 |---|---|---|---|
-| Anonymous | on | 0.23 ms | 0.16 ms |
-| Anonymous | off | 0.14 ms | 0.14 ms |
-| Signed in | on | 0.29 ms | 0.25 ms |
-| Signed in | off | 0.18 ms | 0.23 ms |
+| Anonymous | on | 0.25 ms | 0.20 ms |
+| Anonymous | off | 0.15 ms | 0.14 ms |
+| Signed in | on | 0.26 ms | 0.16 ms |
+| Signed in | off | 0.17 ms | 0.18 ms |
 
-A signed-in caller's request reads the access stamps first, a second statement on the control plane's connection.
+A signed-in caller's request compares the access stamps in memory. With the stamps read by each request, the same machine took 0.33 ms of CPU and 0.31 ms elapsed with the log on, 0.20 ms and 0.26 ms with it off.
 
 What a parent by id with its first N children in order costs `[measured]`, server process only, mean of 500 requests on one connection, `audit.query_log` on, PostgreSQL on the same machine (the Linux development server, 2026-12-13). `tests/unit/test_http_graphql_large_reads.py` prints it:
 
@@ -446,4 +472,4 @@ Two pairs share files. Token and audit both touch `api/admin/engine_auth.py`. Bi
 
 None is open.
 
-1. **How soon must a revoked grant, account or token stop working on the compiled path?** Decided 2026-12-12 (REQ-2404): on the next request. The `access` stamps are read on every authenticated request, as section 2 says. One read costs 0.23 ms elapsed and 0.08 ms of processor time, with the lookup and its Python wrapper, against PostgreSQL on the same machine (CI run 49017118722, mean of 2,000). `tests/integration/test_kept_principals_e2e.py` makes each kind of write from another process and reads the next request, and repeats each with the triggers off.
+1. **How soon must a revoked grant, account or token stop working on the compiled path?** Decided 2026-12-14 (REQ-2404, REQ-1263, REQ-2266): within 5 seconds of the save, for every new request on every protocol, with no database read per request. Section 2 says how. It replaces the decision of 2026-12-12, the next request, whose read on every authenticated request cost 0.23 ms elapsed and 0.08 ms of processor time (CI run 49017118722, mean of 2,000). `tests/integration/test_access_within_five_seconds_e2e.py` revokes a grant, an account and a token while every protocol is under load, with the watcher stalled, and takes the control plane away. `tests/integration/test_kept_principals_e2e.py` makes each kind of write from another process, and repeats each with the triggers off.

@@ -10,6 +10,10 @@ Gli ambienti sono disponibili per le organizzazioni con un piano a pagamento.
 
 Per riempire un ambiente non di produzione con dati sicuri da usare, vedere [Creare ambienti di test](test-data.md).
 
+## Nomi degli ambienti {: #environment-names }
+
+Un nome deve corrispondere a `[a-z][a-z0-9_]{1,31}`: da due a trentadue lettere minuscole, cifre e trattini bassi, iniziando con una lettera. `prod` e i nomi che iniziano con `pg_` vengono rifiutati. La lunghezza massima per un'organizzazione dipende dal suo id. PostgreSQL tronca in silenzio un identificatore oltre i 63 byte, e il limite protegge dal nome di schema più lungo che un ambiente ricava.
+
 ## Stadi {: #stages }
 
 Ogni ambiente dichiara uno di quattro stadi: produzione, preprod, test e sviluppo. `prod` parte come produzione, e un nuovo ambiente parte come sviluppo. Un numero qualsiasi di ambienti può condividere uno stadio, quindi potete avere più ambienti di produzione, per esempio uno per regione.
@@ -27,10 +31,6 @@ curl -X PATCH https://provisa.example.com/admin/orgs/acme/environments/eu_prod \
 ```
 
 Il creatore di un ambiente può cambiarne lo stadio, e così può fare un amministratore dell'organizzazione. Ogni modifica viene registrata nel log di audit con lo stadio che ha sostituito.
-
-## Nomi degli ambienti {: #environment-names }
-
-Un nome deve corrispondere a `[a-z][a-z0-9_]{1,31}`: da due a trentadue lettere minuscole, cifre e trattini bassi, iniziando con una lettera. `prod` e i nomi che iniziano con `pg_` vengono rifiutati. La lunghezza massima per un'organizzazione dipende dal suo id. PostgreSQL tronca in silenzio un identificatore oltre i 63 byte, e il limite protegge dal nome di schema più lungo che un ambiente ricava.
 
 ## Stato {: #status }
 
@@ -167,7 +167,7 @@ Potete anche cambiare il modello mentre il server è in esecuzione, nell'interfa
 
 Ogni worker di ogni istanza ha la modifica entro l'intervallo di propagazione, 2 secondi per impostazione predefinita. Una richiesta già in esecuzione quando arriva la modifica può terminare con il modello con cui è iniziata.
 
-Per garantire che una modifica valga ovunque, riavviate. Fatelo sempre dopo aver tolto un accesso.
+Per garantire che una modifica valga ovunque, riavviate. Fatelo sempre dopo aver ristretto un ruolo o i suoi filtri di riga. Togliere un'assegnazione, un'appartenenza, un account o un token non richiede un riavvio: vale [entro 5 secondi](security.md#when-a-change-takes-hold).
 
 Impostate l'intervallo nella pagina Impostazioni della distribuzione, sotto Concorrenza, come **Intervallo di ricaricamento delle impostazioni**. Il file di configurazione lo accetta come `server.config_reload_interval`:
 

@@ -143,7 +143,7 @@ describe("a domain no parent reaches", () => {
         onChange={onChange}
       />,
     );
-    await userEvent.click(screen.getByRole("textbox", { name: "Domain Access" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Domain Access" }));
     const held = await screen.findByTestId("option-not-held-finance");
     await userEvent.hover(held);
     expect(await screen.findByRole("tooltip", { hidden: true })).toHaveTextContent(
@@ -176,7 +176,7 @@ describe("data_residency's control", () => {
 
   it("opens the region control under the tick, offering what parents cover", async () => {
     grant(true, { capabilities: new Set(["data_residency"]), regions: new Set(["eu"]) });
-    await userEvent.click(screen.getByRole("textbox", { name: "Region values covered" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Region values covered" }));
     expect(await screen.findByRole("option", { name: "eu", hidden: true })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "us", hidden: true })).toBeNull();
   });

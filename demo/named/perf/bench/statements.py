@@ -44,11 +44,17 @@ SETTINGS = (
 LOG = "/tmp/bench.json"
 MINE = "bench-harness"
 _RAN = re.compile(r"^duration: [\d.]+ ms\s+(?:execute ([^:]*)|statement): (.*)$", re.S)
+# the line of a statement as it begins (``log_statement``): one that is given up has no other
+_BEGAN = re.compile(r"^(?:execute ([^:]*)|statement): (.*)$", re.S)
+ENDED, BEGUN = "log_min_duration_statement = 0", "log_statement = 'all'"
 # Hasura keeps its own tables in the database it serves and reads them every few seconds, in
 # transactions of their own (its scheduled triggers, its schema check): not a request's work.
 _OWN = "hdb_catalog"
 _OPENS = re.compile(r"\s*(?:BEGIN|START TRANSACTION)\b", re.I)
 _CLOSES = re.compile(r"\s*(?:COMMIT|ROLLBACK|END)\b", re.I)
+# A setting of the session (PostGraphile sets jit_optimize_above_cost before some reads).
+_SETS = re.compile(r"\s*(?:SET|RESET)\b", re.I)
+_CANCELLED = b"57014"
 _VALUE = re.compile(r"\$\d+ = (NULL|'(?:[^']|'')*')")
 
 
@@ -62,6 +68,12 @@ class Statement:
 def bounds_only(sql: str) -> bool:
     """Whether the statement only opens or closes a transaction."""
     return bool(_OPENS.match(sql) or _CLOSES.match(sql))
+
+
+def planless(sql: str) -> bool:
+    """Whether PostgreSQL has no plan of the statement: it opens or closes a transaction, or sets
+    the session."""
+    return bounds_only(sql) or bool(_SETS.match(sql))
 
 
 def _requests_own(ran: Sequence[tuple[str, Statement]]) -> list[Statement]:
@@ -88,15 +100,15 @@ def _requests_own(ran: Sequence[tuple[str, Statement]]) -> list[Statement]:
     return [ran[n][1] for n in sorted(kept)]
 
 
-def parsed(lines: Sequence[str], database: str) -> list[Statement]:
+def parsed(lines: Sequence[str], database: str, ran_as: re.Pattern[str] = _RAN) -> list[Statement]:
     """The statements run on ``database`` for requests (not the harness's, not a product's reads of
-    its own tables), in the order they ended."""
+    its own tables), in the order they ended, or with ``_BEGAN`` began."""
     out = []
     for line in lines:
         entry = json.loads(line)
         if entry.get("dbname") != database or entry.get("application_name") == MINE:
             continue
-        ran = _RAN.match(entry["message"])
+        ran = ran_as.match(entry["message"])
         if ran is None:
             continue
         values = _VALUE.findall(entry.get("detail", ""))
@@ -139,37 +151,47 @@ class Log:
             conn.execute("SELECT pg_reload_conf()")
         time.sleep(0.3)  # every session reads its settings again before its next statement
 
-    def of(self, send: Callable[[], None]) -> list[Statement]:
-        """The statements that ran while ``send`` did."""
-        self._set("ALTER SYSTEM SET log_min_duration_statement = 0")
+    def of(self, send: Callable[[], None], begun: bool = False) -> list[Statement]:
+        """The statements that ended while ``send`` ran, or with ``begun`` those that began: one
+        given up at a time limit never ends."""
+        setting = BEGUN if begun else ENDED
+        self._set(f"ALTER SYSTEM SET {setting}")
         try:
             before = len(self._lines())
             send()
             time.sleep(0.2)
             lines = self._lines()[before:]
         finally:
-            self._set("ALTER SYSTEM RESET log_min_duration_statement")
-        ran = parsed(lines, self._database)
+            self._set(f"ALTER SYSTEM RESET {setting.split()[0]}")
+        ran = parsed(lines, self._database, _BEGAN if begun else _RAN)
         if not ran:
             raise RuntimeError("the request left no statement in PostgreSQL's log")
         return ran
 
 
-def plans(dsn: str, request: Sequence[Statement]) -> list[str]:
+def plans(dsn: str, request: Sequence[Statement], limit_s: float = 0) -> list[str]:
     """PostgreSQL's plan of each statement of a request, run once, with its times and rows; a
-    statement that only opens or closes a transaction has no plan and is left out."""
+    statement that has none (``planless``) is left out. One that takes
+    longer than ``limit_s`` (0: no limit) is given up, and its plan is the one it would run, which
+    its first line says."""
     out = []
     with psycopg.connect(dsn, autocommit=True, application_name=MINE) as conn:
+        conn.execute(f"SET statement_timeout = {round(limit_s * 1000)}")
         for s in request:
-            if bounds_only(s.sql):
+            if planless(s.sql):
                 continue
             values = [None if v is None else v.encode() for v in s.values]
             asked = f"EXPLAIN (ANALYZE, BUFFERS) {s.sql}".encode()
             result = conn.pgconn.exec_params(asked, values, parameter_types(s))
+            late = result.error_field(psycopg.pq.DiagnosticField.SQLSTATE) == _CANCELLED
+            if late:
+                asked = f"EXPLAIN {s.sql}".encode()
+                result = conn.pgconn.exec_params(asked, values, parameter_types(s))
             if result.status != psycopg.pq.ExecStatus.TUPLES_OK:
                 raise RuntimeError(f"{result.error_message.decode()}: {s.sql[:400]}")
             lines = [result.get_value(n, 0) or b"" for n in range(result.ntuples)]
-            out.append(b"\n".join(lines).decode())
+            head = [f"Not finished in {limit_s:g} s: the plan alone".encode()] if late else []
+            out.append(b"\n".join(head + lines).decode())
     return out
 
 

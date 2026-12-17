@@ -11,7 +11,8 @@
 import { useEffect, useMemo } from "react";
 import { currentDataAddress } from "../lib/dataAddress";
 import { CODE_FIELD_SELECTOR, readCodeField, type CodeFieldState } from "./codeFields";
-import { accessibleName, hidden } from "./uiActions";
+import { pickerOf, selectedLabels } from "./pickers";
+import { accessibleName, hidden, isPicker, PICKER_OPTIONS_NAMED } from "./uiActions";
 
 /**
  * REQ-2115: what Polly's read_screen tool reports — the screen the user is looking at, read from
@@ -179,6 +180,8 @@ const FIELD_SELECTOR = `input, textarea, select, ${CODE_FIELD_SELECTOR}`;
 const CHAT = "[data-testid='chat-panel']";
 const NOT_FIELDS = `${CHAT}, .cm-editor, .graphiql-container, .monaco-editor`;
 
+const BUTTON_PICKER_SELECTOR = "button[aria-haspopup='listbox'], button[role='combobox']";
+
 function onScreen(el: HTMLElement): boolean {
   return !hidden(el) && el.checkVisibility();
 }
@@ -206,17 +209,52 @@ function screenTags(): ScreenTaggedObject[] {
   });
 }
 
-function screenFields(): ScreenField[] {
+/** A select or dropdown on screen, by its label: the options it offers (the first
+ * PICKER_OPTIONS_NAMED, the rest counted), those of them that cannot be chosen, and what it holds. */
+export interface ScreenPicker {
+  label: string;
+  multiple: boolean;
+  options: string[];
+  /** How many options it offers past those listed; typing into it narrows them. */
+  moreOptions: number;
+  disabled: string[];
+  selected: string[];
+}
+
+/** The labelled fields and pickers on screen. A picker whose options are known (a native select,
+ * a standard dropdown) is a picker, never a field: its input holds only what is typed to search. */
+function screenControls(): { fields: ScreenField[]; pickers: ScreenPicker[] } {
   const fields: ScreenField[] = [];
-  for (const el of document.querySelectorAll<HTMLInputElement>(FIELD_SELECTOR)) {
+  const pickers: ScreenPicker[] = [];
+  // A picker drawn as a button (a summary of what it holds) is no field, but is a picker.
+  const buttonPickers = [
+    ...document.querySelectorAll<HTMLInputElement>(BUTTON_PICKER_SELECTOR),
+  ].filter((el) => pickerOf(el) !== null);
+  for (const el of [
+    ...document.querySelectorAll<HTMLInputElement>(FIELD_SELECTOR),
+    ...buttonPickers,
+  ]) {
     const code = el.matches(CODE_FIELD_SELECTOR);
     if (code ? el.closest(CHAT) : el.type === "hidden" || el.closest(NOT_FIELDS)) continue;
     if (!onScreen(el)) continue;
     const label = accessibleName(el).trim();
-    if (label)
+    if (!label) continue;
+    const picker = !code && isPicker(el) ? pickerOf(el) : null;
+    if (picker !== null) {
+      const labels = picker.options.map((o) => o.label);
+      pickers.push({
+        label,
+        multiple: picker.multiple,
+        options: labels.slice(0, PICKER_OPTIONS_NAMED),
+        moreOptions: Math.max(0, labels.length - PICKER_OPTIONS_NAMED),
+        disabled: picker.options.filter((o) => o.disabled).map((o) => o.label),
+        selected: selectedLabels(picker),
+      });
+    } else {
       fields.push(code ? { label, ...readCodeField(el) } : { label, value: fieldValue(el) });
+    }
   }
-  return fields;
+  return { fields, pickers };
 }
 
 export interface Screen {
@@ -229,6 +267,8 @@ export interface Screen {
   /** The main inputs of the route on screen; null on a route that publishes none. */
   inputs: ScreenInputs | null;
   fields: ScreenField[];
+  /** Each labelled select or dropdown on screen, with its options and what it holds. */
+  pickers: ScreenPicker[];
   results: ScreenGrid[];
   /** Each object on screen with tag chips, and its tags. */
   tags: ScreenTaggedObject[];
@@ -275,7 +315,7 @@ export async function readScreen(waitMs: number): Promise<Screen | string> {
     dataNode,
     editor: editors.get(pathname) ?? null,
     inputs: readers.length > 0 ? Object.assign({}, ...readers.map(({ read }) => read())) : null,
-    fields: screenFields(),
+    ...screenControls(),
     results: [...grids.values()],
     tags: screenTags(),
   };

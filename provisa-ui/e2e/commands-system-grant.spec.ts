@@ -45,7 +45,7 @@ test("REQ-1008: a system command's roles are edited on its panel, its definition
 
   await panel.getByRole("button", { name: `Edit the roles ${COMMAND} is granted to` }).click();
   await expect(panel.getByTestId("command-grant-default")).toContainText("viewer");
-  await panel.getByRole("textbox", { name: "Visible To" }).click();
+  await panel.getByRole("combobox", { name: "Visible To" }).click();
   await page.getByRole("option", { name: "org_admin" }).click();
   await panel.getByTestId("command-grant-save").click();
 

@@ -2,7 +2,7 @@
 // chunks as its rows are (REQ-2399).
 
 use std::cell::Cell;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ops_pgexec::Cancelled;
 
@@ -26,12 +26,14 @@ pub struct Sending<'a> {
     pub begun: bool,
     /// How old the response cache's answer is, in seconds, when it gave this one.
     pub cache_age: Option<u64>,
+    /// How long the client has taken to be sent what it has.
+    pub took: Duration,
     sent: u64,
 }
 
 impl<'a> Sending<'a> {
     pub fn new(front: &'a Front, origin: Option<&'a str>, close: bool) -> Self {
-        Self { front, origin, close, text: Vec::new(), begun: false, cache_age: None, sent: 0 }
+        Self { front, origin, close, text: Vec::new(), begun: false, cache_age: None, took: Duration::ZERO, sent: 0 }
     }
 
     /// The document's bytes the client has been sent.
@@ -61,7 +63,10 @@ impl<'a> Sending<'a> {
         out.extend_from_slice(b"\r\n");
         self.sent += self.text.len() as u64;
         self.text.clear();
-        limits.send(&out).await
+        let begun = Instant::now();
+        let sent = limits.send(&out).await;
+        self.took += begun.elapsed();
+        sent
     }
 
     /// What is left to send, which ends the answer. One chunk when it is all of it, since Python

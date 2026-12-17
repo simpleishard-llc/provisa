@@ -112,6 +112,29 @@ describe("REQ-2135 a drop onto a result with unlabelled nodes", () => {
     );
   });
 
+  it("joins a type chip's query from the end it names, every branch (REQ-2376)", () => {
+    const rels = [...RELS, rel("HAS_INQUIRY", EMPLOYEES, TICKETS)];
+    const chip =
+      "MATCH (a:PetStore:Pets)-[r:HAS_INQUIRY]->(b:PetStore:Inquiries) RETURN a, r, b LIMIT 25\n" +
+      "UNION ALL\n" +
+      "MATCH (a:Shelter:Employees)-[r:HAS_INQUIRY]->(b:PetStore:Tickets) RETURN a, r, b LIMIT 25";
+    const out = expand(chip, USERS, rels, SELECTED);
+    expect(out.query).toBe(
+      [
+        "MATCH (a:PetStore:Pets)-[r:HAS_INQUIRY]->(b:PetStore:Inquiries)",
+        "OPTIONAL MATCH (b)-[rUsers:SUBMITTED_BY]-(mUsers:PetStore:Users)",
+        "RETURN a, r, b, rUsers, mUsers",
+        "LIMIT 25",
+        "UNION ALL",
+        "MATCH (a:Shelter:Employees)-[r:HAS_INQUIRY]->(b:PetStore:Tickets)",
+        "RETURN a, r, b, null AS rUsers, null AS mUsers",
+        "LIMIT 25",
+      ].join("\n"),
+    );
+    expect(out.notices).toEqual([]);
+    expect(out.targetVars).toEqual(["mUsers"]);
+  });
+
   it("names the dropped label's column alike in branches whose paths differ in length", () => {
     const rels = [
       rel("HAS_INQUIRY", PETS, INQUIRIES),

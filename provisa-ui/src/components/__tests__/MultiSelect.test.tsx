@@ -31,7 +31,7 @@ describe("an option that cannot be picked", () => {
         onChange={onChange}
       />,
     );
-    await userEvent.click(screen.getByRole("textbox", { name: "Tables" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Tables" }));
     await userEvent.hover(await screen.findByTestId("option-not-held-events"));
     expect(await screen.findByRole("tooltip", { hidden: true })).toHaveTextContent(
       "No column types found.",
@@ -53,7 +53,7 @@ describe("an option that cannot be picked", () => {
         onChange={vi.fn()}
       />,
     );
-    await userEvent.click(screen.getByRole("textbox", { name: "Tables" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Tables" }));
     await userEvent.hover(await screen.findByTestId("option-not-held-a"));
     expect(await screen.findByRole("tooltip", { hidden: true })).toHaveTextContent("Shared.");
   });
@@ -67,7 +67,7 @@ describe("an option that cannot be picked", () => {
         onChange={vi.fn()}
       />,
     );
-    await userEvent.click(screen.getByRole("textbox", { name: "Tables" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Tables" }));
     expect(await screen.findByRole("option", { name: "a", hidden: true })).toBeInTheDocument();
     expect(screen.queryByTestId("option-not-held-a")).toBeNull();
   });
@@ -98,7 +98,7 @@ describe("an option's action", () => {
         onChange={onChange}
       />,
     );
-    await userEvent.click(screen.getByRole("textbox", { name: "Tables" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Tables" }));
     const action = await screen.findByTestId("option-action-events");
     expect(action).toHaveAccessibleName("Register events on its own");
     expect(screen.queryByTestId("option-action-orders")).toBeNull();
@@ -119,7 +119,7 @@ describe("an option's action", () => {
         onChange={vi.fn()}
       />,
     );
-    await userEvent.click(screen.getByRole("textbox", { name: "Tables" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Tables" }));
     await screen.findAllByRole("option", { hidden: true });
     const headings = [...document.querySelectorAll(".mantine-MultiSelect-groupLabel")].map(
       (g) => g.textContent,

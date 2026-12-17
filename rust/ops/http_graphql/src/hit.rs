@@ -6,7 +6,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use ops_redis::{Lent, Link};
 
 use crate::answer::{pending, record, Caller, Read, Short};
-use crate::front::{Adapter, Cached, Pending, Recorder, Served};
+use crate::front::{Adapter, Cached, CachedTimes, Pending, Recorder, Served};
 use crate::json::{self, Segment};
 use crate::run::{Client, Limits};
 use crate::sending::Sending;
@@ -65,6 +65,7 @@ impl Adapter {
         limits: &mut Limits<'_, C>,
         sending: &mut Sending<'_>,
     ) -> Result<Read, Short> {
+        let begun = Instant::now();
         let mut lent: Lent = within(limits, cached.store.lend()).await.map_err(|_| Short::Python)?;
         let link = lent.link().ok_or(Short::Python)?;
         let held = within(limits, link.values(&[&cached.entry, &cached.meta])).await.map_err(|_| Short::Python)?;
@@ -92,6 +93,7 @@ impl Adapter {
                 return Err(Short::Python);
             }
         }
+        let (read, writing) = (begun.elapsed(), Instant::now());
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
         let age = (now - kept.at) as u64; // whole seconds; 0 for one kept by a clock ahead of this one
         sending.cache_age = Some(age);
@@ -110,6 +112,14 @@ impl Adapter {
             fields.chain([request]).filter_map(|(recorder, pending)| Some((recorder.as_deref()?, pending))).collect(),
         );
 
+        let answered = |whole: bool, sending: &Sending<'_>| Read {
+            org: caller.org.id.clone(),
+            whole,
+            reads: reads.clone(),
+            rows: outer.rows,
+            cached: Some(CachedTimes { read, written: writing.elapsed().saturating_sub(sending.took) }),
+            tracer: served.tracer.clone(),
+        };
         for segment in &outer.segments {
             let written = match segment {
                 Segment::Text(text) => {
@@ -129,12 +139,13 @@ impl Adapter {
                 if let Broken::Store(said) = why {
                     self.cut_short("the response cache's answer".into(), said);
                 }
-                return Ok(Read { org: caller.org.id.clone(), whole: false, reads, tracer: served.tracer.clone() });
+                return Ok(answered(false, sending));
             }
         }
+        let answer = answered(true, sending);
         owed.settle(limits.until).await?;
         lent.give_back();
-        Ok(Read { org: caller.org.id.clone(), whole: true, reads, tracer: served.tracer.clone() })
+        Ok(answer)
     }
 }
 

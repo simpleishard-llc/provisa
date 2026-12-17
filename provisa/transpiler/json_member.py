@@ -439,6 +439,22 @@ def marked_member(node: exp.Expr | None) -> tuple[exp.Expr, str] | None:
     return value, kind.name
 
 
+def reads_its_array(node: exp.Expr, dialect: str, product: str | None = None) -> bool:
+    """Whether ``node``, a column's read as JSON, is the value of a member that reads the column's
+    own array: a PostgreSQL source's array of sized decimals. Its type records no dimensions, so
+    its JSON read element by element would hold one (``native_json``); its own JSON keeps every
+    one it has, each decimal's exact digits a number (``DIGITS``) or, by the form, a string."""
+    marked = marked_member(node.parent)
+    return (
+        dialect == "postgres"
+        and product is None
+        and marked is not None
+        and marked[0] is node
+        and marked[1].endswith("[]")
+        and marked[1].startswith(("numeric", DIGITS))
+    )
+
+
 def member_form(
     value: exp.Expr, kind: str, dialect: str, product: str | None = None
 ) -> tuple[exp.Expr, bool]:

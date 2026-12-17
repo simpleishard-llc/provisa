@@ -305,6 +305,65 @@ def test_the_connections_a_quiet_source_does_not_need_go_back_to_the_pool(embedd
         asyncio.run(drv.close())
 
 
+def test_the_idle_shrink_is_scheduled_as_background_work_not_a_thread_of_the_request(
+    embedded_postgres, monkeypatch
+):
+    """A release past the pool's smallest size starts no thread of its own on the request's
+    thread: the shrink is deferred through the background timer (``spawn_after``), the one
+    sanctioned hand-off for work that outlives the request."""
+    scheduled: list[tuple[float, Any, str]] = []
+
+    def _spawn_after(delay: float, coro: Any, *, name: str) -> None:
+        scheduled.append((delay, coro, name))
+
+    monkeypatch.setattr("provisa.core.connection_loop.spawn_after", _spawn_after)
+    started: list[str] = []
+    real_start = threading.Thread.start
+
+    def _start(thread: threading.Thread) -> None:
+        started.append(thread.name)
+        real_start(thread)
+
+    drv = PostgreSQLDriver()
+    pg = embedded_postgres
+    asyncio.run(drv.connect("127.0.0.1", pg.port, DATABASE, ROLE, PASSWORD, 1, 3))
+    try:
+        drv._pool.max_idle = 0.0
+        with drv._borrow(), drv._borrow():
+            monkeypatch.setattr(threading.Thread, "start", _start)
+        monkeypatch.setattr(threading.Thread, "start", real_start)
+        assert started == []
+        assert [(delay, name) for delay, _coro, name in scheduled] == [
+            (0.0, f"{drv._pool.name}-idle")
+        ]
+        assert drv._lender.above_min()
+        asyncio.run(scheduled.pop()[1])
+        assert not drv._lender.above_min()
+        assert scheduled == []
+        assert _ask(drv, "SELECT 1").rows == [(1,)]
+    finally:
+        for _delay, coro, _name in scheduled:
+            coro.close()
+        asyncio.run(drv.close())
+
+
+def test_a_shrink_due_after_the_driver_closed_does_nothing(embedded_postgres, monkeypatch):
+    scheduled: list[Any] = []
+    monkeypatch.setattr(
+        "provisa.core.connection_loop.spawn_after",
+        lambda _delay, coro, *, name: scheduled.append(coro),
+    )
+    drv = PostgreSQLDriver()
+    pg = embedded_postgres
+    asyncio.run(drv.connect("127.0.0.1", pg.port, DATABASE, ROLE, PASSWORD, 1, 3))
+    with drv._borrow(), drv._borrow():
+        pass
+    asyncio.run(drv.close())
+    assert len(scheduled) == 1
+    asyncio.run(scheduled.pop())
+    assert scheduled == []
+
+
 def test_a_closed_driver_leaves_no_session(embedded_postgres):
     drv = PostgreSQLDriver()
     pg = embedded_postgres

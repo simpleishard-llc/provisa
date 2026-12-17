@@ -448,9 +448,13 @@ def test_every_client_surface_answers_through_the_one_function():
         "api/flight/redaction.py",
         "api/mcp/server.py",
         "bolt/session.py",
-        "bolt/server.py",
     ):
         assert "client_text(" in (PROVISA / surface).read_text(), surface
+    # The Bolt server builds no FAILURE of its own: each one it sends is the session's, which
+    # tells its text through client_text above.
+    bolt_server = (PROVISA / "bolt/server.py").read_text()
+    assert "msg.FAILURE" not in bolt_server and "pack_message" not in bolt_server
+    assert "session.send_failure(" in bolt_server
     assert "client_redact(" in (PROVISA / "api/engine_error_names.py").read_text()
     assert "client_value(" in (PROVISA / "api/data/stream_end.py").read_text()
 

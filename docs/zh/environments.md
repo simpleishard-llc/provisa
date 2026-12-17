@@ -150,7 +150,7 @@ provisa env merge --org acme --from dev --into prod --message "Mask customer ema
 
 每个实例的每个 worker 都会在传播间隔内获得更改，默认为 2 秒。更改到达时已在运行的请求，可能会以其开始时的模型完成。
 
-要确保更改对一切生效，请重启。撤销访问权限后，务必重启。
+要确保更改对一切生效，请重启。收窄角色或其行过滤器后，务必重启。收回授予、成员资格、账户或令牌无需重启：它[在 5 秒内](security.md#when-a-change-takes-hold)生效。
 
 请在“部署设置”页面的“并发”之下，通过**设置重新加载间隔**设置此间隔。在配置文件中，它是 `server.config_reload_interval`：
 

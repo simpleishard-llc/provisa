@@ -382,7 +382,8 @@ relationships:
 # replica key (the "one" side holds it), and breed_name repeats on both tables -- several keepers per
 # breed, many pets per breed -- so the replica build failed with "The key (breed_name) could not be
 # built: the source repeats its values". Pets reach assignments through animal_breeds instead:
-# BREED_INFO (pets -> animal_breeds) and ASSIGNMENT_BREED (assignments -> animal_breeds).
+# BREED_INFO (pets -> animal_breeds), then BREED_ASSIGNMENTS (animal_breeds -> assignments, keyed on
+# animal_breeds.name as ASSIGNMENT_BREED is) and ASSIGNMENT_EMPLOYEE.
 - alias: ASSIGNMENT_BREED
   cardinality: many-to-one
   graphql_alias: breed
@@ -392,6 +393,14 @@ relationships:
   source_table_id: assignments
   target_column: name
   target_table_id: animal_breeds
+- alias: BREED_ASSIGNMENTS
+  cardinality: one-to-many
+  id: shelter-breed-to-assignments
+  relation_kind: related
+  source_column: name
+  source_table_id: animal_breeds
+  target_column: breed_name
+  target_table_id: assignments
 - alias: ASSIGNMENT_EMPLOYEE
   cardinality: many-to-one
   id: shelter-assignments-to-employees

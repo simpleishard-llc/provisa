@@ -35,6 +35,8 @@
     "citationsLabel": "Citation",
     "neededForCoverage": "Requise",
     "definitionLabel": "Source de la définition",
-    "definitionDesc": "Le document et la section qui définissent ce tag. Une citation pour une affectation se place sur cette affectation."
+    "definitionDesc": "Le document et la section qui définissent ce tag. Une citation pour une affectation se place sur cette affectation.",
+    "definedLoading": "Chargement des sections qui le définissent…",
+    "definedNone": "Aucune section de document ne le définit encore"
   }
 }

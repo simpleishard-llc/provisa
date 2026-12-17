@@ -88,6 +88,13 @@ def control_plane_template(embedded_postgres):
 
 
 @pytest.fixture
+def no_access_stamps(monkeypatch):
+    """A test whose control plane is a stand-in has no access stamps for a wire sign-in to keep.
+    What a connection does with them is held in test_wire_standing.py, on a control plane."""
+    monkeypatch.setattr("provisa.auth.standing.begin", lambda _state: None)
+
+
+@pytest.fixture
 def exact_decimals(monkeypatch):
     """The setting on (REQ-2171): each decimal of an answer is the string of its exact digits. Off,
     the default, it is the JSON number of them."""

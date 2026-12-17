@@ -269,7 +269,18 @@ RESERVED_PREFIX = "_provisa_"
 #: ``test_reserved_names`` holds it to the names the code writes.
 OWN_RELATIONS = frozenset(
     RESERVED_PREFIX + name
-    for name in ("source", "base", "log", "marker", "kept", "ranked", "version", "history", "v")
+    for name in (
+        "source",
+        "base",
+        "log",
+        "marker",
+        "kept",
+        "ranked",
+        "version",
+        "history",
+        "v",
+        "parent_keys",  # a nested read's parents' values, matched once (transpiler.nested_reads)
+    )
 )
 
 #: The prefix of the internal name a governed relation carries a column's value under, for an

@@ -14,6 +14,7 @@ table of flags, and the gates on rows."""
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import socket
@@ -156,10 +157,45 @@ def test_the_settings_used_are_ones_the_product_declares_or_is_about_to() -> Non
 
 def test_the_gate_names_what_differs() -> None:
     kind = nf.KINDS["parent_filter"]
-    same = {"provisa": [(1, "a")], "hasura": [(1, "a")]}
+    same = {"provisa": [(1, "a")], "hasura": [(1, "a")], "postgraphile": [(1, "a")]}
     assert nb.gate_failure(kind, same, False) is None
-    other = same | {"hasura": [(1, "b")]}
-    assert "answer differently, row 0" in str(nb.gate_failure(kind, other, False))
+    other = same | {"postgraphile": [(1, "b")]}
+    said = str(nb.gate_failure(kind, other, False))
+    assert "provisa and postgraphile answer differently, row 0" in said
+    fewer = same | {"hasura": []}
+    assert "provisa and hasura answer differently, 1 and 0 rows" in str(
+        nb.gate_failure(kind, fewer, False)
+    )
+
+
+def _args(*argv: str) -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--product", action="append")
+    parser.add_argument("--parts", nargs="+", default=["lean"])
+    return parser.parse_args(list(argv))
+
+
+def test_a_run_names_what_provisa_is_compared_with() -> None:
+    assert nb.competitors_of(_args("--product", "hasura")) == ("hasura",)
+    both = _args("--product", "postgraphile", "--product", "hasura", "--parts", "lean", "wide")
+    assert nb.competitors_of(both) == ("hasura", "postgraphile")
+    with pytest.raises(SystemExit, match="name the products"):
+        nb.competitors_of(_args())
+    with pytest.raises(SystemExit, match="not \\['constellation'\\]"):
+        nb.competitors_of(_args("--product", "constellation"))
+
+
+@pytest.mark.parametrize("part", sorted(nb.ONLY_WITH))
+def test_a_part_of_some_comparisons_alone_refuses_postgraphile(part: str) -> None:
+    assert nb.competitors_of(_args("--product", "hasura", "--parts", part)) == ("hasura",)
+    with pytest.raises(SystemExit, match="played with some products alone"):
+        nb.competitors_of(_args("--product", "postgraphile", "--parts", "lean", part))
+
+
+def test_every_setup_is_provisa_first_then_each_product_compared() -> None:
+    how = nb.setup("lean", ("provisa", "hasura", "postgraphile"))
+    assert how.products == ("provisa", "hasura", "postgraphile")
+    assert {c.product for c in how.confs.values()} == set(how.products)
 
 
 def test_a_draw_may_find_nothing_but_not_every_draw() -> None:

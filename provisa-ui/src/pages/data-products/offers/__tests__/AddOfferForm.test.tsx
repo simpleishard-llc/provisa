@@ -166,7 +166,7 @@ describe("adding an offer", () => {
     await pickLevel("Sample");
     const save = screen.getByTestId("add-offer-save");
     expect(save).toBeDisabled();
-    fireEvent.click(screen.getByRole("textbox", { name: "Sample views" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Sample views" }));
     fireEvent.click(
       await screen.findByRole("option", { name: "sales.customers_sample", hidden: true }),
     );

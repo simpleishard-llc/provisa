@@ -21,6 +21,7 @@ from __future__ import annotations
 import pytest
 
 from provisa.api.org_resolve import OrgResolutionError
+from provisa.auth.held_assignments import SignIn
 from provisa.auth.models import AuthIdentity
 
 
@@ -167,6 +168,7 @@ class TestBolt:
             auth_config = {"provider": "basic"}
             auth_middleware_active = True
             contexts = {"analyst": object()}
+            admin_db = None
 
         monkeypatch.setattr("provisa.api.app.state", _AppState(), raising=False)
 
@@ -177,10 +179,10 @@ class TestBolt:
         session._sign_in.credential_org = None
         monkeypatch.setattr(BoltSession, "_authenticate", staticmethod(_authenticated))
 
-        async def _selectable(_state, _identity):
-            return ["analyst"]
+        async def _holds(_state, _identity, _org_id=None):
+            return SignIn("analyst", ["analyst"], None)
 
-        monkeypatch.setattr(BoltSession, "_selectable_roles", staticmethod(_selectable))
+        monkeypatch.setattr(BoltSession, "_holds", staticmethod(_holds))
         assert await session._resolve_user("bearer", "", "token") == ("u1", ["analyst"])
         assert session._sign_in.credential_org == "acme"
 

@@ -56,7 +56,6 @@ const PAGES: [string, string][] = [
   ["../../pages/DataProductsPage.tsx", "Package"],
   ["../../pages/SecurityPage.tsx", "Shield"],
   ["../../pages/AdminPage.tsx", "Settings"],
-  ["../../pages/McpExplorePage.tsx", "Compass"],
   ["../../pages/LineagePage.tsx", "GitBranch"],
   ["../../pages/RequestsPage.tsx", "ListOrdered"],
   ["../../pages/TeamPage.tsx", "Users"],

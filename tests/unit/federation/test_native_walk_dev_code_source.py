@@ -34,6 +34,7 @@ _ROW = {
     "replicate": None,
     "load_protected": None,
     "max_live_concurrency": None,
+    "pool_max": 10,  # REQ-1909: a sources row always carries it
     "download_from": None,
     "cache_ttl": None,
 }

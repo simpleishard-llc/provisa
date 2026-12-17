@@ -234,13 +234,17 @@ def role_headers(product: str, restricted: bool) -> dict[str, str]:
 
 def restricted_sql() -> str:
     """PostGraphile's governance, in the database: the role, its column grant and its row-level
-    security policy. The server's own login owns the tables and is not subject to the policy."""
+    security policy. The server's own login owns the tables and is not subject to the policy. It
+    may be run again on the same database: a run brings the governed PostGraphile up once a part
+    that plays the role (nested_bench.py's restricted table, then its statements)."""
     granted = ", ".join(c.name for c in tlc.TRIP_COLUMNS if c.name != MASKED_COLUMN)
     return (
-        f"CREATE ROLE {RESTRICTED_ROLE};\n"
+        f"DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{RESTRICTED_ROLE}') "
+        f"THEN CREATE ROLE {RESTRICTED_ROLE}; END IF; END $$;\n"
         f"GRANT SELECT ON {tlc.ZONES_TABLE} TO {RESTRICTED_ROLE};\n"
         f"GRANT SELECT ({granted}) ON {tlc.TRIPS_TABLE} TO {RESTRICTED_ROLE};\n"
         f"ALTER TABLE {tlc.TRIPS_TABLE} ENABLE ROW LEVEL SECURITY;\n"
+        f"DROP POLICY IF EXISTS card_only ON {tlc.TRIPS_TABLE};\n"
         f"CREATE POLICY card_only ON {tlc.TRIPS_TABLE} FOR SELECT TO {RESTRICTED_ROLE} "
         f"USING ({FILTER_COLUMN} = {FILTER_VALUE});\n"
     )
