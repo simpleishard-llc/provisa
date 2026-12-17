@@ -1141,8 +1141,12 @@ async def run_sql(
     *,
     redirect: bool = False,
     redirect_format: str | None = None,
+    params: list | None = None,
 ) -> dict:
     """Route SQL through _govern_and_route under ``role`` and execute it.
+
+    ``params``: the values of the statement's ``$N`` placeholders, bound apart from the text
+    (``execute_sql_batch``); a channel post's resolved parameters (REQ-2411).
 
     A PermissionError from governance propagates to the caller (surfaced as an
     MCP tool error) — it is never swallowed into an empty result. Rows are
@@ -1171,7 +1175,9 @@ async def run_sql(
         role=role,
     )
     # raises PermissionError / ValueError
-    result = await execute_sql_batch(sql, role, state, deliver=delivery, buffered=True)
+    result = await execute_sql_batch(
+        sql, role, state, deliver=delivery, buffered=True, params=params
+    )
     if result.redirect is not None:
         return {
             "columns": [],

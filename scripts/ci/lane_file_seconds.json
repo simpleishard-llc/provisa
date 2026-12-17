@@ -64,6 +64,7 @@
   "tests/integration/test_catalog_registrar_pgbouncer.py": 2.2,
   "tests/integration/test_central_secrets_org_namespace_pg.py": 0.3,
   "tests/integration/test_change_events_kafka_e2e.py": 0.0,
+  "tests/integration/test_channels_two_roles_e2e.py": 90.0,
   "tests/integration/test_churn_demo.py": 36.5,
   "tests/integration/test_churnprod_at_risk_timing.py": 73.3,
   "tests/integration/test_churnprod_demo.py": 75.3,

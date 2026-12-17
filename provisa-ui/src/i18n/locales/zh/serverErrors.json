@@ -1114,6 +1114,25 @@
     "entity": {
       "library_table_source": "表 {{table}} 是资料库表，因此列 {{column}} 不能作为实体来源：它不包含该术语的记录。",
       "library_grounding_only": "术语 {{term}} 仅关联到资料库表（{{tables}}）：这些表不包含它的记录，因此它不能成为实体。请先将它关联到包含其记录的表。"
+    },
+    "channel": {
+      "already_invited": "{{invitee}} 已收到加入 #{{channel}} 的邀请",
+      "already_member": "{{invitee}} 已是 #{{channel}} 的成员",
+      "archived": "#{{channel}} 已归档，为只读",
+      "invitation_not_found": "你没有待处理的频道邀请 {{invitation}}",
+      "invitee_not_in_org": "{{invitee}} 不在此组织中：频道只能邀请本组织的人员",
+      "name_invalid": "不是有效的频道名称：{{name}}。请使用小写字母、数字、'-' 和 '_'",
+      "name_taken": "#{{channel}} 已存在",
+      "not_a_member": "{{member}} 不是 #{{channel}} 的成员",
+      "not_found": "没有频道 #{{channel}}",
+      "owner_cannot_be_removed": "#{{channel}} 的所有者应退出频道，而不是移除自己",
+      "owner_only": "只有 #{{channel}} 的所有者可以执行此操作",
+      "parameter_invalid": "帖子的参数应为字符串、数字、布尔值或 null",
+      "question_required": "帖子需要说明所提的问题",
+      "read_only": "#{{channel}} 为只读：其所有者已离开，需由管理员指定新的所有者",
+      "role_required": "请指定用于读取帖子的角色",
+      "sign_in_required": "登录后才能使用频道",
+      "statement_required": "帖子需包含其运行的语句"
     }
   }
 }

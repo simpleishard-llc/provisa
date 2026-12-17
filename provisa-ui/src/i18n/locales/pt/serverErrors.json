@@ -1114,6 +1114,25 @@
     "entity": {
       "library_table_source": "A tabela {{table}} é uma tabela de biblioteca, portanto a coluna {{column}} não pode ser fonte de uma entidade: ela não contém registros do termo.",
       "library_grounding_only": "O termo {{term}} está ancorado apenas em tabelas de biblioteca ({{tables}}): elas não contêm registros dele, portanto ele não pode ser uma entidade. Primeiro ancore-o em uma tabela que contenha seus registros."
+    },
+    "channel": {
+      "already_invited": "{{invitee}} já tem um convite para #{{channel}}",
+      "already_member": "{{invitee}} já é membro de #{{channel}}",
+      "archived": "#{{channel}} está arquivado e é somente leitura",
+      "invitation_not_found": "Você não tem nenhum convite de canal pendente {{invitation}}",
+      "invitee_not_in_org": "{{invitee}} não pertence a esta organização: um canal só convida pessoas da própria organização",
+      "name_invalid": "Não é um nome de canal: {{name}}. Use letras minúsculas, dígitos, '-' e '_'",
+      "name_taken": "#{{channel}} já existe",
+      "not_a_member": "{{member}} não é membro de #{{channel}}",
+      "not_found": "Não existe o canal #{{channel}}",
+      "owner_cannot_be_removed": "O proprietário de #{{channel}} sai do canal em vez de remover a si mesmo",
+      "owner_only": "Somente o proprietário de #{{channel}} pode fazer isso",
+      "parameter_invalid": "Um parâmetro de uma publicação é uma string, um número, um booleano ou null",
+      "question_required": "Uma publicação diz o que pergunta",
+      "read_only": "#{{channel}} é somente leitura: o proprietário saiu e um administrador precisa atribuir um novo proprietário",
+      "role_required": "Informe a função com a qual ler as publicações",
+      "sign_in_required": "Entre para usar os canais",
+      "statement_required": "Uma publicação contém a instrução que executou"
     }
   }
 }
