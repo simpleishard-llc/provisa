@@ -319,7 +319,7 @@ def _table_index(state) -> _TableIndex:
     with _TABLE_INDEXES_LOCK:  # request threads publish indexes side by side
         while len(_TABLE_INDEXES) >= _TABLE_INDEXES_HELD:
             _TABLE_INDEXES.pop(next(iter(_TABLE_INDEXES)), None)
-        _TABLE_INDEXES[id(tables)] = index
+        identity_caches.keep(_TABLE_INDEXES, tables, index)
     return index
 
 

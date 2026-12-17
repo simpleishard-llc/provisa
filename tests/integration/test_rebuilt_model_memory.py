@@ -36,7 +36,7 @@ import yaml
 pytestmark = [pytest.mark.integration, pytest.mark.local_platform]
 
 _TABLES = 300
-_REBUILDS = 8  # DIAGNOSTIC rebuild-growth-lists; was 20 # 30 took 848 s of the lane's 900 s bound
+_REBUILDS = 20  # 30 took 848 s of the lane's 900 s bound
 #: How long the work a build leaves for after its answer may take to let go of the model before.
 _SETTLED_S = 60
 
@@ -205,7 +205,6 @@ def test_twenty_rebuilds_leave_no_old_model_and_no_growth(server, capsys):
     first = _settled(server)
     say(f"before: {process.memory_info().rss // 2**20} MiB, {first['objects']} objects")
     counted = _counted(server)
-    httpx.get(f"{server.base_url}/debug/leak-probe", params={"objects": "mark"}, timeout=600)
     for change in range(2, _REBUILDS + 2):
         began = time.monotonic()
         _change(server, change)
@@ -219,15 +218,6 @@ def test_twenty_rebuilds_leave_no_old_model_and_no_growth(server, capsys):
             f"a new statement {took[len(took) // 2]:.3f}s, the slowest {took[-1]:.3f}s"
         )
     last = _settled(server)
-    grown = httpx.get(
-        f"{server.base_url}/debug/leak-probe",
-        params={"objects": "grown", "of_type": "builtins.list"},
-        timeout=600,
-    ).json()
-    say("new since before, by type:", *(f"{n} {t}" for t, n in grown["types"].items()))
-    say("new lists since before, held by:", *(f"{n} {h}" for h, n in grown["held_by"].items()))
-    plain = httpx.get(f"{server.base_url}/debug/leak-probe", timeout=600).json()
-    say("maps:", repr(plain["maps"]), repr(plain["org_maps"]))
     say(f"after: {process.memory_info().rss // 2**20} MiB, {last['objects']} objects")
     say("the oldest model is held by:", *last["oldest_model_held_by"])
     assert last["old_models"] == 0, last["oldest_model_held_by"]

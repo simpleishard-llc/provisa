@@ -690,3 +690,20 @@ def test_a_list_the_new_model_shares_keeps_what_was_worked_out_from_it():
         runtime.tables = shared
         runtime.publish_model()
     assert query_log._named[id(shared)][0] is shared
+
+
+def test_a_replaced_models_tables_read_after_the_rebuild_are_not_kept():
+    """REQ-2149: a statement of the replaced model whose audit row is named after the rebuild
+    (run 50053477696: two such lists held in ``query_log._named``) is answered, and its list
+    goes with the statement, not when the cache fills."""
+    from provisa.audit import query_log
+
+    runtime, _ = _served()
+    late = _Tables([{"id": 1, "source_id": "s", "schema_name": "public", "table_name": "orders"}])
+    runtime.served_model.tables = late
+    replaced = weakref.ref(late)
+    _rebuilt(runtime)
+    assert query_log.qualified_table_names([1], late) == ["s.public.orders"]
+    del late
+    gc.collect()
+    assert replaced() is None

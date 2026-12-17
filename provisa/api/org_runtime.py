@@ -711,6 +711,8 @@ class OrgRuntime:
                 if held is not now
             )
         )
+        # One of these may sit where a list forgotten before did: it is kept from now on.
+        identity_caches.serving(model.tables, model.tracked_functions)
 
     def take_approval_hook(self, hook: Any, config: Any) -> None:
         """Ask ``hook``, the deployment's, from here on, in the model in force. Which tables and
