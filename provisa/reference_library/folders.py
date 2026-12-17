@@ -314,8 +314,29 @@ async def fail(conn: Connection, collection_id: int, reason: str) -> None:
     )
 
 
+class CollectionInUse(library.LibraryRefused):
+    code = "reference_library.collection_in_use"
+    status = 409
+
+
+def _in_use(collection_id: int) -> Any:
+    def refused(blocking: list[Any]) -> Exception:
+        names = ", ".join(d.label or d.name or str(d.ref.id) for d in blocking)
+        return CollectionInUse(f"folder or repository {collection_id} is used by {names}")
+
+    return refused
+
+
 async def remove(conn: Connection, collection_id: int) -> list[int]:
-    """Remove the collection and its documents; the ids of the documents removed."""
+    """Remove the collection and its documents, through the consequences gate (REQ-1969); the
+    ids of the documents removed."""
+    from provisa.core.repositories.consequences import admit_delete
+    from provisa.core.repositories.integrity import ObjectRef
+
+    await collection(conn, collection_id)
+    await admit_delete(
+        conn, ObjectRef("reference_collection", collection_id), _in_use(collection_id)
+    )
     held = await member_ids(conn, collection_id)
     result = await conn.execute_core(
         delete(collections_t)
