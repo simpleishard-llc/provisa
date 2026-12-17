@@ -93,6 +93,12 @@ for (const width of [1280, 1900]) {
       (url) => url.pathname === "/admin/context/search",
       (route) => route.fulfill({ json: SCOPE }),
     );
+    // The role's domains are the results' own, as the server answers the domains of the columns it
+    // searches (REQ-1327): the page shows a result only in a domain in view (REQ-2277).
+    await page.route(
+      (url) => url.pathname === "/data/domains",
+      (route) => route.fulfill({ json: ["support", "sales"] }),
+    );
     await page.route(
       (url) => url.pathname === "/data/sql",
       (route) => {

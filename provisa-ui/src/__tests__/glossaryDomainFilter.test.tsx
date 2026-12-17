@@ -57,6 +57,7 @@ const filter = {
   toggleDomain: () => {},
   ensureDomainChecked: () => {},
   domainsEnabled: true,
+  domainsPending: false,
 };
 vi.mock("../context/DomainFilterContext", () => ({ useDomainFilter: () => filter }));
 
@@ -99,6 +100,7 @@ describe("glossary domain filter", () => {
     filter.domains = ["sales", "hr"];
     filter.checkedDomains = new Set(["sales", "hr"]);
     filter.domainsEnabled = true;
+    filter.domainsPending = false;
     auth.capabilities = ["glossary_read", "glossary_rw"];
   });
 
@@ -107,6 +109,19 @@ describe("glossary domain filter", () => {
     await screen.findByTestId("glossary-item-1");
     // Not ["sales","hr"]: naming every domain and asking for nothing look alike here but differ at
     // the server, where a role holding a domain the navbar does not list would lose it.
+    expect(mockList).toHaveBeenCalledWith("", true, null);
+  });
+
+  // REQ-2277 (amended 2026-12-16): until the role's domains are answered the domains in view are
+  // not known, so the list is not read: read then, it would ask for every domain.
+  it("reads no list until the role's domains are answered", async () => {
+    filter.domainsPending = true;
+    const { rerender } = render(<GlossaryTab />);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(mockList).not.toHaveBeenCalled();
+    filter.domainsPending = false;
+    rerender(<GlossaryTab />);
+    await screen.findByTestId("glossary-item-1");
     expect(mockList).toHaveBeenCalledWith("", true, null);
   });
 
