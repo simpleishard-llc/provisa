@@ -201,6 +201,13 @@ async def _drain(key: str) -> None:
         raise
 
 
+def pending() -> int:
+    """How many runtimes' newest passes have not ended: what their builds derive after the answer
+    (the role surfaces' warm-up among it) is still to be made."""
+    with _guard:
+        return len(_latest)
+
+
 def draining(key: str) -> concurrent.futures.Future[None] | None:
     """The worker running the runtime's passes now, done once none is left; None when idle."""
     with _guard:

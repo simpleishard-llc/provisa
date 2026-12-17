@@ -16,7 +16,7 @@ view of the meta domain: column lineage is answered only by the lineage reads th
 caller's rights.
 """
 
-# Requirements: REQ-2129, REQ-2156
+# Requirements: REQ-2129, REQ-2156, REQ-2174
 
 from __future__ import annotations
 
@@ -114,6 +114,51 @@ async def test_a_columns_upstream_column_is_one_edge_naming_the_view(control_pla
             ]
     finally:
         await db.close()
+
+
+@pytest.mark.asyncio
+async def test_a_view_column_passed_through_is_told_apart_from_one_it_computes(control_plane):
+    """REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): a's total is b's amount unchanged, v2's
+    doubled is computed. The model build marks the pass-through edge, and the meta views say which
+    view column, and which view, passes base columns through; a base table is no view."""
+    from sqlalchemy import select
+
+    from provisa.api.admin.lineage_router import write_lineage_edges
+    from provisa.core.schema_org import lineage_edges as e
+
+    db = control_plane.org()
+    try:
+        async with db.acquire() as conn:
+            await _seed(conn)
+            await write_lineage_edges(conn, SimpleNamespace(tracked_functions={}))
+            rows = await conn.execute_core(
+                select(e.c.target_table_id, e.c.passthrough).order_by(e.c.target_table_id)
+            )
+            assert [tuple(r) for r in rows.fetchall()] == [(A, True), (V2, False)]
+            await conn.execute(_META_TABLE_VIEWS["table_columns"])
+            await conn.execute(_META_TABLE_VIEWS["registered_tables"])
+            columns = await conn.fetch(
+                "SELECT table_id, column_name, passes_through FROM table_columns_meta"
+                " ORDER BY table_id"
+            )
+            assert [tuple(r) for r in columns] == [
+                (B, "amount", None),
+                (A, "total", True),
+                (V2, "doubled", False),
+            ]
+            tables = await conn.fetch(
+                "SELECT id, passes_through FROM registered_tables_meta ORDER BY id"
+            )
+            assert [tuple(r) for r in tables] == [(B, None), (A, True), (V2, False)]
+    finally:
+        await db.close()
+
+
+def test_the_pass_through_columns_are_described():
+    from provisa.api._catalog_descriptions import COLUMN_DESCRIPTIONS
+
+    assert "passes_through" in COLUMN_DESCRIPTIONS["table_columns"]
+    assert "passes_through" in COLUMN_DESCRIPTIONS["registered_tables"]
 
 
 def test_column_lineage_is_no_view_of_the_meta_domain():

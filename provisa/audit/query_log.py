@@ -143,7 +143,7 @@ def _names_of(tables: Sequence[dict]) -> tuple[dict[str, str], dict[tuple[str, .
         if len(_named) >= _NAMED_LISTS:
             # Lists of models no longer served; the ones in use are indexed again on next use.
             _named.clear()
-        _named[id(tables)] = (tables, by_id, statements)
+        identity_caches.keep(_named, tables, (tables, by_id, statements))
     return by_id, statements
 
 

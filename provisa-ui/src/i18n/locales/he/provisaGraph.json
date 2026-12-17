@@ -34,6 +34,8 @@
     "overCapDomains": "בחירת דומיינים",
     "overCapFilter": "סינון",
     "includeParameterized": "לכלול טבלאות עם פרמטרים",
-    "parameterizedHidden": "טבלאות עם פרמטרים מוסתרות: {{n}}"
+    "parameterizedHidden": "טבלאות עם פרמטרים מוסתרות: {{n}}",
+    "includeViews": "לכלול תצוגות (Views)",
+    "viewsHidden": "תצוגות (Views) מוסתרות: {{n}}"
   }
 }
