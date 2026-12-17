@@ -100,6 +100,7 @@ function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
     live: null,
     writeGrants: [],
     uniqueConstraints: [],
+    computedColumns: [],
     graphqlFieldName: null,
     timeTravel: null,
     dqDataset: null,
