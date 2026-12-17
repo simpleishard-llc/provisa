@@ -46,6 +46,8 @@ cp "${CONFIG_SRC}/provisa-install-base.yaml" "$CONFIG_DST/"
 mkdir -p "$CONFIG_DST/demo/files"
 cp "${REPO_ROOT}/demo/files/pet_store.sqlite" "${REPO_ROOT}/demo/files/inquiries.sqlite" \
    "$CONFIG_DST/demo/files/"
+# REQ-2282: the demo's reference documents, loaded into its library at start.
+cp -R "${REPO_ROOT}/demo/files/documents" "$CONFIG_DST/demo/files/"
 
 # ── 3. Build sdist + wheel ──────────────────────────────────────────────────
 # PYTHON overridable so a caller can build with a specific interpreter (e.g. the

@@ -203,6 +203,7 @@
         "column": "{{column}}（两个名称的别名）",
         "mention": "扫描的文本"
       }
-    }
+    },
+    "definedTitle": "定义于"
   }
 }

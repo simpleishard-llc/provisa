@@ -203,6 +203,7 @@
         "column": "{{column}} (alias of two names)",
         "mention": "Scanned text"
       }
-    }
+    },
+    "definedTitle": "Defined in"
   }
 }

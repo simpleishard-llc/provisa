@@ -35,6 +35,8 @@
     "citationsLabel": "Citazione",
     "neededForCoverage": "Richiesta",
     "definitionLabel": "Fonte della definizione",
-    "definitionDesc": "Il documento e la sezione che definiscono questo tag. Una citazione per una singola assegnazione va su quell'assegnazione."
+    "definitionDesc": "Il documento e la sezione che definiscono questo tag. Una citazione per una singola assegnazione va su quell'assegnazione.",
+    "definedLoading": "Caricamento delle sezioni che lo definiscono…",
+    "definedNone": "Nessuna sezione di documento lo definisce ancora"
   }
 }

@@ -45,6 +45,88 @@ class Field:
         cut_at: int | None,
         record: object | None,
     ) -> Field: ...
+    @staticmethod
+    def by_python(
+        open: bytes,
+        template: Template,
+        line: Line,
+        reader: object,
+        *,
+        list: bool,
+        cut_at: int | None,
+        record: object | None,
+    ) -> Field:
+        """A root field whose statement the source's Python driver runs (REQ-2404): each run is
+        taken from ``line`` by a thread of Python's, given ``reader`` (what runs the statement and
+        writes the field's text). ``list``: its answer is a list of rows."""
+
+@final
+class Job:
+    """One run of a statement, in the hands of the thread of Python's running it."""
+
+    @property
+    def reader(self) -> Any:
+        """What runs the statement and writes the field's text, as ``Field.by_python`` was
+        given it."""
+
+    def values(self) -> list[Any]:
+        """The statement's values, ``$1`` first, as the Python values the plan's own were."""
+
+    @property
+    def remaining_s(self) -> float:
+        """The seconds left before the request's deadline."""
+
+    @property
+    def pool_wait_left_s(self) -> float:
+        """The seconds left of its source's pool wait for a connection, which began as it was
+        put in the line (REQ-2404)."""
+
+    @property
+    def pool_wait_s(self) -> float:
+        """The whole of that wait: what the pool names to a borrower no connection was returned
+        to."""
+
+    def begin(self, deadline: Any) -> bool:
+        """The run begins under ``deadline``, which is ended if the client leaves; False when it
+        has already, and nothing is to be run."""
+
+    def send(self, text: bytes, read: int) -> bool:
+        """More of the field's text; ``read``: the rows the source has given so far. False when
+        the request no longer waits for it."""
+
+    def done(self, text: bytes, read: int, rows: int, warnings: list[str]) -> bool:
+        """The end of the field's text: the rows the source gave, those written, and the JSON of
+        each warning the answer must carry."""
+
+    def expired(self) -> bool:
+        """The request's time ran out."""
+
+    def refused(self, said: str) -> bool:
+        """The encoder refuses the rows, in these words: as Python's own path refuses them."""
+
+    def raised(self, said: str, error: BaseException) -> bool:
+        """The driver or the encoder raised ``error``, which said ``said``: the request that
+        waits for the run raises it; one that does not drops it."""
+
+@final
+class Line:
+    """A source's statements as its Python driver runs them: the line the threads of Python's
+    that run them take each run from."""
+
+    def __new__(cls, adapter: Adapter, wait_s: float) -> Line:
+        """``wait_s``: how long the source's pool has a borrower wait for a connection, which is
+        as long as a run waits to be taken: one not taken by then is answered as that borrower
+        is (``reader.no_connection(wait_s)``)."""
+
+    def take(self, timeout_s: float) -> Job | None:
+        """The next run, waiting at most ``timeout_s`` for one; None when there is none, or the
+        line is closed. A run whose request no longer waits for it to be taken is not given."""
+
+    def close(self) -> None:
+        """Runs nothing more: each run still waiting is Python's, as its request is."""
+
+    @property
+    def closed(self) -> bool: ...
 
 @final
 class Org:
@@ -152,10 +234,28 @@ class Adapter:
     def take_failure(
         self, named: str
     ) -> (
-        tuple[int, Literal["server", "deadline", "lost"], str, str, list[tuple[int, bytes]]] | None
+        tuple[
+            int,
+            Literal["server", "deadline", "lost", "raised"],
+            str,
+            str,
+            list[tuple[int, bytes]],
+            BaseException | None,
+        ]
+        | None
     ):
         """The failure ``named`` names, once: the number of its root field, its kind, and for the
-        source's own error its SQLSTATE, message and fields."""
+        source's own error its SQLSTATE, message and fields; last, for an exception a run of
+        Python's raised, the exception itself."""
+
+    def take_cancelled(self, timeout_s: float) -> list[Any]:
+        """The deadlines of the runs of Python's whose clients left, for Python to end: waiting
+        at most ``timeout_s`` for one, or for a run to tell (:meth:`take_untaken`)."""
+
+    def take_untaken(self) -> list[tuple[Job, float]]:
+        """Each run no thread of its line took in as long as its source's pool has a borrower
+        wait, with the seconds it waited: Python tells it what the pool says to such a borrower
+        (:meth:`Job.raised`)."""
 
     def take_returned(self, timeout_s: float) -> list[Any]:
         """The connections to give back to psycopg's pool, waiting at most ``timeout_s`` for
@@ -199,3 +299,8 @@ class Adapter:
 def bindable(text: str) -> bool:
     """Whether a kept read binds a variable whose JSON is ``text``, rather than being compiled
     for its value."""
+
+def written(query: str) -> list[tuple[int, int]]:
+    """Where each value written in ``query`` stands, in order: the start and the end of its text,
+    in characters. The adapter reads the one numbered ``n`` as the variable named ``str(n)``
+    (REQ-1877)."""

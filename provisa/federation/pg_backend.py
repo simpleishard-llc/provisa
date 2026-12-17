@@ -233,15 +233,19 @@ class PgBackend(NativeEngineBackend):
         json_build_object so nested-relationship queries survive pg_duckdb's transparent DuckDB
         execution path (REQ-902). json_build_object is valid in plain Postgres too, so this is
         unconditional for the pg engine."""
+        from provisa.transpiler import date_bounds
         from provisa.transpiler.transpile import lowered
 
-        return lowered(
+        tree = lowered(
             pg,
             self.dialect,
             generated=generated,
             engine_kind=self.engine_kind,
             json_build_object=True,
         )
+        # Issue #430: a column's bound of a midnight date ± interval as its typed date, which
+        # pg_clickhouse pushes as a date (PostgreSQL's folded timestamp is pushed as text).
+        return date_bounds.folded(tree)
 
     def _new_runtime(self) -> Any:
         dsn = self.engine.default_materialize_store()

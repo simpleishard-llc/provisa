@@ -13,6 +13,7 @@
     "@prisma/client": "7.10.1",
     "@prisma/instrumentation": "7.10.1",
     "graphql": "16.15.0",
+    "pm2": "7.1.4",
     "prisma": "7.10.1"
   }
 }

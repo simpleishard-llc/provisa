@@ -11,7 +11,7 @@
 // REQ-2282 (A SEARCH PAGE), REQ-2277: Context > Search at 1280 and 1900 wide: the question, the
 // Tables field and the button on one line, the domains in the navbar's picker, the results under them with no column past the window, the
 // columns not searched below the results, and a result's row open beside the list. The results are
-// the route's answer, in the shape provisa.search_text answers.
+// the search route's streamed answer, in the shape provisa.search_text answers.
 
 import { test, expect } from "./coverage";
 
@@ -93,17 +93,35 @@ for (const width of [1280, 1900]) {
       (url) => url.pathname === "/admin/context/search",
       (route) => route.fulfill({ json: SCOPE }),
     );
+    // The search streams from its own route (REQ-2282, SEARCH STREAMS BY DATABASE): the columns
+    // not searched first, then one source's results, then the end.
+    await page.route(
+      (url) => url.pathname === "/data/sql/search_text",
+      (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "text/event-stream",
+          body: [
+            { type: "start", sources: ["pg1"], rows: ROWS.filter((r) => r.not_searched !== null) },
+            {
+              type: "source",
+              source: "pg1",
+              rows: ROWS.filter((r) => r.not_searched === null),
+              remaining: [],
+            },
+            { type: "done" },
+          ]
+            .map((message) => `data: ${JSON.stringify(message)}\n\n`)
+            .join(""),
+        }),
+    );
+    // The open row is read by its key through SQL.
     await page.route(
       (url) => url.pathname === "/data/sql",
       (route) => {
         const { sql } = route.request().postDataJSON() as { sql: string };
-        const rows = sql.includes("provisa.search_text(")
-          ? ROWS
-          : sql.includes('"support"."tickets"')
-            ? [ROW]
-            : null;
-        if (rows === null) return route.continue();
-        return route.fulfill({ json: { data: { sql: rows }, columns: Object.keys(rows[0]) } });
+        if (!sql.includes('"support"."tickets"')) return route.continue();
+        return route.fulfill({ json: { data: { sql: [ROW] }, columns: Object.keys(ROW) } });
       },
     );
     await page.setViewportSize({ width, height: 900 });
