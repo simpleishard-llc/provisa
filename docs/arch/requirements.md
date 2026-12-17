@@ -28997,3 +28997,25 @@ Maintainer 2026-12-17 (relates to [REQ-910](#REQ-910), [REQ-1366](#REQ-1366)). A
 **Code:** —
 
 **Tests:** —
+
+## 3. Source Registration & Data Modeling
+
+### REQ-2419 · Business Glossary & Ontology {#REQ-2419}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-17 (relates to [REQ-2259](#REQ-2259), [REQ-1387](#REQ-1387), [REQ-2371](#REQ-2371)). CONTEXT READINESS SCORES. Context Health already shows terms reaching data and reaching none, grounding drift, ontology coverage of columns, described and undescribed columns, and hierarchy cycles in data. It adds, per domain and for the estate: definition coverage, the share of approved terms that have a definition (whether one exists, never its quality); direct grounding, a term bound to a column, table or document section; indirect grounding, a term with no binding of its own that reaches a grounded term through documented term relationships, with the shortest path shown; ungrounded terms, reaching no evidence either way, listed; and circularity, cycles among term relationships (broader, part of, defined by), listed for review, not refused. Each score is a count and a share with the terms behind it, read as the caller's role, and recorded per model version so a trend shows. These are structural measurements and are labelled as such: none judges whether a definition or a relationship is correct.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2420 · Business Glossary & Ontology {#REQ-2420}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-17 (relates to [REQ-2419](#REQ-2419), [REQ-2407](#REQ-2407), [REQ-1008](#REQ-1008)). GOLDEN PROMPT TESTS. A team keeps a set of golden prompts: a question, the expected answer (rows, a value, or the tables and terms it must use), and optional rephrasings of the same question. A run asks each prompt and its rephrasings through the MCP tools as a named role with a chosen model, and records for each the answer, the tools and context it used, its tokens and time, and whether it matched; a rephrasing that answers differently from the original is reported as wording sensitivity. Runs are kept per model version and per model, so a change to the context or a switch of model shows what got better or worse. A run reads only what its role may read. Results are observations of model behaviour, reported beside the structural scores of [REQ-2419](#REQ-2419), never merged into them.
+
+**Code:** —
+
+**Tests:** —
