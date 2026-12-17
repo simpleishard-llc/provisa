@@ -196,9 +196,10 @@ for stage in $STAGES; do
     # The VM ends at 230 minutes; a round without the indexes takes about 45.
     if up_for 180; then no_index no-index-2 --parts lean --gate-draws 1; fi;;
   engines)
-    # The VM ends at 230 minutes: the timed rounds stop starting at 200 from now, less the setup.
-    BUDGET=$(( 200 * 60 - $(cut -d. -f1 /proc/uptime) ))
     step smoke-engines engine smoke-engines --scale 0.1 --rounds 1 --clients 1 2 --timeout-s 60
+    # The VM ends at 230 minutes: the timed rounds stop starting at 200 minutes of uptime. Read
+    # after the smoke, which the budget's clock (the run's own start) does not see.
+    BUDGET=$(( 200 * 60 - $(cut -d. -f1 /proc/uptime) ))
     # the step is named as its results directory: the sync fetches out/STEP
     step "engines-sf$SCALE" engine "engines-sf$SCALE" --scale "$SCALE" --budget-s "$BUDGET";;
   cores)

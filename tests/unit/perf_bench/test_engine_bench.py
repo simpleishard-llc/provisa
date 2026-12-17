@@ -739,3 +739,7 @@ def test_the_engine_comparison_is_a_stage_of_the_timed_run(tmp_path: Path) -> No
     assert steps[1].startswith("smoke-engines engine smoke-engines --scale 0.1 ")
     assert steps[2].startswith("engines-sf10 engine engines-sf10 --scale 10 --budget-s ")
     assert int(steps[2].split()[-1]) <= 200 * 60
+    # the budget is read once the smoke has ended: the run counts it from its own start, so a
+    # budget read before the smoke let the last step run past the VM's end (scale 10, 2026-12-16)
+    stage = (BENCH / "timing-job.sh").read_text().split("  engines)", 1)[1].split(";;", 1)[0]
+    assert stage.index("step smoke-engines") < stage.index("BUDGET=")
