@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: aa7516cd-6589-425e-9694-7b3180f7b001
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """REQ-1914, REQ-1895: every ENGINE terminal runs a governed write held (asked again once it has
 its connection, so a write whose source moved while it waited never runs at the new place), and
 COPY (<write> RETURNING ...) TO STDOUT sends its write through the one terminal every surface's
