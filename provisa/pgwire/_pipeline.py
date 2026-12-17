@@ -3617,9 +3617,12 @@ async def _keyed_write_plan(
     two = split(tree, key)
     if elsewhere:
         # The terms reading another source were applied by the key read; the target cannot read
-        # those tables, so the write by key does not carry them.
+        # those tables, so the write by key does not carry them, and holds instead each target
+        # column they read to the value the key read judged (compare-and-set).
         kept_where(
-            two, lambda term: {held[t] for t in read_table_ids(term, gov_ctx)} <= {target_source}
+            two,
+            lambda term: {held[t] for t in read_table_ids(term, gov_ctx)} <= {target_source},
+            {name for name, _type in gov_ctx.all_columns[table_id]},
         )
     read_plan = None
     if two.read is not None:

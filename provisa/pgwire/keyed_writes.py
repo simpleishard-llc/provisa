@@ -27,6 +27,10 @@ same write runs in two steps:
 An UPDATE or DELETE whose statement or row rules read a table of a source other than its target's
 takes the same two steps (REQ-1366): its key read is a governed, federated read, and the write by
 key keeps only the terms of its WHERE that read the target's source alone (:func:`kept_where`).
+Each column of the target a term it drops reads is read with the keys and held on the live row by
+the write by key (``<column> IS NOT DISTINCT FROM <value read>``): the key read may be answered from
+a copy of the target fresh within its TTL, or the row may change between the steps, and a row whose
+held columns no longer match what the key read judged is not written.
 
 The two steps are not one transaction: a row can change between them. The second step carries
 the grant's rows, the role's read row rule and its U or D rule in its WHERE, so it never writes a
@@ -35,13 +39,13 @@ row the role may not both read and write, whatever the first step read."""
 # Requirements: REQ-039
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import Any
 
 import sqlglot.expressions as exp
 
-from provisa.codesource.mutations import BATCH, changes_of, key_select
+from provisa.codesource.mutations import BATCH, key_select
 
 
 @dataclass
@@ -57,6 +61,9 @@ class TwoStepWrite:
     key: list[exp.Column] = field(default_factory=list)
     #: The columns an UPDATE sets, in order, as the key read gives their new values.
     columns: list[str] = field(default_factory=list)
+    #: The target columns the terms :func:`kept_where` took out read, in order: the key read gives
+    #: each one's value after the new values, and the write by key holds the live row to it.
+    held: list[str] = field(default_factory=list)
 
     @property
     def returned(self) -> list[str]:
@@ -144,16 +151,7 @@ def _keyed(write: exp.Expr, led: exp.With | None, keyed: str) -> TwoStepWrite:
         else:
             kept.append(term)
     assert matches, "a keyed write matches its key set by key"
-    if isinstance(write, exp.Update):
-        changed = {a.this.name for a in write.expressions if isinstance(a, exp.EQ)}
-        moved = sorted(changed & {c.name for c in matches})
-        if moved:
-            # Written by key in batches, a row whose key one batch changes could be matched again
-            # by the next: the key is never changed in two steps.
-            raise PermissionError(
-                f"[V006] {write.this.name!r} is written in two steps, by its key, so a write "
-                f"that reads beyond it may not change its key ({', '.join(moved)})"
-            )
+    _keeps_its_key(write, [c.name for c in matches])
     reader = write.copy()
     reader.set("with_", led)
     read, columns = key_select(reader, [c.name for c in matches])
@@ -163,10 +161,26 @@ def _keyed(write: exp.Expr, led: exp.With | None, keyed: str) -> TwoStepWrite:
     return TwoStepWrite(write=write, read=read, key=matches, columns=columns)
 
 
+def _keeps_its_key(write: exp.Expr, key: list[str]) -> None:
+    """Refuse an UPDATE written in two steps, by its ``key``, that changes its key."""
+    if not isinstance(write, exp.Update):
+        return
+    changed = {a.this.name for a in write.expressions if isinstance(a, exp.EQ)}
+    moved = sorted(changed & set(key))
+    if moved:
+        # Written by key in batches, a row whose key one batch changes could be matched again
+        # by the next (or fail half written on a unique key): the key is never changed in two steps.
+        raise PermissionError(
+            f"[V006] {write.this.name!r} is written in two steps, by its key, so a write "
+            f"that reads beyond it may not change its key ({', '.join(moved)})"
+        )
+
+
 def _by_key(write: exp.Expr, led: exp.With | None, key: list[str]) -> TwoStepWrite:
     """An UPDATE or DELETE not keyed by stage 2, keyed by the target's ``key`` columns: its key
     read over the write's own WITH and WHERE (rules included), and the write by key, whose WHERE
     keeps the write's own."""
+    _keeps_its_key(write, key)
     reader = write.copy()
     reader.set("with_", led)
     read, columns = key_select(reader, key)
@@ -181,11 +195,47 @@ def _by_key(write: exp.Expr, led: exp.With | None, key: list[str]) -> TwoStepWri
     )
 
 
-def kept_where(two: TwoStepWrite, stays: Callable[[exp.Expr], bool]) -> None:
+#: The meta key of a value the write by key holds a column to, bound per statement (:func:`writes`).
+_HELD = "provisa_held"
+#: The prefix of the key read's name for a held column's value.
+_HELD_PREFIX = "__held_"
+
+
+def kept_where(
+    two: TwoStepWrite, stays: Callable[[exp.Expr], bool], columns: Collection[str]
+) -> None:
     """Take out of the write by key, in place, each term of its WHERE ``stays`` refuses (REQ-1366:
     a term reading a table of a source other than the target's, which the key read has applied
-    and the target cannot read)."""
-    terms = [t for t in _conjuncts(two.write.args.get("where")) if stays(t)]
+    and the target cannot read). Each of the target's ``columns`` such a term reads -- named by
+    the target's alias, or bare -- is read with the keys and held on the live row by the write by
+    key (compare-and-set): a row that no longer matches what the key read judged is not written."""
+    assert two.read is not None, "a write by key reads its keys first"
+    alias = two.write.this.alias_or_name
+    terms: list[exp.Expr] = []
+    # The key needs no holding: the write by key matches it.
+    key = {c.name for c in two.key}
+    held: list[str] = []
+    for term in _conjuncts(two.write.args.get("where")):
+        if stays(term):
+            terms.append(term)
+            continue
+        for column in term.find_all(exp.Column):
+            name = column.name
+            if column.table in (alias, "") and name in columns and name not in key | set(held):
+                held.append(name)
+    for at, name in enumerate(held):
+        two.read.select(
+            exp.alias_(
+                exp.column(name, table=alias, quoted=True), f"{_HELD_PREFIX}{name}", quoted=True
+            ),
+            copy=False,
+        )
+        value = exp.Placeholder()
+        value.meta[_HELD] = at
+        terms.append(
+            exp.NullSafeEQ(this=exp.column(name, table=alias, quoted=True), expression=value)
+        )
+    two.held = held
     two.write.set("where", exp.Where(this=exp.and_(*terms)) if terms else None)
 
 
@@ -196,9 +246,9 @@ def _parameter(values: list[Any], value: Any) -> exp.Parameter:
 
 def writes(two: TwoStepWrite, rows: list[tuple] | None) -> list[tuple[exp.Expr, list[Any]]]:
     """The second step's statements, each with the values its ``$n`` bind: the write as it is
-    when it needs no key read, else one for each set of new values the key read's ``rows`` give
-    (a DELETE: one), :data:`BATCH` keys a statement. A key read more than once is written once,
-    with the first values read for it."""
+    when it needs no key read, else one for each set of new values and held values the key read's
+    ``rows`` give (a DELETE: one for each set of held values), :data:`BATCH` keys a statement. A
+    key read more than once is written once, with the first values read for it."""
     if two.read is None:
         return [(two.write.copy(), [])]
     assert rows is not None
@@ -209,18 +259,23 @@ def writes(two: TwoStepWrite, rows: list[tuple] | None) -> list[tuple[exp.Expr, 
         if tuple(row[:width]) not in seen:
             seen.add(tuple(row[:width]))
             once.append(row)
-    groups: dict[tuple, list[tuple]] = (
-        changes_of(once, width, two.columns)
-        if isinstance(two.write, exp.Update)
-        else ({(): once} if once else {})
-    )
+    sets = len(two.columns) if isinstance(two.write, exp.Update) else 0
+    groups: dict[tuple, list[tuple]] = {}
+    for row in once:
+        held = tuple(row[width + sets :])
+        assert len(held) == len(two.held), "the key read gives each held column's value"
+        changes = tuple(zip(two.columns, row[width : width + sets], strict=True)) if sets else ()
+        groups.setdefault((changes, held), []).append(row)
     statements: list[tuple[exp.Expr, list[Any]]] = []
-    for changes, grouped in groups.items():
+    for (changes, held), grouped in groups.items():
         for at in range(0, len(grouped), BATCH):
             values: list[Any] = []
             statement = two.write.copy()
             for assignment, (_column, value) in zip(statement.expressions, changes, strict=True):
                 assignment.set("expression", _parameter(values, value))
+            for placeholder in list(statement.find_all(exp.Placeholder)):
+                if _HELD in placeholder.meta:
+                    placeholder.replace(_parameter(values, held[placeholder.meta[_HELD]]))
             batch = grouped[at : at + BATCH]
             if width == 1:
                 match: exp.Expr = exp.In(

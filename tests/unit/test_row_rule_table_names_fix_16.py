@@ -131,7 +131,8 @@ def test_a_rule_naming_payments_stays_out_of_the_by_key_write_only():
     )
     steps = split(tree, ["id"])
     assert "payments" in steps.read.sql().lower()
-    kept_where(steps, lambda term: "payments" not in term.sql().lower())
+    kept_where(steps, lambda term: "payments" not in term.sql().lower(), {"id", "note"})
+    # The dropped term reads only the key, which the write by key matches: nothing is held.
     assert steps.write.sql(dialect="postgres") == "DELETE FROM orders WHERE id > 0"
 
 
