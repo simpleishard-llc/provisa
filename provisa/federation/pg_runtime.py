@@ -30,7 +30,7 @@ import time
 from datetime import datetime, timezone
 from datetime import time as time_of_day
 from decimal import Decimal
-from collections.abc import Callable, Generator, Iterator, Mapping
+from collections.abc import Callable, Coroutine, Generator, Iterator, Mapping
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
@@ -95,6 +95,8 @@ if TYPE_CHECKING:
 
     import pyarrow as pa
 
+    from provisa.executor.drivers.base import DirectResultStream
+    from provisa.executor.drivers.postgresql import PostgreSQLDriver
     from provisa.transpiler.bind_style import BoundStatement
 
 _log = logging.getLogger(__name__)
@@ -285,6 +287,18 @@ class _WaitingThreadedPool(_IdleClosing, psycopg2.pool.ThreadedConnectionPool):
                         self._set_timer()
                 finally:
                     self._slots.release()
+
+
+def _done[T](call: Coroutine[Any, Any, T]) -> T:
+    """``call``'s answer: a method of ``PostgreSQLDriver`` that is async only for the driver
+    contract and does its work synchronously in-thread (each says so), run to its end here,
+    on whatever thread asks, with no event loop."""
+    try:
+        call.send(None)
+    except StopIteration as done:
+        return done.value
+    call.close()
+    raise RuntimeError("a PostgreSQL driver method waited on an event loop")
 
 
 def _lowered_tree(statement: BoundStatement) -> exp.Expr:
@@ -894,6 +908,12 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         self._read_pool = _WaitingThreadedPool(
             _POOL_MINCONN, _POOL_MAXCONN, engine_dsn, on_close=self._forget_raw_statements
         )
+        # REQ-2404: the read pool a one-statement read is lent a connection from, the compiled
+        # adapter's kept reads too (lent_read): psycopg's, whose libpq the adapter runs on.
+        # psycopg2 loads a libpq of its own, whose connections the adapter cannot use. Opened on
+        # the first such read.
+        self._lent: PostgreSQLDriver | None = None
+        self._lent_lock = threading.Lock()
         # run_arrow/run_arrow_stream's ADBC pool — created lazily on first use since
         # adbc_driver_postgresql is an optional dependency, matching the existing lazy import in
         # run_arrow/run_arrow_stream below.
@@ -2253,7 +2273,70 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
 
         return await loop.run_in_executor(None, carrying_zone(_run))
 
+    # -- reads lent a connection, as a direct PostgreSQL read is (REQ-2404) ----------------
+
+    def lends(self, statement: BoundStatement) -> bool:
+        """Whether ``statement`` is read through the pool that lends its connections to the
+        compiled adapter too (:meth:`lent_read`): one statement whose tree states it returns at
+        most one batch (the read :meth:`run_sync` reads whole) and that names no in-place
+        Databricks view, which is pointed at its table's snapshot before each statement
+        (:meth:`refresh_live_relations`)."""
+        most = _stated_bound(statement)
+        if most is None or most > _STREAM_BATCH_ROWS:
+            return False
+        with self._dbx_lock:
+            lowered = statement.text.lower()
+            return not any(name.lower() in lowered for name in self._dbx_relations)
+
+    def lent_read(self, statement: BoundStatement) -> DirectResultStream:
+        """``statement`` (one :meth:`lends`) read as a direct PostgreSQL source's read is
+        (``PostgreSQLDriver.open_stream``): on a connection the engine's read pool lends, read
+        whole into libpq's result, the stream saying how the encoders read its columns
+        (``libpq_columns``), and the connection given back to the pool's lender."""
+        driver = self.lent_pool()
+        written = Lowered(_lowered_tree(statement), "postgres").bound(PYFORMAT, statement.values)
+        return _done(driver.open_stream(written))
+
+    def lent_pool(self) -> PostgreSQLDriver:
+        """The engine's pool for reads lent a connection (:meth:`lent_read`), opened on first use
+        as psycopg's pool on the engine's database, as the runtime's own connection reaches it."""
+        from psycopg.conninfo import conninfo_to_dict
+
+        from provisa.executor.drivers.postgresql import PostgreSQLDriver
+
+        with self._lent_lock:
+            if self._lent is not None:
+                return self._lent
+            info = self._con.info
+            settings = {
+                key: value
+                for key, value in conninfo_to_dict(self._engine_dsn).items()
+                if key not in ("host", "hostaddr", "port", "dbname", "user", "password")
+            }
+            driver = PostgreSQLDriver()
+            _done(
+                driver.connect(
+                    info.host,
+                    info.port,
+                    info.dbname,
+                    info.user,
+                    info.password,
+                    min_pool=_POOL_MINCONN,
+                    max_pool=_POOL_MAXCONN,
+                    libpq=settings,
+                )
+            )
+            self._lent = driver
+            return driver
+
     def close(self) -> None:
+        with self._lent_lock:
+            lent, self._lent = self._lent, None
+        if lent is not None:
+            from provisa.core import model_epochs
+
+            _done(lent.close())
+            model_epochs.moved()  # REQ-2404: a kept read on its connections is read no more
         self._con.close()
         self._read_pool.closeall()
         if self._adbc_pool is not None:

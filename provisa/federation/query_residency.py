@@ -216,6 +216,13 @@ class Residency:
     answered_in: str | None = None
     #: REQ-2224: the tables this statement reads as empty, because nothing of them has landed.
     no_rows: NoRows | None = None
+    #: REQ-2404: whether the replicas read are fresh for their reader by their age alone, as
+    #: this process's copy of their records says, with nothing else to ask: none was answered
+    #: while it is refreshed, kept in another region, or of a source gated on freshness or on a
+    #: probe. Then ``fresh_until`` is when the first of them stops being fresh for the reader
+    #: (None: none ever does), and a read kept for the compiled adapter is kept until then.
+    aged: bool = True
+    fresh_until: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -260,6 +267,8 @@ def put_on_plan(plan: Any, residency: Residency) -> None:
     plan.replicas_read = residency.replicas_read
     plan.views_read = residency.views_read
     plan.answered_in = residency.answered_in
+    plan.replicas_aged = residency.aged
+    plan.replicas_fresh_until = residency.fresh_until
     if residency.no_rows is not None:
         # REQ-913: the plan's physical tree is the one its statement is written from at execute
         # time; it is kept with the governed statement, so it is read as empty on a copy.
@@ -1095,9 +1104,46 @@ async def ensure_resident(
             )
     if waiting or refreshing or no_rows is not None:
         replica_builds.kick(org_id)
+
+    def _by_age() -> tuple[bool, datetime | None]:
+        """REQ-2404: whether the replicas read are fresh by their age alone, and until when
+        (:attr:`Residency.aged`): the earliest of each one's build (or its probe's finding) plus
+        the reader's TTL of it, as ``is_stale_of`` judges it."""
+        from datetime import timedelta
+
+        from provisa.federation.role_ttl import effective_ttl
+
+        if refreshing or elsewhere:
+            return False, None
+        ends: list[datetime] = []
+        judged = set()
+        for source in sources:
+            for t in tables_by_source.get(source.id, []):
+                key = (source.id, t.schema_name, t.table_name)
+                if key not in replicas_read:
+                    continue
+                judged.add(key)
+                if source.freshness_gate or gated_by_probe(source):
+                    return False, None
+                if never_expires(t, source):
+                    continue
+                known, record = view.known(org_id, key)
+                if not known or record is None or record.current_at is None:
+                    return False, None
+                ttl = timedelta(seconds=float(effective_ttl(t, source, reader_role)))
+                ends.append(record.current_at + ttl)
+        if judged != replicas_read.keys():
+            return False, None
+        return True, min(ends, default=None)
+
     if not waiting and no_rows is None:
+        aged, fresh_until = _by_age()
         return Residency(
-            replicas_read=replicas_read, views_read=views_read, answered_in=answered_in
+            replicas_read=replicas_read,
+            views_read=views_read,
+            answered_in=answered_in,
+            aged=aged,
+            fresh_until=fresh_until,
         )
     built = [(key[0], key[2]) for _source, _table, key in waiting]
     started = time.monotonic()
@@ -1145,12 +1191,15 @@ async def ensure_resident(
             await asyncio.sleep(_BUILD_POLL_S)
     if built:
         log.info("query residency: %s built before the read", built)
+    aged, fresh_until = _by_age()
     return Residency(
         built=built,
         replicas_read=replicas_read,
         views_read=views_read,
         answered_in=answered_in,
         no_rows=no_rows,
+        aged=aged,
+        fresh_until=fresh_until,
     )
 
 
@@ -2215,3 +2264,24 @@ async def prepare_engine_residency(state: Any, plan: Any) -> None:
         reader_role=plan.role_id,
     )
     await make_resident(state, plan)
+    if await _reads_row_level(state, plan.physical_tree):
+        # REQ-2404: its rows are landed by key for each read (REQ-1865), which no age decides.
+        plan.replicas_aged = False
+
+
+async def _reads_row_level(state: Any, physical: exp.Expr) -> bool:
+    """Whether ``physical`` reads a table replicated row by row (REQ-1865), at its replica's
+    address (REQ-1912)."""
+    import sqlglot.expressions as exp
+
+    backend = state.federation_engine.engine.backend
+    row_level = await active_row_materialize_tables(state)
+    if not row_level:
+        return False
+    addresses = {
+        backend.replica_address(
+            state, source_id=t.source_id, schema_name=t.schema_name, table_name=t.table_name
+        ).table
+        for t in row_level
+    }
+    return any(table.name in addresses for table in physical.find_all(exp.Table))

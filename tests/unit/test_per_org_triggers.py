@@ -19,6 +19,7 @@ its own. Only prod's triggers are scheduled. These run with nothing bound.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -28,7 +29,7 @@ from provisa.core.models import ScheduledTrigger
 from provisa.core.repositories import scheduled_trigger as trigger_repo
 from provisa.core.request_context import current_org
 from provisa.scheduler import jobs
-from provisa.scheduler.executor import background_scheduler
+from provisa.scheduler.executor import _due_at, background_scheduler
 
 pytestmark = pytest.mark.unbound
 
@@ -101,14 +102,19 @@ async def test_two_orgs_triggers_of_one_id_are_two_jobs_each_bound_to_its_org(or
         return object()
 
     async def _execute(_plan):
-        return type("R", (), {"rows": []})()
+        return type("R", (), {"rows": [], "rowcount": None})()
 
     monkeypatch.setattr("provisa.pgwire._pipeline._govern_and_route", _govern)
     monkeypatch.setattr("provisa.pgwire._pipeline._execute_plan", _execute)
     for org in ("a", "b"):
         job = scheduler.get_job(f"nightly:org_{org}")
         assert job is not None
-        await job.func(*job.args)  # a job fires with nothing bound
+        # A job fires with nothing bound, but for when its firing was due (the executor binds it).
+        due = _due_at.set(datetime.now(UTC))
+        try:
+            await job.func(*job.args)
+        finally:
+            _due_at.reset(due)
         assert current_org.get() is None
     assert seen == [("a", "ops"), ("b", "ops")]
 
@@ -176,7 +182,7 @@ async def test_scheduled_sql_runs_bound_to_its_org_and_unbinds(monkeypatch):
         return object()
 
     async def _execute(_plan):
-        return type("R", (), {"rows": []})()
+        return type("R", (), {"rows": [], "rowcount": None})()
 
     monkeypatch.setattr("provisa.pgwire._pipeline._govern_and_route", _govern)
     monkeypatch.setattr("provisa.pgwire._pipeline._execute_plan", _execute)

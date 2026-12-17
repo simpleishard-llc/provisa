@@ -124,6 +124,9 @@ from provisa.api.admin.types import (
     RLSRuleType,
     RoleType,
     ScheduledTaskType,
+    TriggerLoadRunType,
+    TriggerLoadTotalType,
+    TriggerLoadType,
     TextEmbeddingType,
     SourceType,
     SystemHealthType,
@@ -718,6 +721,21 @@ async def _assignments_on_readable(
         return True
 
     return [r for r in rows if readable(r)]
+
+
+async def _visible_triggers(info: StrawberryInfo) -> list[dict]:
+    """The caller's org's triggers, from its model, that the caller is shown: REQ-2152 (Q3), a
+    trigger on a table's change or event names that table, so it is shown only to a caller who
+    reads the table."""
+    from provisa.api.admin._table_ops import _get_pool
+    from provisa.api.app import state
+    from provisa.core.repositories import scheduled_trigger as trigger_repo
+
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        rows = await trigger_repo.list_all(conn)
+    reads = _names_read(state, catalog_scope(info))
+    return [row for row in rows if row["on_table"] is None or reads(row["on_table"])]
 
 
 @strawberry.type
@@ -2743,26 +2761,18 @@ class Query:  # REQ-021, REQ-042
         """List the caller's org's triggers, from its model -- on a schedule or on a table's
         change or event (REQ-2054) -- with their last run and a schedule's next."""
         require_capability(info, "query_development")  # REQ-1327: a trigger runs a statement
-        from provisa.api.admin._table_ops import _get_pool
         from provisa.api.app import state
-        from provisa.core.repositories import scheduled_trigger as trigger_repo
         from provisa.core.request_context import require_current_org
         from provisa.scheduler.jobs import trigger_job_id
 
         from provisa.scheduler.trigger_runs import last_runs
 
-        pool = await _get_pool()
-        async with pool.acquire() as conn:
-            rows = await trigger_repo.list_all(conn)
+        rows = await _visible_triggers(info)
         runs = await last_runs(state)
         org_id = require_current_org()
         scheduler = state._scheduler
-        reads = _names_read(state, catalog_scope(info))
         result = []
         for row in rows:
-            # REQ-2152 (Q3): a trigger on a table's change or event names that table.
-            if row["on_table"] is not None and not reads(row["on_table"]):
-                continue
             job = (
                 scheduler.get_job(trigger_job_id(row["id"], org_id))
                 if scheduler is not None
@@ -2802,6 +2812,69 @@ class Query:  # REQ-021, REQ-042
                 )
             )
         return result
+
+    @strawberry.field
+    async def trigger_load(
+        self, info: StrawberryInfo, window_hours: int, rank_by: str
+    ) -> TriggerLoadType:
+        """REQ-2054 (TRIGGER LOAD): the load of the caller's org's triggers over the last
+        ``window_hours`` (1, 24, 168 or 720): top triggers and top owners by total time or CPU
+        (``rank_by``: time | cpu), and the runs that overlapped, were skipped or waited. Only the
+        triggers the caller is shown in ``scheduledTasks`` are counted."""
+        require_capability(info, "query_development")  # REQ-1327: as the triggers themselves
+        from datetime import UTC, datetime
+
+        from provisa.api.app import state
+        from provisa.scheduler.trigger_load import load_view
+
+        shown = {row["id"] for row in await _visible_triggers(info)}
+        view = await load_view(state, datetime.now(UTC), window_hours, rank_by, shown=shown)
+
+        def total(t: dict, by_trigger: bool) -> TriggerLoadTotalType:
+            trigger_id, (owner_kind, owner_id) = (
+                (t["key"], t["owner"]) if by_trigger else (None, t["key"])
+            )
+            return TriggerLoadTotalType(
+                trigger_id=trigger_id,
+                owner_kind=owner_kind,
+                owner_id=owner_id,
+                runs=t["runs"],
+                skipped=t["skipped"],
+                failed=t["failed"],
+                total_ms=t["total_ms"],
+                cpu_ms=t["cpu_ms"],
+                engine_ms=t["engine_ms"],
+                rows=t["rows"],
+                max_wait_ms=t["max_wait_ms"],
+            )
+
+        def run(r: dict) -> TriggerLoadRunType:
+            return TriggerLoadRunType(
+                trigger_id=r["trigger_id"],
+                owner_kind=r["owner_kind"],
+                owner_id=r["owner_id"],
+                fired_by=r["fired_by"],
+                due_at=r["due_at"].isoformat(),
+                started_at=r["started_at"].isoformat(),
+                wait_ms=r["wait_ms"],
+                duration_ms=r["duration_ms"],
+                cpu_ms=r["cpu_ms"],
+                rows=r["rows"],
+                engine_ms=r["engine_ms"],
+                outcome=r["outcome"],
+                error=r["error"],
+            )
+
+        return TriggerLoadType(
+            since=view["since"].isoformat(),
+            window_hours=window_hours,
+            rank_by=rank_by,
+            top_triggers=[total(t, True) for t in view["top_triggers"]],
+            top_owners=[total(t, False) for t in view["top_owners"]],
+            overlapped=[run(r) for r in view["overlapped"]],
+            skipped=[run(r) for r in view["skipped"]],
+            waited=[run(r) for r in view["waited"]],
+        )
 
     @strawberry.field
     async def text_embeddings(  # REQ-2282

@@ -51,6 +51,7 @@ from provisa.compiler.naming import POSTGRAPHILE_OPERATORS
 from provisa._encoders import bind, http_graphql, redis
 from provisa._encoders.plans import Epochs
 from provisa.core import handed_failure, model_epochs, request_deadline
+from provisa.transpiler.router import Route
 
 if TYPE_CHECKING:
     import uvicorn
@@ -604,7 +605,10 @@ class Observed:
                 _check_plan(answered, state)
             _check_cut(self.fields, state)
             plan = self.fields[0].plan
-            if any(f.plan.source_id != plan.source_id for f in self.fields):
+            if any(
+                f.plan.route != plan.route or f.plan.source_id != plan.source_id
+                for f in self.fields
+            ):
                 raise _Pythons("its root fields are read from several sources")
         # A field's own record each, then the request's (audit.graphql).
         if len(self.records) != len(self.fields) + 1:
@@ -637,9 +641,19 @@ class Observed:
             for n, (f, record) in enumerate(zip(self.fields, self.records))
         ]
         plan = self.fields[0].plan
-        source_id = plan.source_id
-        pool = plan.handles(state).get(source_id).pool_name
-        return (binding.names, fields), {"source_id": source_id, "pool": pool}
+        if plan.route == Route.ENGINE:
+            # REQ-2404: read on a connection the engine's read pool lends, as Python read it.
+            pool, source_id = state.federation_engine.lent_pool().pool_name, ""
+        else:
+            source_id = plan.source_id
+            pool = plan.handles(state).get(source_id).pool_name
+        until = [f.plan.replicas_fresh_until for f in self.fields]
+        valid_until = min((u.timestamp() for u in until if u is not None), default=None)
+        return (binding.names, fields), {
+            "source_id": source_id,
+            "pool": pool,
+            "valid_until": valid_until,
+        }
 
     def _cached(self, serving: _Serving, state: Any) -> tuple[Any, ...]:
         """The read as the answer the response cache keeps of it. Its key holds the statement as
@@ -869,9 +883,16 @@ _OF_THE_RUN = frozenset(
 def _check_answer(plan: Any, *, cached: bool) -> None:
     """Whether the field's answer is one statement's and nothing more, or one the response cache
     keeps (``cached``), and the role's."""
+    if not cached and not plan.replicas_aged:
+        raise _Pythons("more than their age says the replicas it reads are fresh")
     for name in _MORE_THAN_A_READ:
-        if getattr(plan, name) and not (cached and name in _OF_THE_RUN):
-            raise _Pythons(f"its plan has {name}")
+        if not getattr(plan, name) or (cached and name in _OF_THE_RUN):
+            continue
+        if name == "replicas_read" and not cached:
+            # REQ-2404: fresh for its reader by their age alone, the read is kept until the first
+            # is not (Observed._compiled), and a new generation of any ends it (replica_state_view).
+            continue
+        raise _Pythons(f"its plan has {name}")
     # A view is read in its tables' place until its refresh time passes, which moves no epoch:
     # from then on the record of a cached answer names the tables' sources, not the view's.
     if any(label.startswith("materialized view: ") for label in plan.optimizations):
@@ -883,25 +904,40 @@ def _check_answer(plan: Any, *, cached: bool) -> None:
 
 
 def _check_plan(answered: Any, state: Any) -> None:
-    """Whether the field was one statement on a PostgreSQL source, or on a source whose Python
-    driver runs it for the adapter (:func:`_run_by_python`), whose values every request of the
-    read gives."""
+    """Whether the field was one statement on a PostgreSQL source, on a source whose Python
+    driver runs it for the adapter (:func:`_run_by_python`), or on the PostgreSQL engine on a
+    connection its read pool lent (REQ-2404), whose values every request of the read gives."""
     from provisa.executor.drivers.postgresql import PostgreSQLDriver
-    from provisa.transpiler.router import Route
+    from provisa.pgwire._pipeline import wakes_engine
+    from provisa.transpiler.router import CODE_SOURCES
 
     plan, compiled = answered.plan, answered.compiled
-    if plan.route != Route.DIRECT or plan.direct is None or plan.direct_explain is not None:
-        raise _Pythons(f"its route is {plan.route}")
     if plan.cache_opt_in:
         raise _Pythons("its answer is kept by the response cache, which had none")
-    pools = plan.handles(state)  # REQ-1914: refused a source moved since the plan's model
-    if not pools.has(plan.source_id):
-        raise _Pythons("its source is not open")
-    driver = pools.get(plan.source_id)
-    if type(driver) is not PostgreSQLDriver and not _run_by_python(driver):
-        raise _Pythons(f"its source's driver, {type(driver).__name__}, runs no statement for it")
-    if type(driver) is PostgreSQLDriver and answered.libpq_columns is None:
-        raise _Pythons("the encoder does not read one of its columns from libpq")
+    if plan.route == Route.ENGINE:
+        if plan.engine_explain is not None:
+            raise _Pythons("it explains its statement")
+        if wakes_engine(state):
+            raise _Pythons("the engine is woken for each read")  # REQ-1448
+        if any(state.source_types.get(s) in CODE_SOURCES for s in plan.sources or ()):
+            raise _Pythons("a code source's sidecar is started again for a read")  # REQ-2267
+        # Only a read the engine lends a connection (EngineRuntime.lends) says how its columns
+        # are encoded from libpq: libpq_columns, below.
+        if answered.libpq_columns is None:
+            raise _Pythons("the encoder does not read one of its columns from libpq")
+    elif plan.route != Route.DIRECT or plan.direct is None or plan.direct_explain is not None:
+        raise _Pythons(f"its route is {plan.route}")
+    else:
+        pools = plan.handles(state)  # REQ-1914: refused a source moved since the plan's model
+        if not pools.has(plan.source_id):
+            raise _Pythons("its source is not open")
+        driver = pools.get(plan.source_id)
+        if type(driver) is not PostgreSQLDriver and not _run_by_python(driver):
+            raise _Pythons(
+                f"its source's driver, {type(driver).__name__}, runs no statement for it"
+            )
+        if type(driver) is PostgreSQLDriver and answered.libpq_columns is None:
+            raise _Pythons("the encoder does not read one of its columns from libpq")
     if compiled.api_args or compiled.gql_remote_extra_selections:
         raise _Pythons("part of it is asked of an API")
 
@@ -919,13 +955,23 @@ def _check_cut(fields: list[Any], state: Any) -> None:
         compiled = f.compiled
         if compiled.single_row or (compiled.is_aggregate and not compiled.has_nodes):
             continue
-        handles = f.plan.handles(state)
-        if _run_by_python(handles.get(f.plan.source_id)):
+        if f.plan.route != Route.ENGINE and _run_by_python(
+            f.plan.handles(state).get(f.plan.source_id)
+        ):
             most = _stated_bound(f.plan.direct.tree, f.plan.exec_params or [])
         else:
-            most = row_bound(f.plan.bound_statement(handles))
+            most = row_bound(_bound_statement(f.plan, state))
         if most is None or most > _STREAM_BATCH_ROWS:
             raise _Pythons("a row limit may cut it past one batch")
+
+
+def _bound_statement(plan: Any, state: Any) -> Any:  # noqa: ANN401 -- a BoundStatement
+    """The statement ``plan`` runs, with its values: on its source, or on the engine."""
+    if plan.route == Route.ENGINE:
+        from provisa.pgwire._pipeline import engine_statement
+
+        return engine_statement(plan, state.federation_engine)
+    return plan.bound_statement(plan.handles(state))  # REQ-1914
 
 
 def _stated_bound(tree: Any, values: list[Any]) -> int | None:  # noqa: ANN401 -- a lowered tree
@@ -1148,7 +1194,15 @@ def _kept_field(
     ):
         raise _Pythons("the pipeline changed the values the compiler gave")
     variables = binding.variables[number]
-    written = plan.direct.numbered(len(values)).compiled
+    if plan.route == Route.ENGINE:
+        from provisa.transpiler.transpile import Lowered
+
+        # REQ-2404: as the engine's read pool runs it (PgFederationRuntime.lent_read).
+        written = Lowered(plan.physical_tree, "postgres").numbered(len(values)).compiled
+        lender = state.federation_engine.lent_pool().lender
+    else:
+        written = plan.direct.numbered(len(values)).compiled
+        lender = plan.handles(state).get(plan.source_id).lender  # REQ-1914
     slots: list[tuple[Any, ...]] = [
         ("variable", variables[at], [], binding.types[variables[at]])
         if at in variables
@@ -1168,9 +1222,9 @@ def _kept_field(
     kind = "aggregate" if compiled.is_aggregate else "one" if compiled.single_row else "rows"
     to_one = {path: dumps(to_one_truncated(path).as_dict()).decode() for path in nested}
     cut_at = None if plan.row_limit is None else plan.row_limit.limit
-    handles = plan.handles(state)  # REQ-1914: refused a source moved since the plan's model
-    driver = handles.get(plan.source_id)
-    if _run_by_python(driver):
+    handles = None if plan.route == Route.ENGINE else plan.handles(state)  # REQ-1914
+    driver = None if handles is None else handles.get(plan.source_id)
+    if handles is not None and _run_by_python(driver):
         assert _serving is not None  # _keep()
         read = _DriverRead(
             driver,
@@ -1194,7 +1248,7 @@ def _kept_field(
     return http_graphql.Field(
         dumps(compiled.root_field) + b":",
         template,
-        driver.lender,
+        lender,
         plan_tuples(compiled.columns, written_by(plan)),
         answered.libpq_columns,
         kind=kind,
