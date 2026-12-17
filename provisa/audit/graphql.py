@@ -155,6 +155,7 @@ def audit_graphql_request(
             surface=identity.surface,
             role_id=role_id,
             query_text=query,
+            language="graphql",
             table_ids=lambda: _kept_table_ids(key, ctx),
             started=started,
             model_stamp=state.model_stamp,

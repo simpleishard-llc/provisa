@@ -30,6 +30,8 @@ another provider (REQ-1557).
 import os
 import re
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
+from typing import Any
 
 _SECRET_PATTERN = re.compile(r"\$\{(\w+):([^}]+)\}")
 _ENV_REFERENCE = re.compile(r"\$\{env:([^}]+)\}")
@@ -46,6 +48,26 @@ def is_credential_field(name: str) -> bool:
     (``password``, ``api_key``, ``clientSecret``, ``refresh_token``)."""
     words = re.findall(r"[A-Za-z][a-z]*", name)
     return any(word.lower() in _CREDENTIAL_WORDS for word in words)
+
+
+#: What a ``key`` field is the key of when its value is a secret: an ``api_key`` is one, a
+#: ``partition_key`` names a column.
+_KEY_KINDS = frozenset({"api", "access", "private", "account", "secret", "master", "signing"})
+
+
+def holds_secret(name: str) -> bool:
+    """Whether the value written in a field called ``name`` is itself a secret: its name ends in
+    one of the credential words, a ``key`` only of a kind that is secret (:data:`_KEY_KINDS`), and
+    it is no yes or no (``use_token``). Narrower than :func:`is_credential_field`, which is asked
+    only of a value the environment gave."""
+    words = [w.lower() for w in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+", name)]
+    if not words or words[0] in ("use", "has", "require"):
+        return False
+    if words[-1] == "key":
+        return len(words) == 1 or words[-2] in _KEY_KINDS
+    if words[-1] == "json":  # a key file's text: ``credentials_json``
+        return len(words) > 1 and words[-2] in ("credential", "credentials")
+    return words[-1] in _CREDENTIAL_WORDS or words[-1] in ("apikey", "authorization", "passphrase")
 
 
 class SecretsProvider(ABC):  # REQ-125, REQ-320
@@ -158,7 +180,7 @@ def _note_env_values(written: str, resolved: str) -> None:  # REQ-1557, REQ-2087
         name = reference.partition(":-")[0]
         held = os.environ.get(name)
         if held and held in resolved:
-            note_secret_value(f"env:{name}", held)
+            note_secret_value(f"env:{name}", held, platform=True)  # the server's, no org's
 
 
 def resolve_secrets(  # REQ-125, REQ-251, REQ-320, REQ-1557
@@ -205,8 +227,79 @@ def resolve_secrets(  # REQ-125, REQ-251, REQ-320, REQ-1557
 
     resolved = _SECRET_PATTERN.sub(_replace, value)
     if credential:
-        _note_env_values(value, resolved)
+        _note_credential(value, resolved)
+    else:
+        # REQ-2087: an address stays readable; the password in it does not.
+        from provisa.security.redaction import note_credential_parts
+
+        note_credential_parts("address", resolved)
     return resolved
+
+
+def _note_credential(written: str, resolved: str) -> None:  # REQ-1557, REQ-2087
+    """Hand central redaction a credential field's value: what the environment gave it, or the
+    value itself where one was written and no reference (typed into a form, held by the model)."""
+    from provisa.security.redaction import note_secret_value
+
+    if _SECRET_PATTERN.search(written) is None:
+        note_secret_value("credential", resolved)
+    else:
+        _note_env_values(written, resolved)
+
+
+def resolve_secret_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
+    """``fields`` (a source's mapping or hints) with each text value's references resolved, one
+    under a credential's name as a credential (:func:`resolve_secrets`)."""
+    return {
+        name: _resolve_field(name, value) if isinstance(value, str) else value
+        for name, value in fields.items()
+    }
+
+
+def _resolve_field(name: object, written: str) -> str:
+    """One named text value, resolved. A reference under a credential's field name
+    (:func:`is_credential_field`) is resolved as one, and so is a value written there whose name
+    says it is a secret (:func:`holds_secret`)."""
+    resolved = resolve_secrets(written)
+    if isinstance(name, str):
+        is_reference = _SECRET_PATTERN.search(written) is not None
+        if holds_secret(name) or (is_reference and is_credential_field(name)):
+            _note_credential(written, resolved)
+    return resolved
+
+
+def _user_names(fields: Mapping[str, Any]) -> set[str]:
+    """The user names among ``fields``: ``username``, ``user``, ``schema_registry_username``."""
+    return {
+        value
+        for name, value in fields.items()
+        if isinstance(value, str) and name.lower().rpartition("_")[2] in ("user", "username")
+    }
+
+
+def note_entered(  # REQ-2087
+    fields: Mapping[str, Any],
+    *,
+    all_secret: bool = False,
+    stored: bool = False,
+    beside: Mapping[str, Any] | None = None,
+) -> None:
+    """Hand central redaction each secret typed into a form's ``fields`` (:func:`holds_secret`),
+    once the caller is known to hold the right the form needs and before anything is done with
+    them. A reference holds none: what it names is matched from where it resolves. ``all_secret``:
+    every field is one, whatever its name. ``stored``: they are read back from where a form's were
+    kept, and are in use. A password that is also a user name of the form's is said to be one, as it
+    is then replaced only where a credential stands: ``beside`` holds the form's fields that are no
+    secrets, where ``fields`` has only those that are."""
+    from provisa.security.redaction import note_secret_value, note_typed_value
+
+    note = note_secret_value if stored else note_typed_value
+    users = _user_names({**fields, **(beside or {})})
+    for name, value in fields.items():
+        if not isinstance(value, str) or _SECRET_PATTERN.search(value):
+            continue
+        if all_secret or holds_secret(name):
+            note("credential", value, is_user_name=value in users)
 
 
 def expand_scope(value: str) -> str:  # REQ-1622
@@ -267,7 +360,8 @@ async def resolve_api_key_field(value: str | None) -> str | None:  # REQ-1827
         return await _resolve_reference(raw)
     from provisa.security.redaction import note_secret_value
 
-    note_secret_value(f"env:{value}", raw)  # REQ-1557: an API key is a credential
+    # REQ-1557: an API key is a credential; the server's environment gave it, so no org owns it.
+    note_secret_value(f"env:{value}", raw, platform=True)
     return raw
 
 
@@ -285,24 +379,17 @@ def resolve_secret_name(name: str) -> str:  # REQ-2104
 def resolve_secrets_in_dict(data: dict) -> dict:  # REQ-251, REQ-320
     """Recursively resolve secret references in a dict. A value under a credential's field name
     (:func:`is_credential_field`) is resolved as one (``resolve_secrets``'s ``credential``)."""
-
-    def _text(key: object, written: str) -> str:
-        resolved = resolve_secrets(written)
-        if isinstance(key, str) and is_credential_field(key):
-            _note_env_values(written, resolved)
-        return resolved
-
     result = {}
     for key, value in data.items():
         if isinstance(value, str):
-            result[key] = _text(key, value)
+            result[key] = _resolve_field(key, value)
         elif isinstance(value, dict):
             result[key] = resolve_secrets_in_dict(value)
         elif isinstance(value, list):
             result[key] = [
                 resolve_secrets_in_dict(item)
                 if isinstance(item, dict)
-                else _text(key, item)
+                else _resolve_field(key, item)
                 if isinstance(item, str)
                 else item
                 for item in value

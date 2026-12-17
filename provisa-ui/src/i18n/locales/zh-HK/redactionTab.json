@@ -10,6 +10,7 @@
     "automaticTitle": "自動塗黑的密鑰",
     "automaticHelp": "本組織保管庫中的密鑰及其模型引用的每個密鑰，只顯示名稱。為個別使用者解析的值會在使用時加入（目前 {{count}} 個）。",
     "builtinTitle": "內置模式",
+    "credentialField": "位於憑證位置的內容：密碼或密鑰欄位名稱之後、地址的使用者部分，或 Basic 授權值中。",
     "none": "無",
     "name": "名稱",
     "value": "模式或參照",

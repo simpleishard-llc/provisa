@@ -60,6 +60,7 @@ from provisa.federation.pg_quoting import (
     pg_lit,
 )
 from provisa.federation.sql_nodes import table_function
+from provisa.security.redaction import note_live_credential
 
 if TYPE_CHECKING:
     from provisa.core.models import Source
@@ -634,9 +635,9 @@ class DuckDBMssqlConnector(_DuckDBExtensionConnector):  # REQ-899
                 "attach": attach(dsn, alias, attach_option("TYPE", "mssql")),
                 "raw_alias": alias,
             }
-        from provisa.core.secrets import resolve_secrets
+        from provisa.core.secrets import resolve_secret_fields
 
-        hints = {k: resolve_secrets(v) for k, v in source.federation_hints.items()}
+        hints = resolve_secret_fields(source.federation_hints)
         secret = f"az_{source.id}"
         if hints.get("tenant_id") and hints.get("client_id") and hints.get("client_secret"):
             provider: list[tuple[str, Any]] = [
@@ -1820,6 +1821,7 @@ def _resolve_biglake_metadata_location(source: Source) -> str:
     else:
         credentials, _ = google.auth.default(scopes=scopes)
     credentials.refresh(google.auth.transport.requests.Request())
+    note_live_credential("cloud_token", credentials.token, holder=f"biglake {source.id}")
 
     # BigLake Metastore's Iceberg REST Catalog implements the Apache Iceberg REST spec's
     # LoadTable endpoint; the response's "metadata-location" is the table's current metadata pointer.

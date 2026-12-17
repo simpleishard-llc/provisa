@@ -82,6 +82,7 @@ async def _log(db, encryption):
         user_id="alice",
         role_id="admin",
         query_text=_QUERY,
+        language="sql",
         table_ids=["1"],
         table_names=["src.public.1"],
         source="graphql",

@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from provisa.core.secrets import resolve_secrets
+from provisa.security.redaction import note_live_credential
 
 #: The catalog a source reads when it names none.
 DEFAULT_CATALOG = "AwsDataCatalog"
@@ -68,6 +69,8 @@ def athena_client(source: Any) -> Any:
         assumed = session.client("sts").assume_role(
             RoleArn=role_arn, RoleSessionName=f"provisa-{source.id}"[:64]
         )["Credentials"]
+        for name in ("SecretAccessKey", "SessionToken"):
+            note_live_credential("cloud_key", assumed[name], holder=f"{source.id} {name}")
         session = boto3.Session(
             aws_access_key_id=assumed["AccessKeyId"],
             aws_secret_access_key=assumed["SecretAccessKey"],

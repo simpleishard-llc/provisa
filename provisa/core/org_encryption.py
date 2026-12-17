@@ -84,6 +84,9 @@ def decode_key(key_b64: str) -> bytes:
     Refuses anything that is not exactly ``KEY_BYTES``: a short key is a weak key, and a long one
     means the caller pasted something that is not a key at all.
     """
+    from provisa.security.redaction import note_secret_value
+
+    note_secret_value("org_key", key_b64)
     try:
         raw = base64.b64decode(key_b64, validate=True)
     except Exception as exc:  # noqa: BLE001 - any decode failure is the same answer to the caller
