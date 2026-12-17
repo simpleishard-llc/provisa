@@ -1135,6 +1135,11 @@
       "role_required": "Geef de rol op waarmee de berichten worden gelezen",
       "sign_in_required": "Meld u aan om kanalen te gebruiken",
       "statement_required": "Een bericht bevat de instructie die het heeft uitgevoerd"
+    },
+    "reference_library": {
+      "collection_in_use": "Map of repository {{collection}} wordt gebruikt door {{names}}",
+      "collection_not_found": "De referentiebibliotheek bevat geen map of repository {{collection}}",
+      "scan_running": "{{title}} wordt nu gescand; scan het opnieuw zodra die scan is afgelopen"
     }
   }
 }

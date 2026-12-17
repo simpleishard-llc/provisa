@@ -19,7 +19,8 @@ const BASE = `${API_BASE}/admin/reference-library/documents`;
 const TERMS = `${API_BASE}/admin/reference-library/terms`;
 
 export type DocumentStatus = "proposed" | "kept";
-export type SourceKind = "file" | "url";
+/** REQ-2389: `folder` and `github` are files of a folder or repository (`collection_id`). */
+export type SourceKind = "file" | "url" | "folder" | "github";
 /** Where a document's background job has got to. Citations and assistants use a ready one. */
 export type IndexStatus = "indexing" | "ready" | "failed";
 
@@ -46,6 +47,9 @@ export interface LibraryDocument {
   added_at: string;
   refreshed_at: string | null;
   replaced_at: string | null;
+  /** REQ-2389: the folder or repository the document is a file of, and its path there. */
+  collection_id: number | null;
+  member_path: string | null;
 }
 
 export interface LibraryPassage {
@@ -311,4 +315,105 @@ export async function unciteForTerm(termId: number, c: TermDocumentCitation): Pr
     await fetch(`${TERMS}/${termId}/citations?${params.toString()}`, send("DELETE")),
     "Remove a citation",
   );
+}
+
+// REQ-2389: folders and GitHub repositories, each matching file a library document.
+
+const COLLECTIONS = `${API_BASE}/admin/reference-library/collections`;
+
+/** Where a folder's or repository's background scan has got to. */
+export type ScanStatus = "scanning" | "ready" | "failed";
+
+/** A file a scan could not take, with why. */
+export interface ScanSkip {
+  path: string;
+  reason: string;
+}
+
+export interface ScanReport {
+  added: number;
+  changed: number;
+  unchanged: number;
+  retired: number;
+  skipped: ScanSkip[];
+  to_read: number;
+  read: number;
+}
+
+export interface LibraryCollection {
+  id: number;
+  title: string;
+  source_kind: "folder" | "github";
+  /** A folder's files source, and its path under the source's directory. */
+  source_id: string | null;
+  /** A folder's path under its source; a repository's address. */
+  root: string;
+  ref: string | null;
+  /** A secret reference, never a token. */
+  token: string | null;
+  glob: string;
+  exclude_dirs: string[];
+  domains: string[];
+  last_commit: string | null;
+  added_by: string | null;
+  added_at: string;
+  scan_status: ScanStatus;
+  scan_error: string | null;
+  scanned_at: string | null;
+  scan_report: ScanReport | null;
+  documents: number;
+}
+
+export interface LibraryCollectionDetail extends LibraryCollection {
+  document_list: LibraryDocument[];
+}
+
+/** A folder or repository to add; an empty glob or excluded list takes the server's default. */
+export type NewCollection =
+  | {
+      kind: "folder";
+      source_id: string;
+      root: string;
+      glob?: string;
+      exclude_dirs?: string[];
+      domains: string[];
+    }
+  | {
+      kind: "github";
+      repository: string;
+      ref?: string;
+      token?: string;
+      glob?: string;
+      exclude_dirs?: string[];
+      domains: string[];
+    };
+
+/** What a new folder or repository is read with when its glob and excluded directories are left
+ * as they are. */
+export interface CollectionDefaults {
+  glob: string;
+  exclude_dirs: string[];
+}
+
+export async function fetchCollections(): Promise<{
+  collections: LibraryCollection[];
+  defaults: CollectionDefaults;
+}> {
+  return ok(await fetch(COLLECTIONS), "Folders and repositories");
+}
+
+export async function fetchCollection(id: number): Promise<LibraryCollectionDetail> {
+  return ok(await fetch(`${COLLECTIONS}/${id}`), "Folder or repository");
+}
+
+export async function addLibraryCollection(c: NewCollection): Promise<LibraryCollection> {
+  return ok(await fetch(COLLECTIONS, send("POST", c)), "Add folder or repository");
+}
+
+export async function rescanLibraryCollection(id: number): Promise<LibraryCollection> {
+  return ok(await fetch(`${COLLECTIONS}/${id}/rescan`, send("POST")), "Rescan");
+}
+
+export async function removeLibraryCollection(id: number): Promise<void> {
+  await ok(await fetch(`${COLLECTIONS}/${id}`, send("DELETE")), "Remove folder or repository");
 }

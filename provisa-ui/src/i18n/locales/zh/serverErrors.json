@@ -1135,6 +1135,11 @@
       "role_required": "请指定用于读取帖子的角色",
       "sign_in_required": "登录后才能使用频道",
       "statement_required": "帖子需包含其运行的语句"
+    },
+    "reference_library": {
+      "collection_in_use": "文件夹或存储库 {{collection}} 正被 {{names}} 使用",
+      "collection_not_found": "参考库中没有文件夹或存储库 {{collection}}",
+      "scan_running": "{{title}} 正在扫描；请在该扫描结束后重新扫描"
     }
   }
 }
