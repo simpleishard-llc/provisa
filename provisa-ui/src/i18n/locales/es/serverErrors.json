@@ -644,7 +644,9 @@
       "federation_role_unknown": "El rol de federación '{{role}}' no es un rol de esta organización",
       "columns_unknown_key": "No es un ajuste de columnas: {{fields}}",
       "default_read_roles_invalid": "Los roles de lectura predeterminados deben ser una lista de ids de rol",
-      "default_read_roles_unknown": "No es un rol de esta organización: {{roles}}"
+      "default_read_roles_unknown": "No es un rol de esta organización: {{roles}}",
+      "approval_hook_remember": "Las aprobaciones recordadas ({{field}}) admiten 0 (desactivado) o un número de segundos de 1 a 60.",
+      "approval_hook_not_configured": "No hay ningún hook de aprobación configurado (auth.approval_hook), así que no hay aprobaciones que recordar."
     },
     "setup": {
       "admin_credentials_required": "admin_username y admin_password son obligatorios",

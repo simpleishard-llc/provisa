@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from provisa.lineage.graph import LineageGraph
+from provisa.lineage.graph import Edge, LineageGraph
 
 VIEW = "view"
 COMMAND = "command"
@@ -35,14 +35,25 @@ class FoldedEdge:
     target_column: str
     via: str  # the deriving view's relation, or the writing command's name
     via_kind: str  # VIEW or COMMAND
+    # REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): the output is this one input passed through
+    # unchanged -- every step a bare column reference, and no other input, literal or call -- so
+    # the view is not where the value originates.
+    passthrough: bool = False
+
+
+def _identity(edge: Edge) -> bool:
+    """Whether ``edge`` carries its source unchanged: a bare column reference (or a step with no
+    expression of its own, a relation's column read through)."""
+    return all(op.kind == "identity" for op in edge.ops)
 
 
 def fold(graph: LineageGraph, via: str, via_kind: str) -> set[FoldedEdge]:
     """Every (input column, output column) pair of one view's or command's graph: each output
-    joined to each column it is computed from that nothing in the graph computes."""
-    upstream: dict[str, list[str]] = {}
+    joined to each column it is computed from that nothing in the graph computes, marked as a
+    pass-through when the output is that one column unchanged."""
+    upstream: dict[str, list[Edge]] = {}
     for edge in graph.edges:
-        upstream.setdefault(edge.target, []).append(edge.source)
+        upstream.setdefault(edge.target, []).append(edge)
     out: set[FoldedEdge] = set()
     for output in graph.outputs:
         target = graph.nodes[output]
@@ -50,8 +61,13 @@ def fold(graph: LineageGraph, via: str, via_kind: str) -> set[FoldedEdge]:
         assert target.relation is not None, output
         seen: set[str] = set()
         stack = list(upstream.get(output, []))
+        unchanged = True
+        computed = False  # a literal or a call read on the way: no input to name, a value made
+        inputs: set[tuple[str, str]] = set()
         while stack:
-            node_id = stack.pop()
+            edge = stack.pop()
+            unchanged = unchanged and _identity(edge)
+            node_id = edge.source
             if node_id in seen:
                 continue
             seen.add(node_id)
@@ -62,10 +78,14 @@ def fold(graph: LineageGraph, via: str, via_kind: str) -> set[FoldedEdge]:
             node = graph.nodes[node_id]
             # A literal or a function call reads no column: there is no input to name.
             if node.relation is None or node.kind == "command":
+                computed = True
                 continue
+            inputs.add((node.relation, node.column))
+        passthrough = unchanged and not computed and len(inputs) == 1
+        for relation, column in inputs:
             out.add(
                 FoldedEdge(
-                    node.relation, node.column, target.relation, target.column, via, via_kind
+                    relation, column, target.relation, target.column, via, via_kind, passthrough
                 )
             )
     return out

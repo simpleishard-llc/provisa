@@ -644,7 +644,9 @@
       "federation_role_unknown": "De federatierol '{{role}}' is geen rol van deze organisatie",
       "columns_unknown_key": "Geen kolominstelling: {{fields}}",
       "default_read_roles_invalid": "Standaard leesrollen moeten een lijst van rol-id's zijn",
-      "default_read_roles_unknown": "Geen rol van deze organisatie: {{roles}}"
+      "default_read_roles_unknown": "Geen rol van deze organisatie: {{roles}}",
+      "approval_hook_remember": "Onthouden goedkeuringen ({{field}}) nemen 0 (uit) of een aantal seconden van 1 tot 60.",
+      "approval_hook_not_configured": "Er is geen goedkeuringshook geconfigureerd (auth.approval_hook), dus er zijn geen goedkeuringen om te onthouden."
     },
     "setup": {
       "admin_credentials_required": "admin_username en admin_password vereist",

@@ -34,6 +34,8 @@
     "overCapDomains": "Выбрать домены",
     "overCapFilter": "Фильтр",
     "includeParameterized": "Включить таблицы с параметрами",
-    "parameterizedHidden": "Скрыто таблиц с параметрами: {{n}}"
+    "parameterizedHidden": "Скрыто таблиц с параметрами: {{n}}",
+    "includeViews": "Включить представления",
+    "viewsHidden": "Скрыто представлений: {{n}}"
   }
 }

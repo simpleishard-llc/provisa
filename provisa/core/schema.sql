@@ -1892,8 +1892,12 @@ CREATE TABLE IF NOT EXISTS lineage_edges (
     source_table_id    INTEGER,
     source_column_name TEXT,
     target_table_id    INTEGER,
-    target_column_name TEXT
+    target_column_name TEXT,
+    -- REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): the target is the source passed through
+    -- unchanged (provisa.lineage.edges.fold), so the view is not where the value originates.
+    passthrough        BOOLEAN NOT NULL DEFAULT FALSE
 );
+ALTER TABLE lineage_edges ADD COLUMN IF NOT EXISTS passthrough BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- REQ-2229: what OpenLineage events reported: one row per dataset of a job's latest run. Kept apart
 -- from lineage_edges, which each model build replaces whole.
