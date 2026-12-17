@@ -1110,6 +1110,10 @@
       "run_started": "L'embedding di {{column}} è stato avviato",
       "was_paused": "L'embedding di {{column}} è stato messo in pausa",
       "was_resumed": "L'embedding di {{column}} è stato ripreso"
+    },
+    "entity": {
+      "library_table_source": "La tabella {{table}} è una tabella di libreria, quindi la colonna {{column}} non può essere fonte di un'entità: non contiene record del termine.",
+      "library_grounding_only": "Il termine {{term}} è ancorato solo a tabelle di libreria ({{tables}}): non contengono suoi record, quindi non può essere un'entità. Ancoralo prima a una tabella che contiene i suoi record."
     }
   }
 }

@@ -8094,6 +8094,8 @@
   "it/serverErrors.json::serverErrors.entitlements.role_not_found": "Role {{role_id}} was not found.",
   "it/serverErrors.json::serverErrors.entitlements.role_out_of_reach": "Role {{role_id}} is outside the roles you administer.",
   "it/serverErrors.json::serverErrors.entitlements.unknown_kind": "{{kind}} is not a kind of entitlement list.",
+  "it/serverErrors.json::serverErrors.entity.library_grounding_only": "Term {{term}} is grounded only on library tables ({{tables}}): they hold no records of it, so it cannot be an entity. Ground it to a table that holds its records first.",
+  "it/serverErrors.json::serverErrors.entity.library_table_source": "Table {{table}} is a library table, so column {{column}} cannot be an entity source: it holds no records of the term.",
   "it/serverErrors.json::serverErrors.environments.in_use": "{{env}} is still referred to by {{count}} item(s). Remove or change each one, then delete it again.",
   "it/serverErrors.json::serverErrors.environments.owner_not_member": "{{user}} created environment {{env}} but is not a member of {{org}}; acting in it as its owner requires membership.",
   "it/serverErrors.json::serverErrors.erd.database_unavailable": "The ERD layouts cannot be read: the database is unavailable",

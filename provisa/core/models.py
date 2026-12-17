@@ -1428,6 +1428,21 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
         expires_policy="hidden",  # a declaration about the column, not a countdown
         param_policy="optional",
     ),
+    # REQ-2282 (amended 2026-12-12, NL_TIMESTAMP): separate from the watermark column, which
+    # decides how a copy is refreshed. Its type and the one column per table it goes on are held
+    # to at every write (provisa.core.nl_timestamp).
+    Tag(
+        id="nl_timestamp",
+        description=(
+            "Column says when its row's text last changed — embedding reads only the rows past "
+            "it. A date and time column, at most one per table. It never changes a copy, a "
+            "subscription or a query"
+        ),
+        applies_to=["column"],
+        is_system=True,
+        reason_policy="hidden",  # the tag states its own purpose
+        expires_policy="hidden",  # a declaration about the column, not a countdown
+    ),
     # REQ-2179, REQ-2208 (amended 2026-12-16): ties a term to the library sections that define
     # it, one citation per section. Find terms puts it on each term it creates or matches from a
     # library document, citing each section whose passage defines the term
@@ -1444,21 +1459,6 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
         reason_policy="hidden",  # the cited sections are the reason
         expires_policy="hidden",  # a definition in a document is not a countdown
         requires_citation=True,  # an assignment that cites no section is reported as a gap
-    ),
-    # REQ-2282 (amended 2026-12-12, NL_TIMESTAMP): separate from the watermark column, which
-    # decides how a copy is refreshed. Its type and the one column per table it goes on are held
-    # to at every write (provisa.core.nl_timestamp).
-    Tag(
-        id="nl_timestamp",
-        description=(
-            "Column says when its row's text last changed — embedding reads only the rows past "
-            "it. A date and time column, at most one per table. It never changes a copy, a "
-            "subscription or a query"
-        ),
-        applies_to=["column"],
-        is_system=True,
-        reason_policy="hidden",  # the tag states its own purpose
-        expires_policy="hidden",  # a declaration about the column, not a countdown
     ),
 )
 
