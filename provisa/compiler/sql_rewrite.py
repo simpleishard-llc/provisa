@@ -612,6 +612,19 @@ def physical_relations(ctx: CompilationContext) -> dict[int, tuple[str, str, str
     return physical
 
 
+def _renamed_elsewhere(ctx: CompilationContext, physical: TableKey) -> bool:  # REQ-1366
+    """Whether ``physical``'s schema-only name ``(None, schema, table)`` is a key either lowering's
+    rename (:func:`_semantic_to_physical`, :func:`_semantic_to_catalog_physical`) addresses as
+    another table: another table's domain-qualified field or semantic name."""
+    _, schema, table = physical
+    schema_only: TableKey = (None, schema, table)
+    to_physical = context_derived(ctx, "semantic_to_physical", _semantic_to_physical)
+    to_catalog = context_derived(ctx, "semantic_to_catalog_physical", _semantic_to_catalog_physical)
+    return (schema_only in to_physical and to_physical[schema_only] != schema_only) or (
+        schema_only in to_catalog and to_catalog[schema_only] != physical
+    )
+
+
 def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # REQ-641, REQ-913
     """Qualify and quote all table references using CompilationContext, in place; the statement
     returned is ``tree``.
@@ -664,12 +677,15 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
                 and registered_name(f"{schema_q}.{table_q}", ranked.table_map) == table_id
                 and by_schema_name.get((schema_q.lower(), table_q.lower()))
                 == (catalog_q, schema_q, table_q)
+                and not _renamed_elsewhere(ctx, (catalog_q, schema_q, table_q))
             ):
                 # An unqualified name gains its schema only (REQ-641) where its (schema, table)
                 # is read as this table again: by governance's ranking, and by the catalog
                 # stages, which place a table by its (schema, table). One whose (schema, table)
                 # names another table there -- another domain's semantic name, another catalog's
                 # table -- or one outside the role's surface keeps the catalog it is read at.
+                # So does one either lowering's rename reads as another table: schema-only,
+                # "s"."t" is also another table's domain-qualified field name there.
                 catalog_q = None
         elif db:
             # Already schema-qualified — just ensure quoting
