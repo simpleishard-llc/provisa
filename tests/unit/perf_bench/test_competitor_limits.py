@@ -554,6 +554,14 @@ def test_every_competitor_gets_the_same_memory_limit_and_no_swap() -> None:
     assert all(s["labels"] == {"com.provisa.benchlimits": "1"} for s in services.values())
 
 
+def test_each_node_server_is_given_its_pool_for_one_request_at_a_time() -> None:
+    ports = {"postgresql": 1, **{p: i + 2 for i, p in enumerate(cc.PRODUCTS)}}
+    services = cl.compose_services(ports, "16g")["services"]
+    for p in ("postgraphile", "apollo"):
+        assert services[p]["environment"]["BENCH_POOL_MAX"] == str(cl.NODE_POOL_MAX)
+    assert "BENCH_POOL_MAX" not in services["hasura"]["environment"]
+
+
 def test_constellation_reads_the_benchs_own_copy_of_the_metadata() -> None:
     ports = {"postgresql": 1, **{p: i + 2 for i, p in enumerate(cc.PRODUCTS)}}
     service = cl.compose_services(ports, "16g")["services"]["constellation"]

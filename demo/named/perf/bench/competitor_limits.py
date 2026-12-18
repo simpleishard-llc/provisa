@@ -610,6 +610,12 @@ PG_SHOWN = (
 )
 
 
+# The Node servers (PM2 cluster mode, REQ-2396 amended 81c82cd1a7) require each instance's pool size
+# (BENCH_POOL_MAX). The probe sends one request at a time, which takes one connection.
+NODE_SERVERS = ("postgraphile", "apollo")
+NODE_POOL_MAX = 2
+
+
 # Constellation's copy of the bench's Hasura metadata, in the directory layout it reads.
 CONSTELLATION_METADATA = "bench/competitors/constellation/metadata"
 
@@ -639,6 +645,8 @@ def compose_services(ports: Mapping[str, int], mem_limit: str) -> dict[str, Any]
         if name != "postgresql":
             svc["mem_limit"] = mem_limit
             svc["memswap_limit"] = mem_limit
+        if name in NODE_SERVERS:
+            svc["environment"]["BENCH_POOL_MAX"] = str(NODE_POOL_MAX)
         if name == "apollo":
             # relate.mjs adds the relations of the datasets loaded: this stack loads the TLC tables
             svc["environment"]["BENCH_DATASETS"] = "tlc"
