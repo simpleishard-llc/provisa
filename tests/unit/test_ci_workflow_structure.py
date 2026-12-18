@@ -1624,10 +1624,20 @@ _RELEASE_ATTACH_ARTIFACTS = {
 }
 
 
+#: REQ-1989 (amended 2026-12-17): the attach job is a reusable workflow, called by build-dmg.yml
+#: and dispatched by hand for a release whose tag holds a build-dmg.yml that attaches nothing (518).
+_RELEASE_ATTACH_WORKFLOW = _RELEASE_WORKFLOWS / "release-attach-from-run.yml"
+
+
+def _attach_workflow() -> dict:
+    assert _RELEASE_ATTACH_WORKFLOW.is_file(), f"{_RELEASE_ATTACH_WORKFLOW.name} is missing"
+    return yaml.safe_load(_RELEASE_ATTACH_WORKFLOW.read_text())
+
+
 def _attach_job() -> dict:
-    jobs = yaml.safe_load(_RELEASE.read_text())["jobs"]
-    assert _RELEASE_ATTACH in jobs, f"build-dmg.yml has no {_RELEASE_ATTACH} job"
-    return jobs[_RELEASE_ATTACH]
+    jobs = _attach_workflow()["jobs"]
+    assert list(jobs) == ["attach"], list(jobs)
+    return jobs["attach"]
 
 
 def _attach_step() -> dict:
@@ -1635,8 +1645,54 @@ def _attach_step() -> dict:
     return step
 
 
+def _undraft_step() -> dict:
+    [step] = [s for s in _attach_job()["steps"] if "CHANNEL" in s.get("env", {})]
+    return step
+
+
+def _channel_rule(run: str) -> list[str]:
+    """The ``case "$CHANNEL"`` block of a step's script, line by line."""
+    lines = [line.strip() for line in run.splitlines()]
+    start = lines.index('case "$CHANNEL" in')
+    return lines[start : lines.index("esac", start) + 1]
+
+
 def _required_assets(env: dict, outputs: str) -> list[str]:
     return [line.strip() for line in env["REQUIRED"].replace(outputs, "META.").splitlines() if line]
+
+
+def test_the_attach_workflow_is_both_called_and_dispatchable():
+    """Maintainer 2026-12-17: "Never ever build local and transfer to GitHub." 518's tag holds a
+    build-dmg.yml whose publish_from_run attaches nothing, so the attach job is its own workflow,
+    dispatched on main for such a release with the version, its build run and publish (REQ-1989)."""
+    triggers = _attach_workflow()[True]  # PyYAML reads the "on" key as True
+    assert set(triggers) == {"workflow_call", "workflow_dispatch"}
+    for trigger in ("workflow_call", "workflow_dispatch"):
+        inputs = triggers[trigger]["inputs"]
+        assert set(inputs) == {"version", "run_id", "publish"}, trigger
+        assert inputs["version"]["type"] == "string" and inputs["version"]["required"] is True
+        assert inputs["run_id"]["type"] == "string" and inputs["run_id"]["required"] is True
+        assert inputs["publish"]["type"] == "boolean" and inputs["publish"]["default"] is False
+        assert "required" not in inputs["publish"] or inputs["publish"]["required"] is False
+    job = _attach_job()
+    assert job["permissions"] == {"contents": "write", "actions": "read"}
+    assert _attach_step()["env"]["RUNS"] == "${{ inputs.run_id }}"
+
+
+def test_the_attach_workflow_undrafts_only_on_publish_by_the_undraft_channel_rule():
+    """publish true undrafts the release once the attach step proved the draft complete, marked
+    latest or not by the very rule release-publish.yml's undraft applies (REQ-1989)."""
+    steps = _attach_job()["steps"]
+    undraft = _undraft_step()
+    assert steps.index(undraft) == steps.index(_attach_step()) + 1 == len(steps) - 1
+    assert undraft["if"] == "inputs.publish"
+    assert undraft["env"]["TAG"] == "${{ inputs.version }}"
+    assert undraft["env"]["CHANNEL"] == "${{ steps.meta.outputs.channel }}"
+    publish = yaml.safe_load((REPO / ".github/workflows/release-publish.yml").read_text())
+    [verify] = [
+        s for s in publish["jobs"]["publish-release"]["steps"] if "CHANNEL" in s.get("env", {})
+    ]
+    assert _channel_rule(undraft["run"]) == _channel_rule(verify["run"])
 
 
 def test_a_publish_from_run_release_attaches_the_earlier_runs_assets_before_anything_leaves():
@@ -1647,16 +1703,32 @@ def test_a_publish_from_run_release_attaches_the_earlier_runs_assets_before_anyt
     publication needs it, and it needs the full set green (REQ-1989, amended 2026-12-17)."""
     workflow = yaml.safe_load(_RELEASE.read_text())
     jobs = workflow["jobs"]
-    job = _attach_job()
-    assert job["if"] == (
+    caller = jobs[_RELEASE_ATTACH]
+    assert caller["if"] == (
         _RELEASE_PUBLISH_JOB
         + " && inputs.publish_from_run != ''"
         + _RELEASE_GATE_GREEN
         + _RELEASE_SOURCE_GREEN
         + " }}"
     )
-    assert set(job["needs"]) == {_RELEASE_FULL_SET, _RELEASE_SOURCE}
-    assert job["permissions"] == {"contents": "write", "actions": "read"}
+    assert set(caller["needs"]) == {_RELEASE_FULL_SET, _RELEASE_SOURCE}
+    assert caller["permissions"] == {"contents": "write", "actions": "read"}
+    assert caller["uses"] == "./.github/workflows/release-attach-from-run.yml"
+    # The orchestrator undrafts later (release-publish.yml), after PyPI and the images.
+    assert set(caller["with"]) == {"version", "run_id", "publish"}
+    assert caller["with"]["version"] == "${{ inputs.version }}"
+    assert caller["with"]["publish"] is False
+    runs = dict(
+        line.strip().split("=", 1) for line in caller["with"]["run_id"].splitlines() if line.strip()
+    )
+    assert runs == {
+        "prebuilt": f"${{{{ needs.{_RELEASE_SOURCE}.outputs.installed }}}}",
+        **{
+            leg: f"${{{{ needs.{_RELEASE_SOURCE}.outputs.{leg} }}}}"
+            for leg in _RELEASE_ATTACHED_LEGS
+        },
+    }
+    job = _attach_job()
     uses = [s.get("uses") for s in job["steps"] if s.get("uses")]
     assert uses == [
         "actions/checkout@v4",
@@ -1670,14 +1742,6 @@ def test_a_publish_from_run_release_attaches_the_earlier_runs_assets_before_anyt
     step = _attach_step()
     env = step["env"]
     assert env["TAG"] == "${{ inputs.version }}" and env["GH_TOKEN"] == "${{ github.token }}"
-    runs = dict(line.strip().split("=", 1) for line in env["RUNS"].splitlines() if line.strip())
-    assert runs == {
-        "prebuilt": f"${{{{ needs.{_RELEASE_SOURCE}.outputs.installed }}}}",
-        **{
-            leg: f"${{{{ needs.{_RELEASE_SOURCE}.outputs.{leg} }}}}"
-            for leg in _RELEASE_ATTACHED_LEGS
-        },
-    }
     artifacts: dict[str, set[str]] = {}
     for line in env["ARTIFACTS"].splitlines():
         if line.strip():
@@ -1746,6 +1810,8 @@ def _fake_gh(tmp: Path) -> Path:
         "elif a[:2] == ['release', 'upload']:\n"
         "    with assets.open('a') as f:\n"
         "        f.write(pathlib.Path(a[3]).name + '\\n')\n"
+        "elif a[:2] == ['release', 'edit']:\n"
+        "    pass\n"
         "else:\n"
         "    sys.exit('unexpected gh ' + ' '.join(a))\n"
     )
@@ -1753,8 +1819,10 @@ def _fake_gh(tmp: Path) -> Path:
     return bin_dir
 
 
-def _run_attach(tmp: Path, required: list[str], runs: dict[str, str], artifacts: str):
+def _run_attach(tmp: Path, required: list[str], runs: dict[str, str] | str, artifacts: str):
     step = _attach_step()
+    if isinstance(runs, dict):
+        runs = "\n".join(f"{leg}={run}" for leg, run in runs.items())
     bin_dir = _fake_gh(tmp)
     (tmp / "temp").mkdir()
     return subprocess.run(  # nosec B603 B607 - the step's own script, a fixed bash argv
@@ -1764,7 +1832,7 @@ def _run_attach(tmp: Path, required: list[str], runs: dict[str, str], artifacts:
             "RUNNER_TEMP": str(tmp / "temp"),
             "GH_REPO": "o/r",
             "TAG": "v9.9.9-alpha.1",
-            "RUNS": "\n".join(f"{leg}={run}" for leg, run in runs.items()),
+            "RUNS": runs,
             "ARTIFACTS": artifacts,
             "REQUIRED": "\n".join(required),
         },
@@ -1820,6 +1888,47 @@ def test_the_attach_step_fails_when_the_draft_lacks_a_required_asset(tmp_path):
     assert result.returncode != 0
     assert "::error::artifact jdbc-jar of run 11 (packages) has expired" in result.stdout
     assert "lacks j.jar" in result.stdout
+
+
+def test_the_attach_step_takes_every_legs_artifacts_from_one_run_id_alone(tmp_path):
+    """Dispatched by hand (518): run_id is one build run, and every leg's artifacts come from it."""
+    (tmp_path / "assets").write_text("")
+    _artifact(tmp_path, "50121581570", "linux-dist", "P-linux.AppImage")
+    _artifact(tmp_path, "50121581570", "jdbc-jar", "j.jar")
+    result = _run_attach(
+        tmp_path,
+        ["P-linux.AppImage", "j.jar"],
+        " 50121581570\n",
+        "linux linux-dist\npackages jdbc-jar\n",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (tmp_path / "assets").read_text().splitlines() == ["P-linux.AppImage", "j.jar"]
+
+
+@pytest.mark.parametrize(
+    ("channel", "edit"),
+    [
+        ("alpha", "release edit v9.9.9-alpha.1 --draft=false --prerelease=false --latest"),
+        ("stable", "release edit v9.9.9-alpha.1 --draft=false --prerelease=false --latest"),
+        ("rc", "release edit v9.9.9-alpha.1 --draft=false --prerelease --latest=false"),
+    ],
+)
+def test_the_undraft_step_marks_the_release_by_its_channel(tmp_path, channel, edit):
+    bin_dir = _fake_gh(tmp_path)
+    result = subprocess.run(  # nosec B603 B607 - the step's own script, a fixed bash argv
+        ["bash", "-e", "-c", _undraft_step()["run"]],
+        env={
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "GH_REPO": "o/r",
+            "TAG": "v9.9.9-alpha.1",
+            "CHANNEL": channel,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (tmp_path / "log").read_text().splitlines() == [edit]
 
 
 def test_the_attach_step_fails_on_a_leg_with_no_run(tmp_path):
