@@ -28,7 +28,7 @@ import pytest
 import sqlglot
 
 from provisa.compiler import stage2
-from provisa.compiler.rls import HIDDEN, PLAIN, MemberReads, as_rule
+from provisa.compiler.rls import HIDDEN, PLAIN, MemberReads, RuleNameUnanswered, as_rule, read_rule
 from provisa.compiler.sql_rewrite import read_document_paths
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.fakes import digest as digest_mod
@@ -146,3 +146,101 @@ def test_a_member_flag_subquery_reads_the_rows_path_column_at_its_path(con, rule
     governed = apply_governance(sql, gov)
     rows = _run(con, governed)
     assert [r[0] for r in rows] == [1, 2, 3] and rows[1][1] is None, governed
+
+
+# -- refusals name what the author wrote, on the write route too (REQ-266) ----------------------
+
+_ORDERS, _CELLS = 1, 2
+
+
+def _orders_gov(rule: str, columns: tuple[str, ...] = ("id", "custId")) -> GovernanceContext:
+    gov = GovernanceContext()
+    gov.role_id = "customer"
+    gov.can_write = True
+    gov.table_map = {
+        "public.orders": _ORDERS,
+        "orders": _ORDERS,
+        "public.cells": _CELLS,
+        "cells": _CELLS,
+    }
+    gov.full_names = {_ORDERS: ("public", "orders"), _CELLS: ("public", "cells")}
+    gov.all_columns = {
+        _ORDERS: [(c, "varchar" if c != "id" else "integer") for c in columns],
+        _CELLS: [("id", "integer"), ("fare", "integer")],
+    }
+    gov.pk_columns = {_ORDERS: ["id"], _CELLS: ["id"]}
+    every = {
+        "columns": list(columns),
+        "rows": None,
+        "check": None,
+        "presets": [],
+        "role": "customer",
+    }
+    gov.write_grants = {_ORDERS: {op: {**every, "operation": op} for op in ("update", "delete")}}
+    gov.rls_rules = {_ORDERS: read_rule(rule)}
+    gov.write_rules = {}
+    gov.write_ops = {_ORDERS: frozenset({"update", "delete"})}
+    gov.write_returns_rows = {_ORDERS: True}
+    gov.write_refused_forms = {_ORDERS: frozenset()}
+    return gov
+
+
+_MISSPELT = {
+    "a bare name a relation answers in another case": (
+        'EXISTS (SELECT 1 FROM public.cells c WHERE FARE = 10 AND c.id = orders."custId")'
+    ),
+    "a qualified name in another case": (
+        'EXISTS (SELECT 1 FROM public.cells c WHERE c.FARE = 10 AND c.id = orders."custId")'
+    ),
+    "an unaliased relation's name in another case": (
+        'EXISTS (SELECT 1 FROM public.cells WHERE cells.FARE = 10 AND cells.id = orders."custId")'
+    ),
+}
+
+
+@pytest.mark.parametrize("rule", list(_MISSPELT))
+@pytest.mark.parametrize(
+    "sql",
+    ["SELECT id FROM public.orders", "DELETE FROM public.orders AS o WHERE o.id > 0"],
+    ids=["read", "write"],
+)
+def test_a_refusal_on_any_route_quotes_the_rule_as_written_and_says_what_it_can_write(sql, rule):
+    """The write route reads each relation of the rule under ``_provisa_rule_N``
+    (``write_admission._own_relations_reserved``); a refusal quotes the rule as its author wrote
+    it and says what to write -- never a reserved name, which no rule may carry (REQ-266)."""
+    with pytest.raises(RuleNameUnanswered) as refused:
+        apply_governance(sql, _orders_gov(_MISSPELT[rule]), session_vars={})
+    assert "_provisa_" not in str(refused.value), str(refused.value)
+
+
+def test_a_refusal_of_a_row_column_inside_a_subquery_says_what_to_write():
+    rule = "EXISTS (SELECT 1 FROM public.cells c WHERE c.fare = 10 AND c.id = orders.nope)"
+    with pytest.raises(RuleNameUnanswered) as refused:
+        apply_governance("SELECT id FROM public.orders", _orders_gov(rule), session_vars={})
+    assert "Write" in str(refused.value) or "Qualify" in str(refused.value), str(refused.value)
+
+
+# -- the importer writes each column so PostgreSQL reads it as that column (REQ-041, REQ-263) ---
+
+_KEYWORD_DDL = """
+CREATE SCHEMA IF NOT EXISTS public;
+CREATE TABLE public.orders(id INT, "{col}" VARCHAR);
+INSERT INTO public.orders VALUES (1, 'u1'), (2, 'u2');
+"""
+
+
+@pytest.mark.parametrize("col", ["current_user", "session_user", "from", "desc", "end"])
+def test_an_imported_rule_on_a_column_named_like_a_keyword_reads_that_column(col):
+    """A Hasura column may be named as a SQL keyword or a niladic function. Written bare,
+    ``current_user = 'u1'`` compares the engine's login role, and ``from = 'u1'`` does not parse:
+    the importer quotes such a name, so the rule reads the column -- order 1 alone."""
+    from provisa.import_shared.filters import bool_expr_to_sql
+
+    rule = bool_expr_to_sql({col: {"_eq": "u1"}}, table="orders", row="orders")
+    governed = apply_governance(
+        "SELECT id FROM public.orders", _orders_gov(rule, ("id", col)), session_vars={}
+    )
+    with duckdb.connect() as c:
+        c.execute(_KEYWORD_DDL.format(col=col))
+        rows = c.execute(sqlglot.transpile(governed, read="postgres", write="duckdb")[0]).fetchall()
+    assert rows == [(1,)], governed
