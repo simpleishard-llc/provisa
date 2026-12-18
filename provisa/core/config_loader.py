@@ -1888,7 +1888,7 @@ async def _row_rule_targets(  # REQ-1676, REQ-1384, REQ-1679
         parents = parent_map(await domain_repo.list_all(conn))
         return domain_rule_targets(rule.domain_id, registry, parents)
     assert rule.table_id is not None  # rls_repo.upsert has refused a rule with no target
-    named = await table_repo.find_by_table_name(conn, rule.table_id)
+    named = await rls_repo.rule_table(conn, rule)
     assert named is not None  # rls_repo.upsert has refused a table that is not registered
     table = await table_repo.get(conn, named["id"])
     assert table is not None

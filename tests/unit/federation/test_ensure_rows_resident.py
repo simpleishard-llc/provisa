@@ -404,6 +404,10 @@ async def test_a_row_this_regions_administrator_may_not_keep_is_never_landed_her
     assert patched_registry.loader.calls == [[(1,), (2,)], [(1,)]]
 
 
+def _nothing_landed(state) -> RoleState:
+    return RoleState(federation_engine=state.federation_engine, roles={}, rls_contexts={})
+
+
 @pytest.mark.asyncio
 async def test_a_rule_that_cannot_be_judged_over_the_fetched_rows_keeps_none_of_them(
     sqlite_dsn, patched_registry, node_in_us
@@ -414,15 +418,34 @@ async def test_a_rule_that_cannot_be_judged_over_the_fetched_rows_keeps_none_of_
     patched_registry.table = _regional_table()
     patched_registry.source = _source()
     patched_registry.loader = _FakeLoader({(1,): {"id": 1, "status": "new", "home": "us"}})
-    state = _admin_ruled_state(sqlite_dsn, "home IN (SELECT region FROM allowed_regions)")
+    state = _admin_ruled_state(sqlite_dsn, "home IN (SELECT a.region FROM allowed_regions a)")
     with pytest.raises(RowRuleNotEvaluable) as refused:
         await ensure_rows_resident(state, [_bound(1)], reader_role=None)
     assert refused.value.params == {"table": "orders"}
-    assert await ensure_rows_resident(
-        RoleState(federation_engine=state.federation_engine, roles={}, rls_contexts={}),
-        [_bound(1)],
-        reader_role=None,
-    ) == [("pg1", "orders", 1)]  # nothing was landed by the refused fetch
+    assert await ensure_rows_resident(_nothing_landed(state), [_bound(1)], reader_role=None) == [
+        ("pg1", "orders", 1)
+    ]  # nothing was landed by the refused fetch
+
+
+@pytest.mark.asyncio
+async def test_a_rule_holding_a_name_nothing_answers_is_refused_before_its_rows_are_judged(
+    sqlite_dsn, patched_registry, node_in_us
+):
+    """REQ-263: the rule's names are judged first -- a security check precedes residency -- so a
+    bare name neither the row nor a relation of the rule has is refused by name
+    (RuleNameUnanswered), before the rule is evaluated over the fetched rows, and keeps none."""
+    from provisa.compiler.rls import RuleNameUnanswered
+    from provisa.federation.query_residency import ensure_rows_resident
+
+    patched_registry.table = _regional_table()
+    patched_registry.source = _source()
+    patched_registry.loader = _FakeLoader({(1,): {"id": 1, "status": "new", "home": "us"}})
+    state = _admin_ruled_state(sqlite_dsn, "home IN (SELECT region FROM allowed_regions)")
+    with pytest.raises(RuleNameUnanswered, match="'region' names no column of the row"):
+        await ensure_rows_resident(state, [_bound(1)], reader_role=None)
+    assert await ensure_rows_resident(_nothing_landed(state), [_bound(1)], reader_role=None) == [
+        ("pg1", "orders", 1)
+    ]  # nothing was landed by the refused fetch
 
 
 def test_a_key_pushdown_batch_keeps_only_what_this_regions_administrator_may(node_in_us):

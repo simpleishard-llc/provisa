@@ -560,7 +560,7 @@ async def test_an_apply_removes_nothing_of_any_kind(db):
                 "description": "Test rule.",
                 "table_id": "orders",
                 "role_id": "seller",
-                "filter": "region = 'eu'",
+                "filter": "id > 0",
             }
         ],
         glossary_terms=[
@@ -749,7 +749,7 @@ def _everything() -> dict:
                 "description": "Test rule.",
                 "table_id": "orders",
                 "role_id": "seller",
-                "filter": "region = 'eu'",
+                "filter": "id > 0",
             }
         ],
         glossary_terms=[
