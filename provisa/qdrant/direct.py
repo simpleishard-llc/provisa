@@ -756,6 +756,13 @@ class QdrantDriver(DirectDriver):  # REQ-2000
                 prefix, part = _nested(_path(column), value)
                 payload.setdefault(prefix, {}).update(part)
             points.append((point_id, payload, vectors))
+        ids = [point_id for point_id, _, _ in points]
+        if replaced is None and len(set(ids)) < len(ids):
+            # REQ-586: Qdrant would keep the last of them and drop the others in silence.
+            twice = sorted({i for i in ids if ids.count(i) > 1}, key=str)
+            raise WriteRefused(
+                f"an INSERT into {table['table_name']!r} gives point(s) {twice} more than once"
+            )
         await asyncio.to_thread(self._write_points, table, points, replaced is not None)
         return QueryResult(rows=[], column_names=[], rowcount=len(points))
 

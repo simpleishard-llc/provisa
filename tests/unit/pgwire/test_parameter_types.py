@@ -117,6 +117,7 @@ async def test_describe_derives_the_parameters_of_the_governed_statement():
         tree=sqlglot.parse_one(sql, read="postgres"),
         gov_ctx=SimpleNamespace(table_map={"m": 1}),
         ctx=ctx,
+        lifted=None,
     )
     state = with_surfaces(MagicMock())
     state.tracked_functions = {}

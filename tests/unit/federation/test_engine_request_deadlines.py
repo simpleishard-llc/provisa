@@ -252,6 +252,37 @@ def test_snowflake_aborts_its_statement_by_query_id() -> None:
     assert aborted == ["q-1"]
 
 
+def test_snowflake_load_insert_arms_the_connector_timeout_from_the_budget() -> None:
+    """A load's INSERTs (SnowflakeDriver.load) run synchronously, held to the budget."""
+    from provisa.executor.drivers.snowflake import execute_within_deadline
+
+    calls: list[dict[str, Any]] = []
+
+    class _Cur:
+        def execute(self, sql: str, params: Any, **kw: Any) -> None:
+            calls.append(kw)
+
+    with request_deadline.within(10.0) as dl:
+        execute_within_deadline(_Cur(), "SELECT 1", None)
+        left = dl.remaining()
+    assert 1 <= calls[0]["timeout"] <= math.ceil(left) + 1
+
+    execute_within_deadline(_Cur(), "SELECT 1", None)  # outside a request: no timeout armed
+    assert calls[1] == {}
+
+
+def test_snowflake_execute_after_expiry_raises_without_running(deadline_clock) -> None:
+    from provisa.executor.drivers.snowflake import execute_within_deadline
+
+    class _Cur:
+        def execute(self, *_: Any, **__: Any) -> None:
+            pytest.fail("must not start a statement after the budget expired")
+
+    with request_deadline.within(0.05), pytest.raises(TimeoutError):
+        deadline_clock.advance(0.1)
+        execute_within_deadline(_Cur(), "SELECT 1", None)
+
+
 # -- MSSQL warehouse (pyodbc) ------------------------------------------------------------------
 
 

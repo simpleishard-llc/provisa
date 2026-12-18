@@ -268,6 +268,7 @@
     "ingest": {
       "engine_unavailable": "摄取数据源 '{{source_id}}' 没有可用引擎",
       "invalid_json": "请求正文必须是有效的 JSON",
+      "item_not_object": "请求中的第 {{position}} 项不是 JSON 对象；未保存任何事件",
       "source_not_found": "未找到摄取数据源 '{{source_id}}'",
       "table_not_found": "数据源 '{{source_id}}' 中未找到摄取表 '{{table}}'"
     },

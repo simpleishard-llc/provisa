@@ -309,14 +309,15 @@ def complete_audit_record(record: Any, started: float, status_code: int, row_cou
     )
 
 
-def _with_acting_roles(pending: PendingAudit, state: Any) -> Any:
+def _with_acting_roles(pending: PendingAudit) -> Any:
     """``pending``'s enforced summary, naming every role a meta-role acted as (REQ-1620): the record
-    shows exactly which rights the statement was made with."""
-    from provisa.security.meta_role import is_meta_role_id
+    shows exactly which rights the statement was made with. They are read off the role's own id:
+    the model may hold the meta-role no longer, and its denial is what is being recorded."""
+    from provisa.security.meta_role import is_meta_role_id, members_of
 
     if not is_meta_role_id(pending.role_id):
         return pending.enforced
-    members = list(state.meta_roles[pending.role_id])
+    members = list(members_of(pending.role_id))
     enforced = pending.enforced
     if callable(enforced):
         resolve = enforced
@@ -408,10 +409,7 @@ def build_audit_record(
         route=route,
         row_count=row_count,
         model_stamp=pending.model_stamp,
-        enforced=_with_approval(
-            _with_acting_roles(pending, state),
-            pending.approval_remembered,
-        ),
+        enforced=_with_approval(_with_acting_roles(pending), pending.approval_remembered),
         route_reason=route_reason,
         sources=tuple(sources),
         data_age=data_age,
@@ -450,8 +448,14 @@ async def write_denial(
     statement that never resolved a table. ``named``: the tables a statement refused before it
     had a tree names (a Cypher hop to a table the role is served no column of).
     """
+    from provisa.pgwire.statement_shape import proving
+
     identity = current_audit_identity()
     if identity is None:
+        return
+    if proving():
+        # REQ-1877: the statement refused is a shape's proof, which no caller sent; the caller's own
+        # is governed next, and its refusal is the one recorded.
         return
     table_ids = list(named)
     if tree is not None and gov_ctx is not None:

@@ -32,6 +32,7 @@ from provisa.compiler.directives import NO_CACHE_HINT, CacheHint
 from provisa.transpiler.bind_style import DOLLAR
 from provisa.transpiler.router import Route
 from tests.unit.test_buffered_auto_threshold import _ControlPlane, _decision, _Source
+from tests.unit.role_removed import forget_plans, outcomes
 from tests.unit.test_response_cache_shared import FakeCacheStore
 
 pytestmark = pytest.mark.asyncio
@@ -339,6 +340,60 @@ async def test_a_hit_carries_the_shape_its_miss_was_typed_by(pipe):
     assert table.schema.field("id").type == pa.int32()
 
 
+# -- the role removed while its request runs ------------------------------------------------------
+
+
+async def _ask_compiled(p):
+    plan = await p.mod._govern_and_route_compiled(
+        entry_statement(_PLAIN, [7]),
+        "analyst",
+        state=p.state,
+        cache_hint=_OPT_IN,
+        serve_cached=True,
+        sdl_joins=True,
+    )
+    return await p.mod._execute_plan(plan, p.state)
+
+
+async def _ask_sql(p):
+    return (await _raw(p, _CACHED, [7]))[1]
+
+
+@pytest.mark.parametrize(
+    "ask, sent",
+    [(_ask_sql, _CACHED), (_ask_compiled, entry_statement(_PLAIN, []).text)],
+    ids=["sql", "compiled"],
+)
+@pytest.mark.parametrize("kept", [False, True], ids=["first request", "kept plan"])
+async def test_a_role_removed_while_its_request_runs_is_refused_or_answered_on_what_it_read(
+    pipe, monkeypatch, ask, sent, kept
+):
+    """pgwire, Flight SQL and /data/sql reach the pipeline by the first, every compiled surface by
+    the second: the cache key taken ahead of governing, the governing stages, the route, the
+    response cache's policy. A removal before the statement is governed is the refusal; after it
+    the request goes on reading the surface it was governed on."""
+
+    def _fresh(state):
+        state.response_cache_store = _CountingStore()
+        if not kept:
+            forget_plans(state)
+
+    if kept:
+        await ask(pipe)
+    came_to = await outcomes(monkeypatch, pipe.state, "analyst", lambda: ask(pipe), sent, _fresh)
+    assert came_to[0] == "refused"
+    assert sorted(came_to, reverse=True) == came_to, "answered after an earlier point refused"
+
+
+async def test_a_role_removed_before_the_key_of_a_kept_answer_is_read_is_refused(pipe, monkeypatch):
+    """The answer is in the response cache: the role is read for its key and nothing else."""
+    await _ask_sql(pipe)
+    came_to = await outcomes(
+        monkeypatch, pipe.state, "analyst", lambda: _ask_sql(pipe), _CACHED, None
+    )
+    assert came_to[0] == "refused"
+
+
 async def _held(p, hint, **kw):
     return await p.mod.govern_graphql_stream(
         entry_statement(_PLAIN, [7]),
@@ -382,3 +437,23 @@ async def test_a_hit_names_its_sources_where_the_statement_was_never_routed(pipe
     pipe.state.compiled_query_cache = type(pipe.state.compiled_query_cache)()
     hit, _ = await _raw(pipe, _CACHED, [7])
     assert hit.route == Route.CACHE and hit.sources == {"pg"}
+
+
+async def test_a_held_graphql_field_whose_role_is_removed_before_it_is_routed_is_refused(
+    pipe, monkeypatch
+):
+    """A miss is routed in the work bound to the model the field was governed on: a role removed
+    since is refused by name, and the refusal recorded for the field's statement (REQ-1386)."""
+    from provisa.audit import pipeline as audit
+    from tests.unit.role_removed import _denials, _remove
+
+    held = await _held(pipe, _OPT_IN)
+    assert held.route_when_missed is not None
+    written = AsyncMock(return_value=None)
+    monkeypatch.setattr(audit, "write_audit", written)
+    _remove(pipe.state, "analyst")
+    with audit_identity_scope("alice", "test"):
+        with pytest.raises(PermissionError, match="'analyst'"):
+            await pipe.mod.route_held(held, pipe.state)
+    assert pipe.counts["route"] == 0
+    assert _denials(written) == [("analyst", entry_statement(_PLAIN, []).text)]

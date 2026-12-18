@@ -80,7 +80,7 @@ async def check_graph_read(state: Any, role_id: str, query: str) -> GraphRead:
     surface = role_surface(state, role_id)
     if surface is None:
         return GraphRead(f"the schema of role {role_id!r} is not loaded", {})
-    label_map = _build_label_map(surface.context, role_id, state)
+    label_map = _build_label_map(surface.context, role_id, state, query)
     try:
         # The role's label map: an unbound name that is a bound variable's property is offered.
         ast = parse_cypher(query, label_map)

@@ -123,14 +123,19 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
     from provisa.mv.exactness import held_on, holds_special
     from provisa.mv.view_reinject import reinject
     from provisa.pgwire._pipeline import _compiled_for_session, _govern_compiled
+    from provisa.pgwire.governed_plan import ModelView
 
     # REQ-913: the compiler's own tree, never a parse of its text (sql_gen.compiled_statement).
     # Governed with no bound values: the SQL shown is the statement's, its values beside it.
     ctx = surface.context
     session_vars = current_session_vars.get()
+    statement = compiled.entry_statement([])
     governed = await _compiled_for_session(
         await _govern_compiled(
-            compiled.entry_statement([]), role_id, state, surface, session_vars, sdl_joins=True
+            statement,
+            ModelView(state, role_id, statement.text, surface),
+            session_vars,
+            sdl_joins=True,
         ),
         session_vars,
     )
@@ -351,7 +356,7 @@ async def compile_query(  # REQ-001, REQ-002, REQ-007, REQ-009, REQ-038, REQ-039
     surface = role_surface(state, role_id)  # one snapshot: the parts are of one build
     if surface is None:
         raise ValueError(f"No schema for role {role_id!r}")
-    with governed_on(state, surface, role_id):
+    with governed_on(state, surface, role_id, query):
         return await _compile_on_surface(
             state,
             surface,

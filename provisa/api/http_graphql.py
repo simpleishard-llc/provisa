@@ -1019,6 +1019,7 @@ class _Binding:
         from provisa.compiler.params import ValueUse, recorded_uses
         from provisa.compiler.parser import coerce_variable_defaults
         from provisa.compiler.sql_gen import compile_query
+        from provisa.compiler.sql_where import TimestampText
 
         given = request.variables or {}
         query = request.query
@@ -1029,14 +1030,18 @@ class _Binding:
             text: Any, variables: dict[str, Any], reads: Callable[[ValueUse], bool]
         ) -> list[tuple[str, list[Any]]] | None:
             """The statements of ``text`` with ``variables``; None when the compiler reads the
-            value ``reads`` names at any place of it, though it binds it at others."""
+            value ``reads`` names at any place of it, though it binds it at others, or binds it by
+            a step that may refuse or change another (``ValueUse.read``): the adapter binds each as
+            it is sent. A timestamp bound with a space for its 'T' is bound as sent (``_spells``)."""
             variables = coerce_variable_defaults(text, variables)
             with recorded_uses() as uses:
                 try:
                     fields = compile_query(text, ctx, variables)
                 except (ValueError, TypeError):
                     return None
-            if any(reads(use) for use in uses.deciding()):
+            if any(
+                reads(use) for use in uses.not_as_given() if not isinstance(use.read, TimestampText)
+            ):
                 return None
             return [_statement(c) for c in fields]
 

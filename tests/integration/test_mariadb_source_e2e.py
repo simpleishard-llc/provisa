@@ -80,3 +80,31 @@ async def test_mariadb_source_reads_through_pool(pool):
     )
     assert result.column_names == ["id", "name"]
     assert result.rows == [(1, "a"), (2, "b"), (3, "c")]
+
+
+async def test_mariadb_bulk_load_is_whole_or_not_at_all(pool):  # REQ-586
+    from tests.integration.bulk_load_checks import load_and_fail
+
+    await load_and_fail(pool, _SID, "provisa", "widgets", ("id", "name"), ["not a number", "x"])
+
+
+async def test_a_bulk_load_of_a_table_with_no_transactions_says_rows_may_remain(pool):  # REQ-586
+    from tests.integration.bulk_load_checks import load_and_fail
+
+    await _seed(["ALTER TABLE widgets ENGINE=MyISAM"])
+    await load_and_fail(
+        pool, _SID, "provisa", "widgets", ("id", "name"), ["not a number", "x"], whole=False
+    )
+
+
+async def test_a_bulk_load_with_no_strict_mode_refuses_what_a_row_alone_is_refused(pool):
+    """REQ-586: with no strict mode MySQL takes a NULL for a NOT NULL column in the second row of
+    a statement, as an empty string, and refuses it in a statement of its own."""
+    await _seed(["ALTER TABLE widgets MODIFY name VARCHAR(64) NOT NULL"])
+    # The pool's idle connections are a stack: the load is lent the one given back here.
+    with pool.get(_SID)._borrow() as lent:
+        lent.query(b"SET SESSION sql_mode = ''")
+    with pytest.raises(Exception, match="cannot be null"):
+        await pool.load(_SID, "provisa", "widgets", ("id", "name"), [["7", "a"], ["8", None]])
+    result = await pool.execute(_SID, pool.bound(_SID, "SELECT COUNT(*) FROM widgets", ()))
+    assert result.rows == [(3,)]

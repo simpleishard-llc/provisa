@@ -1,7 +1,10 @@
 # Release: attach and publish
 #
-# The release's publications: the draft release checked for every asset and undrafted,
-# the engine and Flight proxy images pushed.
+# The release's publications: the engine and Flight proxy images pushed, then the draft release
+# checked for every asset and undrafted. The undraft needs both image jobs green, so a release is
+# never published without its engine and zaychik images (518 was: the cloud node pins
+# PROVISA_ENGINE_IMAGE to the release tag, and its shard hit ImagePullBackOff). This workflow is
+# the only one that undrafts a release; release-attach-from-run.yml calls it to publish.
 # The PyPI uploads are the orchestrator's own jobs (build-dmg.yml publish-pypi,
 # publish-provisa-pypi), which this leg runs after: users install from PyPI.
 #
@@ -15,7 +18,7 @@
 #
 # Also dispatched by hand to publish a release whose own publish leg did not run (alpha.510: its
 # server PyPI upload failed, and this leg, which needed it, was skipped): the assets are already on
-# the draft, so the dispatch verifies them, undrafts it, writes the index and pushes the images.
+# the draft, so the dispatch pushes the images, then verifies the assets and undrafts it.
 # `publish` is false on a dry run: there is no draft to check, the images build without a push,
 # and nothing leaves the run. A failed job of this leg is re-run alone with "Re-run failed jobs"
 # on the release's run.
@@ -86,11 +89,12 @@ jobs:
   # Nothing that cannot be taken back happens until every artifact exists: this leg starts only
   # after every other leg has succeeded and the connector image is pushed (the orchestrator's
   # `publish` job needs them all), so a failed installer blocks the release. The undraft verifies
-  # every wheel, client and notebook included, is attached.
+  # every wheel, client and notebook included, is attached, and runs only after the engine and
+  # zaychik images of this version are in the registry (both jobs green; skipped on a dry run).
   publish-release:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
-    needs: [metadata]
+    needs: [metadata, publish-engine-image, publish-zaychik-image]
     # The caller never starts this leg after a publication that failed or was cancelled.
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     permissions:
@@ -196,16 +200,24 @@ jobs:
     # Publishes and does nothing else: not run on a dry run.
     if: inputs.publish
     runs-on: ubuntu-latest
-    # After publish-release, not in parallel with it: the Dockerfile curls the
-    # plugins tarball from the release's public download URL, and a draft's assets
-    # are not served there. Building earlier 404s.
-    needs: [metadata, publish-release]
+    # Before publish-release, which needs it: the plugins tarball is read from the draft inside
+    # the runner, not from the public download URL, which does not serve a draft's assets.
+    needs: [metadata]
+    # contents: write -- only a token that can push lists a draft release.
     permissions:
-      contents: read
+      contents: write
       packages: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Download the plugins tarball from the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.version }}
+          PLUGINS: ${{ needs.metadata.outputs.plugins_name }}
+        run: gh release download "$TAG" -p "$PLUGINS" -D "$RUNNER_TEMP/plugins"
 
       # GHCR, not Artifact Registry: public packages are free to host and pull, so
       # the engine image adds nothing to the zero-customer floor (REQ-1447).
@@ -236,7 +248,8 @@ jobs:
           provenance: false
           build-args: |
             PROVISA_VERSION=${{ inputs.version }}
-            GITHUB_REPO=${{ github.repository }}
+          build-contexts: |
+            plugins=${{ runner.temp }}/plugins
           tags: ghcr.io/simpleishard-llc/provisa-trino-engine:${{ inputs.version }}
 
   publish-zaychik-image:

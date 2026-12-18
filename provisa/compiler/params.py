@@ -14,9 +14,9 @@
 
 import functools
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re as _re
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from decimal import Decimal
@@ -34,7 +34,7 @@ class ParametersDoNotFit(ValueError):
 # What a ``$N`` can sit inside without being a placeholder: a string, a quoted identifier, a
 # comment, a dollar-quoted body (``$$…$$`` or ``$tag$…$tag$``, whose tag never starts with a
 # digit). Scanned left to right; the first alternative that matches at a position wins.
-_PLACEHOLDER_SCAN = _re.compile(
+PLACEHOLDER_SCAN = _re.compile(
     r"""
       '(?:[^']|'')*'                      # a string; a quote inside it is doubled
     | "(?:[^"]|"")*"                      # a quoted identifier
@@ -54,7 +54,7 @@ def statement_placeholders(sql: str) -> tuple[int, ...]:
     placeholder. Kept per statement text: a statement sent again with other values is not read
     again (REQ-1877)."""
     # REQ-913: client-statement -- the placeholders the client wrote, read before any parse.
-    numbers = {int(found["number"]) for found in _PLACEHOLDER_SCAN.finditer(sql) if found["number"]}
+    numbers = {int(found["number"]) for found in PLACEHOLDER_SCAN.finditer(sql) if found["number"]}
     return tuple(sorted(numbers))
 
 
@@ -178,6 +178,16 @@ def params_of(tree: Any) -> list:  # noqa: ANN401 -- a sqlglot statement
     return list(tree.meta.get(PARAMS_META, ()))
 
 
+def spelled(text: str, written: Mapping[int, str]) -> str:
+    """``text`` with each placeholder ``written`` numbers as what it says of it."""
+
+    def _value(found: _re.Match[str]) -> str:
+        number = int(found["number"] or 0)
+        return written[number] if number in written else found.group()
+
+    return PLACEHOLDER_SCAN.sub(_value, text)
+
+
 # REQ-531, REQ-740: the key a not-null test a graph pattern implies is marked under (``meta`` of its
 # ``IS``). No statement a client sends carries it: it is set where the pattern is lowered and is
 # never text. Governance reads a masked column's mask in it, so it is no filter on the hidden value.
@@ -201,7 +211,22 @@ class EntryStatement:  # REQ-913, REQ-1877
     tree: Any
     text: str
     params: tuple
+    #: REQ-1877: the values among ``params`` the caller wrote in its own text, by their number,
+    #: the statement being its shape's: what reports the statement as it was sent says them.
+    written: Mapping[int, str] = field(default_factory=dict)
+    #: REQ-1877: the surface's language names no value to bind (SPARQL), so ``tree`` holds its
+    #: caller's values: the pipeline governs it by its shape (statement_shape.lifted_tree).
+    by_shape: bool = False
+    #: What was decided of ``tree`` (``governed_plan.DecisionSlot``), kept with it: a surface that
+    #: keeps its statement for a query asked again has its shape read once.
+    memo: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
     implied: bool = False
+
+    def as_sent(self, text: str) -> str:
+        """``text``, a form of this statement, with the values its caller wrote back in it."""
+        if not self.written:
+            return text
+        return spelled(text, self.written)
 
     @property
     def exec_params(self) -> list | None:
@@ -214,7 +239,7 @@ def entry_statement(tree: Any, params: Sequence[object] | None) -> EntryStatemen
     for a tree built for this request: rendered here, once. A surface that keeps its tree keeps
     its rendering with it and builds the :class:`EntryStatement` from both."""
     implied = any(test.meta.get(IMPLIED_VALUE) for test in tree.find_all(exp.Is))
-    return EntryStatement(tree, tree.sql(dialect="postgres"), tuple(params or ()), implied)
+    return EntryStatement(tree, tree.sql(dialect="postgres"), tuple(params or ()), implied=implied)
 
 
 def render_with_params(tree: Any, dialect: str = "postgres") -> str:  # noqa: ANN401
@@ -280,17 +305,24 @@ def extract_relationship_guard_comment(sql: str) -> tuple[str, bool]:  # REQ-603
     return "".join(out_parts), opted_out
 
 
+#: What the compiler makes of a request's value to bind it: the value as its slot takes it, or a
+#: ValueError refusing it. Compared by value, so two compiles of one shape read alike.
+ValueRead = Callable[[Any], Any]
+
+
 # -- which of a request's values decide its statement (REQ-1877, REQ-2404) -------------------------
 
 
 @dataclass(eq=False)
 class ValueUse:
     """One use of one of a request's values: the variable it came by (None: written in the text),
-    the value, and whether it was bound as a parameter."""
+    the value, whether it was bound as a parameter, and the step it was bound by (``ValueRead``;
+    None: as given)."""
 
     variable: str | None
     value: Any
     bound: bool = False
+    read: ValueRead | None = None
 
 
 @dataclass(frozen=True)
@@ -304,6 +336,11 @@ class ValueUses:
         operator or a branch chosen. Each use that did not end as a bound parameter is one, so a
         new place that reads a value is counted with nothing added to it."""
         return [use for use in self.uses if not use.bound]
+
+    def not_as_given(self) -> list[ValueUse]:
+        """:meth:`deciding`, and the uses bound by a step that may change or refuse the value: what
+        binds another value exactly as a request gives it may bind none of these."""
+        return [use for use in self.uses if not use.bound or use.read is not None]
 
 
 _uses: ContextVar[ValueUses | None] = ContextVar("value_uses", default=None)
@@ -402,18 +439,31 @@ class ParamCollector:
 
     def __init__(self) -> None:
         self._params: list = []
+        self._reads: list[tuple[int, ValueRead]] = []
 
     def add(
-        self, value: object
-    ) -> str:  # object-ok: accepts any SQL-serializable scalar (None, bool, int, float, str)
-        """Add a parameter value and return its placeholder string."""
+        self,
+        value: object,  # object-ok: accepts any SQL-serializable scalar (None, bool, int, float, str)
+        read: ValueRead | None = None,
+    ) -> str:
+        """Add a parameter value and return its placeholder string. ``read``: how a request's
+        value becomes the one bound, applied here and kept beside the parameter, so a kept
+        statement binds another request's value by the same step (REQ-1877); None: as given."""
         if isinstance(value, _Used):
-            value.use.bound = True
-            # What the compiler made of the value (``same_use``: a decimal its digits spell, a
-            # timestamp as every engine reads it), as a plain value.
+            value.use.bound, value.use.read = True, read
+            # What the compiler made of the value (``same_use``: a decimal its digits spell), as a
+            # plain value.
             value = _PLAIN[type(value)](value)
+        if read is not None:
+            self._reads.append((len(self._params), read))
+            value = read(value)
         self._params.append(value)
         return f"${len(self._params)}"
+
+    @property
+    def value_reads(self) -> tuple[tuple[int, ValueRead], ...]:
+        """The index of each parameter bound through a ``read``, and that read."""
+        return tuple(self._reads)
 
     @property
     def params(self) -> list:

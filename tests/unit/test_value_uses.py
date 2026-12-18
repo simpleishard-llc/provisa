@@ -20,6 +20,7 @@ such a use."""
 
 from __future__ import annotations
 
+import json
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
@@ -28,6 +29,7 @@ import pytest
 from graphql import get_named_type, is_list_type, parse
 
 from provisa.api.http_graphql import _Binding
+from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.params import recorded_uses
 from provisa.compiler.sql_gen import compile_query
 from tests.unit.test_generated_plan import _ROLE, kept_plans
@@ -296,6 +298,45 @@ def test_a_nested_limit_below_nothing_is_refused_after_one_that_is_kept(env):
         env.fresh(query % -1)
     with pytest.raises(ValueError, match="must be non-negative"):
         env.run(query % -1)
+
+
+# -- every caller of the kept plan -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("form", _FORMS)
+@pytest.mark.parametrize("column", _VIRTUAL)
+def test_a_flight_ticket_is_compiled_for_the_value_it_gives(env, column, form):
+    """A GraphQL ticket is answered from the plan kept for its shape (REQ-1877)."""
+    pytest.importorskip("pyarrow.flight")
+    from provisa.api.flight.server import ProvisaFlightServer
+
+    srv = ProvisaFlightServer.__new__(ProvisaFlightServer)
+    srv._state = env.state  # pyright: ignore[reportAttributeAccessIssue]
+    query = _twice(column, "eq", False)[form]
+
+    def compiled(value: str) -> tuple[str, list[Any]]:
+        ticket = {"query": query, "role": _ROLE, "variables": {"v": value}}
+        made = srv._compile_query(json.dumps(ticket).encode())
+        return made.sql, made.params
+
+    def alone(value: str) -> tuple[str, list[Any]]:
+        env.state.compiled_query_cache = CompiledQueryCache()
+        return compiled(value)
+
+    values = ["foo", *_values(env.state.contexts[_ROLE], column)]
+    right = [alone(value) for value in values]
+    env.state.compiled_query_cache = CompiledQueryCache()
+    assert [compiled(value) for value in values] == right
+
+
+def test_the_adapter_binds_no_variable_bound_by_a_step_of_the_compilers(env):
+    """A nested limit is refused by its value as it is bound, which the adapter does not do."""
+    query = (
+        "query($n: Int, $r: String) { customers { id orders(limit: $n, where: {region: {eq: $r}}, "
+        "order_by: {id: asc}) { id } } }"
+    )
+    _, binding = _bound(env.state.contexts[_ROLE], query, {"n": 3, "r": "EU"})
+    assert binding.names == ["r"]
 
 
 # -- a date is a value (REQ-1877, amended 2026-12-14) -----------------------------------------
