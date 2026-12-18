@@ -85,7 +85,7 @@ async function newRole(id: string) {
   render(<SecurityRolesPage />);
   await openNewRole();
   fireEvent.change(screen.getByTestId("role-id-input"), { target: { value: id } });
-  fireEvent.click(screen.getByRole("textbox", { name: "Domain Access" }));
+  fireEvent.click(screen.getByRole("combobox", { name: "Domain Access" }));
   fireEvent.click(await screen.findByRole("option", { name: "sales", hidden: true }));
 }
 
@@ -100,7 +100,7 @@ describe("the role editor's data_residency right (REQ-1921)", () => {
   it("grants the right with the region values chosen, No region among them", async () => {
     await editRole("eu_steward");
     fireEvent.click(screen.getByTestId("residency-grant-checkbox"));
-    fireEvent.click(screen.getByRole("textbox", { name: "Region values covered" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Region values covered" }));
     fireEvent.click(await screen.findByRole("option", { name: "eu", hidden: true }));
     fireEvent.click(await screen.findByRole("option", { name: "No region", hidden: true }));
     fireEvent.click(screen.getByTestId("save-role-eu_steward"));

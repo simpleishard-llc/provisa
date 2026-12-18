@@ -37,7 +37,7 @@ from provisa.core.schema_admin import org_invites, orgs, user_org_memberships
 from provisa.core.schema_org import metadata as org_metadata
 from provisa.core.schema_org import roles
 from tests.integration.test_auth_integration import _FirebaseLikeProvider
-from tests.integration.signin_tables import SIGN_IN_TABLES
+from tests.integration.signin_tables import SIGN_IN_TABLES, stamp_plane
 
 # The middleware here is built without the wiring, so it serves its own default org, root; the app
 # serves root as its own org to match (REQ-1266) -- every request reads that org's runtime.
@@ -96,6 +96,7 @@ def _prepare_sync():
 
         conn.execute(text(f"SET search_path TO {_TENANT_SCHEMA}"))
         org_metadata.create_all(conn, tables=SIGN_IN_TABLES)
+        stamp_plane(conn)
         conn.execute(insert(roles).values(id="org_admin"))
     return engine
 

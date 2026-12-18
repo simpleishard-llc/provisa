@@ -611,7 +611,7 @@
       "name_refused": "{{name}} は {{service}} 内のこの組織のシークレットに含まれる名前ではありません。名前は組織に対する相対指定であり、組織の外に出ることはできません",
       "name_too_long": "{{name}} は名前として長すぎます。この組織のプレフィックスを付けると {{length}} 文字になり、{{service}} で使用できるのは最大 {{limit}} 文字です",
       "org_not_found": "組織「{{org_id}}」が見つかりません",
-      "still_referenced": "{{secret}} は、この組織に保存されている {{count}} 件の値からまだ参照されています。それぞれを変更または削除してから、もう一度削除してください。"
+      "still_referenced": "{{name}} は、この組織に保存されている {{count}} 件の値からまだ参照されています。それぞれを変更または削除してから、もう一度削除してください。"
     },
     "security": {
       "unknown_mode": "不明なセキュリティモード「{{mode}}」です",
@@ -643,7 +643,9 @@
       "federation_role_unknown": "フェデレーションのロール '{{role}}' はこの組織のロールではありません",
       "columns_unknown_key": "列の設定ではありません: {{fields}}",
       "default_read_roles_invalid": "既定の読み取りロールはロール ID のリストである必要があります",
-      "default_read_roles_unknown": "この組織のロールではありません: {{roles}}"
+      "default_read_roles_unknown": "この組織のロールではありません: {{roles}}",
+      "approval_hook_remember": "承認の記憶 ({{field}}) には 0 (オフ) または 1 から 60 までの秒数を指定します。",
+      "approval_hook_not_configured": "承認フックが構成されていないため (auth.approval_hook)、記憶する承認はありません。"
     },
     "setup": {
       "admin_credentials_required": "admin_username と admin_password が必要です",
@@ -1110,6 +1112,34 @@
       "run_started": "{{column}} の埋め込みを開始しました",
       "was_paused": "{{column}} の埋め込みを一時停止しました",
       "was_resumed": "{{column}} の埋め込みを再開しました"
+    },
+    "entity": {
+      "library_table_source": "テーブル {{table}} はライブラリテーブルのため、列 {{column}} はエンティティのソースにできません。この用語のレコードを含んでいません。",
+      "library_grounding_only": "用語 {{term}} はライブラリテーブル ({{tables}}) にのみ関連付けられています。これらにはこの用語のレコードがないため、エンティティにできません。先にレコードを含むテーブルに関連付けてください。"
+    },
+    "channel": {
+      "already_invited": "{{invitee}} はすでに #{{channel}} への招待を受けています",
+      "already_member": "{{invitee}} はすでに #{{channel}} のメンバーです",
+      "archived": "#{{channel}} はアーカイブ済みで読み取り専用です",
+      "invitation_not_found": "保留中のチャネル招待 {{invitation}} はありません",
+      "invitee_not_in_org": "{{invitee}} はこの組織に属していません。チャネルは同じ組織の人だけを招待できます",
+      "name_invalid": "チャネル名ではありません: {{name}}。小文字、数字、'-'、'_' を使用してください",
+      "name_taken": "#{{channel}} はすでに存在します",
+      "not_a_member": "{{member}} は #{{channel}} のメンバーではありません",
+      "not_found": "チャネル #{{channel}} はありません",
+      "owner_cannot_be_removed": "#{{channel}} のオーナーは自分を削除するのではなく、チャネルから退出します",
+      "owner_only": "この操作は #{{channel}} のオーナーだけが行えます",
+      "parameter_invalid": "投稿のパラメーターは文字列、数値、ブール値、または null です",
+      "question_required": "投稿には質問内容が必要です",
+      "read_only": "#{{channel}} は読み取り専用です。オーナーが退出したため、管理者が新しいオーナーを割り当てる必要があります",
+      "role_required": "投稿を読むロールを指定してください",
+      "sign_in_required": "チャネルを使用するにはサインインしてください",
+      "statement_required": "投稿には実行したステートメントが必要です"
+    },
+    "reference_library": {
+      "collection_in_use": "フォルダーまたはリポジトリ {{collection}} は {{names}} で使用されています",
+      "collection_not_found": "参照ライブラリにフォルダーまたはリポジトリ {{collection}} はありません",
+      "scan_running": "{{title}} は現在スキャン中です。そのスキャンが終わってから再スキャンしてください"
     }
   }
 }

@@ -30,6 +30,8 @@ import time
 
 import httpx
 
+from provisa.security.redaction import note_live_credential
+
 #: The sandbox tier's Compute Engine instance, ``projects/<p>/zones/<z>/instances/<name>``.
 #: Unset where the tier runs on this node, which then has nothing to start.
 #: The compose passes the variable on every node, empty where there is no such VM.
@@ -65,16 +67,24 @@ _followers: set[asyncio.Task] = set()
 _refused: dict[str, tuple[float, float]] = {}
 
 
+async def _token(client: httpx.AsyncClient) -> str:
+    """The VM's service account's token, from the metadata server."""
+    answered = (
+        await _ok(
+            client.get(_METADATA_TOKEN, headers={"Metadata-Flavor": "Google"}),
+            "the metadata server's token",
+        )
+    ).json()
+    return note_live_credential(
+        "cloud_token", answered["access_token"], holder="sandbox tier", platform=True
+    )
+
+
 async def wake(instance: str) -> str:
     """Start ``instance`` if it is stopped (resume it if suspended) and return the state it was
     found in. A failed call to the metadata server or the Compute API raises."""
     async with _client() as client:
-        token = (
-            await _ok(
-                client.get(_METADATA_TOKEN, headers={"Metadata-Flavor": "Google"}),
-                "the metadata server's token",
-            )
-        ).json()["access_token"]
+        token = await _token(client)
         auth = {"Authorization": f"Bearer {token}"}
         found = await _ok(client.get(_COMPUTE + instance, headers=auth), instance)
         status = found.json()["status"]
@@ -92,12 +102,7 @@ async def suspend(instance: str) -> None:
     """Suspend ``instance`` -- the sandbox tier suspending its own VM when it has been idle
     (provisa.scheduler.jobs.stop_idle_sandbox_vm). A failed call raises."""
     async with _client() as client:
-        token = (
-            await _ok(
-                client.get(_METADATA_TOKEN, headers={"Metadata-Flavor": "Google"}),
-                "the metadata server's token",
-            )
-        ).json()["access_token"]
+        token = await _token(client)
         await _ok(
             client.post(
                 f"{_COMPUTE}{instance}/suspend", headers={"Authorization": f"Bearer {token}"}

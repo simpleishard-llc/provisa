@@ -71,7 +71,9 @@ class NodeSpec:
     # An MV's committed refresh, told to what a read asks whether the view is fresh
     # (MVTableProcessor.on_refreshed). None for a source node.
     on_refreshed: Callable[[tuple[str, dict] | None], Awaitable[None]] | None = None
-    on_started: Callable[[], bool] | None = None  # and told when one starts (its on_started)
+    on_started: Callable[[], Awaitable[bool]] | None = (
+        None  # and told when one starts (its on_started)
+    )
     # REQ-1632: a source node whose table has a replica in the store -- one it lands rows into,
     # or whose whole copy the data replicator builds. Boot posts it nothing: the boot reconcile
     # has kept its matching replica or created a missing one empty, and the refresh fills it.
@@ -391,7 +393,7 @@ def specs_from_config(
     mv_refreshed: Callable[[Any], Callable[[tuple[str, dict] | None], Awaitable[None]]]
     | None = None,
     mv_change: Callable[[Any], Any] | None = None,
-    mv_started: Callable[[Any], Callable[[], bool]] | None = None,
+    mv_started: Callable[[Any], Callable[[], Awaitable[bool]]] | None = None,
 ) -> list[NodeSpec]:
     """Bind the config to :class:`NodeSpec`s (REQ-941). A MATERIALIZED source table (``federate`` ==
     MATERIALIZED) becomes a source spec — its landing args resolved from config, its ``fetch`` the

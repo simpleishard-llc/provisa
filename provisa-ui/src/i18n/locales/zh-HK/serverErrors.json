@@ -611,7 +611,7 @@
       "name_refused": "{{name}} 並非 {{service}} 中本組織密鑰範圍內的名稱：名稱相對於組織，不能超出組織範圍",
       "name_too_long": "{{name}} 名稱過長：加上本組織的前綴後為 {{length}} 個字元，而 {{service}} 最多接受 {{limit}} 個",
       "org_not_found": "找不到組織「{{org_id}}」",
-      "still_referenced": "本機構中仍有 {{count}} 個已儲存的值引用 {{secret}}。請更改或移除每一個，然後再次刪除。"
+      "still_referenced": "本機構中仍有 {{count}} 個已儲存的值引用 {{name}}。請更改或移除每一個，然後再次刪除。"
     },
     "security": {
       "unknown_mode": "未知的安全模式「{{mode}}」",
@@ -643,7 +643,9 @@
       "federation_role_unknown": "聯邦角色「{{role}}」不是此組織的角色",
       "columns_unknown_key": "不是欄設定：{{fields}}",
       "default_read_roles_invalid": "預設讀取角色必須是角色 ID 清單",
-      "default_read_roles_unknown": "不是此組織的角色：{{roles}}"
+      "default_read_roles_unknown": "不是此組織的角色：{{roles}}",
+      "approval_hook_remember": "記住審批（{{field}}）取 0（關閉）或 1 至 60 之間的秒數。",
+      "approval_hook_not_configured": "未配置審批鈎子（auth.approval_hook），因此沒有可記住的審批。"
     },
     "setup": {
       "admin_credentials_required": "必須提供 admin_username 及 admin_password",
@@ -1110,6 +1112,34 @@
       "run_started": "已啟動 {{column}} 的嵌入",
       "was_paused": "已暫停 {{column}} 的嵌入",
       "was_resumed": "已恢復 {{column}} 的嵌入"
+    },
+    "entity": {
+      "library_table_source": "表 {{table}} 是資料庫表，因此欄 {{column}} 不能作為實體來源：它不包含該術語的記錄。",
+      "library_grounding_only": "術語 {{term}} 僅關聯到資料庫表（{{tables}}）：這些表不包含它的記錄，因此它不能成為實體。請先將它關聯到包含其記錄的表。"
+    },
+    "channel": {
+      "already_invited": "{{invitee}} 已收到加入 #{{channel}} 的邀請",
+      "already_member": "{{invitee}} 已是 #{{channel}} 的成員",
+      "archived": "#{{channel}} 已封存，為唯讀",
+      "invitation_not_found": "你沒有待處理的頻道邀請 {{invitation}}",
+      "invitee_not_in_org": "{{invitee}} 不在此組織中：頻道只能邀請本組織的人員",
+      "name_invalid": "不是有效的頻道名稱：{{name}}。請使用小寫字母、數字、'-' 和 '_'",
+      "name_taken": "#{{channel}} 已存在",
+      "not_a_member": "{{member}} 不是 #{{channel}} 的成員",
+      "not_found": "沒有頻道 #{{channel}}",
+      "owner_cannot_be_removed": "#{{channel}} 的擁有者應退出頻道，而不是移除自己",
+      "owner_only": "只有 #{{channel}} 的擁有者可以執行此操作",
+      "parameter_invalid": "帖子的參數應為字串、數字、布林值或 null",
+      "question_required": "帖子需要說明所提的問題",
+      "read_only": "#{{channel}} 為唯讀：其擁有者已離開，需由管理員指定新的擁有者",
+      "role_required": "請指定用於讀取帖子的角色",
+      "sign_in_required": "登入後才能使用頻道",
+      "statement_required": "帖子需包含其執行的陳述式"
+    },
+    "reference_library": {
+      "collection_in_use": "資料夾或存放庫 {{collection}} 正被 {{names}} 使用",
+      "collection_not_found": "參考庫中沒有資料夾或存放庫 {{collection}}",
+      "scan_running": "{{title}} 正在掃描；請在該掃描結束後重新掃描"
     }
   }
 }

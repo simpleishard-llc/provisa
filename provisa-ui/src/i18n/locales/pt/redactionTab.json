@@ -10,6 +10,7 @@
     "automaticTitle": "Segredos ocultados automaticamente",
     "automaticHelp": "Os segredos no cofre desta organização e cada segredo que o seu modelo nomeia, apenas pelo nome. Os valores resolvidos para usuários individuais são adicionados à medida que são usados ({{count}} até agora).",
     "builtinTitle": "Padrões integrados",
+    "credentialField": "O que ocupa o lugar de uma credencial: após o nome de um campo de senha ou segredo, na parte do usuário de um endereço ou em um valor de autorização Basic.",
     "none": "Nenhuma",
     "name": "Nome",
     "value": "Padrão ou referência",

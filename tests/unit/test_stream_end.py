@@ -23,6 +23,7 @@ import pytest
 
 from provisa.api.data import stream_end
 from provisa.api.errors import ApiError
+from provisa.observability.redaction_otel import RedactingFilter
 from provisa.kafka.avro_registry import refuse_avro_without_registry
 from tests.role_state import RoleState
 
@@ -77,8 +78,18 @@ async def test_an_unexpected_failure_says_no_more_than_a_request_would_be_told(c
     type. The stream says the same; the message and the traceback go to the log, under the id
     the frame carries."""
     boom = RuntimeError("connection string postgres://user:hunter2@db/x is wrong")
-    with caplog.at_level(logging.ERROR, logger="provisa.api.data.stream_end"):
-        (frame,) = await _all(stream_end.ending_by_name(_feed(then=boom), "s3", "table t"))
+    # The server puts the redacting filter on every logging handler (REQ-2087); this test's
+    # capture handler gets it the same way, so the test does not depend on another test
+    # having left it installed. pytest keeps one caplog handler for the session, so the filter
+    # comes off again before the test ends.
+    redacting = RedactingFilter()
+    caplog.handler.addFilter(redacting)
+    try:
+        with caplog.at_level(logging.ERROR, logger="provisa.api.data.stream_end"):
+            (frame,) = await _all(stream_end.ending_by_name(_feed(then=boom), "s3", "table t"))
+        text = caplog.text
+    finally:
+        caplog.handler.removeFilter(redacting)
     body = _table_frame(frame)
     assert body == {
         "detail": "Internal server error",
@@ -88,7 +99,12 @@ async def test_an_unexpected_failure_says_no_more_than_a_request_would_be_told(c
     assert "hunter2" not in frame
     (record,) = caplog.records
     assert "s3" in record.getMessage() and record.exc_info is not None
-    assert "hunter2" in caplog.text  # the whole exception is in the server's log
+    # The whole exception is in the server's log, with its credential redacted as every
+    # logging handler's text is (REQ-2087).
+    assert "connection string postgres://user:" in text
+    assert "@db/x is wrong" in text
+    assert "[REDACTED:" in text
+    assert "hunter2" not in text
 
 
 async def test_a_deadline_says_the_request_timed_out():

@@ -240,6 +240,20 @@ async def recorded(org, model, monkeypatch):
         "provisa.core.connection_loop.spawn_background", lambda coro, *, name: started.append(coro)
     )
     org.started = started
+    # The build stamp each model build read, as the schema build keeps it on the org's runtime
+    # (REQ-1914): a refresh replaces another definition's build only on the model stored.
+    from provisa.core import config_stamp
+
+    runtime = org.state._active_runtime()
+    monkeypatch.setattr(runtime, "build_stamp", runtime.build_stamp)
+    build = org.build
+
+    async def build_reading_the_stamp() -> None:
+        stamp = (await config_stamp.read(model))[config_stamp.BUILD]
+        await build()
+        runtime.build_stamp = stamp
+
+    monkeypatch.setattr(org, "build", build_reading_the_stamp)
     yield org
     for coro in started:
         coro.close()

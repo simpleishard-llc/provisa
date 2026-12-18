@@ -82,6 +82,10 @@
         "label": "DuckDB engine memory limit",
         "help": "The most memory any DuckDB engine of this deployment may use. Past it, a query spills to disk or is refused. Unset: DuckDB's own limit, most of the host's memory."
       },
+      "pg_fdw_fetch_size": {
+        "label": "PostgreSQL engine fetch size",
+        "help": "How many rows the PostgreSQL engine reads from a PostgreSQL source in one round trip (postgres_fdw's fetch_size). A larger size reads a big table in fewer trips and holds more rows in memory while it reads. Takes effect when Provisa restarts."
+      },
       "ready_timeout": {
         "label": "Engine ready timeout",
         "help": "How long startup waits for the federation engine to become ready before failing."

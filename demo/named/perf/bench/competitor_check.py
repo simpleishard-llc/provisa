@@ -28,7 +28,8 @@ generated) and their one relationship (each zone's trips) under its own default 
 * Apollo Server + Prisma (``competitors/apollo``): the Prisma models ``prisma db pull`` reads from
   the database (``taxi_zones``, ``taxi_trips``), served by hand-written resolvers under the
   models' names (``taxi_trips``, ``taxi_trips_by_pk``, ``taxi_trips_aggregate``; relation
-  ``taxi_trips``, which ``relate.mjs`` adds to the introspected schema).
+  ``taxi_trips``, which ``relate.mjs`` adds to the introspected schema), a list's ``where`` in
+  Prisma's own filters (``{equals: ...}``, ``competitors/apollo/schema.graphql``).
 
 A form's answer is reduced to rows of the form's columns (a nested answer to one row per child,
 its parent's columns beside the child's) with every value normalised (``norm``), and the
@@ -270,7 +271,7 @@ def forms(zone_id: int) -> tuple[Form, ...]:
                 ),
                 "apollo": Spelling(
                     "query($zone: Int!, $n: Int!) { taxi_trips("
-                    "where: {pickup_zone_id: $zone}, order_by: {trip_id: asc}, limit: $n) "
+                    "where: {pickup_zone_id: {equals: $zone}}, order_by: {trip_id: asc}, limit: $n) "
                     f"{{ {tf_h} }} }}",
                     by_zone,
                     lambda d: [_renamed(r, trip_h) for r in d["taxi_trips"]],
@@ -311,7 +312,7 @@ def forms(zone_id: int) -> tuple[Form, ...]:
                 ),
                 "apollo": Spelling(
                     "query($zone: Int!, $n: Int!) { "
-                    "taxi_zones(where: {location_id: $zone}) { "
+                    "taxi_zones(where: {location_id: {equals: $zone}}) { "
                     f"{zf_h} taxi_trips(order_by: {{trip_id: asc}}, limit: $n) {{ {nf_h} }} }} }}",
                     nested,
                     lambda d: _flat(d["taxi_zones"], zone_h, lambda r: r["taxi_trips"], nest_h),

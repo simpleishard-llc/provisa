@@ -35,6 +35,8 @@
     "citationsLabel": "引用",
     "neededForCoverage": "必填",
     "definitionLabel": "定義來源",
-    "definitionDesc": "定義此標籤的文件和章節。針對某個指派的引用應放在該指派上。"
+    "definitionDesc": "定義此標籤的文件和章節。針對某個指派的引用應放在該指派上。",
+    "definedLoading": "正在載入定義它的章節…",
+    "definedNone": "尚無文件章節定義它"
   }
 }

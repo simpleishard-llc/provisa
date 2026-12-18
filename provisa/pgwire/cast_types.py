@@ -31,7 +31,7 @@ from typing import Any, Callable
 
 from buenavista.core import BVType
 
-from provisa.core.ir_types import interval_parts, interval_value
+from provisa.core.ir_types import CalendarText, calendar_text, interval_parts, interval_value
 from provisa.core.pg_range import RANGE_TYPES
 from provisa.federation.duckdb_pg_xml import xml_out
 from provisa.pgcatalog_core.pg17 import TYPES
@@ -169,10 +169,23 @@ _NUMBERS = _INTEGERS | {BVType.REAL, BVType.FLOAT, BVType.DECIMAL}
 _BOOLEAN = CastType(16, -1, BVType.BOOL, _INTEGERS | {BVType.BOOL}, _to_bool)
 
 
+#: timestamptz_out's text of a value past Python's calendar: its wall clock, its offset, its era.
+_ZONED_CALENDAR = re.compile(
+    r"(\d{4,}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?)[+-]\d\d(?::\d\d){0,2}( BC)?", re.ASCII
+)
+
+
 def _of_no_zone(value: Any) -> Any:
-    """A timestamp an engine holds in a zone (ClickHouse's are in UTC) as its wall clock."""
+    """A timestamp an engine holds in a zone (ClickHouse's are in UTC) as its wall clock: of one
+    past Python's calendar (ir_types.CalendarText), its text without the offset."""
     aware = isinstance(value, datetime.datetime) and value.tzinfo is not None
-    return value.replace(tzinfo=None) if aware else value
+    if aware:
+        return value.replace(tzinfo=None)
+    if isinstance(value, CalendarText):
+        zoned = _ZONED_CALENDAR.fullmatch(value)
+        if zoned is not None:
+            return calendar_text(zoned[1] + (zoned[2] or ""))
+    return value
 
 
 def _clock_of(value: Any) -> Any:

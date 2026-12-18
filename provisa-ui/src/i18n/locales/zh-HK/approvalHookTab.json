@@ -1,0 +1,13 @@
+{
+  "approvalHookTab": {
+    "intro": "審批鈎子會在對需要審批的表和資料來源執行每次查詢之前詢問您的審批服務。",
+    "notConfigured": "未配置審批鈎子（配置中的 auth.approval_hook），因此沒有可記住的審批。",
+    "rememberLabel": "短時間記住審批",
+    "secondsLabel": "記住的秒數",
+    "rememberWarning": "開啟後，審批服務將不再看到每一次查詢：同一個人的同一查詢在 {{seconds}} 秒內使用上一次的答覆，服務端的更改最多需要 {{seconds}} 秒才會生效。命令和寫入仍每次詢問，服務無法使用期間給出的答覆永遠不會被記住。",
+    "loading": "載入中...",
+    "saved": "已儲存。",
+    "savedRestartRequired": "已儲存。請重新啟動 Provisa 使更改生效。",
+    "secondsRequired": "請輸入記住的秒數，範圍為 1 至 {{max}}。"
+  }
+}

@@ -38,6 +38,7 @@ import {
   openRegisterForm,
   openSourceDiscovery,
   openSourcesForm,
+  openTablesPage,
   openListRowDetail,
   pickSchemaAndTable,
   runSqlOnPage,
@@ -376,8 +377,7 @@ test.describe("source to query through the UI — streaming/push types (REQ-1739
     // (`getattr(tbl, "cache_ttl", None)` is the poll-node timer; RegisterTableForm has no field
     // for it, only TableEditForm's own Cache TTL input). Saving re-runs `_rebuild_schemas`, which
     // is exactly the already-running-runtime path `wire_new_poll_jobs` exists for.
-    await page.goto("/tables");
-    await page.waitForSelector(".page-header", { timeout: 15000 });
+    await openTablesPage(page);
     const row = page.locator(".data-table tbody tr").filter({ hasText: sourceId }).first();
     await openListRowDetail(row);
     const editBtn = page.getByTestId("table-read-view-edit").first();
@@ -539,8 +539,7 @@ test.describe("source to query through the UI: kafka (REQ-1739/REQ-1745/REQ-1766
     // 3. Tables page — set this table's Change Signal to "kafka" and its consume topic
     // (push_wiring.py's _build_provider reads live.kafka.topic; RegisterTableForm has no field
     // for it, only TableEditForm's LiveDeliveryFieldset does).
-    await page.goto("/tables");
-    await page.waitForSelector(".page-header", { timeout: 15000 });
+    await openTablesPage(page);
     const row = page.locator(".data-table tbody tr").filter({ hasText: sourceId }).first();
     await openListRowDetail(row);
     const editBtn = page.getByTestId("table-read-view-edit").first();
@@ -693,9 +692,7 @@ test.describe("source to query through the UI: kafka (REQ-1739/REQ-1745/REQ-1766
     }
     await typeSql(page, `SELECT id, value FROM pet_store.${registered}`);
     const runResp = withBody(
-      page.waitForResponse(
-        (r) => r.url().includes("/data/sql") && r.request().method() === "POST",
-      ),
+      page.waitForResponse((r) => r.url().includes("/data/sql") && r.request().method() === "POST"),
     );
     await page.getByTestId("sql-run").click();
     const { response: resp, text: respText } = await runResp;
@@ -706,8 +703,7 @@ test.describe("source to query through the UI: kafka (REQ-1739/REQ-1745/REQ-1766
     // table — same Tables-page Change-Signal-kafka + live-delivery-enable + produce + poll steps
     // the plain kafka test above uses, now reachable because the "id" column's PK checkbox was
     // checked in step 2 above.
-    await page.goto("/tables");
-    await page.waitForSelector(".page-header", { timeout: 15000 });
+    await openTablesPage(page);
     const row = page.locator(".data-table tbody tr").filter({ hasText: sourceId }).first();
     await openListRowDetail(row);
     const editBtn = page.getByTestId("table-read-view-edit").first();
@@ -815,8 +811,7 @@ test.describe("source to query through the UI: kafka (REQ-1739/REQ-1745/REQ-1766
 
     // 4. Full CDC-landing round trip, same as the registry-discovery test's own step 4, to prove
     // the sample-discovered columns are real and queryable, not just a UI display artifact.
-    await page.goto("/tables");
-    await page.waitForSelector(".page-header", { timeout: 15000 });
+    await openTablesPage(page);
     const row = page.locator(".data-table tbody tr").filter({ hasText: sourceId }).first();
     await openListRowDetail(row);
     const editBtn = page.getByTestId("table-read-view-edit").first();

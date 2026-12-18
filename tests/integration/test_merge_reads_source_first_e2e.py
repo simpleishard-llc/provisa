@@ -173,6 +173,7 @@ def source_pg():
 
 @pytest.fixture(scope="module")
 def server(source_pg, tmp_path_factory):
+    from tests.code_runtimes_cache import runtime_deps_cache
     from tests.integration.isolated_server import IsolatedServer
 
     work = tmp_path_factory.mktemp("merge_reads_source_first")
@@ -185,7 +186,12 @@ def server(source_pg, tmp_path_factory):
         control_plane="own",
         enable_pgwire=True,
         materialize_store_url=f"duckdb:///{work / 'store.duckdb'}",
-        env={"PROVISA_RUNTIME_DEPS_CACHE": str(tmp_path_factory.mktemp("runtime-deps"))},
+        # Its code host's runtimes are the kept ones, fetched once per pin (run 49697217168).
+        env={
+            "PROVISA_RUNTIME_DEPS_CACHE": str(
+                runtime_deps_cache(tmp_path_factory.mktemp("runtime-deps"))
+            )
+        },
     )
     srv.start(timeout=240)
     try:

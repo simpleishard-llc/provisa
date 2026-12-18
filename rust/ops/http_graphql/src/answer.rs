@@ -9,11 +9,11 @@ use ops_bind::{postgres, Bind, Binder, Inputs, Value};
 use ops_pgexec::{After, Cancelled, Exchange, Failure, RawResult, Statement, Stop, Values};
 use ops_plans::Kept;
 use ops_token::{Moment, Principal, PrincipalKey, Serving};
-use tokio::time::{sleep, timeout_at};
+use tokio::time::{sleep, sleep_until, timeout_at};
 
 use crate::front::{
-    Adapter, CachedTimes, Connection, Connections, Field, Front, LogLine, Org, Pending, Reads, Recorder, Said, Seen,
-    Served, Tracer, Unwritten, Writing,
+    Adapter, CachedTimes, Connection, Connections, Fault, Field, Front, LogLine, Org, Part, Pending, Reads, Recorder,
+    Run, Said, Seen, Served, Started, Statements, Thrown, Tracer, Unwritten, Writing,
 };
 use crate::http::Ask;
 use crate::json;
@@ -55,7 +55,7 @@ pub enum Outcome {
 pub(crate) enum Short {
     Python,
     /// The root field so numbered failed.
-    Failed(usize, Failure),
+    Failed(usize, Fault),
 }
 
 /// Why a root field's rows ended early.
@@ -65,6 +65,8 @@ enum Stopped {
     Source(Failure),
     /// The encoder refuses them, as Python's would.
     Refused(String),
+    /// Python's driver or encoder raised this exception, in these words.
+    Raised(String, Thrown),
 }
 
 impl Stopped {
@@ -74,14 +76,22 @@ impl Stopped {
             // Python's server sees the same: the request ends there as it ends for any client
             // that leaves.
             Self::Python | Self::Refused(_) | Self::Source(Failure::ClientGone) => Short::Python,
-            Self::Source(failure) => Short::Failed(field, failure),
+            Self::Source(failure) => Short::Failed(field, Fault::Statement(failure)),
+            Self::Raised(_, error) => Short::Failed(field, Fault::Raised(error)),
         }
+    }
+
+    /// Whether it is the field's own failure, which Python's own path answers in the answer's
+    /// errors once the field's first batch of rows is read (cache/parts.py, `_guarded`); any other
+    /// ends the request.
+    fn is_fields(&self) -> bool {
+        matches!(self, Self::Refused(_) | Self::Raised(..) | Self::Source(Failure::Server(_) | Failure::Lost(_)))
     }
 
     /// What the answer says of the field, in Python's words; None when the request itself is over.
     fn said(self) -> Option<String> {
         match self {
-            Self::Refused(said) => Some(said),
+            Self::Refused(said) | Self::Raised(said, _) => Some(said),
             Self::Source(Failure::Server(e)) => Some(without_severity(&e.message).into()),
             Self::Source(Failure::Lost(said)) => Some(match said.split_once(" failed: ") {
                 Some((step, said)) => format!("{step} failed: {}", without_severity(said)),
@@ -195,6 +205,7 @@ impl Adapter {
         let mut source = Source {
             connection: None,
             batch_rows: front.batch_rows,
+            read: 0,
             // Whether a row limit cut the answer is said in its head, once every row is read: one
             // that may be cut is held whole. Python keeps none whose rows may pass a batch.
             holds: fields.iter().any(|field| field.cut_at.is_some()),
@@ -205,14 +216,23 @@ impl Adapter {
         let mut owed = Vec::with_capacity(fields.len() + 1);
         let (mut rows, mut errors, mut whole) = (0, Vec::new(), true);
         let mut warnings: Vec<Arc<str>> = Vec::new();
-        for (at, (field, (statement, values))) in fields.iter().zip(statements).enumerate() {
+        for (at, (field, ready)) in fields.iter().zip(statements).enumerate() {
             let begun = Instant::now();
             if at > 0 {
                 sending.text.push(b',');
             }
             sending.text.extend_from_slice(&field.open);
             let from = sending.document();
-            let answered = source.answered(field, statement, values, limits, sending).await;
+            source.read = 0;
+            let answered = match (ready, &field.run) {
+                (Ready::Pg(statement, values), Run::Pg { connections, encoder }) => {
+                    source.answered(field, connections, encoder, statement, values, limits, sending).await
+                }
+                (Ready::Python(values), Run::Python { statements, .. }) => {
+                    source.by_python(field, statements, values, limits, sending).await
+                }
+                _ => unreachable!("a field is bound for what runs it"),
+            };
             let (status, read) = match answered {
                 Ok((said, read)) => {
                     rows += said.rows;
@@ -223,12 +243,15 @@ impl Adapter {
                     }
                     (200, Some(read))
                 }
-                Err(stopped) if !sending.begun => return Err(stopped.short(at)),
+                // Python's own path fails the request at a failure before the field's first
+                // batch of rows is read whole (`Unanswered`), and answers one after it in the
+                // answer's errors, sent or not.
+                Err(stopped) if !(sending.begun || source.past_first(&stopped)) => return Err(stopped.short(at)),
                 Err(stopped) => {
                     match stopped.said() {
                         Some(said) => {
                             // As Python ends a root whose rows fail part way (cache/parts.py).
-                            sending.text.extend_from_slice(field.encoder.cut_short(sending.document() > from));
+                            sending.text.extend_from_slice(field.run.cut_short(sending.document() > from));
                             let name = &field.open[..field.open.len() - 1];
                             let quoted = json::quoted(&said);
                             errors.push([br#"{"message":"#, quoted.as_bytes(), br#","path":["#, name, b"]}"].concat());
@@ -322,12 +345,23 @@ async fn lent<C: Client>(connections: &Arc<dyn Connections>, limits: &mut Limits
     }
 }
 
+/// A root field's statement, bound.
+enum Ready {
+    /// Written for PostgreSQL, with its values as they are sent.
+    Pg(Statement, Values),
+    /// Its values, `$1` first, for Python's driver to write the statement with.
+    Python(Vec<Value>),
+}
+
 /// `field`'s statement with the request's values; None when the binder leaves one to Python.
-fn statement(field: &Field, ask: &Ask<'_>) -> Option<(Statement, Values)> {
+fn statement(field: &Field, ask: &Ask<'_>) -> Option<Ready> {
     let bound = Binder.bind(&field.template, &Variables(&ask.body)).ok()?;
+    if let Run::Python { .. } = field.run {
+        return Some(Ready::Python(bound.values));
+    }
     let (values, types) = postgres::wire(&bound.values).ok()?;
     let text = std::ffi::CString::new(&*bound.text).ok()?;
-    Some((Statement { text: text.into(), types, zone: None }, values))
+    Some(Ready::Pg(Statement { text: text.into(), types, zone: None }, values))
 }
 
 /// What a request's root fields are read through, one after another.
@@ -336,15 +370,20 @@ struct Source {
     /// an answer already begun does not wait for another.
     connection: Option<Connection>,
     batch_rows: u64,
+    /// The rows of the field being read that were given and written.
+    read: u64,
     /// Nothing is sent before the last row is read.
     holds: bool,
 }
 
 impl Source {
     /// One root field: its statement run and its rows written, with how many the source gave.
+    #[allow(clippy::too_many_arguments)]
     async fn answered<C: Client>(
         &mut self,
         field: &Field,
+        connections: &Arc<dyn Connections>,
+        encoder: &Arc<dyn crate::front::Encoder>,
         statement: Statement,
         values: Values,
         limits: &mut Limits<'_, C>,
@@ -352,7 +391,7 @@ impl Source {
     ) -> Result<(Said, u64), Stopped> {
         let connection = match self.connection.take() {
             Some(connection) => connection,
-            None => match lent(&field.connections, limits).await {
+            None => match lent(connections, limits).await {
                 Some(connection) => connection,
                 // Its time went waiting its turn: Python's would go again.
                 None if Instant::now() >= limits.until => return Err(Stopped::Source(Failure::Deadline)),
@@ -367,10 +406,10 @@ impl Source {
         if !connection.session.begin() {
             return Err(Stopped::Python);
         }
-        let writer = field.encoder.open(connection.session.facts.zone.as_deref());
+        let writer = encoder.open(connection.session.facts.zone.as_deref());
         let stop = Stop::new();
         let exchange = Exchange::new(connection.session.clone(), stop.clone(), &statement, values);
-        let mut running = Running::new(exchange.in_chunks(field.encoder.rows_at_a_time()), stop);
+        let mut running = Running::new(exchange.in_chunks(encoder.rows_at_a_time()), stop);
         let read = self.rows(&mut running, writer, limits, sending).await;
         if read.is_err() {
             running.abandon(limits).await;
@@ -395,7 +434,7 @@ impl Source {
     /// Writes the statement's rows as they arrive, sending what is written once the answer can no
     /// longer be taken back. How many there were.
     async fn rows<C: Client>(
-        &self,
+        &mut self,
         running: &mut Running,
         mut writer: Box<dyn Writing>,
         limits: &mut Limits<'_, C>,
@@ -409,6 +448,7 @@ impl Source {
             };
             read += writer.count(&rows);
             writer = push(writer, Arc::new(rows), sending).await?;
+            self.read = read;
             if last {
                 return Ok((writer, read));
             }
@@ -424,6 +464,86 @@ impl Source {
             // their turn here.
             tokio::task::yield_now().await;
         }
+    }
+
+    /// One root field whose statement Python's driver runs (REQ-2404): its text as Python writes
+    /// it, sent as the source's own rows would be, with how many the source gave.
+    async fn by_python<C: Client>(
+        &mut self,
+        field: &Field,
+        statements: &Arc<dyn Statements>,
+        values: Vec<Value>,
+        limits: &mut Limits<'_, C>,
+        sending: &mut Sending<'_>,
+    ) -> Result<(Said, u64), Stopped> {
+        let Some(Started { mut parts, run, taken_by }) = statements.start(values, limits.until) else {
+            return Err(Stopped::Python);
+        };
+        let mut waiting = true;
+        loop {
+            let over = limits.over;
+            let part = tokio::select! {
+                biased;
+                part = parts.recv() => part,
+                why = limits.ended(), if !over => {
+                    // Python's statement is cancelled through its driver; nothing more is read.
+                    run.cancel(why);
+                    return Err(Stopped::Source(match why {
+                        Cancelled::ClientGone => Failure::ClientGone,
+                        Cancelled::Deadline => Failure::Deadline,
+                    }));
+                }
+                // It waited for a connection as long as Python's pool has a borrower wait: it is
+                // answered as Python's own path answers that borrower.
+                // Untaken, it is told so as its last part.
+                () = sleep_until(taken_by.into()), if waiting => {
+                    waiting = false;
+                    run.untaken();
+                    continue;
+                }
+                // Taken, it is not ended here at its deadline: Python runs it under that deadline
+                // (its statement cancelled, its thread raised in) and says how it ended, as its own
+                // path does. A pool wait the deadline bounds then says no connection was returned,
+                // which is the read's failure, not the timeout (`_timed_out`).
+            };
+            match part {
+                Some(Part::Text(text, read)) => {
+                    self.read = read;
+                    sending.text.extend_from_slice(&text);
+                    if !self.holds && sending.is_due(read > self.batch_rows) {
+                        sending.send(limits).await.map_err(|why| {
+                            Stopped::Source(match why {
+                                Cancelled::ClientGone => Failure::ClientGone,
+                                Cancelled::Deadline => Failure::Deadline,
+                            })
+                        })?;
+                    }
+                }
+                Some(Part::Done { text, read, rows, warnings }) => {
+                    // Python looks for the row after the last one, and says so when there is one
+                    // (REQ-1949).
+                    if field.cut_at.is_some_and(|limit| read >= limit) {
+                        return Err(Stopped::Python);
+                    }
+                    // What it warns of is said in the answer's head too.
+                    if !warnings.is_empty() && !sending.begun {
+                        return Err(Stopped::Python);
+                    }
+                    sending.text.extend_from_slice(&text);
+                    return Ok((Said { rows, warnings }, read));
+                }
+                Some(Part::Deadline) => return Err(Stopped::Source(Failure::Deadline)),
+                Some(Part::Refused(said)) => return Err(Stopped::Refused(said)),
+                Some(Part::Raised { said, error }) => return Err(Stopped::Raised(said, error)),
+                // No thread of Python's took it: the source was opened again, or closed.
+                None => return Err(Stopped::Python),
+            }
+        }
+    }
+
+    /// Whether `stopped` is the field's own failure after its first batch of rows was read whole.
+    fn past_first(&self, stopped: &Stopped) -> bool {
+        self.read >= self.batch_rows && stopped.is_fields()
     }
 
     /// The request reads nothing more.
@@ -513,6 +633,20 @@ pub(crate) async fn record(recorder: &dyn Recorder, mut pending: Pending, until:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ops_bind::{Coerce, Slot, Style, Template, Written};
+
+    #[test]
+    fn a_value_written_in_the_text_is_bound_as_its_own() {
+        let written = Arc::new(Written::new(&["SELECT 1 WHERE id = $1"], &[], Style::Dollar, 1, None, None).unwrap());
+        let slots: Arc<[Slot]> = [Slot::Variable { name: "0".into(), path: [].into(), coerce: Coerce::Int }].into();
+        let template = Template::new(written, slots).unwrap();
+        for value in [5, 7] {
+            let sent = format!(r#"{{"query":"{{ a(where: {{id: {{_eq: {value}}}}}) {{ id }} }}"}}"#);
+            let body = json::body(sent.as_bytes()).unwrap();
+            let bound = Binder.bind(&template, &Variables(&body)).unwrap();
+            assert_eq!(bound.values, [Value::Int(value.into())]);
+        }
+    }
 
     #[test]
     fn a_failure_is_worded_as_psycopg_words_it() {

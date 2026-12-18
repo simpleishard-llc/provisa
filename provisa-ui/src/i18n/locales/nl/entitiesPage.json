@@ -203,6 +203,7 @@
         "column": "{{column}} (alias van twee namen)",
         "mention": "Gescande tekst"
       }
-    }
+    },
+    "definedTitle": "Gedefinieerd in"
   }
 }

@@ -82,6 +82,10 @@
         "label": "Limite de mémoire du moteur DuckDB",
         "help": "La mémoire maximale que peut utiliser tout moteur DuckDB de ce déploiement. Au-delà, une requête déborde sur le disque ou est refusée. Non définie : la limite propre de DuckDB, la majeure partie de la mémoire de l'hôte."
       },
+      "pg_fdw_fetch_size": {
+        "label": "Taille de lecture du moteur PostgreSQL",
+        "help": "Le nombre de lignes que le moteur PostgreSQL lit dans une source PostgreSQL à chaque aller-retour (fetch_size de postgres_fdw). Une taille plus grande lit une grande table en moins d'allers-retours et garde plus de lignes en mémoire pendant la lecture. Prend effet au redémarrage de Provisa."
+      },
       "ready_timeout": {
         "label": "Délai de disponibilité du moteur",
         "help": "Durée pendant laquelle le démarrage attend que le moteur de fédération soit prêt avant d'échouer."

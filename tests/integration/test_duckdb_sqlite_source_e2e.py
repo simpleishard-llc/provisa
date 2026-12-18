@@ -101,3 +101,34 @@ async def test_sqlite_time_column_compares_as_a_timestamp(duckdb_sqlite_server):
     body = resp.json()
     assert "errors" not in body or not body["errors"], body
     assert [r["id"] for r in body["data"]["inquiries"]] == [14, 17, 21]
+
+
+async def _inquiries(server, arguments: str) -> dict:
+    async with httpx.AsyncClient(base_url=server.base_url, timeout=60.0) as client:
+        resp = await client.post(
+            "/data/graphql", json={"query": "{ inquiries%s { id } }" % arguments}
+        )
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+async def test_a_sample_keeps_its_percentage_of_the_rows_on_duckdb(duckdb_sqlite_server):
+    # REQ-478: sample is a percentage. 100 keeps every row; 50 keeps some and not all of them
+    # (each row independently: with at least 20 rows, none or all is under one in a million).
+    every = [r["id"] for r in (await _inquiries(duckdb_sqlite_server, ""))["data"]["inquiries"]]
+    assert len(every) >= 20
+    whole = (await _inquiries(duckdb_sqlite_server, "(sample: 100)"))["data"]["inquiries"]
+    assert sorted(r["id"] for r in whole) == sorted(every)
+    half = (await _inquiries(duckdb_sqlite_server, "(sample: 50)"))["data"]["inquiries"]
+    assert 0 < len(half) < len(every)
+    assert {r["id"] for r in half} <= set(every)
+
+
+@pytest.mark.parametrize("value", ["0", "150"])
+async def test_a_sample_outside_its_range_is_a_graphql_error(duckdb_sqlite_server, value):
+    # REQ-478: refused naming the argument, never an empty answer or a server error.
+    body = await _inquiries(duckdb_sqlite_server, f"(sample: {value})")
+    assert "data" not in body or not body.get("data"), body
+    (error,) = body["errors"]
+    assert error["message"].startswith("sample is a percentage of the rows"), body
+    assert f"got {value}" in error["message"], body

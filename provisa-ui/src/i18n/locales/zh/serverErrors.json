@@ -611,7 +611,7 @@
       "name_refused": "{{name}} 不是 {{service}} 中本组织密钥范围内的名称：名称相对于组织，不能超出组织范围",
       "name_too_long": "{{name}} 名称过长：加上本组织的前缀后为 {{length}} 个字符，而 {{service}} 最多接受 {{limit}} 个",
       "org_not_found": "未找到组织 '{{org_id}}'",
-      "still_referenced": "本组织中仍有 {{count}} 个已存储的值引用 {{secret}}。请更改或移除每一个，然后再次删除。"
+      "still_referenced": "本组织中仍有 {{count}} 个已存储的值引用 {{name}}。请更改或移除每一个，然后再次删除。"
     },
     "security": {
       "unknown_mode": "未知的安全模式 '{{mode}}'",
@@ -643,7 +643,9 @@
       "federation_role_unknown": "联邦角色“{{role}}”不是此组织的角色",
       "columns_unknown_key": "不是列设置：{{fields}}",
       "default_read_roles_invalid": "默认读取角色必须是角色 ID 列表",
-      "default_read_roles_unknown": "不是此组织的角色：{{roles}}"
+      "default_read_roles_unknown": "不是此组织的角色：{{roles}}",
+      "approval_hook_remember": "记住审批（{{field}}）取 0（关闭）或 1 到 60 之间的秒数。",
+      "approval_hook_not_configured": "未配置审批钩子（auth.approval_hook），因此没有可记住的审批。"
     },
     "setup": {
       "admin_credentials_required": "需要 admin_username 和 admin_password",
@@ -1110,6 +1112,34 @@
       "run_started": "已启动 {{column}} 的嵌入",
       "was_paused": "已暂停 {{column}} 的嵌入",
       "was_resumed": "已恢复 {{column}} 的嵌入"
+    },
+    "entity": {
+      "library_table_source": "表 {{table}} 是资料库表，因此列 {{column}} 不能作为实体来源：它不包含该术语的记录。",
+      "library_grounding_only": "术语 {{term}} 仅关联到资料库表（{{tables}}）：这些表不包含它的记录，因此它不能成为实体。请先将它关联到包含其记录的表。"
+    },
+    "channel": {
+      "already_invited": "{{invitee}} 已收到加入 #{{channel}} 的邀请",
+      "already_member": "{{invitee}} 已是 #{{channel}} 的成员",
+      "archived": "#{{channel}} 已归档，为只读",
+      "invitation_not_found": "你没有待处理的频道邀请 {{invitation}}",
+      "invitee_not_in_org": "{{invitee}} 不在此组织中：频道只能邀请本组织的人员",
+      "name_invalid": "不是有效的频道名称：{{name}}。请使用小写字母、数字、'-' 和 '_'",
+      "name_taken": "#{{channel}} 已存在",
+      "not_a_member": "{{member}} 不是 #{{channel}} 的成员",
+      "not_found": "没有频道 #{{channel}}",
+      "owner_cannot_be_removed": "#{{channel}} 的所有者应退出频道，而不是移除自己",
+      "owner_only": "只有 #{{channel}} 的所有者可以执行此操作",
+      "parameter_invalid": "帖子的参数应为字符串、数字、布尔值或 null",
+      "question_required": "帖子需要说明所提的问题",
+      "read_only": "#{{channel}} 为只读：其所有者已离开，需由管理员指定新的所有者",
+      "role_required": "请指定用于读取帖子的角色",
+      "sign_in_required": "登录后才能使用频道",
+      "statement_required": "帖子需包含其运行的语句"
+    },
+    "reference_library": {
+      "collection_in_use": "文件夹或存储库 {{collection}} 正被 {{names}} 使用",
+      "collection_not_found": "参考库中没有文件夹或存储库 {{collection}}",
+      "scan_running": "{{title}} 正在扫描；请在该扫描结束后重新扫描"
     }
   }
 }

@@ -139,7 +139,7 @@ function renderForm(sourceType = "files") {
   return { onRegisteredMany, setError, ...view };
 }
 
-const tablesField = () => screen.getByRole("textbox", { name: "Tables" });
+const tablesField = () => screen.getByRole("combobox", { name: "Tables" });
 const option = (name: string) =>
   screen.getByRole("option", { name: new RegExp(`^${name}`), hidden: true });
 const submit = () => screen.getByTestId("register-many-tables-submit");

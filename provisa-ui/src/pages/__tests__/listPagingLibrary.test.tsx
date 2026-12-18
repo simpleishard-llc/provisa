@@ -39,6 +39,10 @@ const DOCUMENTS = Array.from({ length: COUNT }, (_, i) => ({
 vi.mock("../../api/referenceLibrary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/referenceLibrary")>()),
   fetchLibrary: vi.fn(async () => DOCUMENTS),
+  fetchCollections: vi.fn(async () => ({
+    collections: [],
+    defaults: { glob: "**/*", exclude_dirs: [".git"] },
+  })),
 }));
 vi.mock("../../hooks/useAdminQueries", () => ({
   useDomains: () => ({ domains: [{ id: "sales", isSystem: false }] }),

@@ -223,6 +223,10 @@ def _calls_built(tree: Any, functions: Mapping[str, Any], dialect: type[Postgres
     that builder, as sqlglot's parser builds a call it reads, in place. An inner call is built
     before the call holding it, so the outer one takes the inner one's built node."""
     for node in reversed(list(tree.find_all(exp.Anonymous, bfs=False))):
+        if isinstance(node.parent, exp.Dot) and node.arg_key == "expression":
+            # A qualified call (pg_catalog.to_hex(x)) is read as the call of that name: the
+            # parser builds only a bare one, so pg_catalog.to_hex never becomes HEX.
+            continue
         build = functions.get(node.name.upper())
         if build is None:
             continue

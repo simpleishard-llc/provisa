@@ -752,7 +752,7 @@ class MVTableProcessor(TableProcessor):
         *args: Any,
         generate: Callable[..., Any],
         on_refreshed: Callable[[tuple[str, dict] | None], Awaitable[None]] | None = None,
-        on_started: Callable[[], bool] | None = None,
+        on_started: Callable[[], Awaitable[bool]] | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
@@ -763,7 +763,8 @@ class MVTableProcessor(TableProcessor):
         # the view is fresh (the MV registry), wired by the app. None where nothing reads that.
         self._on_refreshed = on_refreshed
         # Told each time the view is about to be built, before its definition is read: it answers
-        # whether the rows held are of another definition, so are rebuilt whole and never kept.
+        # whether the rows held are of another definition, so are rebuilt whole and never kept --
+        # never gated on the hash of another definition's rows, nor upserted or appended to.
         self._on_started = on_started
 
     async def _refreshed(self, change: tuple[str, dict] | None) -> None:
@@ -795,13 +796,24 @@ class MVTableProcessor(TableProcessor):
         preprocess hook is set it is threaded into the generate closure (REQ-957: after the MV SQL,
         before land)."""
         forced = ctx.forced if ctx is not None else False  # REQ-968: bypass the output gate
-        if self._on_started is not None and self._on_started():
-            forced = True
+        # A view told when it starts is told, each time, whether to build whole.
+        told: dict[str, bool] = {}
+        if self._on_started is not None:
+            whole = await self._on_started()
+            told["whole"] = whole
+            forced = forced or whole
         # Always thread ctx so a generate that needs the window peg (REQ-1166/1167: a periodic
         # bitemporal seal stamps by ctx.window.end) sees it; make_mv_generate ignores it when no
         # preprocess hook is set, so this is backward-compatible.
         if self._preprocess is None:
-            return await self._generate(pending, prior_hash=prior_hash, ctx=ctx, forced=forced)
+            return await self._generate(
+                pending, prior_hash=prior_hash, ctx=ctx, forced=forced, **told
+            )
         return await self._generate(
-            pending, prior_hash=prior_hash, ctx=ctx, preprocess=self._preprocess, forced=forced
+            pending,
+            prior_hash=prior_hash,
+            ctx=ctx,
+            preprocess=self._preprocess,
+            forced=forced,
+            **told,
         )

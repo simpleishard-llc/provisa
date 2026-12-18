@@ -233,13 +233,17 @@ def test_the_release_builds_its_demo_image_on_its_app_image_and_opens_every_demo
 def test_the_release_pushes_the_demo_image_it_opened_beside_the_engine_image():
     orchestrator = yaml.safe_load((_WORKFLOWS / "build-dmg.yml").read_text())["jobs"]
     job = orchestrator["publish-demo-image"]
-    # Never on a dry run, after every build leg (or, with publish_from_run, the earlier run
-    # publish-source checked), and before the publish leg undrafts the release.
+    # Never on a dry run, never before the full set is green (REQ-1989, amended 2026-12-17: 518's
+    # image went out with the gate red), after every build leg (or, with publish_from_run, the
+    # earlier runs publish-source checked, their assets on the draft), and before the publish leg
+    # undrafts the release.
     assert job["if"].startswith(orchestrator["publish"]["with"]["publish"].removesuffix(" }}"))
+    assert "needs.full-set.result == 'success'" in job["if"]
     assert "needs.publish-source.result == 'success'" in job["if"]
+    assert "needs.attach-from-run.result == 'success'" in job["if"]
     legs = {name for name, body in orchestrator.items() if "uses" in body}
     legs -= {"publish", "install-host"}
-    assert set(job["needs"]) == legs | {"publish-source"}
+    assert set(job["needs"]) == legs | {"full-set", "publish-source", "attach-from-run"}
     assert "publish-demo-image" in orchestrator["publish"]["needs"]
     download = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/download"))
     assert download["with"]["name"] == "demo-image-amd64"

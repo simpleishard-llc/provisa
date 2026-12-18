@@ -428,9 +428,10 @@ services:
       SPLUNK_PASSWORD: Provisa_2026!
     volumes:
       - splunk_test_data:/opt/splunk/var
-      # The Common Information Model add-on, vendored by scripts/fetch-splunk-cim.sh (Splunkbase
-      # app 1621, credentials in .env). It is what makes this fixture resemble a real Splunk
-      # deployment: CIM's 23 normalized data models — Authentication, Web, Network_Traffic, … —
+      # The Common Information Model add-on 8.9.0, vendored by scripts/fetch-splunk-cim.sh from the
+      # private image ghcr.io/simpleishard-llc/splunk-cim (a `docker login ghcr.io` that can read
+      # it). It is what makes this fixture resemble a real Splunk
+      # deployment: CIM's 27 normalized data models — Authentication, Web, Network_Traffic, … —
       # each surface as one Calcite/Trino table, whereas a stock container offers only its two
       # sample models. Read-write because Splunk writes local/ and metadata/local.meta at load.
       # Absent (script never run) the directory mounts empty; the splunk tests fail loudly on the

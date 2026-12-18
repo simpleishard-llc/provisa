@@ -1,0 +1,281 @@
+# Release: attach a run's builds to the draft release, and optionally publish it
+#
+# REQ-1989 (amended 2026-12-17): a release publishing earlier runs' builds skips every build leg,
+# and each leg is what attaches its assets to the draft. This workflow creates the draft if it is
+# missing, attaches the run's assets -- one artifact at a time, only the files the undraft requires
+# and not yet attached -- then copies each required file still missing from the newest published
+# release holding a file of that name (unchanged code is never rebuilt: the pg-ext wheels carry
+# their own version in the name), and checks the draft holds every one. An expired artifact (a dry run
+# keeps them a day) fails here, publishing nothing. Everything happens inside GitHub: no build is
+# made locally and transferred (maintainer 2026-12-17).
+#
+# Called by build-dmg.yml (attach-from-run, publish false: the orchestrator's own publish jobs and
+# release-publish.yml run after it), with one leg=id line per leg from publish-source. Dispatched by
+# hand for a release whose tag holds a build-dmg.yml that attaches nothing (518): run_id is one
+# build run, every leg's artifacts come from it, and publish true undrafts the release once the
+# draft is complete and marks it latest per the channel rule of release-publish.yml's undraft.
+#
+# The REQUIRED list is release-publish.yml's undraft list, and the channel rule its undraft rule
+# (tests/unit/test_ci_workflow_structure.py keeps them equal).
+name: "Release: attach a run's builds"
+run-name: >-
+  Release: attach run ${{ inputs.run_id }} to ${{ inputs.version }}${{ inputs.publish && ' and publish' || '' }}
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The release tag (v0.1.0-alpha.518).
+        type: string
+        required: true
+      run_id:
+        description: >-
+          The build-dmg.yml run whose artifacts are attached, or one leg=id line per leg
+          (prebuilt, packages, macos, windows, linux).
+        type: string
+        required: true
+      publish:
+        description: Undraft the release, marked per its channel, once the draft holds every asset.
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The release tag (v0.1.0-alpha.518).
+        type: string
+        required: true
+      run_id:
+        description: >-
+          The build-dmg.yml run whose artifacts are attached, or one leg=id line per leg
+          (prebuilt, packages, macos, windows, linux).
+        type: string
+        required: true
+      publish:
+        description: Undraft the release, marked per its channel, once the draft holds every asset.
+        type: boolean
+        default: false
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  attach:
+    name: Attach the run's builds to the draft release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Release metadata
+        id: meta
+        uses: ./.github/actions/release-metadata
+        with:
+          version: ${{ inputs.version }}
+
+      - name: Ensure the draft release exists
+        uses: ./.github/actions/ensure-release
+        with:
+          tag: ${{ inputs.version }}
+
+      - name: Attach each leg's assets from its run, then check the draft has every one
+        id: attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.version }}
+          RUNS: ${{ inputs.run_id }}
+          ARTIFACTS: |
+            prebuilt plugins-tarball
+            prebuilt docker-images-trino
+            prebuilt docker-images-trino-amd64
+            prebuilt obs-images-tarball
+            prebuilt demo-images-tarball
+            prebuilt core-images-tarball
+            prebuilt core-images-amd64-tarball
+            prebuilt provisa-duckdb-ext-wheels
+            packages python-client-dist
+            packages provisa-notebook-dist
+            packages sdk-python-dist
+            packages provisa-pyspark-dist
+            packages sdk-typescript-dist
+            packages vscode-extension-vsix
+            packages jdbc-jar
+            packages provisa-wheel-*-dist
+            macos macos-*-dist
+            windows windows-*-dist
+            linux linux-dist
+          REQUIRED: |
+            ${{ steps.meta.outputs.dmg_name }}
+            ${{ steps.meta.outputs.dmg_container_name }}
+            ${{ steps.meta.outputs.dmg_obs_name }}
+            ${{ steps.meta.outputs.dmg_demo_name }}
+            ${{ steps.meta.outputs.linux_name }}
+            ${{ steps.meta.outputs.windows_name }}
+            ${{ steps.meta.outputs.windows_container_name }}
+            ${{ steps.meta.outputs.jdbc_name }}
+            ${{ steps.meta.outputs.obs_images_name }}
+            ${{ steps.meta.outputs.demo_images_name }}
+            ${{ steps.meta.outputs.core_images_manifest_name }}
+            ${{ steps.meta.outputs.core_images_amd64_manifest_name }}
+            provisa-core-image-*-arm64-${{ inputs.version }}.tar.gz*
+            provisa-core-image-*-amd64-${{ inputs.version }}.tar.gz*
+            ${{ steps.meta.outputs.trino_image_name }}
+            ${{ steps.meta.outputs.trino_image_amd64_name }}
+            ${{ steps.meta.outputs.plugins_name }}
+            provisa_client-${{ steps.meta.outputs.py_version }}-py3-none-any.whl
+            provisa_notebook-${{ steps.meta.outputs.py_version }}-py3-none-any.whl
+            provisa_sdk-${{ steps.meta.outputs.py_version }}-py3-none-any.whl
+            provisa_pyspark-${{ steps.meta.outputs.py_version }}-py3-none-any.whl
+            provisa_pyspark-${{ steps.meta.outputs.py_version }}.tar.gz
+            provisa-sdk-${{ steps.meta.outputs.npm_version }}.tgz
+            provisa-${{ steps.meta.outputs.npm_version }}.vsix
+            provisa-${{ steps.meta.outputs.py_version }}-cp312-cp312-manylinux_2_28_x86_64.whl
+            provisa-${{ steps.meta.outputs.py_version }}-cp312-cp312-manylinux_2_28_aarch64.whl
+            provisa-${{ steps.meta.outputs.py_version }}-cp312-cp312-macosx_*_arm64.whl
+            provisa-${{ steps.meta.outputs.py_version }}-cp312-cp312-win_amd64.whl
+            provisa_pg_ext-*-py3-none-macosx_15_0_arm64.whl
+            provisa_pg_ext-*-py3-none-manylinux_2_35_x86_64.whl
+            provisa_pg_ext-*-py3-none-manylinux_2_35_aarch64.whl
+            provisa_pg_ext_pg17-*-py3-none-macosx_15_0_arm64.whl
+            provisa_pg_ext_pg17-*-py3-none-manylinux_2_35_x86_64.whl
+            provisa_pg_ext_pg17-*-py3-none-manylinux_2_35_aarch64.whl
+            provisa_duckdb_ext-*-py3-none-macosx_*_arm64.whl
+            provisa_duckdb_ext-*-py3-none-manylinux_2_28_x86_64.whl
+            provisa_duckdb_ext-*-py3-none-manylinux_2_28_aarch64.whl
+            provisa_duckdb_ext-*-py3-none-win_amd64.whl
+        run: |
+          set -euo pipefail
+          required() {
+            local want
+            while IFS= read -r want; do
+              [ -z "$want" ] && continue
+              # shellcheck disable=SC2053 # a required name may be a glob
+              [[ "$1" == $want ]] && return 0
+            done <<< "$REQUIRED"
+            return 1
+          }
+          # One run id alone: every leg's artifacts come from it.
+          every=""
+          if [[ "$RUNS" =~ ^[[:space:]]*([0-9]+)[[:space:]]*$ ]]; then
+            every="${BASH_REMATCH[1]}"
+          fi
+          work="$RUNNER_TEMP/attach"
+          expired=0
+          while read -r leg pattern; do
+            [ -z "$leg" ] && continue
+            run="${every:-$(sed -n "s/^[[:space:]]*$leg=//p" <<< "$RUNS")}"
+            if [ -z "$run" ]; then
+              echo "::error::run_id named no run for the $leg leg"
+              exit 1
+            fi
+            names="$(gh api --paginate "repos/$GH_REPO/actions/runs/$run/artifacts" --jq '.artifacts[] | "\(.name) \(.expired)"')"
+            while read -r name gone; do
+              # shellcheck disable=SC2053 # the pattern is a glob
+              [[ -n "$name" && "$name" == $pattern ]] || continue
+              if [ "$gone" = true ]; then
+                echo "::error::artifact $name of run $run ($leg) has expired"
+                expired=1
+                continue
+              fi
+              rm -rf "$work"
+              gh run download "$run" -n "$name" -D "$work"
+              attached="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+              while IFS= read -r -d '' file; do
+                base="$(basename "$file")"
+                required "$base" || continue
+                if grep -qxF "$base" <<< "$attached"; then
+                  echo "already attached: $base"
+                  continue
+                fi
+                gh release upload "$TAG" "$file"
+                echo "attached $base from run $run ($leg, $name)"
+              done < <(find "$work" -type f -print0)
+              rm -rf "$work"
+            done <<< "$names"
+          done <<< "$ARTIFACTS"
+
+          # REQ-1989 (amended 2026-12-17: never rebuild unchanged code). A required file the run
+          # did not attach (the pg-ext wheels: build-pg-extensions.yml builds them, only when
+          # pg-ext changes) is copied, here in the runner, from the newest published release
+          # holding a file of that name. These packages carry their own version in the name, so
+          # the same name is the same build.
+          on_draft() {
+            local have
+            while IFS= read -r have; do
+              # shellcheck disable=SC2053 # a required name may be a glob
+              [[ -n "$have" && "$have" == $1 ]] && return 0
+            done <<< "$attached"
+            return 1
+          }
+          attached="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          absent=()
+          while IFS= read -r want; do
+            [ -z "$want" ] && continue
+            on_draft "$want" || absent+=("$want")
+          done <<< "$REQUIRED"
+          if [ "${#absent[@]}" -gt 0 ]; then
+            releases="$(gh release list --exclude-drafts --limit 20 --json tagName --jq '.[].tagName')"
+            for want in "${absent[@]}"; do
+              while IFS= read -r rel; do
+                [[ -z "$rel" || "$rel" == "$TAG" ]] && continue
+                names="$(gh release view "$rel" --json assets --jq '.assets[].name')"
+                found=""
+                while IFS= read -r name; do
+                  # shellcheck disable=SC2053 # a required name may be a glob
+                  [[ -n "$name" && "$name" == $want ]] && found+="$name"$'\n'
+                done <<< "$names"
+                [ -z "$found" ] && continue
+                while IFS= read -r name; do
+                  [ -z "$name" ] && continue
+                  rm -rf "$work"
+                  gh release download "$rel" -p "$name" -D "$work"
+                  gh release upload "$TAG" "$work/$name"
+                  echo "carried $name from $rel (unchanged since)"
+                  rm -rf "$work"
+                done <<< "$found"
+                break
+              done <<< "$releases"
+            done
+          fi
+
+          attached="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          missing=()
+          while IFS= read -r want; do
+            [ -z "$want" ] && continue
+            found=0
+            while IFS= read -r have; do
+              # shellcheck disable=SC2053 # a required name may be a glob
+              if [[ "$have" == $want ]]; then found=1; break; fi
+            done <<< "$attached"
+            [ "$found" = 1 ] || missing+=("$want")
+          done <<< "$REQUIRED"
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::the draft of $TAG lacks ${missing[*]}: nothing is published"
+            exit 1
+          fi
+          if [ "$expired" != 0 ]; then
+            exit 1
+          fi
+          echo "the draft of $TAG has every asset the undraft requires"
+
+      # Only once the draft holds every required asset (the step above fails otherwise). The rule
+      # is release-publish.yml's undraft rule: while alpha is the current stage an alpha is the
+      # release users get, so it is marked latest and carries no prerelease flag (GitHub cannot
+      # mark a prerelease latest); a beta or rc is a pre-release of the next version, never latest.
+      - name: Undraft the release, marked per its channel
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.version }}
+          CHANNEL: ${{ steps.meta.outputs.channel }}
+        run: |
+          set -euo pipefail
+          case "$CHANNEL" in
+            beta|rc) gh release edit "$TAG" --draft=false --prerelease --latest=false ;;
+            *) gh release edit "$TAG" --draft=false --prerelease=false --latest ;;
+          esac
+          echo "Published $TAG."

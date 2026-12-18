@@ -6,7 +6,8 @@
       "authentication": "Autenticazione",
       "localUsers": "Utenti locali",
       "secrets": "Segreti",
-      "secretsService": "Servizio dei segreti"
+      "secretsService": "Servizio dei segreti",
+      "approvalHook": "Hook di approvazione"
     }
   }
 }

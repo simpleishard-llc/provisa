@@ -10,6 +10,7 @@
     "automaticTitle": "Secrets redacted automatically",
     "automaticHelp": "Secrets in this organization's vault and every secret its model names, by name only. Values resolved for individual users are added as they are used ({{count}} so far).",
     "builtinTitle": "Built-in patterns",
+    "credentialField": "What stands where a credential does: after a password or secret field's name, in the user part of an address, or in a Basic authorization value.",
     "none": "None",
     "name": "Name",
     "value": "Pattern or reference",

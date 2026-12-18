@@ -14,6 +14,7 @@
 // ended; a row's detail opens in the right-hand panel, where it is read, edited, enabled or
 // disabled and deleted. What the page shows and edits is what the org's model declares.
 // REQ-2282: under the triggers, the embedding of each natural_language column, which runs by itself.
+// REQ-2054 (TRIGGER LOAD): between them, the load view of the triggers (TriggerLoad).
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -33,6 +34,7 @@ import { Select } from "../Select";
 import { Pencil, Power, PowerOff, Timer, X } from "lucide-react";
 import { PageTitle } from "../PageTitle";
 import { EmbeddedColumns } from "./EmbeddedColumns";
+import { TriggerLoad } from "./TriggerLoad";
 import { FilterInput } from "./FilterInput";
 import { useRememberedDetail } from "../list/useDetailParam";
 import { detailListOf, searchNarrowing, shownBy } from "../list/leftOut";
@@ -823,6 +825,13 @@ export function ScheduledTasks({ title }: { title: string }) {
         >
           {panel}
         </SplitPane>
+        {/* REQ-2054 (TRIGGER LOAD): the load of these triggers; a row opens its trigger's panel. */}
+        <TriggerLoad
+          nameOf={(id) => tasks.find((task) => task.id === id)?.name ?? null}
+          onOpen={(id) => {
+            if (mode === "read") detail.open(id); // a form being filled keeps the panel
+          }}
+        />
         <EmbeddedColumns search={search} />
       </Stack>
     </>

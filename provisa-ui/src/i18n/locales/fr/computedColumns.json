@@ -1,0 +1,15 @@
+{
+  "computedColumns": {
+    "title": "Colonnes calculées",
+    "badge": "calculée",
+    "add": "Ajouter une colonne calculée",
+    "addTitle": "Ajouter une colonne calculée",
+    "editTitle": "Modifier une colonne calculée",
+    "edit": "Modifier {{name}}",
+    "remove": "Retirer {{name}}",
+    "nameLabel": "Nom",
+    "expressionLabel": "Expression",
+    "help": "Une expression SQL (PostgreSQL) sur les colonnes propres de cette table, par exemple first_name || ' ' || last_name. Fonctions scalaires uniquement ; elle peut utiliser une autre colonne calculée de la table. Elle est vérifiée à l'enregistrement de la table.",
+    "apply": "Appliquer"
+  }
+}
