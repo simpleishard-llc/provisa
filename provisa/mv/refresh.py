@@ -34,9 +34,10 @@ import sqlglot.expressions as exp
 
 from provisa.federation.execution_auth import (
     catalog_read_auth,
+    read_as_system,
     run_as_system,
-    stream_as_system,
 )
+from provisa.executor.result import ArrowStreamResult
 from provisa.mv.bitemporal import append_trees, create_tree, system_columns_ddl, timestamp_node
 from provisa.mv.store_shape import output_columns, shape_probe, view_key
 from provisa.mv.store_sql import (
@@ -245,12 +246,24 @@ def _write_via_broker(engine, broker, mv: MVDefinition, select: exp.Expr, plan, 
     """Stream the MV SELECT (its physical tree) from the engine as Arrow batches into the broker's
     write; return the target's row count. The reader is consumed batch by batch inside the
     broker's lock hold. The stream is authorized as the refresh's own, pinned to the
-    SELECT (REQ-1760), verified by the terminal."""
+    SELECT (REQ-1760), verified by the terminal.
+
+    The batches are the engine's own read (``read_as_system``), not an Arrow client's form of it:
+    the broker's store is a DuckDB file and only the DuckDB engine has a broker
+    (``mv_store_broker``), so the hand-off is DuckDB to DuckDB, and the store reads the lossless
+    types back as the engine computed them. A client's form carries a ``HUGEINT`` (a ``SUM`` of
+    integers) as a ``decimal256(39, 0)``, which DuckDB cannot read back."""
     import pyarrow as pa  # noqa: PLC0415
 
-    schema, batches = stream_as_system(engine, select, reason)
+    result = read_as_system(engine, select, reason)
+    if not isinstance(result, ArrowStreamResult):
+        raise TypeError(
+            f"MV {mv.id}: the engine's read is {type(result).__name__}, not the Arrow stream "
+            "a broker-backed store is written from"
+        )
     try:
-        reader = pa.RecordBatchReader.from_batches(schema, batches)
+        schema = result.schema
+        reader = pa.RecordBatchReader.from_batches(schema, result.arrow_batches())
         return broker.write_mv(
             mv.target_schema,
             mv.target_table,
@@ -258,7 +271,7 @@ def _write_via_broker(engine, broker, mv: MVDefinition, select: exp.Expr, plan, 
             lambda existing: plan(existing, list(schema.names)),
         )
     finally:
-        batches.close()
+        result.close()
 
 
 async def _refresh_bitemporal(
