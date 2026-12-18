@@ -26,12 +26,15 @@ target dialect's own paramstyle.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import NAMED, BindStyle, BoundStatement
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
+from provisa.executor.drivers.row_load import BatchLimits, RowLoad, RowsMayRemain
 from provisa.executor.result import QueryResult
 from provisa.executor.statement_cancel import sqlalchemy_cancel
 
@@ -48,6 +51,16 @@ def _executable(statement: BoundStatement, style: BindStyle) -> tuple[Any, dict[
     sql, bind = args
     assert isinstance(bind, dict)  # NAMED binds by name (BoundStatement.parameters)
     return text(sql), bind
+
+
+#: REQ-586: the dialects whose ROLLBACK undoes a load, whatever its table. MySQL's is not among
+#: them: a MyISAM table keeps its rows. Nor is one this list does not know, reached by the URL of a
+#: JDBC source, or Trino's, which commits each statement.
+_ROLL_BACK = frozenset({"sqlite", "postgresql", "redshift", "mssql", "oracle", "hana"})
+
+#: REQ-586: what one INSERT takes where it is less than :class:`BatchLimits` says: SQL Server's
+#: 1,000 rows and 2,100 parameters.
+_DIALECT_LIMITS = {"mssql": BatchLimits(rows=1000, values=2000)}
 
 
 class _Unformatted(str):
@@ -114,14 +127,9 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         return await loop.run_in_executor(None, self._run, statement)
 
     def _run(self, statement: BoundStatement) -> QueryResult:
-        engine = self._engine
-        assert engine is not None
         executable, bind = _executable(statement, self.bind_style)
-        if self._drivername.startswith("sqlite") and statement.writes:
-            return self._write_sqlite(executable, bind)
-        # begin() commits on success, rolls back on error
         with (
-            engine.begin() as conn,
+            self._transaction(writes=statement.writes) as conn,
             request_deadline.cancel_on_deadline(sqlalchemy_cancel(conn)),
         ):
             result = _run_on(conn, executable, bind)
@@ -135,7 +143,52 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
                 rows=[], column_names=[], rowcount=rowcount if rowcount >= 0 else None
             )
 
-    def _write_sqlite(self, executable: Any, bind: dict[str, Any]) -> QueryResult:  # noqa: ANN401
+    @contextmanager
+    def _transaction(self, *, writes: bool) -> Iterator[Any]:
+        """A connection in a transaction: committed at the block's end, rolled back if it
+        fails."""
+        engine = self._engine
+        assert engine is not None
+        if writes and self._drivername.startswith("sqlite"):
+            with self._sqlite_write(engine) as conn:
+                yield conn
+            return
+        with engine.begin() as conn:
+            yield conn
+
+    async def load(self, load: RowLoad) -> None:  # REQ-586
+        """The rows in INSERTs of many, in one transaction; where the dialect's INSERT takes one
+        row, through the DBAPI's ``executemany``. A dialect not known to roll back says, in the
+        error, that rows may remain."""
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, self._load, load)
+
+    def _load(self, load: RowLoad) -> None:
+        engine = self._engine
+        assert engine is not None
+        dialect = engine.dialect
+        try:
+            with (
+                self._transaction(writes=True) as conn,
+                request_deadline.cancel_on_deadline(sqlalchemy_cancel(conn)),
+            ):
+                if dialect.supports_multivalues_insert:
+                    for statement in load.statements(
+                        _DIALECT_LIMITS.get(dialect.name, self.load_limits)
+                    ):
+                        _run_on(conn, *_executable(statement, self.bind_style))
+                    return
+                one, _ = _executable(load.one_row(), self.bind_style)
+                names = [self.bind_style.key(n) for n in range(1, len(load.columns) + 1)]
+                for batch in load.batches(self.load_limits):
+                    conn.execute(one, [dict(zip(names, row)) for row in batch])
+        except Exception as failure:
+            if dialect.name in _ROLL_BACK:
+                raise
+            raise RowsMayRemain(load, failure) from failure
+
+    @contextmanager
+    def _sqlite_write(self, engine: Any) -> Iterator[Any]:  # noqa: ANN401 -- a sqlalchemy.Engine
         """REQ-1997, the maintainer's ruling on writes to file databases: "just error them out
         when they can't a lock on it". A SQLite file is locked by a write transaction: this one
         does not wait for another (busy_timeout 0), and when the file is locked the write is
@@ -144,21 +197,11 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
 
         from provisa.federation.file_locks import FileLocked, refuse_unprotected
 
-        engine = self._engine
-        assert engine is not None
         refuse_unprotected(engine.url.database or "", self._shown)
         try:
             with engine.begin() as conn:
                 conn.exec_driver_sql("PRAGMA busy_timeout = 0")
-                with request_deadline.cancel_on_deadline(sqlalchemy_cancel(conn)):
-                    result = _run_on(conn, executable, bind)
-                    if result.returns_rows:
-                        rows = [tuple(row) for row in result.fetchall()]
-                        return QueryResult(rows=rows, column_names=list(result.keys()))
-                    rowcount = result.rowcount
-                    return QueryResult(
-                        rows=[], column_names=[], rowcount=rowcount if rowcount >= 0 else None
-                    )
+                yield conn
         except exc.OperationalError as failed:
             if "database is locked" in str(failed.orig):
                 raise FileLocked(self._shown) from None

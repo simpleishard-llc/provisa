@@ -29,8 +29,9 @@ import type {
   ComboboxStringItem,
   OptionsFilter,
 } from "@mantine/core";
-import type { ComponentProps, ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { pickerOptions, usePickerId, usePublishedPicker } from "../mcp/pickers";
 
 /** The most options any dropdown shows at once. */
 export const DROPDOWN_LIMIT = 100;
@@ -110,11 +111,29 @@ type Limited<P> = Omit<P, "limit">;
 export function Select({
   filter,
   renderOption,
+  id,
+  onChange,
   ...props
 }: Limited<ComponentProps<typeof MantineSelect>>) {
+  // REQ-2115: published for Polly (mcp/pickers.ts): its options, and what it holds, controlled or
+  // not (an uncontrolled one's choice is kept here as Mantine reports it).
+  const pickerId = usePickerId(id);
+  const [own, setOwn] = useState(props.defaultValue ?? null);
+  const held = props.value !== undefined ? props.value : own;
+  usePublishedPicker(pickerId, {
+    multiple: false,
+    searchable: props.searchable === true,
+    options: pickerOptions(props.data),
+    selected: held === null ? [] : [held],
+  });
   return (
     <MantineSelect
       {...props}
+      id={pickerId}
+      onChange={(value, option) => {
+        setOwn(value);
+        onChange?.(value, option);
+      }}
       filter={useLimitedFilter(filter)}
       renderOption={withMoreRow(renderOption)}
     />
@@ -126,11 +145,27 @@ export function Select({
 export function DataMultiSelect({
   filter,
   renderOption,
+  id,
+  onChange,
   ...props
 }: Limited<ComponentProps<typeof MantineMultiSelect>>) {
+  // REQ-2115: published for Polly (mcp/pickers.ts), as Select is.
+  const pickerId = usePickerId(id);
+  const [own, setOwn] = useState(props.defaultValue ?? []);
+  usePublishedPicker(pickerId, {
+    multiple: true,
+    searchable: props.searchable === true,
+    options: pickerOptions(props.data),
+    selected: props.value !== undefined ? props.value : own,
+  });
   return (
     <MantineMultiSelect
       {...props}
+      id={pickerId}
+      onChange={(value) => {
+        setOwn(value);
+        onChange?.(value);
+      }}
       filter={useLimitedFilter(filter)}
       renderOption={withMoreRow(renderOption)}
     />

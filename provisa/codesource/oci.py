@@ -42,6 +42,8 @@ from typing import Any
 
 import httpx
 
+from provisa.security.redaction import note_live_credential
+
 OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json"
 OCI_INDEX = "application/vnd.oci.image.index.v1+json"
 OCI_CONFIG = "application/vnd.oci.image.config.v1+json"
@@ -345,7 +347,11 @@ class Registry:
                 f"{answered.text[:200]}"
             )
         body = answered.json()
-        return body.get("token") or body["access_token"]
+        return note_live_credential(
+            "registry_token",
+            body.get("token") or body["access_token"],
+            holder=f"{self.host} {scope}",
+        )
 
     def request(
         self, method: str, url: str, scope: str, *, headers: dict | None = None, **kw: Any

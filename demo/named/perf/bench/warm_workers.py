@@ -28,6 +28,8 @@ import competitor_stack as cs
 
 TIMEOUT_S = 600.0
 MOST_CONNECTIONS = 4000
+# A connection no worker has accepted in this long is reported as a stall.
+STALL_S = 5.0
 
 
 def times_for(rows: int) -> int:
@@ -45,6 +47,24 @@ def holder(port: int, client_port: int, pids: frozenset[int]) -> int | None:
             if c.raddr and c.laddr.port == port and c.raddr.port == client_port:
                 return pid
     return None
+
+
+def doing(pids: frozenset[int]) -> str:
+    """What each of ``pids`` is doing: its state, threads and CPU seconds so far, and the
+    connections waiting in each listening socket's queue (``ss``)."""
+    import subprocess
+
+    import psutil
+
+    states = []
+    for pid in sorted(pids):
+        proc = psutil.Process(pid)
+        cpu = proc.cpu_times()
+        states.append(
+            f"{pid} {proc.status()} {proc.num_threads()} threads {cpu.user + cpu.system:.1f} s"
+        )
+    queues = subprocess.run(["ss", "-ltnp"], capture_output=True, text=True, check=True).stdout
+    return "; ".join(states) + "\n" + queues
 
 
 def connections_by_worker(stack: cs.Stack, product: str) -> dict[int, http.client.HTTPConnection]:
@@ -68,11 +88,24 @@ def connections_by_worker(stack: cs.Stack, product: str) -> dict[int, http.clien
             raise RuntimeError(f"{len(held)} of {stack.workers} workers took a connection")
         conn = opened()
         port = conn.sock.getsockname()[1]
-        deadline = time.monotonic() + 5
+        began = time.monotonic()
+        told = False
         while (pid := holder(at.port, port, pids)) is None:
-            if time.monotonic() > deadline:
-                raise RuntimeError("no worker accepted a connection")
+            waited = time.monotonic() - began
+            if waited > TIMEOUT_S:
+                raise RuntimeError(f"no worker accepted a connection in {TIMEOUT_S:.0f} s")
+            if waited > STALL_S and not told:
+                # A worker that accepts nothing for this long is stalled: what each was doing is
+                # printed, and the wait goes on as a request's would.
+                print(
+                    f"{product}: no worker accepted a connection in {STALL_S:.0f} s; {doing(pids)}"
+                )
+                told = True
             time.sleep(0.002)
+        if told:
+            print(
+                f"{product}: a worker accepted the connection after {time.monotonic() - began:.1f} s"
+            )
         if pid in held:
             spare.append(conn)
         else:

@@ -469,10 +469,12 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
     # Not compatible with time-travel or lateral op-join wrapping.
     if "sample" in args:
         if "as_of" in args or "as_recorded" in args or has_lateral_ops_joins:
-            raise ValueError("sample cannot be combined with as_of or op-relationship joins")
+            raise SampleRefused("sample cannot be combined with as_of or op-relationship joins")
         _pct = float(args["sample"])
         if not 0 < _pct <= 100:
-            raise ValueError(f"sample must be a percentage in (0, 100], got {_pct}")
+            raise SampleRefused(
+                f"sample is a percentage of the rows, greater than 0 and at most 100; got {args['sample']}"
+            )
         from_node.set(
             "sample",
             exp.TableSample(method=exp.var("BERNOULLI"), percent=exp.Literal.number(_pct)),
@@ -645,6 +647,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
     return compiled_statement(
         statement,
         params=collector.params,
+        value_reads=collector.value_reads,
         root_field=root_name,
         canonical_field=field_node.name.value,
         columns=columns,
@@ -827,6 +830,7 @@ def _compile_connection_field(  # REQ-218
     return compiled_statement(
         statement,
         params=collector.params,
+        value_reads=collector.value_reads,
         root_field=root_name,
         canonical_field=field_node.name.value,
         columns=columns,
@@ -838,6 +842,14 @@ def _compile_connection_field(  # REQ-218
         page_size=int(page_size) if page_size is not None else None,
         has_cursor=("after" in args or "before" in args),
     )
+
+
+class SampleRefused(ValueError):
+    """A root field's ``sample`` argument the compiler cannot apply (REQ-478): a percentage
+    outside (0, 100], or one combined with ``as_of``/``as_recorded`` or an op-relationship join.
+    The argument is at fault: every surface answers it as a GraphQL error naming the argument,
+    never an empty answer or a server error. A ``ValueError``, so a surface that already answers
+    the compiler's refusals answers this one."""
 
 
 class UnknownRootField(ValueError):

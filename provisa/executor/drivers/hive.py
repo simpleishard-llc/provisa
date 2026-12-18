@@ -26,6 +26,7 @@ from typing import Any
 
 from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.executor.drivers.pooled import SingleStatementConnectionDriver, run_dbapi
+from provisa.executor.drivers.row_load import BatchLimits
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
 
@@ -36,6 +37,8 @@ class HiveDriver(SingleStatementConnectionDriver):
 
     #: REQ-913: impyla's ``paramstyle`` is pyformat, ``%(pN)s`` by name.
     bind_style = PYFORMAT
+    #: REQ-586: each INSERT is a job on the cluster, so it holds as many rows as its text may.
+    load_limits = BatchLimits(rows=5000, values=50_000)
 
     def __init__(self) -> None:
         self._extra: dict[str, str] = {}

@@ -581,8 +581,7 @@ def then_analyze_failures_logged_not_raised(shared_data: dict, caplog, monkeypat
     # the built-in rules only, and the earlier state is restored after it.
     from provisa.security import redaction
 
-    monkeypatch.setattr(redaction, "_process", redaction.Redactor(list(redaction.BUILTINS), {}))
-    monkeypatch.setattr(redaction, "_per_org", {})
+    monkeypatch.setattr(redaction, "_state", redaction.BUILTINS_ONLY)
     with caplog.at_level(logging.WARNING, logger="provisa.executor.materialize"):
         result = analyze_cache_table(cache_table, failing_executor)
 

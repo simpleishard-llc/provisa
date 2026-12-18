@@ -96,6 +96,18 @@ async def test_detect_runs_through_the_driver_and_offers_no_attach(hints):
         assert checks[capability].passed, checks[capability].reason
 
 
+async def test_a_bulk_load_through_the_driver_is_whole_or_not_at_all(hints):  # REQ-586
+    from tests.integration.bulk_load_checks import load_and_fail
+
+    pool = SourcePool()
+    await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints)
+    try:
+        # A key the load holds twice.
+        await load_and_fail(pool, "shop", "main", "orders", ("id", "region"), ["100", "x"])
+    finally:
+        await pool.close_all()
+
+
 @pytest.mark.parametrize("read", ["execute", "open_stream"])
 async def test_a_request_that_ends_early_cancels_its_statement(hints, read):
     """REQ-2282, REQ-1905: the customer's driver is told to cancel, so the statement is over, and

@@ -370,6 +370,26 @@ async def of_citers(
     return out
 
 
+async def of_citer(
+    conn: Connection, citer_kind: str, tag_id: str | None, object_key: str
+) -> list[Citation]:
+    """Every citation one citer makes -- of ``citer_kind``, tag ``tag_id`` (None: no tag) and
+    ``object_key`` -- each with its state."""
+    tag = citations_t.c.tag_id.is_(None) if tag_id is None else citations_t.c.tag_id == tag_id
+    rows = (
+        await conn.execute_core(
+            citation_states()
+            .where(
+                citations_t.c.citer_kind == citer_kind,
+                tag,
+                citations_t.c.object_key == object_key,
+            )
+            .order_by(*_ORDER)
+        )
+    ).fetchall()
+    return _with_state(rows)
+
+
 def term_key(term_id: int) -> str:
     """The object key a glossary term's citations are kept under."""
     return str(term_id)
@@ -378,18 +398,7 @@ def term_key(term_id: int) -> str:
 async def of_object(conn: Connection, citer_kind: str, object_key: str) -> list[Citation]:
     """Every citation one citer of ``citer_kind`` with no tag (a data quality check, a term)
     makes, each with its state."""
-    rows = (
-        await conn.execute_core(
-            citation_states()
-            .where(
-                citations_t.c.citer_kind == citer_kind,
-                citations_t.c.tag_id.is_(None),
-                citations_t.c.object_key == object_key,
-            )
-            .order_by(*_ORDER)
-        )
-    ).fetchall()
-    return _with_state(rows)
+    return await of_citer(conn, citer_kind, None, object_key)
 
 
 async def citing(

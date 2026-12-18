@@ -24,9 +24,10 @@ from provisa.core.sync_pool import SOURCE_POOL_MAX, BlockingPool
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.cursor_stream import FETCH_CHUNK_ROWS
 from provisa.executor.drivers.duckdb_arrow import LOSSLESS_ARROW, answered_batches, arrow_rows
+from provisa.executor.drivers.row_load import RowLoad
 from provisa.executor.result import ArrowResult, QueryResult
 
-# Requirements: REQ-027, REQ-068, REQ-1882
+# Requirements: REQ-027, REQ-068, REQ-586, REQ-1882
 
 
 def _is_broken(exc: BaseException) -> bool:
@@ -218,7 +219,9 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
                 conn.execute(*args)
                 return _arrow_result(conn)
 
-    def _write(self, args: tuple) -> QueryResult:
+    @contextmanager
+    def _opened_to_write(self) -> Iterator[Any]:
+        """A read-write connection to the database file, for the block alone."""
         from provisa.federation import file_locks
 
         file_locks.refuse_unprotected(self._database, self._shown)
@@ -230,12 +233,36 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
                     raise file_locks.FileLocked(self._shown) from None
                 raise
             try:
-                conn.execute(LOSSLESS_ARROW)
-                with request_deadline.cancel_on_deadline(conn.interrupt):
-                    conn.execute(*args)
-                    return _arrow_result(conn)
+                yield conn
             finally:
                 conn.close()
+
+    def _write(self, args: tuple) -> QueryResult:
+        with self._opened_to_write() as conn:
+            conn.execute(LOSSLESS_ARROW)
+            with request_deadline.cancel_on_deadline(conn.interrupt):
+                conn.execute(*args)
+                return _arrow_result(conn)
+
+    # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
+    async def load(self, load: RowLoad) -> None:  # REQ-586
+        """The rows in INSERTs of many, in one transaction: on the file opened once for the whole
+        load, or on a pooled connection of a database in memory."""
+        held = (
+            self._opened_to_write()
+            if _is_file(self._database)
+            else self._require_pool().connection(is_broken=_is_broken)
+        )
+        with held as conn, request_deadline.cancel_on_deadline(conn.interrupt):
+            conn.begin()
+            try:
+                for statement in load.statements(self.load_limits):
+                    conn.execute(*statement.args(self.bind_style))
+                conn.commit()
+            except BaseException as exc:
+                if not _is_broken(exc) and not request_deadline.interrupted(exc):
+                    conn.rollback()
+                raise
 
     # Async only for the DirectDriver awaitable contract; closes synchronously in-thread.
     @property

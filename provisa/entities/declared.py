@@ -32,6 +32,7 @@ from sqlalchemy import select
 
 from provisa.core.schema_org import entity_groundings, glossary_term_refs, glossary_terms
 from provisa.entities import groundings, store
+from provisa.entities.reading import in_one_reading
 from provisa.entities.model import (
     DEFAULT_BLOCK_SIZE_LIMIT,
     ENTITIES_DOMAIN_ID,
@@ -297,6 +298,7 @@ async def _alias_lists(conn: "Connection", entity: dict) -> list[dict[str, Any]]
     return out
 
 
+@in_one_reading
 async def declared(conn: "Connection", name_of: dict[int, str]) -> dict[int, dict[str, Any]]:
     """Every entity in service as a configuration declares it, the entity block of its term, by
     the term's id; ``name_of`` names each registered table as a configuration names it

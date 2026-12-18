@@ -214,7 +214,7 @@ async function selectOption(select: HTMLElement, name: string) {
 
 const sourceSelect = () => screen.getByTestId("register-table-source-select");
 const schemaSelect = () => screen.getByTestId("register-table-schema-select");
-const tablesField = () => screen.getByRole("textbox", { name: "Tables" });
+const tablesField = () => screen.getByRole("combobox", { name: "Tables" });
 
 /** `table` picked in the Tables field once its columns are read. */
 async function pick(table: string) {
@@ -387,7 +387,7 @@ describe("Schema population — source type routing", () => {
     await userEvent.selectOptions(sourceSelect(), "");
     await waitFor(() => {
       expect(screen.queryByTestId("register-table-schema-select")).toBeNull();
-      expect(screen.queryByRole("textbox", { name: "Tables" })).toBeNull();
+      expect(screen.queryByRole("combobox", { name: "Tables" })).toBeNull();
     });
   });
 });

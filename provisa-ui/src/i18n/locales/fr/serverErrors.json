@@ -268,6 +268,7 @@
     "ingest": {
       "engine_unavailable": "Aucun moteur disponible pour la source d'ingestion « {{source_id}} »",
       "invalid_json": "Le corps de la requête doit être un JSON valide",
+      "item_not_object": "L'élément {{position}} de la requête n'est pas un objet JSON ; aucun événement n'a été enregistré",
       "source_not_found": "Source d'ingestion « {{source_id}} » introuvable",
       "table_not_found": "Table d'ingestion « {{table}} » introuvable pour la source « {{source_id}} »"
     },
@@ -611,7 +612,7 @@
       "name_refused": "{{name}} n'est pas un nom situé dans les secrets de cette organisation dans {{service}} : un nom est relatif à l'organisation et ne peut pas en sortir",
       "name_too_long": "{{name}} est un nom trop long : avec le préfixe de cette organisation il compte {{length}} caractères, et {{service}} en accepte au plus {{limit}}",
       "org_not_found": "Organisation « {{org_id}} » introuvable",
-      "still_referenced": "{{secret}} est encore nommé par {{count}} valeur(s) stockée(s) dans cette organisation. Modifiez ou retirez chacune, puis supprimez-le de nouveau."
+      "still_referenced": "{{name}} est encore nommé par {{count}} valeur(s) stockée(s) dans cette organisation. Modifiez ou retirez chacune, puis supprimez-le de nouveau."
     },
     "security": {
       "unknown_mode": "mode de sécurité « {{mode}} » inconnu",
@@ -643,7 +644,9 @@
       "federation_role_unknown": "Le rôle de fédération '{{role}}' n'est pas un rôle de cette organisation",
       "columns_unknown_key": "Pas un paramètre de colonnes : {{fields}}",
       "default_read_roles_invalid": "Les rôles de lecture par défaut doivent être une liste d'identifiants de rôle",
-      "default_read_roles_unknown": "Pas un rôle de cette organisation : {{roles}}"
+      "default_read_roles_unknown": "Pas un rôle de cette organisation : {{roles}}",
+      "approval_hook_remember": "Les approbations mémorisées ({{field}}) acceptent 0 (désactivé) ou un nombre de secondes de 1 à 60.",
+      "approval_hook_not_configured": "Aucun hook d'approbation n'est configuré (auth.approval_hook) : il n'y a donc aucune approbation à mémoriser."
     },
     "setup": {
       "admin_credentials_required": "admin_username et admin_password requis",
@@ -1110,6 +1113,34 @@
       "run_started": "L'embedding de {{column}} a été lancé",
       "was_paused": "L'embedding de {{column}} a été mis en pause",
       "was_resumed": "L'embedding de {{column}} a été repris"
+    },
+    "entity": {
+      "library_table_source": "La table {{table}} est une table de bibliothèque, la colonne {{column}} ne peut donc pas être une source d'entité : elle ne contient aucun enregistrement du terme.",
+      "library_grounding_only": "Le terme {{term}} n'est ancré que dans des tables de bibliothèque ({{tables}}) : elles ne contiennent aucun enregistrement de ce terme, il ne peut donc pas être une entité. Ancrez-le d'abord à une table qui contient ses enregistrements."
+    },
+    "channel": {
+      "already_invited": "{{invitee}} a déjà une invitation à #{{channel}}",
+      "already_member": "{{invitee}} est déjà membre de #{{channel}}",
+      "archived": "#{{channel}} est archivé et en lecture seule",
+      "invitation_not_found": "Vous n'avez aucune invitation de canal en attente {{invitation}}",
+      "invitee_not_in_org": "{{invitee}} n'appartient pas à cette organisation : un canal n'invite que les personnes de sa propre organisation",
+      "name_invalid": "Ce n'est pas un nom de canal : {{name}}. Utilisez des minuscules, des chiffres, '-' et '_'",
+      "name_taken": "#{{channel}} existe déjà",
+      "not_a_member": "{{member}} n'est pas membre de #{{channel}}",
+      "not_found": "Il n'existe aucun canal #{{channel}}",
+      "owner_cannot_be_removed": "Le propriétaire de #{{channel}} quitte le canal au lieu de se retirer lui-même",
+      "owner_only": "Seul le propriétaire de #{{channel}} peut faire cela",
+      "parameter_invalid": "Un paramètre d'une publication est une chaîne, un nombre, un booléen ou null",
+      "question_required": "Une publication indique ce qu'elle demande",
+      "read_only": "#{{channel}} est en lecture seule : son propriétaire l'a quitté et un administrateur doit désigner un nouveau propriétaire",
+      "role_required": "Indiquez le rôle sous lequel lire les publications",
+      "sign_in_required": "Connectez-vous pour utiliser les canaux",
+      "statement_required": "Une publication contient l'instruction qu'elle a exécutée"
+    },
+    "reference_library": {
+      "collection_in_use": "Le dossier ou dépôt {{collection}} est utilisé par {{names}}",
+      "collection_not_found": "La bibliothèque de référence ne contient aucun dossier ni dépôt {{collection}}",
+      "scan_running": "{{title}} est en cours d'analyse ; relancez l'analyse une fois celle-ci terminée"
     }
   }
 }

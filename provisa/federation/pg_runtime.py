@@ -30,7 +30,7 @@ import time
 from datetime import datetime, timezone
 from datetime import time as time_of_day
 from decimal import Decimal
-from collections.abc import Callable, Generator, Iterator, Mapping
+from collections.abc import Callable, Coroutine, Generator, Iterator, Mapping
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
@@ -59,6 +59,7 @@ from provisa.federation.pg_quoting import (
     pg_create_schema,
     pg_ident,
     pg_table,
+    server_fetch_size_ddl,
 )
 from provisa.federation.sql_nodes import (
     column,
@@ -88,6 +89,8 @@ if TYPE_CHECKING:
 
     import pyarrow as pa
 
+    from provisa.executor.drivers.base import DirectResultStream
+    from provisa.executor.drivers.postgresql import PostgreSQLDriver
     from provisa.transpiler.bind_style import BoundStatement
 
 _log = logging.getLogger(__name__)
@@ -280,6 +283,18 @@ class _WaitingThreadedPool(_IdleClosing, psycopg2.pool.ThreadedConnectionPool):
                     self._slots.release()
 
 
+def _done[T](call: Coroutine[Any, Any, T]) -> T:
+    """``call``'s answer: a method of ``PostgreSQLDriver`` that is async only for the driver
+    contract and does its work synchronously in-thread (each says so), run to its end here,
+    on whatever thread asks, with no event loop."""
+    try:
+        call.send(None)
+    except StopIteration as done:
+        return done.value
+    call.close()
+    raise RuntimeError("a PostgreSQL driver method waited on an event loop")
+
+
 def _lowered_tree(statement: BoundStatement) -> exp.Expr:
     """The lowered tree ``statement`` was written from (REQ-913)."""
     tree = statement.lowered
@@ -317,6 +332,24 @@ def _described(tree: exp.Expr) -> exp.Expr:
     alias = exp.TableAlias(this=exp.to_identifier("_provisa_describe"))
     relation = exp.Subquery(this=Statement(this=tree), alias=alias)
     return exp.select(exp.Star()).from_(relation, copy=False).where(exp.false(), copy=False)
+
+
+def _stated_bound(statement: BoundStatement) -> int | None:
+    """The most rows ``statement`` can return, as its tree states it (REQ-913): its outermost
+    LIMIT, a number or a bound value given here. None when it states none, or was written with no
+    tree: such a read is streamed (REQ-1217)."""
+    tree = statement.lowered
+    limit = tree.args.get("limit") if isinstance(tree, exp.Query) else None
+    if not isinstance(limit, exp.Limit):
+        return None
+    count = limit.expression
+    if isinstance(count, exp.Parameter) and isinstance(count.this, exp.Literal):
+        index = int(count.this.name) - 1
+        value = statement.values[index] if 0 <= index < len(statement.values) else None
+        return value if type(value) is int else None
+    if isinstance(count, exp.Literal) and not count.is_string:
+        return int(count.name)
+    return None
 
 
 def _csv_to_stdout(tree: exp.Expr) -> exp.Expr:
@@ -546,13 +579,15 @@ def _pg_type_names(con: Any, oids: list[int]) -> list[str]:
     return [_PG_TYPE_NAMES[o] for o in oids]
 
 
-def _tell_zone(con: Any, sql: str) -> None:
+def _tell_zone(con: Any, sql: str, *, local: bool = True) -> None:
     """Put ``con``'s open transaction on the session's zone (REQ-2171). ``set_config(..., true)`` is
-    SET LOCAL: it ends with the transaction, so a pooled connection goes back on its own zone."""
+    SET LOCAL: it ends with the transaction, so a pooled connection goes back on its own zone. A
+    read with no transaction of its own (``local`` false, :meth:`PgFederationRuntime._read_whole`)
+    sets it for the session: the wipe that gives the connection back resets it (``RESET ALL``)."""
     zone = told_as(sql, lambda z: z.posix, "PostgreSQL")
     if zone is not None:
         with con.cursor() as cur:
-            cur.execute("SELECT set_config('TimeZone', %s, true)", (zone,))
+            cur.execute("SELECT set_config('TimeZone', %s, %s)", (zone, local))
 
 
 class _AdbcConnectionPool(_IdleClosing):
@@ -764,6 +799,14 @@ def _install_raise_function(con: Any) -> None:
         cur.close()
 
 
+def pg_fdw_fetch_size() -> int:
+    """REQ-2404: the rows a postgres_fdw foreign server of this engine fetches a round trip, the
+    operator setting ``engine.pg_fdw_fetch_size``. A value the setting refuses is raised, naming it."""
+    from provisa.core import settings_registry
+
+    return int(settings_registry.value("engine.pg_fdw_fetch_size"))
+
+
 @contextlib.contextmanager
 def _advisory_lock(cur: Any, key: str) -> Iterator[None]:
     """Hold the advisory lock ``key``. A transaction holds it until it ends; a connection with
@@ -864,6 +907,12 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         self._read_pool = _WaitingThreadedPool(
             _POOL_MINCONN, _POOL_MAXCONN, engine_dsn, on_close=self._forget_raw_statements
         )
+        # REQ-2404: the read pool a one-statement read is lent a connection from, the compiled
+        # adapter's kept reads too (lent_read): psycopg's, whose libpq the adapter runs on.
+        # psycopg2 loads a libpq of its own, whose connections the adapter cannot use. Opened on
+        # the first such read.
+        self._lent: PostgreSQLDriver | None = None
+        self._lent_lock = threading.Lock()
         # run_arrow/run_arrow_stream's ADBC pool — created lazily on first use since
         # adbc_driver_postgresql is an optional dependency, matching the existing lazy import in
         # run_arrow/run_arrow_stream below.
@@ -1022,6 +1071,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         server, mark = details["server"], connection_mark(source)
         at = f"@{details['endpoint']}" if "endpoint" in details else ""
         made = self._servers.setdefault((source.id, source.catalog), {})
+        rows = pg_fdw_fetch_size()  # a refused value stops the attach before any change
         with _advisory_lock(cur, f"provisa.foreign_server/{server}"):
             there, held = self._server_mark(cur, server)
             ours = held is not None and _connection_marked(held) == mark
@@ -1031,6 +1081,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 _drop_server(cur, server)
             for statement in ddl:
                 cur.execute(statement)
+            self._hold_fetch_size(cur, server, rows)
             if ours and held != mark + at and server not in made:
                 host, _, port = details["endpoint"].rpartition(":")
                 cur.execute(move_server_ddl(server, host, port))
@@ -1038,6 +1089,24 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             if held is None or not ours:
                 cur.execute(comment_on_server_ddl(server, mark + at))
             made[server] = mark
+
+    @staticmethod
+    def _hold_fetch_size(cur: Any, server: str, rows: int) -> None:
+        """REQ-2404: a postgres_fdw server fetches ``rows`` a round trip. One made before, or with
+        another size, is altered; a server of any other wrapper is left as it is."""
+        cur.execute(
+            "SELECT w.fdwname, s.srvoptions FROM pg_foreign_server s "
+            "JOIN pg_foreign_data_wrapper w ON w.oid = s.srvfdw WHERE s.srvname = %s",
+            (server,),
+        )
+        row = cur.fetchone()
+        assert row is not None  # made just before, under the server's lock
+        wrapper, options = row
+        if wrapper != "postgres_fdw":
+            return
+        held = dict(opt.split("=", 1) for opt in options or ())
+        if held.get("fetch_size") != str(rows):
+            cur.execute(server_fetch_size_ddl(server, rows, "fetch_size" in held))
 
     def release_source(self, source_id: str, catalog: str) -> None:
         """REQ-1914: remove what this process attached for ``source_id`` under ``catalog``, whose
@@ -1712,6 +1781,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             raise RuntimeError(
                 f"{name!r}: that region's replicas store must name a host, a database and a user"
             )
+        rows = pg_fdw_fetch_size()  # a refused value stops the import before any change
         server = self._region_server(name)
         local = f"{server}__{schema}"
         options = {"host": url.host, "port": str(url.port or 5432), "dbname": url.database}
@@ -1724,6 +1794,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             cur.execute("CREATE EXTENSION IF NOT EXISTS postgres_fdw")
             cur.execute(fdw_server_ddl(server, "postgres_fdw", [("updatable", "false")]))
             self._set_server_options(cur, server, options)
+            self._hold_fetch_size(cur, server, rows)
             cur.execute(fdw_user_mapping_ddl(server))
             self._set_user_mapping(cur, server, user)
             cur.execute(pg_create_schema(local))
@@ -1888,13 +1959,75 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         portal from the autocommit write/cache connection and from other concurrent streams, same as
         the prior dedicated-connection isolation. Consumers that call ``.rows`` still get the full list
         — the buffering is then explicit at their call site (REQ-1217)."""
-        return self._stream(statement.text, _psycopg2_args(statement))
+        args = _psycopg2_args(statement)
+        most = _stated_bound(statement)
+        if most is not None and most <= _STREAM_BATCH_ROWS:
+            return self._whole_stream(statement.text, args)
+        return self._stream(statement.text, args)
+
+    def _read_whole(
+        self, sql: str, args: tuple[str] | tuple[str, list[object] | dict[str, object]]
+    ) -> tuple[list[str], list[tuple], list[int], list[str] | None] | None:
+        """``args`` (what psycopg2 runs, :func:`_psycopg2_args`) read whole, for a result no larger
+        than one batch: its column names, rows, type OIDs and type names, or None for a statement
+        that returns no rows. Two waits on the engine: the statement, on a pooled connection in
+        autocommit so it is its own transaction (no BEGIN, no COMMIT), and the wipe that gives
+        the connection back (REQ-1895). Peak memory is one batch, as a streamed read's."""
+        self.refresh_live_relations(sql)  # REQ-1867
+        # Taking the connection and giving it back are each a section the request's deadline
+        # does not interrupt (REQ-1905), so a timed-out read never leaves a pool slot taken.
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            con = self._read_pool.getconn()
+        try:
+            con.autocommit = True  # sends nothing; the pool's wipe turns it off again
+            _tell_zone(con, sql, local=False)
+            cur = con.cursor()
+            read_as_postgresql_writes(cur)
+            with request_deadline.cancel_on_deadline(con.cancel):
+                cur.execute(*args)
+                rows = list(cur.fetchall()) if cur.description else None
+            # Each column's type: known even for a zero-row result, which is how a view's output
+            # columns are learned (REQ-846) and how pgwire's Describe reports them (REQ-589).
+            oids = [d[1] for d in cur.description] if cur.description else []
+            cols = [d[0] for d in cur.description] if cur.description else []
+            types = _pg_type_names(con, oids) if oids else None
+            cur.close()
+        except BaseException:
+            # A connection whose read failed is discarded, never handed to the next read.
+            with shield.lock:
+                shield.settle()
+                self._read_pool.putconn(con, close=True)
+            raise
+        with shield.lock:
+            shield.settle()
+            self._read_pool.putconn(con)
+        if rows is None:
+            return None
+        return cols, rows, oids, types
+
+    def _whole_stream(
+        self, sql: str, args: tuple[str] | tuple[str, list[object] | dict[str, object]]
+    ) -> ResultStream:
+        """:meth:`run_sync` of a statement whose result fits one batch (:meth:`_read_whole`)."""
+        read = self._read_whole(sql, args)
+        if read is None:  # non-row-returning statement
+            return QueryResult(rows=[], column_names=[])
+        cols, rows, oids, types = read
+        return StreamingQueryResult(
+            iter([rows] if rows else []),
+            column_names=cols,
+            column_types=types,
+            column_type_oids=oids,
+        )
 
     def _stream(
         self, sql: str, args: tuple[str] | tuple[str, list[object] | dict[str, object]]
     ) -> ResultStream:
         """:meth:`run_sync` of ``args`` (what psycopg2 runs, :func:`_psycopg2_args`) for the
-        statement written ``sql``."""
+        statement written ``sql``, through a server-side cursor: BEGIN, DECLARE, one FETCH a
+        batch until a short one, COMMIT (which closes the cursor), and the wipe."""
         self.refresh_live_relations(sql)  # REQ-1867
         # Taking the connection and giving it back are each a section the request's deadline
         # does not interrupt (REQ-1905), so a timed-out read never leaves a pool slot taken.
@@ -1902,16 +2035,17 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         with shield.lock:
             shield.settle()
             read_con = self._read_pool.getconn()
+        batch = _STREAM_BATCH_ROWS
         try:
             _tell_zone(read_con, sql)
             cur = read_con.cursor(name="provisa_stream")  # named ⇒ server-side portal
-            cur.itersize = _STREAM_BATCH_ROWS
+            cur.itersize = batch
             read_as_postgresql_writes(cur)
             with request_deadline.cancel_on_deadline(read_con.cancel):
                 cur.execute(*args)
                 # psycopg2 populates a NAMED cursor's ``.description`` only after the first FETCH,
                 # so peek one batch to force the portal and expose the columns before streaming.
-                first = cur.fetchmany(_STREAM_BATCH_ROWS)
+                first = cur.fetchmany(batch)
         except BaseException:
             # Setup failed (or the deadline's raise landed) before the stream/on_close path
             # exists to return this connection — discard it (don't return a possibly-mid-
@@ -1926,7 +2060,9 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             with close_shield.lock:
                 close_shield.settle()
                 try:
-                    cur.close()
+                    # COMMIT closes the WITHOUT HOLD cursor on the server. psycopg2's close()
+                    # would send a CLOSE first, one more wait, and refuses once the transaction
+                    # has ended, so the cursor object is only dropped.
                     read_con.commit()
                 except BaseException:
                     self._read_pool.putconn(read_con, close=True)
@@ -1943,13 +2079,13 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         types = _pg_type_names(read_con, oids)
 
         def _batches() -> Any:
-            if first:
-                yield first
-            while True:
-                chunk = cur.fetchmany(_STREAM_BATCH_ROWS)
-                if not chunk:
-                    return
+            # A batch shorter than asked for is the portal's last: no FETCH follows it.
+            chunk = first
+            while chunk:
                 yield chunk
+                if len(chunk) < batch:
+                    return
+                chunk = cur.fetchmany(batch)
 
         return StreamingQueryResult(
             _batches(),
@@ -1962,9 +2098,9 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
     def describe_sync(self, statement: BoundStatement) -> ResultStream:
         """The statement's result shape without running it: its tree read behind a constant-false
         filter (:func:`_described`), so no row is produced and no input is scanned, while the
-        portal's description still carries every column's name and type OID. Postgres keeps
-        duplicate column names through ``SELECT *`` of a subquery. REQ-589."""
-        return self._stream(statement.text, _psycopg2_args(statement, wrap=_described))
+        description still carries every column's name and type OID. Postgres keeps duplicate
+        column names through ``SELECT *`` of a subquery. REQ-589."""
+        return self._whole_stream(statement.text, _psycopg2_args(statement, wrap=_described))
 
     # -- Arrow transport (ADBC zero-copy) (REQ-1220) ---------------------------
 
@@ -2122,39 +2258,80 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         args = _psycopg2_args(statement)
 
         def _run() -> QueryResult:
-            shield = request_deadline.shielded()
-            with shield.lock:
-                shield.settle()
-                con = self._read_pool.getconn()
-            try:
-                _tell_zone(con, sql)
-                cur = con.cursor()
-                read_as_postgresql_writes(cur)
-                with request_deadline.cancel_on_deadline(con.cancel):
-                    cur.execute(*args)
-                    cols = [d[0] for d in cur.description] if cur.description else []
-                    rows = list(cur.fetchall()) if cur.description else []
-                # Each column's type, as the streamed read reports it (run_sync): known even for
-                # a zero-row result, which is how a view's output columns are learned (REQ-846).
-                oids = [d[1] for d in cur.description] if cur.description else None
-                types = _pg_type_names(con, oids) if oids else None
-                con.commit()
-                cur.close()
-            except BaseException:
-                with shield.lock:
-                    shield.settle()
-                    self._read_pool.putconn(con, close=True)
-                raise
-            with shield.lock:
-                shield.settle()
-                self._read_pool.putconn(con)
+            read = self._read_whole(sql, args)
+            if read is None:
+                return QueryResult(rows=[], column_names=[])
+            cols, rows, oids, types = read
             return QueryResult(
                 rows=rows, column_names=cols, column_types=types, column_type_oids=oids
             )
 
         return await loop.run_in_executor(None, carrying_zone(_run))
 
+    # -- reads lent a connection, as a direct PostgreSQL read is (REQ-2404) ----------------
+
+    def lends(self, statement: BoundStatement) -> bool:
+        """Whether ``statement`` is read through the pool that lends its connections to the
+        compiled adapter too (:meth:`lent_read`): one statement whose tree states it returns at
+        most one batch (the read :meth:`run_sync` reads whole) and that names no in-place
+        Databricks view, which is pointed at its table's snapshot before each statement
+        (:meth:`refresh_live_relations`)."""
+        most = _stated_bound(statement)
+        if most is None or most > _STREAM_BATCH_ROWS:
+            return False
+        with self._dbx_lock:
+            lowered = statement.text.lower()
+            return not any(name.lower() in lowered for name in self._dbx_relations)
+
+    def lent_read(self, statement: BoundStatement) -> DirectResultStream:
+        """``statement`` (one :meth:`lends`) read as a direct PostgreSQL source's read is
+        (``PostgreSQLDriver.open_stream``): on a connection the engine's read pool lends, read
+        whole into libpq's result, the stream saying how the encoders read its columns
+        (``libpq_columns``), and the connection given back to the pool's lender."""
+        driver = self.lent_pool()
+        written = Lowered(_lowered_tree(statement), "postgres").bound(PYFORMAT, statement.values)
+        return _done(driver.open_stream(written))
+
+    def lent_pool(self) -> PostgreSQLDriver:
+        """The engine's pool for reads lent a connection (:meth:`lent_read`), opened on first use
+        as psycopg's pool on the engine's database, as the runtime's own connection reaches it."""
+        from psycopg.conninfo import conninfo_to_dict
+
+        from provisa.executor.drivers.postgresql import PostgreSQLDriver
+
+        with self._lent_lock:
+            if self._lent is not None:
+                return self._lent
+            info = self._con.info
+            settings = {
+                key: value
+                for key, value in conninfo_to_dict(self._engine_dsn).items()
+                if key not in ("host", "hostaddr", "port", "dbname", "user", "password")
+            }
+            driver = PostgreSQLDriver()
+            _done(
+                driver.connect(
+                    info.host,
+                    info.port,
+                    info.dbname,
+                    info.user,
+                    info.password,
+                    min_pool=_POOL_MINCONN,
+                    max_pool=_POOL_MAXCONN,
+                    libpq=settings,
+                )
+            )
+            self._lent = driver
+            return driver
+
     def close(self) -> None:
+        with self._lent_lock:
+            lent, self._lent = self._lent, None
+        if lent is not None:
+            from provisa.core import model_epochs
+
+            _done(lent.close())
+            model_epochs.moved()  # REQ-2404: a kept read on its connections is read no more
         self._con.close()
         self._read_pool.closeall()
         if self._adbc_pool is not None:

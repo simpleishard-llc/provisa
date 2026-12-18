@@ -69,7 +69,17 @@ def test_a_statement_pgbench_cannot_send_unchanged_is_refused() -> None:
 
 def test_pgbench_runs_prepared_on_the_harness_cores_with_a_connection_a_client() -> None:
     command = rb.pgbench_command(
-        "pg:16", "raw-x", Path("/w"), "8,9", 5432, 64, 6, 9.6, {"s0p2": "b", "s0p1": "a"}
+        "pg:16",
+        "raw-x",
+        Path("/w"),
+        "8,9",
+        5432,
+        64,
+        6,
+        9.6,
+        {"s0p2": "b", "s0p1": "a"},
+        "prepared",
+        "provisa_bench",
     )
     assert command[command.index("--cpuset-cpus") + 1] == "8,9"
     assert command[command.index("-M") + 1] == "prepared"
@@ -96,6 +106,7 @@ def test_the_window_holds_the_transactions_that_ended_in_it() -> None:
     )
     got = rb.window_figures(lines, 100.0, 101.0)
     assert got["requests"] == 3
+    assert got["took_ms"] == [1.0, 2.0, 3.0]
     assert got["errors"] == 1
     assert got["p50_ms"] == 2.0
     assert got["p95_ms"] == 3.0
@@ -152,6 +163,8 @@ def _step(side: str, clients: int, p50: float, rps: float, **more: Any) -> dict[
         "timeouts": 0,
         "cpu_ms_per_request": cpu,
         "limited_by": [],
+        # every request took the step's p50: the rounds alone make the margin of error
+        "took_ms": [p50] * 20,
     } | more
 
 
@@ -237,6 +250,48 @@ def test_the_table_names_queueing_under_load_and_shows_every_part_s_cpu() -> Non
     assert lines[3].endswith("| -; provisa |")
 
 
+def test_the_table_prints_each_difference_with_its_interval_and_verdict() -> None:
+    lines = rb.table(_result(), "unrestricted")
+    assert "| Provisa less raw p50 ms [95%] |" in lines[0]
+    assert "| Provisa less raw req/s [95%] |" in lines[0]
+    # one client: 0.6, 0.9 and 1.4 ms against 0.2, 0.3 and 0.25 over three rounds
+    assert "| +0.65 [+0.30, +1.20] behind |" in lines[2]
+    assert "| -2,800 [-2,800, -2,800] behind |" in lines[2]
+    assert "| +2.00 [+2.00, +2.00] behind |" in lines[3]
+
+
+def test_a_difference_within_five_percent_of_raw_over_three_rounds_is_a_tie() -> None:
+    steps = []
+    rounds = [((1.0, 1000), (1.01, 995)), ((1.02, 1010), (0.99, 1005)), ((0.98, 990), (1.0, 1000))]
+    for again, (raw, provisa) in enumerate(rounds):
+        steps += [
+            _step(rb.RAW, 1, *raw, round=again),
+            _step(rb.PROVISA, 1, *provisa, round=again),
+        ]
+    (cell,) = rb.cells({"steps": steps, "checks": []})
+    margins = rb.margins(cell)
+    assert {n: m.verdict for n, m in margins.items()} == {"p50": "tie", "rps": "tie"}
+    assert rb.verdict_counts({"steps": steps, "checks": []}) == {
+        "p50": {"tie": 1},
+        "rps": {"tie": 1},
+    }
+
+
+def test_two_rounds_are_undecided_and_a_step_without_its_requests_is_refused() -> None:
+    two = [
+        _step(side, 1, p50, rps, round=again)
+        for again in range(2)
+        for side, p50, rps in ((rb.RAW, 1.0, 1000), (rb.PROVISA, 3.0, 300))
+    ]
+    (cell,) = rb.cells({"steps": two, "checks": []})
+    assert {m.verdict for m in rb.margins(cell).values()} == {"undecided"}
+    for step in two:
+        del step["took_ms"]
+    (cell,) = rb.cells({"steps": two, "checks": []})
+    with pytest.raises(ValueError, match="took_ms"):
+        rb.margins(cell)
+
+
 def test_the_raw_comparison_is_a_stage_of_the_timed_run(tmp_path: Path) -> None:
     """``timing.sh --stages raw``: one VM whose job smokes the comparison, then runs it whole."""
     out, home = tmp_path / "out", tmp_path / "home"
@@ -260,3 +315,30 @@ def test_postgresql_has_room_for_pgbench_beside_provisa_s_open_connections() -> 
     assert set(st.SETTINGS) <= set(settings)
     (limit,) = [s for s in settings if s.startswith("max_connections=")]
     assert int(limit.split("=")[1]) >= 133 + 64 + 20
+
+
+def test_a_statement_of_several_commands_is_one_compound_pgbench_statement() -> None:
+    """psycopg2 sends a statement and its settings as one query; pgbench sends it as one too."""
+    script, defines = rb.pgbench_script(
+        [st.Statement("SET statement_timeout = 30000; SELECT 'a;b' AS \"c;d\" LIMIT 1;")]
+    )
+    assert script == "SET statement_timeout = 30000 \\; SELECT 'a;b' AS \"c;d\" LIMIT 1;\n"
+    assert defines == {}
+    with pytest.raises(ValueError, match="2 commands"):
+        rb.pgbench_script([st.Statement("SET x = 1; SELECT $1", ("1",), True)])
+
+
+def test_the_answer_is_every_result_holding_the_form_s_columns() -> None:
+    """A cursor's fetches each hold part of the answer; a pool's reset after the read is not."""
+    results = [
+        (["trip_id", "vendorId"], [("1", "2")]),
+        (["trip_id", "vendorId"], [("3", "4")]),
+        (["trip_id", "vendorId"], []),
+        (["pg_advisory_unlock_all"], [("",)]),
+    ]
+    assert rb.answer_rows(results, ["trip_id", "vendor_id"]) == [
+        {"trip_id": "1", "vendor_id": "2"},
+        {"trip_id": "3", "vendor_id": "4"},
+    ]
+    with pytest.raises(ValueError, match="no result holds"):
+        rb.answer_rows(results[3:], ["trip_id"])

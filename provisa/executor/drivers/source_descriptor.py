@@ -32,7 +32,8 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
     SourceDescriptor(
         "mysql",
         "mysql",
-        driver="provisa.executor.drivers.mysql:MySQLDriver",
+        # REQ-2415: the Rust driver, its answers the PyMySQL driver's byte for byte.
+        driver="provisa.executor.drivers.mysql_rust:MySQLRustDriver",
         direct_key_range=True,
         path_columns="extracted",
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
@@ -41,14 +42,14 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
     SourceDescriptor(
         "singlestore",
         "singlestore",
-        driver="provisa.executor.drivers.mysql:singlestore_driver",
+        driver="provisa.executor.drivers.mysql_rust:singlestore_rust_driver",
         path_columns="extracted",
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
     ),
     SourceDescriptor(
         "mariadb",
         "mysql",
-        driver="provisa.executor.drivers.mysql:MySQLDriver",
+        driver="provisa.executor.drivers.mysql_rust:MySQLRustDriver",
         direct_key_range=True,
         path_columns="extracted",
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",

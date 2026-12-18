@@ -3540,6 +3540,7 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         if isinstance(exception, _SignedOut):
             return  # the client was told as the sign-in ended (_admitted)
         from provisa.compiler.definitions import definition_refusal
+        from provisa.executor.drivers.row_load import RowsMayRemain
 
         deadline = self._deadline
         if deadline is not None and deadline.fired and not deadline.ended_early:
@@ -3566,6 +3567,8 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             org_id = cast(ProvisaSession, ctx.session).org_id if ctx is not None else None
             driver = postgres_error(exception)
             text = str(exception) if driver is None else str(driver)
+            if driver is not None and isinstance(exception, RowsMayRemain):  # REQ-586
+                text = f"{text} -- {exception.remains}"
             said = str(_Said(text, org_id))
             self._send_pg_error("ERROR", _sqlstate_of(exception), said, _coded(exception))
         else:

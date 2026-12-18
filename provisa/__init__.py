@@ -30,6 +30,12 @@ from provisa.observability import http_log_redaction  # noqa: E402
 
 http_log_redaction.install()
 
+# An error nothing catches is written to stderr by Python itself, past every logging handler:
+# redacted from here on, in every Provisa process.
+from provisa.observability import uncaught_redaction  # noqa: E402
+
+uncaught_redaction.install()
+
 # A statement's text never writes the metadata of the tree it is read into: installed here, so
 # every Provisa process has it before its first parse, whichever module parses.
 from provisa.core import statement_text  # noqa: E402

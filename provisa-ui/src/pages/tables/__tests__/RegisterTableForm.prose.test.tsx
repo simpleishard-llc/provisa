@@ -102,7 +102,7 @@ async function picked(...tables: string[]) {
       initialSourceId="mail"
     />,
   );
-  const field = () => screen.getByRole("textbox", { name: "Tables" });
+  const field = () => screen.getByRole("combobox", { name: "Tables" });
   await waitFor(() => expect(field()).not.toBeDisabled());
   await user.click(field());
   for (const name of tables) {
@@ -140,7 +140,7 @@ describe("the natural language columns of a table being registered", () => {
 
   it("leave out one removed before saving", async () => {
     const user = await picked("messages");
-    await user.click(within(prose()).getByRole("textbox"));
+    await user.click(within(prose()).getByRole("combobox"));
     // The last one picked goes.
     await user.keyboard("{Backspace}");
     await waitFor(() =>

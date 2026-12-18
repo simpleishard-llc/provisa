@@ -592,17 +592,22 @@ def test_the_graph_read_check_admits_a_class_to_a_reader_of_its_tables(built, ro
     as SQL does, by the read rights of the Class's tables."""
     from provisa.api.rest.cypher_router import access_violations
     from provisa.api.role_surface import role_surface
+    from provisa.pgwire.governed_plan import ModelView
 
-    refused = access_violations(_class_statement(built), role_surface(built, role), role, built)
+    surface = role_surface(built, role)
+    view = ModelView(built, role, surface=surface)
+    refused = access_violations(_class_statement(built), surface, view)
     assert refused is None, refused.body
 
 
 def test_the_graph_read_check_refuses_a_class_to_a_reader_of_none_of_its_tables(built) -> None:
     from provisa.api.rest.cypher_router import access_violations
     from provisa.api.role_surface import role_surface
+    from provisa.pgwire.governed_plan import ModelView
 
     surface = role_surface(built, "outsider")
-    refused = access_violations(_class_statement(built), surface, "outsider", built)
+    view = ModelView(built, "outsider", surface=surface)
+    refused = access_violations(_class_statement(built), surface, view)
     assert refused is not None and refused.status_code == 403
 
 

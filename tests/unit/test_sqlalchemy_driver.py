@@ -114,7 +114,13 @@ async def test_a_sqlite_write_is_decided_from_the_tree_not_the_text(tmp_path, mo
     await drv.connect("", 0, str(tmp_path / "db.sqlite"), "", "")
     await drv.execute_ddl(authored("CREATE TABLE t (a INTEGER)"))
     taken: list[str] = []
-    monkeypatch.setattr(drv, "_write_sqlite", lambda executable, bind: taken.append("write"))
+    locked = drv._sqlite_write
+
+    def _recorded(engine):
+        taken.append("write")
+        return locked(engine)
+
+    monkeypatch.setattr(drv, "_sqlite_write", _recorded)
     try:
         select = authored("SELECT 1", "sqlite", NAMED)
         # A tree that inserts, whatever its text says, takes the write path ...

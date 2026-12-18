@@ -1,0 +1,15 @@
+{
+  "computedColumns": {
+    "title": "Berekende kolommen",
+    "badge": "berekend",
+    "add": "Berekende kolom toevoegen",
+    "addTitle": "Een berekende kolom toevoegen",
+    "editTitle": "Een berekende kolom bewerken",
+    "edit": "{{name}} bewerken",
+    "remove": "{{name}} verwijderen",
+    "nameLabel": "Naam",
+    "expressionLabel": "Expressie",
+    "help": "Een SQL-expressie (PostgreSQL) over de eigen kolommen van deze tabel, zoals first_name || ' ' || last_name. Alleen scalaire functies; ze mag een andere berekende kolom van de tabel gebruiken. Ze wordt gecontroleerd wanneer de tabel wordt opgeslagen.",
+    "apply": "Toepassen"
+  }
+}

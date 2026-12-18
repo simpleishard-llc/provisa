@@ -161,3 +161,19 @@ def test_a_table_out_of_service_is_not_written_past_the_hook(ingest):
     assert ingest.push(_Hook(), _EAST).status_code == 403
     assert ingest.rows() == []
     assert ingest.push(None, _EAST).status_code == 202
+
+
+def test_a_push_with_an_item_that_is_no_object_is_refused_before_the_hook_is_asked(ingest):
+    hook = _Hook()
+    answer = ingest.push(hook, [_EAST, "west"])
+    assert answer.status_code == 400 and "item 2" in answer.json()["detail"], answer.text
+    assert hook.asked == []
+    assert ingest.rows() == []
+
+
+def test_an_approved_push_that_cannot_be_saved_whole_saves_none_of_it(ingest):
+    hook = _Hook()
+    with pytest.raises(sa.exc.SQLAlchemyError):
+        ingest.push(hook, [_EAST, {"ext_id": ["no", "text"], "region": "east"}])
+    assert len(hook.asked) == 1
+    assert ingest.rows() == []

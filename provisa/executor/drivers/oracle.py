@@ -25,10 +25,11 @@ from typing import Any
 import oracledb  # pyright: ignore[reportMissingImports]
 
 from provisa.core import request_deadline
-from provisa.core.sync_pool import SOURCE_POOL_MAX, BlockingPool
+from provisa.core.sync_pool import SOURCE_POOL_MAX, BlockingPool, PoolTimeout
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.cursor_stream import FETCH_CHUNK_ROWS, PooledCursorStream
 from provisa.executor.drivers.oracle_arrow import arrow_statement, arrow_table, oracle_rows
+from provisa.executor.drivers.row_load import RowLoad
 from provisa.executor.drivers.zoned import oracle_connection
 from provisa.executor.result import ArrowResult, QueryResult
 from provisa.transpiler.bind_style import NUMERIC, BindStyle, BoundStatement
@@ -168,6 +169,22 @@ class OracleDriver(DirectDriver):  # REQ-052, REQ-229, REQ-550
             raise RuntimeError("OracleDriver is not connected")
         return self._pool
 
+    @property
+    def pool_name(self) -> str:
+        """The name the source's pool is opened under (REQ-2404: what a kept read names it by)."""
+        return str(self._require_pool().counts()["name"])
+
+    @property
+    def pool_max(self) -> int:
+        """The most connections the source's pool opens in this worker (REQ-2404: the threads
+        that run its kept reads' statements)."""
+        return self._require_pool().maxsize
+
+    def no_connection(self, wait_s: float) -> PoolTimeout:
+        """What the source's pool tells a borrower that waited ``wait_s`` for a connection none
+        returned (REQ-2404: a kept read that waited as long to be run)."""
+        return self._require_pool().timed_out(wait_s)
+
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
     async def execute(self, statement: BoundStatement) -> QueryResult:
         """The statement's result read as Arrow through python-oracledb's data-frame fetch
@@ -184,6 +201,23 @@ class OracleDriver(DirectDriver):  # REQ-052, REQ-229, REQ-550
                     conn.rollback()
                 raise
         return result
+
+    # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
+    async def load(self, load: RowLoad) -> None:  # REQ-586
+        """The rows through python-oracledb's array bind -- one statement and a batch of rows to a
+        call, as Oracle takes many rows (its VALUES holds one before 23ai) -- in one
+        transaction."""
+        text = load.one_row().text
+        with self._require_pool().connection(is_broken=_is_broken) as conn:
+            try:
+                with request_deadline.cancel_on_deadline(conn.cancel), conn.cursor() as cur:
+                    for batch in load.batches(self.load_limits):
+                        cur.executemany(text, [list(row) for row in batch])
+                conn.commit()
+            except BaseException as exc:
+                if not _is_broken(exc) and not request_deadline.interrupted(exc):
+                    conn.rollback()
+                raise
 
     @property
     def supports_streaming(self) -> bool:  # REQ-1190

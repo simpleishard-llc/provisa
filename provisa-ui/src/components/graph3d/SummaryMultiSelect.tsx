@@ -17,6 +17,7 @@ import { useTranslation } from "react-i18next";
 import { CheckIcon, Combobox, Group, InputBase, useCombobox } from "@mantine/core";
 import { limitList } from "../dropdownLimit";
 import { MoreMatch } from "../Select";
+import { usePickerId, usePublishedPicker } from "../../mcp/pickers";
 import { Tip } from "../Tip";
 
 export interface SummaryOption {
@@ -66,6 +67,19 @@ export function SummaryMultiSelect({
     },
   });
   const options = data.map((d) => (typeof d === "string" ? { value: d, label: d } : d));
+  // REQ-2115: published for Polly (mcp/pickers.ts): its choices and what it holds. Its search box
+  // is inside its list, not the button she names, so she picks from the list as it opens.
+  const pickerId = usePickerId(undefined);
+  usePublishedPicker(pickerId, {
+    multiple: true,
+    searchable: false,
+    options: options.map((o) => ({
+      value: o.value,
+      label: o.label,
+      disabled: "disabled" in o && o.disabled === true,
+    })),
+    selected: value,
+  });
   // A chosen value the choices no longer offer (the graph reloaded without it) is still a choice
   // the reader made: it is named by its value, so it can be seen and cleared.
   const labelOf = (v: string) => options.find((o) => o.value === v)?.label ?? v;
@@ -104,6 +118,7 @@ export function SummaryMultiSelect({
           rightSectionPointerEvents={value.length > 0 ? "all" : "none"}
           onClick={() => combobox.toggleDropdown()}
           aria-label={label}
+          id={pickerId}
           data-testid={testId}
         >
           {/* One line, whatever the summary's length: what does not fit ends in an ellipsis, and

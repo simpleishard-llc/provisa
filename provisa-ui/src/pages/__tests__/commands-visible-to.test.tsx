@@ -132,13 +132,13 @@ beforeEach(() => {
 describe("a command's Visible To", () => {
   it("is a multi-select of the org's roles, reopened with the command's roles picked", async () => {
     await openEdit("commands-fn-row-refund_order", "refund_order");
-    const field = within(panel()).getByRole("textbox", { name: "Visible To" });
+    const field = within(panel()).getByRole("combobox", { name: "Visible To" });
     expect(await rolesOffered(field)).toEqual({ admin: true, analyst: false });
   });
 
   it("saves the picked role ids as the list the API takes", async () => {
     await openEdit("commands-fn-row-refund_order", "refund_order");
-    const field = within(panel()).getByRole("textbox", { name: "Visible To" });
+    const field = within(panel()).getByRole("combobox", { name: "Visible To" });
     await pick(field, "analyst");
     fireEvent.submit(panel().querySelector("form")!);
     await vi.waitFor(() => expect(saveFunction).toHaveBeenCalledTimes(1));
@@ -149,7 +149,7 @@ describe("a command's Visible To", () => {
 
   it("is the same multi-select on a webhook", async () => {
     await openEdit("commands-wh-row-notify_ops", "notify_ops");
-    const field = within(panel()).getByRole("textbox", { name: "Visible To" });
+    const field = within(panel()).getByRole("combobox", { name: "Visible To" });
     expect(await rolesOffered(field)).toEqual({ admin: false, analyst: false });
     await pick(field, "admin");
     fireEvent.submit(panel().querySelector("form")!);
@@ -161,7 +161,7 @@ describe("a command's Visible To", () => {
 describe("an inline return field's Restricted to", () => {
   it("offers the org's roles, reopens with the field's roles picked and saves the ids", async () => {
     await openEdit("commands-wh-row-notify_ops", "notify_ops");
-    const field = within(screen.getByTestId("inline-field-governance-0")).getByRole("textbox", {
+    const field = within(screen.getByTestId("inline-field-governance-0")).getByRole("combobox", {
       name: "Restricted to",
     });
     expect(await rolesOffered(field)).toEqual({ admin: false, analyst: true });
@@ -175,7 +175,7 @@ describe("an inline return field's Restricted to", () => {
 
   it("stores no restriction as null, the command's public shape", async () => {
     await openEdit("commands-wh-row-notify_ops", "notify_ops");
-    const field = within(screen.getByTestId("inline-field-governance-0")).getByRole("textbox", {
+    const field = within(screen.getByTestId("inline-field-governance-0")).getByRole("combobox", {
       name: "Restricted to",
     });
     await pick(field, "analyst");

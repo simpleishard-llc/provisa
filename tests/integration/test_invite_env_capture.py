@@ -47,8 +47,9 @@ from provisa.core.schema_admin import metadata as admin_metadata
 from provisa.core.schema_admin import environments, org_invites, orgs, user_org_memberships
 from provisa.core.schema_org import metadata as org_metadata
 from provisa.core.schema_org import roles, user_role_assignments
+from tests.helpers import org_runtime_with
 from tests.integration.test_auth_integration import _FirebaseLikeProvider
-from tests.integration.signin_tables import SIGN_IN_TABLES
+from tests.integration.signin_tables import SIGN_IN_TABLES, stamp_plane
 
 # The app serves 'root' as its own org, re-pointed and bound by the harness (REQ-1266).
 pytestmark = [pytest.mark.integration, pytest.mark.deployment_org("root")]
@@ -103,6 +104,7 @@ def _prepare_sync():
 
         conn.execute(text(f"SET search_path TO {_TENANT_SCHEMA}"))
         org_metadata.create_all(conn, tables=SIGN_IN_TABLES)
+        stamp_plane(conn)
         for role_id, caps in _SEEDED_ROLE_CAPS.items():
             conn.execute(insert(roles).values(id=role_id, capabilities=caps))
         conn.execute(
@@ -124,7 +126,7 @@ def planes(monkeypatch):
     )
 
     from provisa.api.app import state as app_state
-    from provisa.api.org_runtime import OrgRegistry, OrgRuntime, runtime_key
+    from provisa.api.org_runtime import OrgRegistry, runtime_key
 
     loaded_roles = {
         rid: {"id": rid, "capabilities": caps} for rid, caps in _SEEDED_ROLE_CAPS.items()
@@ -132,22 +134,22 @@ def planes(monkeypatch):
     registry = OrgRegistry()
     registry.set(
         _ROOT_ORG,
-        OrgRuntime(
-            org_id=_ROOT_ORG, model_db=tenant_db, tenant_db=tenant_db, roles=dict(loaded_roles)
+        org_runtime_with(
+            {"roles": dict(loaded_roles)}, org_id=_ROOT_ORG, model_db=tenant_db, tenant_db=tenant_db
         ),
     )
     registry.set(
         "acme",
-        OrgRuntime(
-            org_id="acme", model_db=tenant_db, tenant_db=tenant_db, roles=dict(loaded_roles)
+        org_runtime_with(
+            {"roles": dict(loaded_roles)}, org_id="acme", model_db=tenant_db, tenant_db=tenant_db
         ),
     )
     # REQ-1529: "qa" is a separate runtime slot, keyed by runtime_key -- _active_runtime() refuses
     # to serve a branch out of the base org's runtime, so the fixture must register this slot too.
     registry.set(
         runtime_key("acme", "qa"),
-        OrgRuntime(
-            org_id="acme", model_db=tenant_db, tenant_db=tenant_db, roles=dict(loaded_roles)
+        org_runtime_with(
+            {"roles": dict(loaded_roles)}, org_id="acme", model_db=tenant_db, tenant_db=tenant_db
         ),
     )
     monkeypatch.setattr(app_state, "org_registry", registry, raising=False)

@@ -56,6 +56,7 @@ async def audit_id(control_plane, monkeypatch) -> int:
         user_id="alice",
         role_id="analyst",
         query_text="SELECT id FROM orders WHERE region = 'EU'",
+        language="sql",
         table_ids=[1],
         table_names=["src.public.t1"],
         source="pgwire",

@@ -29,6 +29,7 @@ import {
   useStageKaggleDataset,
 } from "../../hooks/useAdminQueries";
 import { FormField } from "../../components/form/FormLayout";
+import { usePickerId, usePublishedPicker } from "../../mcp/pickers";
 
 // REQ-1783: Kaggle's own dataset search requires auth, so the form cannot present token entry
 // and dataset search at once — the picker step only exists once step 1 validates live.
@@ -64,6 +65,16 @@ export function KaggleFormSection({ sourceIdHint, onSourcesRegistered }: KaggleF
   const { stageKaggleDataset } = useStageKaggleDataset();
   const { createSource } = useCreateSource();
   const combobox = useCombobox();
+  // REQ-2115 (#434): published for Polly (mcp/pickers.ts): the datasets the search found, by
+  // title, and the one chosen. Not searchable as Polly narrows a list: what is typed here is sent
+  // to Kaggle as a new search, so a title typed would not narrow these.
+  const pickerId = usePickerId(undefined);
+  usePublishedPicker(pickerId, {
+    multiple: false,
+    searchable: false,
+    options: datasets.map((d) => ({ value: d.ref, label: d.title, disabled: false })),
+    selected: selectedRef === null ? [] : [selectedRef],
+  });
   const searchDebounce = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // REQ-1783 amendment: re-entering this step (e.g. the token used before is now expired or
@@ -214,6 +225,7 @@ export function KaggleFormSection({ sourceIdHint, onSourcesRegistered }: KaggleF
             >
               <Combobox.Target>
                 <TextInput
+                  id={pickerId}
                   label={t("kaggleFormSection.datasetSearchLabel")}
                   placeholder={t("kaggleFormSection.datasetSearchPlaceholder")}
                   value={query}
@@ -239,6 +251,10 @@ export function KaggleFormSection({ sourceIdHint, onSourcesRegistered }: KaggleF
                         <Combobox.Option
                           value={d.ref}
                           key={d.ref}
+                          // Named by its title, as Polly reads it (mcp/pickers.ts); the subtitle
+                          // describes it.
+                          aria-label={d.title}
+                          aria-description={d.subtitle}
                           data-testid={`kaggle-dataset-${d.ref}`}
                         >
                           <Text size="sm" fw={500}>

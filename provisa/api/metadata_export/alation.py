@@ -59,6 +59,7 @@ from provisa.api.metadata_export.provider import (
 from provisa.api.metadata_export.registry import register_provider
 from provisa.core.http_failure import describe_http_failure
 from provisa.security import sandbox_egress  # REQ-2006: held to public destinations
+from provisa.security.redaction import note_live_credential
 
 if TYPE_CHECKING:
     from collections.abc import Hashable
@@ -256,7 +257,11 @@ class AlationExport(MetadataExport):  # REQ-2330
                 },
             )
             response.raise_for_status()
-            token = response.json()["api_access_token"]
+            token = note_live_credential(
+                "catalog_token",
+                response.json()["api_access_token"],
+                holder=f"export {self._config.id}",
+            )
         else:
             token = self._config.api_key.get_secret_value()
         client.headers["TOKEN"] = token

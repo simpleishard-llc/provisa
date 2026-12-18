@@ -129,7 +129,7 @@ def test_the_filter_form_filters_on_the_pickup_zone_and_takes_n_rows() -> None:
     assert "pickupZoneId: {eq: $zone}" in form.spellings["provisa"].query
     assert "pickup_zone_id: {_eq: $zone}" in form.spellings["hasura"].query
     assert "condition: {pickupZoneId: $zone}" in form.spellings["postgraphile"].query
-    assert "pickup_zone_id: $zone" in form.spellings["apollo"].query
+    assert "pickup_zone_id: {equals: $zone}" in form.spellings["apollo"].query
 
 
 def test_the_filter_form_reads_its_rows_from_every_product_answer() -> None:

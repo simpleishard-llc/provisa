@@ -145,7 +145,7 @@ def _refusals() -> list[tuple[str, BaseException, str]]:
     from provisa.security.rights import Capability, InsufficientRightsError, UnknownRoleError
 
     return [
-        ("parse", CypherParseError("Unexpected token 'RETRUN'"), _SYNTAX),
+        ("parse", CypherParseError("Invalid input 'RETRUN' at pos 10"), _SYNTAX),
         (
             "parse-mistake",
             CypherParseMistake("cypher.unknown_function", "There is no function foo()"),

@@ -26,6 +26,7 @@ its setup from the action and never repeats the commands.
 | `local-pip-index` | the run's own wheels and the third-party wheels they need (laid out by `scripts/ci/stage_local_registries.py pip-index`), each file checked against the index's `SHA256SUMS` and served on 127.0.0.1: an install test's only index, PyPI never asked (`test_the_install_reads_only_the_checked_local_index`) | `dir`; output `url` |
 | `mssql-odbc` | ODBC Driver 18, registered | none |
 | `docs-site-deps` | MkDocs and its plugins | none |
+| `dockerhub-mirror` | the docker daemon pulling Docker Hub images through `mirror.gcr.io`, which needs no account, and checked to have taken it; run before any step that loads, builds or pulls an image, since it restarts the daemon, by `lane.yml` and by every `integration-suite-lanes.yml` job with steps of its own (`test_suite_job_with_its_own_steps_runs_the_mirror_first`) | none |
 | `free-runner-disk` | the runner image's unused toolchains (.NET, Android, GHC, CodeQL) removed from `/`, and `df -h /` printed | none |
 | `demo-bundle` | a named demo's bundle in `dist/demos/` (its seed, logs and database dump), its data stores down again | `demo`; output `bundle` |
 | `release-metadata` | the channel, the PEP 440 version, every asset name (18 outputs) | `version` |

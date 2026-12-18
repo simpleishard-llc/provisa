@@ -10538,6 +10538,10 @@ tables:
     data_type: integer
     visible_to:
     - viewer
+  - name: passes_through
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: profiled_table_id
     data_type: integer
     visible_to:
@@ -11103,6 +11107,10 @@ tables:
     visible_to:
     - viewer
   - name: parameter_required_by_steward
+    data_type: boolean
+    visible_to:
+    - viewer
+  - name: passes_through
     data_type: boolean
     visible_to:
     - viewer
