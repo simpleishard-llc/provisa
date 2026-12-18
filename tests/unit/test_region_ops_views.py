@@ -73,6 +73,28 @@ def test_each_ops_view_is_read_where_its_tables_are():
     )
 
 
+def test_an_engine_view_is_built_from_the_tree_parsed_once(monkeypatch):
+    # REQ-913: each ops view's DDL is parsed once; the engine's SELECT is a copy of that tree.
+    name = ops.engine_views()[0]
+    authored = ops._views()[name][2].sql(dialect="postgres")
+    parses: list[str] = []
+    real = ops.sqlglot.parse_one
+    monkeypatch.setattr(
+        ops.sqlglot, "parse_one", lambda *a, **k: parses.append(a[0]) or real(*a, **k)
+    )
+    at = {side: (side, "s") for side in (ops.MODEL, ops.RECORD, ops.STATE)}
+    select = ops.engine_view_tree(name, catalogs=at)
+    assert parses == []
+    assert any(t.catalog for t in _tables(select))
+    assert ops._views()[name][2].sql(dialect="postgres") == authored  # the shared tree unchanged
+
+
+def _tables(select):
+    from sqlglot import exp
+
+    return list(select.find_all(exp.Table))
+
+
 def test_only_a_node_of_a_region_reads_them_under_the_regions_catalog():
     process_region.bind_launch({}, requested=None)
     assert ops.table_catalogs() == {}

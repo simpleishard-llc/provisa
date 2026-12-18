@@ -55,9 +55,10 @@ STATE = "state"
 
 
 @cache
-def _views() -> dict[str, tuple[str, frozenset[str]]]:
-    """Every ops view's DDL and the relations it reads, by the view's name, in the order the
-    model's seed creates them: each DDL parsed once."""
+def _views() -> dict[str, tuple[str, frozenset[str], exp.Expr]]:
+    """Every ops view's DDL, the relations it reads and its CREATE VIEW tree, by the view's name,
+    in the order the model's seed creates them: each DDL parsed once, here; every reader takes the
+    tree. Shared: a reader that changes a tree copies it first."""
     from provisa.api._meta_views import (
         _OPS_LOG_TABLE_VIEWS,
         _OPS_REPORT_VIEWS,
@@ -65,17 +66,18 @@ def _views() -> dict[str, tuple[str, frozenset[str]]]:
     )
 
     ddls = [*_OPS_LOG_TABLE_VIEWS.values(), _ops_table_usage_ddl(), *_OPS_REPORT_VIEWS.values()]
-    views: dict[str, tuple[str, frozenset[str]]] = {}
+    views: dict[str, tuple[str, frozenset[str], exp.Expr]] = {}
     for ddl in ddls:
+        # REQ-913: template -- Provisa's own constant view DDL, authored as text and parsed once.
         tree = sqlglot.parse_one(ddl, read="postgres")
         own = tree.this.name
-        views[own] = (ddl, frozenset(t.name for t in _relations(tree) if t.name != own))
+        views[own] = (ddl, frozenset(t.name for t in _relations(tree) if t.name != own), tree)
     return views
 
 
 def _definitions() -> dict[str, str]:
     """Every ops view's DDL, by the view's name, in the order the model's seed creates them."""
-    return {name: ddl for name, (ddl, _) in _views().items()}
+    return {name: ddl for name, (ddl, _reads, _tree) in _views().items()}
 
 
 def _relations(tree: exp.Expr) -> list[exp.Table]:
@@ -183,11 +185,10 @@ def engine_view_tree(name: str, *, catalogs: dict[str, tuple[str, str]]) -> exp.
     store's, the state store's -- and :data:`CATALOG` under the model's schema for these views."""
     from provisa.core.store_sides import side_of
 
-    definitions = _definitions()
-    tree = sqlglot.parse_one(definitions[name], read="postgres")
-    select = tree.expression
+    views = _views()
+    select = views[name][2].expression.copy()
     for table in _relations(select):
-        if table.name in definitions:
+        if table.name in views:
             read = _sides()[table.name]
             side = next(iter(read)) if len(read) == 1 else None
             catalog, schema = (
