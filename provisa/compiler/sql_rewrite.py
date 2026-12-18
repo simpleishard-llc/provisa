@@ -659,6 +659,16 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
             if table_id is None:
                 return node
             catalog_q, schema_q, table_q = ranked_physical[table_id]
+            if not db and by_schema_name.get((schema_q.lower(), table_q.lower())) == (
+                catalog_q,
+                schema_q,
+                table_q,
+            ):
+                # An unqualified name gains its schema only (REQ-641): the catalog stage
+                # (catalogs_qualified) places a table its (schema, table) addresses. A table that
+                # stage cannot place -- one outside the role's surface, or one whose (schema,
+                # table) is another catalog's there -- keeps the catalog it is read at.
+                catalog_q = None
         elif db:
             # Already schema-qualified — just ensure quoting
             canonical = (
