@@ -33,6 +33,7 @@ from provisa.core.config_loader import apply_config, parse_config_dict, read_con
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.repositories.identity import identity_gap_ids
 from provisa.core.schema_org import glossary_terms, sources
+from tests.unit.test_demo_class_grounding import demo_environment
 
 _REPO = Path(__file__).resolve().parents[2]
 #: Every shipped configuration whose tables state a class term.
@@ -84,9 +85,7 @@ async def plane(monkeypatch, control_plane):
 @pytest.mark.parametrize("path", _CONFIGS)
 async def test_a_demo_load_leaves_no_identity_gap(plane, monkeypatch, path):
     config = _REPO / path
-    from provisa.core.demo_bundles import store_namespaces
-
-    for name, value in store_namespaces(config.parent).items():
+    for name, value in demo_environment(config).items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PROVISA_NAMED_DEMO_DIR", str(config.parent))
     async with plane.acquire() as conn:

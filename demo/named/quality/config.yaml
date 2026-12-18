@@ -76,6 +76,7 @@ tables:
   domain_id: sales
   schema: sales
   table: store
+  class_term: store
   description: The chain's shops
   columns:
   - {name: store_id, data_type: varchar, is_primary_key: true, description: 'The shop''s code, such as S-01', visible_to: [data_steward]}
@@ -85,6 +86,7 @@ tables:
   domain_id: sales
   schema: sales
   table: bronze
+  class_term: feed line
   # A landing appends: the probe reads the latest landed_at, and a new one is a change that
   # refreshes the views over bronze.
   watermark_column: landed_at
@@ -209,3 +211,46 @@ relationships:
 - {id: silver-store, relation_kind: related, alias: SOLD_AT, cardinality: many-to-one, source_table_id: view_silver, source_column: store_id, target_table_id: store, target_column: store_id}
 # The rows of one batch: silver joins bronze to the checks computed over bronze, by batch.
 - {id: batch-rows, relation_kind: related, alias: IN_BATCH, cardinality: one-to-many, source_table_id: bronze, source_column: batch_id, target_table_id: bronze, target_column: batch_id}
+
+# REQ-1858: the demo's context, small examples of each feature for a live demo. Each table's Class,
+# the store entity on the shops' names, the measure a metric names, and the bronze data contract
+# (documents/bronze-data-contract.md) that defines them.
+metrics:
+- name: landed_line_count
+  expression: COUNT(bronze.line_id)
+  datatype: bigint
+  description: How many feed lines have landed in bronze
+  visible_to: [data_steward]
+- name: invalid_price_share
+  expression: >-
+    SUM(CASE WHEN REGEXP_LIKE(REPLACE(TRIM(bronze.unit_price), '$', ''), '^[0-9]+([.][0-9]{1,2})?$')
+    THEN 0 ELSE 1 END) * 1.0 / COUNT(bronze.line_id)
+  datatype: double
+  description: The share of landed feed lines whose price is not a number with at most two decimals
+  term: invalid price share
+  visible_to: [data_steward]
+glossary_terms:
+- name: store
+  approve: true
+  definition: One of the chain's five shops, known by its code and its name.
+  domains: [sales]
+  entity:
+    groundings:
+    - {table: store, column: name, role: name}
+    canonical:
+    - {table: store, column: name}
+- name: feed line
+  approve: true
+  definition: One line of a day's batch as the feed delivered it, never changed after landing.
+  domains: [sales]
+- name: invalid price share
+  approve: true
+  definition: The share of feed lines whose price does not count as a price.
+  calculation_method: The number of lines whose price, its dollar sign dropped, is not a number with at most two decimals, divided by the number of lines.
+  domains: [sales]
+# A sale's id identifies the sale, but a resent sale repeats it in bronze: an identifier, not a key.
+tag_assignments:
+- {tag_id: identifier, object_type: column, table_ref: sales.sales.bronze, column_name: sale_id}
+- {tag_id: defined, object_type: term, term: store}
+- {tag_id: defined, object_type: term, term: feed line}
+- {tag_id: defined, object_type: term, term: invalid price share}

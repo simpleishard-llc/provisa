@@ -99,6 +99,7 @@ tables:
   domain_id: dataroom
   schema: public
   table: customers
+  class_term: customer
   profiler_source_id: room-profiler
   description: 'Who each customer is and where they buy: a bidder reads every column but the name, with
     the email and phone masked'
@@ -158,6 +159,7 @@ tables:
   domain_id: dataroom
   schema: public
   table: orders
+  class_term: order
   profiler_source_id: room-profiler
   description: Every order since 2023
   columns:
@@ -186,6 +188,7 @@ tables:
   domain_id: dataroom
   schema: public
   table: invoices
+  class_term: invoice
   profiler_source_id: room-profiler
   description: The invoice of each order and when it was paid
   columns:
@@ -214,6 +217,7 @@ tables:
   domain_id: dataroom
   schema: crm
   table: Account
+  class_term: account
   alias: accounts
   description: 'Each business customer''s account in the CRM: a bidder reads every column but the business''s
     name'
@@ -251,6 +255,7 @@ tables:
   domain_id: dataroom
   schema: crm
   table: Opportunity
+  class_term: opportunity
   alias: opportunities
   description: 'Each open and closed deal with an account: a bidder reads every column but the deal''s
     name'
@@ -901,3 +906,43 @@ relationships:
   source_column: CustomerNumber__c
   target_table_id: customers
   target_column: id
+# The seller's vocabulary (REQ-1858): the customer an entity recognized by name in the order system
+# and in the CRM, and the terms the disclosure rules (documents/disclosure-rules.md) are cited by.
+glossary_terms:
+- name: customer
+  approve: true
+  definition: 'A person or a business that has placed at least one order; a business customer also has an account in the CRM.'
+  domains: [dataroom]
+  entity:
+    groundings:
+    - {table: customers, column: name, role: name}
+    - {table: accounts, column: Name, role: name}
+    canonical:
+    - {table: customers, column: name}
+- name: order
+  approve: true
+  definition: 'One purchase by a customer, with its day, its channel and its total in USD.'
+  domains: [dataroom]
+- name: invoice
+  approve: true
+  definition: 'The bill for one order, with the day it was issued and the day it was paid.'
+  domains: [dataroom]
+# A customer's name, email and phone are personal data; the disclosure rules cite each.
+tag_assignments:
+- {tag_id: pii, object_type: column, table_ref: finance.public.customers, column_name: name}
+- {tag_id: pii, object_type: column, table_ref: finance.public.customers, column_name: email}
+- {tag_id: pii, object_type: column, table_ref: finance.public.customers, column_name: phone}
+# The invoices, measured (REQ-1317): what was invoiced and how many invoices, by any attribute of
+# the invoice, its order or its customer.
+metrics:
+- name: invoice_total
+  description: What was invoiced in USD
+  expression: SUM(invoices.amount)
+  datatype: decimal
+  term: invoice
+  visible_to: [data_steward, bidder_a, bidder_b]
+- name: invoice_count
+  description: How many invoices were issued
+  expression: COUNT(invoices.id)
+  datatype: bigint
+  visible_to: [data_steward, bidder_a, bidder_b]
