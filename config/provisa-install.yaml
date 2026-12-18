@@ -48,6 +48,12 @@ glossary_terms:
   edges:
   - to: referral
     rel_type: PART_OF
+- name: adoption rate
+  approve: true
+  definition: "The share of adoption inquiries that end in an adoption."
+  calculation_method: "The adoption inquiries whose status is converted, divided by every adoption inquiry."
+  domains:
+  - pet-store
 - name: personnel record
   approve: true
   definition: "An employee's role and tenure at the shelter, held for staffing and\
@@ -250,6 +256,14 @@ metrics:
   expression: COUNT(fact_pet_inquiries.id)
   from_fact: fact_pet_inquiries
   name: fact_pet_inquiries_id_count
+  visible_to:
+  - data_steward
+  - pet_analyst
+- name: adoption_rate
+  expression: SUM(CASE WHEN inquiries.inquiry_type = 'adoption' AND inquiries.status = 'converted' THEN 1 ELSE 0 END) * 1.0 / SUM(CASE WHEN inquiries.inquiry_type = 'adoption' THEN 1 ELSE 0 END)
+  datatype: double
+  description: The share of adoption inquiries that converted to an adoption
+  term: adoption rate
   visible_to:
   - data_steward
   - pet_analyst

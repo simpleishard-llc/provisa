@@ -663,6 +663,14 @@ metrics:
   visible_to:
   - data_steward
   - pet_analyst
+- name: adoption_rate
+  expression: SUM(CASE WHEN inquiries.inquiry_type = 'adoption' AND inquiries.status = 'converted' THEN 1 ELSE 0 END) * 1.0 / SUM(CASE WHEN inquiries.inquiry_type = 'adoption' THEN 1 ELSE 0 END)
+  datatype: double
+  description: The share of adoption inquiries that converted to an adoption
+  term: adoption rate
+  visible_to:
+  - data_steward
+  - pet_analyst
 data_products:
 - purpose: Pet health records — inventory and referral vets for care history
   domain_id: pet-store
@@ -702,6 +710,12 @@ glossary_terms:
   edges:
   - to: referral
     rel_type: PART_OF
+- name: adoption rate
+  approve: true
+  definition: The share of adoption inquiries that end in an adoption.
+  calculation_method: The adoption inquiries whose status is converted, divided by every adoption inquiry.
+  domains:
+  - pet-store
 tag_assignments:
 # REQ-2141: a pet's name identifies a pet without being unique: a soft identifier, not a key.
 - tag_id: identifier
