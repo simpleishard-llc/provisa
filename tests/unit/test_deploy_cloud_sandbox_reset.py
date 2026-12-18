@@ -106,6 +106,8 @@ def _reset(
             " [ \"$2\" != kept-templates ] || printf 'Tuples only is on.\\n%s\\n' $KEPT; }",
             'KEEPALIVE_PID=""',
             _function("release_awake"),
+            # The run's record (deploy-cloud.sh begin_run): kept or removed on the way out.
+            "end_run() { :; }",
             _function("sandbox_containers"),
             "next_tree_mounts() { echo '-v /n/provisa:/app/provisa'; }",
             _function("reset_sandbox_state"),

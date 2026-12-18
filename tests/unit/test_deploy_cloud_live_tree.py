@@ -173,7 +173,6 @@ class _Node:
             "\n".join(
                 [
                     text.replace(repo_line, f"REPO={_REPO}"),
-                    'rmdir "$STAGE"',
                     f"STAGE={stage} COMMERCIAL_DIR={self.tmp}/no-plugin NODE=node-a",
                     'ssh_node() { bash -c "${1//\\/tmp\\//$NODE_DIR/tmp/}" </dev/null; }',
                     'scp_node() { cp "$1" "${2/#\\/tmp\\//$NODE_DIR/tmp/}"; }',

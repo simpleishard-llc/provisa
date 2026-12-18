@@ -22,10 +22,63 @@ SITE="${SITE:-https://cloud.provisa.dev}"
 SQL_IMAGE="${SQL_IMAGE:-postgres:16}"
 API_CONTAINER="${API_CONTAINER:-compose-provisa-1}"
 
-ssh_node() { gcloud compute ssh "$NODE" --zone "$ZONE" --project "$PROJECT" --ssh-flag="-o ConnectTimeout=20" --ssh-flag="-o ServerAliveInterval=15" --ssh-flag="-o ServerAliveCountMax=3" --command "$1"; }
+ssh_node() { remote_retry "ssh $NODE" gcloud compute ssh "$NODE" --zone "$ZONE" --project "$PROJECT" --ssh-flag="-o ConnectTimeout=20" --ssh-flag="-o ServerAliveInterval=15" --ssh-flag="-o ServerAliveCountMax=3" --command "$1"; }
 # scp's options go by --scp-flag: `gcloud compute scp` hands an --ssh-flag to scp as it is, which
 # refuses it as an illegal option.
-scp_node() { gcloud compute scp --scp-flag="-o ConnectTimeout=20" --scp-flag="-o ServerAliveInterval=15" --scp-flag="-o ServerAliveCountMax=3" "$1" "$NODE:$2" --zone "$ZONE" --project "$PROJECT"; }
+scp_node() { remote_retry "scp to $NODE" gcloud compute scp --scp-flag="-o ConnectTimeout=20" --scp-flag="-o ServerAliveInterval=15" --scp-flag="-o ServerAliveCountMax=3" "$1" "$NODE:$2" --zone "$ZONE" --project "$PROJECT"; }
+
+# A remote call that failed before it reached the node, retried: on a slow network the 518 patch
+# deploy of 2026-12-18 ended on an IAP ssh that never connected (exit 255) and on a gcloud API call
+# that timed out (ReadTimeout), each after ~20 minutes of builds and pushes. Only a failure that
+# says the command never ran is retried: gcloud's ReadTimeout (its API call, before any ssh), and an
+# ssh exit 255 whose error is the connection's own (refused, timed out, closed during the key
+# exchange, IAP 4003/4033). A session that dropped part way (client_loop, "closed by remote host",
+# "server not responding") may have run its command, and is not run again. Each failed attempt is
+# printed with its count, the last one too; nothing is retried silently. REMOTE_STDIN, when set,
+# names the file each attempt reads its standard input from (set_node_env's value).
+REMOTE_ATTEMPTS="${REMOTE_ATTEMPTS:-4}"
+REMOTE_RETRY_WAIT="${REMOTE_RETRY_WAIT:-10}"
+
+# Whether the failure with exit status $1 and the error text in file $2 is one remote_retry retries.
+transient_remote_error() {
+  grep -qE 'ReadTimeout|Read timed out' "$2" && return 0
+  [ "$1" = 255 ] || return 1
+  grep -qE 'client_loop|closed by remote host|server not responding' "$2" && return 1
+  grep -qE "Connection timed out|Operation timed out|Connection refused|Connection closed by|kex_exchange_identification|banner exchange|No route to host|failed to connect to backend|\[4003|\[4033" "$2"
+}
+
+# Runs "$@" (labelled $1 in what it prints) until it succeeds, fails for good, or has failed
+# REMOTE_ATTEMPTS times with a transient_remote_error; returns the last attempt's status. Its error
+# output is passed on after each attempt.
+remote_retry() {
+  local label="$1" attempt=1 status errfile wait
+  shift
+  errfile="$(mktemp)"
+  while :; do
+    status=0
+    if [ -n "${REMOTE_STDIN:-}" ]; then
+      "$@" <"$REMOTE_STDIN" 2>"$errfile" || status=$?
+    else
+      "$@" 2>"$errfile" || status=$?
+    fi
+    cat "$errfile" >&2
+    if [ "$status" = 0 ] || ! transient_remote_error "$status" "$errfile"; then
+      rm -f "$errfile"
+      return "$status"
+    fi
+    if [ "$attempt" -ge "$REMOTE_ATTEMPTS" ]; then
+      # A caller that retries itself (wake_vm's ssh wait, REMOTE_ATTEMPTS=1) prints its own count.
+      [ "$REMOTE_ATTEMPTS" = 1 ] \
+        || echo "remote: $label: attempt $attempt of $REMOTE_ATTEMPTS failed (exit $status); giving up" >&2
+      rm -f "$errfile"
+      return "$status"
+    fi
+    wait=$((REMOTE_RETRY_WAIT * attempt))
+    echo "remote: $label: attempt $attempt of $REMOTE_ATTEMPTS failed (exit $status, the call never reached the node); retrying in ${wait}s" >&2
+    sleep "$wait"
+    attempt=$((attempt + 1))
+  done
+}
 
 # A step that changes what the stack is created from (a compose file, provisa.env, the image) does
 # not recreate the stack itself: it records that $NODE's stack must be recreated, and the arm's one
@@ -336,9 +389,27 @@ SQL
 
 # Whether this coordinator's sandbox tier runs on a VM of its own. A describe that finds no VM is
 # the answer "no", not a failure.
+# Any other failure is no answer at all and ends the deploy by name: a describe that timed out once
+# read as "no sandbox VM", and the coordinator was given the tier's work.
 sandbox_on_own_vm() {
-  [ "$NODE" != "$SANDBOX_NODE" ] && gcloud compute instances describe "$SANDBOX_NODE" \
-    --zone "$ZONE" --project "$PROJECT" --format='value(name)' >/dev/null 2>&1
+  [ "$NODE" != "$SANDBOX_NODE" ] || return 1
+  local errfile
+  errfile="$(mktemp)"
+  if remote_retry "describe $SANDBOX_NODE" gcloud compute instances describe "$SANDBOX_NODE" \
+    --zone "$ZONE" --project "$PROJECT" --format='value(name)' >/dev/null 2>"$errfile"; then
+    # The attempts it retried, printed: never silently.
+    grep '^remote: ' "$errfile" >&2 || true
+    rm -f "$errfile"
+    return 0
+  fi
+  if grep -q 'was not found' "$errfile"; then
+    rm -f "$errfile"
+    return 1
+  fi
+  echo "cannot tell whether the sandbox VM $SANDBOX_NODE exists:" >&2
+  cat "$errfile" >&2
+  rm -f "$errfile"
+  exit 1
 }
 
 # The app containers on this node. The sandbox tier's container is on its VM when it has one
@@ -379,9 +450,16 @@ ENV_FILE="/root/.provisa/provisa.env"
 set_node_env() {
   # first-launch omits the line entirely when the value is empty, so deleting and appending both
   # replaces an existing line and adds a missing one. Value passed on stdin, never in the command
-  # line, so a secret does not land in the node's process table or the ssh log.
-  printf '%s=%s\n' "$1" "$2" \
-    | ssh_node "sudo sed -i '/^$1=/d' $ENV_FILE && sudo tee -a $ENV_FILE >/dev/null"
+  # line, so a secret does not land in the node's process table or the ssh log. From a file of
+  # this user's own (mktemp: mode 0600), which each attempt remote_retry makes reads again, removed
+  # once the write is done or has failed.
+  local value status=0
+  value="$(mktemp)"
+  printf '%s=%s\n' "$1" "$2" > "$value"
+  REMOTE_STDIN="$value" ssh_node "sudo sed -i '/^$1=/d' $ENV_FILE && sudo tee -a $ENV_FILE >/dev/null" \
+    < "$value" || status=$?
+  rm -f "$value"
+  return "$status"
 }
 
 # REQ-2194: the engine image and the Zaychik proxy image must match the release being deployed.
@@ -399,6 +477,17 @@ IMAGE_REGISTRY="ghcr.io/simpleishard-llc"
 # builds on main (docker-image.yml), which deploy-cloud.sh pulls for the commit it deploys.
 DEMO_IMAGE_REPO="$IMAGE_REGISTRY/provisa-demo"
 
+# The checkout's nearest tag, which push_engine_env pins when it is a release tag; fails when there
+# is none.
+checkout_release() {
+  git -C "$REPO" describe --tags --abbrev=0 HEAD 2>/dev/null
+}
+
+# The engine image and the Zaychik image of release $1, one a line: what push_engine_env pins.
+engine_images() {
+  printf '%s\n' "$IMAGE_REGISTRY/provisa-trino-engine:$1" "$IMAGE_REGISTRY/provisa-zaychik:$1"
+}
+
 # $1, when given, is the release to pin (deploy-cloud-release.sh passes the tag it installs);
 # without it the checkout's nearest tag is the release.
 push_engine_env() {
@@ -408,7 +497,7 @@ push_engine_env() {
     ver="$1"
   # --abbrev=0 gives the nearest tag without a commit-count suffix, so a worktree that has
   # a local-only commit on top of a release tag still pins to that release's images.
-  elif ! ver="$(git -C "$REPO" describe --tags --abbrev=0 HEAD 2>/dev/null)"; then
+  elif ! ver="$(checkout_release)"; then
     echo "   no release tag found; engine image pin skipped"
     return 0
   fi
@@ -417,8 +506,7 @@ push_engine_env() {
     v[0-9]*) ;;
     *) echo "   HEAD has no release tag ($ver); engine image pin skipped"; return 0 ;;
   esac
-  engine_img="$IMAGE_REGISTRY/provisa-trino-engine:$ver"
-  zaychik_img="$IMAGE_REGISTRY/provisa-zaychik:$ver"
+  { read -r engine_img; read -r zaychik_img; } <<<"$(engine_images "$ver")"
   env_dump="$(ssh_node "sudo docker inspect $API_CONTAINER --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -E '^PROVISA_(ENGINE_IMAGE|ZAYCHIK_IMAGE)=' || true" | tr -d '\r')"
   running_engine="$(printf '%s\n' "$env_dump" | sed -n 's/^PROVISA_ENGINE_IMAGE=//p')"
   running_zaychik="$(printf '%s\n' "$env_dump" | sed -n 's/^PROVISA_ZAYCHIK_IMAGE=//p')"
@@ -628,20 +716,22 @@ SANDBOX_NODE="${SANDBOX_NODE:-provisa-saas-sandbox}"
 wake_vm() {
   local name="$1" hold_url_arg="${2:-}" status="" now err="" i
   for i in $(seq 1 120); do
-    status="$(gcloud compute instances describe "$name" --zone "$ZONE" --project "$PROJECT" \
-      --format='value(status)')" || { echo "wake: cannot describe $name" >&2; exit 1; }
+    status="$(remote_retry "describe $name" gcloud compute instances describe "$name" \
+      --zone "$ZONE" --project "$PROJECT" --format='value(status)')" \
+      || { echo "wake: cannot describe $name" >&2; exit 1; }
     case "$status" in
       RUNNING) break ;;
       SUSPENDED | TERMINATED | STOPPED)
         local verb=start
         [ "$status" = SUSPENDED ] && verb=resume
         echo "== wake: $name $status; $verb"
-        if ! err="$(gcloud compute instances "$verb" "$name" --zone "$ZONE" --project "$PROJECT" 2>&1 >/dev/null)"; then
+        if ! err="$(remote_retry "$verb $name" gcloud compute instances "$verb" "$name" --zone "$ZONE" --project "$PROJECT" 2>&1 >/dev/null)"; then
           # The front door (or the UI server, for the sandbox VM) may have woken it first: a
           # refusal that found it moved on is that race, asked again; one that did not is the
           # deploy's failure.
-          now="$(gcloud compute instances describe "$name" --zone "$ZONE" --project "$PROJECT" \
-            --format='value(status)')" || { echo "wake: cannot describe $name" >&2; exit 1; }
+          now="$(remote_retry "describe $name" gcloud compute instances describe "$name" \
+            --zone "$ZONE" --project "$PROJECT" --format='value(status)')" \
+            || { echo "wake: cannot describe $name" >&2; exit 1; }
           [ "$now" != "$status" ] || { echo "wake: $verb $name ($status) failed: $err" >&2; exit 1; }
         fi
         ;;
@@ -654,11 +744,14 @@ wake_vm() {
   # and can re-suspend the coordinator (patch 5, 2026-12-05: re-suspended at 21:12 ET after the
   # resume at 20:51 ET because the first IAP ssh probe hung and hold_awake had not yet started).
   [ -z "$hold_url_arg" ] || hold_awake "$hold_url_arg"
+  # This loop is the probe's retry (REMOTE_ATTEMPTS=1: ssh_node's own would multiply it), and
+  # like it prints each failed attempt with its count.
   for i in $(seq 1 60); do
-    if err="$(NODE="$name" ssh_node true 2>&1 >/dev/null)"; then
+    if err="$(NODE="$name" REMOTE_ATTEMPTS=1 ssh_node true 2>&1 >/dev/null)"; then
       echo "== wake: $name RUNNING, ssh answers after $((i * 5 - 5))s"
       return 0
     fi
+    echo "wake: $name ssh attempt $i of 60 failed: $(tail -n 1 <<<"$err")" >&2
     sleep 5
   done
   echo "wake: $name is RUNNING but ssh did not answer in 300s; last error: $(tail -n 3 <<<"$err")" >&2
