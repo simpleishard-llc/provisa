@@ -77,6 +77,15 @@ class _Table:
     boolean_columns: frozenset[str] = frozenset()
 
 
+class _AnyCase(frozenset[str]):
+    """Column names, any of which a name matches in any letter case: the names a save admits
+    (every name the model serves a column by). Where the rule is applied, a registered table holds
+    only its stored names, exactly (stage2 ``_stored``, REQ-263)."""
+
+    def __contains__(self, name: object) -> bool:
+        return isinstance(name, str) and super().__contains__(name.lower())
+
+
 def _table_from_row(row: dict) -> _Table:
     exposed = row.get("alias") or row["table_name"]
     names = {exposed, row["table_name"], apply_sql_name(exposed)}
@@ -304,9 +313,9 @@ def validate_rls_predicate(  # REQ-1676
         if problem is not None:
             return f"RLS predicate: {problem}"
 
-    def columns_of(ref: exp.Table) -> set[str] | None:
+    def columns_of(ref: exp.Table) -> _AnyCase | None:
         table = _resolve_table(ref, registry_tables)
-        return None if table is None else {name.lower() for name in table.columns}
+        return None if table is None else _AnyCase(name.lower() for name in table.columns)
 
     own = frozenset(name for table in target_tables for name in table.names)
     problem = unanswered(tree, own, columns_of)

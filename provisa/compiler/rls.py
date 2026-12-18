@@ -27,7 +27,6 @@ from sqlglot import exp
 
 from provisa.compiler.cte_utils import (
     ColumnsOf,
-    cte_in_scope,
     relation_gives,
     relation_name,
     relation_named,
@@ -84,23 +83,28 @@ def _refuse_open_names(
     row: Mapping[str, str] | None,
     columns_of: ColumnsOf,
     model_only: Mapping[str, str] | None,
-    physical_of: ColumnsOf,
 ) -> None:  # REQ-039, REQ-1676, REQ-263
     """The last guard of a rule about to stand in a statement, however the rule got in (a save, a
     configuration, a deploy, a table that joined its domain later): refused
     (:class:`RuleNameUnanswered`) where it still holds a name the statement's own relations could
     answer -- a qualifier neither ``alias``, the row's, nor a relation of the rule's; or a bare
-    column, left inside one of the rule's subqueries, that no relation of the rule around it is
-    known (``columns_of`` the model; a registered table by its stored columns, ``physical_of``,
-    see :func:`_holds`) to have and that is no physical column of the row. ``row``
-    maps each physical column name to itself and each other name the model serves the column by
-    (the SQL convention's, a published alias, a letter-case variant), in lower case, to its
-    physical name; None where the model registers none. ``model_only`` maps each name the model
-    gives the row that its physical relation does not hold (a computed column, an API parameter),
-    as written and in lower case, to what to write in its place; None where the model registers
-    none. Such a name would be read of whatever relation the statement puts beside the rule: the
-    row is the physical relation, so the engine answers a bare name with it only by a physical
-    name, as the engine reads the name."""
+    column, left inside one of the rule's subqueries, that no relation of the rule around it holds
+    and that is no physical column of the row (a column a relation of the rule's qualifies is
+    judged by :func:`unanswered`, with the same ``columns_of``).
+
+    Every relation of the rule's is read as the statement shows it, down to each table the model
+    registers, which holds only its stored columns (``columns_of``), however the rule reaches it:
+    directly, through a derived table, a CTE, a set operation, a LATERAL or a join (REQ-263). The
+    rule's identifiers are quoted as written by then, so a name is held only as stored: the name
+    the SQL convention serves a column by, a published alias or a letter-case variant is not, and
+    a bare one would be read of whatever relation the statement puts around the rule.
+
+    ``row`` maps each physical column name of the row to itself and each other name the model
+    serves the column by (the SQL convention's, a published alias, a letter-case variant), in
+    lower case, to its physical name; None where the model registers none. ``model_only`` maps
+    each name the model gives the row that its physical relation does not hold (a computed
+    column, an API parameter), as written and in lower case, to what to write in its place; None
+    where the model registers none."""
     for column in rule.find_all(exp.Column):
         if column.table:
             if column.table == alias or relation_named(column) is not None:
@@ -112,7 +116,7 @@ def _refuse_open_names(
             )
         name = _folded_name(column)
         if any(
-            relation_name(item) == name or _holds(item, column, columns_of, physical_of)
+            relation_name(item) == name or relation_gives(item, column, columns_of) is True
             for item in relations_around(column)
         ):
             continue
@@ -135,27 +139,10 @@ def _refuse_open_names(
             )
         raise RuleNameUnanswered(
             f"Row rule: {_said(column)!r} names no column of the row and no relation the rule "
-            "reads has it. Qualify it with the alias of the relation it is read of (for example "
-            f"z.{_said(column)} for FROM ... z), or name a column one of them has"
+            "reads holds it as its table stores it. Qualify it with the alias of the relation it "
+            f"is read of (for example z.{_said(column)} for FROM ... z), or write a column one of "
+            "them holds, by its stored name"
         )
-
-
-def _holds(
-    item: exp.Expr, column: exp.Column, columns_of: ColumnsOf, physical_of: ColumnsOf
-) -> bool:
-    """Whether the engine reads the bare ``column`` of ``item``, a relation around it in a rule:
-    a table the model registers (``physical_of``) only by a name its stored relation holds, as the
-    engine reads the name (REQ-263) -- the SQL convention's, a published alias or a case variant of
-    it is read of the relations further out; any other relation as the statement shows it."""
-    alias = item.args.get("alias")
-    renamed = isinstance(alias, exp.TableAlias) and bool(alias.args.get("columns"))
-    # A table given column names (``t(a, b)``) is read by those, as the statement shows them.
-    if isinstance(item, exp.Table) and isinstance(item.this, exp.Identifier) and not renamed:
-        if cte_in_scope(item) is None:
-            held = physical_of(item)
-            if held is not None:
-                return _folded_name(column) in held
-    return relation_gives(item, column, columns_of) is True
 
 
 def read_rule(text: str) -> Rule:  # REQ-913, REQ-266
@@ -475,7 +462,6 @@ def qualified_filter(
     columns_of: ColumnsOf = unregistered,
     row: Mapping[str, str] | None = None,
     model_only: Mapping[str, str] | None = None,
-    physical_of: ColumnsOf = unregistered,
 ) -> Rule:  # REQ-913
     """A copy of ``rule`` -- an administrator's rule, read once where it entered -- with its bare
     columns qualified by ``alias``, and so each column it qualifies by one of ``names``, the names
@@ -485,16 +471,20 @@ def qualified_filter(
     typed column to that column's type (REQ-1686).
 
     Refused (:class:`RuleNameUnanswered`) where a name in it would be left for the statement it
-    stands in to answer (:func:`unanswered`, ``columns_of`` the model; :func:`_refuse_open_names`,
-    ``row`` the names of its table's physical columns and ``model_only`` those it gives that the
-    physical relation does not hold, ``physical_of`` the columns each table's stored relation
-    holds, see there).
+    stands in to answer (:func:`unanswered`; :func:`_refuse_open_names`, ``columns_of`` the
+    columns each registered table's stored relation holds, ``row`` the names of its table's
+    physical columns and ``model_only`` those it gives that the physical relation does not hold,
+    see there). Both judge the rule as it will be written: every identifier quoted as written.
     """
-    problem = unanswered(rule, names, columns_of)
-    if problem is not None:
-        raise RuleNameUnanswered(f"Row rule: {problem}")
     pred = _qualified_predicate(rule, alias, names)
-    _refuse_open_names(pred, alias, row, columns_of, model_only, physical_of)
+    problem = unanswered(pred, names, columns_of)
+    if problem is not None:
+        # REQ-263: a registered table the relation reaches holds only its stored names.
+        raise RuleNameUnanswered(
+            f"Row rule: {problem}. Write a column the relation holds as its table stores it: the "
+            "stored name, in its stored letter case"
+        )
+    _refuse_open_names(pred, alias, row, columns_of, model_only)
     if column_types:
         cast_session_terms(pred, column_types)
     return pred

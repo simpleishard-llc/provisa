@@ -2049,10 +2049,8 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
     names = _names_of(gov_ctx, tid, {c.table for c in rule.find_all(exp.Column) if c.table})
     column_types = {name: dtype for name, dtype in gov_ctx.all_columns.get(tid, [])}
 
+    # REQ-263: a table the rule reads, however it reaches it, holds only its stored columns.
     def columns_of(table: exp.Table) -> set[str] | None:
-        return _registered(gov_ctx, _table_id_for_node(table, gov_ctx))
-
-    def physical_of(table: exp.Table) -> set[str] | None:
         return _stored(gov_ctx, _table_id_for_node(table, gov_ctx))
 
     return qualified_filter(
@@ -2063,7 +2061,6 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
         columns_of,
         _row_names(gov_ctx, tid),
         _model_only_names(gov_ctx, tid),
-        physical_of,
     )
 
 
@@ -2077,23 +2074,6 @@ def _names_of(gov_ctx: GovernanceContext, tid: int, said: set[str]) -> frozenset
             for key, table_id in gov_ctx.table_map.items()
         )
     )
-
-
-def _registered(gov_ctx: GovernanceContext, tid: int | None) -> set[str] | None:
-    """The columns the model registers for the table ``tid``, by every name a rule gives them
-    (REQ-1676), in lower case. None where it registers no such table."""
-    from provisa.compiler.naming import apply_sql_name
-
-    if tid is None or tid not in gov_ctx.all_columns:
-        return None
-    # REQ-263: only the physical relation's columns: a rule's own relation is read as the table
-    # is stored, with no computed column (REQ-2378) and no API parameter (REQ-301) in it.
-    physical = [name for name, _ in gov_ctx.all_columns.get(tid, [])]
-    published = {
-        alias for alias, name in gov_ctx.published.get(tid, {}).items() if name in physical
-    }
-    names = {*physical, *map(apply_sql_name, physical), *published}
-    return {name.lower() for name in names}
 
 
 def _stored(gov_ctx: GovernanceContext, tid: int | None) -> set[str] | None:

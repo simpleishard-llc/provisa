@@ -296,8 +296,9 @@ def _table_behind(relation: exp.Expr | None, name: str) -> exp.Table | None:
     return None
 
 
-#: The columns the model registers for a table, by every name a statement gives them, in lower
-#: case. None where the model does not say.
+#: The columns the model registers for a table, as a container a column's name (folded as
+#: PostgreSQL folds it: as written when quoted, else in lower case) is looked up in as it stands:
+#: the container decides how names match. None where the model does not say.
 ColumnsOf = Callable[[exp.Table], Container[str] | None]
 
 
@@ -331,7 +332,7 @@ def _gives(
         if cte is not None:
             return None if id(cte) in read else _gives(cte, name, columns_of, read | {id(cte)})
         registered = columns_of(relation) if isinstance(relation.this, exp.Identifier) else None
-        return None if registered is None else name.lower() in registered
+        return None if registered is None else name in registered
     body = relation.this
     if isinstance(relation, (exp.Subquery, exp.CTE, exp.Lateral)):
         if isinstance(relation, exp.Subquery) and _is_a_group(body):
