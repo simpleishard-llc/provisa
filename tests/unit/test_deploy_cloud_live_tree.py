@@ -147,16 +147,23 @@ class _Node:
         return log.read_text().splitlines() if log.exists() else []
 
     def run(
-        self, steps: str, *, setup: str = "", fail_copy: str = "", restart_rc: int = 0
+        self,
+        steps: str,
+        *,
+        setup: str = "",
+        fail_copy: str = "",
+        restart_rc: int = 0,
+        archives: dict[str, dict[str, str]] | None = None,
     ) -> subprocess.CompletedProcess:
         stage = self.tmp / "stage"
         stage.mkdir(exist_ok=True)
-        _tgz(
-            stage / "ui.tgz",
-            {"assets/index-new.js": "new", "index.html": "index-new.js"},
-        )
-        _tgz(stage / "api.tgz", {"provisa/app.py": "new", "buenavista/core.py": "new"})
-        _tgz(stage / "cfg.tgz", {"provisa-install.yaml": "federation_engine: duckdb\nnew: 1\n"})
+        shipped = {
+            "ui": {"assets/index-new.js": "new", "index.html": "index-new.js"},
+            "api": {"provisa/app.py": "new", "buenavista/core.py": "new"},
+            "cfg": {"provisa-install.yaml": "federation_engine: duckdb\nnew: 1\n"},
+        } | (archives or {})
+        for archive, files in shipped.items():
+            _tgz(stage / f"{archive}.tgz", files)
         # The script's own definitions, up to its first act on the node.
         text = _SCRIPT.read_text()
         text = text[: text.index("# Before any arm's first ssh")]
@@ -322,3 +329,62 @@ def test_a_tree_nothing_restarts_for_is_discarded(tmp_path):
     assert done.returncode == 0, done.stderr
     assert _files(node.overlay) == _LIVE
     assert not (node.home / "overlay.next").exists()
+
+
+# 2026-12-17: 518 deleted provisa/codesource/source_descriptor.py, and the next tree, a copy of the
+# live one with the package unpacked over it, kept 517's copy: the dependency layer's build failed on
+# "source type 'spark' is declared twice". Each directory a push ships whole replaces its copy.
+_STALE = {
+    "provisa/codesource/source_descriptor.py": "deleted in the release",
+    "buenavista/gone.py": "deleted in the release",
+    "static/assets/index-old.js": "old",
+    "static/voyager/voyager-old.js": "old",
+    "static/swagger-ui/swagger-old.js": "old",
+    "config/pgbouncer/gone.ini": "deleted in the release",
+    "config/demo/files/documents/gone.md": "deleted in the release",
+}
+# What the image baked that no push ships: the graph renderer build_api leaves out of its tarball.
+_IMAGE_ONLY = {"provisa/_graph_render/dist/render.js": "image"}
+_WHOLE_PUSHED = {
+    "ui": {
+        "assets/index-new.js": "new",
+        "index.html": "index-new.js",
+        "voyager/voyager-new.js": "new",
+        "swagger-ui/swagger-new.js": "new",
+    },
+    "api": {"provisa/app.py": "new", "buenavista/core.py": "new"},
+    "cfg": {
+        "provisa-install.yaml": "federation_engine: duckdb\nnew: 1\n",
+        "pgbouncer/pgbouncer.ini": "new",
+        "demo/files/documents/kept.md": "new",
+    },
+}
+
+
+def _plugin(tmp_path: Path) -> str:
+    """A private plugin checkout whose provisa_commercial holds one module."""
+    plugin = tmp_path / "plugin"
+    _write(plugin, {"deploy-plugin.sh": "", "provisa_commercial/app.py": "new"})
+    return f"COMMERCIAL_DIR={plugin}"
+
+
+def test_a_file_the_release_deleted_does_not_survive_in_the_pushed_tree(node):
+    _write(node.overlay, _STALE | _IMAGE_ONLY)
+    _write(node.dir / "image", _IMAGE_ONLY)
+    done = node.run(f"{_PUSHES}; restart", archives=_WHOLE_PUSHED)
+    assert done.returncode == 0, done.stderr
+    tree = _files(node.overlay)
+    assert sorted(set(_STALE) & set(tree)) == []
+    assert tree["provisa/_graph_render/dist/render.js"] == "image"
+    assert tree["static/voyager/voyager-new.js"] == "new"
+    assert tree["config/pgbouncer/pgbouncer.ini"] == "new"
+    assert tree["config/demo/files/documents/kept.md"] == "new"
+
+
+def test_a_plugin_module_the_release_deleted_does_not_survive(node, tmp_path):
+    _write(node.overlay, {"provisa_commercial/gone.py": "deleted in the release"})
+    done = node.run(f"{_PUSHES}; restart", setup=_plugin(tmp_path))
+    assert done.returncode == 0, done.stderr
+    tree = _files(node.overlay)
+    assert "provisa_commercial/gone.py" not in tree
+    assert tree["provisa_commercial/app.py"] == "new"
