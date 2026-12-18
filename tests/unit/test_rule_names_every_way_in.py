@@ -118,6 +118,35 @@ async def test_on_clickhouse_it_keeps_the_same_rows_or_serves_nothing(monkeypatc
     assert answered >= 3
 
 
+#: ``trips`` registering a mixed-case column, read bare inside a subquery, quoted and not.
+_MIXED_CASE = {
+    "trips": [("id", "integer"), ("Fare", "integer")],
+    "zones": source._REGISTERED["zones"],
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "rule",
+    [
+        'EXISTS (SELECT 1 FROM s.zones z WHERE z.id = 2 AND "Fare" > 15)',
+        "EXISTS (SELECT 1 FROM s.zones z WHERE z.id = 2 AND Fare > 15)",
+    ],
+)
+async def test_a_mixed_case_column_of_the_row_read_inside_a_subquery_keeps_its_rows(
+    monkeypatch, rule
+):
+    """REQ-263: the row's registered columns are compared as a relation's are, whatever the case
+    of the name the rule writes."""
+    monkeypatch.setattr(source, "_REGISTERED", _MIXED_CASE)
+    tables = source._served(None, None).tables
+    assert validate_rls_predicate(rule, tables[:1], tables) is None
+    physical = await source._physical(monkeypatch, "SELECT part.id FROM s.trips part", rule)
+    with duckdb.connect() as con:
+        con.execute(source._DUCKDB)
+        assert con.execute(source._written(physical, "duckdb")).fetchall() == [(2,)]
+
+
 # --- a write ---------------------------------------------------------------------------------------
 
 _CUSTOMERS = 2

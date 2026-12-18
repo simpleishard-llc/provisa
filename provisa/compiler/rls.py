@@ -103,7 +103,8 @@ def _refuse_open_names(
             for item in relations_around(column)
         ):
             continue
-        if row is not None and name in row:
+        # REQ-263: ``row`` is in lower case, as relation_gives reads a relation's registered names.
+        if row is not None and name.lower() in row:
             continue
         raise RuleNameUnanswered(
             f"Row rule: {_said(column)!r} names no column of the row and no relation the rule "
