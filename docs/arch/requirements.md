@@ -29031,3 +29031,13 @@ Maintainer 2026-12-18 (after the 518 cloud deploy failed four times patching the
 **Code:** —
 
 **Tests:** —
+
+### REQ-2422 · Infrastructure {#REQ-2422}
+
+**Status:** 💡 proposed · **Priority:** MUST · **Type:** infrastructure
+
+Maintainer 2026-12-18. A feature branch is deleted once its work is on main, by automation, never by instructions to a person or agent. A workflow (reap-landed-branches.yml) runs on every push to main, hourly and on dispatch, and deletes each remote branch whose tip is on main, whose every patch is on main, or whose merge into main changes nothing. It never deletes main, release/*, nightly/*, merge/hourly-*, keep/*, train/*, review/*, bench/* or wip/* branches, or a branch whose tip is under six hours old.
+
+**Code:** —
+
+**Tests:** —
