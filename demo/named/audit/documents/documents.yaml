@@ -1,0 +1,20 @@
+# The Single Audit readiness demo's reference library (REQ-1858): documents loaded when the demo starts and
+# when its template is prepared (provisa/api/demo_context.py). `terms` are the glossary terms
+# that cite each, and `tags` the tag assignments that do, each with the section cited.
+documents:
+- file: federal-awards-engagement-procedures.md
+  domains: [audit]
+  terms:
+    client: The Client File
+    schedule of expenditures of federal awards: Testing the Schedule
+    amount expended: Testing the Schedule
+    assistance listing: Testing the Schedule
+    pass-through entity: Testing the Schedule
+    timing difference: Differences to Clear
+    missing award: Differences to Clear
+    readiness memo: Differences to Clear
+  tags:
+  - {tag: identifier, table: clients, column: client_name, section: The Client File}
+  - {tag: identifier, table: clients, column: ein, section: The Client File}
+  - {tag: defined, term: amount expended, section: Testing the Schedule}
+  - {tag: defined, entity: client, section: The Client File}
