@@ -43,6 +43,7 @@
 #                                   [--product-ref SHA] [--parts 'restricted audited']
 #                                   [--targets 'pg-engine oracle'] (raw-sources: some targets)
 #                                   [--hours 4] (the Spot VM's run limit, spot-bench.sh --hours)
+#                                   [--zones z1,z2] (the zones tried in order, spot-bench.sh --zones)
 #
 # --product-ref times the product of another commit (provisa/, rust/ and what they depend on) with
 # the bench of --ref: the same run before and after a change. --parts makes only some tables of the
@@ -69,12 +70,14 @@ RAW_TARGETS=""; REF=""; MACHINE=n2-standard-16; MEM_LIMIT=16g; MONTHS="2024-01";
 PARTS="lean restricted audited compile flags statements"
 SCALE=1
 HOURS=4
+ZONES=""
 SOME=""  # --parts was given
 while [ $# -gt 0 ]; do case $1 in
   --ref) REF=$2; shift 2;; --machine) MACHINE=$2; shift 2;; --mem-limit) MEM_LIMIT=$2; shift 2;;
   --product-ref) PRODUCT_REF=$2; shift 2;;
   --parts) PARTS=$2; SOME=1; shift 2;;
   --stages) STAGES=$2; shift 2;; --scale) SCALE=$2; shift 2;; --hours) HOURS=$2; shift 2;;
+  --zones) ZONES=$2; shift 2;;
   --targets) RAW_TARGETS=$2; shift 2;;
   --months) MONTHS=$2; shift 2;; --product) PRODUCTS="$PRODUCTS --product $2"; shift 2;;
   *) echo "bad arg $1"; exit 2;; esac; done
@@ -101,7 +104,7 @@ vm() {
     cat "$HERE/timing-job.sh"; } > "$out/timing-job.sh"
   BENCH_VM_NAME=provisa-bench-timing-$DATE-$(date +%H%M%S) "$SPOT_BENCH" script \
     --script "$out/timing-job.sh" --ref "$REF" --machine "$MACHINE" --disk-gb 100 --hours "$HOURS" --out "$out" \
-    ${also:+--also "$also"}
+    ${also:+--also "$also"} ${ZONES:+--zones "$ZONES"}
 }
 
 detail() {
