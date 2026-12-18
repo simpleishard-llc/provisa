@@ -14,14 +14,18 @@
 from __future__ import annotations
 
 import datetime
+import functools
 import math
 from collections.abc import Callable
 from typing import Any, Mapping, NamedTuple
 
 from sqlglot import exp
+from sqlglot.dialects.dialect import Dialect
 
 from provisa.compiler.naming import domain_to_sql_name
+from provisa.core import source_registry
 from provisa.import_shared.refused import FilterOperatorRefused, FilterValueRefused
+from provisa.pgcatalog_core.pg17_overloads import PG_KEYWORDS
 
 # Requirements: REQ-041, REQ-040
 
@@ -94,12 +98,34 @@ def sql_literal(val: Any) -> str:
     return node.sql(dialect=_DIALECT)
 
 
+@functools.cache
+def _keywords() -> frozenset[str]:
+    """Every word a rule's text may read as other than a name, lower-cased: PostgreSQL's keywords
+    of every category (pg_get_keywords), the dialect a rule is parsed in, and the keywords,
+    reserved words and functions written without parentheses of every dialect an engine may
+    transpile a rule to (``source_registry.engine_dialect``: any sqlglot dialect, Provisa's own
+    registered by importing ``source_registry``)."""
+    words = {word for word, *_ in PG_KEYWORDS}
+    names = {
+        *Dialect.classes,
+        *source_registry.dialects().values(),
+        *source_registry.ENGINE_DIALECT_ALIASES.values(),
+    }
+    for dialect in (Dialect.get_or_raise(name) for name in names):
+        words.update(k.lower() for k in dialect.tokenizer_class.KEYWORDS if k.isidentifier())
+        words.update(k.lower() for k in dialect.generator_class.RESERVED_KEYWORDS)
+        words.update(k.lower() for k in dialect.parser_class.NO_PAREN_FUNCTION_PARSERS)
+    return frozenset(words)
+
+
 def sql_identifier(name: str) -> str:
     """A column, table or schema name as sqlglot renders it: as written when it is a plain
-    identifier, quoted otherwise."""
+    identifier, quoted otherwise. A keyword (``_keywords``) is always quoted: bare,
+    ``current_user`` reads the engine's login role and ``from`` does not parse."""
     if not isinstance(name, str) or not name:
         raise FilterValueRefused(name)
-    return exp.to_identifier(name).sql(dialect=_DIALECT)
+    quoted = True if name.lower() in _keywords() else None
+    return exp.to_identifier(name, quoted=quoted).sql(dialect=_DIALECT)
 
 
 def _format_value(val: Any) -> str:
