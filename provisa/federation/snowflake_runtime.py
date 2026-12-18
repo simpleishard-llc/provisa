@@ -30,8 +30,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 import pyarrow as pa
 import sqlglot.expressions as exp
 
-from provisa.executor.drivers.snowflake import execute_within_deadline
 from provisa.federation.land_guard import LandGuard
+from provisa.executor.drivers.snowflake import run_cancellable
 from provisa.executor.result import QueryResult
 from provisa.executor.result import ResultStream
 from provisa.federation.runtime_support import (
@@ -433,7 +433,7 @@ class SnowflakeFederationRuntime:  # REQ-825, REQ-840, REQ-988
         An empty result set yields an empty table rather than ``None``."""
         cur = open_cursor(self._conn)
         try:
-            execute_within_deadline(cur, sql, params or None)
+            run_cancellable(self._conn, cur, sql, params or None)
             if not _arrow_result(cur):
                 return _status_table(cur)
             table = cur.fetch_arrow_all()
@@ -456,7 +456,7 @@ class SnowflakeFederationRuntime:  # REQ-825, REQ-840, REQ-988
         an empty-schema stream (column names from the cursor description, no rows)."""
         cur = open_cursor(self._conn)
         try:
-            execute_within_deadline(cur, sql, params or None)
+            run_cancellable(self._conn, cur, sql, params or None)
             if not _arrow_result(cur):
                 table = _status_table(cur)
                 close_cursor(cur)

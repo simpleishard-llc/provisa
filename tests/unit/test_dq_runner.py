@@ -197,7 +197,9 @@ def test_a_missing_checker_exits_the_worker_with_its_message_not_a_traceback(mon
         ),
     )
     payload_path = tmp_path / "payload.json"
-    payload_path.write_text(json.dumps({"checker": "great_expectations"}), encoding="utf-8")
+    # The runner's payload always carries the connection, whose password the worker registers.
+    payload = {"checker": "great_expectations", "connection": {"password": "stand-in-worker-pw"}}
+    payload_path.write_text(json.dumps(payload), encoding="utf-8")
     stderr = io.StringIO()
     monkeypatch.setattr(sys, "stderr", stderr)
     assert worker.main(["worker", str(payload_path)]) == 2

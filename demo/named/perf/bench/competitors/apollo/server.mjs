@@ -10,14 +10,18 @@
 // Apollo Server 5 with hand-written resolvers over Prisma (REQ-2396): the perf bench's
 // hand-written-resolver baseline, reported apart from the products that generate their API, as
 // "Apollo Server + Prisma". It serves the bench tables (orders, order_items, taxi_zones,
-// taxi_trips) under the Prisma models' own names, one straightforward resolver per table: a list
-// with equality filters, an order and a limit, a lookup by primary key, and the aggregate each
-// dataset's bench form asks for.
+// taxi_trips, and the nested comparison's bench_parents and bench_children) under the Prisma
+// models' own names (schema.graphql), one straightforward resolver per table: a list with Prisma's
+// filters, an order and a limit, a lookup by primary key, and the aggregates the bench forms ask for.
 //
-// A nested selection is loaded through Prisma `include`, built from the selection set, with the
-// join relation load strategy: the parent and its relations are one SQL statement, so a nested form
-// issues no per-row query. A relation field never queries on its own: it reads what the include
-// loaded, and a parent loaded without it is an error.
+// Relations are loaded as Prisma's documentation gives for GraphQL resolvers (REQ-2396, amended
+// 2026-12-15: its relation loading by join where it is generally available, its batching of related
+// reads otherwise). Its join strategy (relationLoadStrategy) is still behind the relationJoins
+// preview feature in Prisma 7.10.1, so a list relation is read through the fluent API on its
+// parent's findUnique, and a parent row by its findUnique: Prisma's dataloader batches the
+// findUnique calls of one tick into one query, so a level of a nested form is one statement however
+// many parents it has, and no statement is per row. The aggregate of each of many zones' trips is
+// one groupBy over all of them (totalsOf). No SQL is written by hand.
 //
 // No response cache is configured (the bench reports the cached figure NA), and usage and schema
 // reporting are off.
@@ -35,8 +39,8 @@ import {
 import { startStandaloneServer } from "@apollo/server/standalone";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
-import { GraphQLError, GraphQLScalarType, Kind, getNamedType, isListType } from "graphql";
-import { getArgumentValues } from "graphql/execution/values.js";
+import { readFileSync } from "node:fs";
+import { GraphQLError, GraphQLScalarType, Kind } from "graphql";
 import { logQuery, roleOf, switchOn } from "./switches.mjs";
 
 const connectionString = process.env.DATABASE_URL;
@@ -45,7 +49,13 @@ if (!connectionString) {
 }
 const port = Number(process.env.PORT ?? "4000"); // the port the bench maps; 4000 is Apollo's own
 
-const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+// Each PM2 instance's pool: the bench sizes it so the instances together hold the pool the other
+// products hold (REQ-2396, amended 81c82cd1a7; start.sh refuses to start without it).
+const poolMax = Number(process.env.BENCH_POOL_MAX);
+if (!Number.isInteger(poolMax) || poolMax < 1) {
+  throw new Error(`BENCH_POOL_MAX is "${process.env.BENCH_POOL_MAX}": expected a whole number of connections`);
+}
+const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString, max: poolMax }) });
 
 // ------------------------------------------------------------------------------------------------
 // Scalars: bigint and numeric as strings (exact, as PostGraphile sends them), date and timestamp in
@@ -83,138 +93,53 @@ const DateScalar = new GraphQLScalarType({
   serialize: (v) => v.toISOString().slice(0, 10),
 });
 
+/** A timestamp without time zone given as text (``2024-01-02T00:00:00``): Prisma reads and writes
+ * such a column as UTC. */
+function timestampOf(text) {
+  const at = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(text) ? text : `${text}Z`);
+  if (Number.isNaN(at.getTime())) throw new GraphQLError(`"${text}" is not a timestamp`);
+  return at;
+}
+
 const TimestampScalar = new GraphQLScalarType({
   name: "Timestamp",
   description: "PostgreSQL timestamp without time zone, as Prisma reads it (millisecond precision)",
   serialize: (v) => v.toISOString().slice(0, -1).replace("T", " "),
+  parseValue: (v) => timestampOf(String(v)),
+  parseLiteral: (ast) => {
+    if (ast.kind !== Kind.STRING) throw new GraphQLError(`expected a string, got ${ast.kind}`);
+    return timestampOf(ast.value);
+  },
 });
 
 // ------------------------------------------------------------------------------------------------
-// The schema
+// The schema and its relations
 // ------------------------------------------------------------------------------------------------
 
-const typeDefs = `#graphql
-  scalar BigInt
-  scalar Decimal
-  scalar Date
-  scalar Timestamp
+const typeDefs = readFileSync(new URL("./schema.graphql", import.meta.url), "utf8");
 
-  enum order_by { asc desc }
+// Each model's primary key.
+const KEYS = {
+  orders: "order_id",
+  order_items: "item_id",
+  taxi_zones: "location_id",
+  taxi_trips: "trip_id",
+  bench_parents: "parent_id",
+  bench_children: "child_id",
+};
 
-  type orders {
-    order_id: BigInt!
-    customer_id: BigInt!
-    sales_rep_id: BigInt!
-    warehouse_id: Int!
-    region: String!
-    country: String!
-    order_date: Date!
-    ship_date: Date!
-    delivery_date: Date!
-    channel: String!
-    amount: Decimal!
-    discount: Decimal!
-    tax: Decimal!
-    shipping_cost: Decimal!
-    currency: String!
-    payment_method: String!
-    payment_status: String!
-    status: String!
-    priority: String!
-    customer_segment: String!
-    device_type: String!
-    promo_code: String
-    created_at: Date!
-    updated_at: Date!
-    fulfillment_days: Int!
-    notes: String
-    order_items(where: order_items_where, order_by: order_items_order_by, limit: Int): [order_items!]!
-  }
-  input orders_where { order_id: BigInt, customer_id: BigInt, region: String, status: String }
-  input orders_order_by { order_id: order_by, customer_id: order_by, amount: order_by }
-  type orders_sum { amount: Decimal }
-  type orders_aggregate { count: Int!, sum: orders_sum! }
-
-  type order_items {
-    item_id: BigInt!
-    order_id: BigInt!
-    sku: String!
-    product_name: String!
-    category: String!
-    subcategory: String!
-    quantity: Int!
-    unit_price: Decimal!
-    discount_pct: Decimal!
-    line_total: Decimal!
-    cost_of_goods: Decimal!
-    margin: Decimal!
-    supplier_id: Int!
-    warehouse_id: Int!
-    backorder_flag: Boolean!
-    lead_time_days: Int!
-    order: orders!
-  }
-  input order_items_where { item_id: BigInt, order_id: BigInt, sku: String }
-  input order_items_order_by { item_id: order_by, order_id: order_by }
-
-  type taxi_zones {
-    location_id: Int!
-    borough: String
-    zone: String
-    service_zone: String
-    taxi_trips(where: taxi_trips_where, order_by: taxi_trips_order_by, limit: Int): [taxi_trips!]!
-  }
-  input taxi_zones_where { location_id: Int, borough: String, zone: String }
-  input taxi_zones_order_by { location_id: order_by }
-
-  type taxi_trips {
-    trip_id: Int!
-    vendor_id: Int
-    pickup_datetime: Timestamp
-    dropoff_datetime: Timestamp
-    passenger_count: Int
-    trip_distance: Decimal
-    ratecode_id: Int
-    store_and_fwd_flag: String
-    pickup_zone_id: Int
-    dropoff_zone_id: Int
-    payment_type: Int
-    fare_amount: Decimal
-    extra: Decimal
-    mta_tax: Decimal
-    tip_amount: Decimal
-    tolls_amount: Decimal
-    improvement_surcharge: Decimal
-    total_amount: Decimal
-    congestion_surcharge: Decimal
-    airport_fee: Decimal
-    pickup_zone: taxi_zones
-  }
-  input taxi_trips_where { trip_id: Int, vendor_id: Int, pickup_zone_id: Int, dropoff_zone_id: Int }
-  input taxi_trips_order_by { trip_id: order_by, pickup_datetime: order_by }
-  type taxi_trips_sum { total_amount: Decimal }
-  type taxi_trips_aggregate { count: Int!, sum: taxi_trips_sum! }
-
-  type Query {
-    orders(where: orders_where, order_by: orders_order_by, limit: Int): [orders!]!
-    orders_by_pk(order_id: BigInt!): orders
-    orders_aggregate: orders_aggregate!
-    order_items(where: order_items_where, order_by: order_items_order_by, limit: Int): [order_items!]!
-    order_items_by_pk(item_id: BigInt!): order_items
-    taxi_zones(where: taxi_zones_where, order_by: taxi_zones_order_by, limit: Int): [taxi_zones!]!
-    taxi_zones_by_pk(location_id: Int!): taxi_zones
-    taxi_trips(where: taxi_trips_where, order_by: taxi_trips_order_by, limit: Int): [taxi_trips!]!
-    taxi_trips_by_pk(trip_id: Int!): taxi_trips
-    taxi_trips_aggregate: taxi_trips_aggregate!
-  }
-`;
-
-// Each GraphQL type's relation fields: the field name is the Prisma relation's name.
+// Each GraphQL type's relation fields, each the name of a Prisma relation (relate.mjs): a list of
+// the child model's rows, or one row of it by the type's own ``column``.
 const RELATIONS = {
-  orders: ["order_items"],
-  order_items: ["order"],
-  taxi_zones: ["taxi_trips"],
-  taxi_trips: ["pickup_zone"],
+  orders: { order_items: { child: "order_items" } },
+  order_items: { order: { child: "orders", column: "order_id" } },
+  taxi_zones: { taxi_trips: { child: "taxi_trips" }, dropoff_trips: { child: "taxi_trips" } },
+  taxi_trips: {
+    pickup_zone: { child: "taxi_zones", column: "pickup_zone_id" },
+    dropoff_zone: { child: "taxi_zones", column: "dropoff_zone_id" },
+  },
+  bench_parents: { children: { child: "bench_children" } },
+  bench_children: { parent: { child: "bench_parents", column: "of_parent" } },
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -224,93 +149,119 @@ const RELATIONS = {
 const governed = switchOn("BENCH_GOVERNANCE");
 
 /** The row filter of ``role`` on a model: card-paid trips for the restricted role, else none. */
-function rowFilter(typeName, role) {
-  return role !== null && typeName === "taxi_trips" ? { payment_type: 1 } : null;
+function rowFilter(model, role) {
+  return role !== null && model === "taxi_trips" ? { payment_type: 1 } : null;
 }
 
 // ------------------------------------------------------------------------------------------------
-// Prisma arguments from GraphQL arguments and the selection set
+// Prisma arguments from GraphQL arguments
 // ------------------------------------------------------------------------------------------------
 
-/** A list's Prisma arguments: equality filters, one ordering, a limit, and the role's row filter. */
-function listArgs(args, typeName, role) {
+/** A list's where as Prisma takes it: each column's filter as given, a relation's ``some`` with
+ * the child's row filter in it too, and the role's row filter beside them. */
+function whereOf(where, model, role) {
+  const parts = [];
+  if (where) {
+    const own = {};
+    for (const [field, test] of Object.entries(where)) {
+      const related = RELATIONS[model]?.[field];
+      own[field] = related ? { some: whereOf(test.some, related.child, role) ?? {} } : { ...test };
+    }
+    parts.push(own);
+  }
+  const filter = rowFilter(model, role);
+  if (filter) parts.push(filter);
+  if (parts.length === 0) return undefined;
+  return parts.length === 1 ? parts[0] : { AND: parts };
+}
+
+/** A list's Prisma arguments: its where, its order (one object a column, in the order given) and
+ * its limit. */
+function listArgs(args, model, role) {
   const out = {};
-  if (args.where) out.where = { ...args.where };
+  const where = whereOf(args.where, model, role);
+  if (where) out.where = where;
   if (args.order_by) {
-    out.orderBy = Object.entries(args.order_by).map(([column, direction]) => ({ [column]: direction }));
+    out.orderBy = [args.order_by]
+      .flat()
+      .flatMap((by) => Object.entries(by).map(([column, direction]) => ({ [column]: direction })));
   }
   if (args.limit != null) out.take = args.limit;
-  const filter = rowFilter(typeName, role);
-  if (filter) out.where = { ...out.where, ...filter };
   return out;
-}
-
-/** The field nodes selected under ``nodes``, fragments followed. */
-function selectedFields(nodes, fragments, out = []) {
-  for (const node of nodes) {
-    for (const sel of node.selectionSet?.selections ?? []) {
-      if (sel.kind === Kind.FIELD) out.push(sel);
-      else if (sel.kind === Kind.INLINE_FRAGMENT) selectedFields([sel], fragments, out);
-      else if (sel.kind === Kind.FRAGMENT_SPREAD) selectedFields([fragments[sel.name.value]], fragments, out);
-    }
-  }
-  return out;
-}
-
-/** The Prisma include for a selection of ``typeName``, nested relations included. */
-function includeFor(info, typeName, nodes, role) {
-  const type = info.schema.getType(typeName);
-  const fields = type.getFields();
-  const include = {};
-  for (const node of selectedFields(nodes, info.fragments)) {
-    const name = node.name.value;
-    if (!RELATIONS[typeName].includes(name)) continue;
-    if (name in include) {
-      throw new GraphQLError(`${typeName}.${name} is selected more than once; select it once`);
-    }
-    const def = fields[name];
-    const args = getArgumentValues(def, node, info.variableValues);
-    const child = getNamedType(def.type).name;
-    const nested = includeFor(info, child, [node], role);
-    const many = isListType(def.type.ofType ?? def.type);
-    const spec = many ? listArgs(args, child, role) : {};
-    if (Object.keys(nested).length) spec.include = nested;
-    include[name] = Object.keys(spec).length ? spec : true;
-  }
-  return include;
-}
-
-/** A root resolver's Prisma query arguments: its own plus the include its selection needs. */
-function query(info, own, role) {
-  const include = includeFor(info, getNamedType(info.returnType).name, info.fieldNodes, role);
-  return Object.keys(include).length ? { ...own, include, relationLoadStrategy: "join" } : own;
-}
-
-function relation(typeName, name) {
-  return (parent) => {
-    if (!(name in parent)) {
-      throw new GraphQLError(`${typeName}.${name} was not loaded with its parent`);
-    }
-    return parent[name];
-  };
 }
 
 // ------------------------------------------------------------------------------------------------
 // Resolvers
 // ------------------------------------------------------------------------------------------------
 
-function table(model, key) {
+function table(model) {
+  const key = KEYS[model];
   return {
-    list: (_p, args, { role }, info) => prisma[model].findMany(query(info, listArgs(args, model, role), role)),
-    byPk: (_p, args, { role }, info) =>
-      prisma[model].findUnique(query(info, { where: { [key]: args[key], ...rowFilter(model, role) } }, role)),
+    list: (_p, args, { role }) => prisma[model].findMany(listArgs(args, model, role)),
+    byPk: (_p, args, { role }) =>
+      prisma[model].findUnique({ where: { [key]: args[key], ...rowFilter(model, role) } }),
   };
 }
 
-const orders = table("orders", "order_id");
-const orderItems = table("order_items", "item_id");
-const zones = table("taxi_zones", "location_id");
-const trips = table("taxi_trips", "trip_id");
+/** The resolver of relation ``field`` of ``model``: a list through the fluent API on the parent's
+ * findUnique, one row by its findUnique; Prisma's dataloader batches either over the parents. */
+function relation(model, field) {
+  const { child, column } = RELATIONS[model][field];
+  if (column === undefined) {
+    const key = KEYS[model];
+    return (parent, args, { role }) =>
+      prisma[model].findUnique({ where: { [key]: parent[key] } })[field](listArgs(args, child, role));
+  }
+  const key = KEYS[child];
+  return (parent) => (parent[column] == null ? null : prisma[child].findUnique({ where: { [key]: parent[column] } }));
+}
+
+/** The count and the total of each zone's trips, as the role reads them: the zones asked for in
+ * one tick are one groupBy (Prisma's aggregate of many parents' children in one statement). */
+function totalsOf(role) {
+  let waiting = null;
+  const answer = (row) => ({
+    count: row ? row._count._all : 0,
+    sum: { total_amount: row ? row._sum.total_amount : null },
+  });
+  async function load(batch) {
+    const where = whereOf({ pickup_zone_id: { in: [...batch.keys()] } }, "taxi_trips", role);
+    try {
+      const rows = await prisma.taxi_trips.groupBy({
+        by: ["pickup_zone_id"],
+        where,
+        _count: { _all: true },
+        _sum: { total_amount: true },
+      });
+      const byZone = new Map(rows.map((r) => [r.pickup_zone_id, r]));
+      for (const [zone, held] of batch) held.resolve(answer(byZone.get(zone)));
+    } catch (error) {
+      for (const held of batch.values()) held.reject(error);
+    }
+  }
+  return (zone) => {
+    if (waiting === null) {
+      waiting = new Map();
+      const batch = waiting;
+      process.nextTick(() => {
+        waiting = null;
+        load(batch);
+      });
+    }
+    if (!waiting.has(zone)) {
+      const held = {};
+      held.promise = new Promise((resolve, reject) => Object.assign(held, { resolve, reject }));
+      waiting.set(zone, held);
+    }
+    return waiting.get(zone).promise;
+  };
+}
+
+const orders = table("orders");
+const orderItems = table("order_items");
+const zones = table("taxi_zones");
+const trips = table("taxi_trips");
+const parents = table("bench_parents");
 
 const resolvers = {
   BigInt: BigIntScalar,
@@ -335,14 +286,16 @@ const resolvers = {
       const a = await prisma.taxi_trips.aggregate({ where, _count: { _all: true }, _sum: { total_amount: true } });
       return { count: a._count._all, sum: { total_amount: a._sum.total_amount } };
     },
+    bench_parents: parents.list,
   },
   ...Object.fromEntries(
-    Object.entries(RELATIONS).map(([typeName, names]) => [
-      typeName,
-      Object.fromEntries(names.map((n) => [n, relation(typeName, n)])),
+    Object.entries(RELATIONS).map(([model, fields]) => [
+      model,
+      Object.fromEntries(Object.keys(fields).map((f) => [f, relation(model, f)])),
     ]),
   ),
 };
+resolvers.taxi_zones.taxi_trips_aggregate = (zone, _a, { totals }) => totals(zone.location_id);
 
 // The masked column: the restricted role reads every fare as null.
 if (governed) {
@@ -366,7 +319,10 @@ const queryLogPlugin = {
   },
 };
 
-const UNRESTRICTED = { role: null };
+/** A request's context: its role, and the batch of its zones' totals. */
+function contextOf(role) {
+  return { role, totals: totalsOf(role) };
+}
 
 const server = new ApolloServer({
   typeDefs,
@@ -381,6 +337,6 @@ const server = new ApolloServer({
 
 const { url } = await startStandaloneServer(server, {
   listen: { host: "0.0.0.0", port },
-  context: governed ? async ({ req }) => ({ role: roleOf(req.headers["x-role"]) }) : async () => UNRESTRICTED,
+  context: governed ? async ({ req }) => contextOf(roleOf(req.headers["x-role"])) : async () => contextOf(null),
 });
 console.log(`Apollo Server + Prisma listening at ${url}`);

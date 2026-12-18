@@ -11,6 +11,13 @@
 #   python-runtime (the provisa-python-runtime wheels) ─ windows, publish-python-runtime-pypi
 #   prebuilt + packages ── install-host (install-host.sh, then the smoke checks) ─┤
 #   full-set (a release: every run of its full set green on its commit) ──────────┘
+#   publish_from_run: publish-source + full-set ── attach-from-run (release-attach-from-run.yml) ── every publish job above
+#
+# REQ-1989 (amended 2026-12-17): every job that publishes anything (PyPI, an image push, the
+# undraft) needs full-set green first. A release publishing earlier runs' builds skips every build
+# leg, and each leg is what attaches its assets to the draft, so attach-from-run creates the draft,
+# attaches those runs' assets and checks the draft holds every asset the undraft requires before
+# any of them runs (518, run 50188087405: PyPI and the images went out, then "release not found").
 #
 # REQ-1989 (amended 2026-12-08, PUBLISH ONLY WHAT PASSED): PyPI versions cannot be replaced, so
 # every PyPI job needs full-set and install-host green, and uploads the very files the run built
@@ -41,7 +48,21 @@
 # "Re-run failed jobs" does not take: a release run on the re-tagged commit with publish_from_run
 # set to the earlier run's id builds nothing and publishes that run's artifacts (release 516, run
 # 48795516364), once publish-source has checked that run built this version and passed.
+#
+# REQ-1989 (amended 2026-12-17, A PACKAGING ERROR THAT NEEDS NO CODE FIX IS RESOLVED SURGICALLY):
+# `legs` builds only the named legs on the commit the run is started on, every other leg skipped,
+# so a leg that failed for a reason needing no product change (a runner limit, a build-script
+# setting, a stale smoke expectation) is built again alone. A named leg that reads a leg not named
+# takes that leg's artifacts from its latest green build of this version on this commit
+# (leg-inputs, scripts/ci/publish_from_run.py inputs); the install test takes the prebuilt inputs
+# and the packages of one run, and its job names that run. A run building some legs publishes
+# nothing beyond what those legs attach to the draft: the release publishes with publish_from_run
+# naming the runs whose builds it takes, each leg from its latest green build among them and the
+# prebuilt inputs and packages from the run the latest green install test installed, once every
+# leg and the install test have one (publish-source, scripts/ci/publish_from_run.py publish).
 name: Build Provisa Packages
+run-name: >-
+  Build Provisa Packages ${{ inputs.version }}${{ inputs.legs != '' && format(' (legs: {0})', inputs.legs) || '' }}${{ inputs.publish_from_run != '' && format(' (publishing runs {0})', inputs.publish_from_run) || '' }}
 
 on:
   workflow_dispatch:
@@ -58,9 +79,18 @@ on:
         default: false
       publish_from_run:
         description: >-
-          A release only: the id of an earlier run of this workflow for the same version whose
-          builds are published instead of building again (every build leg is skipped). That run
-          must have every build leg and the install test green (scripts/ci/publish_from_run.py).
+          A release only: the ids (space or comma separated) of earlier runs of this workflow for
+          the same version whose builds are published instead of building again (every build leg
+          is skipped). Every leg and the install test must have a green build among them; each
+          leg is taken from its latest (scripts/ci/publish_from_run.py publish).
+        type: string
+        required: false
+        default: ""
+      legs:
+        description: >-
+          Build only these legs (space or comma separated; empty: every leg): python-runtime,
+          prebuilt, packages, macos, windows, linux, install-host. A leg named without a leg it
+          reads takes that leg's latest green build of this version on this commit.
         type: string
         required: false
         default: ""
@@ -76,10 +106,15 @@ jobs:
   # seconds, before any leg starts: a dry run dispatched with "0.1.0-alpha.519" (no leading v)
   # used to fail only at the end of the build. Every other job reaches this one through its needs.
   version-check:
-    name: The version is a release tag
+    name: The version is a release tag and the legs are known
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions: {}
+    # legs: the legs this run builds, space separated with a space at each end (every leg when the
+    # input is empty), which each leg's `if` looks itself up in; partial: whether that is not all.
+    outputs:
+      legs: ${{ steps.legs.outputs.legs }}
+      partial: ${{ steps.legs.outputs.partial }}
     steps:
       - name: Refuse a version not shaped v<major>.<minor>.<patch>[-alpha|-beta|-rc.<N>]
         env:
@@ -91,13 +126,77 @@ jobs:
           fi
           echo "version $VERSION is a release tag"
 
+      # The names are build-dmg.yml's leg jobs (scripts/ci/publish_from_run.py LEGS), checked here,
+      # in seconds: a misspelt leg would otherwise build nothing and pass.
+      - name: Refuse a leg that is not one, or legs beside publish_from_run
+        id: legs
+        env:
+          LEGS: ${{ inputs.legs }}
+          FROM_RUN: ${{ inputs.publish_from_run }}
+        run: |
+          known=(python-runtime prebuilt packages macos windows linux install-host)
+          read -r -a named <<< "${LEGS//,/ }"
+          if [ "${#named[@]}" -gt 0 ] && [ -n "$FROM_RUN" ]; then
+            echo "::error::legs and publish_from_run together: a run either builds legs or publishes earlier runs' builds"
+            exit 1
+          fi
+          for leg in "${named[@]}"; do
+            if [[ " ${known[*]} " != *" $leg "* ]]; then
+              echo "::error::'$leg' is not a leg: the legs are ${known[*]}"
+              exit 1
+            fi
+          done
+          if [ "${#named[@]}" -eq 0 ]; then
+            named=("${known[@]}")
+            partial=false
+          else
+            partial=true
+          fi
+          echo "legs= ${named[*]} " >> "$GITHUB_OUTPUT"
+          echo "partial=$partial" >> "$GITHUB_OUTPUT"
+          echo "building legs: ${named[*]}"
+
+  # Where each leg built here takes the artifacts of a leg it reads (scripts/ci/publish_from_run.py
+  # INPUTS): this run's when that leg is built here too (every output empty), else that leg's latest
+  # green build of this version on this commit; the install test takes the prebuilt inputs and the
+  # packages of one run (install_run).
+  leg-inputs:
+    name: Where each leg's inputs come from
+    needs: version-check
+    if: ${{ inputs.publish_from_run == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      prebuilt_run: ${{ steps.find.outputs.prebuilt_run }}
+      python_runtime_run: ${{ steps.find.outputs.python_runtime_run }}
+      install_run: ${{ steps.find.outputs.install_run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci
+
+      - name: The run each leg's inputs come from
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEGS: ${{ needs.version-check.outputs.legs }}
+          VERSION: ${{ inputs.version }}
+        run: >-
+          python3 scripts/ci/publish_from_run.py inputs --legs "$LEGS" --version "$VERSION"
+          --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+
   # The provisa-python-runtime wheels, built once for the run: the Windows installer takes them
   # from it, and publish-python-runtime-pypi uploads them after every leg, on a release only.
   python-runtime:
     name: provisa-python-runtime wheels
     needs: version-check
-    # Builds nothing when the release publishes an earlier run's builds.
-    if: ${{ inputs.publish_from_run == '' }}
+    # Built when named in legs (every leg when legs is empty), and nothing when the release
+    # publishes earlier runs' builds.
+    if: ${{ inputs.publish_from_run == '' && contains(needs.version-check.outputs.legs, ' python-runtime ') }}
     permissions:
       contents: read
     uses: ./.github/workflows/release-python-runtime.yml
@@ -108,8 +207,9 @@ jobs:
   prebuilt:
     name: Prebuilt inputs
     needs: version-check
-    # Builds nothing when the release publishes an earlier run's builds.
-    if: ${{ inputs.publish_from_run == '' }}
+    # Built when named in legs (every leg when legs is empty), and nothing when the release
+    # publishes earlier runs' builds.
+    if: ${{ inputs.publish_from_run == '' && contains(needs.version-check.outputs.legs, ' prebuilt ') }}
     # Each job attaches what it builds to the draft release itself (contents).
     permissions:
       contents: write
@@ -123,8 +223,9 @@ jobs:
   packages:
     name: Packages
     needs: version-check
-    # Builds nothing when the release publishes an earlier run's builds.
-    if: ${{ inputs.publish_from_run == '' }}
+    # Built when named in legs (every leg when legs is empty), and nothing when the release
+    # publishes earlier runs' builds.
+    if: ${{ inputs.publish_from_run == '' && contains(needs.version-check.outputs.legs, ' packages ') }}
     # The union of what the leg's jobs ask for: attach SBOMs to the draft release (contents),
     # Sigstore for the JAR's attestation (id-token, attestations).
     permissions:
@@ -138,16 +239,21 @@ jobs:
 
   macos:
     name: macOS installers
-    needs: prebuilt
-    # Builds nothing when the release publishes an earlier run's builds.
-    if: ${{ inputs.publish_from_run == '' }}
-    # Each job attaches what it builds to the draft release itself (contents).
+    needs: [version-check, leg-inputs, prebuilt]
+    # Built when named in legs (every leg when legs is empty), and nothing when the release
+    # publishes earlier runs' builds. A leg it reads that is built here must pass; one not
+    # named is skipped, and its latest green build is read instead (leg-inputs).
+    if: ${{ !cancelled() && inputs.publish_from_run == '' && contains(needs.version-check.outputs.legs, ' macos ') && needs.leg-inputs.result == 'success' && (needs.prebuilt.result == 'success' || needs.prebuilt.result == 'skipped') }}
+    # Each job attaches what it builds to the draft release itself (contents), and reads a
+    # leg not built here from another run (actions).
     permissions:
       contents: write
+      actions: read
     uses: ./.github/workflows/release-macos.yml
     with:
       version: ${{ inputs.version || github.ref_name }}
       publish: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
+      prebuilt_run: ${{ needs.leg-inputs.outputs.prebuilt_run }}
     secrets:
       APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
       APPLE_CERT_P12_PASSWORD: ${{ secrets.APPLE_CERT_P12_PASSWORD }}
@@ -158,16 +264,22 @@ jobs:
 
   windows:
     name: Windows installers
-    needs: [prebuilt, python-runtime]
-    # Builds nothing when the release publishes an earlier run's builds.
-    if: ${{ inputs.publish_from_run == '' }}
-    # Each job attaches what it builds to the draft release itself (contents).
+    needs: [version-check, leg-inputs, prebuilt, python-runtime]
+    # Built when named in legs (every leg when legs is empty), and nothing when the release
+    # publishes earlier runs' builds. A leg it reads that is built here must pass; one not
+    # named is skipped, and its latest green build is read instead (leg-inputs).
+    if: ${{ !cancelled() && inputs.publish_from_run == '' && contains(needs.version-check.outputs.legs, ' windows ') && needs.leg-inputs.result == 'success' && (needs.prebuilt.result == 'success' || needs.prebuilt.result == 'skipped') && (needs.python-runtime.result == 'success' || needs.python-runtime.result == 'skipped') }}
+    # Each job attaches what it builds to the draft release itself (contents), and reads a
+    # leg not built here from another run (actions).
     permissions:
       contents: write
+      actions: read
     uses: ./.github/workflows/release-windows.yml
     with:
       version: ${{ inputs.version || github.ref_name }}
       publish: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
+      prebuilt_run: ${{ needs.leg-inputs.outputs.prebuilt_run }}
+      python_runtime_run: ${{ needs.leg-inputs.outputs.python_runtime_run }}
     secrets:
       WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
       WINDOWS_CERT_PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PFX_PASSWORD }}
@@ -175,16 +287,21 @@ jobs:
 
   linux:
     name: Linux AppImage
-    needs: prebuilt
-    # Builds nothing when the release publishes an earlier run's builds.
-    if: ${{ inputs.publish_from_run == '' }}
-    # Each job attaches what it builds to the draft release itself (contents).
+    needs: [version-check, leg-inputs, prebuilt]
+    # Built when named in legs (every leg when legs is empty), and nothing when the release
+    # publishes earlier runs' builds. A leg it reads that is built here must pass; one not
+    # named is skipped, and its latest green build is read instead (leg-inputs).
+    if: ${{ !cancelled() && inputs.publish_from_run == '' && contains(needs.version-check.outputs.legs, ' linux ') && needs.leg-inputs.result == 'success' && (needs.prebuilt.result == 'success' || needs.prebuilt.result == 'skipped') }}
+    # Each job attaches what it builds to the draft release itself (contents), and reads a
+    # leg not built here from another run (actions).
     permissions:
       contents: write
+      actions: read
     uses: ./.github/workflows/release-linux.yml
     with:
       version: ${{ inputs.version || github.ref_name }}
       publish: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
+      prebuilt_run: ${{ needs.leg-inputs.outputs.prebuilt_run }}
 
   # REQ-2269: the one-script Linux install, run on a clean Ubuntu host from this run's own assets
   # (the provisa wheel and provisa_notebook from packages, provisa_duckdb_ext and the Trino plugins
@@ -192,16 +309,21 @@ jobs:
   # release: every PyPI job below needs it green (REQ-1989, amended 2026-12-08), and uploads the
   # files it installed, checked against the same recorded SHA-256.
   install-host:
-    name: Install on a Linux host
-    needs: [prebuilt, packages]
-    # Builds nothing when the release publishes an earlier run's builds.
-    if: ${{ inputs.publish_from_run == '' }}
+    # Names the run whose prebuilt inputs and packages it installs when not this run's: the
+    # release publishes those (scripts/ci/publish_from_run.py).
+    name: Install on a Linux host${{ needs.leg-inputs.outputs.install_run != '' && format(' (run {0})', needs.leg-inputs.outputs.install_run) || '' }}
+    needs: [version-check, leg-inputs, prebuilt, packages]
+    # Built when named in legs (every leg when legs is empty), and nothing when the release
+    # publishes earlier runs' builds. A leg it reads that is built here must pass; one not
+    # named is skipped, and its latest green build is read instead (leg-inputs).
+    if: ${{ !cancelled() && inputs.publish_from_run == '' && contains(needs.version-check.outputs.legs, ' install-host ') && needs.leg-inputs.result == 'success' && (needs.prebuilt.result == 'success' || needs.prebuilt.result == 'skipped') && (needs.packages.result == 'success' || needs.packages.result == 'skipped') }}
     permissions:
       contents: read
       actions: read
     uses: ./.github/workflows/release-install-host.yml
     with:
       version: ${{ inputs.version || github.ref_name }}
+      run_id: ${{ needs.leg-inputs.outputs.install_run }}
 
   # REQ-1989 (amended 2026-12-08, PUBLISH ONLY WHAT PASSED): the release's full set, green on the
   # tag's commit or accepted from the ancestor it ran on (scripts/release_gate.py, the cut's own
@@ -211,7 +333,8 @@ jobs:
   full-set:
     name: The release's full set, green on its commit
     needs: version-check
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
+    # Not on a run building some legs: it publishes nothing that needs the gate.
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && needs.version-check.outputs.partial != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -242,10 +365,22 @@ jobs:
   publish-source:
     name: What the publish jobs upload
     needs: version-check
+    # Skipped on a run building some legs, and so is every publish job (each needs it green).
+    if: ${{ needs.version-check.outputs.partial != 'true' }}
     permissions:
       contents: read
       actions: read
     runs-on: ubuntu-latest
+    # The run each publish job downloads a leg's artifacts from (empty: this run's): the prebuilt
+    # inputs and packages the install test installed, and the Python runtime wheels.
+    # The runs of the other legs whose assets attach-from-run puts on the draft.
+    outputs:
+      installed: ${{ steps.source.outputs.prebuilt }}
+      python_runtime: ${{ steps.source.outputs.python_runtime }}
+      packages: ${{ steps.source.outputs.packages }}
+      macos: ${{ steps.source.outputs.macos }}
+      windows: ${{ steps.source.outputs.windows }}
+      linux: ${{ steps.source.outputs.linux }}
     steps:
       # The whole history: the check asks whether the tag contains the run's commit.
       - name: Checkout
@@ -254,7 +389,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: The run built this version, every build leg and the install test green
+      - name: Every leg and the install test green in the runs, for this version
+        id: source
         if: inputs.publish_from_run != ''
         env:
           GH_TOKEN: ${{ github.token }}
@@ -267,8 +403,8 @@ jobs:
             echo "::error::publish_from_run is for a release only: started on the tag $VERSION with publish checked"
             exit 1
           fi
-          python3 scripts/ci/publish_from_run.py --run "$FROM_RUN" --version "$VERSION" \
-            --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"
+          python3 scripts/ci/publish_from_run.py publish --runs "$FROM_RUN" --version "$VERSION" \
+            --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python
         if: inputs.publish_from_run != ''
@@ -302,6 +438,31 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+
+  # REQ-1989 (amended 2026-12-17): a release publishing earlier runs' builds skips every build leg,
+  # and each leg is what attaches its assets to the draft. release-attach-from-run.yml creates the
+  # draft, attaches those runs' assets -- each leg's from the run publish-source chose for it (the
+  # prebuilt inputs and packages from the run the install test installed) -- and checks the draft
+  # holds every asset the undraft requires, before any upload to PyPI or any image push. It
+  # undrafts nothing here (publish false): the publish leg does, after PyPI and the images.
+  attach-from-run:
+    name: Attach the earlier runs' builds to the draft release
+    needs: [full-set, publish-source]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && inputs.publish_from_run != '' && needs.full-set.result == 'success' && needs.publish-source.result == 'success' }}
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/release-attach-from-run.yml
+    with:
+      version: ${{ inputs.version }}
+      run_id: |
+        prebuilt=${{ needs.publish-source.outputs.installed }}
+        packages=${{ needs.publish-source.outputs.packages }}
+        macos=${{ needs.publish-source.outputs.macos }}
+        windows=${{ needs.publish-source.outputs.windows }}
+        linux=${{ needs.publish-source.outputs.linux }}
+      publish: false
+
   # PyPI: the orchestrator's own jobs, never a reusable workflow's -- PyPI trusted publishing does
   # not accept a token issued to a reusable workflow (pypa/gh-action-pypi-publish#166; alpha.483's
   # invalid-publisher, run 38588660256). Each project's trusted publisher names build-dmg.yml. Only
@@ -312,8 +473,8 @@ jobs:
   publish-pypi:
     name: Publish client, notebook, SDK, PySpark and DuckDB extensions to PyPI
     # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || (needs.install-host.result == 'success' && success())) }}
-    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && ((inputs.publish_from_run != '' && needs.attach-from-run.result == 'success') || (inputs.publish_from_run == '' && needs.install-host.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled'))) }}
+    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, attach-from-run]
     runs-on: ubuntu-latest
     # PyPI allows one pending trusted publisher per repo+workflow+environment; env `pypi` satisfies
     # provisa-sdk's (any env) and provisa-pyspark's (env pypi) and every active publisher (any env).
@@ -335,8 +496,8 @@ jobs:
         with:
           pattern: "{python-client-dist,python-client-dist-sha256,provisa-notebook-dist,provisa-notebook-dist-sha256,sdk-python-dist,sdk-python-dist-sha256,provisa-pyspark-dist,provisa-pyspark-dist-sha256,provisa-duckdb-ext-wheels,provisa-duckdb-ext-wheels-sha256}"
           path: staged/
-          run-id: ${{ inputs.publish_from_run || github.run_id }}
-          github-token: ${{ inputs.publish_from_run != '' && github.token || '' }}
+          run-id: ${{ needs.publish-source.outputs.installed || github.run_id }}
+          github-token: ${{ needs.publish-source.outputs.installed != '' && github.token || '' }}
 
       # Each artifact checked against the SHA-256 its build recorded (the list install-host checked
       # the files it installed against), then copied into dist/: a missing, unrecorded or changed
@@ -357,8 +518,8 @@ jobs:
   publish-python-runtime-pypi:
     name: Publish Python runtime to PyPI
     # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || (needs.install-host.result == 'success' && success())) }}
-    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && ((inputs.publish_from_run != '' && needs.attach-from-run.result == 'success') || (inputs.publish_from_run == '' && needs.install-host.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled'))) }}
+    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, attach-from-run]
     runs-on: ubuntu-latest
     environment: pypi-python-runtime
     # actions: read -- publish_from_run downloads another run's artifacts.
@@ -380,8 +541,8 @@ jobs:
         with:
           name: provisa-python-runtime-wheels
           path: dist/
-          run-id: ${{ inputs.publish_from_run || github.run_id }}
-          github-token: ${{ inputs.publish_from_run != '' && github.token || '' }}
+          run-id: ${{ needs.publish-source.outputs.python_runtime || github.run_id }}
+          github-token: ${{ needs.publish-source.outputs.python_runtime != '' && github.token || '' }}
 
       # The wheels are built reproducibly to the SHA-256 provisa/runtime_deps/python_runtime_wheels.py
       # pins: a missing wheel, an
@@ -402,8 +563,8 @@ jobs:
   publish-spacy-model-pypi:
     name: Publish spaCy model to PyPI
     # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || (needs.install-host.result == 'success' && success())) }}
-    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && ((inputs.publish_from_run != '' && needs.attach-from-run.result == 'success') || (inputs.publish_from_run == '' && needs.install-host.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled'))) }}
+    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, attach-from-run]
     runs-on: ubuntu-latest
     environment: pypi-spacy-model
     # actions: read -- publish_from_run downloads another run's artifacts.
@@ -443,8 +604,8 @@ jobs:
   publish-provisa-pypi:
     name: Publish provisa to PyPI
     # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-pypi.result == 'success' && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || (needs.install-host.result == 'success' && success())) }}
-    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, publish-pypi]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-pypi.result == 'success' && needs.publish-source.result == 'success' && ((inputs.publish_from_run != '' && needs.attach-from-run.result == 'success') || (inputs.publish_from_run == '' && needs.install-host.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled'))) }}
+    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, attach-from-run, publish-pypi]
     runs-on: ubuntu-latest
     # PyPI allows one pending trusted publisher per repo+workflow+environment; env `pypi` satisfies
     # provisa-sdk's (any env) and provisa-pyspark's (env pypi) and every active publisher (any env).
@@ -466,8 +627,8 @@ jobs:
         with:
           pattern: "{provisa-wheel-*-dist,provisa-wheel-*-dist-sha256}"
           path: staged/
-          run-id: ${{ inputs.publish_from_run || github.run_id }}
-          github-token: ${{ inputs.publish_from_run != '' && github.token || '' }}
+          run-id: ${{ needs.publish-source.outputs.installed || github.run_id }}
+          github-token: ${{ needs.publish-source.outputs.installed != '' && github.token || '' }}
 
       # Each artifact checked against the SHA-256 its build recorded (the list install-host checked
       # the files it installed against), then copied into dist/: a missing, unrecorded or changed
@@ -489,8 +650,8 @@ jobs:
   publish-demo-image:
     name: Publish demo image
     # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || success()) }}
-    needs: [python-runtime, prebuilt, packages, macos, windows, linux, publish-source]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && ((inputs.publish_from_run != '' && needs.attach-from-run.result == 'success') || (inputs.publish_from_run == '' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled'))) }}
+    needs: [python-runtime, prebuilt, packages, macos, windows, linux, full-set, publish-source, attach-from-run]
     runs-on: ubuntu-latest
     # actions: read -- publish_from_run downloads another run's artifacts.
     permissions:
@@ -509,8 +670,8 @@ jobs:
         with:
           name: demo-image-amd64
           path: ${{ runner.temp }}/demo-image-amd64
-          run-id: ${{ inputs.publish_from_run || github.run_id }}
-          github-token: ${{ inputs.publish_from_run != '' && github.token || '' }}
+          run-id: ${{ needs.publish-source.outputs.installed || github.run_id }}
+          github-token: ${{ needs.publish-source.outputs.installed != '' && github.token || '' }}
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -545,8 +706,10 @@ jobs:
   # skipped for a red gate leaves the release a draft.
   publish:
     name: Attach and publish
-    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, publish-pypi, publish-python-runtime-pypi, publish-spacy-model-pypi, publish-provisa-pypi, publish-demo-image]
-    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, attach-from-run, publish-pypi, publish-python-runtime-pypi, publish-spacy-model-pypi, publish-provisa-pypi, publish-demo-image]
+    # Not on a run building some legs (publish-source skipped there), and on a release only with
+    # the full set green (a dry run skips full-set and publishes nothing).
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.publish-source.result == 'success' && (needs.full-set.result == 'success' || !(inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version)) }}
     # The union of what the leg's jobs ask for: undraft the release (contents), the Pages
     # deployment's token (id-token), the image pushes (packages), the wheel index's deployment
     # (pages).

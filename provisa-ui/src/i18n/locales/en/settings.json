@@ -82,6 +82,10 @@
         "label": "DuckDB engine memory limit",
         "help": "The most memory any DuckDB engine of this deployment may use. Past it, a query spills to disk or is refused. Unset: DuckDB's own limit, most of the host's memory."
       },
+      "pg_fdw_fetch_size": {
+        "label": "PostgreSQL engine fetch size",
+        "help": "How many rows the PostgreSQL engine reads from a PostgreSQL source in one round trip (postgres_fdw's fetch_size). A larger size reads a big table in fewer trips and holds more rows in memory while it reads. Takes effect when Provisa restarts."
+      },
       "ready_timeout": {
         "label": "Engine ready timeout",
         "help": "How long startup waits for the federation engine to become ready before failing."
@@ -874,7 +878,7 @@
     "config": {
       "reload_interval": {
         "label": "Settings reload interval",
-        "help": "How often each worker checks whether the model or a setting has changed, and reloads it if so. A change made in one worker reaches the others within this time."
+        "help": "How often each worker checks whether the model or a setting has changed, and reloads it if so. A change made in one worker reaches the others within this time. A role's definition and row filters are part of the model. A changed role grant, membership, account or token holds within 5 seconds, whatever this is set to."
       }
     },
     "hot_tables": {
@@ -933,6 +937,12 @@
           "on": "Turning exact decimals on sends every decimal as a string. Clients that expect numbers must convert them, answers are larger, and nested values take more work to write.",
           "off": "Turning exact decimals off sends every decimal as a number. The digits sent are still exact, but a client that reads numbers as doubles, as JavaScript does, rounds past about 15 digits."
         }
+      }
+    },
+    "search": {
+      "text_time_limit": {
+        "label": "Text search time limit",
+        "help": "How long a text search over SQL or MCP may take to give its one ranked answer. A database that has not answered by then is named as not searched. The Search page shows each database's results as it finishes and does not use this limit."
       }
     }
   }

@@ -52,7 +52,7 @@ const SHOP: Offered[] = [
 
 /** The open list's headings and, under each, its options. */
 async function openList() {
-  await userEvent.click(screen.getByRole("textbox", { name: "Tables" }));
+  await userEvent.click(screen.getByRole("combobox", { name: "Tables" }));
   await screen.findAllByRole("option", { hidden: true });
   const list = document.querySelector("[role='listbox']") as HTMLElement;
   return [...list.querySelectorAll(".mantine-MultiSelect-group")].map((g) => [
@@ -102,7 +102,9 @@ describe("Polly and the Tables field", () => {
       [{ do: "choose", target: { role: "combobox", name: "Tables" }, option: "shop__orders" }],
       steps,
     );
-    expect(out.steps).toEqual(['Chose "shop__orders" in the combobox named "Tables".']);
+    expect(out.steps).toEqual([
+      'Chose "shop__orders" in the combobox named "Tables"; it now holds "shop__orders".',
+    ]);
     const read = await readScreen(300);
     if (typeof read === "string") throw new Error(read);
     expect(screen.getByText("shop__orders", { selector: ".mantine-Pill-label" })).toBeVisible();

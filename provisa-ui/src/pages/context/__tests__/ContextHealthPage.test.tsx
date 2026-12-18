@@ -330,9 +330,9 @@ beforeEach(() => {
   api.fetchEntities.mockResolvedValue({
     can_create: true,
     entities: [
-      { name: "party", kind: "resolved" },
-      { name: "inquiry", kind: "keyed" },
-      { name: "order", kind: "keyed" },
+      { name: "party", kind: "resolved", domains: ["crm"] },
+      { name: "inquiry", kind: "keyed", domains: ["sales"] },
+      { name: "order", kind: "keyed", domains: [] },
     ],
   });
   api.fetchUnresolvableTables.mockResolvedValue({
@@ -1020,9 +1020,7 @@ describe("Context Health under the navbar Domains filter", () => {
     });
     render(<ContextHealthPage />);
     const across = await screen.findByTestId("health-relationships-finding-0");
-    expect(across).toHaveTextContent(
-      "Identity relationship between tables of two different terms",
-    );
+    expect(across).toHaveTextContent("Identity relationship between tables of two different terms");
     expect(across).toHaveTextContent("Payee → Customer");
     const names = screen.getByTestId("health-relationships-finding-1");
     expect(names).toHaveTextContent("Identity relationship whose two ends' names disagree: 2");

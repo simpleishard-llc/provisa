@@ -17,6 +17,7 @@ import tarfile
 from pathlib import Path
 
 import pytest
+import yaml
 
 from provisa.runtime_deps import (
     maven_bundles,
@@ -235,10 +236,13 @@ def test_the_cloud_deploy_stages_every_bundle_before_recreating_the_stack():
     assert ":/root/.cache/provisa/runtime_deps" not in text
 
 
-def test_the_ci_lanes_stage_what_they_read():
-    text = (_REPO / ".github/workflows/integration-suite-lanes.yml").read_text()
-    assert "stage_pgwire_bundles --only salesforce" in text
-    assert "stage_pgwire_bundles --only servicenow" in text
+def test_the_ci_lanes_check_the_bundles_they_read():
+    jobs = yaml.safe_load((_REPO / ".github/workflows/integration-suite-lanes.yml").read_text())[
+        "jobs"
+    ]
+    for lane in ("salesforce", "servicenow", "microsoft_365", "google_workspace"):
+        runs = [s.get("run") for s in jobs[lane]["steps"]]
+        assert "uv run --no-sync python -m provisa.runtime_deps.pgwire_bundles" in runs, lane
 
 
 def test_the_embedded_extra_holds_no_extension_wheels_and_pip():

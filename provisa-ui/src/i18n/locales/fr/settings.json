@@ -82,6 +82,10 @@
         "label": "Limite de mémoire du moteur DuckDB",
         "help": "La mémoire maximale que peut utiliser tout moteur DuckDB de ce déploiement. Au-delà, une requête déborde sur le disque ou est refusée. Non définie : la limite propre de DuckDB, la majeure partie de la mémoire de l'hôte."
       },
+      "pg_fdw_fetch_size": {
+        "label": "Taille de lecture du moteur PostgreSQL",
+        "help": "Le nombre de lignes que le moteur PostgreSQL lit dans une source PostgreSQL à chaque aller-retour (fetch_size de postgres_fdw). Une taille plus grande lit une grande table en moins d'allers-retours et garde plus de lignes en mémoire pendant la lecture. Prend effet au redémarrage de Provisa."
+      },
       "ready_timeout": {
         "label": "Délai de disponibilité du moteur",
         "help": "Durée pendant laquelle le démarrage attend que le moteur de fédération soit prêt avant d'échouer."
@@ -874,7 +878,7 @@
     "config": {
       "reload_interval": {
         "label": "Intervalle de rechargement des paramètres",
-        "help": "La fréquence à laquelle chaque worker vérifie si le modèle ou un paramètre a changé, et le recharge le cas échéant. Une modification faite dans un worker atteint les autres dans ce délai."
+        "help": "La fréquence à laquelle chaque worker vérifie si le modèle ou un paramètre a changé, et le recharge le cas échéant. Une modification faite dans un worker atteint les autres dans ce délai. La définition d'un rôle et ses filtres de lignes font partie du modèle. Une modification d'attribution de rôle, d'appartenance, de compte ou de jeton s'applique en 5 secondes au plus, quelle que soit cette valeur."
       }
     },
     "hot_tables": {
@@ -933,6 +937,12 @@
           "on": "Activer les décimaux exacts envoie chaque décimal sous forme de chaîne. Les clients qui attendent des nombres doivent les convertir, les réponses sont plus volumineuses et les valeurs imbriquées demandent plus de travail à écrire.",
           "off": "Désactiver les décimaux exacts envoie chaque décimal sous forme de nombre. Les chiffres envoyés restent exacts, mais un client qui lit les nombres en double précision, comme JavaScript, arrondit au-delà d'environ 15 chiffres."
         }
+      }
+    },
+    "search": {
+      "text_time_limit": {
+        "label": "Limite de temps de la recherche de texte",
+        "help": "Durée maximale d'une recherche de texte par SQL ou MCP pour donner son unique réponse classée. Une base de données qui n'a pas répondu d'ici là est signalée comme non interrogée. La page de recherche affiche les résultats de chaque base de données dès qu'elle a terminé et n'utilise pas cette limite."
       }
     }
   }

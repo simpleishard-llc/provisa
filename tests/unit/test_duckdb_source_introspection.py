@@ -42,6 +42,7 @@ def sqlite_source(tmp_path):
         federation_hints={},
         mapping={},
         max_live_concurrency=None,  # REQ-1909: a source always carries its cap
+        pool_max=10,  # REQ-1909: a source always carries its pool
         download_from=None,  # REQ-1997: a source always carries it
         schema_name="main",
         table_name="orders",
@@ -98,6 +99,7 @@ def test_extension_connectors_attach_under_a_private_alias(source_type):
         federation_hints={"project": "proj"},
         mapping={},
         max_live_concurrency=None,  # REQ-1909: a source always carries its cap
+        pool_max=10,  # REQ-1909: a source always carries its pool
         download_from=None,  # REQ-1997: a source always carries it
     )
     details = engine.connector_for(source_type).details(src)

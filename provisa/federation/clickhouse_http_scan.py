@@ -39,8 +39,8 @@ in-flight download, so the remaining budget is sent as ClickHouse's own ``max_ex
 (one second past the Provisa deadline, so the Provisa deadline fires first and the request fails with
 its TimeoutError when ClickHouse aborts the stream).
 
-Leaf module: sqlglot, the compiler's predicate classifier and its governed-relation reader only; the
-runtime owns every connection.
+Leaf module: sqlglot, the compiler's predicate classifier and its governed-relation reader, and
+ClickHouse's condition-cache setting only; the runtime owns every connection.
 """
 
 # Requirements: REQ-899
@@ -61,6 +61,7 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.governed_relation import ReadThrough, keep_read_outputs, relation_of
 from provisa.compiler.sql_rewrite import _literal_predicate_target, _split_and
+from provisa.executor.drivers import clickhouse_condition_cache
 
 
 # DuckDB's widest DECIMAL precision; a ClickHouse Decimal past it exports as a lossy DOUBLE.
@@ -79,6 +80,8 @@ class ClickHouseRelation:
     database: str
     table: str
     columns: tuple[tuple[str, str], ...]  # (name, ClickHouse type), table order
+    # The settings its server's reads carry beside _READ_SETTINGS (clickhouse_condition_cache).
+    settings: tuple[tuple[str, str], ...]
 
 
 # ClickHouse settings every read carries: String exports as Parquet UTF8 (VARCHAR), not BLOB, on
@@ -116,11 +119,21 @@ def secret_ddl(source_id: str, base_url: str, user: str, password: str) -> str:
     )
 
 
-def read_url(base_url: str, ch_sql: str, *, deadline_s: float | None) -> str:
-    """The HTTP URL answering ``ch_sql`` as Parquet. A fresh query_id per read keeps every URL
+def read_url(
+    base_url: str,
+    ch_sql: str,
+    *,
+    deadline_s: float | None,
+    settings: tuple[tuple[str, str], ...],
+) -> str:
+    """The HTTP URL answering ``ch_sql`` as Parquet under ``settings``. A fresh query_id per read keeps every URL
     distinct: DuckDB's global external file cache keys on the URL, and ClickHouse's answer to the
     same query changes with the data (a reused URL served a stale cached footer — "Invalid data")."""
-    params: dict[str, str] = {"query_id": f"provisa-duckdb-{uuid.uuid4().hex}", **_READ_SETTINGS}
+    params: dict[str, str] = {
+        "query_id": f"provisa-duckdb-{uuid.uuid4().hex}",
+        **_READ_SETTINGS,
+        **dict(settings),
+    }
     if deadline_s is not None:
         params["max_execution_time"] = str(max(1, math.ceil(deadline_s)) + 1)
     params["query"] = ch_sql
@@ -128,9 +141,17 @@ def read_url(base_url: str, ch_sql: str, *, deadline_s: float | None) -> str:
 
 
 def columns_query(database: str, table: str) -> str:
-    """ClickHouse query listing a table's (name, type) in table order."""
+    """ClickHouse query listing a table's (name, type) in table order, each row with what the
+    server says of its condition cache: the setting's value (NULL: it has none), whether the user
+    may not change it, and the server's version (clickhouse_condition_cache.to_send)."""
     query = (
-        exp.select("name", "type")
+        exp.select(
+            "name",
+            "type",
+            exp.alias_(clickhouse_condition_cache.held("value").subquery(), "cache_value"),
+            exp.alias_(clickhouse_condition_cache.held("readonly").subquery(), "cache_readonly"),
+            exp.alias_(_ch_call("version"), "version"),
+        )
         .from_(exp.table_("columns", db="system"))
         .where(
             exp.and_(
@@ -592,7 +613,8 @@ def rewrite(
             columns = _needed_columns(through.relation, tbl, select, rel)
         predicates = _pushed_predicates(tbl, select, rel, params)
         ch_sql, casts = clickhouse_query(rel, columns, predicates, describe=describe)
-        planned.append((tbl, read_url(rel.base_url, ch_sql, deadline_s=deadline_s), casts))
+        url = read_url(rel.base_url, ch_sql, deadline_s=deadline_s, settings=rel.settings)
+        planned.append((tbl, url, casts))
     for tbl, url, casts in planned:
         alias = tbl.alias_or_name
         if not tbl.alias:

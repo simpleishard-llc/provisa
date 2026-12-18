@@ -9,6 +9,14 @@
 #   scaling: 1 to 8 product cores
 #   nested: the nested reads against Hasura; nested-detail: over the tables of that stage, the
 #   slower cases taken apart, 1 to 8 CPUs, the check and the report
+#   raw: Provisa against the statement it sent, run straight against PostgreSQL by pgbench
+#   engines: TPC-H at SCALE through Provisa on PostgreSQL as the engine and on Trino
+#   raw-sources: the same on MySQL, SQL Server and Oracle as direct sources and on PostgreSQL as
+#   the engine, a step a target (Microsoft's ODBC driver installed first, for SQL Server)
+#   cores: every product proven to use every CPU of its cpuset (cores.py), in the flat timing's
+#   smoke and in the nested forms two_lists and parents_children at 16 clients
+#   nested-smoke: the smoke of nested-index (every form up to 100 rows, with the child keys' indexes
+#   and without), and the restricted role's table, against every product named that plays it
 set -uo pipefail
 source ~/step.sh
 SRC=~/src
@@ -29,6 +37,24 @@ setup() {
   { nproc; free -b; uname -r; cat /sys/fs/cgroup/cgroup.subtree_control; df -B1 /;
     grep -H . /sys/devices/system/cpu/cpu*/topology/thread_siblings_list; } > ~/out/setup/host.txt
 }
+
+odbc() {
+  # Microsoft's ODBC Driver 18, which pyodbc reads SQL Server with: Provisa's driver and the raw
+  # side's client alike
+  set -e
+  curl -fsSL https://packages.microsoft.com/keys/microsoft.asc |
+    sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/microsoft-prod.gpg
+  curl -fsSL "https://packages.microsoft.com/config/ubuntu/$(lsb_release -rs)/prod.list" |
+    sudo tee /etc/apt/sources.list.d/mssql-release.list > /dev/null
+  sudo apt-get update -qq
+  sudo ACCEPT_EULA=Y DEBIAN_FRONTEND=noninteractive apt-get install -y -qq msodbcsql18 unixodbc \
+    > /dev/null
+  odbcinst -q -d -n "ODBC Driver 18 for SQL Server"
+}
+
+# The targets of the stage raw-sources (raw_sources.TARGETS), the published ones first, unless
+# timing.sh --targets named some.
+RAW_TARGETS=${RAW_TARGETS:-mysql pg-engine sqlserver oracle}
 
 profilers() {
   # perf and py-spy, for the breakdown of the slower cases
@@ -59,6 +85,14 @@ bench() {
     --out ~/out/"$name" --mem-limit "$MEM_LIMIT" --months $MONTHS $PRODUCTS "$@"
 }
 
+engine() {
+  # engine NAME ARGS: engine_bench.py, its results in ~/out/NAME
+  cd "$SRC"
+  local name=$1; shift
+  PYTHONPATH=.:demo/named/perf/bench .venv/bin/python demo/named/perf/bench/engine_bench.py run \
+    --out ~/out/"$name" "$@"
+}
+
 # The cores of the nested run's scaling table: 8 CPUs for the product under test.
 WIDE="--postgresql-cores 7 --product-cores 4 --harness-cores 4"
 
@@ -66,6 +100,50 @@ smoke_scaling() {
   # shellcheck disable=SC2086
   step smoke-nested-scaling bench nested_bench.py smoke-nested-scaling --parts scaling $WIDE \
     --cpus 1 2 --clients 1 --warm-s 1 --window-s 1
+}
+
+# Of the stage nested-index: how long one request may take, each round's windows, and what a
+# database without the child keys' indexes is played with.
+LIMITED="--limit-s 30 --window-s 2.5 --warm-s 1.5 --mix-warm-s 5"
+NO_INDEX="--no-child-index --mix-window-s 35"
+
+indexed() {
+  # indexed NAME ARGS: one step on the database with the indexes
+  local name=$1; shift
+  # shellcheck disable=SC2086
+  step "$name" bench nested_bench.py "$name" $LIMITED "$@"
+}
+
+no_index() {
+  # shellcheck disable=SC2086
+  indexed "$@" $NO_INDEX
+}
+
+scaled() {
+  # shellcheck disable=SC2086
+  indexed "$1" --parts scaling $WIDE
+}
+
+# Of the smoke of nested-index: each step at its smallest.
+INDEX_SMOKE="--clients 1 16 --warm-s 1 --window-s 1 --mix-warm-s 2 --gate-draws 1"
+
+index_smoke() {
+  # shellcheck disable=SC2086
+  indexed smoke-index --parts lean wide plans reader aggregate pools --largest 100 $INDEX_SMOKE \
+    --pools 5 10 --pool-rounds 1
+  # shellcheck disable=SC2086
+  no_index smoke-no-index --parts lean plans reader --largest 100 $INDEX_SMOKE
+}
+
+compared() {
+  # The products the nested comparison names, of PRODUCTS: Provisa is the one compared, and
+  # Constellation plays the flat timing alone (nested_forms.COMPETITORS)
+  printf '%s' "$PRODUCTS" | sed -e 's/--product provisa//' -e 's/--product constellation//'
+}
+
+up_for() {
+  # up_for MINUTES: whether the VM has been up for less
+  [ "$(cut -d. -f1 /proc/uptime)" -lt $(($1 * 60)) ]
 }
 
 step setup setup
@@ -103,6 +181,52 @@ for stage in $STAGES; do
     for part in $PARTS; do
       step "nested-$part" bench nested_bench.py "nested-$part" --parts "$part" \
         --window-s 4
+    done;;
+  nested-index)
+    index_smoke
+    indexed indexed-1 --parts lean plans reader
+    no_index no-index-1 --parts lean plans reader --gate-draws 2
+    indexed indexed-wide --parts wide plans aggregate pools
+    no_index no-index-wide --parts wide plans
+    indexed indexed-2 --parts lean --gate-draws 1
+    scaled scaling-1
+    indexed indexed-3 --parts lean --gate-draws 1
+    scaled scaling-2
+    scaled scaling-3
+    # The VM ends at 230 minutes; a round without the indexes takes about 45.
+    if up_for 180; then no_index no-index-2 --parts lean --gate-draws 1; fi;;
+  engines)
+    step smoke-engines engine smoke-engines --scale 0.1 --rounds 1 --clients 1 2 --timeout-s 60
+    # The VM ends at 230 minutes: the timed rounds stop starting at 200 minutes of uptime. Read
+    # after the smoke, which the budget's clock (the run's own start) does not see.
+    BUDGET=$(( 200 * 60 - $(cut -d. -f1 /proc/uptime) ))
+    # the step is named as its results directory: the sync fetches out/STEP
+    step "engines-sf$SCALE" engine "engines-sf$SCALE" --scale "$SCALE" --budget-s "$BUDGET";;
+  cores)
+    step cores-timing bench competitor_timing.py cores-timing --configuration lean \
+      --sizes 1 10 --concurrency 1 4 --restarts 1 --warmup-s 0.5 --window-s 1 --compile-shapes 20
+    # shellcheck disable=SC2086
+    PRODUCTS=$(compared) indexed cores-nested --parts lean wide --forms two_lists --largest 100 \
+      --clients 16 --gate-draws 1;;
+  nested-smoke)
+    PRODUCTS=$(compared)
+    index_smoke
+    # the restricted role on every product named: with PostGraphile the masked column is left out
+    # shellcheck disable=SC2086
+    indexed smoke-restricted --parts restricted --largest 100 $INDEX_SMOKE;;
+  raw)
+    step smoke-raw bench raw_bench.py smoke-raw --sizes 1 100 --clients 1 64 --rounds 1 \
+      --warmup-s 0.5 --window-s 1
+    step raw bench raw_bench.py raw;;
+  raw-sources)
+    step odbc odbc
+    # shellcheck disable=SC2046
+    step smoke-raw-sources bench raw_sources.py smoke-raw-sources \
+      $(for t in $RAW_TARGETS; do printf -- '--target %s ' "$t"; done) \
+      --sizes 1 100 --clients 1 64 --rounds 1 --warmup-s 0.5 --window-s 1
+    # A step each: what is finished is fetched, whatever becomes of the VM.
+    for target in $RAW_TARGETS; do
+      step "raw-$target" bench raw_sources.py "raw-$target" --target "$target"
     done;;
   nested-scaling)
     smoke_scaling

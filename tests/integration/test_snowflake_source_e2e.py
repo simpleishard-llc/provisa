@@ -132,6 +132,83 @@ async def test_snowflake_named_source_reads_through_source_pool(seeded):
     await driver.close()
 
 
+@pytest.mark.asyncio
+async def test_a_request_that_ends_early_aborts_its_statement(seeded):
+    """REQ-2282, REQ-1905: a request's statement answers as any does, and one its deadline cuts is
+    cancelled in Snowflake, as Snowflake's own history says."""
+    import asyncio
+    import time
+
+    from provisa.core import request_deadline
+    from provisa.executor.drivers.snowflake import SnowflakeDriver, run_cancellable
+
+    driver = SnowflakeDriver()
+    driver.configure(
+        {
+            "account": os.environ["SNOWFLAKE_ACCOUNT"],
+            "warehouse": os.environ.get("SNOWFLAKE_WAREHOUSE", "COMPUTE_WH"),
+        }
+    )
+    await driver.connect(
+        os.environ["SNOWFLAKE_ACCOUNT"],
+        443,
+        _DB,
+        os.environ["SNOWFLAKE_USER"],
+        os.environ["SNOWFLAKE_PASSWORD"],
+    )
+    conn = driver._conn
+
+    def timed(run) -> float:
+        started = time.monotonic()
+        run()
+        return time.monotonic() - started
+
+    def read(sql: str) -> None:
+        cur = conn.cursor()
+        run_cancellable(conn, cur, sql)
+        assert cur.fetch_arrow_all().num_rows == 3
+        cur.close()
+
+    def checked() -> list[tuple]:
+        # What waiting for a statement by its id costs a request, against the plain call.
+        alone = [timed(lambda n=n: read(f"SELECT ID + {n} AS I FROM {seeded}")) for n in range(5)]
+        with request_deadline.within(120):
+            asked = [
+                timed(lambda n=n: read(f"SELECT ID - {n} AS I FROM {seeded}")) for n in range(5)
+            ]
+        print(f"[snowflake] execute {alone} request {asked}")
+        # A statement that fails says why, and a write answers the rows it wrote.
+        with request_deadline.within(60):
+            with pytest.raises(Exception, match="(?i)no_such_table"):
+                read(f"SELECT * FROM {_DB}.{_SCHEMA}.NO_SUCH_TABLE")
+            cur = conn.cursor()
+            run_cancellable(conn, cur, f"INSERT INTO {seeded} VALUES (%(p1)s, 'd', 1)", {"p1": 4})
+            assert cur.rowcount == 1 and cur.fetchall() == [(1,)]
+            run_cancellable(conn, cur, f"CREATE TABLE {_DB}.{_SCHEMA}.MADE (ID NUMBER)")
+            assert "successfully created" in cur.fetchall()[0][0]
+            cur.close()
+        with pytest.raises(TimeoutError), request_deadline.within(5):
+            cur = conn.cursor()
+            run_cancellable(conn, cur, "SELECT SYSTEM$WAIT(60)")
+        history = conn.cursor()
+        ends = time.monotonic() + 20
+        while True:
+            history.execute(
+                f"SELECT EXECUTION_STATUS, ERROR_MESSAGE FROM TABLE({_DB}.INFORMATION_SCHEMA."
+                "QUERY_HISTORY_BY_SESSION()) WHERE QUERY_TEXT = 'SELECT SYSTEM$WAIT(60)'"
+            )
+            found = history.fetchall()
+            if (found and found[0][0] != "RUNNING") or time.monotonic() > ends:
+                return found
+            time.sleep(0.5)
+
+    try:
+        [(status, message)] = await asyncio.to_thread(checked)
+        assert status == "FAILED_WITH_ERROR" and "cancel" in message.lower()
+    finally:
+        await driver.close()
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-q"])
 

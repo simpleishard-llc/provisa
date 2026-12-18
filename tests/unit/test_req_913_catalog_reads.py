@@ -434,6 +434,29 @@ GOLDEN = {
             ("sch", "tbl"),
         )
     ],
+    ("oracle", "declared_keys"): [
+        (
+            "SELECT c.constraint_type, c.constraint_name, k.column_name FROM all_constraints c "
+            "JOIN all_cons_columns k ON k.owner = c.owner AND "
+            "k.constraint_name = c.constraint_name WHERE c.owner = :1 AND c.table_name = :2 "
+            "AND c.constraint_type IN ('P', 'U') ORDER BY c.constraint_name, k.position",
+            ("sch", "tbl"),
+        ),
+        (
+            "SELECT k.column_name, r.table_name, r.column_name FROM all_constraints c "
+            "JOIN all_cons_columns k ON k.owner = c.owner AND "
+            "k.constraint_name = c.constraint_name JOIN all_cons_columns r ON "
+            "r.owner = c.r_owner AND r.constraint_name = c.r_constraint_name AND "
+            "r.position = k.position WHERE c.owner = :1 AND c.table_name = :2 AND "
+            "c.constraint_type = 'R' ORDER BY c.constraint_name, k.position",
+            ("sch", "tbl"),
+        ),
+        (
+            "SELECT column_name FROM all_tab_columns WHERE owner = :1 AND table_name = :2 "
+            "AND nullable = 'N'",
+            ("sch", "tbl"),
+        ),
+    ],
     ("oracle", "schema_columns"): [
         (
             "SELECT table_name, column_name FROM all_tab_columns WHERE "

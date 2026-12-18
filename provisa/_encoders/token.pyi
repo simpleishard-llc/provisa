@@ -11,7 +11,8 @@
 
 from typing import final
 
-from provisa._encoders.pgexec import Session, Stop
+#: The seconds one reading of the access stamps serves requests for.
+BOUND_S: int
 
 @final
 class Rules:
@@ -79,8 +80,12 @@ class PrincipalKey:
 
 @final
 class Reading:
-    """The ``access`` stamps of the control plane's schemas, from one read, and its clock."""
+    """The ``access`` stamps of the control plane's schemas, and its clock when they were read, in
+    seconds since the epoch."""
 
+    def __new__(cls, *, platform: int, home: int, org: int, at: int) -> Reading: ...
+    @property
+    def at(self) -> int: ...
     @property
     def platform(self) -> int: ...
     @property
@@ -90,12 +95,33 @@ class Reading:
 
 @final
 class Planes:
-    """The schemas, all in one database, whose ``access`` stamps one org's principals rest on: the
-    platform plane's, the deployment's own org's and the org's."""
+    """The schemas whose ``access`` stamps one org's principals rest on: the platform plane's, the
+    deployment's own org's and the org's."""
 
     def __new__(cls, *, platform: str, home: str, org: str) -> Planes: ...
-    def read(self, session: Session, stop: Stop) -> Reading:
-        """One statement, the GIL released. psycopg.OperationalError when it gives no stamps."""
+    @property
+    def schemas(self) -> tuple[str, str, str]: ...
+
+@final
+class Moment:
+    """An instant of this machine's clocks: now, or ``ago`` seconds before."""
+
+    def __new__(cls, *, ago: float = 0.0) -> Moment: ...
+
+@final
+class Watch:
+    """The access stamps this worker has read, each with the moment its read began."""
+
+    def __new__(cls) -> Watch: ...
+    def current(self, planes: Planes) -> Reading | None:
+        """The stamps of ``planes``; None when they were not read within the bound."""
+    def saw(self, schema: str, stamp: int, at: int, began: Moment) -> None:
+        """A read that ``began`` then gave ``schema`` this stamp, by the control plane's clock
+        ``at``."""
+    def watched(self) -> list[str]:
+        """The schemas to read now: those asked about lately."""
+    def forget(self, schema: str) -> None:
+        """``schema`` is gone."""
 
 @final
 class Principal:
@@ -115,10 +141,12 @@ class Principal:
 
 @final
 class Candidate:
-    """A kept principal whose stamps are not read yet: it says nothing until they are."""
+    """A kept principal not yet held against its stamps: it says nothing until it is."""
 
     @property
     def org_id(self) -> str | None: ...
+    @property
+    def planes(self) -> Planes: ...
 
 @final
 class Principals:
@@ -131,17 +159,15 @@ class Principals:
     def settle(
         self,
         candidate: Candidate,
-        session: Session,
-        stop: Stop,
+        reading: Reading,
         *,
         rules: int,
         model: int,
         now: int,
     ) -> Principal | None:
-        """``candidate``'s principal after reading its stamps on ``session``, the GIL released;
-        None, and it is dropped, when anything it rests on moved or it has ended. ``rules`` and
-        ``model``: the authentication configuration's generation and the org's model stamp this
-        process serves. psycopg.OperationalError when the stamps cannot be read."""
+        """``candidate``'s principal when nothing it rests on differs from ``reading``; None, and
+        it is dropped, when anything moved or it has ended. ``rules`` and ``model``: the
+        authentication configuration's generation and the org's model stamp this process serves."""
     def keep(
         self,
         key: PrincipalKey,

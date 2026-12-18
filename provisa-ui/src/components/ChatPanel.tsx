@@ -36,6 +36,7 @@ import {
   Title,
 } from "@mantine/core";
 import { ModalLayout } from "./modal/ModalLayout";
+import { POLLY_ATTR, POLLY_Z } from "./modal/pollyLayer";
 import { useApolloClient } from "@apollo/client/react";
 import {
   Check,
@@ -93,7 +94,7 @@ const SUGGESTION_KEYS = ["name", "page", "sources", "inflation", "profile", "fak
  *
  * Docked, not an overlay (REQ-1803): rendered as a flex sibling of `<main>` inside `.app-body`,
  * so opening it SHRINKS the main content's flex-basis rather than covering it — the same layout
- * relationship `.admin-rail` already has with `<main>`. `App.tsx` places `<ChatPanel />` after
+ * relationship `.section-nav` already has with `<main>`. `App.tsx` places `<ChatPanel />` after
  * `<main>` in that row; this component owns only its own width and contents, not the row layout.
  *
  * Kept deliberately minimal: no persisted history, no input recall, no Claude Desktop panel —
@@ -433,8 +434,10 @@ export function ChatPanel() {
             radius="xl"
             data-testid="chat-panel-toggle"
             data-tour="polly-toggle"
+            {...{ [POLLY_ATTR]: "toggle" }}
             loading={checkingConfig}
-            style={{ position: "fixed", bottom: 16, right: 16, zIndex: 200 }}
+            // REQ-2277 (amended 2026-12-16): Polly opens while a dialog is open, above its overlay.
+            style={{ position: "fixed", bottom: 16, right: 16, zIndex: POLLY_Z }}
             onClick={() => void openPolly()}
           >
             <MessageCircle size={20} />
@@ -445,6 +448,7 @@ export function ChatPanel() {
           opened={unconfiguredReason !== null}
           onClose={() => setUnconfiguredReason(null)}
           title={t("chatPanel.notSetUpTitle")}
+          polly
           data-testid="chat-panel-unconfigured-modal"
         >
           <Text size="sm" mb="md">
@@ -482,8 +486,12 @@ export function ChatPanel() {
       <Box
         ref={panelRef}
         data-testid="chat-panel"
+        {...{ [POLLY_ATTR]: "panel" }}
         style={{
           position: "relative",
+          // REQ-2277 (amended 2026-12-16): above any open dialog's overlay, so a click in Polly
+          // lands on her and she takes focus and typing while the dialog stays open.
+          zIndex: POLLY_Z,
           flex: `0 0 ${width}px`,
           // Without this, a flex item's min-height defaults to its content's natural height, so
           // a tall message list grows the panel (and the whole `.app-body` row) taller than the
@@ -923,6 +931,7 @@ export function ChatPanel() {
         opened={confirmState !== null}
         onClose={() => resolveConfirm(false)}
         title={confirmState?.title}
+        polly
       >
         <FormLayout>
           <FormField size="full">
@@ -946,6 +955,7 @@ export function ChatPanel() {
         opened={filePrompt !== null}
         onClose={() => resolveFile(null)}
         title={filePrompt}
+        polly
       >
         <FormLayout>
           <FormField size="full">

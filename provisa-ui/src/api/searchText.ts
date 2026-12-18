@@ -9,9 +9,10 @@
 // permission from the copyright holder.
 
 // REQ-2282 (A SEARCH PAGE): the Search page's calls. A search is the command provisa.search_text,
-// called in SQL through the one pipeline as the acting role, so its rows and their order are the
-// command's own; the statement run is the one the page shows. What the page is told before it
-// searches (a vector model set, anything tagged, the columns it may search) is the scope.
+// called as the acting role over SQL's HTTP transport and answered source by source as each
+// finishes (SEARCH STREAMS BY DATABASE), so its rows are the command's own; the statement the page
+// shows is the same call. What the page is told before it searches (a vector model set, anything
+// tagged, the columns it may search) is the scope.
 
 import { sqlString } from "../components/commands/commandQueries";
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
@@ -38,7 +39,11 @@ export interface SearchColumn {
 
 export interface SearchScope {
   vectorModel: boolean;
+  /** A column the reader reads is tagged natural_language, the library's sections aside. */
   tagged: boolean;
+  /** The reader reads a library document: a domain's sections table (REQ-2282, amended
+   *  2026-12-17). */
+  documents: boolean;
   columns: SearchColumn[];
 }
 
@@ -70,8 +75,19 @@ export interface SearchHit {
   column: string;
   rowKey: string;
   snippet: string;
+  /** search_text's score, which ranks the results of every source in one list. */
+  score: number;
   byMeaning: boolean;
   mentions: SearchMention[];
+  /** A library document's result: its document's title and its section's heading and page, as the
+   *  reader reads them (REQ-2282, amended 2026-12-17); absent for any other result. */
+  document?: HitDocument;
+}
+
+export interface HitDocument {
+  title: string | null;
+  heading: string | null;
+  page: number | null;
 }
 
 export interface NotSearched {
@@ -104,11 +120,9 @@ export function searchTextSql(
   return `select * from provisa.search_text(${args.join(", ")})`;
 }
 
-/** The rows of a search statement: its results in the command's order, and what it could not
- *  search. Throws the server's refusal. */
-export async function runSearch(sql: string, role: string): Promise<SearchAnswer> {
-  const { rows, error } = await runSql(sql, role);
-  if (error !== undefined) throw new Error(error);
+/** search_text's rows (provisa/vector/text_runtime.py ROW_COLUMNS) as results, in their order,
+ *  and the columns not searched. */
+export function answerOf(rows: readonly Record<string, unknown>[]): SearchAnswer {
   const answer: SearchAnswer = { hits: [], notSearched: [] };
   for (const r of rows) {
     const place = { domain: String(r.domain), table: String(r.table), column: String(r.column) };
@@ -122,11 +136,142 @@ export async function runSearch(sql: string, role: string): Promise<SearchAnswer
       id: JSON.stringify([place.domain, place.table, place.column, rowKey]),
       rowKey,
       snippet: String(r.snippet),
+      score: Number(r.score),
       byMeaning: String(r.ranked_by).split("+").includes("meaning"),
       mentions: JSON.parse(String(r.mentions)) as SearchMention[],
+      // Only the streamed answer names a document hit's document (text_search_stream.py).
+      ...(r.document === undefined ? {} : { document: r.document as HitDocument }),
     });
   }
   return answer;
+}
+
+/** A source of a streamed search by its name; null is the document library. */
+export type SearchSource = string | null;
+
+/** What a streamed search tells as it is known (provisa/api/data/text_search_stream.py). */
+export type SearchMessage =
+  | { type: "start"; sources: SearchSource[]; answer: SearchAnswer }
+  | { type: "source"; source: SearchSource; answer: SearchAnswer; remaining: SearchSource[] }
+  | { type: "done" }
+  | { type: "error"; message: string };
+
+type WireMessage =
+  | { type: "start"; sources: SearchSource[]; rows: Record<string, unknown>[] }
+  | {
+      type: "source";
+      source: SearchSource;
+      rows: Record<string, unknown>[];
+      remaining: SearchSource[];
+    }
+  | { type: "done" }
+  | {
+      type: "error";
+      detail: string;
+      code: string | null;
+      params: Record<string, unknown>;
+    };
+
+function messageOf(wire: WireMessage): SearchMessage {
+  switch (wire.type) {
+    case "start":
+      return { type: "start", sources: wire.sources, answer: answerOf(wire.rows) };
+    case "source":
+      return {
+        type: "source",
+        source: wire.source,
+        answer: answerOf(wire.rows),
+        remaining: wire.remaining,
+      };
+    case "done":
+      return wire;
+    case "error":
+      return { type: "error", message: serverMessage(wire, wire.detail) };
+  }
+}
+
+/** The search's arguments: `domains` and `tables` (`domain.table`) by SQL name, none being every. */
+export interface SearchAsk {
+  question: string;
+  domains: readonly string[];
+  tables: readonly string[];
+}
+
+/**
+ * The same call as {@link searchTextSql}'s statement, answered source by source as each finishes
+ * (REQ-2282, SEARCH STREAMS BY DATABASE): `onMessage` is told each message in order. Resolves after
+ * the last; aborting `signal` closes the request, which stops the statements still running. Throws
+ * the server's refusal of the call, and a stream that ends without its last message.
+ */
+export async function streamSearch(
+  ask: SearchAsk,
+  role: string,
+  signal: AbortSignal,
+  onMessage: (message: SearchMessage) => void,
+): Promise<void> {
+  const resp = await fetch(`${API_BASE}/data/sql/search_text`, {
+    method: "POST",
+    signal,
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+      [ROLE_HEADER]: role,
+    },
+    body: JSON.stringify({
+      question: ask.question,
+      k: SEARCH_RESULTS,
+      domains: ask.domains.join(","),
+      tables: ask.tables.join(","),
+    }),
+  });
+  if (!resp.ok) {
+    const body = await resp.json().catch(() => ({ detail: resp.statusText }));
+    throw new Error(serverMessage(body, requestFailed("streamSearch", resp.status)));
+  }
+  if (resp.body === null) throw new Error(requestFailed("streamSearch", resp.status));
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffered = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffered += decoder.decode(value, { stream: true });
+    // One message is one `data:` line and a blank line.
+    let end = buffered.indexOf("\n\n");
+    while (end !== -1) {
+      const event = buffered.slice(0, end);
+      buffered = buffered.slice(end + 2);
+      const data = event
+        .split("\n")
+        .filter((line) => line.startsWith("data: "))
+        .map((line) => line.slice("data: ".length))
+        .join("\n");
+      const message = messageOf(JSON.parse(data) as WireMessage);
+      onMessage(message);
+      if (message.type === "done" || message.type === "error") return;
+      end = buffered.indexOf("\n\n");
+    }
+  }
+  throw new SearchCut();
+}
+
+/** A streamed search whose answer ended before its last message: the server or the network
+ *  dropped it. */
+export class SearchCut extends Error {
+  constructor() {
+    super("the search's answer ended before its last message");
+    this.name = "SearchCut";
+  }
+}
+
+/** `incoming` ranked into `current` by score, best first, the first `k` kept: of equal scores,
+ *  those already listed first, and each source's own order. */
+export function ranked(
+  current: readonly SearchHit[],
+  incoming: readonly SearchHit[],
+  k: number = SEARCH_RESULTS,
+): SearchHit[] {
+  return [...current, ...incoming].sort((a, b) => b.score - a.score).slice(0, k);
 }
 
 /** The statement reading `columns` (all of them for none) of the row a result is of, by its key. */
@@ -185,4 +330,9 @@ export const NOT_SEARCHED_REASONS: Readonly<Record<string, string>> = {
     "searchPage.reason.keyUnreadable",
   "your role reads this column masked: it is not ranked by meaning and takes no condition":
     "searchPage.reason.masked",
+  // provisa/vector/text_search.py FAILED, TOO_SLOW and NOT_READY.
+  "its database answered with an error": "searchPage.reason.failed",
+  "its database did not answer within the search's time limit": "searchPage.reason.tooSlow",
+  "its text is not ready to search yet: its embeddings have not been set up":
+    "searchPage.reason.notReady",
 };

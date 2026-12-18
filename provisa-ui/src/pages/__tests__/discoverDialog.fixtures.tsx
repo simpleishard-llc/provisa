@@ -311,9 +311,9 @@ export async function openDialog() {
 }
 
 // Pick an option from the one select named: every select's options stay in the document, so an
-// option is looked for in the list its own textbox controls.
+// option is looked for in the list its own combobox controls.
 export async function pick(selectName: string, optionName: string) {
-  const box = screen.getByRole("textbox", { name: selectName });
+  const box = screen.getByRole("combobox", { name: selectName });
   await userEvent.click(box);
   const list = await waitFor(() => {
     const found = document.getElementById(box.getAttribute("aria-controls") ?? "");

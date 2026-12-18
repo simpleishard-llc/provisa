@@ -32,6 +32,7 @@ schedules run. No trigger is installed in any source database.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from provisa.core.connection_loop import spawn_background
@@ -52,7 +53,7 @@ def table_changed(state: Any, key: ReplicaKey, *, changes: list[dict] | None = N
         return
     table = ".".join(key)
     spawn_background(
-        _fire(state, table, "change", {"table": table, "changes": changes}),
+        _fire(state, table, "change", {"table": table, "changes": changes}, datetime.now(UTC)),
         name=f"triggers:change:{table}",
     )
     # REQ-2281: and the entities its columns feed are refreshed, as a view over it is.
@@ -75,7 +76,9 @@ def table_event(state: Any, key: ReplicaKey, event: str, payload: dict) -> None:
         "reason": payload.get("reason"),
         "error": payload.get("error"),
     }
-    spawn_background(_fire(state, table, event, given), name=f"triggers:{event}:{table}")
+    spawn_background(
+        _fire(state, table, event, given, datetime.now(UTC)), name=f"triggers:{event}:{table}"
+    )
 
 
 async def source_changed(state: Any, table_id: int, source_id: str, reason: str) -> None:
@@ -97,8 +100,11 @@ async def source_changed(state: Any, table_id: int, source_id: str, reason: str)
     table_changed(state, (source_id, table.schema_name, table.table_name))
 
 
-async def _fire(state: Any, table: str, event: str, given: dict) -> None:
-    """Run each enabled trigger on ``event`` for ``table``, one after another, in this org's prod."""
+async def _fire(state: Any, table: str, event: str, given: dict, due_at: datetime) -> None:
+    """Run each enabled trigger on ``event`` for ``table``, one after another, in this org's prod.
+    ``due_at`` is when the change or event came (REQ-2054 TRIGGER LOAD): every trigger on the
+    table was due then, and each runs after the one before it, so its record shows how long it
+    waited."""
     from provisa.core.environments import PROD
     from provisa.core.repositories import scheduled_trigger as trigger_repo
     from provisa.core.request_context import require_current_org
@@ -110,4 +116,4 @@ async def _fire(state: Any, table: str, event: str, given: dict) -> None:
         triggers = await trigger_repo.on_table(conn, table, event)
     org_id = require_current_org()
     for trigger in triggers:
-        await run_trigger(trigger, org_id, given=given, fired_by=f"{event}:{table}")
+        await run_trigger(trigger, org_id, given=given, fired_by=f"{event}:{table}", due_at=due_at)

@@ -25,15 +25,45 @@ import time
 import weakref
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Generic, TypeVar
 
 from provisa.core import request_deadline
 
 C = TypeVar("C")
 
+#: The most connections a source's pool opens in each worker when the source sets no ``pool_max``
+#: (REQ-1882, amended 2026-12-14: five held one worker to about 4.7 of PostgreSQL's CPUs). The one
+#: definition; provisa/core/schema.sql repeats it (tests/unit/test_source_pool_default.py).
+SOURCE_POOL_MAX = 10
+
 
 class PoolTimeout(RuntimeError):
     """No pooled connection was returned within the pool's wait bound."""
+
+
+@dataclass(frozen=True)
+class _LineWait:
+    left_s: float
+    whole_s: float
+
+
+# A run its source's line held before a thread took it (REQ-2404): what is left of the pool's
+# wait, and the whole wait it is told of when no connection is returned.
+_line_wait: ContextVar[_LineWait | None] = ContextVar("sync_pool_line_wait", default=None)
+
+
+@contextmanager
+def line_waited(*, left_s: float, whole_s: float) -> Iterator[None]:
+    """A borrower inside waits for a connection only for ``left_s``, what is left of a wait of
+    ``whole_s`` that began in its source's line, and is told none was returned within ``whole_s``
+    (REQ-2404): as long as a borrower of Python's own path waits, and what it is told."""
+    token = _line_wait.set(_LineWait(left_s, whole_s))
+    try:
+        yield
+    finally:
+        _line_wait.reset(token)
 
 
 # Every pool still referenced, for ``/debug/leak-probe`` (REQ-2149): a soak reads each one's
@@ -97,6 +127,11 @@ class BlockingPool(Generic[C]):
         budget = request_deadline.remaining()
         if budget is not None:
             wait_s = min(wait_s, budget)
+        named_s = wait_s
+        line = _line_wait.get()
+        if line is not None:
+            wait_s = min(wait_s, line.left_s)
+            named_s = line.whole_s
         deadline = time.monotonic() + wait_s
         with self._cond:
             while True:
@@ -111,10 +146,7 @@ class BlockingPool(Generic[C]):
                     break
                 remaining = deadline - time.monotonic()
                 if remaining <= 0 or not self._cond.wait(remaining):
-                    raise PoolTimeout(
-                        f"{self._name}: no connection returned within {wait_s:.1f}s "
-                        f"(all {self._maxsize} checked out)"
-                    )
+                    raise self.timed_out(named_s)
         try:
             return self._create()
         except BaseException:
@@ -122,6 +154,13 @@ class BlockingPool(Generic[C]):
                 self._created -= 1
                 self._cond.notify()
             raise
+
+    def timed_out(self, wait_s: float) -> PoolTimeout:
+        """What a borrower that waited ``wait_s`` for a connection is told when none was returned."""
+        return PoolTimeout(
+            f"{self._name}: no connection returned within {wait_s:.1f}s "
+            f"(all {self._maxsize} checked out)"
+        )
 
     def putconn(self, conn: C) -> None:
         with self._cond:

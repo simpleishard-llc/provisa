@@ -26,7 +26,7 @@ async def registration_keys(model: Any) -> DeclaredKeys | None:
     source_type = state.source_types.get(model.source_id)
     if source_type is None:
         return None
-    canonical = canonical_keys(source_type, model.table_name)
+    canonical = canonical_keys(source_type, model)
     if canonical is not None:
         return canonical
     return await declared_keys(

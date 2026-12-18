@@ -33,6 +33,7 @@ from provisa.api import _meta_views
 from provisa.api.admin import reference_library_router as router
 from provisa.api.admin import term_finding_router as finding
 from provisa.api.errors import ApiError
+from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import domains, registered_tables, sources
@@ -329,7 +330,7 @@ async def test_each_related_domain_owns_a_documents_and_a_sections_table(api, mo
     await _add(api, "policy.md", POLICY, ["a", "b"], monkeypatch)
     async with api.db.acquire() as conn:
         assert await domain_tables.sync(conn)
-        held = await domain_tables._registered(conn)
+        held = await domain_tables.registered(conn)
         assert set(held) == {
             (k, d) for k in (domain_tables.DOCUMENTS, domain_tables.SECTIONS) for d in ("a", "b")
         }
@@ -360,7 +361,7 @@ async def test_each_sections_table_body_carries_natural_language_applied_by_the_
     await _add(api, "policy.md", POLICY, ["a", "b"], monkeypatch)
     async with api.db.acquire() as conn:
         assert await domain_tables.sync(conn)
-        held = await domain_tables._registered(conn)
+        held = await domain_tables.registered(conn)
         rows = (
             await conn.execute_core(
                 select(
@@ -385,7 +386,7 @@ async def test_a_domain_whose_last_document_leaves_keeps_its_tables_and_their_ru
     doc = await _add(api, "policy.md", POLICY, ["a", "b"], monkeypatch)
     async with api.db.acquire() as conn:
         assert await domain_tables.sync(conn)
-        held = await domain_tables._registered(conn)
+        held = await domain_tables.registered(conn)
         sections_a = held[(domain_tables.SECTIONS, "a")]
         await conn.execute_core(insert(roles).values(id="a_reader"))
         await conn.execute_core(
@@ -399,7 +400,7 @@ async def test_a_domain_whose_last_document_leaves_keeps_its_tables_and_their_ru
 
         await library.set_domains(conn, doc, ["b"])  # a's last document leaves it
         assert not await domain_tables.sync(conn)  # nothing added, nothing removed
-        assert await domain_tables._registered(conn) == held
+        assert await domain_tables.registered(conn) == held
         kept = (
             await conn.execute_core(
                 select(rls_rules.c.filter_expr).where(rls_rules.c.table_id == sections_a)
@@ -453,6 +454,7 @@ def _state(owned: bool) -> Any:
         tables=[],
         role_build_inputs={"withdrawn_tables": []},
         stored_view_reads={_VIEW},
+        view_context=CompilationContext(),
         owned_view_reads={_VIEW} if owned else set(),
         bitemporal_view_reads={},
     )

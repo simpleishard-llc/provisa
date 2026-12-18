@@ -3753,6 +3753,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         from provisa.api.admin.capabilities import require_capability
 
         require_capability(info, "source_registration")
+        input.note_secrets()
         from provisa.core.models import Source as SourceModel, SourceType as SourceTypeEnum
         from provisa.core.repositories import source as _source_repo
         from provisa.api.admin._connector_values import settle_on_create
@@ -4245,6 +4246,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         from provisa.api.admin.capabilities import require_capability
 
         require_capability(info, "source_registration")
+        input.note_secrets()
         from provisa.core.models import Source as SourceModel, SourceType as SourceTypeEnum
         from provisa.core.repositories import source as source_repo
 
@@ -4444,7 +4446,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
 
         from provisa.api.app import state
         from provisa.executor.drivers.registry import has_driver
-        from provisa.core.secrets import resolve_secrets
+        from provisa.core.secrets import resolve_secret_fields, resolve_secrets
         from provisa.core.secrets_store import bound_to_request_org
 
         if has_driver(input.type):
@@ -4461,11 +4463,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         database=input.database,
                         user=input.username,
                         password=resolve_secrets(password_ref, credential=True),
+                        min_size=model.pool_min,  # REQ-1882: the sizes set on the source
+                        max_size=model.pool_max,
                         # The connection extras the standard arguments cannot carry (an Exasol
                         # certificate pin, a warehouse's account/http_path), as create_source's
                         # pool and the boot pool pass them: without them an edited source dialled
                         # unpinned and its discovery failed (REQ-1731, REQ-986/987/988).
-                        extra={k: resolve_secrets(v) for k, v in model.federation_hints.items()},
+                        extra=resolve_secret_fields(model.federation_hints),
                     )
             except Exception:
                 logging.getLogger(__name__).exception(
@@ -5415,7 +5419,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         self, info: StrawberryInfo, input: TableInput
     ) -> MutationResult:  # REQ-013, REQ-016, REQ-252, REQ-366, REQ-413, REQ-432, REQ-433, REQ-434
         # REQ-1531: a registration naming no domain is refused by name, before its right is asked.
-        _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias)
+        _no_domain = table_domain_refusal(
+            input.domain_id, input.table_name, input.alias, input.columns
+        )
         if _no_domain is not None:
             return _no_domain
         require_capability(info, "table_registration", domain_id=input.domain_id)
@@ -5592,7 +5598,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         )
 
         # REQ-1531: a table stays in a domain; a save naming none is refused by name.
-        _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias)
+        _no_domain = table_domain_refusal(
+            input.domain_id, input.table_name, input.alias, input.columns
+        )
         if _no_domain is not None:
             return _no_domain
         _tagged = next((c.name for c in input.columns if c.supplied_tags is not None), None)

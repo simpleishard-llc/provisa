@@ -602,7 +602,9 @@
       "declared_size_missing": "Spalte '{{column}}': Um ihre Größe zu deklarieren, braucht sie einen numerischen Typ mit Genauigkeit und Nachkommastellen",
       "source_setting_null": "{{setting}} darf nicht null sein: Lassen Sie es weg, um den Wert der Quelle beizubehalten",
       "registration_tag": "Spalte {{column}}: Eine Registrierung setzt nur natural_language und nl_timestamp an eine Spalte. Registrieren Sie die Tabelle und setzen Sie danach '{{tag}}'.",
-      "tags_at_registration": "Spalte {{column}}: Tags werden bei der Registrierung einer Tabelle gesetzt. Setzen oder entfernen Sie an einer registrierten Tabelle stattdessen das einzelne Tag."
+      "tags_at_registration": "Spalte {{column}}: Tags werden bei der Registrierung einer Tabelle gesetzt. Setzen oder entfernen Sie an einer registrierten Tabelle stattdessen das einzelne Tag.",
+      "name_reserved_prefix": "Der Name '{{table}}' ist reserviert: Namen, die mit _provisa_ beginnen, gehören Provisa. Verwenden Sie einen anderen Namen.",
+      "source_column_reserved_prefix": "Der Name '{{table}}' ist reserviert: Namen, die mit _provisa_ beginnen, gehören Provisa. Um eine Quellspalte dieses Namens zu registrieren, geben Sie der Spalte einen Alias."
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",
@@ -610,7 +612,7 @@
       "name_refused": "{{name}} ist kein Name innerhalb der Secrets dieser Organisation in {{service}}: Ein Name ist relativ zur Organisation und kann sie nicht verlassen",
       "name_too_long": "{{name}} ist als Name zu lang: Mit dem Präfix dieser Organisation sind es {{length}} Zeichen, und {{service}} lässt höchstens {{limit}} zu",
       "org_not_found": "Organisation '{{org_id}}' nicht gefunden",
-      "still_referenced": "{{secret}} wird noch von {{count}} gespeicherten Wert(en) in dieser Organisation genannt. Ändern oder entfernen Sie jeden davon und löschen Sie es dann erneut."
+      "still_referenced": "{{name}} wird noch von {{count}} gespeicherten Wert(en) in dieser Organisation genannt. Ändern oder entfernen Sie jeden davon und löschen Sie es dann erneut."
     },
     "security": {
       "unknown_mode": "unbekannter Sicherheitsmodus '{{mode}}'",
@@ -642,7 +644,9 @@
       "federation_role_unknown": "Die Federation-Rolle „{{role}}“ ist keine Rolle dieser Organisation",
       "columns_unknown_key": "Keine Spalteneinstellung: {{fields}}",
       "default_read_roles_invalid": "Standard-Leserollen müssen eine Liste von Rollen-IDs sein",
-      "default_read_roles_unknown": "Keine Rolle dieser Organisation: {{roles}}"
+      "default_read_roles_unknown": "Keine Rolle dieser Organisation: {{roles}}",
+      "approval_hook_remember": "Gemerkte Genehmigungen ({{field}}) nehmen 0 (aus) oder eine Anzahl Sekunden von 1 bis 60.",
+      "approval_hook_not_configured": "Es ist kein Genehmigungs-Hook konfiguriert (auth.approval_hook), daher gibt es keine Genehmigungen zu merken."
     },
     "setup": {
       "admin_credentials_required": "admin_username und admin_password erforderlich",
@@ -1109,6 +1113,34 @@
       "run_started": "Das Embedding von {{column}} wurde gestartet",
       "was_paused": "Das Embedding von {{column}} wurde pausiert",
       "was_resumed": "Das Embedding von {{column}} wurde fortgesetzt"
+    },
+    "entity": {
+      "library_table_source": "Tabelle {{table}} ist eine Bibliothekstabelle, daher kann Spalte {{column}} keine Entitätsquelle sein: Sie enthält keine Datensätze des Begriffs.",
+      "library_grounding_only": "Begriff {{term}} ist nur in Bibliothekstabellen verankert ({{tables}}): Sie enthalten keine Datensätze davon, daher kann er keine Entität sein. Verankern Sie ihn zuerst in einer Tabelle, die seine Datensätze enthält."
+    },
+    "channel": {
+      "already_invited": "{{invitee}} hat bereits eine Einladung zu #{{channel}}",
+      "already_member": "{{invitee}} ist bereits Mitglied von #{{channel}}",
+      "archived": "#{{channel}} ist archiviert und schreibgeschützt",
+      "invitation_not_found": "Sie haben keine offene Kanaleinladung {{invitation}}",
+      "invitee_not_in_org": "{{invitee}} gehört nicht zu dieser Organisation: Ein Kanal lädt nur Personen der eigenen Organisation ein",
+      "name_invalid": "Kein Kanalname: {{name}}. Verwenden Sie Kleinbuchstaben, Ziffern, '-' und '_'",
+      "name_taken": "#{{channel}} existiert bereits",
+      "not_a_member": "{{member}} ist kein Mitglied von #{{channel}}",
+      "not_found": "Es gibt keinen Kanal #{{channel}}",
+      "owner_cannot_be_removed": "Der Eigentümer von #{{channel}} verlässt den Kanal, statt sich selbst zu entfernen",
+      "owner_only": "Nur der Eigentümer von #{{channel}} darf das tun",
+      "parameter_invalid": "Ein Parameter eines Beitrags ist eine Zeichenkette, eine Zahl, ein boolescher Wert oder null",
+      "question_required": "Ein Beitrag nennt seine Frage",
+      "read_only": "#{{channel}} ist schreibgeschützt: Der Eigentümer hat ihn verlassen, und ein Administrator muss einen neuen Eigentümer bestimmen",
+      "role_required": "Nennen Sie die Rolle, mit der die Beiträge gelesen werden",
+      "sign_in_required": "Melden Sie sich an, um Kanäle zu nutzen",
+      "statement_required": "Ein Beitrag enthält die ausgeführte Anweisung"
+    },
+    "reference_library": {
+      "collection_in_use": "Ordner oder Repository {{collection}} wird von {{names}} verwendet",
+      "collection_not_found": "Die Referenzbibliothek enthält keinen Ordner und kein Repository {{collection}}",
+      "scan_running": "{{title}} wird gerade gescannt; scannen Sie es erneut, sobald dieser Scan beendet ist"
     }
   }
 }

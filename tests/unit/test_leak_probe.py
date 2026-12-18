@@ -283,6 +283,27 @@ def test_runtimes_answers_the_ones_kept_after_they_are_served_no_more(monkeypatc
     assert "sbxkeptbytest/prod" not in [k["org"] for k in answer["kept"]]
 
 
+def test_runtimes_answers_the_models_kept_after_a_rebuild_replaced_them(monkeypatch):
+    """REQ-2149: a model in force on no runtime is counted, and the oldest told with its holders."""
+    from provisa.api.app import state
+    from provisa.api.org_runtime import OrgRegistry, OrgRuntime
+
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    registry = OrgRegistry()
+    monkeypatch.setattr(state, "org_registry", registry)
+    runtime = OrgRuntime("rebuiltbytest")
+    registry.set("rebuiltbytest", runtime)
+    client = TestClient(_app())
+    before = client.get("/debug/leak-probe?runtimes=true").json()["old_models"]
+    replaced = [runtime.served_model]
+    with runtime.building():
+        runtime.publish_model()
+    answer = client.get("/debug/leak-probe?runtimes=true").json()
+    assert answer["old_models"] == before + 1 and answer["oldest_model_held_by"]
+    replaced.clear()
+    assert client.get("/debug/leak-probe?runtimes=true").json()["old_models"] == before
+
+
 def test_the_objects_new_since_they_were_marked_are_told_with_what_holds_them(monkeypatch):
     from provisa.core import held_sizes
 
@@ -299,3 +320,126 @@ def test_the_objects_new_since_they_were_marked_are_told_with_what_holds_them(mo
     named = next(t for t in grown["types"] if t.endswith("Entry"))
     assert 4500 < grown["types"][named] <= 5000  # a few are at a freed object's address
     assert any("held_sizes['_entries_of_test']" in chain for chain in grown["held_by"]), grown
+
+
+def test_before_anything_is_marked_nothing_is_grown_however_many_objects_the_process_holds(
+    monkeypatch,
+):
+    """Run 49416069028 (timed out at 300 s): with no mark every object of a long test process
+    counted as grown, and what held a sample of them was walked over its whole heap. No mark, no
+    growth: the answer is bounded by what it answers, not by the size of the process."""
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    heap = [[i, [i]] for i in range(300_000)]
+    collector = leak_probe.gc
+    walked: list[int] = []
+
+    class Collector:
+        collect = staticmethod(collector.collect)
+        get_objects = staticmethod(collector.get_objects)
+        get_referents = staticmethod(collector.get_referents)
+
+        @staticmethod
+        def get_referrers(*objects):
+            walked.append(len(objects))
+            return collector.get_referrers(*objects)
+
+    monkeypatch.setattr(leak_probe, "gc", Collector)
+    grown = TestClient(_app()).get("/debug/leak-probe?objects=grown").json()
+    assert heap and grown == {"types": {}, "held_by": {}}, grown
+    assert walked == []  # no holder is walked
+
+
+def test_a_returned_functions_frame_is_walked_past_to_what_keeps_it():
+    """A frame whose function has returned is no root: the walk ended at one, and told a returned
+    Cypher translation's frame as what held an old model, not what held the frame."""
+    from provisa.core import held_sizes
+
+    class Model:
+        pass
+
+    def _translate(model):
+        surface = model  # noqa: F841 - the frame's variable that holds it
+        try:
+            raise ValueError("refused")
+        except ValueError as refused:
+            return refused
+
+    kept = Model()
+    held_sizes.__dict__["_refusals_of_test"] = [_translate(kept)]
+    try:
+        chain = leak_probe.holders(kept)
+    finally:
+        del held_sizes.__dict__["_refusals_of_test"]
+    assert not chain[-1].startswith("frame "), chain
+    assert "held_sizes['_refusals_of_test']" in chain[-1], chain
+
+
+def test_a_count_answers_each_types_objects_with_no_walk_to_their_holders(monkeypatch):
+    """Two counts taken apart say what grew between them, in the time one pass over the heap takes:
+    a walk to the holders of what grew took minutes of a 30-rebuild test (run 49436095425)."""
+    from provisa.core import held_sizes
+
+    class Entry:
+        pass
+
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    client = TestClient(_app())
+    walked: list[int] = []
+    referrers = leak_probe.gc.get_referrers
+    monkeypatch.setattr(
+        leak_probe.gc, "get_referrers", lambda *o: walked.append(len(o)) or referrers(*o)
+    )
+    before = client.get("/debug/leak-probe?objects=count").json()["types"]
+    monkeypatch.setitem(held_sizes.__dict__, "_entries_of_test", [Entry() for _ in range(5000)])
+    after = client.get("/debug/leak-probe?objects=count").json()["types"]
+    named = next(t for t in after if t.endswith("Entry"))
+    assert after[named] - before.get(named, 0) == 5000
+    assert not walked
+
+
+def test_what_grew_of_one_type_is_traced_from_that_type_alone(monkeypatch):
+    """The lists a rebuild left were outnumbered by the new model's own objects, so an even sample
+    of everything new seldom reached one."""
+    from provisa.core import held_sizes
+
+    class Entry:
+        pass
+
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    client = TestClient(_app())
+    client.get("/debug/leak-probe?objects=grown")
+    client.get("/debug/leak-probe?objects=mark")
+    monkeypatch.setitem(held_sizes.__dict__, "_noise_of_test", [Entry() for _ in range(200_000)])
+    monkeypatch.setitem(held_sizes.__dict__, "_kept_of_test", {"k": [[i] for i in range(1000)]})
+    named = f"{__name__}.test_what_grew_of_one_type_is_traced_from_that_type_alone.<locals>.Entry"
+    grown = client.get(
+        "/debug/leak-probe", params={"objects": "grown", "of_type": "builtins.list"}
+    ).json()
+    assert grown["types"][named] >= 190_000
+    assert any("held_sizes['_kept_of_test']" in chain for chain in grown["held_by"]), grown
+
+
+def test_runtimes_answers_the_after_answer_passes_not_ended(monkeypatch):
+    """REQ-2149: what a build makes after its answer (its role surfaces' warm-up) is the model's in
+    force; a count taken before it ends is not one of what the process keeps."""
+    import asyncio
+
+    from provisa.api import build_after_answer, rebuild_trace
+
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    client = TestClient(_app())
+    before = client.get("/debug/leak-probe?runtimes=true").json()["after_answer_passes"]
+
+    async def step() -> None:
+        return None
+
+    held = build_after_answer.Pass(
+        record=rebuild_trace.AfterAnswer(
+            runtime="passbytest", org_id="passbytest", env="prod", cause="a test", stamps={}
+        ),
+        steps={phase: step for phase in rebuild_trace.AFTER_PHASES},
+    )
+    build_after_answer.publish(held)
+    assert client.get("/debug/leak-probe?runtimes=true").json()["after_answer_passes"] == before + 1
+    asyncio.run(build_after_answer.run(held))
+    assert client.get("/debug/leak-probe?runtimes=true").json()["after_answer_passes"] == before

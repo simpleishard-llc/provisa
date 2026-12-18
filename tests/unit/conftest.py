@@ -88,6 +88,13 @@ def control_plane_template(embedded_postgres):
 
 
 @pytest.fixture
+def no_access_stamps(monkeypatch):
+    """A test whose control plane is a stand-in has no access stamps for a wire sign-in to keep.
+    What a connection does with them is held in test_wire_standing.py, on a control plane."""
+    monkeypatch.setattr("provisa.auth.standing.begin", lambda _state: None)
+
+
+@pytest.fixture
 def exact_decimals(monkeypatch):
     """The setting on (REQ-2171): each decimal of an answer is the string of its exact digits. Off,
     the default, it is the JSON number of them."""
@@ -327,18 +334,14 @@ def _a_deployment_of_one_organization_unless_said():
 
 @pytest.fixture(autouse=True)
 def _redactor_forgets_what_a_test_resolved():
-    """A secret, or an environment value given a credential field (REQ-1557), is matched by
-    central redaction from its first use, for the life of the process. A test's are forgotten
+    """A secret, an environment value given a credential field (REQ-1557) or a credential the
+    server obtained (REQ-2087) is matched by central redaction from its first use. A test's are forgotten
     when it ends, so the value one test resolved is not redacted from another's text."""
     from provisa.security import redaction
 
-    before = {org: dict(values) for org, values in redaction._noted.items()}
+    before = redaction._state
     yield
-    if redaction._noted != before:
-        with redaction._lock:
-            redaction._noted.clear()
-            redaction._noted.update(before)
-            redaction._rebuild()
+    redaction._state = before
 
 
 @pytest.fixture(autouse=True)

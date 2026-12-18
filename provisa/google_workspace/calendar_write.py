@@ -14,7 +14,8 @@ A row written is turned into the Calendar or Tasks call that makes it so, as the
 row names: an INSERT creates, an UPDATE patches what it sets, a DELETE removes. A change to an
 event or its attendees tells the attendees only when the source says so
 (``calendar_send_updates``). A single occurrence of a series is named by the series and the
-occurrence's original start; changing or removing it makes it an exception of the series.
+occurrence's original start (``original_start_at``, or ``original_start_date`` for an all-day
+series); changing or removing it makes it an exception of the series.
 
 Google's Tasks API has no reminder and keeps only the day of a task's due time, so a task
 write of those Microsoft-only columns is refused by name (``canonical_mail``: what Google
@@ -37,7 +38,7 @@ from provisa.federation.mail_write import (
     rfc3339,
 )
 from provisa.google_workspace import calendar_rows as rows
-from provisa.google_workspace.gmail import GmailNotFound
+from provisa.google_workspace.gmail import GmailNotFound, GmailRefused
 from provisa.google_workspace.workspace_api import CALENDAR_URL, TASKS_URL, WorkspaceApi
 
 _SHOW_AS = {"free": "transparent", "busy": "opaque"}
@@ -77,35 +78,52 @@ class GoogleWriter:
         except GmailNotFound:
             return None
 
-    async def _occurrence(self, calendar_id: str, series_id: str, start: Any) -> dict | None:
-        """The occurrence of ``series_id`` that originally starts at ``start``: an exception
-        already made of it, or the occurrence as the series gives it."""
+    async def _occurrence(
+        self, calendar_id: str, series_id: str, original: dict[str, str]
+    ) -> dict | None:
+        """The occurrence of ``series_id`` whose ``originalStartTime`` is ``original``: an
+        exception already made of it, or the occurrence as the series gives it. ``original`` is
+        ``{"dateTime": <RFC 3339>}`` for a timed series and ``{"date": "yyyy-mm-dd"}`` for an
+        all-day one, the form the Events resource gives ``originalStartTime`` in; Google is
+        asked for the instance by that same value."""
+        ((form, value),) = original.items()
+        named = _original_start({"originalStartTime": original}, form)
         try:
-            page = await self.api.call(
-                "GET",
+            async for page in self.api.pages(
                 CALENDAR_URL + f"calendars/{_q(calendar_id)}/events/{_q(series_id)}/instances",
-                params={"originalStart": rfc3339(as_instant(start)), "showDeleted": "true"},
+                {"originalStart": value, "showDeleted": "true"},
                 call="events.instances",
-            )
+            ):
+                for item in page.get("items", []):
+                    if _original_start(item, form) == named:
+                        return item
         except GmailNotFound:
             return None
-        items = page.get("items", [])
-        return items[0] if items else None
+        return None
+
+    def _named_occurrence(self, pins: dict[str, Any]) -> dict[str, str] | None:
+        """The original start a statement names an occurrence by: an instant for a timed
+        series, a day for an all-day one (``originalStartTime.date``)."""
+        if pins.get("original_start_at") is not None:
+            return {"dateTime": str(rfc3339(as_instant(pins["original_start_at"])))}
+        if pins.get("original_start_date") is not None:
+            return {"date": str(as_date(pins["original_start_date"]))}
+        return None
 
     async def find_events(self, pins: dict[str, Any]) -> list[Found]:
+        original = self._named_occurrence(pins)
+        if pins.get("id") is None and (pins.get("series_id") is None or original is None):
+            raise WriteRefused(
+                "a write to events names its event by id, or one occurrence of a series by "
+                "series_id and original_start_at (original_start_date for an all-day series)"
+            )
         found: list[Found] = []
         for calendar_id in await self._calendar_ids(pins):
             if pins.get("id") is not None:
                 item = await self._event(calendar_id, pins["id"])
-            elif pins.get("series_id") is not None and pins.get("original_start_at") is not None:
-                item = await self._occurrence(
-                    calendar_id, pins["series_id"], pins["original_start_at"]
-                )
             else:
-                raise WriteRefused(
-                    "a write to events names its event by id, or one occurrence of a series "
-                    "by series_id and original_start_at"
-                )
+                assert original is not None  # refused above otherwise
+                item = await self._occurrence(calendar_id, pins["series_id"], original)
             if item is None or item.get("status") == "cancelled":
                 continue
             event, _people = rows.event_rows(self.api.account, calendar_id, item)
@@ -130,6 +148,12 @@ class GoogleWriter:
             return [pins["task_list_id"]]
         return [t["id"] for t in await self.api.task_lists()]
 
+    async def _holds_task(self, list_id: str, task_id: str) -> bool:
+        async for page in self.api.tasks(list_id):
+            if any(item["id"] == task_id for item in page):
+                return True
+        return False
+
     async def find_tasks(self, pins: dict[str, Any]) -> list[Found]:
         if pins.get("id") is None:
             raise WriteRefused("a write to tasks names its task by id")
@@ -141,6 +165,13 @@ class GoogleWriter:
                     call="tasks.get",
                 )
             except GmailNotFound:
+                continue
+            except GmailRefused as refused:
+                # Google does not say how it refuses a task asked for in a list that does not
+                # hold it, and a 400 is also what a malformed request gets: the list itself says
+                # which of the two this is.
+                if refused.status != 400 or await self._holds_task(list_id, pins["id"]):
+                    raise
                 continue
             if item.get("deleted"):
                 continue
@@ -175,6 +206,8 @@ class GoogleWriter:
             body["recurrence"] = (
                 [] if text is None else [line for line in text.splitlines() if line]
             )
+            if body["recurrence"]:
+                body.update(_expanded_in(body, current))
         if "reminders" in values:
             reminders = values["reminders"]
             body["reminders"] = json.loads(reminders) if isinstance(reminders, str) else reminders
@@ -304,6 +337,15 @@ class GoogleWriter:
         )
 
 
+def _original_start(item: dict, form: str) -> Any:
+    """``item``'s original start in ``form`` (``dateTime`` or ``date``), comparable across the
+    ways RFC 3339 writes one instant."""
+    value = (item.get("originalStartTime") or {}).get(form)
+    if value is None:
+        return None
+    return as_instant(value) if form == "dateTime" else as_date(value)
+
+
 def _mapped(column: str, value: Any, table: dict[str, str]) -> str:
     if value not in table:
         raise WriteRefused(
@@ -325,6 +367,22 @@ def _attendee(attendee: dict, values: dict[str, Any]) -> dict:
             )
         out["optional"] = kind == "optional"
     return out
+
+
+def _expanded_in(body: dict[str, Any], current: dict | None) -> dict[str, Any]:
+    """The start and end of an event that becomes a series, each with the time zone Google
+    requires of a recurring event and expands it in: the one the event has or, where none is
+    stated, UTC, the zone every instant of a write is in (``rfc3339``). An all-day event has
+    none."""
+    start = body.get("start") or (current or {}).get("start") or {}
+    end = body.get("end") or (current or {}).get("end") or {}
+    if "dateTime" not in start or "dateTime" not in end:
+        return {}
+    zone = start.get("timeZone") or "UTC"
+    return {
+        "start": {**start, "timeZone": zone},
+        "end": {**end, "timeZone": end.get("timeZone") or zone},
+    }
 
 
 def _times(values: dict[str, Any], current: dict | None) -> dict[str, Any]:

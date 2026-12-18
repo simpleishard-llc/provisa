@@ -41,7 +41,7 @@ from provisa.federation.mail_write import Found, MailWriteDriver, WriteRefused, 
 from provisa.google_workspace.calendar_write import GoogleWriter
 from provisa.google_workspace.workspace_api import WorkspaceApi
 from provisa.microsoft365.calendar_write import GraphWriter
-from provisa.microsoft365.graph import Answer, Graph
+from provisa.microsoft365.graph import Answer, Graph, GraphRefused
 from provisa.transpiler.bind_style import TREE
 from tests.bound_statements import authored, bound
 
@@ -470,6 +470,92 @@ async def test_a_microsoft_series_is_written_as_a_graph_pattern():
         "type": "numbered",
         "numberOfOccurrences": 4,
     }
+
+
+#: One occurrence of an all-day weekly series, as Graph lists a series' instances: its original
+#: start is a DateTimeOffset, "always in UTC", all-day or not (event resource, ``originalStart``).
+ALL_DAY_OCCURRENCE = {
+    "id": "o1",
+    "type": "occurrence",
+    "isAllDay": True,
+    "seriesMasterId": "s1",
+    "originalStart": "2026-10-14T00:00:00Z",
+    "start": {"dateTime": "2026-10-14T00:00:00.0000000", "timeZone": "UTC"},
+    "end": {"dateTime": "2026-10-15T00:00:00.0000000", "timeZone": "UTC"},
+}
+
+
+class _SeriesGraph(_Graph):
+    """A series master and its instances in whatever window is asked for."""
+
+    def send(self, method, url, params, headers, body) -> Answer:
+        path = url.split("/v1.0", 1)[1]
+        if method == "GET" and path.endswith("/events/s1/instances"):
+            self.asked.append((method, path, dict(params or {})))
+            return Answer(200, {}, {"value": [ALL_DAY_OCCURRENCE]})
+        return super().send(method, url, params, headers, body)
+
+
+async def test_an_all_day_microsoft_occurrence_is_named_by_its_original_start_at():
+    """Graph states an all-day occurrence's original start as an instant, as it does any other:
+    the row holds it in original_start_at, and a write names the occurrence by it."""
+    stub = _SeriesGraph()
+    events = f"/users/{ADA.replace('@', '%40')}/events"
+    stub.answers[("GET", f"{events}/s1")] = {"id": "s1", "calendar": {"id": "cal1"}}
+    writer = _graph_writer(stub, False)
+    (found,) = await writer.find_events({"series_id": "s1", "original_start_at": "2026-10-14"})
+    assert (found.row["id"], found.row["is_all_day"], found.row["start_date"].isoformat()) == (
+        "o1",
+        True,
+        "2026-10-14",
+    )
+    assert found.row["original_start_at"].isoformat() == "2026-10-14T00:00:00+00:00"
+    assert found.row["original_start_date"] is None
+    with pytest.raises(WriteRefused, match="keeps no original_start_date"):
+        await writer.find_events({"series_id": "s1", "original_start_date": "2026-10-14"})
+
+
+class _TaskGraph(_Graph):
+    """To Do with two task lists, on two pages, as Graph answers: a task asked for in a list
+    that does not hold it is a 400, not a 404."""
+
+    root = f"/users/{ADA.replace('@', '%40')}/todo/lists"
+    refusal = "Parent folder specified does not contain a Task with given Id"
+
+    def send(self, method, url, params, headers, body) -> Answer:
+        path = url.split("/v1.0", 1)[1]
+        self.asked.append((method, path, body))
+        if path == self.root:
+            following = f"https://graph.microsoft.com/v1.0{self.root}?$skip=1"
+            return Answer(200, {}, {"value": [{"id": "l1"}], "@odata.nextLink": following})
+        if path == f"{self.root}?$skip=1":
+            return Answer(200, {}, {"value": [{"id": "l2"}]})
+        if path == f"{self.root}/l2/tasks/t1":
+            return Answer(200, {}, {"id": "t1", "title": "Call", "status": "notStarted"})
+        error = {"code": "invalidRequest", "message": self.refusal}
+        return Answer(400, {}, {"error": error})
+
+
+async def test_a_microsoft_task_is_found_in_whichever_list_holds_it():
+    """A task named by id alone is changed in its own list, whichever of the lists that is."""
+    stub = _TaskGraph()
+    writer = _graph_writer(stub, False)
+    (found,) = await writer.find_tasks({"id": "t1"})
+    assert (found.row["id"], found.row["task_list_id"]) == ("t1", "l2")
+    await writer.update_task(found.handle, {"status": "done"})
+    assert stub.asked[-1] == ("PATCH", f"{stub.root}/l2/tasks/t1", {"status": "completed"})
+
+
+async def test_a_microsoft_task_not_in_the_list_named_is_no_row():
+    writer = _graph_writer(_TaskGraph(), False)
+    assert await writer.find_tasks({"id": "t1", "task_list_id": "l1"}) == []
+
+
+async def test_any_other_refusal_of_a_microsoft_task_is_raised():
+    stub = _TaskGraph()
+    stub.refusal = "Invalid request payload."
+    with pytest.raises(GraphRefused, match="Invalid request payload"):
+        await _graph_writer(stub, False).find_tasks({"id": "t1", "task_list_id": "l1"})
 
 
 async def test_a_microsoft_task_reminder_turns_the_reminder_on():

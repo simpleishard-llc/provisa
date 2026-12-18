@@ -67,10 +67,10 @@ class DuckStore:
         return exp.Table(db=exp.to_identifier(schema_name, quoted=True))
 
     async def run(self, statement: exp.Expr) -> None:
-        self.db.execute(transpile(statement, "duckdb", generated=False))
+        self.db.cursor().execute(transpile(statement, "duckdb", generated=False))
 
     async def read(self, statement: exp.Expr) -> list[tuple]:
-        return self.db.execute(transpile(statement, "duckdb", generated=False)).fetchall()
+        return self.db.cursor().execute(transpile(statement, "duckdb", generated=False)).fetchall()
 
 
 async def _stub_embed(texts: list[str]) -> list[list[float]]:
@@ -115,7 +115,7 @@ def _caller(visible: set[str], *, links: list[tuple] = ()) -> tuple[list[str], o
 
     async def read(sql: str) -> list[tuple]:
         sent.append(sql)
-        return db.execute(transpile(sql, "duckdb", generated=False)).fetchall()
+        return db.cursor().execute(transpile(sql, "duckdb", generated=False)).fetchall()
 
     return sent, read
 
@@ -146,6 +146,7 @@ def _column(state: str = "plain", link: LinkRef | None = None) -> SearchColumn:
         column_sql=_col("body"),
         key_sql=(_col("id"),),
         state=state,  # type: ignore[arg-type]
+        source="s",
         link=link,
     )
 
@@ -322,6 +323,11 @@ def runtime(monkeypatch):
     states = {(9, "text"): "masked"}
     monkeypatch.setattr(scope, "load_targets", load_targets)
     monkeypatch.setattr(text_runtime, "declared_keys", declared_keys)
+
+    async def no_library(_conn):
+        return {}
+
+    monkeypatch.setattr(text_runtime, "library_tables", no_library)
     monkeypatch.setattr(
         column_state_mod, "column_state", lambda gov, tid, col: states.get((tid, col), "plain")
     )
@@ -519,6 +525,7 @@ class TestSearchPage:
         assert await search_scope(state, "analyst") == {
             "vectorModel": True,
             "tagged": True,
+            "documents": False,
             "columns": [
                 {
                     "tableId": 7,
@@ -546,6 +553,7 @@ class TestSearchPage:
         assert await search_scope(state, "analyst") == {
             "vectorModel": False,
             "tagged": False,
+            "documents": False,
             "columns": [],
         }
 
@@ -586,11 +594,12 @@ class TestSearchPage:
         from pathlib import Path
 
         from provisa.vector.text_runtime import KEY_UNREADABLE, KEYLESS, MASKED
+        from provisa.vector.text_search import FAILED, NOT_READY, TOO_SLOW
 
         words = (
             Path(__file__).resolve().parents[2] / "provisa-ui/src/api/searchText.ts"
         ).read_text()
-        for reason in (KEYLESS, KEY_UNREADABLE, MASKED):
+        for reason in (KEYLESS, KEY_UNREADABLE, MASKED, FAILED, TOO_SLOW, NOT_READY):
             assert f'"{reason}"' in words
 
 

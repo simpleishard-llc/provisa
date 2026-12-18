@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from provisa.compiler.rls import rule_text
+from provisa.core.domain_policy import without_key_marks
 
 
 log = logging.getLogger(__name__)
@@ -116,6 +117,7 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
     the row cap -- so the SQL shown is the SQL that runs, refused where the run would be."""
     from provisa.compiler.sql_rewrite import lowered_to_catalog_physical
     from provisa.core.request_context import current_session_vars
+    from provisa.mv.exactness import held_on, holds_special
     from provisa.mv.view_reinject import reinject
     from provisa.pgwire._pipeline import _compiled_for_session, _govern_compiled
 
@@ -137,7 +139,9 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
     # The view the pipeline's optimize stage would read in place of the governed statement
     # (pgwire._pipeline._view_answering): shown as the view's catalog among the sources.
     lowered = lowered_to_catalog_physical(governed.governed_tree.copy(), ctx)
-    hit = reinject(lowered, fresh_mvs, ctx)
+    hit = reinject(lowered, fresh_mvs, ctx, held=held_on(state, ctx))
+    if hit is not None and await holds_special(hit, state):
+        hit = None
     mv_applied = hit is not None
     if hit is not None:
         compiled.sources = {hit.mv.target_catalog}
@@ -160,6 +164,7 @@ def _decide_transpile(  # REQ-066, REQ-067, REQ-068, REQ-152, REQ-229, REQ-030
     from provisa.transpiler.router import Route, decide_route
     from provisa.core import source_indexes
     from provisa.transpiler.nested_reads import mark_indexes, mark_values
+    from provisa.transpiler.null_order import mark_required
     from provisa.transpiler.transpile import transpile
     from provisa.federation.typed_transpile import direct_engine_kind
 
@@ -187,10 +192,14 @@ def _decide_transpile(  # REQ-066, REQ-067, REQ-068, REQ-152, REQ-229, REQ-030
     )
     direct_sql = (
         transpile(
-            # REQ-2404: each nested read is stated by the indexes its table has at the source.
-            mark_values(
-                mark_indexes(tree, source_indexes.of_source(state, decision.source_id)),
-                source_indexes.values_of(state, decision.source_id),
+            # REQ-2404: each nested read is stated by the indexes its table has at the source, and
+            # a key its source never holds a null in is ordered by alone.
+            mark_required(
+                mark_values(
+                    mark_indexes(tree, source_indexes.of_source(state, decision.source_id)),
+                    source_indexes.values_of(state, decision.source_id),
+                ),
+                source_indexes.required_of(state, decision.source_id),
             ),
             decision.dialect,
             generated=True,
@@ -438,13 +447,14 @@ async def _compile_on_surface(
 
         results.append(
             {
-                "sql": compiled.sql,
-                "semantic_sql": semantic_sql_str,
+                # REQ-039: no internal name leaves in a statement shown.
+                "sql": without_key_marks(compiled.sql),
+                "semantic_sql": without_key_marks(semantic_sql_str),
                 # REQ-913: the tree semantic_sql is written from, for in-process checks (the NL
                 # loop's group-by check); never serialized, the client is given semantic_sql.
                 "semantic_tree": semantic_tree,
-                "engine_sql": engine_sql,
-                "direct_sql": direct_sql,
+                "engine_sql": None if engine_sql is None else without_key_marks(engine_sql),
+                "direct_sql": None if direct_sql is None else without_key_marks(direct_sql),
                 "route": decision.route.value,
                 "route_reason": decision.reason,
                 "sources": list(compiled.sources),

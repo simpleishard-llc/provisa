@@ -82,6 +82,10 @@
         "label": "Geheugenlimiet van de DuckDB-engine",
         "help": "Het meeste geheugen dat een DuckDB-engine van deze implementatie mag gebruiken. Daarboven wijkt een query uit naar schijf of wordt geweigerd. Niet ingesteld: de eigen limiet van DuckDB, het grootste deel van het geheugen van de host."
       },
+      "pg_fdw_fetch_size": {
+        "label": "Ophaalgrootte van de PostgreSQL-engine",
+        "help": "Hoeveel rijen de PostgreSQL-engine per retour uit een PostgreSQL-bron leest (fetch_size van postgres_fdw). Een grotere waarde leest een grote tabel in minder retours en houdt tijdens het lezen meer rijen in het geheugen. Gaat in wanneer Provisa opnieuw start."
+      },
       "ready_timeout": {
         "label": "Gereedheids-timeout van de engine",
         "help": "Hoelang het opstarten wacht tot de federatie-engine gereed is voordat het mislukt."
@@ -874,7 +878,7 @@
     "config": {
       "reload_interval": {
         "label": "Herlaadinterval van instellingen",
-        "help": "Hoe vaak elke worker controleert of het model of een instelling is gewijzigd, en die zo nodig herlaadt. Een wijziging in één worker bereikt de andere binnen deze tijd."
+        "help": "Hoe vaak elke worker controleert of het model of een instelling is gewijzigd, en die zo nodig herlaadt. Een wijziging in één worker bereikt de andere binnen deze tijd. De definitie van een rol en de rijfilters ervan horen bij het model. Een gewijzigde roltoewijzing, een gewijzigd lidmaatschap, account of token geldt binnen 5 seconden, ongeacht deze instelling."
       }
     },
     "hot_tables": {
@@ -933,6 +937,12 @@
           "on": "Als u exacte decimalen inschakelt, wordt elke decimaal als tekenreeks verzonden. Clients die getallen verwachten moeten ze omzetten, antwoorden zijn groter en geneste waarden kosten meer werk om te schrijven.",
           "off": "Als u exacte decimalen uitschakelt, wordt elke decimaal als getal verzonden. De verzonden cijfers zijn nog steeds exact, maar een client die getallen als double leest, zoals JavaScript, rondt af na ongeveer 15 cijfers."
         }
+      }
+    },
+    "search": {
+      "text_time_limit": {
+        "label": "Tijdslimiet voor tekst zoeken",
+        "help": "Hoelang een tekstzoekopdracht via SQL of MCP mag duren om haar ene gerangschikte antwoord te geven. Een database die dan nog niet heeft geantwoord, wordt genoemd als niet doorzocht. De zoekpagina toont de resultaten van elke database zodra die klaar is en gebruikt deze limiet niet."
       }
     }
   }

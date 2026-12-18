@@ -38,8 +38,11 @@ def test_a_runtime_served_no_more_leaves_nothing_of_its_lists_in_any_cache():
     ]
     commands = {"total": {"name": "total", "impl_kind": "sql"}}
     runtime = OrgRuntime(org_id="sbxlists")
-    runtime.served_model.tables = tables
-    runtime.served_model.tracked_functions = commands
+    # Put in force as a build puts them: a list sitting where one forgotten before did is kept.
+    with runtime.building():
+        runtime.tables = tables
+        runtime.tracked_functions = commands
+        runtime.publish_model()
     registry = OrgRegistry()
     registry.set("sbxlists", runtime)
 

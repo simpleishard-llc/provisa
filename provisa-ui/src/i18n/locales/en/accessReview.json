@@ -1,7 +1,7 @@
 {
   "accessReview": {
     "heading": "Access review",
-    "help": "Each review lists every member's role grant with its entitlements and last use, grouped by domain. The owner of each domain confirms or revokes each row and says why. A revocation removes the grant at once.",
+    "help": "Each review lists every member's role grant with its entitlements and last use, grouped by domain. The owner of each domain confirms or revokes each row and says why. A revocation is recorded at once and holds for new requests within 5 seconds.",
     "scheduleLabel": "Review schedule",
     "scheduleHint": "Cron in UTC: minute hour day month weekday. Empty: no scheduled review.",
     "scheduleSaved": "Review schedule saved",
@@ -34,7 +34,7 @@
     "revoke": "Revoke",
     "prompt": {
       "confirmed": "Confirm {{member}}'s {{role}} grant in {{domain}}.",
-      "revoked": "Revoke {{member}}'s {{role}} grant in {{domain}}. It is removed at once."
+      "revoked": "Revoke {{member}}'s {{role}} grant in {{domain}}. It is recorded at once and holds for new requests within 5 seconds."
     },
     "reasonLabel": "Reason",
     "reasonHint": "Why you confirm or revoke this access. It is recorded with your decision.",

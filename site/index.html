@@ -48,185 +48,131 @@
   <main id="main">
     <!-- Hero -->
     <section class="hero">
-      <div class="container hero-inner">
-        <h1 class="hero-hook" aria-live="polite">
-          <span class="hook-rotate">
-            <span class="hook-pair is-active" aria-hidden="false"><a class="hook-link" href="/start/ai-access"><strong>Connect Postgres, Snowflake and Salesforce.<br />Query with SQL, GraphQL or your AI agent.<br />In 5 minutes.</strong></a></span>
-            <span class="hook-pair" aria-hidden="true"><a class="hook-link" href="/start/app-backends"><strong>Connect Postgres, MongoDB and Salesforce.<br />Query with GraphQL from your app.<br />In 5 minutes.</strong></a></span>
-            <span class="hook-pair" aria-hidden="true"><a class="hook-link" href="/start/bi-across-sources"><strong>Connect Postgres, Snowflake and Google Sheets.<br />Query with SQL from Tableau.<br />In 5 minutes.</strong></a></span>
-            <span class="hook-pair" aria-hidden="true"><a class="hook-link" href="/start/data-science"><strong>Connect Postgres, Elasticsearch and Kafka.<br />Query with Python or Arrow Flight.<br />In 5 minutes.</strong></a></span>
-          </span>
-        </h1>
-        <p class="lead">
-          Provisa is a data control plane: a compiler and runtime that turns the components you already have into a vendor-neutral data fabric with an AI Context layer. Declare
-          your sources, relationships and access rules once, and every tool, from psql and
-          Tableau to GraphQL and your AI agent, gets the same data under the same rules.
-        </p>
-        <ul class="ticks hero-points">
-          <li>No hand-coded APIs</li>
-          <li>No data pipeline scripts</li>
-          <li>Access rules in one place</li>
-          <li>Agents grounded in your policies</li>
-          <li>Works with your build systems</li>
-          <li>Tag issues and work them together</li>
-        </ul>
-        <div class="hero-actions">
-          <a class="btn btn-primary" href="https://cloud.provisa.dev/demos/starthere" target="_blank" rel="noopener">Live Demo</a>
-          <a class="btn btn-ghost" href="#download">Download</a>
+      <div class="container hero-split">
+        <div class="hero-copy">
+          <h1>
+            <a class="hook-link" href="/start/ai-access">
+              <span>Connect Postgres, Snowflake and Salesforce.</span>
+              <span>Query with SQL, GraphQL or your AI agent.</span>
+              <span>In 5 minutes.</span>
+            </a>
+          </h1>
+          <p class="lead">
+            You should be free to choose your databases, your engine and your tools, and to change
+            your mind. Describe your data and its access rules once. Every tool you use gets the
+            same data under the same rules.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="https://cloud.provisa.dev/demos/starthere" target="_blank" rel="noopener">Open the live demo</a>
+            <a class="btn btn-ghost" href="#download">Download</a>
+          </div>
+          <p class="hero-note">The demo needs no login.</p>
         </div>
-        <p class="hero-try">
-          <span class="hero-try-lead">No login needed.</span>
-          <a class="hero-try-cta" href="https://sandbox.provisa.dev/register?invite=eca0374b-fce8-45bd-8347-5f9d6e7931c3" target="_blank" rel="noopener">Use your own data instead</a>
-        </p>
 
-        <div class="proto">
-          <div class="hero-terminal">
-            <div class="proto-bar">
-              <div class="term-dots" aria-hidden="true"><span></span><span></span><span></span></div>
-              <div class="proto-tabs" role="tablist" aria-label="Query language and wire protocol">
-                <button class="proto-tab is-active" role="tab" id="tab-sql" aria-controls="panel-sql" aria-selected="true" tabindex="0">
-                  <span class="proto-lang">SQL</span><span class="proto-wire">pgwire</span>
-                </button>
-                <button class="proto-tab" role="tab" id="tab-graphql" aria-controls="panel-graphql" aria-selected="false" tabindex="-1">
-                  <span class="proto-lang">GraphQL</span><span class="proto-wire">HTTP</span>
-                </button>
-                <button class="proto-tab" role="tab" id="tab-cypher" aria-controls="panel-cypher" aria-selected="false" tabindex="-1">
-                  <span class="proto-lang">Cypher</span><span class="proto-wire">Bolt</span>
-                </button>
-                <button class="proto-tab" role="tab" id="tab-rest" aria-controls="panel-rest" aria-selected="false" tabindex="-1">
-                  <span class="proto-lang">REST</span><span class="proto-wire">OpenAPI</span>
-                </button>
-                <button class="proto-tab" role="tab" id="tab-grpc" aria-controls="panel-grpc" aria-selected="false" tabindex="-1">
-                  <span class="proto-lang">gRPC</span><span class="proto-wire">HTTP/2</span>
-                </button>
-                <button class="proto-tab" role="tab" id="tab-python" aria-controls="panel-python" aria-selected="false" tabindex="-1">
-                  <span class="proto-lang">Python</span><span class="proto-wire">Flight</span>
-                </button>
-                <button class="proto-tab" role="tab" id="tab-odata" aria-controls="panel-odata" aria-selected="false" tabindex="-1">
-                  <span class="proto-lang">OData</span><span class="proto-wire">v4</span>
-                </button>
-                <button class="proto-tab" role="tab" id="tab-mcp" aria-controls="panel-mcp" aria-selected="false" tabindex="-1">
-                  <span class="proto-lang">MCP</span><span class="proto-wire">tools</span>
-                </button>
-              </div>
+        <div class="hero-stage">
+          <a class="stage-shot" href="https://cloud.provisa.dev/demos/agentdata" target="_blank" rel="noopener">
+            <img src="/assets/hero-governed-sql.684993fa0c.png" width="776" height="352" alt="Provisa showing the statement an agent sent and the statement that ran for its role, with the email masked and a row filter added. Opens the live demo." />
+          </a>
+          <div class="stage-query">
+            <div class="proto-tabs" role="tablist" aria-label="Query language">
+              <button class="proto-tab is-active" role="tab" id="tab-sql" aria-controls="panel-sql" aria-selected="true" tabindex="0">SQL</button>
+              <button class="proto-tab" role="tab" id="tab-graphql" aria-controls="panel-graphql" aria-selected="false" tabindex="-1">GraphQL</button>
+              <button class="proto-tab" role="tab" id="tab-cypher" aria-controls="panel-cypher" aria-selected="false" tabindex="-1">Cypher</button>
+              <button class="proto-tab" role="tab" id="tab-rest" aria-controls="panel-rest" aria-selected="false" tabindex="-1">REST</button>
+              <button class="proto-tab" role="tab" id="tab-grpc" aria-controls="panel-grpc" aria-selected="false" tabindex="-1">gRPC</button>
+              <button class="proto-tab" role="tab" id="tab-python" aria-controls="panel-python" aria-selected="false" tabindex="-1">Python</button>
+              <button class="proto-tab" role="tab" id="tab-odata" aria-controls="panel-odata" aria-selected="false" tabindex="-1">OData</button>
+              <button class="proto-tab" role="tab" id="tab-mcp" aria-controls="panel-mcp" aria-selected="false" tabindex="-1">AI agent</button>
             </div>
-
             <div class="proto-panel" role="tabpanel" id="panel-sql" aria-labelledby="tab-sql">
-              <pre><code><span class="c-comment"># psql talks to Provisa as if it were Postgres, on port 5439</span>
+              <pre><code><span class="c-comment"># psql, Tableau or any Postgres driver</span>
 <span class="c-cmd">psql</span> <span class="c-flag">-h</span> localhost <span class="c-flag">-p</span> 5439 <span class="c-flag">-U</span> analyst
 
-<span class="c-comment"># One SQL query, joined across Postgres, Mongo, and Elasticsearch</span>
-<span class="c-kw">SELECT</span> c.name, o.total, t.trace_id
+<span class="c-kw">SELECT</span> c.name, c.email, o.total
 <span class="c-kw">FROM</span> customers c
-<span class="c-kw">JOIN</span> orders o   <span class="c-kw">ON</span> o.customer_id = c.id
-<span class="c-kw">JOIN</span> queries t  <span class="c-kw">ON</span> t.actor = c.email
-<span class="c-kw">WHERE</span> o.total &gt; 1000;</code></pre>
+<span class="c-kw">JOIN</span> orders o <span class="c-kw">ON</span> o.customer_id = c.id;</code></pre>
             </div>
-
             <div class="proto-panel" role="tabpanel" id="panel-graphql" aria-labelledby="tab-graphql" hidden>
-              <pre><code><span class="c-comment"># The per-role schema, over plain HTTP</span>
+              <pre><code><span class="c-comment"># Plain HTTP, with relationships as fields</span>
 <span class="c-cmd">POST</span> https://provisa.internal<span class="c-flag">/graphql</span>
 
-<span class="c-comment"># The same question, with relationships as fields</span>
-<span class="c-kw">query</span> BigOrders {
-  orders(where: { total: { gt: <span class="c-str">1000</span> } }) {
-    total
-    customers { name email }
-    queries   { trace_id }
-  }
+<span class="c-kw">query</span> {
+  orders { total customers { name email } }
 }</code></pre>
             </div>
-
             <div class="proto-panel" role="tabpanel" id="panel-cypher" aria-labelledby="tab-cypher" hidden>
-              <pre><code><span class="c-comment"># Neo4j Browser and the official drivers, over Bolt</span>
-<span class="c-cmd">bolt</span>://localhost:7687   <span class="c-comment"># database: provisa_analyst</span>
+              <pre><code><span class="c-comment"># Neo4j Browser and the official drivers</span>
+<span class="c-cmd">bolt</span>://localhost:7687
 
-<span class="c-comment"># The same question, with sources as labels and relationships as edges</span>
 <span class="c-kw">MATCH</span> (c:Customer)-[:PLACED]-&gt;(o:Order)
-<span class="c-kw">MATCH</span> (c)-[:RAN]-&gt;(t:Query)
-<span class="c-kw">WHERE</span> o.total &gt; <span class="c-str">1000</span>
-<span class="c-kw">RETURN</span> c.name, o.total, t.trace_id</code></pre>
+<span class="c-kw">RETURN</span> c.name, c.email, o.total</code></pre>
             </div>
-
             <div class="proto-panel" role="tabpanel" id="panel-rest" aria-labelledby="tab-rest" hidden>
-              <pre><code><span class="c-comment"># The endpoints are generated from the model, so there's no new language</span>
-<span class="c-cmd">curl</span> <span class="c-flag">-G</span> https://provisa.internal<span class="c-flag">/data/jsonapi/orders</span> \
-  <span class="c-flag">-H</span> <span class="c-str">"Authorization: Bearer $TOKEN"</span> \
-  <span class="c-flag">-d</span> <span class="c-str">'filter[total][gt]=1000'</span> <span class="c-flag">-d</span> <span class="c-str">'include=customers'</span>
-
-<span class="c-comment"># The same question, returning JSON with related rows sideloaded</span>
-{ <span class="c-str">"data"</span>: [ { <span class="c-str">"type"</span>: <span class="c-str">"orders"</span>, <span class="c-str">"attributes"</span>: { <span class="c-str">"total"</span>: 1420 } } ],
-  <span class="c-str">"included"</span>: [ { <span class="c-str">"type"</span>: <span class="c-str">"customers"</span>, <span class="c-str">"attributes"</span>: { <span class="c-str">"name"</span>: <span class="c-str">"Acme"</span> } } ] }
-
-<span class="c-comment"># The spec is generated too, so you can point a client generator at it</span>
-<span class="c-cmd">curl</span> https://provisa.internal<span class="c-flag">/data/jsonapi/openapi.json</span></code></pre>
+              <pre><code><span class="c-comment"># JSON:API, with a generated OpenAPI spec</span>
+<span class="c-cmd">curl</span> <span class="c-flag">-G</span> \
+  https://provisa.internal<span class="c-flag">/data/jsonapi/orders</span> \
+  -H <span class="c-str">"Authorization: Bearer $TOKEN"</span> \
+  -d <span class="c-str">'include=customers'</span></code></pre>
             </div>
-
             <div class="proto-panel" role="tabpanel" id="panel-grpc" aria-labelledby="tab-grpc" hidden>
-              <pre><code><span class="c-comment"># A .proto generated from your schema, with typed RPCs per table</span>
-<span class="c-cmd">grpcurl</span> <span class="c-flag">-d</span> <span class="c-str">'{"total_gt": 1000}'</span> provisa.internal:443 \
-  <span class="c-flag">provisa.orders.OrdersService/Query</span>
+              <pre><code><span class="c-comment"># Typed RPCs from a generated .proto</span>
+<span class="c-cmd">grpcurl</span> provisa.internal:443 \
+  provisa.orders.OrdersService/Query
 
-<span class="c-comment"># The same question, with a typed response, so the schema can't drift</span>
 <span class="c-kw">message</span> Order {
-  <span class="c-kw">string</span> id = 1;
-  <span class="c-kw">double</span> total = 2;
+  double total = 2;
   Customer customer = 3;
-  <span class="c-kw">repeated</span> Query queries = 4;
 }</code></pre>
             </div>
-
             <div class="proto-panel" role="tabpanel" id="panel-python" aria-labelledby="tab-python" hidden>
-              <pre><code><span class="c-comment"># A notebook or a script, with rows streamed over Arrow Flight</span>
-<span class="c-cmd">pip</span> install provisa-client
-
-<span class="c-comment"># The same question, answered as a pandas DataFrame</span>
+              <pre><code><span class="c-comment"># A pandas DataFrame, over Arrow Flight</span>
 <span class="c-kw">import</span> provisa_client
-
-df = provisa_client.query(<span class="c-str">"""
-    SELECT c.name, o.total, t.trace_id
-    FROM customers c
-    JOIN orders o   ON o.customer_id = c.id
-    JOIN queries t  ON t.actor = c.email
-    WHERE o.total &gt; 1000
-"""</span>, role=<span class="c-str">"analyst"</span>)</code></pre>
+df = provisa_client.query(<span class="c-str">"""</span>
+<span class="c-str">  SELECT c.name, c.email, o.total</span>
+<span class="c-str">  FROM customers c</span>
+<span class="c-str">  JOIN orders o ON o.customer_id = c.id</span>
+<span class="c-str">"""</span>, role=<span class="c-str">"analyst"</span>)</code></pre>
             </div>
-
             <div class="proto-panel" role="tabpanel" id="panel-odata" aria-labelledby="tab-odata" hidden>
-              <pre><code><span class="c-comment"># Excel and Power BI read it as an OData feed, with no driver to install</span>
+              <pre><code><span class="c-comment"># Excel and Power BI, no driver to install</span>
 <span class="c-cmd">GET</span> https://provisa.internal<span class="c-flag">/data/odata/orders</span>
-    ?<span class="c-flag">$filter</span>=total gt <span class="c-str">1000</span>&amp;<span class="c-flag">$expand</span>=customers
-
-<span class="c-comment"># The same question, with related rows nested under the order</span>
-{ <span class="c-str">"@odata.context"</span>: <span class="c-str">"https://provisa.internal/data/odata/$metadata#orders"</span>,
-  <span class="c-str">"value"</span>: [ { <span class="c-str">"total"</span>: 1420, <span class="c-str">"customers"</span>: { <span class="c-str">"name"</span>: <span class="c-str">"Acme"</span> } } ] }
-
-<span class="c-comment"># The role's entity sets and types, generated from the model</span>
-<span class="c-cmd">GET</span> https://provisa.internal<span class="c-flag">/data/odata/$metadata</span></code></pre>
+  ?<span class="c-flag">$expand</span>=customers</code></pre>
             </div>
-
             <div class="proto-panel" role="tabpanel" id="panel-mcp" aria-labelledby="tab-mcp" hidden>
-              <pre><code><span class="c-comment"># Claude, Cursor or your own agent, over stdio or Streamable HTTP</span>
-<span class="c-cmd">tools</span>  list_schemas  list_tables  describe_table  search_terms  run_sql
-
-<span class="c-comment"># The same question, as the agent's tool call</span>
-<span class="c-flag">run_sql</span>({ <span class="c-str">"sql"</span>: <span class="c-str">"SELECT c.name, o.total, t.trace_id
-                   FROM customers c
-                   JOIN orders o   ON o.customer_id = c.id
-                   JOIN queries t  ON t.actor = c.email
-                   WHERE o.total &gt; 1000"</span> })
-
-<span class="c-comment"># The token maps to a role, so the agent gets that role's rows, a page at a time</span>
-{ <span class="c-str">"rows"</span>: [ { <span class="c-str">"name"</span>: <span class="c-str">"Acme"</span>, <span class="c-str">"total"</span>: 1420, <span class="c-str">"trace_id"</span>: <span class="c-str">"7f3a"</span> } ],
-  <span class="c-str">"total_rows"</span>: 1, <span class="c-str">"truncated"</span>: false }</code></pre>
+              <pre><code><span class="c-comment"># Claude, Cursor or your own agent, over MCP</span>
+<span class="c-cmd">run_sql</span>({
+  <span class="c-str">"sql"</span>: <span class="c-str">"SELECT c.name, c.email, o.total</span>
+<span class="c-str">    FROM customers c</span>
+<span class="c-str">    JOIN orders o ON o.customer_id = c.id"</span>
+})</code></pre>
             </div>
           </div>
-
-          <p class="proto-note">
-            Every tab queries the same model. <strong>RLS, masking and approval are already applied</strong>, whichever one you pick.
-          </p>
+          <div class="stage-result">
+            <p>Role <strong>finance</strong></p>
+            <table aria-label="Rows returned to the finance role">
+              <tr><td>Acme</td><td>ap@acme.com</td><td>1420</td></tr>
+              <tr><td>Globex</td><td>ar@globex.com</td><td>2310</td></tr>
+              <tr><td>Initech</td><td>ap@initech.com</td><td>1180</td></tr>
+            </table>
+          </div>
+          <div class="stage-result">
+            <p>Role <strong>support_emea</strong></p>
+            <table aria-label="Rows returned to the support_emea role">
+              <tr><td>Acme</td><td><mark>***@acme.com</mark></td><td>1420</td></tr>
+            </table>
+            <p>Same query. One row allowed, email masked.</p>
+          </div>
         </div>
+      </div>
+    </section>
 
+    <!-- What Provisa is, in the words REQ-2388 fixes -->
+    <section class="definition">
+      <div class="container">
+        <p>
+          Provisa is a data control plane: a compiler and runtime that turns the components you
+          already have into a vendor-neutral data fabric with an AI Context layer.
+        </p>
       </div>
     </section>
 
@@ -544,24 +490,6 @@ df = provisa_client.query(<span class="c-str">"""
     </div>
   </footer>
 
-  <script>
-    // Hero hook rotation — plain CSS/JS, no libraries. Respects prefers-reduced-motion.
-    (function () {
-      const pairs = Array.from(document.querySelectorAll('.hook-pair'));
-      if (pairs.length < 2) return;
-      const mql = window.matchMedia('(prefers-reduced-motion: reduce)');
-      if (mql.matches) return; // leave first pair visible; no animation
-      let current = 0;
-      function next() {
-        pairs[current].classList.remove('is-active');
-        pairs[current].setAttribute('aria-hidden', 'true');
-        current = (current + 1) % pairs.length;
-        pairs[current].classList.add('is-active');
-        pairs[current].setAttribute('aria-hidden', 'false');
-      }
-      setInterval(next, 4000);
-    })();
-  </script>
   <script>
     // Shrink the nav once the page scrolls; respects reduced-motion by being CSS-driven.
     const nav = document.getElementById('nav');

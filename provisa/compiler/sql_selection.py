@@ -749,7 +749,7 @@ def numbered_distinct(
 
 
 #: The longest ordered list whose limit is written in its statement (:func:`_kept_rows`).
-_STATED_LIMIT = 1000
+STATED_LIMIT = 1000
 
 
 def _kept_rows(
@@ -759,7 +759,7 @@ def _kept_rows(
     default), its offset and its distinct_on. A to-one keeps one row. The values of a field that
     chooses its rows by more than a limit are bound, as a paged list's change with each read.
 
-    REQ-2404: but the limit of a list that is only ordered, of at most ``_STATED_LIMIT`` rows, is
+    REQ-2404: but the limit of a list that is only ordered, of at most ``STATED_LIMIT`` rows, is
     written in the statement. PostgreSQL takes a bound limit for a tenth of the rows, so it plans a
     short list again on every read; told the limit, it keeps one plan. A longer list's plan depends
     on its parent, and a filtered one's first plans can be slow ones, which each limit would pay."""
@@ -767,7 +767,7 @@ def _kept_rows(
 
     def value(name: str) -> exp.Expr:
         number = _extract_non_negative_int(args[name], name)
-        short = name == "limit" and number <= _STATED_LIMIT
+        short = name == "limit" and number <= STATED_LIMIT
         stated = not chosen or (short and chosen == {"order_by"} and "where" not in args)
         return exp.Literal.number(number) if stated else param(collector, number)
 
@@ -787,6 +787,56 @@ def _kept_rows(
     if "distinct_on" in args:
         kept.append(exp.EQ(this=col(READ_FIRST), expression=exp.Literal.number(1)))
     return kept
+
+
+#: Floating point types, as a source registers them.
+_FLOATING = frozenset({"real", "float", "float4", "float8", "double", "double precision"})
+#: The types a floating point value equals two of where they differ: a double equals every bigint
+#: and every decimal it rounds to.
+_ROUNDED = frozenset(
+    {
+        "tinyint",
+        "smallint",
+        "int2",
+        "integer",
+        "int",
+        "int4",
+        "bigint",
+        "int8",
+        "decimal",
+        "numeric",
+    }
+)
+
+
+def _compared_once(
+    inner: exp.Expr, outer: exp.Expr, join_meta: JoinMeta
+) -> tuple[exp.Expr, exp.Expr]:
+    """A grouped read's key and the parent's value it equals, each a double where the other is
+    one and it is a whole number or a decimal (REQ-2404): every engine compares the two as
+    doubles, and grouped by its own type two keys that differ would each equal one parent's value,
+    which would be answered twice. Grouped as the two compare, each value is one group."""
+    kinds = {
+        t.lower().split("(")[0].strip()
+        for t in (join_meta.target_column_type, join_meta.source_column_type)
+    }
+    if not (
+        isinstance(inner, exp.Column)
+        and isinstance(outer, exp.Column)
+        and kinds & _FLOATING
+        and kinds & _ROUNDED
+    ):
+        return inner, outer
+    return (
+        _as_double(inner, join_meta.target_column_type),
+        _as_double(outer, join_meta.source_column_type),
+    )
+
+
+def _as_double(side: exp.Expr, column_type: str) -> exp.Expr:
+    if column_type.lower().split("(")[0].strip() in _FLOATING:
+        return side
+    return exp.Cast(this=side, to=exp.DataType.build("DOUBLE"))
 
 
 def grouped_read(
@@ -835,7 +885,7 @@ def grouped_read(
         from_joins = hop.from_joins()
         keys = [(inner.copy(), outer.copy()) for inner, outer in hop.source_keys]
     else:
-        keys = [(tgt_expr, src_expr)]
+        keys = [_compared_once(tgt_expr, src_expr, join_meta)]
     # REQ-2174: the field's where keeps the target's rows the read groups, as the lateral join
     # applied it; the target's columns are read under its alias (beside the junction and the
     # reads nested in it), and a relationship's condition is an EXISTS correlated with them.

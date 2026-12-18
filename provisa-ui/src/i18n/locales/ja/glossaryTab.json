@@ -293,6 +293,7 @@
     "noTermEdge": "用語エッジなし",
     "rejectEdge": "却下",
     "rejectedEdges": "却下済み",
-    "restoreEdge": "復元"
+    "restoreEdge": "復元",
+    "definedTitle": "定義箇所"
   }
 }

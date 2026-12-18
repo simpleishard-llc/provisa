@@ -208,7 +208,7 @@ test("sharepoint connector: add source and verify calendar list is available", a
   await page.locator('[data-testid="register-table-schema-select"]').selectOption(SCHEMA);
 
   // Wait for 'calendar' table to appear — proves SharePoint lists are enumerated: the Tables field (REQ-2234) lists them in its open list.
-  const tablesField = page.getByTestId("register-tables-field").getByRole("textbox");
+  const tablesField = page.getByTestId("register-tables-field").getByRole("combobox");
   await expect(tablesField).toBeEnabled({ timeout: 30000 });
   await tablesField.click();
   await expect(page.getByRole("option", { name: /^calendar/ })).toBeVisible({ timeout: 30000 });

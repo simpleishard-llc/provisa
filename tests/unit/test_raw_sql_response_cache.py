@@ -72,6 +72,7 @@ def _plan(sql: str = "SELECT id, amount, ts FROM t", *, params=None, role="analy
         surface="pgwire",
         role_id=role,
         query_text=sql,
+        language="sql",
         table_ids=[7, 8],
         started=time.time(),
         model_stamp=1,
@@ -283,7 +284,7 @@ async def test_policy_uses_the_shortest_ttl_and_indexes_every_table(bound, monke
     captured: dict = {}
     store = FakeCacheStore()
 
-    async def _set(key, data, ttl, tenant_id=None, table_ids=None, replicas=()):
+    async def _set(key, data, ttl, tenant_id=None, table_ids=None, reads=()):
         captured.update(ttl=ttl, tenant_id=tenant_id, table_ids=table_ids)
 
     monkeypatch.setattr(store, "set", _set)

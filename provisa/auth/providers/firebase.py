@@ -81,6 +81,7 @@ class FirebaseAuthProvider(AuthProvider):  # REQ-120, REQ-121
             raw_claims=decoded,
             entitlements_claim=self._entitlements_claim,
             proven_until=proven_until(decoded),
+            credential_ends=proven_until(decoded),
         )
 
     async def reread(self, identity: AuthIdentity) -> AuthIdentity:  # REQ-812

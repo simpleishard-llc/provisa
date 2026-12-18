@@ -456,12 +456,35 @@ Lo que Provisa registra sobre su propio trabajo, y cada texto de error que enví
 
 La lista tiene cuatro partes:
 
-- **Patrones integrados.** Números de tarjeta que superan la comprobación de Luhn, números de la Seguridad Social de EE. UU., tokens bearer, tokens de acceso de Provisa, claves de AWS, GCP, Azure, GitHub y Slack, y claves privadas. Son un conjunto inicial, no una garantía.
+- **Patrones integrados.** Números de tarjeta que superan la comprobación de Luhn, números de la Seguridad Social de EE. UU., tokens bearer, tokens de acceso de Provisa, claves de AWS, GCP, Azure, GitHub y Slack, tokens web firmados, direcciones de almacenamiento firmadas, claves privadas y lo que ocupe el lugar de una credencial (véase más abajo). Son un conjunto inicial, no una garantía.
 - **Las reglas del despliegue**, que se aplican en todas las organizaciones. Cambiarlas requiere el derecho `platform_settings`.
 - **Las reglas propias de la organización.** Cambiarlas requiere el derecho `org_settings`.
 - **La regla automática** sobre los secretos de la organización: todo valor que el almacén propio de Provisa guarda para la organización, todo `${secret:NAME}` que nombran el modelo y la configuración de la organización (en cualquier backend de secretos), y cada valor `${secret:…}` o `${user:…}` desde que se resuelve por primera vez. Ninguna regla tiene que nombrarlos.
 
 Una regla es una expresión regular con nombre o una referencia `${secret:NAME}` / `${env:NAME}` con nombre, que coincide con el valor al que se resuelve la referencia. Una referencia que no se resuelve se registra en `ERROR` por su nombre y se muestra como no resuelta; las demás reglas siguen aplicándose. Los valores de menos de cuatro caracteres no se detectan.
+
+Cómo se sustituye una credencial depende de lo que sea. Provisa lo decide una vez, cuando tiene el valor por primera vez:
+
+- **Un valor aleatorio largo** se sustituye dondequiera que su texto aparezca como palabra completa, también entre comillas y en formas codificadas.
+- **Un valor adivinable** se sustituye solo donde está una credencial. Un valor es adivinable cuando tiene menos de ocho caracteres, se compone solo de palabras comunes (`harvest`, `postgres`, `correct-horse-battery`), se compone solo de dígitos o es igual a su propio nombre de usuario. En otros lugares esa palabra queda tal como se escribió, de modo que una contraseña `postgres` no borra cada mención del usuario o la base de datos `postgres`.
+
+Un valor del que Provisa no puede estar seguro de que sea adivinable, como una palabra seguida de un número, se trata como aleatorio.
+
+Una credencial está después del nombre de un campo de contraseña o de secreto (`password=`, `"client_secret": "…"`, `PASSWORD '…'`), en la parte de usuario de una dirección (`postgresql://user:…@host`) y en un valor de autorización Basic. Lo que haya ahí se sustituye con el nombre de regla `credential_field`, tenga o no Provisa ese valor. Por eso un mensaje de error no sirve para comprobar una conjetura: `password=harvest` se lee `password=[REDACTED]` en todos los casos. Una referencia como `${env:NAME}` sigue siendo legible ahí.
+
+Use contraseñas aleatorias largas. Una adivinable que el error de una fuente repita fuera de esas posiciones se muestra.
+
+Una regla propia que nombra un secreto (`${secret:NAME}`) sustituye el valor de ese secreto dondequiera que aparezca, incluso uno adivinable.
+
+El registro de auditoría mantiene legible cada sentencia. En una sentencia SQL solo se sustituye un valor que está donde estaría una credencial: un literal de cadena, o un valor entre comillas dobles después del campo de una credencial y un operador de unión (`password = "x"`), que MySQL lee como cadena. Los valores aleatorios que Provisa tiene y los patrones integrados se sustituyen también dentro de los literales. Ningún comentario ni comilla en una sentencia puede ocultar las tablas y columnas que leyó. Las líneas de log, los mensajes de error y los atributos de span que llevan SQL los lee el mismo lector, así que cada uno oculta lo que oculta la fila de auditoría; una sentencia con una comilla o un comentario que nunca se cierra se lee además tomando cada comilla tal como viene, y el valor entre comillas de una credencial se oculta en cada lectura.
+
+La credencial de una sentencia SQL se oculta donde la sentencia nombra su posición: después de una palabra clave o una clave de opción (`PASSWORD`, `IDENTIFIED BY`, `SECRET`, un ajuste con puntos como `fs.azure.account.key.<account>.dfs.core.windows.net` con una palabra de credencial en cualquier parte), después de una clave de cadena de conexión o de dirección, en una propiedad de catálogo de Trino cuyo nombre contiene una palabra de credencial (`bigquery.credentials-key`), y en un argumento de función de tabla que la firma documentada de la función convierte en la credencial (ClickHouse `s3` y `remote`, `postgresql`, `mysql` y `mongodb`). Una sentencia dentro de un cuerpo `DO` o de una cadena `EXECUTE` se lee del mismo modo, sea cual sea el entrecomillado del cuerpo.
+
+Un valor que es una credencial solo por su lugar en una lista de argumentos o en una fila `VALUES` no se oculta. Es un límite declarado. Ejemplos son la clave que se pasa a `crypt` o `pgp_sym_encrypt`, una contraseña insertada con `INSERT ... VALUES` y los argumentos de `sp_addlinkedsrvlogin` y `sp_password`. Mantenga esos valores fuera del texto de la sentencia: vincúlelos como parámetros o haga referencia a un secreto.
+
+Una sentencia que es PostgreSQL válido, con todas las comillas y comentarios cerrados, se conserva tal como la lee PostgreSQL. El texto que PostgreSQL lee como parte de una cadena o un comentario no es una posición de credencial en la fila de auditoría, aunque el lector de texto plano de una línea de log lo ocultaría. Es un límite declarado. Tiene una excepción: un valor entre comillas dobles comparado con el campo de una credencial se oculta en toda forma de comparación, igual que uno entre comillas simples, aunque PostgreSQL lo lee como un nombre. Eso cubre `password = "x"`, cada valor de `password IN ("a", "x")`, ambos límites de `password BETWEEN "a" AND "x"` y una cadena escrita junto al valor, como en `password = 'a' "x"`.
+
+Una credencial con la que inicia sesión el almacén propio o una fuente de su organización solo se detecta en el texto de su organización. Solo los inicios de sesión con los que Provisa abre sus propios planos de control se detectan en el texto de todas las organizaciones. A quien llama sin haber iniciado sesión en ninguna organización se le redactan los errores solo con los valores del despliegue, y una petición que no supera la validación (HTTP 422) se responde sin la entrada que envió.
 
 En un sandbox, y en un servidor de muchas organizaciones, las reglas de su organización no pueden usar `${env:NAME}`. Guardar una se rechaza con `redaction.server_reference`. Use en su lugar `${secret:NAME}` de la bóveda de su organización. La organización propia del despliegue conserva `${env:NAME}`.
 
@@ -481,7 +504,7 @@ La lista se aplica en cada salida que escribe Provisa:
 - los mensajes de error que recibe un cliente por HTTP, pgwire, gRPC, Arrow Flight, MCP y Bolt. Un error dentro de una respuesta correcta, como una lista `errors` de GraphQL en una respuesta 200 o el último frame de una suscripción, se redacta igual que uno en una respuesta 400;
 - el texto que Provisa envía a un modelo, como un prompt o una entrada de embedding, que lleva la marca simple.
 
-Las reglas de su organización se aplican solo al texto que produjo su organización: sus spans, registros de log, entradas de auditoría y registro administrativo, y lo que sus peticiones envían a clientes y modelos. Algunos registros no vienen de ninguna organización, como una línea escrita al arrancar. Esos reciben los patrones integrados, las reglas del despliegue y cada valor secreto que Provisa tiene, de modo que ningún secreto se escribe por falta de una organización. Dos errores pasan sin redactar: un cuerpo de error HTTP de más de 1 MiB y el error de un flujo de Arrow Flight que falla después de empezar a enviar.
+Las reglas de su organización se aplican solo al texto que produjo su organización: sus spans, registros de log, entradas de auditoría y registro administrativo, y lo que sus peticiones envían a clientes y modelos. Algunos registros no vienen de ninguna organización, como una línea escrita al arrancar. Esos reciben los patrones integrados, las reglas del despliegue y cada valor secreto que Provisa tiene, de modo que ningún secreto se escribe por falta de una organización. Los secretos de otra organización nunca se detectan en el texto de su organización, tampoco mientras sus propias reglas aún se están cargando. Dos errores pasan sin redactar: un cuerpo de error HTTP de más de 1 MiB y el error de un flujo de Arrow Flight que falla después de empezar a enviar.
 
 Una fuente federada mantiene sus propios logs, que Provisa no escribe ni puede alcanzar. Los registros que una fuente hace de las sentencias que Provisa le envía le corresponde protegerlos a esa fuente.
 
@@ -561,6 +584,21 @@ Asignación de roles: claims de identidad → rol de Provisa mediante reglas con
 
 Un superusuario configurado en `provisa.yaml` (nombre de usuario más una contraseña de un secreto de entorno) recibe siempre el rol admin y todas las capacidades, sea cual sea el proveedor configurado: una vía de arranque para la configuración inicial.
 
+### Cuándo surte efecto un cambio {: #when-a-change-takes-hold }
+
+Retirar una asignación de rol, una membresía, una cuenta o un token de acceso personal rige para toda solicitud nueva en un plazo de 5 segundos tras guardar. Lo mismo vale para un cambio que concede acceso. Es igual en cada superficie, worker e instancia, y ninguna configuración lo cambia.
+
+- **Las solicitudes que ya se están ejecutando** terminan con los derechos con los que empezaron.
+- **Las conexiones pgwire y Bolt abiertas** se comprueban antes de cada sentencia. Una conexión cuyos roles cambiaron continúa con los que su usuario tiene ahora y conserva sus sentencias preparadas. Un resultado o cursor que aún estaba leyendo termina con un error que lo indica; ejecute la sentencia de nuevo. Una conexión cuya cuenta, token, membresía o rol nombrado ya no existe se cierra con "not permitted".
+- **Un resultado obtenido por partes** se vuelve a comprobar cuando una solicitud posterior pide más filas (un `Execute` de pgwire después de un `Sync`, un `FETCH` de un cursor).
+- **Las suscripciones y los sinks de Kafka en ejecución** comprueban el acceso de su propietario cada 30 segundos.
+- **Un worker que no puede alcanzar el plano de control** durante 5 segundos rechaza las solicitudes hasta que puede. A una conexión abierta se le indica que lo vuelva a intentar y sigue abierta. Se le indica lo mismo mientras su worker carga un rol creado hace un momento.
+- **Una asignación o un token con vencimiento** termina en ese instante. Una conexión pgwire o Bolt abierta que inició sesión con un token (un token de acceso personal, un token de sesión de Provisa o el de un proveedor de identidades) se cierra en su siguiente sentencia después de que el token vence, y el error dice que venció. Una contraseña no vence.
+
+La definición propia de un rol y sus filtros de filas forman parte del modelo. Un cambio en ellos se aplica cuando cada worker carga el modelo, dentro del [intervalo de recarga de la configuración](environments.md#changing-the-model-of-a-running-server).
+
+Las cuentas de un proveedor de identidades externo son de ese proveedor. Deshabilitar una allí impide el siguiente inicio de sesión. Una conexión pgwire o Bolt ya abierta continúa hasta que vence el token con el que inició sesión o, si inició sesión con contraseña, hasta que se desconecta. Un token de sesión funciona hasta que vence. Para detener cualquiera de los dos antes, retire en Provisa la membresía o las asignaciones del usuario.
+
 ### Superficies y credenciales {: #surfaces-and-credentials }
 
 Cada superficie identifica a quien llama mediante el mismo proveedor, así que una credencial que funciona en una funciona en todas, allí donde el protocolo tenga sitio para llevarla.
@@ -612,6 +650,8 @@ Las sustituciones por protocolo siguen la misma nomenclatura que los ajustes TLS
 ### Versiones de TLS {: #tls-versions }
 
 Cada listener que Provisa termina (la API HTTP y la UI, pgwire, Bolt, MCP, gRPC y Arrow Flight) acepta TLS 1.2 y TLS 1.3, y rechaza TLS 1.0 y 1.1. Provisa no fija por sí misma ninguna versión de protocolo ni lista de cifrados. Los listeners HTTP, pgwire y Bolt usan los valores predeterminados de servidor de `ssl` de Python (mínimo TLS 1.2). gRPC y Arrow Flight usan los valores predeterminados de gRPC (mínimo TLS 1.2). Las versiones no son configurables.
+
+**Cambio previsto en el listener HTTP.** Provisa incluye un listener HTTP compilado, pero está desactivado, así que HTTPS se comporta como se describe arriba. Una versión posterior lo activa. Desde entonces, la API HTTP y la UI rechazan un cliente TLS 1.2 que ofrezca solo suites de cifrado DHE o CBC. Un cliente TLS 1.2 necesitará una suite ECDHE con AES-GCM o ChaCha20-Poly1305. Los clientes TLS 1.3 no se ven afectados, y tampoco los demás listeners.
 
 ### Limitación de inicios de sesión {: #login-throttling }
 
@@ -777,9 +817,24 @@ El hook solo se dispara cuando una consulta toca una tabla o un origen incluidos
 
 | Configuración | Efecto |
 | -------- | -------- |
-| `auth.approval_hook.scope: all` | Cada consulta dispara el hook |
+| `auth.approval_hook.scope: all` | Cada tabla registrada activa el hook |
 | `sources[].approval_hook: true` | Todas las tablas de ese origen disparan el hook |
 | `tables[].approval_hook: true` | Esa tabla dispara el hook |
+
+El indicador de una tabla o de una fuente también se define en la UI de administración, como **Requiere aprobación**:
+
+- Para una tabla, en la sección **API** de su formulario. Requiere `table_registration`.
+- Para una fuente, en la sección **Gobernanza** de su formulario. Requiere `source_registration`.
+
+El formulario de la tabla indica cuándo el indicador de su fuente o `scope: all` ya cubre la tabla. Ambos formularios indican cuándo no hay ningún hook configurado. Un indicador definido antes se conserva y se aplica en cuanto se configura un hook. El hook en sí solo se define en la configuración.
+
+Un indicador guardado surte efecto de inmediato, como una configuración aplicada, y queda registrado en el historial de cambios. En la API de administración es `approvalHook` en `tables`, `sources`, `updateTable`, `createSource`, `updateSource` y `updateSourceAllowedDomains`; consulte [Admin GraphQL](admin-graphql.md). Un guardado que lo omite conserva el indicador almacenado, y null se rechaza.
+
+Una tabla cubierta activa el hook en todos los protocolos, para lecturas y escrituras, y cuando se lee a través de una vista. Para las filas enviadas a `POST /data/ingest/{source}/{table}` se pregunta antes de escribir ninguna. Para una sentencia que no lee ninguna tabla registrada, como `SELECT 1`, no se pregunta.
+
+Mientras haya un hook definido, nada de lo que Provisa guarda se responde sin preguntar, salvo que active las [aprobaciones recordadas](#remembered-approvals). Para la repetición de una sentencia preparada se pregunta de nuevo, y también para una solicitud cuya respuesta está en la caché de respuestas. En un entorno cuyas mutaciones son Reversible, para una mutación se pregunta una vez, como `mutation`. La lectura de las filas que cambiaría forma parte de ella, lleva el mismo filtro añadido y no se vuelve a preguntar.
+
+Para construir una vista materializada sobre una tabla cubierta se pregunta como `build`. Su política debe permitir `build`. Si deniega las operaciones que no conoce, esas vistas dejan de actualizarse y se leen a través de sus definiciones.
 
 ### Protocolos {: #protocols }
 
@@ -812,10 +867,34 @@ message ApprovalRequest {
 message ApprovalResponse {
   bool approved = 1;
   string reason = 2;
+  string additional_filter = 3;  // a condition on the rows; empty for none
 }
 ```
 
 El canal gRPC es persistente, con un canal por instancia de Provisa reutilizado en todas las llamadas a ese endpoint del hook.
+
+#### Mantener abierta la conexión {: #keeping-the-connection-open }
+
+Cada pregunta enviada por `webhook` o `unix_socket` lleva un nuevo id aleatorio en el encabezado `X-Provisa-Question-Id`. Devuélvalo en el mismo encabezado de la respuesta y Provisa conserva la conexión para preguntas posteriores en lugar de abrir una cada vez. Para un servicio Flask, donde `is_allowed` es su política:
+
+```python
+@app.post("/evaluate")
+def evaluate():
+    return {"approved": is_allowed(request.json)}, {"X-Provisa-Question-Id": request.headers["X-Provisa-Question-Id"]}
+```
+
+Devolver el encabezado es opcional:
+
+| El `X-Provisa-Question-Id` de la respuesta | Efecto |
+| -------- | -------- |
+| El id de la pregunta | Se usa la respuesta y se conserva la conexión |
+| Ausente | Se usa la respuesta y se cierra la conexión |
+| Cualquier otro id, en una conexión conservada | No se usa la respuesta, se cierra la conexión y Provisa vuelve a hacer la pregunta en una conexión nueva |
+| Cualquier otro id, en una conexión nueva | No se usa la respuesta y se aplica la política `fallback` |
+
+Devuelva el id en todas las respuestas o en ninguna, una vez y sin cambios: una respuesta que lo repite o cambia sus mayúsculas no nombra la pregunta. Una respuesta sin él en una conexión conservada no se usa, y Provisa vuelve a hacer la pregunta en una conexión nueva. También vuelve a preguntar cuando el servicio cerró una conexión conservada antes de responder, así que su servicio puede ver la misma pregunta dos veces.
+
+Una conexión conservada deja de usarse tras 30 segundos sin preguntas, o cuando cumple 60 segundos. Un cambio en la dirección o el certificado del servicio se detecta dentro de ese tiempo. Las autoridades de certificación en las que Provisa confía se leen una vez, así que reinicie Provisa después de cambiarlas.
 
 ### Solicitud / respuesta {: #request-response }
 
@@ -823,15 +902,63 @@ Los tres transportes llevan el mismo payload:
 
 | Campo | Tipo | Descripción |
 | ------- | ------ | ------------- |
-| `user` | string | Identidad del usuario autenticado |
-| `roles` | string[] | Roles de Provisa del usuario |
-| `tables` | string[] | Ids de tabla a los que hace referencia la consulta |
-| `columns` | string[] | Columnas seleccionadas en la consulta |
-| `operation` | string | `"query"` o `"mutation"`; `"command"` para una llamada a un comando |
+| `user` | string | El usuario autenticado; `anonymous` donde no hay inicio de sesión configurado (pgwire y Bolt dan el nombre que envió el cliente), o un lector de sistema con nombre para el trabajo propio del servidor. Nunca vacío. Consulte [Con qué nombre se pregunta](#who-is-asked-as) |
+| `roles` | string[] | El rol de Provisa con el que actúa la solicitud |
+| `tables` | string[] | IDs de las tablas que la consulta lee o escribe, incluidas las tablas detrás de una vista y las tablas de las que la tabla hub, de valores, de vínculos o de aristas de una entidad toma sus valores |
+| `columns` | string[] | Nombres registrados de las columnas que la consulta lee o escribe, incluidas las que solo se usan en un filtro o una ordenación |
+| `operation` | string | `"query"`, `"mutation"`, `"build"` para la construcción de una vista materializada, o `"command"` para una llamada a un comando |
 | `command` | string | El nombre del comando en una llamada a un comando; vacío en una consulta |
 | `arguments` | object | Los argumentos con los que se llama a un comando; vacío en una consulta |
 
-Los transportes webhook y socket Unix intercambian JSON, con `command` y `arguments` como claves. En gRPC los argumentos viajan como el texto JSON `arguments_json`. La respuesta debe incluir `approved` (bool) y, opcionalmente, `reason` (string).
+Los transportes webhook y Unix socket intercambian JSON, con `command` y `arguments` como claves. En gRPC los argumentos viajan como el texto JSON `arguments_json`. La respuesta debe incluir `approved` y puede incluir `reason` (string) y `additional_filter` (string). Solo el booleano JSON `true` aprueba. Cualquier otro valor, como `"true"` o `1`, es una denegación que lo indica, sea cual sea el valor de `fallback`. Un cuerpo que no es un objeto JSON también es una denegación.
+
+Una consulta denegada se rechaza con 403 y el código `data.approval_denied`. El motivo está en el mensaje.
+
+### Con qué nombre se pregunta {: #who-is-asked-as }
+
+A menudo las filas se leen después de que haya terminado la solicitud que las quería. `user` es entonces la persona para la que se lee:
+
+- Cada sondeo de una consulta en vivo pregunta como su suscriptor. Una persona a la que su política deniega después de suscribirse no recibe más filas. Cada sondeo figura además en el registro de auditoría de consultas a nombre de esa persona.
+- Una mutación guardada en un entorno Reversible pregunta como la persona que la envió.
+- El trabajo que una solicitud deja en ejecución en segundo plano, como una ejecución de descubrimiento, pregunta como la persona que lo inició.
+- Un disparador programado pregunta como `scheduler:<trigger id>`, y la relación programada comprueba como `scheduler:relationships:kind_checks`.
+
+Para una lectura que no se hace para ninguna persona se pregunta con un nombre fijo, que su política puede permitir o denegar:
+
+| `user` | Qué se lee |
+| -------- | -------- |
+| `system:view-refresh` | Las filas que guarda una vista materializada, para todos los lectores. Esto vale incluso cuando la solicitud de una persona inició la actualización |
+| `system:build-check` | Lo que una comprobación de las filas de una construcción pregunta al servicio de calidad de datos de Provisa |
+| `system:live-output` | Las filas que una consulta en vivo envía a un tema de Kafka configurado |
+| `system:profiler` | La ejecución programada de una fuente Data Profiler |
+| `system:fake-checks` | Las comprobaciones programadas de lo que revelan los valores ficticios |
+| `system:model-build` | Lo que una construcción del modelo mide para las columnas enmascaradas con valores ficticios |
+| `system:metadata-export` | Los resultados de calidad de datos que una publicación programada envía a un catálogo de datos |
+| `system:demo-data` | Los perfiles y las filas generadas de una demo |
+| `system:startup` | La lectura que hace un worker antes de declararse listo |
+
+Una política que solo permite los usuarios que conoce debe permitir estos nombres, o el trabajo se detiene donde el hook cubre una tabla. Un inicio de sesión cuyo nombre de usuario coincide con uno de estos nombres se juzga como ese nombre, así que no emita un nombre de usuario así.
+
+Provisa nunca pregunta con un `user` vacío. Una lectura que no nombra ni a una persona ni a un lector de sistema se rechaza y se registra como error, aunque `fallback` sea `allow`.
+
+### Filtros añadidos {: #added-filters }
+
+`additional_filter` es una condición SQL sobre una fila, como `region = 'east'`. Omítala, o envíe `null`, para no añadir ninguna.
+
+La condición rige en cada tabla cubierta que la sentencia lee o escribe, en cada rama, subconsulta y vista, y limita qué filas puede tocar una escritura. Cada parte unida por `AND` se aplica por separado. Para aplicar una parte a una sola tabla, califique sus columnas con el nombre registrado de la tabla, con o sin su dominio: `orders.region = 'east'` o `sales.orders.region = 'east'`. Un alias que la sentencia da a una tabla no es un nombre que el filtro pueda usar.
+
+Una tabla en una subconsulta del filtro es siempre la tabla registrada con ese nombre. Un CTE o una tabla temporal a la que quien llama da el mismo nombre nunca se lee en su lugar. Escriba el dominio, como en `sales.payments`, cuando dos dominios tengan una tabla con el mismo nombre.
+
+La solicitud se rechaza cuando el filtro no puede regir:
+
+- A una tabla cubierta de la sentencia le falta una columna que el filtro lee, y el filtro no nombra su tabla. Con `scope: all` una vista también es una tabla cubierta.
+- El filtro nombra una tabla que la sentencia no lee.
+- Una tabla cubierta se lee a través de una vista que se responde con sus propias filas guardadas: una vista bitemporal, una vista de una transformación de columna o de un comando de código, o una copia que mantiene otra región. Esto vale aunque la sentencia también lea la tabla directamente.
+- Los valores de una tabla cubierta se leen de la tabla hub, de valores, de vínculos o de aristas de una entidad, o en las páginas de entidades de un steward (pares vetados, bloques demasiado grandes, conflictos de alias, sugerencias de alias, explicaciones de nombres).
+- El filtro no es una sola condición: una sentencia, varias sentencias, un valor, un agregado o una condición con un parámetro como `$1`.
+- Una subconsulta del filtro lee un nombre que no tiene ninguna tabla registrada, o que tiene más de una.
+- Una subconsulta del filtro lee la fila de fuera. `id IN (SELECT order_id FROM sales.payments)` funciona; `EXISTS (SELECT 1 FROM sales.payments p WHERE p.order_id = orders.id)` no.
+- La solicitud es un `build`, cuyas filas se guardan para todos los lectores, o un `command`.
 
 ### Llamadas a comandos {: #command-calls }
 
@@ -839,7 +966,7 @@ Un comando con `requires_approval` activado (el interruptor **Requiere aprobaci�
 
 ```json
 {
-  "user": "analyst",
+  "user": "dana@example.com",
   "roles": ["analyst"],
   "tables": [],
   "columns": [],
@@ -852,7 +979,32 @@ Un comando con `requires_approval` activado (el interruptor **Requiere aprobaci�
 Dos rechazos, ambos 403:
 
 - `functions.approval_unavailable`: no hay hook configurado. A diferencia de una consulta, un comando que necesita aprobación nunca pasa sin uno.
-- `functions.approval_denied`: el hook respondió `approved: false`. El motivo está en el mensaje.
+- `functions.approval_denied`: el hook no aprobó, o añadió un filtro, que un comando no puede llevar. El motivo está en el mensaje.
+
+### Aprobaciones recordadas {: #remembered-approvals }
+
+Puede hacer que Provisa recuerde las respuestas del servicio durante poco tiempo, para que no se vuelva a preguntar por la misma consulta de la misma persona dentro de ese tiempo. Está desactivado de forma predeterminada. Actívelo en **Admin > Security > Approval Hook**, o defina `remember_s` en el bloque del hook. Activado en la página, empieza en 5 segundos; puede fijarse de 1 a 60. El ajuste surte efecto tras un reinicio.
+
+```yaml
+auth:
+  approval_hook:
+    type: webhook
+    url: "http://opa.internal:8181/v1/data/provisa/allow"
+    remember_s: 5       # 0 (the default) asks the service for every query
+```
+
+Con esto activado, su servicio de aprobación ya no ve cada consulta, y un cambio que haga en el servicio tarda hasta `remember_s` segundos en surtir efecto. La página lo indica junto al ajuste.
+
+Qué se recuerda, y para qué:
+
+- Una respuesta solo se reutiliza para una pregunta que coincide en todo lo que se envía al servicio: `user`, `roles`, `tables`, `columns`, `operation` y los valores de sesión. Para otra columna u otra persona se pregunta.
+- Solo se recuerdan las consultas. Para una mutación, un `build` y una llamada a un comando se pregunta cada vez.
+- Una denegación se recuerda durante el mismo tiempo que una aprobación.
+- El `additional_filter` de una aprobación se recuerda con ella y se aplica cada vez que se usa la aprobación.
+- Una respuesta que el servicio no dio nunca se recuerda: la respuesta de `fallback` para un servicio caído, demasiado lento o tras un circuit breaker abierto se usa solo para esa solicitud.
+- Las respuestas se guardan en la memoria de cada proceso de Provisa. Un cambio en la configuración del hook empieza sin ninguna recordada.
+
+El registro de auditoría de consultas indica cuándo una sentencia se dejó pasar, o se rechazó, con una respuesta recordada: su columna `enforced` contiene `"approval": "remembered"`.
 
 ### Tiempo límite y alternativa {: #timeout-and-fallback }
 
@@ -861,12 +1013,16 @@ auth:
   approval_hook:
     type: grpc          # webhook | grpc | unix_socket
     url: "localhost:50051"
-    timeout_ms: 500     # default 5000
+    timeout_ms: 500     # default 500
     fallback: deny      # allow | deny — applied on timeout or error
-    scope: ""           # "" = use per-table/per-source flags; "all" = every query
+    scope: ""           # "" = use per-table/per-source flags; "all" = every registered table
 ```
 
-Ante un tiempo límite o un error de transporte se aplica la política `fallback`. Un disyuntor (predeterminado: se abre tras 5 fallos consecutivos, semiabierto tras 30 s) evita fallos en cascada por un endpoint de hook lento.
+Ante un tiempo de espera agotado o un error de transporte se aplica la política `fallback`. El tiempo de espera predeterminado es de 500 ms, así que un hook que tarda más en responder no ha respondido. Con `fallback: allow`, esa solicitud se ejecuta entonces como si el hook la hubiera aprobado, sin filtro añadido, aunque el hook la hubiera denegado. Defina `timeout_ms` por encima de la respuesta más lenta que espere, o mantenga `fallback: deny`.
+
+Una solicitud también tiene su propio límite de tiempo, definido para el protocolo por el que llegó. Si se agota antes de que el hook responda, la solicitud termina con su tiempo de espera: no se usa la respuesta tardía, ni tampoco la política `fallback`.
+
+Un circuit breaker evita que un endpoint de hook lento retenga cada solicitud. Se abre tras 5 fallos consecutivos, y mientras está abierto responde la política `fallback`. Después de 30 segundos se deja pasar una llamada como prueba: si tiene éxito, el breaker se cierra, y si falla, el breaker se abre otros 30 segundos.
 
 ### Ejemplo de configuración {: #configuration-example }
 

@@ -10,12 +10,14 @@
 
 // REQ-2277 rule 3: navigation is at most two levels deep. Level one is the navigation bar (its links
 // and its group labels, NAV_BAR) and the user menu; level two is a group's items, drawn as the
-// subnav or, for Admin, the rail. This guard reads the route table (App.tsx) and fails:
+// list down the left side (SectionNav). This guard reads the route table (App.tsx) and fails:
 // - a page route reached at neither level, unless it is an alias of a page that is (another
 //   address of the same page) or an entry page the app sends a reader to once;
 // - a group item that is no page route, or a group whose items are not leaves;
-// - a component other than the bar, the rail and the one vertical menu that draws a navigation
-//   element (<nav>, react-router's NavLink), which would be a third level under the subnav;
+// - a component other than the bar, the list and the one vertical menu that draws a navigation
+//   element (<nav>, react-router's NavLink), which would be a third level under the list;
+// - the bar drawing a second navigation (the row of sub-tabs the list replaced), or a section whose
+//   pages the list does not draw;
 // - the vertical menu (VerticalNav) changing the route: it picks what a page or dialog shows.
 
 import { describe, it, expect } from "vitest";
@@ -43,10 +45,10 @@ const ENTRY_PAGES: Readonly<Record<string, string>> = {
   "/welcome": "a new organisation's welcome, opened once when the organisation is made",
 };
 
-/** The components that draw navigation: the bar, the Admin rail and the one vertical menu. */
+/** The components that draw navigation: the bar, the section's list and the one vertical menu. */
 const NAVIGATION_COMPONENTS = new Set([
   "components/NavBar.tsx",
-  "components/AdminRail.tsx",
+  "components/SectionNav.tsx",
   "components/VerticalNav.tsx",
 ]);
 
@@ -118,11 +120,21 @@ describe("navigation depth (REQ-2277 rule 3)", () => {
     }
   });
 
-  it("draws navigation only in the bar, the rail and the vertical menu", () => {
+  it("draws navigation only in the bar, the list and the vertical menu", () => {
     const drawing = componentFiles(SRC).filter(
       (f) => !NAVIGATION_COMPONENTS.has(f) && drawsNavigation(readFileSync(join(SRC, f), "utf8")),
     );
     expect(drawing).toEqual([]);
+  });
+
+  it("draws the second level once, in the list at the left", () => {
+    const read = (file: string) => readFileSync(join(SRC, file), "utf8");
+    expect(read("components/NavBar.tsx").match(/<nav[\s>]/g)).toHaveLength(1);
+    expect(read("components/SectionNav.tsx").match(/<nav[\s>]/g)).toHaveLength(1);
+    const app = read("App.tsx");
+    expect(app.match(/<SectionNav \/>/g)).toHaveLength(1);
+    // Beside the page, in the row that holds it.
+    expect(app).toMatch(/<SectionNav \/>\s*<main>/);
   });
 
   it("keeps the vertical menu off the route", () => {

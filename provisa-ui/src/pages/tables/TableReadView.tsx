@@ -47,6 +47,7 @@ import { TableEmbeddingLines } from "../../components/embedding/TableEmbeddingLi
 import { IdentityRead, LoadRead, QualityRead, QueryRead } from "./TableSectionsRead";
 import { dataProductField } from "./tableSectionFields";
 import { KeepsHistoryNote } from "./KeepsHistoryNote";
+import { ComputedColumnRows } from "./ComputedColumnRows";
 
 /** How many cells a row of each column tab spans: the column's name and the tab's attributes. */
 const COLUMN_TAB_WIDTH: Record<ColumnTab, number> = {
@@ -865,6 +866,10 @@ export function TableReadView({
                         )}
                       </Fragment>
                     ))}
+                    <ComputedColumnRows
+                      computed={table.computedColumns}
+                      width={COLUMN_TAB_WIDTH[tab]}
+                    />
                   </Table.Tbody>
                 </Table>
               </Table.ScrollContainer>

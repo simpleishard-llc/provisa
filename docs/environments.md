@@ -164,7 +164,7 @@ You can also change the model while the server runs, in the admin UI or through 
 
 Every worker of every instance has the change within the propagation interval, 2 seconds by default. A request already running when the change arrives may finish under the model it began with.
 
-To make a change certain for everything, restart. Always do so after taking access away.
+To make a change certain for everything, restart. Always do so after narrowing a role or its row filters. Taking away a grant, membership, account or token needs no restart: it holds [within 5 seconds](security.md#when-a-change-takes-hold).
 
 Set the interval on the Deployment settings page, under Concurrency, as **Settings reload interval**. The config file takes it as `server.config_reload_interval`:
 

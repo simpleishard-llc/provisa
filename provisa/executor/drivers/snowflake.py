@@ -21,10 +21,12 @@ from __future__ import annotations
 
 import asyncio
 import math
+import threading
 from collections.abc import Callable
 from typing import Any
 
 from provisa.core import request_deadline
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
 from provisa.executor.drivers.arrow_result import source_arrow_result
 from provisa.executor.drivers.base import DirectDriver
@@ -45,7 +47,11 @@ def execute_within_deadline(cur: Any, *statement: object) -> None:  # noqa: ANN4
     The Snowflake query id (``sfqid``) is only assigned once ``execute`` returns, so a watchdog has
     no id to pass to ``SYSTEM$CANCEL_QUERY`` while the call is in flight. The connector's own
     ``timeout=`` arms its server-side cancel timer (``_TrackedQueryCancellationTimer`` →
-    ``connection._cancel_query``, keyed by the request id) — that is the cancel used here."""
+    ``connection._cancel_query``, keyed by the request id) — that is the cancel used here.
+
+    A load's INSERTs run through this, not ``run_cancellable``: they run synchronously inside the
+    load's own transaction, which ``run_cancellable``'s ``execute_async`` was not built or
+    tested for."""
     left = request_deadline.remaining()
     if left is None:
         cur.execute(*statement)
@@ -64,6 +70,42 @@ def _json_format_result(cur: Any) -> QueryResult:  # noqa: ANN401 — a Snowflak
     the cursor and exposes nothing public for it (``SnowflakeFederationRuntime`` reads the same)."""
     names = [d[0] for d in cur.description]
     return QueryResult(rows=[tuple(r) for r in cur.fetchall()], column_names=names)
+
+
+#: The wait before Snowflake is asked again whether a statement has finished: the first, and the
+#: longest it grows to.
+_ASK_FIRST_S = 0.05
+_ASK_AT_MOST_S = 1.0
+
+
+def run_cancellable(conn: Any, cur: Any, *statement: Any) -> None:
+    """Run ``statement`` (its text, then its values where it has any) on the cursor ``cur``
+    of ``conn``, its result then read from ``cur``; the request's deadline aborts the statement in
+    Snowflake (REQ-1905).
+
+    Snowflake cancels a statement by its query id, and the connector's ``execute`` gives that only
+    once the statement has finished. A request's statement is therefore sent without waiting
+    (``execute_async``), which answers the id at once, and waited for here. Outside a request
+    nothing would cancel it, and it runs through ``execute``."""
+    if request_deadline.current() is None:
+        cur.execute(*statement)
+        return
+    stopped = threading.Event()
+
+    def stop(query_id: str) -> None:
+        stopped.set()
+        cur.abort_query(query_id)
+
+    with request_deadline.submitted(
+        lambda: cur.execute_async(*statement)["queryId"], stop
+    ) as query_id:
+        wait = _ASK_FIRST_S
+        while conn.is_still_running(conn.get_query_status(query_id)):
+            if stopped.wait(wait):
+                request_deadline.check()
+            wait = min(wait * 1.5, _ASK_AT_MOST_S)
+        # A statement that failed raises Snowflake's own error here, as ``execute`` does.
+        cur.query_result(query_id)
 
 
 class SnowflakeDriver(DirectDriver):  # REQ-988
@@ -90,7 +132,7 @@ class SnowflakeDriver(DirectDriver):  # REQ-988
         user: str,
         password: str,
         min_pool: int = 1,  # pyright: ignore[reportUnusedParameter]
-        max_pool: int = 5,  # pyright: ignore[reportUnusedParameter]
+        max_pool: int = SOURCE_POOL_MAX,  # pyright: ignore[reportUnusedParameter]
     ) -> None:
         account = self._extra.get("account") or host
         if not account:
@@ -120,7 +162,7 @@ class SnowflakeDriver(DirectDriver):  # REQ-988
         def _run() -> QueryResult:
             cur = self._conn.cursor()
             try:
-                cur.execute(*args)
+                run_cancellable(self._conn, cur, *args)
                 if not cur.description:
                     return QueryResult(rows=[], column_names=[])
                 if cur._query_result_format != "arrow":  # pyright: ignore[reportPrivateUsage]
@@ -175,7 +217,7 @@ class SnowflakeDriver(DirectDriver):  # REQ-988
             raise RuntimeError("SnowflakeDriver is not connected")
         return CursorStream(
             open_cursor=conn.cursor,
-            execute=lambda cur: cur.execute(*statement.args(self.bind_style)),
+            execute=lambda cur: run_cancellable(conn, cur, *statement.args(self.bind_style)),
             cancel=lambda cur: cur.abort_query(cur.sfqid) if cur.sfqid else None,
         )
 

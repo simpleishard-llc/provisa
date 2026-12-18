@@ -909,9 +909,11 @@ Google דוחה חיפוש תחת `gmail.metadata`, ולכן `mail_content: head
 
 בדיקה שאי אפשר לבצע מבקשת קריאה; היא לעולם אינה מדווחת "ללא שינוי". טבלאות לוח שנה ומשימות נקראות במלואן בכל רענון. העותקים המשוכפלים של הדואר במקור Microsoft 365 או Google Workspace נשמרים במקומם: כל חלק של תיבת דואר נכתב כשהוא מגיע וניתן לשאול אותו מיד. מקור Google Workspace המצמצם לפי `mail_search` נקרא שוב במלואו בכל רענון, משום שרק Google יכולה לומר מה חיפוש תואם.
 
-**כתיבות.** `INSERT`, `UPDATE` ו-`DELETE` על `events`, `event_attendees` ו-`tasks` עוברים לספק דרך נתיב כתיבה אחד לשני הסוגים. `UPDATE` או `DELETE` נוקבים בשורותיהם לפי `provider`, `account` ו-`id`; משתתף נקוב לפי `event_id` ו-`address`. מופע אחד של סדרה נקוב לפי `series_id` ו-`original_start_at`. כתיבה שקובעת עמודה מחוץ לקבוצת העמודות הניתנות לכתיבה של הטבלה נדחית בשמה. Google כותבת עם `sendUpdates=all` כש-`calendar_send_updates` פעיל ועם `sendUpdates=none` כשהוא כבוי. Microsoft Graph אינו יכול לבצע שינוי כזה בשקט, ולכן שינוי במשתתפי פגישה נדחה, תוך ציון ההגדרה.
+**כתיבות.** `INSERT`, `UPDATE` ו-`DELETE` על `events`, `event_attendees` ו-`tasks` עוברים לספק דרך נתיב כתיבה אחד לשני הסוגים. `UPDATE` או `DELETE` נוקבים בשורותיהם לפי `provider`, `account` ו-`id`; משתתף נקוב לפי `event_id` ו-`address`. מופע אחד של סדרה נקוב לפי `series_id` ו-`original_start_at`. Google נותן למופע של סדרה של יום שלם יום בלי שעה, ולכן הוא נקוב לפי `series_id` ו-`original_start_date`. Microsoft נותן לכל מופע `original_start_at`, גם למופעים של יום שלם, ודוחה את `original_start_date` בשמו. כתיבה שקובעת עמודה מחוץ לקבוצת העמודות הניתנות לכתיבה של הטבלה נדחית בשמה. Google כותבת עם `sendUpdates=all` כש-`calendar_send_updates` פעיל ועם `sendUpdates=none` כשהוא כבוי. Microsoft Graph אינו יכול לבצע שינוי כזה בשקט, ולכן שינוי במשתתפי פגישה נדחה, תוך ציון ההגדרה.
 
 **החרגות.** הדואר לקריאה בלבד; שום הצהרה אינה משנה תיבת דואר. `calendars`, `task_lists` וכל טבלאות הדואר אינן מקבלות כתיבות. התיקיות Spam ו-Trash של Gmail מושמטות אלא אם `mail_include_spam_trash` פעיל. ה-API של Google Tasks שומר רק את היום שבו משימה אמורה להסתיים, ואין בו תזכורת.
+
+הטבלה `tasks` של Google מכילה, מלבד המשימות של החשבון עצמו, גם משימות שהוקצו לו מ-Google Docs או מ-Google Chat. `assignment_info` מציין מאין הגיעה משימה שהוקצתה.
 
 #### QuickBooks Online {: #quickbooks }
 
@@ -1400,7 +1402,7 @@ sources:
 | `path` | לא | `null` | נתיב קובץ או URI ענן עבור מקורות מבוססי-קובץ ו-object/lake |
 | `base_url` | לא | `null` | כתובת URL בסיסית עבור מקורות OpenAPI |
 | `pool_min` | לא | `1` | גודל מינימלי של pool חיבורים |
-| `pool_max` | לא | `5` | גודל מקסימלי של pool חיבורים |
+| `pool_max` | לא | `10` | המספר המרבי של חיבורים שכל תהליך worker פותח למקור זה; ראו [חיבורים למקור](how-to-scale.md#connections-to-a-source) |
 | `use_pgbouncer` | לא | `false` | ניתוב חיבורים דרך PgBouncer |
 | `pgbouncer_port` | לא | `6432` | פורט PgBouncer |
 | `cache_enabled` | לא | `true` | הפעלת שמירה במטמון של תגובות API |

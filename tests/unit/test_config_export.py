@@ -49,7 +49,8 @@ async def _run(
     # One ExitStack rather than one `with` of every patch: CPython 3.12's compiler crashes
     # (SIGSEGV) on a with-statement of this many context managers in an async function.
     with contextlib.ExitStack() as stack:
-        stack.enter_context(patch.object(config_export, "read_config", lambda: base))
+        if base is not None:  # else the deployment's file, as config_path names it
+            stack.enter_context(patch.object(config_export, "deployment_file", lambda: base))
         stack.enter_context(
             patch(
                 "provisa.api.admin.schema_helpers._get_pool",
@@ -181,6 +182,8 @@ async def test_created_view_appears_in_tables():
         "source_id": "__derived__",
         "schema_name": "org_x_mv_cache",
         "table_name": "test",
+        "source_tags": None,
+        "withdrawn": False,  # NOT NULL in the store
         "view_sql": "SELECT * FROM pet_store.users",
         "materialize": True,
         "domain_id": "pet-store",
@@ -280,6 +283,8 @@ async def test_relationships_project_to_schema_and_resolve_table_ids():
             "source_id": "pg",
             "schema_name": "public",
             "table_name": "pets",
+            "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "domain_id": "d",
             "columns": [],
         },
@@ -288,6 +293,8 @@ async def test_relationships_project_to_schema_and_resolve_table_ids():
             "source_id": "pg",
             "schema_name": "public",
             "table_name": "orders",
+            "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "domain_id": "d",
             "columns": [],
         },
@@ -331,6 +338,8 @@ async def test_table_id_resolves_to_alias_when_set():
             "source_id": "api",
             "schema_name": "public",
             "table_name": "find_pets_by_status",
+            "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "alias": "pet_by_status",
             "domain_id": "pet-store",
             "columns": [],
@@ -362,6 +371,8 @@ async def test_seeded_tables_are_not_exported_but_the_relationships_to_them_are(
             "source_id": "pg",
             "schema_name": "public",
             "table_name": "pets",
+            "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "domain_id": "pet-store",
             "columns": [],
         },
@@ -370,6 +381,8 @@ async def test_seeded_tables_are_not_exported_but_the_relationships_to_them_are(
             "source_id": "sys",
             "schema_name": "org_x",
             "table_name": "meta_v",
+            "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "domain_id": "meta",
             "columns": [],
         },
@@ -409,6 +422,8 @@ async def test_a_data_product_keeps_its_seeded_members():  # REQ-1634
             "source_id": "pg",
             "schema_name": "public",
             "table_name": "pets",
+            "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "domain_id": "pet-store",
             "columns": [],
         },
@@ -417,6 +432,8 @@ async def test_a_data_product_keeps_its_seeded_members():  # REQ-1634
             "source_id": "graphql-demo",
             "schema_name": "graphql",
             "table_name": "assignments",
+            "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "domain_id": "shelter",
             "columns": [],
         },
@@ -446,6 +463,8 @@ async def test_internal_meta_ops_excluded():
             "source_id": "pg",
             "schema_name": "public",
             "table_name": "pets",
+            "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "domain_id": "pet-store",
             "columns": [],
         },
@@ -454,6 +473,8 @@ async def test_internal_meta_ops_excluded():
             "source_id": "sys",
             "schema_name": "org_x_meta",
             "table_name": "m",
+            "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "domain_id": "meta",
             "columns": [],
         },
@@ -573,6 +594,8 @@ async def test_column_primary_key_flag_rides_the_projection():  # REQ-1652
         "source_id": "pg",
         "schema_name": "public",
         "table_name": "pets",
+        "source_tags": None,
+        "withdrawn": False,  # NOT NULL in the store
         "domain_id": "pet-store",
         "columns": [
             {
@@ -606,6 +629,8 @@ async def test_junction_relationship_projects_its_via_declaration():  # REQ-1586
             "source_id": "pg",
             "schema_name": "public",
             "table_name": "pets",
+            "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "domain_id": "d",
             "columns": [],
         },
@@ -614,6 +639,8 @@ async def test_junction_relationship_projects_its_via_declaration():  # REQ-1586
             "source_id": "pg",
             "schema_name": "public",
             "table_name": "pet_companions",
+            "source_tags": None,
+            "withdrawn": False,  # NOT NULL in the store
             "domain_id": "d",
             "columns": [],
         },
@@ -735,3 +762,35 @@ async def test_a_syncing_entry_round_trips_through_config_export_and_import():  
     assert MetadataExportConfig.model_validate(loaded["metadata_export"]).reconcile_cron == (
         "*/15 * * * *"
     )
+
+
+async def test_a_file_with_includes_is_written_whole_and_reads_back_its_model_once(
+    tmp_path, monkeypatch
+):  # REQ-1669, REQ-1919
+    """The start reads the deployment's file with its ``includes:`` fragments spliced in. The
+    written model states every section a fragment contributed, so it names no fragment (read
+    again, one would add its commands a second time) and states the fragment's settings itself."""
+    from provisa.api.admin import _config_io, config_export
+    from provisa.core.config_loader import read_config_with_includes
+
+    fragment = tmp_path / "fragment.yaml"
+    fragment.write_text(
+        yaml.safe_dump(
+            {
+                "mail": {"provider": "smtp", "host": "mail.example"},
+                "functions": [{"name": "add_pet", "source_id": "", "function_name": "add_pet"}],
+            }
+        )
+    )
+    deployment = tmp_path / "config.yaml"
+    deployment.write_text(yaml.safe_dump({"server": {"port": 8000}, "includes": [str(fragment)]}))
+    monkeypatch.setattr(_config_io, "_config_path", lambda: deployment)
+
+    cfg = await _run(base=None, tables=[])
+    assert "includes" not in cfg
+    assert cfg["mail"] == {"provider": "smtp", "host": "mail.example"}
+    assert cfg["server"] == {"port": 8000}
+
+    written = tmp_path / "written.yaml"
+    written.write_text(config_export._dump(config_export._as_file(cfg)))
+    assert read_config_with_includes(written)["functions"] == []

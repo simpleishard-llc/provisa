@@ -9,7 +9,7 @@ the copy the view's region keeps, read in place, or refused naming that region."
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -115,7 +115,11 @@ async def _built(db, at):
     async with db.acquire() as conn:
         await conn.execute_core(
             insert(mv_build_state).values(
-                mv_id="view-views.eu_sales", region="eu", status="fresh", last_refresh_at=at
+                mv_id="view-views.eu_sales",
+                region="eu",
+                status="fresh",
+                last_refresh_at=at + timedelta(hours=1),  # found unchanged since
+                built_at=at,
             )
         )
 
@@ -124,17 +128,19 @@ async def _built(db, at):
 async def test_a_view_another_region_keeps_is_attached_from_its_views_store_once_built(
     eu_state_db, monkeypatch, node_in_us
 ):
-    from provisa.federation.query_residency import read_home_views
+    from provisa.federation.query_residency import HomeView, read_home_views
 
     backend = _Backend()
     state = _state(eu_state_db, backend, monkeypatch)
     built_at = datetime(2026, 10, 5, tzinfo=UTC)
     await _built(eu_state_db, built_at)
-    assert await read_home_views(state, backend, [42]) == {"eu"}
+    assert await read_home_views(state, backend, [42]) == [
+        HomeView("eu", "views.eu_sales", built_at)  # REQ-1920
+    ]
     [(region, reads, url, schema, table, build)] = backend.attached
     assert (region, reads, url, table) == ("eu", "views", "postgresql://eu/views", "mv_eu_sales")
     assert schema.endswith("_rg_eu_mv_cache")  # where eu keeps its views
-    assert build == built_at
+    assert build == built_at + timedelta(hours=1)
 
 
 @pytest.mark.asyncio
@@ -162,7 +168,7 @@ async def test_a_view_this_region_builds_is_not_read_from_another(
 
     backend = _Backend()
     state = _state(eu_state_db, backend, monkeypatch, region="us")
-    assert await read_home_views(state, backend, [42]) == set()
+    assert await read_home_views(state, backend, [42]) == []
     assert backend.attached == []
 
 
@@ -240,3 +246,74 @@ def test_a_statement_may_name_the_other_regions_stores_as_this_engine_reads_them
 
     state = _state(eu_state_db, _Backend(), monkeypatch)
     assert other_region_read_catalogs(state) == {"eu:replicas", "eu:views"}
+
+
+# -- REQ-1920: a read of this region's own stored rows --------------------------------------------
+
+
+def _own_state(db) -> SimpleNamespace:
+    """A region holding two stored views: ``kept``, shared by its workers, and ``each``, which
+    every worker builds for itself."""
+    registry = MVRegistry()
+    for name, consistency in (("kept", "shared"), ("each", "distributed")):
+        registry.register(
+            MVDefinition(
+                id=f"view-views.{name}",
+                view_schema="views",
+                view_table=name,
+                source_tables=[],
+                target_catalog="mat_store",
+                target_schema="org_acme_mv_cache",
+                target_table=f"mv_{name}",
+                sql="SELECT 1",
+                consistency=consistency,
+            )
+        )
+    return SimpleNamespace(mv_registry=registry, tenant_db=db)
+
+
+def test_a_statement_reads_the_stored_views_whose_tables_it_names(control_plane):
+    import sqlglot
+
+    from provisa.mv.view_read import stored_views_read
+
+    state = _own_state(control_plane.org())
+    read = sqlglot.parse_one(
+        'SELECT * FROM "mat_store"."org_acme_mv_cache"."mv_kept" AS a '
+        'JOIN "pg"."public"."mv_each" AS b ON a.id = b.id',  # another schema's table
+        read="postgres",
+    )
+    assert stored_views_read(read, state) == ("view-views.kept",)
+
+
+@pytest.mark.asyncio
+async def test_a_read_of_stored_rows_is_dated_by_the_regions_record(control_plane):
+    """Whichever worker built the view last; a view each worker builds by its own build; and one
+    with no completion time is not answered."""
+    from provisa.federation.query_residency import ViewAgeUnknown, note_stored_views
+    from provisa.mv.refresh import started_definition
+    from tests.helpers import stand_in_plan
+
+    db = control_plane.org()
+    state = _own_state(db)
+    plan = stand_in_plan(stored_views=("view-views.kept",))
+    with pytest.raises(ViewAgeUnknown, match="views.kept"):
+        await note_stored_views(state, plan)
+
+    built_at = datetime(2026, 10, 5, tzinfo=UTC)
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            insert(mv_build_state).values(
+                mv_id="view-views.kept", region="default", status="fresh", built_at=built_at
+            )
+        )
+    await note_stored_views(state, plan)
+    assert plan.views_read == {"views.kept": built_at}
+
+    each = state.mv_registry.get("view-views.each")
+    state.mv_registry.mark_refreshed(each.id, 1, started_definition(each))
+    first = each.built_at
+    state.mv_registry.mark_unchanged(each.id, started_definition(each))
+    plan = stand_in_plan(stored_views=("view-views.each",))
+    await note_stored_views(state, plan)
+    assert plan.views_read == {"views.each": datetime.fromtimestamp(first, UTC)}

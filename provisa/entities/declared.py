@@ -32,6 +32,7 @@ from sqlalchemy import select
 
 from provisa.core.schema_org import entity_groundings, glossary_term_refs, glossary_terms
 from provisa.entities import groundings, store
+from provisa.entities.reading import in_one_reading
 from provisa.entities.model import (
     DEFAULT_BLOCK_SIZE_LIMIT,
     ENTITIES_DOMAIN_ID,
@@ -52,11 +53,25 @@ class EntityDeclarationRefused(ValueError):
         self.entity = entity
 
 
-async def _table(conn: "Connection", entity: str, name: str) -> dict:
+async def _held_tables(conn: "Connection", entity: str) -> tuple[int, ...]:  # REQ-014
+    """The tables the entity's groundings are stored on: what a declaration naming a table by a
+    name a second table took since keeps meaning."""
+    rows = (
+        await conn.execute_core(
+            select(entity_groundings.c.table_id)
+            .join(glossary_terms, entity_groundings.c.term_id == glossary_terms.c.id)
+            .where(glossary_terms.c.name == entity)
+        )
+    ).fetchall()
+    return tuple(int(r.table_id) for r in rows)
+
+
+async def _table(conn: "Connection", entity: str, name: str, held: tuple[int, ...]) -> dict:
+    """The table a declaration names, by ``source.schema.table`` or its virtual name."""
     from provisa.core.repositories import table as table_repo
 
     try:
-        found = await table_repo.find_by_table_name(conn, name)
+        found = await table_repo.find_by_table_name(conn, name, held=held)
     except ValueError as exc:
         raise EntityDeclarationRefused(entity, str(exc)) from exc
     if found is None:
@@ -127,7 +142,9 @@ async def _ground(
     )
 
 
-async def _canonical(conn: "Connection", entity: str, decl: "EntityBlockConfig") -> list[dict]:
+async def _canonical(
+    conn: "Connection", entity: str, decl: "EntityBlockConfig", held: tuple[int, ...]
+) -> list[dict]:
     """The declared canonical sources; a keyed entity declaring none takes its authoritative key,
     its one canonical source (REQ-2281 amended 2026-12-03)."""
     listed = [(c.table, c.column) for c in decl.canonical]
@@ -135,7 +152,7 @@ async def _canonical(conn: "Connection", entity: str, decl: "EntityBlockConfig")
         listed = [(g.table, g.column) for g in decl.groundings if g.role == KEY_ROLE]
     out = []
     for table_name, column in listed:
-        table = await _table(conn, entity, table_name)
+        table = await _table(conn, entity, table_name, held)
         out.append({"table_id": int(table["id"]), "column_name": column})
     return out
 
@@ -168,7 +185,8 @@ async def declare(conn: "Connection", term: str, decl: "EntityBlockConfig") -> s
     confirmed, the entity created or updated, its canonical sources, closed setting and aliases
     set. Returns its name, the term's. Within the caller's transaction."""
     entity = term.strip().lower()
-    tables = {g.table: await _table(conn, entity, g.table) for g in decl.groundings}
+    stored = await _held_tables(conn, entity)
+    tables = {g.table: await _table(conn, entity, g.table, stored) for g in decl.groundings}
     near = {ENTITIES_DOMAIN_ID} | {str(t["domain_id"]) for t in tables.values()}
     term_id = await _term(conn, entity, term, near)
     settings = _settings(decl)
@@ -206,7 +224,7 @@ async def declare(conn: "Connection", term: str, decl: "EntityBlockConfig") -> s
         await store.update_entity(
             conn,
             entity,
-            canonical=await _canonical(conn, entity, decl),
+            canonical=await _canonical(conn, entity, decl, stored),
             closed=decl.closed,
             attribute_survivorship=decl.attribute_survivorship,
             # REQ-2281 (amended 2026-12-08): checked as the admin API checks a steward's, a
@@ -280,9 +298,11 @@ async def _alias_lists(conn: "Connection", entity: dict) -> list[dict[str, Any]]
     return out
 
 
+@in_one_reading
 async def declared(conn: "Connection", name_of: dict[int, str]) -> dict[int, dict[str, Any]]:
     """Every entity in service as a configuration declares it, the entity block of its term, by
-    the term's id; ``name_of`` names each registered table by its virtual name. A grounding of a
+    the term's id; ``name_of`` names each registered table as a configuration names it
+    (:func:`provisa.core.store_config.table_namer`). A grounding of a
     narrower term is listed under the entity it feeds, naming that term."""
     from provisa.core.models import EntityBlockConfig
 

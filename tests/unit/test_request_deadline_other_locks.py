@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import ast
 import concurrent.futures
+import gc
 import http.cookiejar
 import importlib
 import io
@@ -258,22 +259,32 @@ def test_a_log_line_inside_a_release_section_does_not_end_the_section():
 
 def test_code_that_handles_the_raise_is_not_cut_at_its_own_next_log_line(monkeypatch):
     """The raise comes again only a period later: what it interrupted has that long to release
-    and report, through sections that raise as they return."""
+    and report, through sections that raise as they return.
+
+    The period is stretched past the test, so the first raise must reach the loop. The cyclic
+    collector is off for it: a collection runs the weakref callbacks of earlier tests' garbage on
+    this thread, and a raise landing in one is discarded, to come again only that period later
+    (CI run 50053648912)."""
     monkeypatch.setattr(request_deadline, "_RAISE_AGAIN_S", 300.0)
     log = _new_logger()
     steps = []
-    with pytest.raises(TimeoutError):
-        with request_deadline.within(0.01):
-            try:
-                until = time.monotonic() + 30
-                while time.monotonic() < until:
-                    log.warning("work")
-            except DeadlinePassed:
-                for step in ("failed", "released", "reported"):
-                    log.warning(step)
-                    time.sleep(0.02)  # the watchdog, too, looks again meanwhile
-                    steps.append(step)
-                raise
+    gc.collect()
+    gc.disable()
+    try:
+        with pytest.raises(TimeoutError):
+            with request_deadline.within(0.01):
+                try:
+                    until = time.monotonic() + 30
+                    while time.monotonic() < until:
+                        log.warning("work")
+                except DeadlinePassed:
+                    for step in ("failed", "released", "reported"):
+                        log.warning(step)
+                        time.sleep(0.02)  # the watchdog, too, looks again meanwhile
+                        steps.append(step)
+                    raise
+    finally:
+        gc.enable()
     assert steps == ["failed", "released", "reported"]
 
 

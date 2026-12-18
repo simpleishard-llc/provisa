@@ -6,7 +6,8 @@
       "authentication": "身分驗證",
       "localUsers": "本機使用者",
       "secrets": "密鑰",
-      "secretsService": "密鑰服務"
+      "secretsService": "密鑰服務",
+      "approvalHook": "審批鈎子"
     }
   }
 }

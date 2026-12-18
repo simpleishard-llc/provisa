@@ -23,6 +23,7 @@ from __future__ import annotations
 from typing import Any
 
 from provisa.core import request_deadline
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.executor.drivers.pooled import SingleStatementConnectionDriver
 from provisa.executor.drivers.row_load import RowLoad
 from provisa.executor.result import QueryResult
@@ -61,7 +62,7 @@ class ExasolDriver(SingleStatementConnectionDriver):
         user: str,
         password: str,
         min_pool: int = 1,
-        max_pool: int = 5,
+        max_pool: int = SOURCE_POOL_MAX,
     ) -> None:
         import pyexasol  # pyright: ignore[reportMissingImports]
 

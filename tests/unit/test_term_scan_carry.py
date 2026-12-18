@@ -260,8 +260,9 @@ async def test_a_sandbox_is_cloned_with_its_template_s_library_and_scans(control
             ).fetchall()
             for table in env_copy._SCAN_TABLES
         }
-    # REQ-2208: the template's document carries no tags and no citations here, so none are copied
-    assert [len(held[t]) for t in env_copy._SCAN_TABLES] == [1, 1, 2, 0, 0, 1, 2]
+    # REQ-2208: the template's document carries no tags and no citations here, so none are copied;
+    # REQ-2389: nor is it a file of a folder or repository, so no collection is copied either
+    assert [len(held[t]) for t in env_copy._SCAN_TABLES] == [0, 1, 1, 2, 0, 0, 1, 2]
     sandbox = Database(
         control_plane.engine(f"{control_plane.url}?options=-csearch_path%3Dorg_sandbox"),
         name="org-model",

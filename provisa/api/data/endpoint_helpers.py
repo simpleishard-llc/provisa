@@ -17,11 +17,12 @@ injection. No dependency on the endpoint route handlers or source executors.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Callable
-
+import time
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from starlette.types import Receive, Scope, Send
 
 from provisa.compiler.directives import (
     extract_directives,
@@ -30,6 +31,7 @@ from provisa.compiler.directives import (
 )
 from provisa.compiler.sql_types import answer_columns
 from provisa.observability.request_facts import DocumentResponse
+from provisa.otel_compat import add_stage_time
 from provisa.executor import stats as _qs_mod
 from provisa.executor.mermaid_label import label as _label
 from provisa.executor.mermaid_label import node_id as _node_id
@@ -114,7 +116,8 @@ class StreamedDocument(StreamingResponse):  # REQ-2399
     response cache keeps): ``chunks`` write the whole document. What is added to the document
     after it is built (``extensions``: the warnings, the stats) is written at its end, before its
     closing brace, as a buffered document carries it; ``after`` runs once the body has ended,
-    sent or not (a landed answer is kept, or its parts deleted, there)."""
+    sent or not (a landed answer is kept, or its parts deleted, there) -- a client gone before
+    its first byte, whose body never started, included (REQ-1986)."""
 
     def __init__(
         self,
@@ -126,15 +129,38 @@ class StreamedDocument(StreamingResponse):  # REQ-2399
         self.extensions: dict = {}
         self._chunks = chunks
         self._after = after
-        super().__init__(self._body(), media_type="application/json", headers=headers)
+        self._ended = False  # ``after`` has run, or is running
+        self._stream = self._body()
+        super().__init__(self._stream, media_type="application/json", headers=headers)
 
-    async def _body(self) -> AsyncIterator[bytes]:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # A client gone mid-body leaves the body waiting at a chunk: closed here, it ends now.
+            # One gone before the first byte left it unstarted: it never ends, so ``after`` runs.
+            await self._stream.aclose()
+            if not self._ended and self._after is not None:
+                self._ended = True
+                await self._after(False)
+
+    async def _body(self) -> AsyncGenerator[bytes, None]:
         from provisa.api.json_response import dumps
 
         sent = False
+        # REQ-1910: what writing the document takes is the request's ``encode`` stage, without the
+        # time the client takes to be sent each chunk.
+        spent, spent_cpu = 0.0, 0.0
+        chunks = aiter(self._chunks)
         try:
             held: bytes | None = None
-            async for chunk in self._chunks:
+            while True:
+                began, began_cpu = time.perf_counter(), time.thread_time()
+                chunk = await anext(chunks, None)
+                spent += time.perf_counter() - began
+                spent_cpu += time.thread_time() - began_cpu
+                if chunk is None:
+                    break
                 if not chunk:
                     continue
                 if held is not None:
@@ -147,6 +173,8 @@ class StreamedDocument(StreamingResponse):  # REQ-2399
             yield held
             sent = True
         finally:
+            self._ended = True
+            add_stage_time("encode", spent, spent_cpu)
             if self._after is not None:
                 await self._after(sent)
 

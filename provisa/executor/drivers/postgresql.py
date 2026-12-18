@@ -67,6 +67,7 @@ from psycopg.types.datetime import (
 from psycopg.types.string import TextLoader
 from psycopg_pool import ConnectionPool
 
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
 from provisa.core import request_deadline
 from provisa.core.ir_types import (
@@ -1056,7 +1057,8 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         self._pool: ConnectionPool[psycopg.Connection[Any]] | None = None
         # Who lends the pool's connections: it holds the ones no request uses (REQ-2404).
         self._lender: pgexec.Lender[_Held] | None = None
-        self._shrinker: threading.Timer | None = None
+        # A shrink is scheduled (_shrink_later): at most one waits at a time.
+        self._shrink_due = False
         # Reentrant: a stream collected while it is held gives its connection back (_release).
         self._shrinker_lock = threading.RLock()
         self._use_pgbouncer = use_pgbouncer
@@ -1086,7 +1088,7 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         user: str,
         password: str,
         min_pool: int = 1,
-        max_pool: int = 5,
+        max_pool: int = SOURCE_POOL_MAX,
         *,
         libpq: dict[str, Any] | None = None,
     ) -> None:  # REQ-052, REQ-053
@@ -1211,20 +1213,26 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         self, lender: pgexec.Lender[_Held], pool: ConnectionPool[psycopg.Connection[Any]]
     ) -> None:
         """Look, once psycopg's ``max_idle`` has passed, for connections past the pool's smallest
-        size that no request has used since: the pool closes idle connections, and only it can."""
-        with self._shrinker_lock:
-            if self._shrinker is not None or self._pool is not pool:
-                return
-            self._shrinker = threading.Timer(pool.max_idle, self._shrink, (lender, pool))
-            self._shrinker.name = f"{pool.name}-idle"
-            self._shrinker.daemon = True
-            self._shrinker.start()
+        size that no request has used since: the pool closes idle connections, and only it can.
 
-    def _shrink(
+        Work that outlives the request: deferred through the background timer, never a thread the
+        request starts (the request-thread exclusivity contract)."""
+        from provisa.core.connection_loop import spawn_after
+
+        with self._shrinker_lock:
+            if self._shrink_due or self._pool is not pool:
+                return
+            spawn_after(pool.max_idle, self._shrink(lender, pool), name=f"{pool.name}-idle")
+            self._shrink_due = True
+
+    # Async only for spawn_after; puts connections back synchronously in-thread.
+    async def _shrink(
         self, lender: pgexec.Lender[_Held], pool: ConnectionPool[psycopg.Connection[Any]]
     ) -> None:
         with self._shrinker_lock:
-            self._shrinker = None
+            if self._pool is not pool:
+                return  # closed since: close() gave every connection back
+            self._shrink_due = False
         for held in lender.surplus(pool.max_idle):
             self.put_back(held)
         if lender.above_min():
@@ -1451,9 +1459,7 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         lender, self._lender = self._lender, None
         assert lender is not None  # _use set both
         with self._shrinker_lock:
-            if self._shrinker is not None:
-                self._shrinker.cancel()
-                self._shrinker = None
+            self._shrink_due = False
         for held in lender.close():
             self.put_back(held)
         pool.close()

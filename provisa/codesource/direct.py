@@ -32,6 +32,7 @@ import asyncio
 from collections import Counter
 from typing import Any
 
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import TREE, BoundStatement
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
@@ -104,7 +105,7 @@ class CodeDriver(DirectDriver):  # REQ-2100
         user: str,
         password: str,
         min_pool: int = 1,
-        max_pool: int = 5,
+        max_pool: int = SOURCE_POOL_MAX,
     ) -> None:
         """Nothing to connect: the source's worker is started on its first call."""
 

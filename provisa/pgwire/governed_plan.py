@@ -51,6 +51,8 @@ One :class:`PlanSlot` per request holds the rules they share:
   the default row limit and the security mode. Neither moves the schema generation when it
   changes, so a plan built under the old value would otherwise answer until evicted.
 - there is no time expiry: the rules above are the invalidation.
+- a rebuild lets go of the plans of the model it replaces, each of which holds that model, and a
+  statement still running on that model keeps none after it (REQ-2149).
 - nothing is kept while a schema rebuild is in progress, or when the generation moved between the
   lookup and the keep: the state the plan read was changing.
 - requests that miss on one key at the same time, under the same versions and objects, build it
@@ -59,7 +61,7 @@ One :class:`PlanSlot` per request holds the rules they share:
 What a stage must not keep (a write, a statement that runs a registered command, an approval-hook
 deployment) is that stage's own rule, applied before it calls :meth:`PlanSlot.keep`."""
 
-# Requirements: REQ-1877, REQ-2403, REQ-2404
+# Requirements: REQ-1877, REQ-2149, REQ-2403, REQ-2404
 
 from __future__ import annotations
 
@@ -126,12 +128,20 @@ def governance_settings(state: Any) -> tuple[int, bool]:
     return (default_row_limit(), bool(getattr(state, "security_high", False)))
 
 
+#: Set while a statement Provisa wrote itself is governed (``own_statement``).
+OWN_STATEMENT: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "governs_an_own_statement", default=False
+)
+
+
 def reader_scoped_body(state: Any, stage: str, role_id: str, body: list[Any]) -> list[Any]:
     """``body`` with what governance reads of the request beside its statement, role and session
     variables, so a plan governed for one reader is never read for another:
 
     - the model build's measurement of the values behind fakes, which reads them as they are
       (REQ-1942, ``stage2._bind_fakes``): its plan never answers a reader, who is given the fake;
+    - whether Provisa wrote the statement from one it had judged (REQ-266, ``own_statement``): a
+      client's statement of the same words is refused for the names this one holds as Provisa's;
     - the reader's entitlement mask (REQ-2219). One that narrows nothing leaves the body as it
       was. The governance context is built once per role and narrowed per read, so it holds no
       mask."""
@@ -141,6 +151,8 @@ def reader_scoped_body(state: Any, stage: str, role_id: str, body: list[Any]) ->
         body = [*body, ("provisa.measuring", "1")]
     if stage == "governance":
         return body
+    if OWN_STATEMENT.get():
+        body = [*body, ("provisa.own_statement", "1")]
     from provisa.entitlements import runtime  # noqa: PLC0415
 
     mask_hash = runtime.current_mask_hash(state, role_id)
@@ -220,11 +232,15 @@ class PlanSlot(Slot):
 
     def may_keep(self) -> bool:
         state = self._state
+        runtime = _acting_runtime(state)
         return (
             not self._store.closed
             and not self._rebuilding_at_miss
             and not _rebuild_in_progress()
-            and _generation(state, _acting_runtime(state)) == self._generation
+            and _generation(state, runtime) == self._generation
+            # REQ-2149: a statement a rebuild overtook keeps nothing: its plan would answer no
+            # later request and hold the replaced model whole.
+            and (runtime is state or runtime.reads_in_force)
         )
 
     def ended(self) -> None:

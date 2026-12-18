@@ -32,7 +32,7 @@ from pymysql.constants import FIELD_TYPE
 from provisa.transpiler.bind_style import FORMAT, BoundStatement
 
 from provisa.core import request_deadline
-from provisa.core.sync_pool import BlockingPool
+from provisa.core.sync_pool import SOURCE_POOL_MAX, BlockingPool, PoolTimeout
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.cursor_stream import PooledCursorStream, fetch_chunked
 from provisa.executor.drivers.row_load import BatchLimits, RowLoad, RowsMayRemain
@@ -100,7 +100,7 @@ class MySQLDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
         user: str,
         password: str,
         min_pool: int = 1,
-        max_pool: int = 5,
+        max_pool: int = SOURCE_POOL_MAX,
     ) -> None:  # REQ-052
         require_ssl = self._require_ssl
 
@@ -134,6 +134,22 @@ class MySQLDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
         if self._pool is None:
             raise RuntimeError("MySQLDriver is not connected")
         return self._pool
+
+    @property
+    def pool_name(self) -> str:
+        """The name the source's pool is opened under (REQ-2404: what a kept read names it by)."""
+        return str(self._require_pool().counts()["name"])
+
+    @property
+    def pool_max(self) -> int:
+        """The most connections the source's pool opens in this worker (REQ-2404: the threads
+        that run its kept reads' statements)."""
+        return self._require_pool().maxsize
+
+    def no_connection(self, wait_s: float) -> PoolTimeout:
+        """What the source's pool tells a borrower that waited ``wait_s`` for a connection none
+        returned (REQ-2404: a kept read that waited as long to be run)."""
+        return self._require_pool().timed_out(wait_s)
 
     def _kill_query(self, thread_id: int) -> None:
         """Cancel the statement running on server thread ``thread_id`` from a second connection."""

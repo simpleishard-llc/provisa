@@ -1,0 +1,332 @@
+== parents_children_1, Provisa, {"first": 14949, "last": 14950}
+
+SELECT "t0"."parent_id", "t0"."rank", "t0"."name", COALESCE("t1_read"."_value", CAST('[]' AS TEXT)) AS "children" FROM (SELECT "t0".* FROM (SELECT "_provisa_source"."parent_id" AS "parent_id", "_provisa_source"."rank" AS "rank", "_provisa_source"."name" AS "name" FROM "public"."bench_parents" AS "_provisa_source") AS "t0" WHERE "t0"."rank" >= $1 AND "t0"."rank" < $2 ORDER BY "t0"."parent_id" ASC) AS "t0" LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS "_value" FROM (SELECT "t1"."child_id" AS "_v0", "t1"."amount" AS "_v1", "t1"."label" AS "_v2" FROM (SELECT "_provisa_source"."child_id" AS "child_id", "_provisa_source"."of_parent" AS "of_parent", "_provisa_source"."amount" AS "amount", "_provisa_source"."label" AS "label" FROM "public"."bench_children" AS "_provisa_source") AS "t1" WHERE "t1"."of_parent" = "t0"."parent_id" ORDER BY "t1"."child_id" ASC) AS _r) AS "t1_read" ON TRUE ORDER BY "t0"."parent_id" ASC
+-- values: ["14949", "14950"]
+
+Nested Loop Left Join  (cost=24.79..24.82 rows=1 width=53) (actual time=0.155..0.157 rows=1 loops=1)
+  Buffers: shared hit=13
+  ->  Sort  (cost=8.45..8.46 rows=1 width=21) (actual time=0.048..0.048 rows=1 loops=1)
+        Sort Key: _provisa_source.parent_id
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=7
+        ->  Index Scan using bench_parents_rank_idx on bench_parents _provisa_source  (cost=0.42..8.44 rows=1 width=21) (actual time=0.022..0.022 rows=1 loops=1)
+              Index Cond: ((rank >= 14949) AND (rank < 14950))
+              Buffers: shared hit=4
+  ->  Aggregate  (cost=16.34..16.35 rows=1 width=32) (actual time=0.105..0.106 rows=1 loops=1)
+        Buffers: shared hit=6
+        ->  Subquery Scan on _r  (cost=16.27..16.31 rows=3 width=46) (actual time=0.090..0.092 rows=3 loops=1)
+              Buffers: shared hit=6
+              ->  Sort  (cost=16.27..16.28 rows=3 width=22) (actual time=0.070..0.071 rows=3 loops=1)
+                    Sort Key: _provisa_source_1.child_id
+                    Sort Method: quicksort  Memory: 25kB
+                    Buffers: shared hit=6
+                    ->  Bitmap Heap Scan on bench_children _provisa_source_1  (cost=4.45..16.25 rows=3 width=22) (actual time=0.041..0.061 rows=3 loops=1)
+                          Recheck Cond: (of_parent = _provisa_source.parent_id)
+                          Heap Blocks: exact=3
+                          Buffers: shared hit=6
+                          ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.023..0.023 rows=3 loops=1)
+                                Index Cond: (of_parent = _provisa_source.parent_id)
+                                Buffers: shared hit=3
+Planning:
+  Buffers: shared hit=137
+Planning Time: 0.549 ms
+Execution Time: 0.238 ms
+
+== parents_children_1, Hasura, {"first": 14949, "last": 14950}
+
+SELECT  coalesce(json_agg("root" ORDER BY "root.pg.parent_id" ASC NULLS LAST), '[]' ) AS "root" FROM  (SELECT  row_to_json((SELECT  "_e"  FROM  (SELECT  "_root.base"."parent_id" AS "parent_id", "_root.base"."rank" AS "rank", "_root.base"."name" AS "name", "_root.ar.root.children"."children" AS "children"       ) AS "_e"      ) ) AS "root", "_root.base"."parent_id" AS "root.pg.parent_id" FROM  (SELECT  *  FROM "public"."bench_parents"  WHERE ((("public"."bench_parents"."rank") < (($2)::integer)) AND (("public"."bench_parents"."rank") >= (($3)::integer)))   ORDER BY "parent_id" ASC NULLS LAST  ) AS "_root.base" LEFT OUTER JOIN LATERAL (SELECT  coalesce(json_agg("children" ORDER BY "root.ar.root.children.pg.child_id" ASC NULLS LAST), '[]' ) AS "children" FROM  (SELECT  row_to_json((SELECT  "_e"  FROM  (SELECT  "_root.ar.root.children.base"."child_id" AS "child_id", "_root.ar.root.children.base"."amount" AS "amount", "_root.ar.root.children.base"."label" AS "label"       ) AS "_e"      ) ) AS "children", "_root.ar.root.children.base"."child_id" AS "root.ar.root.children.pg.child_id" FROM  (SELECT  *  FROM "public"."bench_children"  WHERE (("_root.base"."parent_id") = ("of_parent"))   ORDER BY "child_id" ASC NULLS LAST  ) AS "_root.ar.root.children.base"    ORDER BY "root.ar.root.children.pg.child_id" ASC NULLS LAST  ) AS "_root.ar.root.children"      ) AS "_root.ar.root.children" ON ('true')    ORDER BY "root.pg.parent_id" ASC NULLS LAST  ) AS "_root"      
+-- values: ["{\"x-hasura-role\":\"admin\"}", "14950", "14949"]
+
+Aggregate  (cost=24.85..24.86 rows=1 width=32) (actual time=0.143..0.144 rows=1 loops=1)
+  Buffers: shared hit=13
+  ->  Nested Loop Left Join  (cost=24.81..24.85 rows=1 width=36) (actual time=0.141..0.142 rows=1 loops=1)
+        Buffers: shared hit=13
+        ->  Sort  (cost=8.45..8.46 rows=1 width=21) (actual time=0.050..0.050 rows=1 loops=1)
+              Sort Key: bench_parents.parent_id
+              Sort Method: quicksort  Memory: 25kB
+              Buffers: shared hit=7
+              ->  Index Scan using bench_parents_rank_idx on bench_parents  (cost=0.42..8.44 rows=1 width=21) (actual time=0.029..0.029 rows=1 loops=1)
+                    Index Cond: ((rank < 14950) AND (rank >= 14949))
+                    Buffers: shared hit=4
+        ->  Aggregate  (cost=16.36..16.37 rows=1 width=32) (actual time=0.085..0.085 rows=1 loops=1)
+              Buffers: shared hit=6
+              ->  Subquery Scan on "_root.ar.root.children.base"  (cost=16.27..16.35 rows=3 width=36) (actual time=0.077..0.080 rows=3 loops=1)
+                    Buffers: shared hit=6
+                    ->  Sort  (cost=16.27..16.28 rows=3 width=26) (actual time=0.067..0.068 rows=3 loops=1)
+                          Sort Key: bench_children.child_id
+                          Sort Method: quicksort  Memory: 25kB
+                          Buffers: shared hit=6
+                          ->  Bitmap Heap Scan on bench_children  (cost=4.45..16.25 rows=3 width=26) (actual time=0.037..0.058 rows=3 loops=1)
+                                Recheck Cond: (bench_parents.parent_id = of_parent)
+                                Heap Blocks: exact=3
+                                Buffers: shared hit=6
+                                ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.019..0.019 rows=3 loops=1)
+                                      Index Cond: (of_parent = bench_parents.parent_id)
+                                      Buffers: shared hit=3
+                    SubPlan 2
+                      ->  Result  (cost=0.00..0.01 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=3)
+        SubPlan 1
+          ->  Result  (cost=0.00..0.01 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=1)
+Planning:
+  Buffers: shared hit=131
+Planning Time: 0.645 ms
+Execution Time: 0.259 ms
+
+== parents_children_20, Provisa, {"first": 135316, "last": 135336}
+
+SELECT "t0"."parent_id", "t0"."rank", "t0"."name", COALESCE("t1_read"."_value", CAST('[]' AS TEXT)) AS "children" FROM (SELECT "t0".* FROM (SELECT "_provisa_source"."parent_id" AS "parent_id", "_provisa_source"."rank" AS "rank", "_provisa_source"."name" AS "name" FROM "public"."bench_parents" AS "_provisa_source") AS "t0" WHERE "t0"."rank" >= $1 AND "t0"."rank" < $2 ORDER BY "t0"."parent_id" ASC) AS "t0" LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS "_value" FROM (SELECT "t1"."child_id" AS "_v0", "t1"."amount" AS "_v1", "t1"."label" AS "_v2" FROM (SELECT "_provisa_source"."child_id" AS "child_id", "_provisa_source"."of_parent" AS "of_parent", "_provisa_source"."amount" AS "amount", "_provisa_source"."label" AS "label" FROM "public"."bench_children" AS "_provisa_source") AS "t1" WHERE "t1"."of_parent" = "t0"."parent_id" ORDER BY "t1"."child_id" ASC) AS _r) AS "t1_read" ON TRUE ORDER BY "t0"."parent_id" ASC
+-- values: ["135316", "135336"]
+
+Nested Loop Left Join  (cost=104.59..464.64 rows=23 width=53) (actual time=0.277..0.745 rows=20 loops=1)
+  Buffers: shared hit=146
+  ->  Sort  (cost=88.25..88.31 rows=23 width=21) (actual time=0.173..0.175 rows=20 loops=1)
+        Sort Key: _provisa_source.parent_id
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=26
+        ->  Bitmap Heap Scan on bench_parents _provisa_source  (cost=4.66..87.73 rows=23 width=21) (actual time=0.035..0.154 rows=20 loops=1)
+              Recheck Cond: ((rank >= 135316) AND (rank < 135336))
+              Heap Blocks: exact=20
+              Buffers: shared hit=23
+              ->  Bitmap Index Scan on bench_parents_rank_idx  (cost=0.00..4.65 rows=23 width=0) (actual time=0.025..0.026 rows=20 loops=1)
+                    Index Cond: ((rank >= 135316) AND (rank < 135336))
+                    Buffers: shared hit=3
+  ->  Aggregate  (cost=16.34..16.35 rows=1 width=32) (actual time=0.028..0.028 rows=1 loops=20)
+        Buffers: shared hit=120
+        ->  Subquery Scan on _r  (cost=16.27..16.31 rows=3 width=46) (actual time=0.025..0.026 rows=3 loops=20)
+              Buffers: shared hit=120
+              ->  Sort  (cost=16.27..16.28 rows=3 width=22) (actual time=0.024..0.024 rows=3 loops=20)
+                    Sort Key: _provisa_source_1.child_id
+                    Sort Method: quicksort  Memory: 25kB
+                    Buffers: shared hit=120
+                    ->  Bitmap Heap Scan on bench_children _provisa_source_1  (cost=4.45..16.25 rows=3 width=22) (actual time=0.011..0.022 rows=3 loops=20)
+                          Recheck Cond: (of_parent = _provisa_source.parent_id)
+                          Heap Blocks: exact=60
+                          Buffers: shared hit=120
+                          ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.006..0.006 rows=3 loops=20)
+                                Index Cond: (of_parent = _provisa_source.parent_id)
+                                Buffers: shared hit=60
+Planning:
+  Buffers: shared hit=137
+Planning Time: 0.570 ms
+Execution Time: 0.832 ms
+
+== parents_children_20, Hasura, {"first": 135316, "last": 135336}
+
+SELECT  coalesce(json_agg("root" ORDER BY "root.pg.parent_id" ASC NULLS LAST), '[]' ) AS "root" FROM  (SELECT  row_to_json((SELECT  "_e"  FROM  (SELECT  "_root.base"."parent_id" AS "parent_id", "_root.base"."rank" AS "rank", "_root.base"."name" AS "name", "_root.ar.root.children"."children" AS "children"       ) AS "_e"      ) ) AS "root", "_root.base"."parent_id" AS "root.pg.parent_id" FROM  (SELECT  *  FROM "public"."bench_parents"  WHERE ((("public"."bench_parents"."rank") < (($2)::integer)) AND (("public"."bench_parents"."rank") >= (($3)::integer)))   ORDER BY "parent_id" ASC NULLS LAST  ) AS "_root.base" LEFT OUTER JOIN LATERAL (SELECT  coalesce(json_agg("children" ORDER BY "root.ar.root.children.pg.child_id" ASC NULLS LAST), '[]' ) AS "children" FROM  (SELECT  row_to_json((SELECT  "_e"  FROM  (SELECT  "_root.ar.root.children.base"."child_id" AS "child_id", "_root.ar.root.children.base"."amount" AS "amount", "_root.ar.root.children.base"."label" AS "label"       ) AS "_e"      ) ) AS "children", "_root.ar.root.children.base"."child_id" AS "root.ar.root.children.pg.child_id" FROM  (SELECT  *  FROM "public"."bench_children"  WHERE (("_root.base"."parent_id") = ("of_parent"))   ORDER BY "child_id" ASC NULLS LAST  ) AS "_root.ar.root.children.base"    ORDER BY "root.ar.root.children.pg.child_id" ASC NULLS LAST  ) AS "_root.ar.root.children"      ) AS "_root.ar.root.children" ON ('true')    ORDER BY "root.pg.parent_id" ASC NULLS LAST  ) AS "_root"      
+-- values: ["{\"x-hasura-role\":\"admin\"}", "135336", "135316"]
+
+Aggregate  (cost=465.39..465.40 rows=1 width=32) (actual time=0.902..0.904 rows=1 loops=1)
+  Buffers: shared hit=146
+  ->  Nested Loop Left Join  (cost=104.61..465.33 rows=23 width=36) (actual time=0.336..0.884 rows=20 loops=1)
+        Buffers: shared hit=146
+        ->  Sort  (cost=88.25..88.31 rows=23 width=21) (actual time=0.218..0.220 rows=20 loops=1)
+              Sort Key: bench_parents.parent_id
+              Sort Method: quicksort  Memory: 25kB
+              Buffers: shared hit=26
+              ->  Bitmap Heap Scan on bench_parents  (cost=4.66..87.73 rows=23 width=21) (actual time=0.045..0.184 rows=20 loops=1)
+                    Recheck Cond: ((rank < 135336) AND (rank >= 135316))
+                    Heap Blocks: exact=20
+                    Buffers: shared hit=23
+                    ->  Bitmap Index Scan on bench_parents_rank_idx  (cost=0.00..4.65 rows=23 width=0) (actual time=0.031..0.032 rows=20 loops=1)
+                          Index Cond: ((rank < 135336) AND (rank >= 135316))
+                          Buffers: shared hit=3
+        ->  Aggregate  (cost=16.36..16.37 rows=1 width=32) (actual time=0.031..0.031 rows=1 loops=20)
+              Buffers: shared hit=120
+              ->  Subquery Scan on "_root.ar.root.children.base"  (cost=16.27..16.35 rows=3 width=36) (actual time=0.028..0.030 rows=3 loops=20)
+                    Buffers: shared hit=120
+                    ->  Sort  (cost=16.27..16.28 rows=3 width=26) (actual time=0.026..0.026 rows=3 loops=20)
+                          Sort Key: bench_children.child_id
+                          Sort Method: quicksort  Memory: 25kB
+                          Buffers: shared hit=120
+                          ->  Bitmap Heap Scan on bench_children  (cost=4.45..16.25 rows=3 width=26) (actual time=0.013..0.023 rows=3 loops=20)
+                                Recheck Cond: (bench_parents.parent_id = of_parent)
+                                Heap Blocks: exact=60
+                                Buffers: shared hit=120
+                                ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.007..0.007 rows=3 loops=20)
+                                      Index Cond: (of_parent = bench_parents.parent_id)
+                                      Buffers: shared hit=60
+                    SubPlan 2
+                      ->  Result  (cost=0.00..0.01 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=60)
+        SubPlan 1
+          ->  Result  (cost=0.00..0.01 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=20)
+Planning:
+  Buffers: shared hit=131
+Planning Time: 0.644 ms
+Execution Time: 1.026 ms
+
+== parents_children_2000, Provisa, {"first": 64816, "last": 66816}
+
+SELECT "t0"."parent_id", "t0"."rank", "t0"."name", COALESCE("t1_read"."_value", CAST('[]' AS TEXT)) AS "children" FROM (SELECT "t0".* FROM (SELECT "_provisa_source"."parent_id" AS "parent_id", "_provisa_source"."rank" AS "rank", "_provisa_source"."name" AS "name" FROM "public"."bench_parents" AS "_provisa_source") AS "t0" WHERE "t0"."rank" >= $1 AND "t0"."rank" < $2 ORDER BY "t0"."parent_id" ASC) AS "t0" LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS "_value" FROM (SELECT "t1"."child_id" AS "_v0", "t1"."amount" AS "_v1", "t1"."label" AS "_v2" FROM (SELECT "_provisa_source"."child_id" AS "child_id", "_provisa_source"."of_parent" AS "of_parent", "_provisa_source"."amount" AS "amount", "_provisa_source"."label" AS "label" FROM "public"."bench_children" AS "_provisa_source") AS "t1" WHERE "t1"."of_parent" = "t0"."parent_id" ORDER BY "t1"."child_id" ASC) AS _r) AS "t1_read" ON TRUE ORDER BY "t0"."parent_id" ASC
+-- values: ["64816", "66816"]
+
+Nested Loop Left Join  (cost=2469.19..20973.38 rows=1911 width=53) (actual time=4.084..27.065 rows=2000 loops=1)
+  Buffers: shared hit=13285
+  ->  Gather Merge  (cost=2452.85..2582.11 rows=1124 width=21) (actual time=3.638..4.155 rows=2000 loops=1)
+        Workers Planned: 1
+        Workers Launched: 1
+        Buffers: shared hit=1285
+        ->  Sort  (cost=1452.84..1455.65 rows=1124 width=21) (actual time=1.458..1.540 rows=1000 loops=2)
+              Sort Key: _provisa_source.parent_id
+              Sort Method: quicksort  Memory: 142kB
+              Buffers: shared hit=1285
+              Worker 0:  Sort Method: quicksort  Memory: 25kB
+              ->  Parallel Bitmap Heap Scan on bench_parents _provisa_source  (cost=44.01..1395.88 rows=1124 width=21) (actual time=0.345..1.323 rows=1000 loops=2)
+                    Recheck Cond: ((rank >= 64816) AND (rank < 66816))
+                    Heap Blocks: exact=1270
+                    Buffers: shared hit=1278
+                    ->  Bitmap Index Scan on bench_parents_rank_idx  (cost=0.00..43.53 rows=1911 width=0) (actual time=0.519..0.520 rows=2000 loops=1)
+                          Index Cond: ((rank >= 64816) AND (rank < 66816))
+                          Buffers: shared hit=8
+  ->  Aggregate  (cost=16.34..16.35 rows=1 width=32) (actual time=0.011..0.011 rows=1 loops=2000)
+        Buffers: shared hit=12000
+        ->  Subquery Scan on _r  (cost=16.27..16.31 rows=3 width=46) (actual time=0.009..0.009 rows=3 loops=2000)
+              Buffers: shared hit=12000
+              ->  Sort  (cost=16.27..16.28 rows=3 width=22) (actual time=0.008..0.008 rows=3 loops=2000)
+                    Sort Key: _provisa_source_1.child_id
+                    Sort Method: quicksort  Memory: 25kB
+                    Buffers: shared hit=12000
+                    ->  Bitmap Heap Scan on bench_children _provisa_source_1  (cost=4.45..16.25 rows=3 width=22) (actual time=0.004..0.007 rows=3 loops=2000)
+                          Recheck Cond: (of_parent = _provisa_source.parent_id)
+                          Heap Blocks: exact=6000
+                          Buffers: shared hit=12000
+                          ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.002..0.002 rows=3 loops=2000)
+                                Index Cond: (of_parent = _provisa_source.parent_id)
+                                Buffers: shared hit=6000
+Planning:
+  Buffers: shared hit=137
+Planning Time: 0.552 ms
+Execution Time: 27.308 ms
+
+== parents_children_2000, Hasura, {"first": 64816, "last": 66816}
+
+SELECT  coalesce(json_agg("root" ORDER BY "root.pg.parent_id" ASC NULLS LAST), '[]' ) AS "root" FROM  (SELECT  row_to_json((SELECT  "_e"  FROM  (SELECT  "_root.base"."parent_id" AS "parent_id", "_root.base"."rank" AS "rank", "_root.base"."name" AS "name", "_root.ar.root.children"."children" AS "children"       ) AS "_e"      ) ) AS "root", "_root.base"."parent_id" AS "root.pg.parent_id" FROM  (SELECT  *  FROM "public"."bench_parents"  WHERE ((("public"."bench_parents"."rank") < (($2)::integer)) AND (("public"."bench_parents"."rank") >= (($3)::integer)))   ORDER BY "parent_id" ASC NULLS LAST  ) AS "_root.base" LEFT OUTER JOIN LATERAL (SELECT  coalesce(json_agg("children" ORDER BY "root.ar.root.children.pg.child_id" ASC NULLS LAST), '[]' ) AS "children" FROM  (SELECT  row_to_json((SELECT  "_e"  FROM  (SELECT  "_root.ar.root.children.base"."child_id" AS "child_id", "_root.ar.root.children.base"."amount" AS "amount", "_root.ar.root.children.base"."label" AS "label"       ) AS "_e"      ) ) AS "children", "_root.ar.root.children.base"."child_id" AS "root.ar.root.children.pg.child_id" FROM  (SELECT  *  FROM "public"."bench_children"  WHERE (("_root.base"."parent_id") = ("of_parent"))   ORDER BY "child_id" ASC NULLS LAST  ) AS "_root.ar.root.children.base"    ORDER BY "root.ar.root.children.pg.child_id" ASC NULLS LAST  ) AS "_root.ar.root.children"      ) AS "_root.ar.root.children" ON ('true')    ORDER BY "root.pg.parent_id" ASC NULLS LAST  ) AS "_root"      
+-- values: ["{\"x-hasura-role\":\"admin\"}", "66816", "64816"]
+
+Aggregate  (cost=21021.72..21021.73 rows=1 width=32) (actual time=34.097..34.293 rows=1 loops=1)
+  Buffers: shared hit=13285
+  ->  Nested Loop Left Join  (cost=2469.21..21016.94 rows=1911 width=36) (actual time=4.102..33.323 rows=2000 loops=1)
+        Buffers: shared hit=13285
+        ->  Gather Merge  (cost=2452.85..2582.11 rows=1124 width=21) (actual time=3.988..4.500 rows=2000 loops=1)
+              Workers Planned: 1
+              Workers Launched: 1
+              Buffers: shared hit=1285
+              ->  Sort  (cost=1452.84..1455.65 rows=1124 width=21) (actual time=1.494..1.574 rows=1000 loops=2)
+                    Sort Key: bench_parents.parent_id
+                    Sort Method: quicksort  Memory: 142kB
+                    Buffers: shared hit=1285
+                    Worker 0:  Sort Method: quicksort  Memory: 25kB
+                    ->  Parallel Bitmap Heap Scan on bench_parents  (cost=44.01..1395.88 rows=1124 width=21) (actual time=0.365..1.375 rows=1000 loops=2)
+                          Recheck Cond: ((rank < 66816) AND (rank >= 64816))
+                          Heap Blocks: exact=1270
+                          Buffers: shared hit=1278
+                          ->  Bitmap Index Scan on bench_parents_rank_idx  (cost=0.00..43.53 rows=1911 width=0) (actual time=0.560..0.561 rows=2000 loops=1)
+                                Index Cond: ((rank < 66816) AND (rank >= 64816))
+                                Buffers: shared hit=8
+        ->  Aggregate  (cost=16.36..16.37 rows=1 width=32) (actual time=0.013..0.013 rows=1 loops=2000)
+              Buffers: shared hit=12000
+              ->  Subquery Scan on "_root.ar.root.children.base"  (cost=16.27..16.35 rows=3 width=36) (actual time=0.009..0.012 rows=3 loops=2000)
+                    Buffers: shared hit=12000
+                    ->  Sort  (cost=16.27..16.28 rows=3 width=26) (actual time=0.008..0.008 rows=3 loops=2000)
+                          Sort Key: bench_children.child_id
+                          Sort Method: quicksort  Memory: 25kB
+                          Buffers: shared hit=12000
+                          ->  Bitmap Heap Scan on bench_children  (cost=4.45..16.25 rows=3 width=26) (actual time=0.004..0.007 rows=3 loops=2000)
+                                Recheck Cond: (bench_parents.parent_id = of_parent)
+                                Heap Blocks: exact=6000
+                                Buffers: shared hit=12000
+                                ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.002..0.002 rows=3 loops=2000)
+                                      Index Cond: (of_parent = bench_parents.parent_id)
+                                      Buffers: shared hit=6000
+                    SubPlan 2
+                      ->  Result  (cost=0.00..0.01 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=6000)
+        SubPlan 1
+          ->  Result  (cost=0.00..0.01 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=2000)
+Planning:
+  Buffers: shared hit=131
+Planning Time: 0.609 ms
+Execution Time: 34.487 ms
+
+== parents_children_200000, Provisa, {"first": 1, "last": 200001}
+
+SELECT "t0"."parent_id", "t0"."rank", "t0"."name", COALESCE("t1_read"."_value", CAST('[]' AS TEXT)) AS "children" FROM (SELECT "t0".* FROM (SELECT "_provisa_source"."parent_id" AS "parent_id", "_provisa_source"."rank" AS "rank", "_provisa_source"."name" AS "name" FROM "public"."bench_parents" AS "_provisa_source") AS "t0" WHERE "t0"."rank" >= $1 AND "t0"."rank" < $2 ORDER BY "t0"."parent_id" ASC) AS "t0" LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS "_value" FROM (SELECT "t1"."child_id" AS "_v0", "t1"."amount" AS "_v1", "t1"."label" AS "_v2" FROM (SELECT "_provisa_source"."child_id" AS "child_id", "_provisa_source"."of_parent" AS "of_parent", "_provisa_source"."amount" AS "amount", "_provisa_source"."label" AS "label" FROM "public"."bench_children" AS "_provisa_source") AS "t1" WHERE "t1"."of_parent" = "t0"."parent_id" ORDER BY "t1"."child_id" ASC) AS _r) AS "t1_read" ON TRUE ORDER BY "t0"."parent_id" ASC
+-- values: ["1", "200001"]
+
+Nested Loop Left Join  (cost=16378.35..1954871.56 rows=200000 width=53) (actual time=22.540..1654.411 rows=200000 loops=1)
+  Buffers: shared hit=1201330, temp read=771 written=773
+  ->  Gather Merge  (cost=16362.01..29891.41 rows=117647 width=21) (actual time=22.140..57.529 rows=200000 loops=1)
+        Workers Planned: 1
+        Workers Launched: 1
+        Buffers: shared hit=1330, temp read=771 written=773
+        ->  Sort  (cost=15362.00..15656.12 rows=117647 width=21) (actual time=20.065..28.721 rows=100000 loops=2)
+              Sort Key: _provisa_source.parent_id
+              Sort Method: external merge  Disk: 3360kB
+              Buffers: shared hit=1330, temp read=771 written=773
+              Worker 0:  Sort Method: external merge  Disk: 2808kB
+              ->  Parallel Seq Scan on bench_parents _provisa_source  (cost=0.00..3038.71 rows=117647 width=21) (actual time=0.009..8.171 rows=100000 loops=2)
+                    Filter: ((rank >= 1) AND (rank < 200001))
+                    Buffers: shared hit=1274
+  ->  Aggregate  (cost=16.34..16.35 rows=1 width=32) (actual time=0.008..0.008 rows=1 loops=200000)
+        Buffers: shared hit=1200000
+        ->  Subquery Scan on _r  (cost=16.27..16.31 rows=3 width=46) (actual time=0.005..0.006 rows=3 loops=200000)
+              Buffers: shared hit=1200000
+              ->  Sort  (cost=16.27..16.28 rows=3 width=22) (actual time=0.005..0.005 rows=3 loops=200000)
+                    Sort Key: _provisa_source_1.child_id
+                    Sort Method: quicksort  Memory: 25kB
+                    Buffers: shared hit=1200000
+                    ->  Bitmap Heap Scan on bench_children _provisa_source_1  (cost=4.45..16.25 rows=3 width=22) (actual time=0.002..0.004 rows=3 loops=200000)
+                          Recheck Cond: (of_parent = _provisa_source.parent_id)
+                          Heap Blocks: exact=600000
+                          Buffers: shared hit=1200000
+                          ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.001..0.001 rows=3 loops=200000)
+                                Index Cond: (of_parent = _provisa_source.parent_id)
+                                Buffers: shared hit=600000
+Planning:
+  Buffers: shared hit=145
+Planning Time: 0.603 ms
+Execution Time: 1668.384 ms
+
+== parents_children_200000, Hasura, {"first": 1, "last": 200001}
+
+SELECT  coalesce(json_agg("root" ORDER BY "root.pg.parent_id" ASC NULLS LAST), '[]' ) AS "root" FROM  (SELECT  row_to_json((SELECT  "_e"  FROM  (SELECT  "_root.base"."parent_id" AS "parent_id", "_root.base"."rank" AS "rank", "_root.base"."name" AS "name", "_root.ar.root.children"."children" AS "children"       ) AS "_e"      ) ) AS "root", "_root.base"."parent_id" AS "root.pg.parent_id" FROM  (SELECT  *  FROM "public"."bench_parents"  WHERE ((("public"."bench_parents"."rank") < (($2)::integer)) AND (("public"."bench_parents"."rank") >= (($3)::integer)))   ORDER BY "parent_id" ASC NULLS LAST  ) AS "_root.base" LEFT OUTER JOIN LATERAL (SELECT  coalesce(json_agg("children" ORDER BY "root.ar.root.children.pg.child_id" ASC NULLS LAST), '[]' ) AS "children" FROM  (SELECT  row_to_json((SELECT  "_e"  FROM  (SELECT  "_root.ar.root.children.base"."child_id" AS "child_id", "_root.ar.root.children.base"."amount" AS "amount", "_root.ar.root.children.base"."label" AS "label"       ) AS "_e"      ) ) AS "children", "_root.ar.root.children.base"."child_id" AS "root.ar.root.children.pg.child_id" FROM  (SELECT  *  FROM "public"."bench_children"  WHERE (("_root.base"."parent_id") = ("of_parent"))   ORDER BY "child_id" ASC NULLS LAST  ) AS "_root.ar.root.children.base"    ORDER BY "root.ar.root.children.pg.child_id" ASC NULLS LAST  ) AS "_root.ar.root.children"      ) AS "_root.ar.root.children" ON ('true')    ORDER BY "root.pg.parent_id" ASC NULLS LAST  ) AS "_root"      
+-- values: ["{\"x-hasura-role\":\"admin\"}", "200001", "1"]
+
+Aggregate  (cost=1959930.38..1959930.39 rows=1 width=32) (actual time=2451.682..2451.784 rows=1 loops=1)
+  Buffers: shared hit=1201330, temp read=771 written=773
+  ->  Nested Loop Left Join  (cost=16378.37..1959430.38 rows=200000 width=36) (actual time=22.741..2369.671 rows=200000 loops=1)
+        Buffers: shared hit=1201330, temp read=771 written=773
+        ->  Gather Merge  (cost=16362.01..29891.41 rows=117647 width=21) (actual time=22.623..58.887 rows=200000 loops=1)
+              Workers Planned: 1
+              Workers Launched: 1
+              Buffers: shared hit=1330, temp read=771 written=773
+              ->  Sort  (cost=15362.00..15656.12 rows=117647 width=21) (actual time=20.246..28.627 rows=100000 loops=2)
+                    Sort Key: bench_parents.parent_id
+                    Sort Method: external merge  Disk: 3376kB
+                    Buffers: shared hit=1330, temp read=771 written=773
+                    Worker 0:  Sort Method: external merge  Disk: 2792kB
+                    ->  Parallel Seq Scan on bench_parents  (cost=0.00..3038.71 rows=117647 width=21) (actual time=0.008..8.122 rows=100000 loops=2)
+                          Filter: ((rank < 200001) AND (rank >= 1))
+                          Buffers: shared hit=1274
+        ->  Aggregate  (cost=16.36..16.37 rows=1 width=32) (actual time=0.010..0.010 rows=1 loops=200000)
+              Buffers: shared hit=1200000
+              ->  Subquery Scan on "_root.ar.root.children.base"  (cost=16.27..16.35 rows=3 width=36) (actual time=0.007..0.009 rows=3 loops=200000)
+                    Buffers: shared hit=1200000
+                    ->  Sort  (cost=16.27..16.28 rows=3 width=26) (actual time=0.005..0.005 rows=3 loops=200000)
+                          Sort Key: bench_children.child_id
+                          Sort Method: quicksort  Memory: 25kB
+                          Buffers: shared hit=1200000
+                          ->  Bitmap Heap Scan on bench_children  (cost=4.45..16.25 rows=3 width=26) (actual time=0.003..0.004 rows=3 loops=200000)
+                                Recheck Cond: (bench_parents.parent_id = of_parent)
+                                Heap Blocks: exact=600000
+                                Buffers: shared hit=1200000
+                                ->  Bitmap Index Scan on bench_children_of_parent_idx  (cost=0.00..4.45 rows=3 width=0) (actual time=0.001..0.001 rows=3 loops=200000)
+                                      Index Cond: (of_parent = bench_parents.parent_id)
+                                      Buffers: shared hit=600000
+                    SubPlan 2
+                      ->  Result  (cost=0.00..0.01 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=600000)
+        SubPlan 1
+          ->  Result  (cost=0.00..0.01 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=200000)
+Planning:
+  Buffers: shared hit=139
+Planning Time: 0.643 ms
+Execution Time: 2458.522 ms
+

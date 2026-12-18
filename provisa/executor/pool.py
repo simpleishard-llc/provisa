@@ -21,11 +21,14 @@ from typing import TYPE_CHECKING
 
 from provisa.core import model_epochs
 from provisa.core.connection_loop import CrossLoopLock
+from provisa.core.secrets import note_entered
 from provisa.core.source_type_descriptor import dialects
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.registry import create_driver
 from provisa.executor.drivers.row_load import RowLoad
 from provisa.executor.result import QueryResult
+from provisa.security import redaction
 from provisa.transpiler.bind_style import BindStyle, BoundStatement
 
 if TYPE_CHECKING:
@@ -34,6 +37,13 @@ if TYPE_CHECKING:
     from provisa.transpiler.transpile import Lowered
 
 # Requirements: REQ-027, REQ-031, REQ-052, REQ-053, REQ-586
+
+
+def _opened_with(driver: DirectDriver) -> tuple[str, int]:
+    """What central redaction knows the credentials ``driver`` signs in with by (REQ-2087): the
+    driver itself, so a pool that replaces a source's driver while the old one closes keeps the
+    new one's claim."""
+    return ("source driver", id(driver))
 
 
 class SourcePool:  # REQ-052, REQ-053
@@ -61,7 +71,7 @@ class SourcePool:  # REQ-052, REQ-053
         user: str,
         password: str,
         min_size: int = 1,
-        max_size: int = 5,
+        max_size: int = SOURCE_POOL_MAX,
         use_pgbouncer: bool = False,
         pgbouncer_port: int = 6432,
         extra: dict[str, str] | None = None,
@@ -96,7 +106,13 @@ class SourcePool:  # REQ-052, REQ-053
                 from provisa.security.sandbox_egress import pin_host
 
                 host = pin_host(host, connect_port, source_type)  # at the address checked
-            await driver.connect(host, connect_port, database, user, password, min_size, max_size)
+            # REQ-2087: what the pool signs in with stays matched by central redaction until the
+            # pool closes, as does a token its driver obtains to connect.
+            with redaction.held_for(_opened_with(driver)):
+                note_entered({"username": user, "password": password, **(extra or {})}, stored=True)
+                await driver.connect(
+                    host, connect_port, database, user, password, min_size, max_size
+                )
             from provisa.vector.capability import detect_vector_capability
 
             if driver.dialect is not None:
@@ -110,6 +126,12 @@ class SourcePool:  # REQ-052, REQ-053
             self._drivers[source_id] = driver
             model_epochs.moved()  # REQ-2404
             self._dialects[source_id] = dialect
+
+    async def _close(self, driver: DirectDriver) -> None:
+        try:
+            await driver.close()
+        finally:
+            redaction.release(_opened_with(driver))
 
     async def add_driver(self, source_id: str, driver: DirectDriver, dialect: str) -> None:
         """Hold ``driver``, already connected, as ``source_id``'s — for a source whose driver is
@@ -227,12 +249,12 @@ class SourcePool:  # REQ-052, REQ-053
         model_epochs.moved()  # REQ-2404
         self._vector.pop(source_id, None)
         if driver is not None:
-            await driver.close()
+            await self._close(driver)
 
     async def close_all(self) -> None:
         """Close all drivers."""
         for driver in self._drivers.values():
-            await driver.close()
+            await self._close(driver)
         self._drivers.clear()
         model_epochs.moved()  # REQ-2404
 
@@ -241,7 +263,7 @@ class SourcePool:  # REQ-052, REQ-053
         driver = self._drivers.pop(source_id, None)
         model_epochs.moved()  # REQ-2404
         if driver:
-            await driver.close()
+            await self._close(driver)
 
     @property
     def source_ids(self) -> list[str]:  # REQ-550

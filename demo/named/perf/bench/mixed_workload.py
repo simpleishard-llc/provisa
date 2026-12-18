@@ -136,7 +136,7 @@ def filter_form(
             ),
             "apollo": cc.Spelling(
                 "query($zone: Int!, $n: Int!) { taxi_trips("
-                "where: {pickup_zone_id: $zone}, order_by: {trip_id: asc}, limit: $n) "
+                "where: {pickup_zone_id: {equals: $zone}}, order_by: {trip_id: asc}, limit: $n) "
                 f"{{ {hf} }} }}",
                 variables,
                 lambda d: [cc._renamed(r, same) for r in d["taxi_trips"]],

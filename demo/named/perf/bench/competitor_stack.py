@@ -15,7 +15,9 @@ project, and Provisa on the host in a cgroup of its own, each on a whole-core se
 the split (``CpuPlan``). A candidate is started in a configuration (configurations.py), which names
 what is on in it: ``Stack.bring_up`` starts it, or starts it again from nothing in another one.
 Where OpenTelemetry is on, a no-op OTLP receiver (noop_otlp_receiver.py) runs on the system's core,
-so a candidate pays for its export and for nothing past the wire.
+so a candidate pays for its export and for nothing past the wire. ``Stack.prove_cores`` proves, in a
+saturating warm-up before anything is timed, that a candidate uses every CPU of its cpuset
+(cores.py): a CPU left idle stops the run.
 """
 
 # Requirements: REQ-2396, REQ-2403
@@ -30,7 +32,6 @@ import subprocess
 import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -42,8 +43,14 @@ import competitor_check as cc
 import competitor_limits as cl
 import competitor_volume as cv
 import configurations as cf
+import cores
 
 PROJECT = "provisa-benchtiming"
+# The servers that run on Node, each under PM2 in cluster mode, one instance a CPU (start.sh).
+NODE_SERVERS = ("postgraphile", "apollo")
+# Above every connection of the largest step: 16 workers' reads, engines and control planes, and
+# the pools of the Node servers' processes, one a CPU each (PM2 cluster mode).
+MAX_CONNECTIONS = 1000
 # The OTLP receiver's service: the stock Python image runs the bench's own script.
 RECEIVER, RECEIVER_IMAGE, RECEIVER_PORT = "otlp", "python:3.12.12-alpine", 4318
 
@@ -310,15 +317,24 @@ class Stack:
         self.confs: dict[str, cf.Configuration] = {}  # the candidates that are up
         # environment a run adds to a product's configuration (a connection budget)
         self.extra_env: dict[str, dict[str, str]] = {}
-        # settings a run puts on Provisa's source (its connection pool)
+        # settings a run puts on Provisa's source (its connection pool), which every other
+        # product's pool totals (pool_total)
         self.provisa_source: dict[str, Any] = {}
-        # the size of Hasura's connection pool; None leaves its own default
-        self.hasura_pool: int | None = None
         self.urls: dict[str, str] = {}
         self.cgroups: dict[str, Path] = {}
         self.provisa_starts: list[float] = []
+        # The federation engine Provisa starts with (raw_sources.py starts it on PostgreSQL).
+        self.engine = "duckdb"
+        # The services more_services adds, each given a port of its own as the stack comes up.
+        self.more_names: tuple[str, ...] = ()
         self.hung_stops = 0  # of the Provisa servers already taken down or restarted
         self._server: Any = None
+        # each candidate's cores as its last saturating warm-up proved them (cores.py)
+        self.cores: dict[str, dict[str, Any]] = {}
+        self._hasura_info: dict[str, str] | None = None
+        self._hasura_image: str | None = None
+        # the capabilities Hasura's runtime starts with on each cpuset it was given, read back
+        self._hasura_capabilities: dict[str, int] = {}
 
     # ---- up and down
     def __enter__(self) -> Stack:
@@ -327,7 +343,7 @@ class Stack:
         from provisa.core.port_lease import lease_ports
 
         os.sched_setaffinity(0, self.plan.harness)
-        names = ["postgresql", RECEIVER, *cc.PRODUCTS]
+        names = ["postgresql", RECEIVER, *cc.PRODUCTS, *self.more_names]
         self.ports = dict(zip(names, lease_ports(len(names)), strict=True))
         self._write_compose()
         try:
@@ -368,21 +384,144 @@ class Stack:
         for setting in self.postgresql_settings:
             services["services"]["postgresql"]["command"] += ["-c", setting]
         services["services"][RECEIVER] = receiver_service(self.ports[RECEIVER], self.plan)
+        services["services"].update(self.more_services())
+        self.adjust_services(services["services"])
         conf = self.confs.get("constellation")
         if conf is not None:
             services["services"]["constellation"]["volumes"] = [
                 f"{self._constellation_metadata(conf)}:/metadata:ro"
             ]
-        text = yaml.safe_dump(
-            configured_services(services, self.confs.values(), self.extra_env), sort_keys=False
-        )
-        self._compose_path.write_text(text)
+        configured = configured_services(services, self.confs.values(), self.extra_env)
+        for name in NODE_SERVERS:
+            if name in configured["services"]:
+                env = configured["services"][name]["environment"]
+                env["BENCH_POOL_MAX"] = str(self.node_pool())
+        constellation = configured["services"].get("constellation")
+        if constellation is not None:
+            env = constellation["environment"]
+            url = env["HASURA_GRAPHQL_DATABASE_URL"]
+            env["HASURA_GRAPHQL_DATABASE_URL"] = constellation_url(url, self.pool_total())
+        hasura = configured["services"].get("hasura")
+        if hasura is not None:
+            _, env = self.hasura_cores(hasura["image"])
+            hasura["environment"].update(env)
+        self._compose_path.write_text(yaml.safe_dump(configured, sort_keys=False))
 
     def _up(self, *services: str, recreate: bool = False) -> None:
         import local_proof as lp
 
         again = ["--force-recreate", "--no-deps"] if recreate else []
         lp.run([*self._compose, "up", "-d", "--build", "--wait", *again, *services])
+
+    # ---- every core it is given (REQ-2396, amended 2026-12-15)
+    def hasura_cores(self, image: str | None = None) -> tuple[cores.Profile, dict[str, str]]:
+        """How Hasura's runtime is given the product's CPUs: from its image's ``+RTS --info``
+        (read once), automatic when its built-in options hold a bare ``-N``, else ``GHCRTS``; then
+        its capabilities read back on the product's cpuset with that environment (once a cpuset).
+        Capabilities other than the CPUs stop the run."""
+        if self._hasura_image is None:
+            if image is None:
+                raise RuntimeError(
+                    "Hasura's runtime has not been read: its compose file is unwritten"
+                )
+            said = subprocess.run(
+                ["docker", "run", "--rm", "--entrypoint", "graphql-engine", image]
+                + ["+RTS", "--info", "-RTS"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self._hasura_image = image
+            self._hasura_info = cores.ghc_info(said.stdout)
+            (self.out / "hasura-rts-info.json").write_text(json.dumps(self._hasura_info, indent=1))
+        assert self._hasura_info is not None
+        cpus = cpuset_text(self.plan.product)
+        profile, env = cores.hasura_profile(self._hasura_info, len(self.plan.product))
+        if cpus not in self._hasura_capabilities:
+            setting = [a for k, v in env.items() for a in ("-e", f"{k}={v}")]
+            said = subprocess.run(
+                ["docker", "run", "--rm", "--cpuset-cpus", cpus, *setting]
+                + ["--entrypoint", "graphql-engine", self._hasura_image]
+                + ["version", "+RTS", "-s", "-RTS"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self._hasura_capabilities[cpus] = cores.ghc_capabilities(said.stdout + said.stderr)
+        return cores.with_capabilities(
+            profile, self._hasura_capabilities[cpus], len(self.plan.product)
+        ), env
+
+    def pool_total(self) -> int:
+        """The connections every product holds to the database in all (REQ-2396, amended
+        2026-12-15 by the lead): Provisa's per-worker pool times its workers."""
+        return pool_total(self.workers, self.provisa_source)
+
+    def node_pool(self) -> int:
+        """The pool of each instance of a Node server (REQ-2396, amended 81c82cd1a7): its instances,
+        one a CPU, hold together the pool Provisa's workers hold together."""
+        total, instances = self.pool_total(), len(self.plan.product)
+        pool, left = divmod(total, instances)
+        if left or not pool:
+            raise ValueError(
+                f"Provisa's {total} connections are no whole pool for {instances} Node instances"
+            )
+        return pool
+
+    def core_profile(self, product: str) -> cores.Profile:
+        if product == "provisa":
+            return cores.provisa_profile(self.workers, provisa_pool(self.provisa_source))
+        if product == "hasura":
+            return cores.with_pool(self.hasura_cores()[0], self.pool_total())
+        if product == "constellation":
+            return cores.with_setting(cores.CONSTELLATION, f"pool_max_conns {self.pool_total()}")
+        return cores.pm2_profile(len(self.plan.product), self.node_pool())
+
+    def prove_cores(self, product: str, load: Callable[[], Mapping[str, Any]]) -> dict[str, Any]:
+        """Run ``load``, a saturating warm-up of ``product`` alone that says what it sent, while
+        every task of its cgroup is read; stop the run when it left a CPU of its cpuset idle. The
+        record is kept in ``cores``, written to ``cores.json`` before the check, and returned."""
+        with cores.Watch(self.cgroups[product]) as watch:
+            sent = load()
+        record = cores.examine(
+            product, self.plan.product, watch.tasks(), watch.window_s, self.core_profile(product)
+        ) | {"warm_up": dict(sent)}
+        self.cores[product] = record
+        path = self.out / "cores.json"
+        held = json.loads(path.read_text()) if path.exists() else []
+        path.write_text(json.dumps([*held, record], indent=1))
+        print(cores.line(record), flush=True)
+        cores.require(record)
+        return record
+
+    def saturate(
+        self,
+        product: str,
+        binary: Path,
+        sent: Sequence[Any],
+        seconds: float,
+        limit_s: float | None = None,
+        grace_s: float | None = None,
+    ) -> dict[str, Any]:
+        """``prove_cores`` over a warm-up of ``sent`` (``loadgen.Sent``) played in a loop for
+        ``seconds`` by the load generator ``binary`` over eight connections a CPU of the product,
+        64 at least; ``limit_s`` and ``grace_s`` as ``loadgen.play`` takes them (its own when
+        None)."""
+        import loadgen
+
+        connections = max(64, 8 * len(self.plan.product))
+        url = self.url(product)
+        timing = {
+            "limit_s": loadgen.LIMIT_S if limit_s is None else limit_s,
+            "grace_s": loadgen.LIMIT_S if grace_s is None else grace_s,
+        }
+
+        def load() -> dict[str, Any]:
+            row, _ = loadgen.play(binary, url, sent, connections, 0.0, seconds, {}, **timing)
+            said = {k: row[k] for k in ("requests", "errors", "error_samples")}
+            return said | {"connections": connections, "seconds": seconds}
+
+        return self.prove_cores(product, load)
 
     # ---- the candidates
     def bring_up(self, conf: cf.Configuration) -> None:
@@ -410,6 +549,7 @@ class Stack:
         if product not in self.confs:
             return
         del self.confs[product], self.urls[product]
+        self.cores.pop(product, None)  # a product brought up again is proven again; one never was
         if product == "provisa":
             self._stop_provisa()
         else:
@@ -489,9 +629,9 @@ class Stack:
         stock = json.loads(cc.HASURA_METADATA.read_text())
         path = self.out / f"hasura-metadata-{conf.name}.json"
         metadata = cf.hasura_metadata(stock, conf.governed)
-        if self.hasura_pool is not None:
-            info = metadata["sources"][0]["configuration"]["connection_info"]
-            info["pool_settings"] = {"max_connections": self.hasura_pool}
+        # the same connections in all as Provisa's workers (REQ-2396, amended 2026-12-15)
+        info = metadata["sources"][0]["configuration"]["connection_info"]
+        info["pool_settings"] = {"max_connections": self.pool_total()}
         self.declare_hasura(metadata, conf)
         path.write_text(json.dumps(metadata, indent=2))
         cc.apply_hasura_metadata(self.urls["hasura"], metadata_file=path)
@@ -501,6 +641,15 @@ class Stack:
 
     def declare_provisa(self, config: dict[str, Any], conf: cf.Configuration) -> None:
         """What a run's own stack adds to Provisa's config before the server starts."""
+
+    def adjust_services(self, services: dict[str, Any]) -> None:
+        """What a run's own stack changes in the compose services, by name, before they are
+        written."""
+
+    def more_services(self) -> dict[str, Any]:
+        """The services of ``more_names`` a run's own stack adds to the compose project, by name;
+        none is started with the stack."""
+        return {}
 
     # ---- Provisa, on the host
     def _start_provisa(self, conf: cf.Configuration) -> None:
@@ -516,7 +665,7 @@ class Stack:
         config.write_text(yaml.safe_dump(declared, sort_keys=False))
         self._server = lp._proof_server_class()(  # noqa: SLF001
             f"benchtiming{os.getpid()}",
-            engine="duckdb",
+            engine=self.engine,
             control_plane="own",
             config=str(config),
             env={
@@ -544,27 +693,20 @@ class Stack:
         return self.out / "provisa-supervisor.sock"
 
     def _time_provisa(self, begin: Callable[[], None]) -> None:
-        """Run ``begin``, which starts the server, until every worker answers. The server's first
-        process is put in Provisa's cgroup as soon as it exists, before it imports anything: memory
-        is charged to the cgroup a process is in when it takes it and does not move with it."""
+        """Run ``begin``, which starts the server, until every worker answers. The server starts
+        inside Provisa's cgroup (``cl.join_cgroup``), so every process of it begins there: memory
+        is charged to the cgroup a process is in when it takes it, and a worker forked before its
+        parent was moved in stayed outside (the nested smoke of 2026-12-16, pool 10)."""
         # uvicorn with one worker dies of its signal before it removes its socket, and with more it
         # fails to bind over the file: "Address already in use"
         self._supervisor_socket().unlink(missing_ok=True)
         # a new launch id a start, so each start applies the config (REQ-1900)
         self._server._extra_env["PROVISA_LAUNCH_ID"] = str(uuid.uuid4())  # noqa: SLF001
-        before = self._server._proc  # noqa: SLF001
+        path = cl.make_cgroup(PROJECT, self._mem_bytes, cpuset_text(self.plan.product))
+        self.cgroups["provisa"] = path
+        self._server.launch_prefix = cl.join_cgroup(path)
         began = time.perf_counter()
-        with ThreadPoolExecutor(1) as pool:
-            starting = pool.submit(begin)
-            while not starting.done():
-                started = self._server._proc  # noqa: SLF001
-                if started is not None and started is not before:
-                    self.cgroups["provisa"] = cl.place_in_cgroup(
-                        PROJECT, started.pid, self._mem_bytes, cpuset_text(self.plan.product)
-                    )
-                    break
-                time.sleep(0.002)
-            starting.result()
+        begin()
         wait_workers(self._server.base_url, self.workers)
         self.provisa_starts.append(time.perf_counter() - began)
 
@@ -629,12 +771,52 @@ class Stack:
         )
         return (logs.stdout + logs.stderr).count('"type":"query-log"')
 
+    def pools(self) -> dict[str, str]:
+        """Each product's connections to the database, as the setup states them."""
+        total, instances = self.pool_total(), len(self.plan.product)
+        each = provisa_pool(self.provisa_source)
+        node = (
+            f"PM2 cluster mode: {instances} instances, pool {self.node_pool()} each, {total} in all"
+        )
+        return {
+            "provisa": f"{self.workers} workers, pool {each} each, {total} in all",
+            "hasura": f"pool_settings.max_connections {total}",
+            **dict.fromkeys(NODE_SERVERS, node),
+            "constellation": f"pool_max_conns {total} in its database URL",
+        }
+
     def facts(self) -> dict[str, Any]:
         return host_facts(self.plan) | {
+            "pools": self.pools(),
+            "cores": dict(self.cores),
             "placement": self.placement(),
             "trip_rows": cv.trip_rows(self.dsn),
             "load": self.loaded,
         }
+
+
+def constellation_url(url: str, connections: int) -> str:
+    """Constellation's database URL with a pool of ``connections`` (REQ-2396, amended 2026-12-16:
+    every product's pool, Constellation's included, is the same total). It reads Hasura's metadata
+    but not its ``pool_settings``: its connector's pool is pgx's, which takes its size from
+    ``pool_max_conns`` in the URL (nhost/constellation 0.8.2 refuses ``pool_max_conns=0`` as "too
+    small", so the parameter is read)."""
+    if "?" in url:
+        raise ValueError(f"{url}: Constellation's database URL already has parameters")
+    return f"{url}?pool_max_conns={connections}"
+
+
+def provisa_pool(source: Mapping[str, Any]) -> int:
+    """Each of Provisa's workers' pool to the source: the size a run gives it, or Provisa's own
+    default for a source's pool."""
+    from provisa.core.sync_pool import SOURCE_POOL_MAX
+
+    return int(source.get("pool_max", SOURCE_POOL_MAX))
+
+
+def pool_total(workers: int, source: Mapping[str, Any]) -> int:
+    """Provisa's connections to the source in all: its per-worker pool times its workers."""
+    return workers * provisa_pool(source)
 
 
 def audit_rows(control_plane_url: str) -> int:

@@ -45,7 +45,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, case, insert, literal, or_, select, update
+from sqlalchemy import and_, case, func, insert, literal, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from provisa.core.schema_org import materialized_views as _definitions
@@ -125,6 +125,7 @@ async def claim_refresh(
     lease_seconds: int = DEFAULT_LEASE_SECONDS,
     *,
     definition_version: str,
+    replaces: str | None = None,
 ) -> bool:
     """Atomically claim this region's refresh of ``mv_id`` for ``writer`` (``store``: the
     region's state store).
@@ -139,6 +140,11 @@ async def claim_refresh(
       - excludes concurrent writers: claimable only when not currently refreshing under a
         still-valid lease (``lease_until IS NULL`` or ``lease_until <= now`` counts as free,
         so a crashed writer's stale claim is reclaimed).
+      - never replaces a finished build of another definition than ``definition_version`` but the
+        one named ``replaces``: a caller names it once it has found its model is the one stored
+        (:func:`model_current`). A worker that has not loaded a redefinition yet cannot claim, nor
+        overwrite, the build of the definition of now; and a build that ends between that check and
+        the claim leaves a record the claim no longer matches.
     """
     now = datetime.now(UTC)
     lease_until = now + timedelta(seconds=lease_seconds)
@@ -151,6 +157,15 @@ async def claim_refresh(
             _mvt.c.lease_until <= now,
         ),
     ]
+    held = _mvt.c.materialized_definition_version
+    of_no_finished_build = [
+        held.is_(None),
+        held == definition_version,
+        held.startswith(_BUILDING, autoescape=True),
+    ]
+    if replaces is not None:
+        of_no_finished_build.append(held == replaces)
+    conds.append(or_(*of_no_finished_build))
     if target_input_version is not None:
         # Dedup: skip when the store already holds this exact input version, as defined now.
         conds.append(
@@ -215,10 +230,12 @@ async def commit_refresh(
     input_version: str | None,
     definition_version: str | None,
     snapshot_id: str | None,
+    unchanged: bool = False,
 ) -> bool:
     """Fenced commit: finalize the shared row ONLY while this instance still owns a live
     lease. Returns False when the lease was lost — the caller must DISCARD its result rather
-    than let a stale writer clobber a newer refresh."""
+    than let a stale writer clobber a newer refresh. ``unchanged``: the refresh found nothing to
+    build, so the rows stay those of the build recorded before it (``built_at``)."""
     now = datetime.now(UTC)
     stmt = (
         update(_mvt)
@@ -230,6 +247,7 @@ async def commit_refresh(
         .values(
             status="fresh",
             last_refresh_at=now,
+            built_at=func.coalesce(_mvt.c.built_at, now) if unchanged else now,
             row_count=row_count,
             last_error=None,
             materialized_input_version=input_version,
@@ -279,12 +297,15 @@ async def record_build(
     row_count: int | None = None,
     error: str | None = None,
     definition_version: str | None = None,
+    unchanged: bool = False,
 ) -> None:
     """Record on this region's ``mv_build_state`` row a build of ``mv_id`` the event loop ran
     (REQ-1922): it is the region's one builder of the view, so no lease is taken. A build is
     ``fresh`` as of now, with its rows when known (``row_count`` None keeps those recorded) and the
     definition they were built from (``definition_version``, None for one that failed); one
-    that failed is ``stale`` with ``error``, keeping when it was last built. Another region reads
+    that failed is ``stale`` with ``error``, keeping when it was last built. One that found nothing
+    to build (``unchanged``) is fresh with the rows of the build before it, which keeps its time
+    (``built_at``). Another region reads
     the row to know whether the view's copy here is built (``query_residency.read_home_view``)."""
     from provisa.core import process_region
 
@@ -292,12 +313,66 @@ async def record_build(
     if error is not None:
         values.update(status="stale", last_error=error)
     else:
-        values.update(status="fresh", last_refresh_at=datetime.now(UTC), last_error=None)
+        now = datetime.now(UTC)
+        values.update(status="fresh", last_refresh_at=now, last_error=None)
+        if not unchanged:
+            values["built_at"] = now
         values["materialized_definition_version"] = definition_version
         if row_count is not None:
             values["row_count"] = row_count
     async with store.acquire() as conn:
         await conn.upsert(_mvt, values, index_elements=["mv_id"])
+        if unchanged:
+            # A view whose first build had nothing to write was built by it.
+            await conn.execute_core(
+                update(_mvt)
+                .where(_mvt.c.mv_id == mv_id, _mvt.c.built_at.is_(None))
+                .values(built_at=values["last_refresh_at"])
+            )
+
+
+async def built_at(store: Database, mv_ids: list[str]) -> dict[str, datetime]:
+    """When the build each of ``mv_ids``' stored rows are from completed, by this region's record;
+    a view it records no build of is left out (REQ-1920)."""
+    async with store.acquire() as conn:
+        rows = await conn.execute_core(
+            select(_mvt.c.mv_id, _mvt.c.built_at).where(
+                _mvt.c.mv_id.in_(sorted(mv_ids)), _mvt.c.built_at.is_not(None)
+            )
+        )
+    return {r.mv_id: r.built_at for r in rows.fetchall()}
+
+
+async def stored_version(store: Database, mv_id: str) -> str | None:
+    """The version of the definition this region's stored rows of ``mv_id`` were built from, as its
+    record (``store``: the region's state store) gives it: ``building:<version>`` while a build of
+    that version replaces them; None where the record names none (no build, or rows copied in)."""
+    async with store.acquire() as conn:
+        row = (
+            await conn.execute_core(
+                select(_mvt.c.materialized_definition_version).where(_mvt.c.mv_id == mv_id)
+            )
+        ).first()
+    return None if row is None else row.materialized_definition_version
+
+
+def finished_build_of_another(version: str | None, definition_version: str) -> bool:
+    """Whether a record naming ``version`` holds the finished build of another definition than
+    ``definition_version``."""
+    return (
+        version is not None and version != definition_version and not version.startswith(_BUILDING)
+    )
+
+
+async def model_current(model: Database) -> bool:
+    """Whether this process holds the org's model as ``model`` (its model store) holds it now: its
+    schema build read the ``build`` stamp stored there (REQ-1914). A worker behind it has not yet
+    loaded a change to some view's definition."""
+    from provisa.api.app import state
+    from provisa.core import config_stamp
+
+    stored = (await config_stamp.read(model))[config_stamp.BUILD]
+    return state._active_runtime().build_stamp == stored
 
 
 async def recorded_builds(store: Database, mv_ids: list[str]) -> dict[str, str | None]:

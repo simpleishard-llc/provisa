@@ -120,13 +120,13 @@ def test_a_duckdb_stream_cut_by_the_deadline_closes_its_cursor_and_frees_the_gat
 
 
 def test_a_sqlalchemy_read_cut_by_the_deadline_gives_back_its_pool_connection():
-    from provisa.federation import sqlalchemy_runtime
     from provisa.federation.sqlalchemy_runtime import SqlAlchemyFederationRuntime
 
     class _SAConn:
         closed = False
         # a psycopg2 connection, as far as the deadline's cancel is concerned
-        connection = type("C", (), {"dbapi_connection": type("D", (), {"cancel": print})()})()
+        dbapi = type("connection", (), {"cancel": print, "__module__": "psycopg2.extensions"})
+        connection = type("C", (), {"dbapi_connection": dbapi()})()
 
         def execution_options(self, **kw: Any) -> "_SAConn":
             return self
@@ -147,13 +147,8 @@ def test_a_sqlalchemy_read_cut_by_the_deadline_gives_back_its_pool_connection():
     rt = object.__new__(SqlAlchemyFederationRuntime)
     rt._sa = type("E", (), {"connect": staticmethod(connect)})()
     rt._open_side_conn = lambda: None  # type: ignore[method-assign]
-    original = sqlalchemy_runtime._driver
-    sqlalchemy_runtime._driver = lambda dbapi: "psycopg2"  # type: ignore[assignment]
-    try:
-        with pytest.raises(DeadlinePassed):
-            rt.run_sync("SELECT 1")
-    finally:
-        sqlalchemy_runtime._driver = original
+    with pytest.raises(DeadlinePassed):
+        rt.run_sync("SELECT 1")
     assert [c.closed for c in taken] == [True]
 
 

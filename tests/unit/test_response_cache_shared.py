@@ -32,6 +32,7 @@ from provisa.audit.pipeline import PendingAudit
 from provisa.cache.store import CachedResult, CacheStore
 from provisa.pgwire._pipeline import _Plan, check_response_cache
 from provisa.transpiler.router import Route
+from tests.helpers import live_read
 
 
 @pytest.fixture(autouse=True)
@@ -69,10 +70,10 @@ class FakeCacheStore(CacheStore):
         ttl: int,
         tenant_id: str | None = None,
         table_ids: set[int] | None = None,
-        replicas: Sequence[Sequence[dict[str, str]]] = (),
+        reads: Sequence[dict[str, Any]] = (),
     ) -> bool:
         self._data[self._k(key, tenant_id)] = CachedResult(
-            data=data, cached_at=time.time(), ttl=ttl, replicas=replicas
+            data=data, cached_at=time.time(), ttl=ttl, reads=reads
         )
         self._encoded.pop(self._k(key, tenant_id), None)
         return True
@@ -109,6 +110,7 @@ def _make_plan(sql: str = "SELECT id FROM t", role_id: str = "role-1") -> _Plan:
         surface="bolt",
         role_id=role_id,
         query_text=sql,
+        language="sql",
         table_ids=[42],
         started=time.time(),
         model_stamp=1,
@@ -138,7 +140,7 @@ async def _seed_hit(
     assert plan.audit is not None
     ck = raw_sql_cache_key(plan.sql, plan.exec_params or [], plan.audit.role_id, wire_formats=None)
     data = encode_rows_entry(rows, column_names, column_types)
-    await store.set(ck, data, ttl=60, tenant_id=SCOPE, replicas=[[]])
+    await store.set(ck, data, ttl=60, tenant_id=SCOPE, reads=[live_read()])
 
 
 async def _fake_write_audit_noop(pending, status_code, state=None, **outcome) -> None:
@@ -311,7 +313,7 @@ async def test_raw_sql_entry_of_unknown_kind_raises(monkeypatch):
     assert plan.audit is not None
     ck = raw_sql_cache_key(plan.sql, [], plan.audit.role_id, wire_formats=None)
     entry = _entry_of_kind("graphql_response")
-    await store_result(store, ck, entry, ttl=60, org_id=SCOPE, replicas=[[]])
+    await store_result(store, ck, entry, ttl=60, org_id=SCOPE, reads=[live_read()])
     monkeypatch.setattr("provisa.audit.pipeline.write_audit", _fake_write_audit_noop)
 
     with pytest.raises(ValueError, match="unknown kind 'graphql_response'"):

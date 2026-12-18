@@ -37,6 +37,7 @@ from __future__ import annotations
 
 
 import pytest
+import sqlglot.expressions as exp
 
 from provisa.compiler.mask_inject import MaskingRules
 from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
@@ -247,7 +248,7 @@ class TestMaskingDialectConsistency:
         """A constant on an integer column reads as NULL, keeping its type (REQ-2131)."""
         rule = MaskingRule(mask_type=MaskType.constant, value=42)
         expr = build_mask_expression(rule, '"amount"', "integer")
-        assert expr == "NULL"
+        assert expr == "CAST(NULL AS INT)"
 
     def test_constant_string_mask_is_single_quoted_literal(self):
         """Constant string mask must use ANSI single-quoted literals."""
@@ -256,20 +257,20 @@ class TestMaskingDialectConsistency:
         assert expr == "'redacted'"
 
     def test_constant_null_mask_emits_null_keyword(self):
-        """Constant NULL mask must emit the SQL keyword NULL (not quoted)."""
+        """Constant NULL mask must emit the SQL keyword NULL (not quoted), of the column's type."""
         rule = MaskingRule(mask_type=MaskType.constant, value=None)
         expr = build_mask_expression(rule, '"email"', "varchar")
-        assert expr == "NULL"
+        assert expr == "CAST(NULL AS VARCHAR)"
 
     def test_constant_boolean_true_reads_null(self):
         rule = MaskingRule(mask_type=MaskType.constant, value=True)
         expr = build_mask_expression(rule, '"flag"', "boolean")
-        assert expr == "NULL"
+        assert expr == "CAST(NULL AS BOOLEAN)"
 
     def test_constant_boolean_false_reads_null(self):
         rule = MaskingRule(mask_type=MaskType.constant, value=False)
         expr = build_mask_expression(rule, '"flag"', "boolean")
-        assert expr == "NULL"
+        assert expr == "CAST(NULL AS BOOLEAN)"
 
     def test_regex_mask_on_parameterized_varchar_uses_regexp_replace(self):
         """varchar(255) must be treated as varchar for REGEXP_REPLACE emission."""
@@ -292,7 +293,10 @@ class TestMaskingDialectConsistency:
             for value in ("MAX", "MIN"):
                 rule = MaskingRule(mask_type=MaskType.constant, value=value)
                 expr = build_mask_expression(rule, '"col"', data_type)
-                assert expr == "NULL", f"{value} for {data_type}: got {expr}"
+                written = exp.Cast(this=exp.Null(), to=exp.DataType.build(data_type)).sql(
+                    "postgres"
+                )
+                assert expr == written, f"{value} for {data_type}: got {expr}"
 
 
 # ---------------------------------------------------------------------------
@@ -346,4 +350,4 @@ class TestMaskingInjectionSideEffects:
         """A constant on a double column reads as NULL, keeping its type (REQ-2131)."""
         rule = MaskingRule(mask_type=MaskType.constant, value=3.14)
         expr = build_mask_expression(rule, '"score"', "double")
-        assert expr == "NULL"
+        assert expr == "CAST(NULL AS DOUBLE PRECISION)"

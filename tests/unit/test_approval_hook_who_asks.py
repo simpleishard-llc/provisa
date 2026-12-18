@@ -592,9 +592,14 @@ def test_the_hook_is_asked_as_who_is_bound_and_no_one_else():
 
 
 def test_only_a_kept_mutations_read_is_not_asked_for_again():
-    said = {
-        path
-        for path, calls in _calls("_govern_and_route").items()
-        if any(k.arg == "approved" for c in calls for k in c.keywords)
-    }
-    assert said == {"pgwire/kept_mutations.py"}
+    def said(name: str) -> dict[str, list[str]]:
+        """What each file's calls of ``name`` give as ``approved``."""
+        given = {
+            path: [ast.unparse(k.value) for c in calls for k in c.keywords if k.arg == "approved"]
+            for path, calls in _calls(name).items()
+        }
+        return {path: values for path, values in given.items() if values}
+
+    # A statement Provisa wrote goes by one function, which hands on what its caller says.
+    assert said("_govern_and_route") == {"pgwire/own_statement.py": ["approved"]}
+    assert said("govern_own_statement") == {"pgwire/kept_mutations.py": ["True"]}

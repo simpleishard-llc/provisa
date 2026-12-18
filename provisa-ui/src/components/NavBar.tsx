@@ -30,8 +30,6 @@ import { RELEASE_NOTES } from "../lib/releaseNotes";
 import { useDomainFilter } from "../context/DomainFilterContext";
 import { NavBarDomainList } from "./NavBarDomainList";
 import { useTechnicalScope } from "../hooks/useTagQueries";
-import { useSubnavExtraSlot } from "../context/subnavExtraSlot";
-import { RoutePageHelp } from "./RoutePageHelp";
 import { useAuth } from "../context/AuthContext";
 import { signOut } from "../lib/session";
 import { deleteSandboxAccount } from "../api/admin";
@@ -77,15 +75,12 @@ export function NavBar() {
     : coreSeen
       ? t("navBar.tourMenu")
       : t("navBar.tourStart");
-  const { setNode: setSubnavExtraNode } = useSubnavExtraSlot();
-  const [pinnedGroup, setPinnedGroup] = useState<string | null>(null);
   // REQ-2277 rule 4: the viewer's own profile is an object's detail, so it has a deep link,
   // `?account=open`, on any page.
   const account = useDialogParam("account");
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const navRef = useRef<HTMLElement>(null);
-  const subnavRef = useRef<HTMLElement>(null);
   // One tree at either width: the rows are a class, so switching never remounts a picker (the
   // Env picker would fetch again).
   const [rows, setRows] = useState(false);
@@ -113,14 +108,7 @@ export function NavBar() {
   const adminGroup = NAV_GROUPS.find((g) => g.id === "admin");
   const adminEntry = adminGroup ? entryItem(adminGroup, capabilities, billing) : undefined;
 
-  // When route changes into a group, clear any manual pin so the route drives display
-  useEffect(() => {
-    /* eslint-disable-next-line react-hooks/set-state-in-effect --
-       reset internal pin state in sync with an external system (router pathname) */
-    setPinnedGroup(null);
-  }, [location.pathname]);
-
-  // Remember the submenu item the route landed on, per group, for later restore
+  // Remember the page the route landed on, per group, for later restore
   useEffect(() => {
     const group = NAV_GROUPS.find((g) => g.id === routeGroup);
     const item = group?.items.find(
@@ -129,20 +117,6 @@ export function NavBar() {
     );
     if (group && item) writeLastSubnav(group.id, item.to);
   }, [location.pathname, routeGroup]);
-
-  useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (
-        pinnedGroup &&
-        !navRef.current?.contains(e.target as Node) &&
-        !subnavRef.current?.contains(e.target as Node)
-      ) {
-        setPinnedGroup(null);
-      }
-    }
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, [pinnedGroup]);
 
   async function handleLogout() {
     // Only show upgrade modal for sandbox trial users, not for control-plane roles (platform_admin)
@@ -173,9 +147,6 @@ export function NavBar() {
     }
     await signOut();
   }
-
-  const displayedGroupId = pinnedGroup ?? routeGroup;
-  const displayedGroup = NAV_GROUPS.find((g) => g.id === displayedGroupId) ?? null;
 
   // Every route whose content the domain selection narrows. A page that READS the filter must
   // offer it here, or it obeys a narrowing the reader cannot see or undo from where they are.
@@ -241,17 +212,13 @@ export function NavBar() {
   };
   const toggleDomain = onProductsPage ? toggleProductDomain : toggleRoleDomain;
 
-  function toggleGroup(id: string) {
-    // If already in this group's route, just toggle the pin
-    if (routeGroup === id) {
-      setPinnedGroup((prev) => (prev === id ? null : id));
-      return;
-    }
+  function openGroup(id: string) {
+    // Its pages are already listed at the left (SectionNav).
+    if (routeGroup === id) return;
     // Navigate to the last-visited PERMITTED item in the group (or the first permitted one)
     const group = NAV_GROUPS.find((g) => g.id === id);
     const target = group ? entryItem(group, capabilities, billing) : undefined;
     if (target) navigate(target.to);
-    setPinnedGroup(null);
   }
 
   const pageLinks = (
@@ -278,7 +245,7 @@ export function NavBar() {
         // REQ-1351: a group whose every item is denied has nowhere to go, so it is not offered —
         // rendering it left a tab that swallowed the click and never navigated.
         if (barEntryTarget(entry, capabilities, billing) === undefined) return null;
-        const isActive = routeGroup === group.id || pinnedGroup === group.id;
+        const isActive = routeGroup === group.id;
         return (
           <Fragment key={group.id}>
             {/* REQ-2259: Security is set apart at the far right, after a divider. */}
@@ -296,7 +263,7 @@ export function NavBar() {
               className={`nav-group-label${isActive ? " nav-group-active" : ""}`}
               aria-expanded={isActive}
               aria-current={isActive ? "true" : undefined}
-              onClick={() => toggleGroup(group.id)}
+              onClick={() => openGroup(group.id)}
             >
               {t(group.labelKey)}
             </button>
@@ -467,41 +434,6 @@ export function NavBar() {
         {pageLinks}
         {controls}
       </nav>
-      {/* REQ-1559: Admin's entries are drawn as a left-hand rail (AdminRail) instead, because two
-          dozen of them only crowd a horizontal bar. One navigation, in one place, never both. */}
-      {displayedGroup && displayedGroup.id !== "admin" && (
-        <nav className="subnav" ref={subnavRef}>
-          {displayedGroup.items
-            .filter((item) => !(item.commercial && !billing) && !(item.installedOnly && billing))
-            .map((item) => (
-              <span key={item.to} className="subnav-item-wrapper">
-                {item.separatorBefore && <span className="subnav-sep">|</span>}
-                {item.comingSoon ? (
-                  <span className="subnav-coming-soon">
-                    {t("navBar.comingSoon", { label: t(item.labelKey) })}
-                  </span>
-                ) : (
-                  <CapabilityGate
-                    capability={item.capability}
-                    orCapability={item.orCapability}
-                    anyOf={item.anyOf}
-                    andCapability={item.andCapability}
-                    orAllOf={item.orAllOf}
-                    navigable
-                  >
-                    <NavLink to={item.to} data-tour={item.tour}>
-                      {t(item.labelKey)}
-                    </NavLink>
-                  </CapabilityGate>
-                )}
-              </span>
-            ))}
-          <div className="subnav-extra" ref={setSubnavExtraNode} />
-          {/* REQ-2277 rule 8: a work surface with no PageTitle carries its (?) at the end of the
-              subnav, the header row above it. */}
-          <RoutePageHelp placement="subnav" />
-        </nav>
-      )}
       {account.value !== null && <UserProfileModal onClose={() => account.close()} />}
       {RELEASE_NOTES && (
         <WhatsNewModal

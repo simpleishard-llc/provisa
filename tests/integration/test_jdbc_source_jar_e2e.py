@@ -17,6 +17,7 @@ driver's metadata, and checked by Detect, which offers no attach for it."""
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 
 import pytest
@@ -103,5 +104,33 @@ async def test_a_bulk_load_through_the_driver_is_whole_or_not_at_all(hints):  # 
     try:
         # A key the load holds twice.
         await load_and_fail(pool, "shop", "main", "orders", ("id", "region"), ["100", "x"])
+    finally:
+        await pool.close_all()
+
+
+@pytest.mark.parametrize("read", ["execute", "open_stream"])
+async def test_a_request_that_ends_early_cancels_its_statement(hints, read):
+    """REQ-2282, REQ-1905: the customer's driver is told to cancel, so the statement is over, and
+    the source's one connection is free for the next, long before it would have finished."""
+    from provisa.core.connection_loop import connection_loop
+
+    counting = (
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000000000) "
+        "SELECT count(*) FROM n"
+    )
+    pool = SourcePool()
+    await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints)
+    driver = pool.get("shop")
+    try:
+
+        def cut() -> None:
+            with connection_loop() as loop, pytest.raises(TimeoutError):
+                loop.run(getattr(driver, read)(pool.bound("shop", counting, ())), timeout=2)
+
+        await asyncio.wait_for(asyncio.to_thread(cut), 20)
+        rows = await asyncio.wait_for(
+            pool.execute("shop", pool.bound("shop", "SELECT count(*) FROM orders", ())), 20
+        )
+        assert rows.rows == [(3,)]
     finally:
         await pool.close_all()

@@ -196,6 +196,8 @@ def test_from_url_selects_server_for_clickhouse_scheme(monkeypatch):
     import clickhouse_connect
 
     class _Stub:
+        server_settings: dict = {}
+
         def command(self, sql, parameters=None):
             return None
 
@@ -265,6 +267,8 @@ def test_the_server_client_names_no_session(monkeypatch):
     asked: list[dict] = []
 
     class _Client:
+        server_settings: dict = {}
+
         def command(self, *_a, **_k):
             return None
 

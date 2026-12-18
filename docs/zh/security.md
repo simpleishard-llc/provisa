@@ -456,12 +456,35 @@ Provisa 对自身工作所做的记录，以及它发给客户端的每段错误
 
 这份列表由四部分组成：
 
-- **内置模式。** 通过 Luhn 校验的卡号、美国社会安全号码、bearer 令牌、Provisa 访问令牌、AWS、GCP、Azure、GitHub 和 Slack 的密钥，以及私钥。它们只是一组起步规则，并非保证。
+- **内置模式。** 通过 Luhn 校验的卡号、美国社会安全号码、bearer 令牌、Provisa 访问令牌、AWS、GCP、Azure、GitHub 和 Slack 的密钥、签名的 Web 令牌、签名的存储地址、私钥，以及位于凭据位置上的任何内容（见下文）。它们只是一组起步规则，并非保证。
 - **部署的规则**，在每个组织中生效。修改它们需要 `platform_settings` 权限。
 - **组织自己的规则。** 修改它们需要 `org_settings` 权限。
 - **自动规则**，覆盖组织的密钥：Provisa 自身存储为该组织保存的每个值，组织的模型和设置中提到的每个 `${secret:NAME}`（在任何密钥后端上），以及每个 `${secret:…}` 或 `${user:…}` 值，从其首次解析起即生效。无需任何规则点名。
 
 一条规则可以是一个具名的正则表达式，也可以是一个具名的 `${secret:NAME}` / `${env:NAME}` 引用，后者匹配该引用解析得到的值。无法解析的引用会按名称以 `ERROR` 级别记入日志，并显示为未解析；其余规则照常生效。少于四个字符的值不会被匹配。
+
+凭据如何被替换取决于它是什么。Provisa 在首次持有该值时做出一次判定：
+
+- **长随机值**在其文本作为完整单词出现的任何地方都会被替换，加引号和编码后的形式也是如此。
+- **可猜测的值**只在凭据所在的位置被替换。一个值在以下情况下属于可猜测：少于八个字符、只由常见单词组成（`harvest`、`postgres`、`correct-horse-battery`）、只由数字组成，或等于其自身的用户名。在其他地方，该单词保持输入时的样子，因此密码 `postgres` 不会把对 `postgres` 用户或数据库的每次提及都涂黑。
+
+Provisa 无法确定是否可猜测的值，例如后面跟着数字的单词，按随机值处理。
+
+凭据位于密码或密钥字段的名称之后（`password=`、`"client_secret": "…"`、`PASSWORD '…'`）、地址的用户部分（`postgresql://user:…@host`）以及 Basic 授权值中。无论 Provisa 是否持有该值，那里的内容都会以规则名 `credential_field` 被替换。因此无法用错误消息来验证猜测：`password=harvest` 在任何情况下都显示为 `password=[REDACTED]`。像 `${env:NAME}` 这样的引用在那里仍保持可读。
+
+请使用长随机密码。源的错误在这些位置之外重复出现的可猜测密码会被显示。
+
+您自己的规则若点名一个密钥（`${secret:NAME}`），会在该密钥的值出现的任何地方替换它，可猜测的值也不例外。
+
+审计日志让每条语句保持可读。在 SQL 语句中，只有位于凭据位置上的值才会被替换：字符串字面量，或位于凭据字段和连接符之后的双引号值（`password = "x"`），MySQL 会把它读作字符串。持有的随机值和内置模式在字面量内部也会被替换。语句中的任何注释或引号都无法隐藏它读取过的表和列。携带 SQL 的日志行、错误消息和 span 属性由同一个读取器读取，因此每一处都隐藏审计行所隐藏的内容；带有从未闭合的引号或注释的语句，还会按每个引号出现的样子逐一读取，凭据的引号值在每一种读法中都会被隐藏。
+
+SQL 语句中的凭据会在语句指明其位置的地方被隐藏：在关键字或选项键之后（`PASSWORD`、`IDENTIFIED BY`、`SECRET`，以及任一部分含有凭据词的点分设置，例如 `fs.azure.account.key.<account>.dfs.core.windows.net`）、在连接字符串或地址的键之后、在名称含有凭据词的 Trino 目录属性中（`bigquery.credentials-key`），以及在函数文档签名规定为凭据的表函数参数中（ClickHouse `s3` 和 `remote`、`postgresql`、`mysql` 和 `mongodb`）。`DO` 主体或 `EXECUTE` 字符串内的语句也以同样方式读取，无论主体采用何种引号方式。
+
+仅因在参数列表或 `VALUES` 行中的位置而成为凭据的值不会被隐藏。这是一项明确的限制。例如传给 `crypt` 或 `pgp_sym_encrypt` 的密钥、用 `INSERT ... VALUES` 插入的密码，以及 `sp_addlinkedsrvlogin` 和 `sp_password` 的参数。请让这类值不出现在语句文本中：将其绑定为参数，或引用一个密钥。
+
+有效的 PostgreSQL 语句，其所有引号和注释都已闭合，会按 PostgreSQL 的读法保留。PostgreSQL 读作字符串或注释内部的文本，在审计行中不属于凭据位置，即使日志行的纯文本读取器会将其隐藏。这是一项明确的限制。它有一个例外：与凭据字段比较的双引号值在每种比较形式中都会被隐藏，与单引号值一样，尽管 PostgreSQL 将其读作名称。这包括 `password = "x"`、`password IN ("a", "x")` 中的每个值、`password BETWEEN "a" AND "x"` 的两个边界，以及紧挨着值写出的字符串，如 `password = 'a' "x"`。
+
+您组织自己的存储或源用于登录的凭据，只在您组织的文本中被匹配。只有 Provisa 用来打开其自身控制平面的登录信息，会在每个组织的文本中被匹配。未登录任何组织的调用方，其错误只用部署的值进行涂黑；未通过校验的请求（HTTP 422）在答复中不包含它发送的输入。
 
 在沙箱中，以及在多组织服务器上，您组织的规则不能使用 `${env:NAME}`。保存这样的规则会以 `redaction.server_reference` 被拒绝。请改用您组织密钥库中的 `${secret:NAME}`。部署自己的组织保留 `${env:NAME}`。
 
@@ -481,7 +504,7 @@ Provisa 无从知晓每一种敏感格式。内置模式覆盖常见形式；组
 - 客户端通过 HTTP、pgwire、gRPC、Arrow Flight、MCP 和 Bolt 收到的错误消息。成功应答中的错误，例如 200 响应中的 GraphQL `errors` 列表或订阅的最后一帧，与 400 响应中的错误一样进行涂黑；
 - Provisa 发送给模型的文本，例如提示词或嵌入输入，其中带有不带名称的标记。
 
-您组织的规则只适用于您的组织产生的文本：它的 span、日志记录、审计条目和管理记录，以及它的请求发送给客户端和模型的内容。有些记录不来自任何组织，例如启动时写入的一行。它们会采用内置模式、部署的规则以及 Provisa 持有的每个密钥值，因此不会因为缺少组织而写出任何密钥。有两类错误不经涂黑直接通过：大于 1 MiB 的 HTTP 错误响应体，以及在开始发送之后才失败的 Arrow Flight 流的错误。
+您组织的规则只适用于您的组织产生的文本：它的 span、日志记录、审计条目和管理记录，以及它的请求发送给客户端和模型的内容。有些记录不来自任何组织，例如启动时写入的一行。它们会采用内置模式、部署的规则以及 Provisa 持有的每个密钥值，因此不会因为缺少组织而写出任何密钥。其他组织的密钥绝不会在您组织的文本中被匹配，包括您自己的规则仍在加载期间。有两类错误不经涂黑直接通过：大于 1 MiB 的 HTTP 错误响应体，以及在开始发送之后才失败的 Arrow Flight 流的错误。
 
 联邦数据源保留自己的日志，Provisa 既不写入也无法触及。数据源对 Provisa 发送给它的语句所做的记录，由该数据源负责保护。
 
@@ -561,6 +584,21 @@ roles:
 
 在 `provisa.yaml` 中配置的超级用户（用户名加来自环境密钥的密码）无论配置了哪个提供程序，总是获得 admin 角色和所有能力，这是初始设置的引导路径。
 
+### 更改何时生效 {: #when-a-change-takes-hold }
+
+收回角色授予、成员资格、账户或个人访问令牌，会在保存后 5 秒内对每个新请求生效。授予访问权限的更改也是如此。这在每个界面、每个 worker 和每个实例上都相同，任何设置都不会改变它。
+
+- **已经在运行的请求**以开始时的权限完成。
+- **打开的 pgwire 和 Bolt 连接**在每条语句之前都会检查。角色发生变化的连接会以其用户现在持有的角色继续，并保留其预备语句。它仍在读取的结果或游标会以一条说明此情况的错误结束；请重新运行该语句。账户、令牌、成员资格或指定角色已不存在的连接会以 "not permitted" 关闭。
+- **分批获取的结果**会在后续请求要求更多行时再次检查（`Sync` 之后的 pgwire `Execute`，或从游标 `FETCH`）。
+- **正在运行的订阅和 Kafka sink** 每 30 秒检查一次其所有者的访问权限。
+- **无法访问控制平面的 worker** 在 5 秒内一直无法访问时，会拒绝请求，直到能够访问为止。打开的连接会被告知重试，并保持打开。在其 worker 加载刚刚创建的角色期间，也会这样告知它。
+- **带有到期时间的授予或令牌**在那一刻结束。用令牌（个人访问令牌、Provisa 会话令牌或标识提供程序的令牌）登录的打开的 pgwire 或 Bolt 连接，会在令牌到期后的下一条语句时关闭，错误会说明令牌已到期。密码没有到期时间。
+
+角色本身的定义及其行过滤器属于模型。对它们的更改会在每个 worker 加载模型时生效，即在[设置重新加载间隔](environments.md#changing-the-model-of-a-running-server)之内。
+
+外部标识提供程序中的账户归该提供程序所有。在那里禁用一个账户会阻止下一次登录。已经打开的 pgwire 或 Bolt 连接会继续，直到其登录所用的令牌到期；如果用密码登录，则直到它断开连接。会话令牌在到期前一直有效。要更早停止它们，请在 Provisa 中移除该用户的成员资格或授予。
+
 ### 接口与凭据 {: #surfaces-and-credentials }
 
 每个接口都通过同一个提供方验证调用方，因此一份凭据在一个接口上能用，在所有接口上都能用，只要协议有地方承载它。
@@ -612,6 +650,8 @@ SCRAM 需要 RFC 5802 验证器，它无法从 bcrypt 哈希推导出来。每�
 ### TLS 版本 {: #tls-versions }
 
 Provisa 终结 TLS 的每个监听器（HTTP API 和 UI、pgwire、Bolt、MCP、gRPC 和 Arrow Flight）都接受 TLS 1.2 和 TLS 1.3，并拒绝 TLS 1.0 和 1.1。Provisa 自己不设置协议版本或密码套件列表。HTTP、pgwire 和 Bolt 监听器使用 Python `ssl` 模块的服务器默认值（最低 TLS 1.2）。gRPC 和 Arrow Flight 使用 gRPC 的默认值（最低 TLS 1.2）。这些版本不可配置。
+
+**HTTP 监听器的计划变更。** Provisa 附带一个编译的 HTTP 监听器，但它处于关闭状态，因此 HTTPS 的行为如上所述。后续版本会将其打开。届时，HTTP API 和 UI 会拒绝只提供 DHE 或 CBC 密码套件的 TLS 1.2 客户端。TLS 1.2 客户端将需要一个使用 AES-GCM 或 ChaCha20-Poly1305 的 ECDHE 套件。TLS 1.3 客户端不受影响，其他监听器也不受影响。
 
 ### 登录限流 {: #login-throttling }
 
@@ -777,9 +817,24 @@ Explore 的 Python 和 Notebook 标签页在访问者的浏览器中运行 Pytho
 
 | 配置 | 效果 |
 | -------- | -------- |
-| `auth.approval_hook.scope: all` | 每个查询都调用钩子 |
+| `auth.approval_hook.scope: all` | 每个已注册的表都调用钩子 |
 | `sources[].approval_hook: true` | 该数据源的所有表都调用钩子 |
 | `tables[].approval_hook: true` | 该表调用钩子 |
+
+表或数据源的标志也可以在管理 UI 中设置，即 **需要批准**：
+
+- 对于表，在其表单的 **API** 部分。需要 `table_registration`。
+- 对于数据源，在其表单的 **治理** 部分。需要 `source_registration`。
+
+表的表单会说明其数据源的标志或 `scope: all` 何时已经覆盖了该表。两个表单都会说明何时没有配置钩子。在此之前设置的标志会被保留，并在配置钩子后生效。钩子本身只在配置中设置。
+
+保存的标志会立即生效，就像应用的配置一样，并记录在更改历史中。在管理 API 中，它是 `tables`、`sources`、`updateTable`、`createSource`、`updateSource` 和 `updateSourceAllowedDomains` 上的 `approvalHook`；参见 [Admin GraphQL](admin-graphql.md)。省略它的保存会保留已存储的标志，null 会被拒绝。
+
+被覆盖的表在每种协议上、读取和写入时、以及通过视图读取时都会调用钩子。推送到 `POST /data/ingest/{source}/{table}` 的行会在写入任何一行之前询问。不读取任何已注册表的语句（如 `SELECT 1`）不会询问。
+
+只要设置了钩子，除非开启[记住审批](#remembered-approvals)，Provisa 保存的任何内容都不会不经询问就作答。重复执行预备语句会再次询问，答案在响应缓存中的请求也会再次询问。在其变更为 Reversible 的环境中，变更只以 `mutation` 询问一次。读取它将更改的行是其一部分，带有相同的附加过滤器，不会再次询问。
+
+在被覆盖的表上构建物化视图会以 `build` 询问。你的策略必须允许 `build`。如果它拒绝自己不认识的操作，这些视图将停止刷新，并通过其定义读取。
 
 ### 协议 {: #protocols }
 
@@ -812,10 +867,34 @@ message ApprovalRequest {
 message ApprovalResponse {
   bool approved = 1;
   string reason = 2;
+  string additional_filter = 3;  // a condition on the rows; empty for none
 }
 ```
 
 gRPC 通道是持久的：每个 Provisa 实例一个通道，在对该钩子端点的所有调用中复用。
+
+#### 保持连接打开 {: #keeping-the-connection-open }
+
+通过 `webhook` 或 `unix_socket` 发送的每个问题都在请求头 `X-Provisa-Question-Id` 中携带一个新的随机 id。在应答的同一请求头中返回它，Provisa 就会为后续问题保留该连接，而不是每次都打开一个新连接。对于 Flask 服务，其中 `is_allowed` 是你的策略：
+
+```python
+@app.post("/evaluate")
+def evaluate():
+    return {"approved": is_allowed(request.json)}, {"X-Provisa-Question-Id": request.headers["X-Provisa-Question-Id"]}
+```
+
+返回该请求头是可选的：
+
+| 应答的 `X-Provisa-Question-Id` | 效果 |
+| -------- | -------- |
+| 问题的 id | 使用该应答，并保留连接 |
+| 缺失 | 使用该应答，并关闭连接 |
+| 任何其他 id，在保留的连接上 | 不使用该应答，关闭连接，Provisa 在新连接上重新提出该问题 |
+| 任何其他 id，在新连接上 | 不使用该应答，适用 `fallback` 策略 |
+
+要么在每个应答中都返回该 id，要么都不返回，并且只返回一次、不加改动：重复它或改变其大小写的应答不指明该问题。在保留的连接上没有它的应答不会被使用，Provisa 会在新连接上重新提出该问题。当服务在应答之前关闭了保留的连接时，它也会重新提问，因此你的服务可能会看到同一个问题两次。
+
+保留的连接在 30 秒内没有问题后，或在存在 60 秒后，就不再使用。服务地址或证书的更改会在这段时间内被察觉。Provisa 信任的证书颁发机构只读取一次，因此更改它们后请重启 Provisa。
 
 ### 请求／响应 {: #request-response }
 
@@ -823,15 +902,63 @@ gRPC 通道是持久的：每个 Provisa 实例一个通道，在对该钩子端
 
 | 字段 | 类型 | 说明 |
 | ------- | ------ | ------------- |
-| `user` | string | 已验证用户的身份 |
-| `roles` | string[] | 用户的 Provisa 角色 |
-| `tables` | string[] | 查询引用的表 id |
-| `columns` | string[] | 查询中选择的列 |
-| `operation` | string | `"query"` 或 `"mutation"`；命令调用为 `"command"` |
+| `user` | string | 已认证的用户；在未配置登录的地方为 `anonymous`（pgwire 和 Bolt 给出客户端发送的名称），或服务器自身工作所用的具名系统读取者。从不为空。参见[以谁的名义询问](#who-is-asked-as) |
+| `roles` | string[] | 请求所代表的 Provisa 角色 |
+| `tables` | string[] | 查询读取或写入的表的 ID，包括视图背后的表，以及实体的枢纽、值、链接或边表从中取得其值的表 |
+| `columns` | string[] | 查询读取或写入的列的注册名称，包括只在过滤或排序中使用的列 |
+| `operation` | string | `"query"`、`"mutation"`、用于构建物化视图的 `"build"`，或用于命令调用的 `"command"` |
 | `command` | string | 命令调用时的命令名称；查询时为空 |
 | `arguments` | object | 调用命令所用的参数；查询时为空 |
 
-webhook 和 Unix socket 传输交换 JSON，以 `command` 和 `arguments` 为键。在 gRPC 上，参数以 JSON 文本 `arguments_json` 传递。响应必须包含 `approved`（bool），并可选包含 `reason`（string）。
+webhook 和 Unix socket 传输交换 JSON，以 `command` 和 `arguments` 作为键。在 gRPC 上，参数以 JSON 文本 `arguments_json` 传递。应答必须包含 `approved`，并且可以包含 `reason`（string）和 `additional_filter`（string）。只有 JSON 布尔值 `true` 表示批准。任何其他值，例如 `"true"` 或 `1`，都是一次说明此情况的拒绝，无论 `fallback` 设为何值。不是 JSON 对象的主体也是拒绝。
+
+被拒绝的查询会以 403 和代码 `data.approval_denied` 被拒。原因在消息中。
+
+### 以谁的名义询问 {: #who-is-asked-as }
+
+行常常在需要它们的请求结束之后才被读取。此时 `user` 是为其读取的那个人：
+
+- 实时查询的每次轮询都以其订阅者的名义询问。订阅后被你的策略拒绝的人不会再收到行。每次轮询也会以那个人的名义记入查询审计日志。
+- 在 Reversible 环境中保留的变更以发送它的人的名义询问。
+- 请求留在后台运行的工作（例如一次发现运行）以启动它的人的名义询问。
+- 计划触发器以 `scheduler:<trigger id>` 询问，计划的关系检查以 `scheduler:relationships:kind_checks` 进行。
+
+不为任何人进行的读取以一个固定名称询问，你的策略可以允许或拒绝它：
+
+| `user` | 读取的内容 |
+| -------- | -------- |
+| `system:view-refresh` | 物化视图为每个读取者存储的行。即使是某个人的请求启动了刷新，也是如此 |
+| `system:build-check` | 对构建的行的检查向 Provisa 数据质量服务询问的内容 |
+| `system:live-output` | 实时查询发送到已配置 Kafka 主题的行 |
+| `system:profiler` | Data Profiler 数据源的计划运行 |
+| `system:fake-checks` | 对虚假值所泄露内容的计划检查 |
+| `system:model-build` | 模型构建为用虚假值掩码的列所测量的内容 |
+| `system:metadata-export` | 计划发布发送到数据目录的数据质量结果 |
+| `system:demo-data` | 演示的概况和生成的行 |
+| `system:startup` | worker 在报告就绪之前进行的读取 |
+
+只允许其已知用户的策略必须允许这些名称，否则在钩子覆盖表的地方工作会停止。用户名等于这些名称之一的登录会被当作该名称来判断，因此不要签发这样的用户名。
+
+Provisa 从不使用空的 `user` 询问。既不指明某个人也不指明系统读取者的读取会被拒绝并记录为错误，即使 `fallback` 为 `allow`。
+
+### 附加过滤器 {: #added-filters }
+
+`additional_filter` 是一个针对行的 SQL 条件，例如 `region = 'east'`。省略它或发送 `null` 即不添加任何过滤器。
+
+该条件作用于语句读取或写入的每个被覆盖的表，在每个分支、子查询和视图中都成立，并限制写入可以触及哪些行。由 `AND` 连接的每个部分分别应用。要让某部分只作用于一个表，请用该表的注册名称限定其列，可带或不带其域：`orders.region = 'east'` 或 `sales.orders.region = 'east'`。语句给表起的别名不是过滤器可以使用的名称。
+
+过滤器子查询中的表始终是该名称的已注册表。调用方用相同名称命名的 CTE 或临时表永远不会代替它被读取。当两个域有同名的表时，请写出域，如 `sales.payments`。
+
+当过滤器无法成立时，请求会被拒绝：
+
+- 语句中某个被覆盖的表缺少过滤器读取的列，而过滤器没有指明它的表。使用 `scope: all` 时，视图也是被覆盖的表。
+- 过滤器指明了语句没有读取的表。
+- 被覆盖的表通过一个由其自身存储的行作答的视图读取：双时态视图、列转换或代码命令的视图，或另一个区域保留的副本。即使语句也直接读取该表，也是如此。
+- 被覆盖表的值从实体的枢纽、值、链接或边表读取，或在数据管家的实体页面上读取（被否决的配对、过大的区块、别名冲突、别名建议、名称说明）。
+- 过滤器不是一个条件：一条语句、多条语句、一个值、一个聚合，或带有 `$1` 之类参数的条件。
+- 过滤器中的子查询读取了一个没有任何已注册表使用的名称，或多个已注册表都使用的名称。
+- 过滤器中的子查询读取了其外部的行。`id IN (SELECT order_id FROM sales.payments)` 可行；`EXISTS (SELECT 1 FROM sales.payments p WHERE p.order_id = orders.id)` 不可行。
+- 请求是 `build`（其行为每个读取者存储）或 `command`。
 
 ### 命令调用 {: #command-calls }
 
@@ -839,7 +966,7 @@ webhook 和 Unix socket 传输交换 JSON，以 `command` 和 `arguments` 为键
 
 ```json
 {
-  "user": "analyst",
+  "user": "dana@example.com",
   "roles": ["analyst"],
   "tables": [],
   "columns": [],
@@ -852,7 +979,32 @@ webhook 和 Unix socket 传输交换 JSON，以 `command` 和 `arguments` 为键
 两种拒绝，均为 403：
 
 - `functions.approval_unavailable`：未配置钩子。与查询不同，需要批准的命令在没有钩子时从不放行。
-- `functions.approval_denied`：钩子应答了 `approved: false`。原因在消息中。
+- `functions.approval_denied`：钩子没有批准，或者添加了命令无法承载的过滤器。原因在消息中。
+
+### 记住审批 {: #remembered-approvals }
+
+您可以让 Provisa 在短时间内记住服务的答复，这样同一个人的同一查询在这段时间内不会再次询问。默认关闭。在 **Admin > Security > Approval Hook** 下开启，或在钩子的配置块中设置 `remember_s`。在页面中开启时，初始为 5 秒；可设置为 1 到 60。该设置在重启后生效。
+
+```yaml
+auth:
+  approval_hook:
+    type: webhook
+    url: "http://opa.internal:8181/v1/data/provisa/allow"
+    remember_s: 5       # 0 (the default) asks the service for every query
+```
+
+开启后，您的审批服务将不再看到每一次查询，您在服务端所做的更改最多需要 `remember_s` 秒才能生效。页面会在该设置旁说明这一点。
+
+记住什么，用于什么：
+
+- 答复只会再次用于在发送给服务的所有内容上都一致的问题：`user`、`roles`、`tables`、`columns`、`operation` 以及会话值。换一列或换一个人都会询问。
+- 只记住查询。变更、`build` 和命令调用每次都会询问。
+- 拒绝与批准记住的时间相同。
+- 批准的 `additional_filter` 会随批准一起记住，并在每次使用该批准时应用。
+- 服务未给出的答复永远不会被记住：服务宕机、过慢或处于断路器打开状态时的 `fallback` 答复只用于该次请求。
+- 答复保存在每个 Provisa 进程的内存中。钩子配置更改后，从没有任何记住的答复开始。
+
+查询审计日志会说明语句何时依据记住的答复被放行或拒绝：其 `enforced` 列包含 `"approval": "remembered"`。
 
 ### 超时及回退处理 {: #timeout-and-fallback }
 
@@ -861,12 +1013,16 @@ auth:
   approval_hook:
     type: grpc          # webhook | grpc | unix_socket
     url: "localhost:50051"
-    timeout_ms: 500     # default 5000
+    timeout_ms: 500     # default 500
     fallback: deny      # allow | deny — applied on timeout or error
-    scope: ""           # "" = use per-table/per-source flags; "all" = every query
+    scope: ""           # "" = use per-table/per-source flags; "all" = every registered table
 ```
 
-超时或传输错误时，适用 `fallback` 策略。熔断器（默认：连续 5 次错误后断开，30 秒后半开）可防止缓慢的钩子端点引发级联故障。
+发生超时或传输错误时，适用 `fallback` 策略。默认超时为 500 ms，因此花更长时间作答的钩子视为没有作答。使用 `fallback: allow` 时，这样的请求会像钩子批准了它一样运行，不带附加过滤器，即使钩子本会拒绝它。请将 `timeout_ms` 设置为高于你预期的最慢应答，或保留 `fallback: deny`。
+
+请求也有其自身的时间限制，按其到达所用的协议设置。如果在钩子作答之前该时限已过，请求会以其超时结束：迟到的应答不会被使用，`fallback` 策略也不会。
+
+熔断器可防止缓慢的钩子端点拖住每个请求。它在连续 5 次失败后打开，打开期间由 `fallback` 策略作答。30 秒后会放行一次调用作为试探：若成功，熔断器关闭；若失败，熔断器再打开 30 秒。
 
 ### 配置示例 {: #configuration-example }
 

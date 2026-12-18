@@ -124,7 +124,7 @@ const held = (name: string) =>
 
 // The Tables field's list open, every offered table read: the last one's answer is in.
 async function listed() {
-  const field = () => screen.getByRole("textbox", { name: "Tables" });
+  const field = () => screen.getByRole("combobox", { name: "Tables" });
   await waitFor(() => expect(field()).not.toBeDisabled());
   await userEvent.click(field());
   await waitFor(() => expect(readColumns.mock.calls.map((c) => c[2])).toContain("invoices"));

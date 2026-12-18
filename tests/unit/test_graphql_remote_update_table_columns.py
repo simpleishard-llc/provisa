@@ -28,6 +28,7 @@ These tests capture both failure modes so a regression can't re-enter silently.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -149,6 +150,10 @@ async def test_resolve_available_columns_metadata_handles_graphql_remote() -> No
 
     _mock_result = MagicMock()
     _mock_result.fetchall.return_value = _stored_rows
+    # The source's row: of no brand, so its tables are offered with no tags (REQ-2282).
+    _mock_result.one.return_value = SimpleNamespace(
+        path=None, federation_hints={"namespace": "gql_ns"}
+    )
 
     _mock_conn = AsyncMock()
     _mock_conn.execute_core = AsyncMock(return_value=_mock_result)

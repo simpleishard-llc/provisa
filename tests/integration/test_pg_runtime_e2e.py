@@ -104,3 +104,56 @@ async def test_pg_runtime_federates_postgres_source(pg_with_fdw):
         assert rt.ensure_materialize_attached()  # non-empty
     finally:
         rt.close()
+
+
+def _fetch_size(dsn: str, server: str) -> str | None:
+    import psycopg2
+
+    con = psycopg2.connect(dsn)
+    try:
+        cur = con.cursor()
+        cur.execute("SELECT srvoptions FROM pg_foreign_server WHERE srvname = %s", (server,))
+        options = dict(opt.split("=", 1) for opt in cur.fetchone()[0] or ())
+        return options.get("fetch_size")
+    finally:
+        con.close()
+
+
+async def test_the_foreign_server_fetches_the_setting_rows_and_an_older_one_is_altered(
+    pg_with_fdw, monkeypatch
+):
+    """REQ-2404: a postgres_fdw server the runtime makes carries engine.pg_fdw_fetch_size; a
+    server already there with another size is altered when a later start attaches the source."""
+    from provisa.core import settings_registry
+
+    dsn = pg_with_fdw.dsn()
+    conn = await asyncpg.connect(dsn=dsn)
+    try:
+        await conn.execute("CREATE SCHEMA IF NOT EXISTS fetch_remote")
+        await conn.execute("CREATE TABLE IF NOT EXISTS fetch_remote.items(id int)")
+    finally:
+        await conn.close()
+    lp = _loopback_source_params(pg_with_fdw)
+    src = SimpleNamespace(
+        id="fsz",
+        catalog="fsz",
+        type=SimpleNamespace(value="postgresql"),
+        host=lp["host"],
+        port=lp["port"],
+        database=lp["database"],
+        username=lp["username"],
+        password="",
+        federation_hints={"schema": "fetch_remote"},
+        schema_name="stock",
+        table_name="items",
+    )
+    monkeypatch.setattr(settings_registry, "_frozen", None)
+    for rows in ("4321", "9876"):  # the second start finds the first one's server
+        monkeypatch.setenv("PROVISA_ENGINE_PG_FDW_FETCH_SIZE", rows)
+        rt = PgFederationRuntime(engine_dsn=dsn)
+        try:
+            rt.attach_source(src)
+            server = rt._engine.resolve(src).details["server"]
+            assert _fetch_size(dsn, server) == rows
+        finally:
+            rt.close()

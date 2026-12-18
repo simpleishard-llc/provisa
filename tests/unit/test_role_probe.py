@@ -128,8 +128,8 @@ def test_naming_an_unheld_role_raises_the_event_with_what_is_held():
 def test_bolt_reads_an_unheld_role_in_the_database_name_as_the_event():
     from provisa.bolt.session import BoltSession
 
-    session = BoltSession.__new__(BoltSession)
-    session.roles = ["analyst"]
+    session = BoltSession(None, (5, 4))  # type: ignore[arg-type]
+    session._sign_in.roles = ["analyst"]
     with pytest.raises(RoleNotHeld) as refused:
         session._resolve_db("provisa_admin")
     assert refused.value.role == "admin"
@@ -153,7 +153,7 @@ def test_the_shared_authorizer_records_the_event_and_says_nothing(monkeypatch):
 
     async def _held(*_a):
         # the identity's assignments, as every transport reads them
-        return [SimpleNamespace(role_id="analyst", domain_id="*")]
+        return [SimpleNamespace(role_id="analyst", domain_id="*", expires_at=None)]
 
     monkeypatch.setattr(role_probe, "record", _record)
     monkeypatch.setattr(role_probe, "suspended", _not_suspended)

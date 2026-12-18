@@ -1,0 +1,15 @@
+{
+  "computedColumns": {
+    "title": "計算欄",
+    "badge": "計算",
+    "add": "新增計算欄",
+    "addTitle": "新增計算欄",
+    "editTitle": "編輯計算欄",
+    "edit": "編輯 {{name}}",
+    "remove": "移除 {{name}}",
+    "nameLabel": "名稱",
+    "expressionLabel": "表達式",
+    "help": "基於此表自身欄位的 SQL (PostgreSQL) 表達式，例如 first_name || ' ' || last_name。只限純量函數；可以引用該表的另一個計算欄。儲存表時會進行檢查。",
+    "apply": "套用"
+  }
+}

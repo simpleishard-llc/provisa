@@ -39,7 +39,12 @@ from buenavista.core import wire_type_name
 from provisa._encoders import pgwire as encoder
 from provisa.api.json_response import dumps
 from provisa.bolt.packstream import pack
-from provisa.cache.raw_sql import decode_entry, encode_arrow_entry, entry_as_arrow
+from provisa.cache.raw_sql import (
+    arrow_client_stream,
+    decode_entry,
+    encode_arrow_entry,
+    entry_as_arrow,
+)
 from provisa.core.ir_types import (
     calendar_text,
     infinite_date,
@@ -100,9 +105,12 @@ def _pgwire(result: Any, fmt: int) -> tuple[str, Any]:
     kinds = [wire_type_name(answer.column(0)[1])]
     described = f"{kinds} {answer.column_type_oid(0)} {answer.column_typmod(0)}"
     try:
+        data = answer.data()
         sent = b"".join(
-            encoder.encode_batch(batch, kinds, [fmt], answer.coercers())
-            for batch in answer.data().take(0)
+            encoder.encode_rows(batch, kinds, [fmt], answer.coercers(), answer.kinds())
+            if data.rows
+            else encoder.encode_batch(batch, kinds, [fmt], answer.coercers())
+            for batch in data.take(0)
         )
     except (ValueError, TypeError, OverflowError) as refused:
         return described, f"refused: {refused}"
@@ -124,17 +132,20 @@ def _refusable(write: Callable[[], Any]) -> Any:
 
 
 async def _grpc(result: Any) -> Any:
-    table = result.table.rename_columns(["payload"])
-    renamed = ArrowResult(table, result.column_types, to_rows=result._to_rows)
+    if isinstance(result, ArrowResult):
+        table = result.table.rename_columns(["payload"])
+        renamed = ArrowResult(table, result.column_types, to_rows=result._to_rows)
+    else:
+        renamed = QueryResult(result.rows, ["payload"], result.column_types)
     try:
         return [m.SerializeToString() for m in await _answered(renamed)]
     except _Aborted as refused:
         return f"refused: {refused.details}"
 
 
-async def _answers(result: ArrowResult) -> dict[str, Any]:
+async def _answers(result: QueryResult) -> dict[str, Any]:
     """What every protocol sends of ``result``'s one column ``v``: the clients that take Python
-    rows (SQL and Cypher over HTTP, Bolt, MCP), and those encoded from its Arrow."""
+    rows (SQL and Cypher over HTTP, Bolt, MCP), and those encoded from its Arrow or its rows."""
     rows = result.rows
     return {
         "types": result.column_types,
@@ -212,9 +223,12 @@ _SHAPES = {
 
 
 #: The types whose value DuckDB's default export loses (a TIMETZ's offset, a UHUGEINT past
-#: 2**127), and an expression that gives one as Flight SQL sends it: DuckDB's own text of a TIMETZ,
-#: and of a UHUGEINT the digits, which are what the test reads (``_digits``).
-_WRONG_IN_THE_DEFAULT_EXPORT = {"timetz": "({v})::VARCHAR", "uhugeint": "({v})::VARCHAR"}
+#: 2**127), types past what they hold (a HUGEINT of 39 digits) or leaves in DuckDB's own bytes (a
+#: VARINT, a BIT), and an expression that gives one as Flight SQL sends it: DuckDB's own text, of a
+#: HUGEINT or UHUGEINT the digits, which are what the test reads (``_digits``).
+_WRONG_IN_THE_DEFAULT_EXPORT = {
+    name: "({v})::VARCHAR" for name in ("timetz", "hugeint", "uhugeint", "varint", "bit")
+}
 
 
 def _column(type_name: str, shape: str, as_: str = "{v}") -> str:
@@ -287,8 +301,7 @@ async def test_flight_sql_is_streamed_the_engines_own_export_of_a_kept_read(type
     sql = _column(type_name, shape)
     table, types = _duck(sql)
     _hit, flight = await _hit_of(ArrowResult(table, types, to_rows=engine_rows), streamed=True)
-    # In full where the values are ours: DuckDB's own 24:00:00 is past Arrow's time64, and its
-    # largest HUGEINT has a digit more than a decimal128's precision.
+    # In full where the values are ours: DuckDB's own 24:00:00 is past Arrow's time64.
     flight.validate(full=type_name in _WRONG_IN_THE_DEFAULT_EXPORT)
     if type_name in _WRONG_IN_THE_DEFAULT_EXPORT:
         written = _duck(_column(type_name, shape, _WRONG_IN_THE_DEFAULT_EXPORT[type_name]))[0]
@@ -300,10 +313,19 @@ async def test_flight_sql_is_streamed_the_engines_own_export_of_a_kept_read(type
 
 
 @pytest.mark.asyncio
-async def test_flight_sqls_hit_on_a_source_read_directly_streams_the_batches_its_miss_did():
-    table, _types = _duck(_column("timetz", "top"))
-    _hit, flight = await _hit_of(ArrowResult(table, to_rows=arrow_rows), streamed=True)
-    assert flight.schema == table.schema and flight.equals(table)
+@pytest.mark.parametrize("shape", list(_SHAPES))
+@pytest.mark.parametrize("type_name", ["timetz", "hugeint", "uhugeint", "varint", "bit", "uuid"])
+async def test_flight_sql_is_streamed_a_source_read_directly_as_the_engine(type_name, shape):
+    """The miss and the hit of a DuckDB source's own batches, and what the engine's are sent as."""
+    table, _types = _duck(_column(type_name, shape))
+    direct = ArrowResult(table, to_rows=arrow_rows)
+    schema, batches = arrow_client_stream(direct)
+    sent = pa.Table.from_batches(batches, schema=schema)
+    _hit, flight = await _hit_of(direct, streamed=True)
+    _hit, engine = await _hit_of(ArrowResult(table, to_rows=engine_rows), streamed=True)
+    assert sent.schema == flight.schema == engine.schema
+    assert "opaque" not in str(sent.schema)
+    assert sent.equals(flight) and flight.equals(engine)
 
 
 @pytest.mark.parametrize("shape", list(_SHAPES))
@@ -319,13 +341,17 @@ def test_the_client_export_of_a_slice_is_the_slice_of_the_client_export(type_nam
 
 
 def test_a_union_is_exported_as_duckdb_exports_it():
+    """But a HUGEINT member's type, which is wide enough for its values."""
     sql = (
         "SELECT v::UNION(h HUGEINT, t VARCHAR) AS v FROM (SELECT 5::HUGEINT AS v) "
         "UNION ALL SELECT 'x'::UNION(h HUGEINT, t VARCHAR)"
     )
     table, want = _duck(sql)[0], _duck(sql, lossless=False)[0]
     schema, convert = client_export(table.schema)
-    assert convert is not None and schema == want.schema
+    assert convert is not None
+    codes = want.schema.field("v").type.type_codes
+    members = [pa.field("h", pa.decimal256(39, 0)), pa.field("t", pa.string())]
+    assert schema == pa.schema([pa.field("v", pa.sparse_union(members, type_codes=codes))])
     (batch,) = table.combine_chunks().to_batches()
     assert convert(batch).to_pylist() == want.to_pylist()
     # A slice of a union: pyarrow reads its type codes from the array's start, so it is read by
@@ -640,16 +666,21 @@ def test_every_drivers_and_engines_reader_has_a_name():
     from provisa.cache.raw_sql import _READERS, _reader, _reader_named
     from provisa.executor.drivers.clickhouse import rows_reader
     from provisa.executor.drivers.oracle_arrow import oracle_rows
+    from provisa.federation.pg_runtime import postgres_rows
 
     plain = [arrow_table_rows, arrow_rows, engine_rows, trino_flight.trino_rows, oracle_rows]
     for reader in plain:
         assert _reader(_reader_named(reader)) is reader
-    bound = rows_reader([get_from_name("Nullable(UUID)"), get_from_name("Tuple(a IPv4)")])
-    name, arguments = _reader_named(bound)
-    back: Any = _reader((name, json.loads(json.dumps(arguments))))
-    assert isinstance(bound, functools.partial)
-    assert back.func is bound.func and back.keywords == bound.keywords
-    assert {_reader_named(r)[0] for r in [*plain, bound]} == set(_READERS)
+    bound_readers = [
+        rows_reader([get_from_name("Nullable(UUID)"), get_from_name("Tuple(a IPv4)")]),
+        functools.partial(postgres_rows, oids=[23, 1700, 1266], zone="America/New_York"),
+    ]
+    for bound in bound_readers:
+        name, arguments = _reader_named(bound)
+        back: Any = _reader((name, json.loads(json.dumps(arguments))))
+        assert isinstance(bound, functools.partial)
+        assert back.func is bound.func and back.keywords == bound.keywords
+    assert {_reader_named(r)[0] for r in [*plain, *bound_readers]} == set(_READERS)
 
 
 def test_a_reader_with_no_name_is_refused():

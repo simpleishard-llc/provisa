@@ -154,6 +154,9 @@ OWNERS: dict[str, set[str]] = {
     },
     "psycopg2": {
         "provisa/federation/pg_runtime.py",
+        # REQ-2171: the readers of the PostgreSQL engine's connections and of the URL engines' over
+        # psycopg2: no connection of its own.
+        "provisa/federation/psycopg2_reads.py",
         "provisa/federation/pg_backend.py",
         "provisa/core/trino_system_catalogs.py",
     },
@@ -222,6 +225,9 @@ OWNERS: dict[str, set[str]] = {
     # thread-safe pool per source (every request runs on its own thread).
     "pymysql": {
         "provisa/executor/drivers/mysql.py",
+        # REQ-2415: the Rust driver writes a statement's values with PyMySQL's escaping and
+        # raises PyMySQL's errors, so its answers and failures are the PyMySQL driver's.
+        "provisa/executor/drivers/mysql_rust.py",
     },
     "pyodbc": {
         "provisa/executor/drivers/sqlserver.py",

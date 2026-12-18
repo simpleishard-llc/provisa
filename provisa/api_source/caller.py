@@ -437,17 +437,16 @@ def _apply_auth(auth, headers: dict, query_params: dict) -> None:  # REQ-320
         ApiAuthCustomHeaders,
         ApiKeyLocation,
     )
-    from provisa.core.secrets import resolve_secrets
+    from provisa.core.secrets import resolve_secret_fields, resolve_secrets
 
     # Legacy dict support for backward compatibility
     if isinstance(auth, dict):
         if "bearer" in auth:
-            headers["Authorization"] = f"Bearer {resolve_secrets(auth['bearer'])}"
+            headers["Authorization"] = f"Bearer {resolve_secrets(auth['bearer'], credential=True)}"
         if "api_key_header" in auth and "api_key" in auth:
             headers[auth["api_key_header"]] = resolve_secrets(auth["api_key"], credential=True)
         if "headers" in auth:
-            for k, v in auth["headers"].items():
-                headers[k] = resolve_secrets(v)
+            headers.update(resolve_secret_fields(auth["headers"]))
         return
 
     match auth:
@@ -456,7 +455,8 @@ def _apply_auth(auth, headers: dict, query_params: dict) -> None:  # REQ-320
         case ApiAuthBasic(username=u, password=p):
             import base64
 
-            cred = base64.b64encode(f"{resolve_secrets(u)}:{resolve_secrets(p)}".encode()).decode()
+            password = resolve_secrets(p, credential=True)
+            cred = base64.b64encode(f"{resolve_secrets(u)}:{password}".encode()).decode()
             headers["Authorization"] = f"Basic {cred}"
         case ApiAuthApiKey(key=key, name=name, location=loc):
             resolved_key = resolve_secrets(key, credential=True)
@@ -472,8 +472,7 @@ def _apply_auth(auth, headers: dict, query_params: dict) -> None:  # REQ-320
 
             headers["Authorization"] = f"Bearer {access_token(auth)}"
         case ApiAuthCustomHeaders(headers=h):
-            for k, v in h.items():
-                headers[k] = resolve_secrets(v)
+            headers.update(resolve_secret_fields(h))
 
 
 def _fetch_oauth2_token(oauth: ApiAuthOAuth2ClientCredentials) -> str:  # REQ-320
@@ -481,8 +480,13 @@ def _fetch_oauth2_token(oauth: ApiAuthOAuth2ClientCredentials) -> str:  # REQ-32
     (``oauth_grants.held_key``): per organization and per credential as it resolves now."""
     import httpx as _httpx
 
-    from provisa.api_source.oauth_grants import held_key, held_token, hold_token
+    from provisa.api_source.oauth_grants import (
+        held_key,
+        held_token,
+        hold_token,
+    )
     from provisa.core.secrets import resolve_secrets
+    from provisa.security.redaction import note_token_answer, stated_life
 
     client_id = resolve_secrets(oauth.client_id)
     client_secret = resolve_secrets(oauth.client_secret, credential=True)
@@ -507,10 +511,11 @@ def _fetch_oauth2_token(oauth: ApiAuthOAuth2ClientCredentials) -> str:  # REQ-32
         resp = client.post(oauth.token_url, data=data)
     resp.raise_for_status()
     body = resp.json()
+    note_token_answer(body, f"{oauth.token_url} {client_id}")
     token = body["access_token"]
     # An issuer that states no life gives nothing to hold the token by: it is used for this call
     # and asked for again at the next (as ``oauth_grants.hold_token``).
-    hold_token(key, token, float(body["expires_in"]) if "expires_in" in body else None)
+    hold_token(key, token, stated_life(body))
     return token
 
 
@@ -749,6 +754,14 @@ async def call_api(  # REQ-295, REQ-297, REQ-298, REQ-316
         return ApiAnswer(pages, endpoint.pagination, paging.more)
 
     try:
+        if endpoint.body_encoding == "neo4j_tx":
+            from provisa.neo4j.stop import cancellable
+
+            # REQ-1905: the request's deadline ends the statement in Neo4j, not this call alone.
+            with cancellable(call.url, headers=call.headers) as mark:
+                [sent] = call.json_body["statements"]
+                sent["parameters"] = {**sent["parameters"], **mark}
+                return await asyncio.wait_for(_run(), timeout=total_timeout)
         return await asyncio.wait_for(_run(), timeout=total_timeout)
     except asyncio.TimeoutError as exc:
         raise ApiCallError(
