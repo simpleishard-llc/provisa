@@ -1405,6 +1405,7 @@ export function SourcesPage() {
     setAuthFields,
     // A source read is a registered source, as one being edited is.
     editingSourceId: editingSourceId ?? (showForm ? null : readSeeded),
+    takenSourceIds: new Set(sources.map((s) => s.id)),
     cdc,
     setCdc,
     domainsEnabled,

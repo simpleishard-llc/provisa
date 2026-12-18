@@ -106,6 +106,19 @@
     "draftTable": "Set up its table now, as a draft",
     "draftTableHint": "Named and typed from the file as Register Table would propose it, and out of service until a steward takes it out of draft.",
     "draftTableDomain": "Its table's domain",
-    "fileMode": "Its file"
+    "fileMode": "Its file",
+    "uri": "URI",
+    "uriHint": "Paste the source's connection URI; leaving the field fills in the fields below.",
+    "uriNotUri": "Not a URI: a {{type}} URI starts with {{schemes}}.",
+    "uriScheme": "{{scheme}} is not a {{type}} URI: a {{type}} URI starts with {{schemes}}.",
+    "uriNoHost": "The URI names no host.",
+    "uriEscape": "The URI has a malformed % escape.",
+    "uriFragment": "A source URI has no fragment: remove {{fragment}}.",
+    "uriPathExtra": "A {{type}} URI has no path part {{extra}}.",
+    "uriOption": "A {{type}} source takes no option {{option}}; the options it takes are {{options}}.",
+    "uriNoOptions": "A {{type}} source takes no options: remove {{option}}.",
+    "uriPort": "The port {{port}} is not a number from 1 to 65535.",
+    "uriNoPort": "A {{type}} source takes no port: remove :{{port}}.",
+    "uriNoSignIn": "A {{type}} source takes no username or password in its URI."
   }
 }
