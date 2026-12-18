@@ -103,7 +103,7 @@ def _windowed(state: Any) -> tuple[dict, ...]:
     rows = tuple(r for r in tables if r.get("view_sql") and r.get("off_peak_window"))
     if len(_WINDOWED) >= _WINDOWED_MAX:
         _WINDOWED.clear()  # one entry per live org's model; a reload leaves the old ones behind
-    _WINDOWED[id(tables)] = (tables, rows)
+    identity_caches.keep(_WINDOWED, tables, (tables, rows))
     return rows
 
 

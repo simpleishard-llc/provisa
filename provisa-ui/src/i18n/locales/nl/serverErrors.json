@@ -268,6 +268,7 @@
     "ingest": {
       "engine_unavailable": "Geen engine beschikbaar voor ingest-bron '{{source_id}}'",
       "invalid_json": "Aanvraagbody moet geldige JSON zijn",
+      "item_not_object": "Item {{position}} van de aanvraag is geen JSON-object; er is geen gebeurtenis opgeslagen",
       "source_not_found": "Ingest-bron '{{source_id}}' niet gevonden",
       "table_not_found": "Ingest-tabel '{{table}}' niet gevonden voor bron '{{source_id}}'"
     },
@@ -611,7 +612,7 @@
       "name_refused": "{{name}} is geen naam binnen de secrets van deze organisatie in {{service}}: een naam is relatief ten opzichte van de organisatie en kan deze niet verlaten",
       "name_too_long": "{{name}} is een te lange naam: met het voorvoegsel van deze organisatie telt deze {{length}} tekens, en {{service}} accepteert er hoogstens {{limit}}",
       "org_not_found": "Organisatie '{{org_id}}' niet gevonden",
-      "still_referenced": "{{secret}} wordt nog genoemd door {{count}} opgeslagen waarde(n) in deze organisatie. Wijzig of verwijder elk daarvan en verwijder het daarna opnieuw."
+      "still_referenced": "{{name}} wordt nog genoemd door {{count}} opgeslagen waarde(n) in deze organisatie. Wijzig of verwijder elk daarvan en verwijder het daarna opnieuw."
     },
     "security": {
       "unknown_mode": "onbekende beveiligingsmodus '{{mode}}'",
@@ -643,7 +644,9 @@
       "federation_role_unknown": "De federatierol '{{role}}' is geen rol van deze organisatie",
       "columns_unknown_key": "Geen kolominstelling: {{fields}}",
       "default_read_roles_invalid": "Standaard leesrollen moeten een lijst van rol-id's zijn",
-      "default_read_roles_unknown": "Geen rol van deze organisatie: {{roles}}"
+      "default_read_roles_unknown": "Geen rol van deze organisatie: {{roles}}",
+      "approval_hook_remember": "Onthouden goedkeuringen ({{field}}) nemen 0 (uit) of een aantal seconden van 1 tot 60.",
+      "approval_hook_not_configured": "Er is geen goedkeuringshook geconfigureerd (auth.approval_hook), dus er zijn geen goedkeuringen om te onthouden."
     },
     "setup": {
       "admin_credentials_required": "admin_username en admin_password vereist",
@@ -1133,6 +1136,11 @@
       "role_required": "Geef de rol op waarmee de berichten worden gelezen",
       "sign_in_required": "Meld u aan om kanalen te gebruiken",
       "statement_required": "Een bericht bevat de instructie die het heeft uitgevoerd"
+    },
+    "reference_library": {
+      "collection_in_use": "Map of repository {{collection}} wordt gebruikt door {{names}}",
+      "collection_not_found": "De referentiebibliotheek bevat geen map of repository {{collection}}",
+      "scan_running": "{{title}} wordt nu gescand; scan het opnieuw zodra die scan is afgelopen"
     }
   }
 }

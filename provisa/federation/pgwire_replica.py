@@ -48,7 +48,7 @@ import sqlglot.expressions as exp
 
 from provisa.core import request_deadline
 from provisa.core.held_sizes import held
-from provisa.core.secrets import resolve_secrets
+from provisa.core.secrets import resolve_secret_fields, resolve_secrets
 from provisa.core.source_type_descriptor import types_with
 from provisa.federation.cloudops import cloudops_server_environment, cloudops_settings
 from provisa.federation.connector_config import MissingConnectorConfig
@@ -302,9 +302,10 @@ def _source_type(source: Any) -> str:
     return stype.value if hasattr(stype, "value") else str(stype)
 
 
-def _rs(value: str | None) -> str:
-    """Resolve a secret reference (``${env:...}``) to its value; ``None`` → empty string."""
-    return resolve_secrets(value) if value else ""
+def _rs(value: str | None, *, credential: bool = False) -> str:
+    """Resolve a secret reference (``${env:...}``) to its value; ``None`` → empty string.
+    ``credential``: as ``resolve_secrets``'s."""
+    return resolve_secrets(value, credential=credential) if value else ""
 
 
 def schema_name(source: Any) -> str:
@@ -343,7 +344,7 @@ def _files_operand(source: Any) -> dict:
     UserGroupInformation.getCurrentUser() throws under JDK 25's removed Security Manager). DUCKDB
     also reproduces LINQ4J's camelCase-header → snake_case-column convention Provisa's column
     naming relies on elsewhere (customerID -> customer_id), which PARQUET does not."""
-    mapping = {k: _rs(v) if isinstance(v, str) else v for k, v in (source.mapping or {}).items()}
+    mapping = resolve_secret_fields(source.mapping or {})
     # recursive=True unconditionally, matching TrinoFilesConnector.details() (trino_connectors.py)
     # exactly — REQ-1730 engine parity: a files source registered once must answer the same query
     # under either engine. Without this, DuckDB's ATTACH silently stopped at the top level of the
@@ -458,7 +459,7 @@ def _sharepoint_operand(source: Any) -> dict:
       ``certificatePassword.toCharArray()``. Absence of the mapping key is a config error, not an
       empty password — the operator must say which one they mean.
     """
-    mapping = {k: _rs(v) if isinstance(v, str) else v for k, v in (source.mapping or {}).items()}
+    mapping = resolve_secret_fields(source.mapping or {})
     site_url = _rs(source.base_url) or _rs(source.host)
     if not site_url:
         raise MissingConnectorConfig(f"sharepoint source {source.id!r}: requires siteUrl")
@@ -469,7 +470,7 @@ def _sharepoint_operand(source: Any) -> dict:
             f"sharepoint source {source.id!r}: requires tenantId (database) and clientId (username)"
         )
     operand: dict = {"siteUrl": site_url, "tenantId": tenant_id, "clientId": client_id}
-    client_secret = _rs(source.password)
+    client_secret = _rs(source.password, credential=True)
     cert_path = mapping.get("certificate_path")
     if client_secret:
         operand["clientSecret"] = client_secret
@@ -508,7 +509,7 @@ def _splunk_operand(source: Any) -> dict:
     """splunk → url (or host/port/protocol) + (token OR username/password) + optional app,
     disableSslValidation (REQ-724) and datamodelFilter. A missing url/host, or no token and no
     username/password pair, is a config error (REQ-955)."""
-    mapping = {k: _rs(v) if isinstance(v, str) else v for k, v in (source.mapping or {}).items()}
+    mapping = resolve_secret_fields(source.mapping or {})
     host = _rs(source.host)
     url = _rs(source.base_url)
     if not url and host:
@@ -518,12 +519,12 @@ def _splunk_operand(source: Any) -> dict:
     if not url:
         raise MissingConnectorConfig(f"splunk source {source.id!r}: requires url or host")
     operand: dict = {"url": url}
-    token = _rs(source.password) if mapping.get("use_token", True) else ""
+    token = _rs(source.password, credential=True) if mapping.get("use_token", True) else ""
     if token:
         operand["token"] = token
     else:
         username = _rs(source.username)
-        password = _rs(source.password)
+        password = _rs(source.password, credential=True)
         if not username or not password:
             raise MissingConnectorConfig(
                 f"splunk source {source.id!r}: requires token or username/password"
@@ -558,7 +559,7 @@ def _salesforce_operand(source: Any) -> dict:
     ``lowercaseAliases`` is always false: the adapter otherwise registers each sObject a second
     time under its lower-case name, and an engine that imports the whole schema would hold every
     sObject twice."""
-    mapping = {k: _rs(v) if isinstance(v, str) else v for k, v in (source.mapping or {}).items()}
+    mapping = resolve_secret_fields(source.mapping or {})
     who = f"salesforce source {source.id!r}"
     operand: dict = {"loginUrl": salesforce_login_url(source), "lowercaseAliases": False}
     auth_type = mapping.get("auth_type", "CLIENT_CREDENTIALS")
@@ -577,7 +578,7 @@ def _salesforce_operand(source: Any) -> dict:
         operand["instanceUrl"] = instance_url
     else:
         client_id = _rs(source.username)
-        client_secret = _rs(source.password)
+        client_secret = _rs(source.password, credential=True)
         if not client_id:
             raise MissingConnectorConfig(f"{who}: requires the connected app's consumer key")
         if not client_secret:

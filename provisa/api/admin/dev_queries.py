@@ -108,8 +108,11 @@ def _parse_directives(query: str) -> tuple[Any, str]:
 
 async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ-262, REQ-263
     compiled, surface, role_id: str, fresh_mvs, state
-) -> tuple[Any, bool]:
-    """Govern, then the MV rewrite and Kafka filters. Returns (compiled, mv_applied).
+) -> tuple[Any, bool, tuple[int, ...]]:
+    """Govern, then the MV rewrite and Kafka filters. Returns (compiled, mv_applied, routed): the
+    registered tables the run routes by (``routed``) are those the governed statement reads, a row
+    rule's included, and ``compiled.sources`` are their sources (REQ-1366, as
+    ``stage2.extract_sources`` and ``_route_by_model`` count them for the run).
 
     Governed by the compiled pipeline's own stage (pgwire._pipeline ``_govern_compiled``), the one
     the statement runs through: its views expanded, its validation, then row filters, masks
@@ -120,14 +123,19 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
     from provisa.mv.exactness import held_on, holds_special
     from provisa.mv.view_reinject import reinject
     from provisa.pgwire._pipeline import _compiled_for_session, _govern_compiled
+    from provisa.pgwire.governed_plan import ModelView
 
     # REQ-913: the compiler's own tree, never a parse of its text (sql_gen.compiled_statement).
     # Governed with no bound values: the SQL shown is the statement's, its values beside it.
     ctx = surface.context
     session_vars = current_session_vars.get()
+    statement = compiled.entry_statement([])
     governed = await _compiled_for_session(
         await _govern_compiled(
-            compiled.entry_statement([]), role_id, state, surface, session_vars, sdl_joins=True
+            statement,
+            ModelView(state, role_id, statement.text, surface),
+            session_vars,
+            sdl_joins=True,
         ),
         session_vars,
     )
@@ -135,6 +143,16 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
     # REQ-913: the governed statement's tree beside its text, so what reads it next (the semantic
     # statement shown) starts from the tree, not a parse of the text.
     compiled.built = (governed.governed_sql, governed.governed_tree)
+    # REQ-1366: routed as the run routes it -- by every table the governed statement reads, a
+    # table only a row rule reads included, and that table's source.
+    from provisa.compiler.stage2 import extract_sources, read_table_ids
+
+    compiled.sources = extract_sources(governed.governed_tree, governed.gov_ctx, ctx)
+    routed = tuple(
+        dict.fromkeys(
+            (*governed.table_ids, *read_table_ids(governed.governed_tree, governed.gov_ctx))
+        )
+    )
 
     # The view the pipeline's optimize stage would read in place of the governed statement
     # (pgwire._pipeline._view_answering): shown as the view's catalog among the sources.
@@ -153,7 +171,7 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
             compiled, ctx, state.source_types, state.kafka_table_configs
         )
 
-    return compiled, mv_applied
+    return compiled, mv_applied, routed
 
 
 def _decide_transpile(  # REQ-066, REQ-067, REQ-068, REQ-152, REQ-229, REQ-030
@@ -338,7 +356,7 @@ async def compile_query(  # REQ-001, REQ-002, REQ-007, REQ-009, REQ-038, REQ-039
     surface = role_surface(state, role_id)  # one snapshot: the parts are of one build
     if surface is None:
         raise ValueError(f"No schema for role {role_id!r}")
-    with governed_on(state, surface, role_id):
+    with governed_on(state, surface, role_id, query):
         return await _compile_on_surface(
             state,
             surface,
@@ -401,13 +419,13 @@ async def _compile_on_surface(
 
     for root_index, _compiled_orig in enumerate(compiled_queries):
         pre_mv_sources = set(_compiled_orig.sources)
-        compiled, mv_applied = await _apply_pipeline_transforms(
+        compiled, mv_applied, routed = await _apply_pipeline_transforms(
             _compiled_orig, surface, role_id, fresh_mvs, state
         )
 
         sampling = not has_capability(role, Capability.FULL_RESULTS) if role else True
         decision, engine_sql, direct_sql, route_str = _decide_transpile(
-            compiled, state, steward_hint, operator_floor(state, compiled.table_ids)
+            compiled, state, steward_hint, operator_floor(state, routed)
         )
 
         enforcement = _build_enforcement_metadata(

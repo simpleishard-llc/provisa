@@ -252,9 +252,13 @@ export function RedactionTab() {
           {s.builtins.map((r) => (
             <Table.Tr key={r.name}>
               <Table.Td w={NAME_WIDTH}>{r.name}</Table.Td>
-              <Table.Td ff="monospace" style={{ wordBreak: "break-all" }}>
-                {r.pattern}
-              </Table.Td>
+              {r.pattern === null ? (
+                <Table.Td>{t("redactionTab.credentialField")}</Table.Td>
+              ) : (
+                <Table.Td ff="monospace" style={{ wordBreak: "break-all" }}>
+                  {r.pattern}
+                </Table.Td>
+              )}
             </Table.Tr>
           ))}
         </Table.Tbody>

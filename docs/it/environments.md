@@ -195,6 +195,16 @@ Quattro diritti governano gli ambienti stessi.
 
 Il controllo avviene dove si sceglie l'ambiente, prima di raggiungere qualsiasi route. Poiché l'ambiente viene legato nel middleware, un solo controllo copre HTTP, GraphQL, SQL e i protocolli wire insieme. Un accesso che non detiene alcun ruolo nell'ambiente che nomina viene rifiutato lì, quindi gli ambienti in cui potete passare sono quelli in cui avete un'assegnazione.
 
+### Quale ambiente serve una sessione {: #which-environment-a-session-is-served-by }
+
+Una richiesta HTTP nomina il suo ambiente nell'header `x-provisa-env`. pgwire, Bolt, Flight SQL, gRPC e MCP non portano un header del genere. Per una sessione su uno qualsiasi di essi, Provisa sceglie l'ambiente esattamente come fa per una richiesta HTTP senza l'header.
+
+1. Provisa serve un token di accesso personale dall'ambiente in cui il token è stato emesso.
+2. Senza un tale token, Provisa serve un membro vincolato a un ambiente (un visitatore di una sandbox) da quell'ambiente.
+3. Tutti gli altri ottengono `prod`.
+
+Provisa costruisce il runtime di quell'ambiente per la sessione, e ogni istruzione che la sessione esegue legge il modello di quell'ambiente. Quando l'ambiente non esiste più o è scaduto, Provisa rifiuta l'accesso. Non ripiega mai su `prod`.
+
 ### L'autorità del proprietario di un ambiente {: #environment-owner-authority }
 
 Dentro un ambiente che avete creato, avete le capacità del ruolo Developer qualunque ruolo vi sia assegnato lì, meno `usage`. Questo vi permette di costruire il modello nel vostro branch. Interrogare, scrivere e ottenere risultati completi derivano solo dai ruoli che vi sono assegnati in quell'ambiente.

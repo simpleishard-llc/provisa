@@ -108,6 +108,28 @@ def reset_current_env(token: Token[str | None]) -> None:
     current_env.reset(token)
 
 
+def set_serving(org_id: str, env: str) -> tuple[Token[str | None], Token[str | None]]:
+    """Bind the org and the environment a session is served by (REQ-1266, REQ-1503, REQ-1596);
+    returns the reset tokens for :func:`reset_serving`. prod binds as the unbound environment,
+    which is what it resolves to (:func:`active_env`)."""
+    return set_current_org(org_id), set_current_env(None if env == PROD else env)
+
+
+def reset_serving(tokens: tuple[Token[str | None], Token[str | None]]) -> None:
+    reset_current_env(tokens[1])
+    reset_current_org(tokens[0])
+
+
+@contextmanager
+def serving(org_id: str, env: str) -> Iterator[None]:
+    """:func:`set_serving` for the duration of a ``with`` block."""
+    tokens = set_serving(org_id, env)
+    try:
+        yield
+    finally:
+        reset_serving(tokens)
+
+
 def active_env() -> str:
     """The environment bound for this context, ``prod`` when none is (REQ-1487).
 

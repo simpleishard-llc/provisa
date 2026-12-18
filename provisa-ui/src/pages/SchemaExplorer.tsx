@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Alert, Box, Group, Loader, SegmentedControl, Stack, Text } from "@mantine/core";
@@ -18,6 +18,12 @@ import { useDomainFilter } from "../context/DomainFilterContext";
 import { useTables, useAllRelationships, useDomains } from "../hooks/useAdminQueries";
 import { ErdPanel } from "../components/erd/ErdPanel";
 import { useShowWithdrawn } from "../components/erd/useShowWithdrawn";
+import { ErdLayoutMenu } from "../components/erd/ErdLayoutMenu";
+import { ErdNewTray } from "../components/erd/ErdNewTray";
+import { useErdSavedLayouts } from "../components/erd/useErdSavedLayouts";
+import { useErdView } from "../components/erd/useErdView";
+import { resolveErdFocus } from "../components/erd/erd-focus";
+import type { ListedTable } from "../types/admin";
 import { VOYAGER_THEME_CSS, VOYAGER_VARS_ID, voyagerThemeVars } from "./schemaExplorerTheme";
 
 /**
@@ -26,8 +32,11 @@ import { VOYAGER_THEME_CSS, VOYAGER_VARS_ID, voyagerThemeVars } from "./schemaEx
  * as static data to Voyager inside the iframe, avoiding CDN/CORS issues.
  * When a domain is selected, filters to that domain + relationship-reachable tables.
  * ERD sub-tab embeds the same ErdPanel component the Tables and Relationships
- * pages host in their ERD view — one diagram implementation.
+ * pages host in their ERD view — one diagram implementation — with the same Layout menu.
  */
+/** The schema ERD has no filter of its own: every table placed is drawn. */
+const ALL_PLACED = (placed: ListedTable[]) => placed;
+
 export function SchemaExplorer() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -58,7 +67,7 @@ export function SchemaExplorer() {
   }, [applyTheme]);
 
   const withdrawn = useShowWithdrawn();
-  const { tables } = useTables({ includeWithdrawn: withdrawn.include });
+  const { tables, loading: tablesLoading } = useTables({ includeWithdrawn: withdrawn.include });
   const { relationships } = useAllRelationships({ includeWithdrawn: withdrawn.include });
   const { domains: allDomains } = useDomains();
 
@@ -67,6 +76,24 @@ export function SchemaExplorer() {
     ? `?domain=${encodeURIComponent([...checkedDomains].sort().join(","))}`
     : "";
   const erdCheckedDomains = domainFiltered ? checkedDomains : null;
+  // REQ-2189: the saved layouts, as the Tables and Relationships ERDs offer them; a layout's
+  // selection is highlighted.
+  const saved = useErdSavedLayouts({
+    tables,
+    tablesLoading,
+    shownDomains: erdCheckedDomains,
+    filter: ALL_PLACED,
+  });
+  const { focus } = useErdView();
+  const highlightTableIds = useMemo(
+    () =>
+      resolveErdFocus(
+        focus,
+        tables,
+        allDomains.map((d) => d.id),
+      ).highlighted,
+    [focus, tables, allDomains],
+  );
 
   useEffect(() => {
     if (!role || roleHeader === null) return;
@@ -168,10 +195,29 @@ setTimeout(function() {
           sdlContent
         ) : (
           <ErdPanel
-            tables={tables}
+            tables={saved.drawn}
             relationships={relationships}
             domains={allDomains}
             checkedDomains={erdCheckedDomains}
+            highlightTableIds={highlightTableIds}
+            savedLayout={saved.shown}
+            onArrange={saved.arrange}
+            placesRef={saved.placesRef}
+            layoutMenu={
+              <>
+                <ErdLayoutMenu {...saved.menu} />
+                {saved.layoutError !== null && (
+                  <Text size="sm" c="red" data-testid="erd-layout-error">
+                    {saved.layoutError}
+                  </Text>
+                )}
+              </>
+            }
+            overlay={
+              saved.waiting.length > 0 && (
+                <ErdNewTray tables={saved.waiting} onPlace={saved.place} />
+              )
+            }
             withdrawn={withdrawn.control}
             onTableClick={(_id, name) => navigate(`/tables?source=${encodeURIComponent(name)}`)}
           />

@@ -33,9 +33,22 @@ const api = vi.hoisted(() => ({
   requestLibraryDomains: vi.fn(),
   fetchReviewsDue: vi.fn(),
   fetchWritableDomains: vi.fn(),
+  fetchCollections: vi.fn(),
+  addLibraryCollection: vi.fn(),
+  rescanLibraryCollection: vi.fn(),
+  removeLibraryCollection: vi.fn(),
+  saveLibraryMarkdown: vi.fn(),
+  renameLibraryDocument: vi.fn(),
 }));
 vi.mock("../api/referenceLibrary", () => api);
 vi.mock("../hooks/useAdminQueries", () => ({
+  // REQ-2389: the files sources a folder is read through; a database is not one.
+  useSources: () => ({
+    sources: [
+      { id: "docs", type: "files", isSystem: false },
+      { id: "warehouse", type: "postgresql", isSystem: false },
+    ],
+  }),
   useDomains: () => ({
     domains: ["sales", "meta", "ontology", "ops", "finance"].map((id) => ({
       id,
@@ -77,7 +90,11 @@ const URL_DOC = {
   added_at: "2026-10-20T09:12:00Z",
   refreshed_at: null,
   replaced_at: null,
+  collection_id: null,
+  member_path: null,
+  authored: false,
 };
+const DEFAULTS = { glob: "**/*", exclude_dirs: [".git", "node_modules"] };
 const PROPOSED = {
   ...URL_DOC,
   id: 2,
@@ -95,6 +112,7 @@ beforeEach(() => {
   api.fetchWritableDomains.mockResolvedValue({ domains: ["sales", "finance"], whole_org: true });
   api.fetchCitedBy.mockResolvedValue({ terms: [], drifted: 0, tags: [], tag_assignments: [] });
   api.fetchLibrary.mockResolvedValue([URL_DOC, PROPOSED]);
+  api.fetchCollections.mockResolvedValue({ collections: [], defaults: DEFAULTS });
   api.fetchLibraryDocument.mockImplementation(async (id: number) => ({
     ...(id === 3 ? URL_DOC : PROPOSED),
     passage_list: [
@@ -789,3 +807,173 @@ describe("the navbar Domains filter", () => {
     expect([...navDomains.checked()].sort()).toEqual(["finance", "sales"]);
   });
 });
+
+// REQ-2389: folders and GitHub repositories, each file a document of the list.
+describe("folders and repositories", () => {
+  const FOLDER = {
+    id: 5,
+    title: "docs/policies",
+    source_kind: "folder",
+    source_id: "docs",
+    root: "policies",
+    ref: null,
+    token: null,
+    glob: "**/*",
+    exclude_dirs: [".git", "node_modules"],
+    domains: ["sales"],
+    last_commit: null,
+    added_by: "ada",
+    added_at: "2026-12-10T09:00:00Z",
+    scan_status: "ready",
+    scan_error: null,
+    scanned_at: "2026-12-11T09:00:00Z",
+    scan_report: {
+      added: 2,
+      changed: 1,
+      unchanged: 4,
+      retired: 1,
+      skipped: [{ path: "broken.docx", reason: "could not be read" }],
+      to_read: 3,
+      read: 3,
+    },
+    documents: 6,
+  };
+  const MEMBER = {
+    ...URL_DOC,
+    id: 8,
+    title: "Retention",
+    source_kind: "folder",
+    source: "/data/docs/policies/retention.md",
+    collection_id: 5,
+    member_path: "retention.md",
+  };
+
+  const pickReaders = async () => {
+    const field = screen.getByTestId("reflib-add-domains");
+    fireEvent.click(field);
+    const listbox = document.getElementById(field.getAttribute("aria-controls") ?? "");
+    if (!listbox) throw new Error("Readers opened no list");
+    fireEvent.click(await within(listbox).findByRole("option", { name: "sales", hidden: true }));
+  };
+
+  it("adds a folder through a files source, with the default glob and excluded directories", async () => {
+    api.addLibraryCollection.mockResolvedValue({
+      ...FOLDER,
+      scan_status: "scanning",
+      scan_report: null,
+      scanned_at: null,
+    });
+    render(<LibraryPage />);
+    fireEvent.click(await screen.findByTestId("reflib-add"));
+    fireEvent.click(screen.getByRole("radio", { name: "Folder" }));
+    const source = screen.getByTestId("reflib-add-source");
+    fireEvent.click(source);
+    const options = document.getElementById(source.getAttribute("aria-controls") ?? "");
+    if (!options) throw new Error("Files source opened no list");
+    expect(within(options).queryByRole("option", { name: "warehouse", hidden: true })).toBeNull();
+    fireEvent.click(within(options).getByRole("option", { name: "docs", hidden: true }));
+    fireEvent.change(screen.getByTestId("reflib-add-root"), { target: { value: "policies" } });
+    expect(screen.getByTestId("reflib-add-glob")).toHaveAttribute("placeholder", "**/*");
+    expect(
+      screen.getByTestId("reflib-add-exclude").closest(".mantine-TagsInput-root"),
+    ).toHaveTextContent("node_modules");
+    await pickReaders();
+    fireEvent.click(screen.getByTestId("reflib-add-save"));
+    await waitFor(() =>
+      expect(api.addLibraryCollection).toHaveBeenCalledWith({
+        kind: "folder",
+        source_id: "docs",
+        root: "policies",
+        domains: ["sales"],
+      }),
+    );
+    expect(await screen.findByTestId("reflib-collection-detail-5")).toBeInTheDocument();
+    expect(screen.getByTestId("reflib-collection-scan")).toHaveTextContent("Scanning");
+    expect(api.addLibraryDocument).not.toHaveBeenCalled();
+  });
+
+  it("adds a GitHub repository with its branch, token reference and glob", async () => {
+    api.addLibraryCollection.mockResolvedValue({
+      ...FOLDER,
+      id: 6,
+      source_kind: "github",
+      source_id: null,
+      root: "https://github.com/acme/policies",
+      scan_status: "scanning",
+      scan_report: null,
+    });
+    render(<LibraryPage />);
+    fireEvent.click(await screen.findByTestId("reflib-add"));
+    fireEvent.click(screen.getByRole("radio", { name: "GitHub repository" }));
+    fireEvent.change(screen.getByTestId("reflib-add-repository"), {
+      target: { value: "https://github.com/acme/policies" },
+    });
+    fireEvent.change(screen.getByTestId("reflib-add-ref"), { target: { value: "main" } });
+    fireEvent.change(screen.getByTestId("reflib-add-token"), {
+      target: { value: "${secret:GITHUB_TOKEN}" },
+    });
+    fireEvent.change(screen.getByTestId("reflib-add-glob"), { target: { value: "docs/**/*.md" } });
+    await pickReaders();
+    fireEvent.click(screen.getByTestId("reflib-add-save"));
+    await waitFor(() =>
+      expect(api.addLibraryCollection).toHaveBeenCalledWith({
+        kind: "github",
+        repository: "https://github.com/acme/policies",
+        ref: "main",
+        token: "${secret:GITHUB_TOKEN}",
+        glob: "docs/**/*.md",
+        domains: ["sales"],
+      }),
+    );
+    expect(await screen.findByTestId("reflib-collection-detail-6")).toBeInTheDocument();
+  });
+
+  it("asks for the files source before adding a folder", async () => {
+    render(<LibraryPage />);
+    fireEvent.click(await screen.findByTestId("reflib-add"));
+    fireEvent.click(screen.getByRole("radio", { name: "Folder" }));
+    fireEvent.click(screen.getByTestId("reflib-add-save"));
+    expect(
+      await screen.findByText("Choose the files source the folder is read through."),
+    ).toBeInTheDocument();
+    expect(api.addLibraryCollection).not.toHaveBeenCalled();
+  });
+
+  it("lists each folder with its scan, and its panel shows the last scan and what it did not read", async () => {
+    api.fetchCollections.mockResolvedValue({ collections: [FOLDER], defaults: DEFAULTS });
+    // A rescan starts with no report of its own: the last one is read again as it goes.
+    api.rescanLibraryCollection.mockResolvedValue({
+      ...FOLDER,
+      scan_status: "scanning",
+      scan_report: null,
+    });
+    render(<LibraryPage />);
+    const row = await screen.findByTestId("reflib-collection-5");
+    expect(row).toHaveTextContent("docs/policies");
+    expect(row).toHaveTextContent("docs:policies");
+    expect(screen.getByTestId("reflib-scan-5")).toHaveTextContent("Scanned");
+    fireEvent.click(row);
+    expect(await screen.findByTestId("reflib-collection-report")).toHaveTextContent(
+      "2 added, 1 re-indexed, 4 unchanged, 1 retired",
+    );
+    expect(screen.getByTestId("reflib-collection-skipped")).toHaveTextContent(
+      "broken.docx: could not be read",
+    );
+    fireEvent.click(screen.getByTestId("reflib-rescan"));
+    await waitFor(() => expect(api.rescanLibraryCollection).toHaveBeenCalledWith(5));
+    expect(await screen.findByTestId("reflib-collection-scan")).toHaveTextContent("Scanning");
+  });
+
+  it("offers a folder's file no refresh or new version: a rescan reads it again", async () => {
+    api.fetchLibrary.mockResolvedValue([MEMBER]);
+    api.fetchLibraryDocument.mockResolvedValue({ ...MEMBER, passage_list: [] });
+    render(<LibraryPage />, { initialEntries: ["/context/documents?document=8"] });
+    expect(await screen.findByTestId("reflib-detail-8")).toBeInTheDocument();
+    expect(screen.queryByTestId("reflib-refresh")).toBeNull();
+    expect(screen.queryByTestId("reflib-upload-version")).toBeNull();
+    expect(screen.getByTestId("reflib-remove")).toBeInTheDocument();
+  });
+});
+
+// REQ-2185 (amended 2026-12-18): a document written in Provisa, in the app's code editor in
+// Markdown mode with its rendered preview beside it, under its title, domains and tags.

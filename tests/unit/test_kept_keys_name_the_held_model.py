@@ -122,10 +122,13 @@ def test_no_key_holds_the_version_counter_without_the_model() -> None:
     assert {name: f for name, text in _modules() if (f := version_faults(text))} == {}
 
 
-@pytest.mark.parametrize("keeper", (PlanSlot.__init__, request_prekey.slot))
-def test_a_kept_plan_cannot_be_made_without_what_the_request_holds(keeper) -> None:
-    held = inspect.signature(keeper).parameters["held"]
+def test_a_kept_plan_cannot_be_made_without_what_the_request_holds() -> None:
+    """A slot of its own names what the request holds; one of a view is held by the view's
+    surface (``ModelView.slot``), and a pre-key is always of a view."""
+    held = inspect.signature(PlanSlot.__init__).parameters["held"]
     assert held.kind is held.KEYWORD_ONLY and held.default is held.empty
+    view = inspect.signature(request_prekey.slot).parameters["view"]
+    assert view.default is view.empty
 
 
 @pytest.mark.parametrize(

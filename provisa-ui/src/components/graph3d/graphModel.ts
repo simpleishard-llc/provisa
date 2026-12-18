@@ -132,6 +132,13 @@ export interface GraphNode {
   folded?: string[];
   /** REQ-2174 (amended 2026-12-05): a table with parameters (REQ-1986), left out unless asked. */
   parameterized?: boolean;
+  /** REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): a table that is a view (a __derived__ table):
+   * its name as SQL reads it, which its Lineage action opens (REQ-1160). */
+  view?: string;
+  /** REQ-2174 (amended 2026-12-17): a view's column that passes a base column through unchanged,
+   * or a view every column of which does, by the server's column lineage: left out unless views
+   * are asked for. */
+  passesThrough?: true;
 }
 
 /** A node's facts as its graph read them; a fact not read (or not the role's to read) is absent. */
@@ -589,6 +596,53 @@ export function withoutParameterized(
       edges: g.edges.filter((e) => !out.has(e.a) && !out.has(e.b)),
     },
     hidden,
+  };
+}
+
+/** REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): ``g`` with its groundings drawn through base
+ * tables only: a view's column that passes a base column through is left out, and a view with it
+ * where the view computes none of its values (every column passes through) or was drawn through
+ * those columns alone; a view that computes a value it draws stays. A node in ``keep`` (the
+ * graph's centre) stays, with its columns. ``hidden``: how many views lost something. */
+export function withoutViews(
+  g: GraphData,
+  keep: ReadonlySet<string>,
+): { graph: GraphData; hidden: number } {
+  const byId = new Map(g.nodes.map((n) => [n.id, n]));
+  const isView = (id: string | undefined) =>
+    id !== undefined && byId.get(id)?.type === "table" && byId.get(id)?.view !== undefined;
+  const out = new Set<string>();
+  for (const n of g.nodes) {
+    if (keep.has(n.id) || !n.passesThrough) continue;
+    if (n.type === "table" && n.view !== undefined) out.add(n.id);
+    else if (n.type === "column" && isView(n.parent) && !keep.has(n.parent as string))
+      out.add(n.id);
+  }
+  if (out.size === 0) return { graph: g, hidden: 0 };
+  // A view drawn through its pass-through columns alone: every column drawn under it and every
+  // edge it has are left out with them.
+  for (const n of g.nodes) {
+    if (!isView(n.id) || out.has(n.id) || keep.has(n.id)) continue;
+    const cols = g.nodes.filter((c) => c.parent === n.id);
+    const ends = g.edges
+      .filter((e) => e.a === n.id || e.b === n.id)
+      .map((e) => (e.a === n.id ? e.b : e.a));
+    if (cols.length > 0 && cols.every((c) => out.has(c.id)) && ends.every((x) => out.has(x)))
+      out.add(n.id);
+  }
+  for (const n of g.nodes) if (n.parent !== undefined && out.has(n.parent)) out.add(n.id);
+  const lost = new Set<string>();
+  for (const id of out) {
+    const n = byId.get(id) as GraphNode;
+    if (isView(id)) lost.add(id);
+    else if (isView(n.parent)) lost.add(n.parent as string);
+  }
+  return {
+    graph: {
+      nodes: g.nodes.filter((n) => !out.has(n.id)),
+      edges: g.edges.filter((e) => !out.has(e.a) && !out.has(e.b)),
+    },
+    hidden: lost.size,
   };
 }
 

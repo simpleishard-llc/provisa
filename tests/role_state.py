@@ -48,6 +48,8 @@ class RoleState(SimpleNamespace):
         attrs.setdefault("user_attributes", {})
         attrs.setdefault("settings_overrides", {"derived_roles": []})
         attrs.setdefault("meta_qualifiers", {})
+        # As the real state of a deployment with no control plane bound (AppState.admin_db).
+        attrs.setdefault("admin_db", None)
         # As the real state of a generation no request has acted as a set of roles in yet.
         attrs.setdefault("meta_roles", {})
         # As the real state: the runtime always holds the entitlements it loaded (REQ-2219),
@@ -57,6 +59,7 @@ class RoleState(SimpleNamespace):
         attrs.setdefault("tracked_functions", {})
         # As the real state of an org serving no entity link table (REQ-2281).
         attrs.setdefault("entity_link_inputs", [])
+        attrs.setdefault("entity_value_inputs", {})
         # As the real state of an org with no tag- or classification-keyed column rule (REQ-2278).
         attrs.setdefault("ruled_columns", {})
         # As the real state bound to no org: no control plane (AppState.model_db).

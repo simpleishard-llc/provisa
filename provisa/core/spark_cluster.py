@@ -269,7 +269,7 @@ async def _resolved_default(admin_db: "Database", org_id: str) -> Resolved:
         return Resolved(kept.address, ORIGIN_ORG)
     async with secrets_store.bound(admin_db, org_id):
         try:
-            token = resolve_secrets(kept.credential)
+            token = resolve_secrets(kept.credential, credential=True)
         except (KeyError, ValueError) as unresolved:
             reason = unresolved.args[0] if unresolved.args else type(unresolved).__name__
             raise SparkClusterRefused(
@@ -290,7 +290,7 @@ async def _own_resolved(admin_db: "Database", org_id: str, address: str) -> str:
         return address
     async with secrets_store.bound(admin_db, org_id):
         try:
-            token = resolve_secrets(reference)
+            token = resolve_secrets(reference, credential=True)
         except (KeyError, ValueError) as unresolved:
             reason = unresolved.args[0] if unresolved.args else type(unresolved).__name__
             raise SparkClusterRefused(

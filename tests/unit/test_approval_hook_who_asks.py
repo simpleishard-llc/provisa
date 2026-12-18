@@ -267,6 +267,7 @@ def test_a_mutation_kept_over_pgwire_is_asked_for_once_as_its_person(reversible,
     with connection_loop():
         session = ProvisaSession()
         session.role_id, session.user_id, session.org_id = "analyst", "alice@x", ORG
+        session.env = "prod"
         session.execute_sql(sql)
     assert reversible.kept == [_KEPT[sql]]
     assert [(a.user, a.operation) for a in reversible.hook.asked] == [("alice@x", "mutation")]
@@ -301,7 +302,8 @@ def test_everything_a_pgwire_statement_runs_is_its_sessions_person(orders):
     with connection_loop() as cl:
         session = ProvisaSession()
         session.role_id, session.user_id, session.org_id = "analyst", "alice@x", ORG
-        read = session._with_org(lambda: cl.run(_run_with_org(ORG, _ids())))
+        session.env = "prod"
+        read = session._with_org(lambda: cl.run(_run_with_org(session, _ids())))
     assert read == [1, 3]
     assert orders.hook.users == {"alice@x"}
 

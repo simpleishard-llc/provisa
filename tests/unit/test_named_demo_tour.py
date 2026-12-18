@@ -311,9 +311,11 @@ def _identity_sources(
     from provisa.core.config_loader import views_as_tables
     from provisa.entities.model import LOCATOR_ROLE
 
+    # A relationship names a table by its virtual name (its alias when set, else its table name).
     classes = {
-        config_table_name(t): (t.get("class_term") or "").strip().lower()
+        name: (t.get("class_term") or "").strip().lower()
         for t in views_as_tables(json.loads(json.dumps(config)))["tables"]
+        for name in {config_table_name(t), t.get("alias") or config_table_name(t)}
     }
     rels = [r for r in config.get("relationships") or [] if r.get("relation_kind") == "identity"]
     held = {s["table_id"] for s in sources if s["entity"] == name}
@@ -371,11 +373,13 @@ def _kinds_of(config: dict) -> dict[str, set[str]]:
 
 
 def _term_ids(config: dict) -> dict[str, int]:
-    """Each glossary term of the demo, by its name as stored (lower case), with a distinct id."""
-    return {
-        t["name"].strip().lower(): i
-        for i, t in enumerate(config.get("glossary_terms") or [], start=1)
-    }
+    """Each glossary term of the demo, by its name as stored (lower case), with a distinct id: the
+    terms it declares, and the terms their edges name that it does not (a column's term, which
+    the load finds by name, as config_loader resolves an edge's target)."""
+    terms = config.get("glossary_terms") or []
+    names = [t["name"].strip().lower() for t in terms]
+    names += [e["to"].strip().lower() for t in terms for e in t.get("edges") or []]
+    return {name: i for i, name in enumerate(dict.fromkeys(names), start=1)}
 
 
 def entity_edge_declarations(

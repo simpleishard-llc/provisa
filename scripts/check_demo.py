@@ -43,6 +43,12 @@ Each check is the one the repo already has, run for this demo alone:
   regions     a published demo in regions (demo.yaml regions) one the regions sandbox tier serves:
               named in PROVISA_SANDBOX_REGIONS_DEMOS (packaging/linux/first-launch.sh), the list
               the UI server routes to that tier by (provisa/ui_server.py)
+  context     a published demo's context on its own tables (REQ-1858, amended 2026-12-18): an
+              entity grounded on one of its columns, a document its documents manifest
+              (documents/documents.yaml) keeps in its domain and one of its terms cites, and two
+              metrics on its tables, one naming a term. CONTEXT_EXEMPT lists the demos it does
+              not apply to, each with its reason; CONTEXT_RATCHET the published demos still short
+              of it, each to leave the list as it gains them
 
 Exits 1 when any check found something missing.
 """
@@ -216,6 +222,7 @@ _FEATURES = (
     ("roles listing what they hold of their parents' rights (REQ-2155)", "0.1.0a497"),
     ("a setup scanning a document for terms, carried in its bundle (REQ-2201)", "0.1.0a499"),
     ("a term declaring an entity, its entity block (REQ-2281)", "0.1.0a517"),
+    ("document files shipped with a documents manifest (REQ-1858)", "0.1.0a520"),
 )
 _INPUTS = re.compile(r"\binputs\b")
 
@@ -257,7 +264,13 @@ def _declares_entities(home: Path) -> bool:
     return bool(declared_entities(yaml.safe_load((home / "config.yaml").read_text()) or {}))
 
 
-def _uses(home: Path) -> tuple[bool, bool, bool, bool, bool]:
+def _ships_documents(home: Path) -> bool:
+    from provisa.api.demo_context import manifest_directory
+
+    return manifest_directory(home) is not None
+
+
+def _uses(home: Path) -> tuple[bool, bool, bool, bool, bool, bool]:
     """Whether this demo uses each _FEATURES entry, in its order."""
     return (
         _uses_role_parents(home),
@@ -265,6 +278,7 @@ def _uses(home: Path) -> tuple[bool, bool, bool, bool, bool]:
         _narrows_parents(home),
         _scans_for_terms(home),
         _declares_entities(home),
+        _ships_documents(home),
     )
 
 
@@ -404,6 +418,153 @@ def check_regions(name: str, home: Path, listed: frozenset[str] | None = None) -
     ]
 
 
+#: The demo the context check does not apply to, each with its reason; UNPUBLISHED stands for
+#: every demo whose demo.yaml is not published.
+UNPUBLISHED = "(unpublished)"
+CONTEXT_EXEMPT = (
+    ("perf", "a benchmark harness, not a demo of the product"),
+    ("reproduce", "a one-table kit for reproducing a bug"),
+    ("testdata", "the demo is about generated data"),
+    (UNPUBLISHED, "an unpublished demo is checked when it is published"),
+)
+#: The published demos still short of the context the check asks (lead/reports/
+#: demo-context-review.md, 2026-12-18). A demo leaves the list as it gains it, and the check
+#: fails a demo listed here that no longer needs to be: the list only shrinks.
+CONTEXT_RATCHET = frozenset(
+    {
+        "affirmation",
+        "agentdata",
+        "banksecrecy",
+        "churn",
+        "churnprod",
+        "cloudpolicy",
+        "dataroom",
+        "datavault",
+        "files",
+        "groupexposure",
+        "hasuramigration",
+        "insider",
+        "profiling",
+        "provisioning",
+        "quality",
+        "retail",
+        "reviews",
+        "sonnets",
+        "starthere",
+        "storefront",
+        "streaming",
+        "weblogs",
+        "worldcup",
+    }
+)
+_COLUMN_REF = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\.[A-Za-z_]")
+
+
+def _own_columns(config: dict) -> dict[str, set[str]]:
+    """Each table and view of the demo, by the name a grounding and a metric give it (its alias,
+    else its table name; a view's id), with its columns."""
+    named: dict[str, set[str]] = {}
+    for table in config.get("tables") or []:
+        name = table.get("alias") or table["table"]
+        named[name] = {c["name"] for c in table.get("columns") or []}
+    for view in config.get("views") or []:
+        named[view["id"]] = {c["name"] for c in view.get("columns") or []}
+    return named
+
+
+def _grounded_entities(config: dict, own: dict[str, set[str]]) -> list[str]:
+    """The demo's entities grounded on one of its own columns."""
+    from tests.unit.test_named_demo_tour import declared_entities
+
+    def own_column(table: str, column: str) -> bool:
+        # A table whose columns the config does not list (a derived table) holds what it reads.
+        return table in own and (not own[table] or column in own[table])
+
+    return [
+        name
+        for name, block in declared_entities(config).items()
+        if any(own_column(g.table, g.column) for g in [*block.groundings, *block.canonical])
+    ]
+
+
+def _cited_documents(home: Path, config: dict) -> tuple[list[str], list[str]]:
+    """The documents the demo's manifest keeps in one of its domains, each cited by one of its
+    terms; and what is wrong with the manifest: a file it lists that is not there, a term it
+    names that the demo's glossary does not hold."""
+    from provisa.api.demo_context import manifest_directory, read_manifest
+
+    directory = manifest_directory(home)
+    if directory is None:
+        return [], []
+    domains = {d["id"] for d in config.get("domains") or []}
+    terms = {t["name"].strip().lower() for t in config.get("glossary_terms") or []}
+    cited, problems = [], []
+    for entry in read_manifest(directory):
+        if not (directory / entry["file"]).is_file():
+            problems.append(f"documents/documents.yaml: {entry['file']} is not beside it")
+            continue
+        named = {name.strip().lower() for name in entry.get("terms") or {}}
+        problems += [
+            f"documents/documents.yaml: {entry['file']}: the glossary has no term {name!r}"
+            for name in sorted(named - terms)
+        ]
+        if domains & set(entry["domains"]) and named & terms:
+            cited.append(entry["file"])
+    return cited, problems
+
+
+def context_missing(home: Path) -> list[str]:
+    """What the demo in ``home`` lacks of the context every published demo carries (REQ-1858,
+    amended 2026-12-18), one line each; empty when it has it all."""
+    config = yaml.safe_load((home / "config.yaml").read_text()) or {}
+    own = _own_columns(config)
+    problems = []
+    if not _grounded_entities(config, own):
+        problems.append(
+            "no entity grounded on one of the demo's columns (glossary_terms[].entity groundings)"
+        )
+    cited, manifest_problems = _cited_documents(home, config)
+    problems += manifest_problems
+    if not cited:
+        problems.append(
+            "no document documents/documents.yaml keeps in the demo's domain and one of its terms "
+            "cites"
+        )
+    metrics = [
+        m
+        for m in config.get("metrics") or []
+        if any(name in own for name in _COLUMN_REF.findall(m.get("expression", "")))
+    ]
+    if len(metrics) < 2:
+        problems.append(f"{len(metrics)} metric(s) on the demo's tables; it needs 2")
+    terms = {t["name"].strip().lower() for t in config.get("glossary_terms") or []}
+    if not any((m.get("term") or "").strip().lower() in terms for m in metrics):
+        problems.append("no metric on the demo's tables names one of its terms (metrics[].term)")
+    return problems
+
+
+def context_exemption(name: str, home: Path) -> str | None:
+    """Why the context check does not apply to demo ``name``; None when it does."""
+    published = (yaml.safe_load((home / "demo.yaml").read_text()) or {}).get("published") is True
+    reasons = dict(CONTEXT_EXEMPT)
+    if name in reasons:
+        return reasons[name]
+    return None if published else reasons[UNPUBLISHED]
+
+
+def check_context(name: str, home: Path, ratchet: frozenset[str] = CONTEXT_RATCHET) -> list[str]:
+    if context_exemption(name, home) is not None:
+        return []
+    missing = context_missing(home)
+    if name in ratchet:
+        if not missing:
+            return [
+                f"{name} has its context: take it out of CONTEXT_RATCHET (scripts/check_demo.py)"
+            ]
+        return []
+    return missing
+
+
 def checks(name: str, home: Path) -> dict[str, Callable[[], list[str]]]:
     return {
         "tests": lambda: check_tests(name),
@@ -416,6 +577,7 @@ def checks(name: str, home: Path) -> dict[str, Callable[[], list[str]]]:
         "run-compose": lambda: check_run_compose(home, name),
         "locales": lambda: check_locales(name, home),
         "regions": lambda: check_regions(name, home),
+        "context": lambda: check_context(name, home),
     }
 
 

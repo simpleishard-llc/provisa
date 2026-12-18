@@ -10,6 +10,7 @@
     "automaticTitle": "Automatisch geschwärzte Secrets",
     "automaticHelp": "Secrets im Vault dieser Organisation und jedes Secret, das ihr Modell nennt, nur mit Namen. Für einzelne Benutzer aufgelöste Werte kommen bei ihrer Verwendung hinzu (bisher {{count}}).",
     "builtinTitle": "Integrierte Muster",
+    "credentialField": "Was an der Stelle eines Zugangsgeheimnisses steht: nach dem Namen eines Passwort- oder Secret-Felds, im Benutzerteil einer Adresse oder in einem Basic-Autorisierungswert.",
     "none": "Keine",
     "name": "Name",
     "value": "Muster oder Referenz",

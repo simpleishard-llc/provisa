@@ -64,8 +64,6 @@ const NOT_YET_CONVERTED: Readonly<Record<string, string>> = {
   "pages/data-products/offers/AddOfferForm.tsx": "<FormFooter>'s Save disabled by ready",
   "pages/data-products/offers/OfferCard.tsx": "the primary <Button> disabled by ready",
   "pages/data-products/tabs/RequestsTab.tsx": "<DestructiveConfirmButton> disabled by empty reason",
-  "pages/library/LibraryAddForm.tsx":
-    "<TextInput value={url}> blocks submit (line 39) without required",
   "pages/security/DerivedRoles.tsx":
     "<FormFooter>'s Save disabled by attribute, description; <FormFooter>'s Save disabled by description",
   "pages/sources/CodeHostPanel.tsx": "<Button> disabled by empty host, port, pairing",

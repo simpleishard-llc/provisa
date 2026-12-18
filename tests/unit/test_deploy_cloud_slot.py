@@ -167,7 +167,7 @@ def _build(tmp_path: Path, name: str) -> list[str]:
         [
             "set -euo pipefail",
             f'REPO="{repo}" STAGE="{stage}" SITE=https://cloud.example.test',
-            "CONFIG_FILES=provisa-install.yaml DEMO_DATA=demo/files/pet_store.sqlite",
+            "CONFIG_FILES=provisa-install.yaml DEMO_DATA=demo/files/pet_store.sqlite UI_DIRS=assets",
             _function("org_base_domain"),
             _function("in_slot"),
             _function(name),

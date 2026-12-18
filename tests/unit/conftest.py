@@ -334,18 +334,29 @@ def _a_deployment_of_one_organization_unless_said():
 
 @pytest.fixture(autouse=True)
 def _redactor_forgets_what_a_test_resolved():
-    """A secret, or an environment value given a credential field (REQ-1557), is matched by
-    central redaction from its first use, for the life of the process. A test's are forgotten
+    """A secret, an environment value given a credential field (REQ-1557) or a credential the
+    server obtained (REQ-2087) is matched by central redaction from its first use. A test's are forgotten
     when it ends, so the value one test resolved is not redacted from another's text."""
     from provisa.security import redaction
 
-    before = {org: dict(values) for org, values in redaction._noted.items()}
+    before = redaction._state
     yield
-    if redaction._noted != before:
-        with redaction._lock:
-            redaction._noted.clear()
-            redaction._noted.update(before)
-            redaction._rebuild()
+    redaction._state = before
+
+
+@pytest.fixture(autouse=True)
+def _domain_policy_forgets_what_a_test_configured():
+    """A config load or a runtime build sets the naming policy of the org it runs in
+    (``domain_policy.configure``), and every unit test runs in the deployment org
+    (``_deployment_org_bound``). A test that loaded a configuration with ``naming.use_domains:
+    false`` left that org single-domain, and a later test in the same worker registering domain
+    ``sales`` was refused. Each test's policies are put back when it ends."""
+    from provisa.core import domain_policy
+
+    before = dict(domain_policy._policies)
+    yield
+    domain_policy._policies.clear()
+    domain_policy._policies.update(before)
 
 
 @pytest.fixture(autouse=True)

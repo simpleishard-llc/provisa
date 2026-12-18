@@ -95,6 +95,7 @@ def _engine_plan(sql: str):
     from provisa.transpiler.router import Route
 
     return _Plan(
+        read_table_ids=(),
         route=Route.ENGINE,
         sql=sql,
         source_id="s",

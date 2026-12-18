@@ -43,6 +43,8 @@ def _state():
         },
         multitenancy=True,
         org_id="root",
+        # No admin plane bound: no membership pin is read, so a session is served prod.
+        admin_db=None,
         config=None,
         platform_roles={},
         user_attributes={},
@@ -135,15 +137,15 @@ def test_a_pgwire_sign_in_resolves_its_org_before_any_tenant_read(platform_reads
         resolved.append(kwargs)
         return kwargs["requested_org"]
 
-    built: list[str] = []
+    built: list[tuple[str, str]] = []
 
-    async def _build(org_id):
-        built.append(org_id)
+    async def _build(org_id, env):
+        built.append((org_id, env))
 
     monkeypatch.setattr(org_resolve, "resolve_session_org", _resolve)
     monkeypatch.setattr(app_module, "ensure_serving_runtime", _build)
     org = asyncio.run(_resolve_and_build_org(_state(), _USER, None, "acme"))
-    assert org == "acme"
-    assert built == ["acme"]
+    assert org == ("acme", "prod")
+    assert built == [("acme", "prod")]
     assert platform_reads == ["root"]
     assert resolved[0]["can_act_any_org"] is False

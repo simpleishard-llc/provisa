@@ -1,0 +1,43 @@
+# Stack for tests/integration/test_node_failover.py (REQ-057): two PostgreSQL sources and an
+# HAProxy load balancer in front of two Provisa nodes. The nodes are server processes the test
+# starts on the runner host (tests/integration/isolated_server.py), sharing one control plane.
+# The test names the compose project (-p) and sets every NODE_FAILOVER_* variable at `up` time.
+services:
+  src_a:
+    image: postgres@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8  # postgres:16
+    environment:
+      POSTGRES_PASSWORD: provisa
+      POSTGRES_DB: shop
+    # /dev/shm, parallel query's dynamic shared memory: 64 MiB + 2 MiB x max_connections (the
+    # default 100 here); Docker's own 64 MiB runs out (tests/unit/test_postgres_shm_size.py).
+    shm_size: 264m
+    ports:
+      - "127.0.0.1:${NODE_FAILOVER_SRC_A_PORT}:5432"
+    healthcheck:
+      # Over TCP: the image's initdb server listens only on its socket, so a socket check passes
+      # before the real server is up.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 1s
+      timeout: 3s
+      retries: 90
+  src_b:
+    image: postgres@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8  # postgres:16
+    environment:
+      POSTGRES_PASSWORD: provisa
+      POSTGRES_DB: crm
+    # /dev/shm, parallel query's dynamic shared memory: 64 MiB + 2 MiB x max_connections (the
+    # default 100 here); Docker's own 64 MiB runs out (tests/unit/test_postgres_shm_size.py).
+    shm_size: 264m
+    ports:
+      - "127.0.0.1:${NODE_FAILOVER_SRC_B_PORT}:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 1s
+      timeout: 3s
+      retries: 90
+  lb:
+    image: haproxy@sha256:870b5584bc71bada7777b1c5602f55a39b391ab288ae7bbe9ce6e8df9b624815  # haproxy:3.0-alpine
+    # The host's network: the nodes listen on the runner's 127.0.0.1, and so does the balancer.
+    network_mode: host
+    volumes:
+      - "${NODE_FAILOVER_HAPROXY_CFG}:/usr/local/etc/haproxy/haproxy.cfg:ro"

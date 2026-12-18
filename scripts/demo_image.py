@@ -19,7 +19,8 @@
     built from a later commit, or from one outside that history (a dispatch on another branch), is
     never staged: code and its demos travel together. A published demo with no such bundle fails
     the staging, by name, and so does a bundle carrying views built under names this code does not
-    read (:func:`misnamed_views`). A bundle built before the last change to its demo's directory is
+    read (:func:`misnamed_views`) or region view builds recorded with no completion time
+    (:func:`untimed_builds`). A bundle built before the last change to its demo's directory is
     named on stderr; with ``--release``, as a release build stages, it fails the staging
     (:func:`changed_since`).
 
@@ -51,7 +52,7 @@ Usage: python scripts/demo_image.py stage --commit "$(git rev-parse HEAD)" --out
            --work dist/demo-prepare --out dist/demo-templates
 """
 
-# Requirements: REQ-2006
+# Requirements: REQ-2006, REQ-1920
 
 from __future__ import annotations
 
@@ -207,6 +208,25 @@ def misnamed_views(home: Path) -> str | None:
     return None
 
 
+def untimed_builds(home: Path) -> str | None:
+    """Why the view builds the bundle unpacked at ``home`` records in a region seed
+    (``seeded/regions/<region>/record.json``) cannot be read, or None: each one built names when it
+    completed (REQ-1920), which a read of the view from another region names; a bundle built before
+    the record held that time would have every such read refused once it is landed
+    (demo_region_seed.require_build_times)."""
+    from provisa.api.demo_region_seed import REGIONS_DIR, builds_without_completion
+    from provisa.api.demo_replicas import SEED_DIR
+
+    for record in sorted((home / SEED_DIR / REGIONS_DIR).glob("*/record.json")):
+        untimed = builds_without_completion(json.loads(record.read_text())["builds"])
+        if untimed:
+            return (
+                f"{record.relative_to(home)} records builds with no completion time: "
+                f"{', '.join(untimed)}"
+            )
+    return None
+
+
 def stage(
     names: list[str],
     commit: str,
@@ -238,14 +258,14 @@ def stage(
         target = out / name / version
         target.parent.mkdir()
         registry.pull(name, version, target, bundles.running_provisa())
-        why = misnamed_views(target)
-        if why is not None:
-            old.append(f"{name} {version}: {why}")
+        for why in (misnamed_views(target), untimed_builds(target)):
+            if why is not None:
+                old.append(f"{name} {version}: {why}")
         print(f"demo {name}: staged {version}")
     if old:
         raise StageError(
-            "these bundles must be built again (demo-bundles.yml), their views are stored under "
-            f"other names: {'; '.join(old)}"
+            "these bundles must be built again (demo-bundles.yml), the views they carry cannot be "
+            f"read: {'; '.join(old)}"
         )
     staged = StagedDemos(commit, chosen)
     staged.write(out)

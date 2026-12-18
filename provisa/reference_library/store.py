@@ -56,6 +56,9 @@ KEPT = "kept"
 STATUSES = (PROPOSED, KEPT)
 FILE = "file"
 URL = "url"
+#: REQ-2389: a file of a folder, or of a GitHub repository (collections.py).
+FOLDER = "folder"
+GITHUB = "github"
 #: A document's index status (ADD NOW, INDEX IN THE BACKGROUND): being read and indexed, usable, or
 #: stopped with a reason and a retry.
 INDEXING = "indexing"
@@ -96,6 +99,11 @@ class DocumentRow:
     index_done: int | None
     index_total: int | None
     terms_note: str | None
+    #: REQ-2389: the folder or repository the document is a file of, and its path there.
+    collection_id: int | None
+    member_path: str | None
+    #: REQ-2185 (amended 2026-12-18): written in Provisa, so its Markdown is kept and edited.
+    authored: bool
     domains: tuple[str, ...]
     passages: int
 
@@ -116,6 +124,24 @@ class StoredPassage:
     continues: bool = False
 
 
+@dataclass(frozen=True)
+class Member:
+    """Where a document sits in its folder or repository (REQ-2389): the collection, the file's
+    path in it, and the stamp the file was read at (None: the store gives no version to compare,
+    so the file is read again at every rescan)."""
+
+    collection_id: int
+    path: str
+    stamp: str | None
+
+    def values(self) -> dict[str, Any]:
+        return {
+            "collection_id": self.collection_id,
+            "member_path": self.path,
+            "member_stamp": self.stamp,
+        }
+
+
 _DOCUMENT_COLUMNS = (
     documents_t.c.id,
     documents_t.c.title,
@@ -134,6 +160,9 @@ _DOCUMENT_COLUMNS = (
     documents_t.c.index_done,
     documents_t.c.index_total,
     documents_t.c.terms_note,
+    documents_t.c.collection_id,
+    documents_t.c.member_path,
+    documents_t.c.markdown.isnot(None).label("authored"),
 )
 
 
@@ -168,10 +197,13 @@ async def documents(
     ids: Collection[int] | None = None,
     status: str | None = None,
     ready: bool = False,
+    collection_id: int | None = None,
 ) -> list[DocumentRow]:
-    """The library's documents (those of ``ids``, of ``status``, only the ``ready`` ones), newest
-    first."""
+    """The library's documents (those of ``ids``, of ``status``, only the ``ready`` ones, the
+    files of ``collection_id``), newest first."""
     query = select(*_DOCUMENT_COLUMNS).order_by(documents_t.c.added_at.desc(), documents_t.c.id)
+    if collection_id is not None:
+        query = query.where(documents_t.c.collection_id == collection_id)
     if ready:
         query = query.where(documents_t.c.index_status == READY)
     if ids is not None:
@@ -183,13 +215,28 @@ async def documents(
     scopes = await _domains(conn, found)
     counts = await _passage_counts(conn, found)
     return [
-        DocumentRow(*r, domains=scopes.get(r[0], ()), passages=counts.get(r[0], 0)) for r in rows
+        DocumentRow(
+            *r[:-1],
+            authored=bool(r[-1]),
+            domains=scopes.get(r[0], ()),
+            passages=counts.get(r[0], 0),
+        )
+        for r in rows
     ]
 
 
 async def document(conn: Connection, document_id: int) -> DocumentRow | None:
     found = await documents(conn, ids=[document_id])
     return found[0] if found else None
+
+
+async def markdown(conn: Connection, document_id: int) -> str | None:
+    """The Markdown a document written in Provisa holds; None for any other document."""
+    result = await conn.execute_core(
+        select(documents_t.c.markdown).where(documents_t.c.id == document_id)
+    )
+    row = result.fetchone()
+    return None if row is None else row[0]
 
 
 async def find_url(conn: Connection, url: str) -> int | None:
@@ -224,7 +271,10 @@ async def insert_document(
     added_by: str | None,
     domains: Collection[str],
     passages: Sequence[StoredPassage],
+    member: Member | None = None,
 ) -> int:
+    """A ready document. ``member``: the folder's or repository's file it is (REQ-2389)."""
+    placed = {} if member is None else member.values()
     result = await conn.execute_core(
         insert(documents_t)
         .values(
@@ -235,6 +285,7 @@ async def insert_document(
             content_sha256=content_sha256,
             status=status,
             added_by=added_by,
+            **placed,
         )
         .returning(documents_t.c.id)
     )
@@ -257,9 +308,11 @@ async def insert_pending(
     added_by: str | None,
     domains: Collection[str],
     launch: str,
+    markdown: str | None = None,
 ) -> int:
     """A document that exists from now on, with no passages yet: its background job reads and
-    indexes it. A URL document's digest and media type are empty until the job has fetched it."""
+    indexes it. A URL document's digest and media type are empty until the job has fetched it.
+    ``markdown``: a document written in Provisa, its text (REQ-2185, amended 2026-12-18)."""
     result = await conn.execute_core(
         insert(documents_t)
         .values(
@@ -274,6 +327,7 @@ async def insert_pending(
             index_launch=launch,
             index_progress_at=func.now(),
             pending_content=pending,
+            markdown=markdown,
         )
         .returning(documents_t.c.id)
     )
@@ -459,15 +513,22 @@ async def replace_content(
     passages: Sequence[StoredPassage],
     source: str | None,
     refreshed: bool,
+    stamp: str | None = None,
+    markdown: str | None = None,
 ) -> None:
     """The document's content replaced by ``passages``; earlier content is not kept. Its place,
-    status and domains stay. ``refreshed``: fetched again from its URL (else a new version was
-    uploaded, named ``source``)."""
+    status and domains stay. ``refreshed``: fetched again from its URL or read again from its
+    folder or repository, then at ``stamp`` (else a new version was uploaded, named ``source``).
+    ``markdown``: a written document's edited text, kept as it was written (REQ-2185)."""
     now = func.now()
     values: dict[str, Any] = {
         "media_type": media_type,
         "content_sha256": content_sha256,
     }
+    if stamp is not None:
+        values["member_stamp"] = stamp
+    if markdown is not None:
+        values["markdown"] = markdown
     if refreshed:
         values["refreshed_at"] = now
     else:

@@ -11,7 +11,8 @@
 // REQ-1361, REQ-1560: the Security section describes the DEPLOYMENT — its posture, encryption,
 // authentication and local users — and nothing else. Secrets used to sit here as a fifth sub-tab
 // carrying a second capability; REQ-1560 gave each vault its own surface, so what is tested here is
-// that this section is four deployment tabs and that a deep link lands on the one it names.
+// that this section is five deployment tabs (REQ-203 added the
+// approval hook's) and that a deep link lands on the one it names.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "../test-utils/render";
@@ -26,11 +27,14 @@ vi.mock("../components/admin/EncryptionTab", () => ({
   EncryptionTab: () => <div>encryption panel</div>,
 }));
 vi.mock("../components/admin/AuthTab", () => ({ AuthTab: () => <div>auth panel</div> }));
+vi.mock("../components/admin/ApprovalHookTab", () => ({
+  ApprovalHookTab: () => <div>approval hook panel</div>,
+}));
 vi.mock("../components/admin/SecretsTab", () => ({
   SecretsServicePanel: () => <div>secrets service panel</div>,
 }));
 
-const DEPLOYMENT = ["posture", "encryption", "authentication", "secretsService"];
+const DEPLOYMENT = ["posture", "encryption", "authentication", "approvalHook", "secretsService"];
 
 function tabs() {
   return DEPLOYMENT.filter((k) => screen.queryByTestId(`security-tab-${k}`));
@@ -41,7 +45,7 @@ describe("Security section membership", () => {
     auth.capabilities = ["platform_settings", "cross_org"];
   });
 
-  it("is the four deployment tabs, and neither vault nor local users is among them", () => {
+  it("is the five deployment tabs, and neither vault nor local users is among them", () => {
     // REQ-1327: local users moved to Team, the org's; the secrets service came here, the platform's.
     render(<SecurityManager />);
     expect(tabs()).toEqual(DEPLOYMENT);

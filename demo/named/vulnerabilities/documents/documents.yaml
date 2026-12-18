@@ -1,0 +1,17 @@
+# The Exploited vulnerabilities in our code demo's reference library (REQ-1858): documents loaded when the demo starts and
+# when its template is prepared (provisa/api/demo_context.py). `terms` are the glossary terms
+# that cite each, and `tags` the tag assignments that do, each with the section cited.
+documents:
+- file: vulnerability-remediation-standard.md
+  domains: [security]
+  terms:
+    repository: Repository Ownership
+    dependency alert: Alert Triage
+    severity: Alert Triage
+    known exploited vulnerability: Known Exploited Vulnerabilities
+    remediation due date: Known Exploited Vulnerabilities
+    due date: Known Exploited Vulnerabilities
+  tags:
+  - {tag: identifier, table: repositories, column: name, section: Repository Ownership}
+  - {tag: defined, term: dependency alert, section: Alert Triage}
+  - {tag: defined, entity: repository, section: Repository Ownership}

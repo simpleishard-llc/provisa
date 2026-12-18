@@ -24,6 +24,7 @@ from provisa.compiler.rls import RuleNameUnanswered, as_rule, qualified_filter, 
 from provisa.compiler.rls_validate import validate_rls_predicate
 from provisa.core.models import RLSRule, WriteGrant
 from tests.unit import test_governed_relation_source_name as source
+from tests.unit.rule_naming_fixture import PLAIN_NAMING
 
 _NO_COLUMN = "'trips.fare' names a relation the rule reads that has no such column"
 
@@ -72,7 +73,6 @@ _ANSWERED = [
     _over("(SELECT 1, 16) trips(id, fare)"),
     _over("(SELECT id AS n, fare FROM s.trips) trips(n)"),
     _over("(VALUES (1, 16)) AS trips(id, fare)"),
-    _over("generate_series(1, 16) AS trips(fare)"),
     _over("((SELECT 1 AS id) x JOIN (SELECT 16 AS fare) y ON true) AS trips"),
     _over("((s.zones z JOIN s.trips t ON true)) AS trips"),
     "EXISTS (WITH trips AS (SELECT * FROM s.trips) SELECT 1 FROM trips WHERE trips.fare > 15)",
@@ -83,7 +83,7 @@ _ANSWERED = [
 
 def _saved(rule: str) -> str | None:
     tables = source._served(None, None).tables
-    return validate_rls_predicate(rule, tables[:1], tables)
+    return validate_rls_predicate(rule, tables[:1], tables, naming=PLAIN_NAMING)
 
 
 @pytest.mark.parametrize("rule", [*_WITHOUT_THE_COLUMN, *_WITHOUT_IT_IN_THE_MODEL])
@@ -114,6 +114,15 @@ async def test_it_is_refused_by_name_where_it_is_applied(monkeypatch, rule):
 async def test_a_rule_whose_relation_has_the_column_is_loaded_and_applied(monkeypatch, rule):
     assert RLSRule(table_id="t", role_id="a", filter=rule, description="d").filter == rule
     assert await source._physical(monkeypatch, "SELECT id FROM s.trips", rule)
+
+
+@pytest.mark.asyncio
+async def test_a_rule_reading_a_table_function_is_refused_where_it_is_applied(monkeypatch):
+    """REQ-1366: a function in a rule's FROM reads no registered table, so the rule is refused
+    wherever it comes from, though it has the column it reads."""
+    rule = _over("generate_series(1, 16) AS trips(fare)")
+    with pytest.raises(RuleNameUnanswered, match="a function"):
+        await source._physical(monkeypatch, "SELECT id FROM s.trips", rule)
 
 
 @pytest.mark.parametrize("rule", [_over("s.trips"), _over("s.zones z"), _over("(SELECT * FROM s.trips) trips")])  # fmt: skip

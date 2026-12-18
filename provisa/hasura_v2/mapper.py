@@ -439,11 +439,18 @@ def _write_grants(
     return grants
 
 
+def _domain_of(schema: str, domain_map: dict[str, str]) -> str:
+    """The domain a table of ``schema`` is imported into: the one the schema is mapped to, else
+    the import's default domain (REQ-471)."""
+    return domain_map[schema] if schema in domain_map else domain_policy.import_default()
+
+
 def _relationships(
     hs: HasuraSource,
     fk_targets: dict[tuple[str, str, str], tuple[str, str]],
     virtual: dict[tuple[str, str], str],
     collector: WarningCollector,
+    domain_map: dict[str, str],
 ) -> tuple[list[Relationship], dict[tuple[str, str], Hop]]:  # REQ-019, REQ-1680
     """Every object and array relationship as an approved Provisa relationship, its GraphQL field
     the Hasura relationship's name; and the hop each makes, by (table, name), for the row rules
@@ -481,7 +488,7 @@ def _relationships(
                 remote_schema, remote_table = found
             target = _table_id(virtual, remote_schema, remote_table)
             pairs = list(rel.column_mapping.items())
-            hops[(tid, rel.name)] = Hop(target, pairs)
+            hops[(tid, rel.name)] = Hop(target, pairs, _domain_of(remote_schema, domain_map))
             if len(pairs) > 1:
                 collector.warn(
                     "relationships",
@@ -1041,7 +1048,7 @@ def convert_metadata(
     for hs in metadata.sources:
         fk_targets = _fk_targets(hs)  # REQ-1680
         virtual = _virtual_names(hs)
-        rels, hops = _relationships(hs, fk_targets, virtual, collector)
+        rels, hops = _relationships(hs, fk_targets, virtual, collector, domain_map)
         all_rels.extend(rels)
         for ht in hs.tables:
             table, rls_rules, _rels, _fns = _map_table(
@@ -1053,9 +1060,7 @@ def convert_metadata(
                 relations=lambda t, k, hops=hops: hops.get((t, k)),
             )
             # Apply domain mapping
-            dm_key = f"{ht.schema_name}"
-            if dm_key in domain_map:
-                table.domain_id = domain_map[dm_key]
+            table.domain_id = _domain_of(ht.schema_name, domain_map)
             tables.append(table)
             all_rls.extend(rls_rules)
             collector.carry(

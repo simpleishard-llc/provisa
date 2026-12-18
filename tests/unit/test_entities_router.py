@@ -62,6 +62,37 @@ ROLES = {
 }
 
 
+def serve_as(monkeypatch, tables: dict[str, int], **rules: Any) -> None:
+    """The plane's tables served to every role, each row and column as it is, but for the
+    governance ``rules`` given (``compiler.stage2.GovernanceContext`` fields)."""
+    from provisa.compiler.stage2 import GovernanceContext
+
+    places = {"customers": "crm", "accounts": "billing"}
+    monkeypatch.setattr(
+        appmod.state,
+        "tables",
+        [
+            {"id": i, "table_name": t, "domain_id": places[t], "source_id": "pg", "columns": []}
+            for t, i in tables.items()
+        ],
+        raising=False,
+    )
+    gov = GovernanceContext()
+    gov.all_columns = {i: [("id", "integer"), ("email", "varchar")] for i in tables.values()}
+    gov.visible_columns = {i: None for i in tables.values()}
+    for name, held in rules.items():
+        getattr(gov, name).update(held)
+    monkeypatch.setattr("provisa.api.role_surface.role_surface", lambda _state, role_id: role_id)
+    monkeypatch.setattr("provisa.pgwire.governed_plan.role_governance", lambda *_a: gov)
+
+
+async def ground_name(table_id: int) -> None:
+    """``table_id`` given a name column, grounded to party as its name."""
+    async with appmod.state.model_db.acquire() as conn:
+        await _ground_party(conn, table_id, "name", "varchar")
+        await groundings.confirm_role(conn, table_id, "name", role="name", key_space=None, by="s")
+
+
 def _request(role_id: str, body: dict | None = None) -> Any:
     identity = types.SimpleNamespace(
         user_id=f"u-{role_id}", roles=[role_id], acting_roles=[role_id]
@@ -131,6 +162,7 @@ async def plane(monkeypatch, control_plane):
     monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     monkeypatch.setattr(appmod.state, "roles", ROLES, raising=False)
     monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
+    serve_as(monkeypatch, ids)
     changed: list[set[str]] = []
 
     async def after_grounding_change(names: set[str]) -> bool:
@@ -816,14 +848,14 @@ def _veto(domain_id: str) -> dict:
         "rows": [
             {
                 "hub_key": "k1",
-                "source_table": "t",
+                "source_table": {"crm": "customers", "billing": "accounts"}[domain_id],
                 "source_column": "email",
                 "raw_value": "a@x",
                 "name": "Bob",
             },
             {
                 "hub_key": "k2",
-                "source_table": "t",
+                "source_table": {"crm": "customers", "billing": "accounts"}[domain_id],
                 "source_column": "email",
                 "raw_value": "b@x",
                 "name": "Bob",
@@ -1044,6 +1076,8 @@ async def test_context_health_lists_the_conflicting_column_aliases_the_caller_re
     await _create(term_id)
     asked: list[object] = []
 
+    await ground_name(_ids["customers"])
+
     def alias(domain, canonical, conflict):
         return {
             "entity": "party",
@@ -1142,6 +1176,7 @@ async def test_a_pairs_explanation_names_its_band_frequency_and_weight(plane, mo
 
     term_id, _ids = plane
     await _create(term_id)
+    await ground_name(_ids["customers"])
     held = NameWeight("john smith", 8, 22, 8 / 22, 0.9, 0, 1.3, 0.71, False)
     asked: list[object] = []
 
