@@ -109,9 +109,14 @@ def test_bigquery_cancels_the_insert_and_ends_the_session():
                 _unhurried()
                 ended.append(True)
 
+    budgets: dict[str, float | None] = {}
+
     class _Client:
-        def query(self, sql: str, job_config: Any = None) -> _Job:
+        def query(
+            self, sql: str, job_config: Any = None, retry: Any = None, timeout: float | None = None
+        ) -> _Job:
             sent.append(sql)
+            budgets[sql] = timeout
             return _Job(sql)
 
     driver = BigQueryDriver()
@@ -122,6 +127,9 @@ def test_bigquery_cancels_the_insert_and_ends_the_session():
     assert sent[-1] == "CALL BQ.ABORT_SESSION()"
     assert "COMMIT TRANSACTION" not in sent
     assert ended == [True]
+    # The INSERT is sent within what is left of the request's budget; the session's end is not.
+    assert any(t is not None for q, t in budgets.items() if q.startswith("INSERT"))
+    assert budgets["CALL BQ.ABORT_SESSION()"] is None
 
 
 def test_a_bigquery_statement_with_no_values_loads_no_client_library(monkeypatch):
