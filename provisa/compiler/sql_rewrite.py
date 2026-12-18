@@ -24,7 +24,7 @@ import re as _re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from collections.abc import Callable, Container, Iterator
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import sqlglot
 import sqlglot.expressions as exp
@@ -35,6 +35,9 @@ from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.core.domain_policy import trusted_mark
 from provisa.core.ir_types import EPOCH_UNITS
+
+if TYPE_CHECKING:
+    from provisa.compiler.stage2 import RelationNames
 
 
 def split_sql_statements(sql: str) -> list[str]:
@@ -381,6 +384,7 @@ def _context_stamp(ctx: CompilationContext) -> tuple[Any, ...]:
         len(ctx.virtual_columns),
         id(ctx.row_virtual_columns),
         len(ctx.row_virtual_columns),
+        id(ctx.registry),
     )
 
 
@@ -578,14 +582,47 @@ def _governed_names(ctx: CompilationContext) -> dict[str, set[tuple[str, str, st
     ``(catalog, schema, table)`` of each table it is one of."""
     from provisa.compiler.stage2 import context_table_map
 
-    physical = {
-        meta.table_id: (meta.catalog_name, meta.schema_name, meta.table_name)
-        for meta in ctx.tables.values()
-    }
+    physical = physical_relations(ctx)
     names: dict[str, set[tuple[str, str, str]]] = {}
     for said, table_id in context_table_map(ctx).items():
         names.setdefault(said.lower(), set()).add(physical[table_id])
     return names
+
+
+def _ranked_names(
+    ctx: CompilationContext,
+) -> tuple[RelationNames, dict[int, tuple[str, str, str]]]:  # REQ-1366
+    """The names governance reads a table of ``ctx`` by, ranked as it ranks them
+    (stage2.context_relation_names), and each table's physical ``(catalog, schema, table)``."""
+    from provisa.compiler.stage2 import context_relation_names
+
+    return context_relation_names(ctx), physical_relations(ctx)
+
+
+def physical_relations(ctx: CompilationContext) -> dict[int, tuple[str, str, str]]:  # REQ-1366
+    """Each table a name of ``ctx`` is ranked to (stage2.context_relation_names) by id, as the
+    physical ``(catalog, schema, relation)`` the engine reads it at: a table of the role's surface
+    as its ``TableMeta`` places it, every other registered table as ``ctx.registry`` does -- a
+    rule may read a table the role is not served, and it is read there, never as written."""
+    physical = {held.table_id: (held.catalog, held.schema, held.physical) for held in ctx.registry}
+    physical.update(
+        (meta.table_id, (meta.catalog_name, meta.schema_name, meta.table_name))
+        for meta in ctx.tables.values()
+    )
+    return physical
+
+
+def _renamed_elsewhere(ctx: CompilationContext, physical: TableKey) -> bool:  # REQ-1366
+    """Whether ``physical``'s schema-only name ``(None, schema, table)`` is a key either lowering's
+    rename (:func:`_semantic_to_physical`, :func:`_semantic_to_catalog_physical`) addresses as
+    another table: another table's domain-qualified field or semantic name."""
+    _, schema, table = physical
+    schema_only: TableKey = (None, schema, table)
+    to_physical = context_derived(ctx, "semantic_to_physical", _semantic_to_physical)
+    to_catalog = context_derived(ctx, "semantic_to_catalog_physical", _semantic_to_catalog_physical)
+    return (schema_only in to_physical and to_physical[schema_only] != schema_only) or (
+        schema_only in to_catalog and to_catalog[schema_only] != physical
+    )
 
 
 def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # REQ-641, REQ-913
@@ -604,8 +641,10 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
     by_name, by_schema_name, by_field, by_catalog_name = context_derived(
         ctx, "table_lookups", _table_lookups
     )
+    ranked, ranked_physical = context_derived(ctx, "ranked_names", _ranked_names)
 
     from provisa.compiler import temp_tables
+    from provisa.compiler.naming import registered_name, relation_key
 
     # The alias pinned below hides the table's schema-qualified name from its column references.
     bind_schema_qualified_columns(tree)
@@ -623,7 +662,32 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
         catalog = node.catalog
         alias = node.alias
 
-        if db:
+        said = relation_key(node)
+        if said is not None and said.lower() in ranked.claimed:
+            # REQ-1366: a name governance reads is the table governance reads it as -- the one
+            # ranking (stage2.relation_names) -- never another table whose physical name it also
+            # is. One it names no table by (two claim it at one rank) governance refuses; it is
+            # left as written.
+            table_id = registered_name(said, ranked.table_map)
+            if table_id is None:
+                return node
+            catalog_q, schema_q, table_q = ranked_physical[table_id]
+            if (
+                not db
+                and registered_name(f"{schema_q}.{table_q}", ranked.table_map) == table_id
+                and by_schema_name.get((schema_q.lower(), table_q.lower()))
+                == (catalog_q, schema_q, table_q)
+                and not _renamed_elsewhere(ctx, (catalog_q, schema_q, table_q))
+            ):
+                # An unqualified name gains its schema only (REQ-641) where its (schema, table)
+                # is read as this table again: by governance's ranking, and by the catalog
+                # stages, which place a table by its (schema, table). One whose (schema, table)
+                # names another table there -- another domain's semantic name, another catalog's
+                # table -- or one outside the role's surface keeps the catalog it is read at.
+                # So does one either lowering's rename reads as another table: schema-only,
+                # "s"."t" is also another table's domain-qualified field name there.
+                catalog_q = None
+        elif db:
             # Already schema-qualified — just ensure quoting
             canonical = (
                 by_catalog_name.get((catalog.lower(), db.lower(), name.lower()))
@@ -722,11 +786,23 @@ RULE_FREE = trusted_mark("provisa_rule_free")  # REQ-039: keyed
 
 
 def _registered_relations(ctx: CompilationContext) -> frozenset[tuple[str, str]]:
-    """Each registered table's ``(schema, name)``, physical and semantic, in lower case."""
+    """Each registered table's ``(schema, name)``, physical and semantic, in lower case: every
+    table of the role's surface, and every table of ``ctx.registry`` -- served to the role or not
+    -- at its physical relation and its stored names. The lowering lowers a table outside the
+    surface to its own physical relation (:func:`physical_relations`), so one a later stage brings
+    in bare is judged as a served one is, never read there with no rule (REQ-1366)."""
+    from provisa.compiler.naming import domain_to_sql_name
+
     keys = [
         k for m in _all_table_metas(ctx) for k in (_key(m, use_catalog=False), _semantic_key(m))
     ]
-    return frozenset((schema.lower(), name.lower()) for _, schema, name in keys)
+    pairs = {(schema, name) for _, schema, name in keys}
+    for held in ctx.registry:
+        pairs.add((held.schema, held.physical))
+        pairs.add((held.schema, held.table))
+        if held.domain_id:
+            pairs.add((domain_to_sql_name(held.domain_id), held.table))
+    return frozenset((schema.lower(), name.lower()) for schema, name in pairs)
 
 
 def refuse_ungoverned_reads(tree: exp.Expr, ctx: CompilationContext) -> None:  # REQ-039, REQ-203

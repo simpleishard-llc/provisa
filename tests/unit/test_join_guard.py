@@ -579,6 +579,11 @@ def _computed_model():
         "public.orders": 1,
         "public.customers": 2,
         "public.regions": 3,
+        # Its catalog-physical names, as governance holds every table (stage2.context_relation_names):
+        # the lowered pattern names its tables by them.
+        "pg.public.orders": 1,
+        "pg.public.customers": 2,
+        "pg.public.regions": 3,
     }
     gov.all_columns = {tid: [(c, "varchar") for c in cols] for tid, cols in columns.items()}
 

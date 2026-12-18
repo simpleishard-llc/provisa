@@ -59,6 +59,7 @@ class TestExecutePlanMaterializeTerminal:
 
         # Route is DIRECT — materialize must still win, proving the terminal is route-independent.
         plan = _Plan(
+            read_table_ids=(),
             route=Route.DIRECT,
             sql="SELECT 1",
             source_id="s",
@@ -80,6 +81,7 @@ class TestExecutePlanMaterializeTerminal:
         from provisa.transpiler.router import Route
 
         plan = _Plan(
+            read_table_ids=(),
             route=Route.ENGINE,
             sql="SELECT 1",
             source_id="s",

@@ -105,6 +105,7 @@ def keyed(monkeypatch):
 
     def written(travel: Travel) -> str | None:
         plan = _pipeline._Plan(
+            read_table_ids=(),
             route=None,
             sql=_TEXT,
             source_id=None,

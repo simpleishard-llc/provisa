@@ -58,8 +58,10 @@ from it with no call to the code (REQ-2267, amended 2026-12-07; codesource/fetch
 from __future__ import annotations
 
 import collections
+import importlib.util
 import json
 import logging
+import os
 import socket
 import subprocess  # nosec B404 - argv-list invocation of Provisa's own sidecar program
 import sys
@@ -353,6 +355,20 @@ class Sidecar:
             connections,
         ]
 
+    def environment(self) -> dict[str, str]:
+        """This process's environment with the roots of the provisa and buenavista it imports
+        first on PYTHONPATH. The sidecar runs as a program, so its path is its own directory, then
+        PYTHONPATH, then site-packages: on a node image whose site-packages buenavista was the
+        previous release's, it imported that one while the app imported the pushed /app/buenavista,
+        and failed on a module 518 deleted (cloud-dev, 2026-12-18). With these roots first it
+        imports what the app imports, wherever the app runs from."""
+        spec = importlib.util.find_spec("buenavista")
+        if spec is None or spec.origin is None:
+            raise ServerLifecycleError("this Provisa has no buenavista for its pgwire sidecar")
+        roots = [str(Path(front.__file__).parents[2]), str(Path(spec.origin).parents[1])]
+        given = os.environ.get("PYTHONPATH")
+        return {**os.environ, "PYTHONPATH": os.pathsep.join([*roots, *([given] if given else [])])}
+
     def start(self, timeout: float = SERVER_READY_SECONDS) -> None:
         """Launch the sidecar and wait until it listens; :class:`ServerExited` naming what it
         said when it ends first, :class:`ServerLifecycleError` when it does not listen in time."""
@@ -376,6 +392,7 @@ class Sidecar:
                 text=True,
                 errors="replace",
                 pass_fds=tuple(theirs),
+                env=self.environment(),
             )
         finally:
             for _, t in pairs:

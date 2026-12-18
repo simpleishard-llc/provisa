@@ -61,6 +61,7 @@ async def test_the_meta_terminal_binds_the_plans_parameters(control_plane):
                 await _seed_view(conn, ddl)
             await _seed_catalog_client(conn, db.search_path)
         plan = _Plan(
+            read_table_ids=(),
             route=Route.DIRECT,
             sql='SELECT "id" FROM "data_products_meta" WHERE "id" = $1 LIMIT $2',
             source_id="provisa-admin",
