@@ -139,6 +139,7 @@ def test_a_throughput_step_counts_requests_answered_in_its_window(server) -> Non
         cpus=4,
         warmup_s=0.2,
         window_s=0.6,
+        cpu={},
     )
     assert step["concurrency"] == 3
     assert step["processes"] == 3
@@ -161,6 +162,7 @@ def test_a_throughput_step_counts_graphql_errors_as_errors_not_requests(server) 
         cpus=4,
         warmup_s=0.1,
         window_s=0.4,
+        cpu={},
     )
     assert step["requests"] == 0
     assert step["errors"] > 0
@@ -192,7 +194,9 @@ class _Restarts:
 
 def _provisa(httpd: ThreadingHTTPServer, restart: _Restarts) -> ct.Product:
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
-    return ct.Product("provisa", cc.Endpoints(*[base] * len(cc.PRODUCTS)), restart)
+    return ct.Product(
+        "provisa", cc.Endpoints(*[base] * len(cc.PRODUCTS)), restart, {"provisa": lambda: 0.0}
+    )
 
 
 def test_an_answer_counts_only_with_the_gates_rows() -> None:
@@ -549,3 +553,245 @@ def test_every_table_states_each_products_cores(tmp_path, capsys) -> None:
     assert tables >= 7
     for said in CORES_LINES:
         assert out.count(said) == tables
+
+
+# --------------------------------------------------------------------------------------------
+# The rerun of 2026-12-18: CPU a request, uncached only, no cold start, the child keys' indexes
+# --------------------------------------------------------------------------------------------
+
+
+class _Clock:
+    """A CPU reader whose seconds rise by ``step`` at every read."""
+
+    def __init__(self, step: float) -> None:
+        self.step, self.now = step, 0.0
+
+    def __call__(self) -> float:
+        self.now += self.step
+        return self.now - self.step
+
+
+def test_a_throughput_step_reads_each_readers_cpu_a_request(server) -> None:
+    """REQ-2404: the product's and PostgreSQL's CPU a request, read from their cgroups around the
+    step and shared over every answer the step's connections finished."""
+    step = ct.throughput_step(
+        _url(server),
+        {"query": "{ x }"},
+        {},
+        len(ANSWER),
+        concurrency=2,
+        cpus=4,
+        warmup_s=0.1,
+        window_s=0.4,
+        cpu={"product": _Clock(2.0), "postgresql": _Clock(1.0)},
+    )
+    assert step["answered"] >= step["requests"] > 0
+    assert step["cpu_ms_per_request"] == {
+        "product": pytest.approx(2000.0 / step["answered"]),
+        "postgresql": pytest.approx(1000.0 / step["answered"]),
+    }
+
+
+def test_only_the_families_asked_are_timed() -> None:
+    forms = ct.forms_under_test(132, (1, 10), ("zone_trips",))
+    assert [f.id for f in forms] == ["zone_trips_1", "zone_trips_10"]
+    assert [f.id for f in ct.forms_under_test(132, (1,))] == ["trips_1", "zone_trips_1"]
+
+
+def _measure(server, restarts: int, shapes: int) -> tuple[list, list, dict, _Restarts]:
+    restart = _Restarts()
+    product = _provisa(server, restart)
+    form = cv.flat_form(1)
+    startup = _trip_form("startup")
+    stream = [_trip_form(f"s{i}") for i in range(shapes)]
+    lat, thr, got = ct.measure_product(
+        product,
+        [form],
+        startup,
+        stream,
+        _want(form, startup, *stream),
+        cpus=2,
+        restarts=restarts,
+        concurrency=(1,),
+        warmup_s=0.05,
+        window_s=0.2,
+        modes=("uncached",),
+    )
+    return lat, thr, got, restart
+
+
+def test_with_no_restarts_cold_start_is_not_measured(server) -> None:
+    """REQ-2403 (amended 2026-12-18): cold start is not a target; the run does not restart for it."""
+    lat, _, _, restart = _measure(server, restarts=0, shapes=2)
+    assert restart.count == 1  # the first-compile stream's restart alone
+    assert lat[0]["startup"]["status"] == "NA"
+    assert "REQ-2403" in lat[0]["startup"]["reason"]
+    assert lat[0]["first_compile"] == lat[0]["startup"]
+    assert ct.startup_rows({"latency": lat})[2:] == ["| trips_1 | 1 | Provisa | NA | NA | NA | - |"]
+
+
+def test_only_the_modes_asked_are_timed(server) -> None:
+    lat, thr, _, _ = _measure(server, restarts=0, shapes=2)
+    assert [r["mode"] for r in lat] == ["uncached"]
+    assert [r["mode"] for r in thr] == ["uncached"]
+    assert thr[0]["steps"][0]["cpu_ms_per_request"] == {"provisa": pytest.approx(0.0)}
+
+
+def test_with_no_shapes_the_stream_is_not_played(server) -> None:
+    _, _, got, restart = _measure(server, restarts=0, shapes=0)
+    assert restart.count == 0
+    assert got["first_compile"]["status"] == "NA"
+    assert ct.stream_rows({"first_compile_stream": [got]})[2] == (
+        "| Provisa | NA | NA | NA | NA | NA | NA | NA |"
+    )
+
+
+def test_the_cpu_table_lists_each_step_with_its_cpu_a_request() -> None:
+    step = dict(RESULT["throughput"][0]["steps"][0])
+    step["cpu_ms_per_request"] = {"provisa": 0.16, "postgresql": 0.06}
+    result = {"throughput": [dict(RESULT["throughput"][0], steps=[step])]}
+    lines = ct.cpu_rows(result)
+    assert lines[0] == (
+        "| Form | Rows | Product | Mode | Concurrency | Requests/s | Product CPU ms "
+        "| PostgreSQL CPU ms |"
+    )
+    assert lines[2] == "| trips_1 | 1 | Provisa | uncached | 4 | 1,000.0 | 0.16 | 0.06 |"
+
+
+class _Catalog:
+    """PostgreSQL's catalog for nested_index.indexes: the pickup zone's index until it is dropped."""
+
+    def __init__(self) -> None:
+        import tlc
+
+        self.held = [
+            {
+                "table_name": tlc.TRIPS_TABLE,
+                "index_name": "taxi_trips_pickup_zone_id_idx",
+                "leads": tlc.TRIP_ZONE,
+                "definition": "CREATE INDEX taxi_trips_pickup_zone_id_idx ...",
+            },
+            {
+                "table_name": tlc.TRIPS_TABLE,
+                "index_name": "taxi_trips_pkey",
+                "leads": "trip_id",
+                "definition": "CREATE UNIQUE INDEX taxi_trips_pkey ...",
+            },
+        ]
+        self.sent: list[str] = []
+
+    def rows(self, sql: str) -> list[dict[str, Any]]:
+        return list(self.held)
+
+    def execute(self, sql: str) -> None:
+        self.sent.append(sql)
+        self.held = [i for i in self.held if f'"{i["index_name"]}"' not in sql]
+
+
+def test_the_database_keeps_the_child_keys_indexes_unless_told() -> None:
+    catalog = _Catalog()
+    facts = ct.child_indexes(catalog.rows, catalog.execute, keep=True)
+    assert catalog.sent == []
+    assert facts["child_index"] is True
+    assert facts["indexes_dropped"] == []
+    assert len(facts["indexes"]) == 2
+
+
+def test_without_the_child_index_the_pickup_zones_index_is_dropped_before_timing() -> None:
+    catalog = _Catalog()
+    facts = ct.child_indexes(catalog.rows, catalog.execute, keep=False)
+    assert catalog.sent == ['DROP INDEX "taxi_trips_pickup_zone_id_idx"']
+    assert facts == {
+        "child_index": False,
+        "indexes_dropped": ["taxi_trips_pickup_zone_id_idx"],
+        "indexes": ["CREATE UNIQUE INDEX taxi_trips_pkey ..."],
+    }
+
+
+def test_the_run_takes_the_rerun_options() -> None:
+    args = ct.build_parser().parse_args(
+        [
+            "run",
+            "--out",
+            "o",
+            "--mem-limit",
+            "16g",
+            "--months",
+            "2024-01",
+            "--configuration",
+            "lean",
+            "--no-child-index",
+            "--families",
+            "zone_trips",
+            "--modes",
+            "uncached",
+            "--no-mix",
+            "--restarts",
+            "0",
+        ]
+    )
+    assert args.no_child_index and args.no_mix
+    assert args.families == ["zone_trips"]
+    assert args.modes == ["uncached"]
+    assert args.restarts == 0
+    defaults = ct.build_parser().parse_args(
+        [
+            "run",
+            "--out",
+            "o",
+            "--mem-limit",
+            "16g",
+            "--months",
+            "2024-01",
+            "--configuration",
+            "lean",
+        ]
+    )
+    assert not defaults.no_child_index and not defaults.no_mix
+    assert defaults.families == list(ct.FAMILIES)
+    assert defaults.modes == list(cv.MODES)
+
+
+def _timing_steps(tmp_path: Path, *asked: str) -> list[str]:
+    """The steps ``timing.sh ASKED`` has its VM run, each as the job's ``step`` line."""
+    import os
+    import subprocess
+
+    out, home = tmp_path / "out", tmp_path / "home"
+    home.mkdir()
+    env = os.environ | {"SPOT_BENCH": "true", "OUT": str(out)}
+    subprocess.run(["bash", str(BENCH / "timing.sh"), "--ref", "abc", *asked], check=True, env=env)
+    (home / "step.sh").write_text('step() { echo "$*" >> ~/steps; }; finish() { :; }\n')
+    job = ["bash", str(out / "timing-job.sh")]
+    subprocess.run(job, check=True, env=os.environ | {"HOME": str(home), "REF": "abc"})
+    return (home / "steps").read_text().splitlines()
+
+
+def test_the_no_index_stage_times_the_nested_forms_on_the_database_without_the_child_index(
+    tmp_path: Path,
+) -> None:
+    """The rerun of 2026-12-18: lean with the child keys' indexes, then on the same VM the nested
+    forms without them, each uncached and with no cold start, as --timing-args asks."""
+    steps = _timing_steps(
+        tmp_path, "--stages", "lean no-index", "--timing-args", "--restarts 0 --modes uncached"
+    )
+    assert [s.split()[0] for s in steps] == [
+        "setup",
+        "smoke-lean",
+        "lean",
+        "smoke-no-index",
+        "no-index",
+    ]
+    for line in steps[1:]:
+        assert line.endswith("--restarts 0 --modes uncached"), line
+    for line in steps[3:]:
+        words = line.split()
+        assert words[1:4] == ["bench", "competitor_timing.py", words[0]]
+        assert "--configuration lean --no-child-index --families zone_trips --no-mix" in line
+        assert "--compile-shapes 0" in line
+    assert "--no-child-index" not in steps[2]
+
+
+def test_timing_args_are_left_out_when_not_given(tmp_path: Path) -> None:
+    steps = _timing_steps(tmp_path, "--stages", "observed")
+    assert steps[-1] == "observed bench competitor_timing.py observed --configuration observed"
