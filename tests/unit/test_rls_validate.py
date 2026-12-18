@@ -131,13 +131,10 @@ class TestRefused:
         )
 
     def test_unregistered_table_in_subquery(self):
-        # REQ-263, REQ-1676 (lead's decision, fix 7): the save gives exactly the apply's refusal.
+        # REQ-263, REQ-1676 (lead's decision, fix 8): registration is checked before the apply
+        # guard, which cannot see it, so a table the model does not register is named as such.
         msg = validate_rls_predicate("id IN (SELECT order_id FROM invoices)", [ORDERS], REGISTRY)
-        assert msg == (
-            "Row rule: 'order_id' names no column of the row and no relation the rule reads holds it as its table stores it. Qualify it with the alias of the relation it is "
-            "read of (for example z.order_id for FROM ... z), or write a column one of them "
-            "holds, by its stored name"
-        )
+        assert msg == "RLS predicate reads table 'invoices', which the model does not register"
 
     def test_unregistered_table_the_apply_admits_is_refused_by_registration(self):
         # REQ-1676: what the apply admits, the save's own checks still judge.

@@ -345,8 +345,18 @@ def validate_rls_predicate(  # REQ-1676
     target_tables = [_table_from_row(r) for r in targets]
     registry_tables = [_table_from_row(r) for r in registry]
 
+    # REQ-1676, REQ-263 (lead's decision, fix 8): the guard the rule meets where it is applied
+    # cannot see which tables the model registers, so a table it does not register is refused
+    # first, by name.
+    for ref in tree.find_all(exp.Table):
+        if names_a_cte_in_scope(ref):
+            continue
+        if _resolve_table(ref, registry_tables) is None:
+            shown = f"{ref.db}.{ref.name}" if ref.db else ref.name
+            return f"RLS predicate reads table {shown!r}, which the model does not register"
+
     # REQ-1676, REQ-263 (lead's decision, fix 7): the save gives exactly the apply's refusal, so
-    # the guard the rule meets where it is applied runs first, and a rule it refuses is refused
+    # the guard the rule meets where it is applied runs next, and a rule it refuses is refused
     # for its reason, which names the stored column to write.
     refused = _refused_where_applied(tree, target_tables, registry_tables)
     if refused is not None:
@@ -358,13 +368,6 @@ def validate_rls_predicate(  # REQ-1676
             f"RLS predicate must be a boolean expression, got {type(_unwrap(tree)).__name__}: "
             f"{shown}; compare it to make it one, for example {shown} = TRUE"
         )
-
-    for ref in tree.find_all(exp.Table):
-        if names_a_cte_in_scope(ref):
-            continue
-        if _resolve_table(ref, registry_tables) is None:
-            shown = f"{ref.db}.{ref.name}" if ref.db else ref.name
-            return f"RLS predicate reads table {shown!r}, which the model does not register"
 
     for col in tree.find_all(exp.Column):
         problem = _check_column(col, target_tables, registry_tables)
