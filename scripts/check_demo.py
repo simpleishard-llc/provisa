@@ -433,16 +433,11 @@ CONTEXT_EXEMPT = (
 CONTEXT_RATCHET = frozenset(
     {
         "cloudpolicy",
-        "datavault",
         "files",
-        "hasuramigration",
         "profiling",
         "provisioning",
-        "retail",
-        "reviews",
         "sonnets",
         "starthere",
-        "weblogs",
         "worldcup",
     }
 )

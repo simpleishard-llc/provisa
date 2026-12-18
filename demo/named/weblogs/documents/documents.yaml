@@ -1,0 +1,17 @@
+# The weblogs demo's reference library (REQ-1858, amended 2026-12-18): the shop's logging
+# standard, loaded when the demo starts and when its template is prepared
+# (provisa/api/demo_context.py). `terms` are the glossary terms that cite it, and `tags` the tag
+# assignments that do (a column's, a term's or an entity's), each with the section cited.
+documents:
+- file: logging-standard.md
+  domains: [shop]
+  terms:
+    access log: Access Log Format
+    customer: Customers
+    server error: Server Errors
+    page latency: Page Latency
+  tags:
+  - {tag: pii, table: customers, column: email, section: Customers}
+  - {tag: defined, entity: customer, section: Customers}
+  - {tag: defined, term: server error, section: Server Errors}
+  - {tag: defined, term: page latency, section: Page Latency}
