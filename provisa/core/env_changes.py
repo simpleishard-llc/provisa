@@ -85,14 +85,51 @@ async def keep(
         raise ValueError(f"a kept mutation is {UPSERT!r}, {DELETE!r} or {TRUNCATE!r}, not {op!r}")
     if op == TRUNCATE and rows:
         raise ValueError("a kept TRUNCATE is one marker, with no rows")
-    table = log_table(schema, table_id, columns)
-    await conn.execute_core(sa.schema.CreateTable(table, if_not_exists=True))
+    table = await conform(conn, schema, table_id, columns)
     if op == TRUNCATE:
         await conn.execute_core(table.insert().values({OP: op, BY: by}))
         return 0
     if rows:
         await conn.execute_core(table.insert().values([{**row, OP: op, BY: by} for row in rows]))
     return len(rows)
+
+
+async def conform(
+    conn: "Connection", schema: str, table_id: int, columns: list[tuple[str, str]]
+) -> sa.Table:
+    """Table ``table_id``'s log in ``schema``, created where it is not, holding every one of
+    ``columns`` -- (stored name, IR type), as the model registers them now: a column registered
+    after the log was created is added to it, so no version is read without it."""
+    table = log_table(schema, table_id, columns)
+    await conn.execute_core(sa.schema.CreateTable(table, if_not_exists=True))
+    held = {
+        r[0]
+        for r in (
+            await conn.execute_core(
+                sa.text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = :s AND table_name = :t"
+                ).bindparams(s=schema, t=table.name)
+            )
+        ).fetchall()
+    }
+    for name, _ in columns:
+        if name not in held:
+            await conn.execute_core(sa.DDL(_add_column(table, table.c[name])))
+    return table
+
+
+def _add_column(table: sa.Table, column: sa.Column) -> str:
+    """The ALTER TABLE that adds ``column`` to ``table``, on the control plane (PostgreSQL)."""
+    from sqlalchemy.dialects import postgresql
+
+    dialect = postgresql.dialect()
+    preparer = dialect.identifier_preparer
+    kind = column.type.compile(dialect=dialect)
+    return (
+        f"ALTER TABLE {preparer.format_table(table)} "
+        f"ADD COLUMN IF NOT EXISTS {preparer.format_column(column)} {kind}"
+    )
 
 
 async def logged(conn: "Connection", schema: str) -> frozenset[int]:
@@ -144,7 +181,7 @@ def overlay(
     base: exp.Query,
     log: tuple[str, ...],
     key: list[str],
-    columns: list[str],
+    columns: list[tuple[str, str]],
     log_filter: exp.Expr | None = None,  # pyright: ignore[reportPrivateImportUsage]
     carried: dict[str, exp.Expr] | None = None,  # pyright: ignore[reportPrivateImportUsage]
 ) -> exp.Union:  # REQ-1942, REQ-913
@@ -152,11 +189,14 @@ def overlay(
     by its name parts -- applied in ``__seq`` order, built on the AST: after a truncate marker,
     the base and every version before the latest marker count as deleted; otherwise a row whose
     key the log holds is left out, and the latest version of each key in the log is added unless
-    it is a delete. ``key`` the primary key's columns, ``columns`` every column, in the order
-    ``base`` gives them. ``log_filter``: the table's row filter over the log's versions (alias
-    :data:`LOG_ROW`), which ``base`` has applied to its own rows; None for a table with none.
+    it is a delete. ``key`` the primary key's columns, by the names ``base`` gives them;
+    ``columns`` every column, in the order ``base`` gives them, each as (the name ``base`` gives
+    it, the name the log stores it under: its stored name, as :func:`keep` is given it). The log's
+    row (:data:`LOG_ROW`) holds a version by its stored names, as the store does; it is given
+    under ``base``'s names. ``log_filter``: the table's row filter over the log's versions (alias
+    :data:`LOG_ROW`, its columns by their stored names), which ``base`` has applied to its own rows; None for a table with none.
     ``carried``: further outputs, by name, that ``base`` gives after ``columns``, each with the
-    same expression over a log version (alias :data:`LOG_ROW`) -- a meta-role's member flags and
+    same expression over a log version (alias :data:`LOG_ROW`, by stored names) -- a meta-role's member flags and
     real values, computed alike on the base's rows and the log's (REQ-1620)."""
     *qualifier, name = log
     db = qualifier[-1] if qualifier else None
@@ -169,8 +209,10 @@ def overlay(
         return table
 
     extra = carried or {}
+    stored = dict(columns)
+    names = [given for given, _ in columns]
     kept_rows = (
-        exp.select(*[_col(BASE_ROW, c) for c in columns], *[_col(BASE_ROW, n) for n in extra])
+        exp.select(*[_col(BASE_ROW, c) for c in names], *[_col(BASE_ROW, n) for n in extra])
         .from_(
             exp.Subquery(this=base.copy(), alias=exp.TableAlias(this=exp.to_identifier(BASE_ROW)))
         )
@@ -192,7 +234,7 @@ def overlay(
                         exp.and_(
                             _op_is(_KEPT, TRUNCATE, negated=True),
                             *(
-                                exp.EQ(this=_col(_KEPT, c), expression=_col(BASE_ROW, c))
+                                exp.EQ(this=_col(_KEPT, stored[c]), expression=_col(BASE_ROW, c))
                                 for c in key
                             ),
                         )
@@ -217,7 +259,7 @@ def overlay(
             exp.alias_(
                 exp.Window(
                     this=exp.RowNumber(),
-                    partition_by=[exp.Column(this=_q(c)) for c in key],
+                    partition_by=[exp.Column(this=_q(stored[c])) for c in key],
                     order=exp.Order(
                         expressions=[
                             exp.Ordered(this=exp.Column(this=_q(SEQ)), desc=True, nulls_first=True)
@@ -236,7 +278,7 @@ def overlay(
         )
     )
     latest = exp.select(
-        *[_col(LOG_ROW, c) for c in columns],
+        *[exp.alias_(_col(LOG_ROW, stored[c]), _q(c)) for c in names],
         *[exp.alias_(e.copy(), _q(n)) for n, e in extra.items()],
     ).from_(exp.Subquery(this=ranked, alias=exp.TableAlias(this=exp.to_identifier(LOG_ROW))))
     conditions = [
