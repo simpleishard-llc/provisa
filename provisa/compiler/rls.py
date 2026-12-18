@@ -86,6 +86,12 @@ AS_WRITTEN = trusted_mark("provisa_rule_table_as_written")  # REQ-039: keyed
 #: of the relation governance reads the row under (REQ-266).
 SAID = trusted_mark("provisa_rule_column_said")  # REQ-039: keyed
 
+#: The mark on a relation of a rule's own that governance reads under another name (the write
+#: route's ``write_admission._own_relations_reserved``): the name its author read it by, which a
+#: refusal quotes and its advice writes (:func:`relation_said`) -- never the reserved name, which
+#: no rule may carry (REQ-266).
+RELATION_SAID = trusted_mark("provisa_rule_relation_said")  # REQ-039: keyed
+
 
 def _rows_function(node: exp.Expr) -> str | None:  # pyright: ignore[reportPrivateImportUsage]
     """``node`` written out when it is a function that returns rows standing in a FROM -- plain
@@ -363,6 +369,21 @@ def _said(column: exp.Column) -> str:
     return ".".join(part.name for part in column.parts)
 
 
+def relation_said(item: exp.Expr) -> str:
+    """The name the rule's author read the relation ``item`` by (:data:`RELATION_SAID`, where
+    governance renamed it)."""
+    if RELATION_SAID in item.meta:
+        return item.meta[RELATION_SAID]
+    return item.alias_or_name
+
+
+def _relation_of_said(column: exp.Column) -> str:
+    """The qualifier of ``column`` as its author wrote it: the name of the relation of the rule's
+    own it names, as :func:`relation_said` gives it."""
+    relation = relation_named(column)
+    return column.table if relation is None else relation_said(relation)
+
+
 class AnyCaseNames(dict[str, str]):  # REQ-263
     """Each name a registered table's column is answered by where a rule is applied -- its stored
     name in any letter case, and each name the model publishes it under (the SQL convention's, an
@@ -461,7 +482,10 @@ def unanswered(
             why = f"{_said(column)!r} names a relation the rule reads that has no such column"
             stored = _stored_answer(column, answers_of)
             if stored is not None:
-                why += f': its column is {stored!r}. Write it as {column.table}."{stored}"'
+                why += (
+                    f": its column is {stored!r}. Write it as "
+                    f'{_relation_of_said(column)}."{stored}"'
+                )
             return why
     return None
 
@@ -499,7 +523,7 @@ def _refuse_rival(
     row: Mapping[str, str] | None,
 ) -> None:
     said = _said(column)
-    held = item.alias_or_name
+    held = relation_said(item)
     answers = answers_of(item) if isinstance(item, exp.Table) else None
     stored = answers.stored(column.name) if isinstance(answers, AnyCaseNames) else None
     mine = None if row is None else row.get(column.name, row.get(column.name.lower()))
@@ -535,8 +559,11 @@ def _refuse_row_name_in_subquery(
         )
     physical = row.get(name, row.get(name.lower()))
     if physical is None:
+        held = ", ".join(f'"{n}"' for n in sorted(set(row.values())))
         raise RuleNameUnanswered(
-            f"Row rule: {_said(column)!r} names no column of the row inside a subquery"
+            f"Row rule: {_said(column)!r} names no column of the row inside a subquery. Write "
+            f"one of the row's columns there, as the engine reads it and qualified with the "
+            f"rule's table name: {held}"
         )
     raise RuleNameUnanswered(
         f"Row rule: {_said(column)!r} names no column of the row as the engine reads it "
@@ -941,6 +968,7 @@ def _qualified_predicate(
             inner = relation_named(col)
             if inner is not None and isinstance(inner.args.get("alias"), exp.TableAlias):
                 # Spelled as the subquery's relation is: an engine may tell letter case apart.
+                col.meta.setdefault(SAID, _said(col))
                 col.set("table", inner.args["alias"].this.copy())
             if _reads_own_table(col, names) if col.table else col.find_ancestor(exp.Query) is None:
                 col.meta[SAID] = _said(col)
