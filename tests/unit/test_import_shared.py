@@ -347,7 +347,7 @@ class TestBoolExprToSQLLogicalOperators:
         result = bool_expr_to_sql(expr)
         assert "OR" in result
         assert "\"role\" = 'admin'" in result
-        assert "role = 'editor'" in result
+        assert "\"role\" = 'editor'" in result
 
     def test_not_condition(self):
         expr = {"_not": {"status": {"_eq": "deleted"}}}

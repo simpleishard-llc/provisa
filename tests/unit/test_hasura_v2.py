@@ -74,7 +74,7 @@ class TestBoolExprToSQL:
         }
         result = bool_expr_to_sql(expr)
         assert "\"role\" = 'admin'" in result
-        assert "role = 'editor'" in result
+        assert "\"role\" = 'editor'" in result
         assert "OR" in result
 
     def test_not_expression(self):
