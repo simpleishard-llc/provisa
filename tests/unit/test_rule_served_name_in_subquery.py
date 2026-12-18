@@ -1,0 +1,66 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 3b1f6e0a-9c47-4d2e-8a51-7f0c2d9e4b63
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A bare name left inside a row rule's subquery is read by the engine of the relations around it,
+the row's physical relation first: it is answered by the row only where the row holds a column of
+that name as the engine reads it (REQ-039, REQ-1676). A name the model serves the row's column by
+(the SQL convention's, an alias) is not one the physical row answers, so the engine reads it of
+the client's relation around the rule; such a rule is refused where it is applied, never served."""
+
+# Requirements: REQ-039, REQ-1676, REQ-263
+
+from __future__ import annotations
+
+import duckdb
+import pytest
+
+from provisa.compiler.rls import RuleNameUnanswered
+from tests.unit import test_governed_relation_source_name as source
+
+#: trips holds ``FareAmt``, which the SQL convention serves as ``fare_amt``; zones holds a column
+#: physically named ``fare_amt``; cells holds neither.
+_REGISTERED = {
+    "trips": [("id", "integer"), ("FareAmt", "integer")],
+    "zones": [("id", "integer"), ("fare_amt", "integer")],
+    "cells": [("id", "integer")],
+}
+_DUCKDB = """
+CREATE SCHEMA s;
+CREATE TABLE s.trips(id INT, "FareAmt" INT);
+INSERT INTO s.trips VALUES (1, 10), (2, 20);
+CREATE TABLE s.zones(id INT, fare_amt INT);
+INSERT INTO s.zones VALUES (1, 99), (2, 0);
+CREATE TABLE s.cells(id INT);
+INSERT INTO s.cells VALUES (1), (2);
+"""
+#: The rule on trips: the trips whose fare is over 15, read through the convention's name.
+_RULE = "id IN (SELECT c.id FROM s.cells c WHERE fare_amt > 15)"
+#: The client reads trips inside a subquery correlated with zones: zones is a relation of an
+#: outer level of the rule.
+_CORRELATED = (
+    "SELECT z.id FROM s.zones z WHERE EXISTS (SELECT 1 FROM s.trips part WHERE part.id = z.id)"
+    " ORDER BY z.id"
+)
+
+
+@pytest.mark.asyncio
+async def test_a_served_name_inside_a_subquery_is_refused_where_the_physical_row_lacks_it(
+    monkeypatch,
+):
+    """The rule keeps trip 2 alone (fare 20), so the client sees zone 2 alone. Served, the rule's
+    bare ``fare_amt`` is read of zones (the physical row holds ``FareAmt``): zone 1's fare_amt 99
+    keeps every trip, and zone 1 is answered through trip 1, which the rule withholds."""
+    monkeypatch.setattr(source, "_REGISTERED", _REGISTERED)
+    with pytest.raises(RuleNameUnanswered, match="'fare_amt' names no column of the row"):
+        physical = await source._physical(monkeypatch, _CORRELATED, _RULE)
+        with duckdb.connect() as con:
+            con.execute(_DUCKDB)
+            rows = con.execute(source._written(physical, "duckdb")).fetchall()
+        pytest.fail(f"served, answering zones {[r[0] for r in rows]}")
