@@ -1,0 +1,19 @@
+# The Property exposure and hazard risk demo's reference library (REQ-1858): documents loaded when the demo starts and
+# when its template is prepared (provisa/api/demo_context.py). `terms` are the glossary terms
+# that cite each, and `tags` the tag assignments that do, each with the section cited.
+documents:
+- file: property-accumulation-guidelines.md
+  domains: [insurance]
+  terms:
+    total insured value: Insured Values
+    line of business: Insured Values
+    county: County Accumulation Limits
+    exposure: County Accumulation Limits
+    accumulation: County Accumulation Limits
+    expected annual loss: Hazard Review
+    eal rating: Hazard Review
+    catastrophe peril: Hazard Review
+  tags:
+  - {tag: identifier, table: counties, column: county_name, section: County Accumulation Limits}
+  - {tag: defined, term: total insured value, section: Insured Values}
+  - {tag: defined, entity: county, section: County Accumulation Limits}

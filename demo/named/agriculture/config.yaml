@@ -341,3 +341,45 @@ glossary_terms:
   edges:
   - to: loss ratio
     rel_type: RELATED_TO
+# REQ-2281: the table's class term is an entity, grounded on its name column (REQ-1858).
+- name: county
+  approve: true
+  definition: 'A county the insurer writes crop policies in, keyed by its 5-digit FIPS code.'
+  domains:
+  - agriculture
+  entity:
+    groundings:
+    - {table: counties, column: county_name, role: name}
+    canonical:
+    - {table: counties, column: county_name}
+# REQ-1317, REQ-2243: governed metrics on the demo's tables, one naming a term (REQ-1858).
+metrics:
+- name: portfolio_liability
+  expression: SUM(policies.liability)
+  datatype: decimal
+  description: The most the portfolio's policies can pay, in USD
+  term: liability
+  visible_to: [data_steward, agriculture_analyst]
+- name: written_premium
+  expression: SUM(policies.premium)
+  datatype: decimal
+  description: The portfolio's premium before subsidy, in USD
+  visible_to: [data_steward, agriculture_analyst]
+- name: market_loss_ratio
+  expression: SUM(crop_losses.indemnity_amount) / NULLIF(SUM(crop_losses.total_premium_amount), 0)
+  datatype: double
+  description: The market's indemnity paid over premium earned, from the USDA's losses by cause
+  term: loss ratio
+  visible_to: [data_steward, agriculture_analyst]
+# REQ-2141: soft identifiers; REQ-2179: terms the demo's document defines (REQ-1858).
+tag_assignments:
+- tag_id: identifier
+  object_type: column
+  table_ref: portfolio.public.counties
+  column_name: county_name
+- tag_id: defined
+  object_type: term
+  term: loss ratio
+- tag_id: defined
+  object_type: term
+  term: county
