@@ -55,6 +55,8 @@ export interface PresentChoiceRequest {
   question: string;
   mode: ChoiceMode;
   options?: string[];
+  // REQ-1816: the options Polly recommends, each one of `options`; they arrive selected.
+  recommended?: string[];
 }
 
 /** What a confirmation shows: a question, and optionally the change itself (REQ-2114). */
@@ -299,7 +301,28 @@ export async function executeClientTool(
     if (mode !== "yes_no" && (!options || options.length === 0)) {
       return { success: false, message: `present_choice: 'options' is required for mode ${mode}` };
     }
-    const selected = await ctx.presentChoice({ question, mode, options });
+    const recommended = Array.isArray(input.recommended)
+      ? input.recommended.map(String)
+      : undefined;
+    if (recommended && recommended.length > 0) {
+      if (mode === "yes_no") {
+        return { success: false, message: "present_choice: 'recommended' is not for mode yes_no" };
+      }
+      const unknown = recommended.filter((r) => !options!.includes(r));
+      if (unknown.length > 0) {
+        return {
+          success: false,
+          message: `present_choice: recommended ${JSON.stringify(unknown)} is not one of the options`,
+        };
+      }
+      if (mode === "single" && recommended.length > 1) {
+        return {
+          success: false,
+          message: "present_choice: at most one 'recommended' option for mode single",
+        };
+      }
+    }
+    const selected = await ctx.presentChoice({ question, mode, options, recommended });
     if (selected === null) {
       return {
         success: true,
