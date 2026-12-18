@@ -196,6 +196,16 @@ Quatre droits régissent les environnements eux-mêmes.
 La vérification a lieu là où l'environnement est choisi, avant d'atteindre la moindre route. Comme l'environnement est lié dans le middleware, une seule vérification couvre HTTP, GraphQL, SQL et les protocoles filaires à la fois. Une connexion qui ne détient aucun rôle dans l'environnement qu'elle nomme y est refusée ; les environnements dans lesquels vous pouvez basculer sont donc ceux où vous avez une affectation.
 
 
+### Quel environnement sert une session {: #which-environment-a-session-is-served-by }
+
+Une requête HTTP nomme son environnement dans l'en-tête `x-provisa-env`. pgwire, Bolt, Flight SQL, gRPC et MCP ne portent pas un tel en-tête. Pour une session sur l'un d'eux, Provisa choisit l'environnement exactement comme pour une requête HTTP sans cet en-tête.
+
+1. Provisa sert un jeton d'accès personnel depuis l'environnement dans lequel le jeton a été émis.
+2. Sans un tel jeton, Provisa sert un membre épinglé à un environnement (un visiteur de sandbox) depuis cet environnement.
+3. Tous les autres obtiennent `prod`.
+
+Provisa construit le runtime de cet environnement pour la session, et chaque instruction que la session exécute lit le modèle de cet environnement. Quand l'environnement n'existe plus ou a expiré, Provisa refuse la connexion. Il ne se rabat jamais sur `prod`.
+
 ### Autorité du propriétaire d'un environnement {: #environment-owner-authority }
 
 Dans un environnement que vous avez créé, vous détenez les capacités du rôle Developer quels que soient les rôles qui vous y sont affectés, moins `usage`. Cela vous permet de construire le modèle dans votre propre branche. L'interrogation, l'écriture et les résultats complets ne viennent que des rôles qui vous sont affectés dans cet environnement.
