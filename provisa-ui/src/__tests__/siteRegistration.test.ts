@@ -19,7 +19,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { generateKeyPairSync, verify } from "node:crypto";
 import path from "node:path";
-import { formPost } from "../test-utils/siteD1";
+import { formPost, siteverify, type SiteverifyCall } from "../test-utils/siteD1";
 
 import { onRequestPost as register } from "../../../site/functions/api/register.js";
 import {
@@ -180,6 +180,12 @@ function ageRow(table: string, hours: number) {
   db.prepare(`UPDATE ${table} SET created_at = datetime('now', ?)`).run(`-${hours} hours`);
 }
 
+// An address gets at most one confirmation mail in 24 hours (functions/_lib/send_limit.js), so a
+// second signup for the same address is the next day's.
+function nextDay() {
+  db.prepare("UPDATE form_sends SET at = datetime('now', '-25 hours')").run();
+}
+
 function linkToken(mail: Sent): string {
   const m = mail.text.match(/token=([0-9a-f]{64})/);
   expect(m, `no confirmation link in: ${mail.text}`).not.toBeNull();
@@ -195,8 +201,10 @@ beforeEach(() => {
     RESEND_API_KEY: "re_test",
     RESEND_RELEASES_SEGMENT_ID: SEGMENT,
     LICENSE_PRIVATE_KEY_PKCS8_B64: PRIVATE_B64,
+    TURNSTILE_SECRET_KEY: "turnstile-secret-test",
   };
-  vi.stubGlobal("fetch", (url: string, init: RequestInit) => resend.handler(url, init));
+  const verified: SiteverifyCall[] = [];
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => siteverify(verified, url, init) ?? resend.handler(url, init));
 });
 
 afterEach(() => {
@@ -265,7 +273,8 @@ describe("REQ-1793 POST /api/register", () => {
   it("re-registering the same machine replaces the pending row and invalidates the old link", async () => {
     await post(register, REG);
     const first = linkToken(resend.sent[0]);
-    await post(register, REG);
+    nextDay();
+    expect((await post(register, REG)).status).toBe(200);
     expect(db.prepare("SELECT count(*) c FROM license_registrations").get()).toEqual({ c: 1 });
     expect(row("license_registrations").token).not.toBe(first);
     expect((await click(registerConfirm, "register", first)).status).toBe(404);
@@ -478,7 +487,8 @@ describe("REQ-2362 POST /api/subscribe", () => {
   it("signing up again replaces the token and the earlier link stops working", async () => {
     await post(subscribe, { name: "Ada", email: "ada@example.com" });
     const first = linkToken(resend.sent[0]);
-    await post(subscribe, { name: "Ada", email: "ada@example.com" });
+    nextDay();
+    expect((await post(subscribe, { name: "Ada", email: "ada@example.com" })).status).toBe(200);
     expect(db.prepare("SELECT count(*) c FROM release_signups").get()).toEqual({ c: 1 });
     expect((await click(subscribeConfirm, "subscribe", first)).status).toBe(404);
   });

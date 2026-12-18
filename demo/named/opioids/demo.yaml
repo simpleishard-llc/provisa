@@ -19,7 +19,7 @@ published: true
 group: public-data
 # The oldest Provisa this demo's bundle runs on (REQ-2049): a puller running an older one is refused
 # by name. The first release carrying the demo.
-requires_provisa: 0.1.0a497
+requires_provisa: 0.1.0a520
 # The demo's video: its tagline names what the demo shows Provisa being.
 video:
   tagline: "Public Data, Private Records"

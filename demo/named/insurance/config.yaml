@@ -267,3 +267,44 @@ glossary_terms:
   edges:
   - to: line
     rel_type: SYNONYM_OF
+# REQ-2281: the table's class term is an entity, grounded on its name column (REQ-1858).
+- name: county
+  approve: true
+  definition: 'A county the insurer holds property policies in, keyed by its 5-digit FIPS code.'
+  domains:
+  - insurance
+  entity:
+    groundings:
+    - {table: counties, column: county_name, role: name}
+    canonical:
+    - {table: counties, column: county_name}
+# REQ-1317, REQ-2243: governed metrics on the demo's tables, one naming a term (REQ-1858).
+metrics:
+- name: total_insured_value
+  expression: SUM(policies.insured_value)
+  datatype: decimal
+  description: The total insured value of the book's policies, in USD
+  term: total insured value
+  visible_to: [data_steward, insurance_analyst]
+- name: policy_count
+  expression: COUNT(policies.policy_id)
+  datatype: bigint
+  description: The policies in the book
+  visible_to: [data_steward, insurance_analyst]
+- name: written_premium
+  expression: SUM(policies.premium)
+  datatype: decimal
+  description: The book's annual premium, in USD; only data stewards read premium
+  visible_to: [data_steward]
+# REQ-2141: soft identifiers; REQ-2179: terms the demo's document defines (REQ-1858).
+tag_assignments:
+- tag_id: identifier
+  object_type: column
+  table_ref: book.public.counties
+  column_name: county_name
+- tag_id: defined
+  object_type: term
+  term: total insured value
+- tag_id: defined
+  object_type: term
+  term: county

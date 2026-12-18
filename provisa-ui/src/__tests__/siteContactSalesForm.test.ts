@@ -22,6 +22,9 @@ const PAGE = readFileSync(path.resolve(__dirname, "../../../site/contact.html"),
 
 let posted: { url: string; body: Record<string, unknown> }[];
 let reply: { status: number; body: unknown };
+// The Turnstile widget's token: null until the visitor's check finishes.
+let token: string | null;
+let resets: number;
 
 function mount() {
   const doc = new DOMParser().parseFromString(PAGE, "text/html");
@@ -49,6 +52,17 @@ async function submit(form: HTMLFormElement) {
 beforeEach(() => {
   posted = [];
   reply = { status: 200, body: { ok: true } };
+  token = "turnstile-token";
+  resets = 0;
+  vi.stubGlobal("turnstile", {
+    getResponse: (el: Element) => {
+      expect(el.className).toBe("cf-turnstile");
+      return token ?? undefined;
+    },
+    reset: () => {
+      resets += 1;
+    },
+  });
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     posted.push({ url, body: JSON.parse(String(init.body)) });
     return new Response(JSON.stringify(reply.body), { status: reply.status });
@@ -69,13 +83,33 @@ describe("REQ-2286 Contact sales form", () => {
     expect(posted).toEqual([
       {
         url: "/api/contact",
-        body: { name: "Ada", email: "ada@example.com", company: "Acme", message: "Hello sales", website: "" },
+        body: {
+          name: "Ada",
+          email: "ada@example.com",
+          company: "Acme",
+          message: "Hello sales",
+          website: "",
+          turnstile: "turnstile-token",
+        },
       },
     ]);
     expect(status.className).toContain("is-ok");
     expect(status.textContent).toMatch(/Thanks/);
     // The form is cleared so a second click does not resend the same enquiry.
     expect((form.elements.namedItem("message") as HTMLTextAreaElement).value).toBe("");
+    // A token is good for one check, so the widget fetches a fresh one.
+    expect(resets).toBe(1);
+  });
+
+  it("posts nothing until the verification check has a token", async () => {
+    token = null;
+    const form = mount();
+    fill(form, { name: "Ada", email: "ada@example.com", company: "", message: "Hello" });
+    const status = await submit(form);
+
+    expect(posted).toEqual([]);
+    expect(status.className).toContain("is-error");
+    expect(status.textContent).toMatch(/verification check/);
   });
 
   it("shows the handler's refusal and keeps what the visitor typed", async () => {

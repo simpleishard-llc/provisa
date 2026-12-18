@@ -68,6 +68,9 @@ node="$3"
 command="${@: -1}"
 echo "node $node $(tr '\n' ' ' <<<"$command")" >> "$LOG"
 case "$command" in
+  *"sudo bash -s"*) echo "1000 500 0 0B present" ;;
+  *DockerRootDir*) echo /var/lib/docker ;;
+  *"df -Pk /var/lib/docker"*) echo "/dev/sda1 1000 500 500 50% /" ;;
   *"tee -a"*) sed 's/=.*//; s/^/wrote /' >> "$LOG" ;;
   *"--format"*PROVISA_ZAYCHIK*)
     echo PROVISA_ENGINE=trino
@@ -142,7 +145,8 @@ _RELEASE_TOOLS = {
 # The checkout's venv: the dependency set's stage, and the walk of the demos.
 _PYTHON = (
     "#!/bin/bash\n"
-    'if [ "$2" = stage ]; then mkdir -p "$4"; echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; else echo "walk" >> "$LOG"; fi\n'
+    'if [ "$2" = stage ]; then mkdir -p "$4"; echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;'
+    ' elif [ "$2" = sql ]; then echo "-- the schema types query"; else echo "walk" >> "$LOG"; fi\n'
 )
 # What changes the node: every other command only reads it.
 _CHANGES = re.compile(

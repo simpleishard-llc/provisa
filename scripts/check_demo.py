@@ -434,8 +434,6 @@ CONTEXT_RATCHET = frozenset(
     {
         "affirmation",
         "agentdata",
-        "agriculture",
-        "audit",
         "banksecrecy",
         "churn",
         "churnprod",
@@ -446,9 +444,6 @@ CONTEXT_RATCHET = frozenset(
         "groupexposure",
         "hasuramigration",
         "insider",
-        "insurance",
-        "opioids",
-        "pharma",
         "profiling",
         "provisioning",
         "quality",
@@ -458,7 +453,6 @@ CONTEXT_RATCHET = frozenset(
         "starthere",
         "storefront",
         "streaming",
-        "vulnerabilities",
         "weblogs",
         "worldcup",
     }

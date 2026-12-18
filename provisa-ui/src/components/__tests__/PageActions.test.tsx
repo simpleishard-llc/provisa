@@ -267,7 +267,11 @@ describe("the page header's filter", () => {
       /\.search-wrap \{[^}]*min-width:\s*([\d.]+)rem/,
     );
     expect(filterMin).toBeLessThan(searchMin);
-    expect(css).toMatch(/grid-template-columns:\s*1fr minmax\(var\(--page-filter-min\), 1fr\) 1fr/);
+    // The middle track floors at --page-filter-min between two side tracks of one fraction each;
+    // above the floor it follows its own share of the header (App.css .page-header).
+    expect(css).toMatch(
+      /grid-template-columns:\s*1fr\s+minmax\(var\(--page-filter-min\),[^;]*\)\s+1fr;/,
+    );
     expect(css).toMatch(/\.page-header \.search-wrap \{[^}]*min-width:\s*0;/);
   });
 });
