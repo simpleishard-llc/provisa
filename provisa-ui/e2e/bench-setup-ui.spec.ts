@@ -9,7 +9,8 @@
 // permission from the copyright holder.
 
 // REQ-2396, claim 4 (setup ease): Provisa's admin-UI path to the setup-effort bench's API, counted
-// the way Hasura's console path is. The bench PostgreSQL with the TLC trips comes up in a container
+// the way Hasura's console path is, on a fresh install: the UI is routed to the backend
+// playwright.config.ts boots from the install skeleton (domains off, nothing registered). The bench PostgreSQL with the TLC trips comes up in a container
 // of this spec's own; then, in the browser only, the source is registered, the two tables published
 // (aggregates are on by default, REQ-2400), the relationship added, the restricted role and its row
 // rule added. Every click, typed field and pick goes through one recorder, and the recorded path must
@@ -24,7 +25,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { Locator, Page } from "@playwright/test";
-import { test, expect, BACKEND_URL } from "./coverage";
+import { test, expect, FRESH_BACKEND_URL, routeUiToFreshBackend } from "./coverage";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -144,24 +145,16 @@ test.afterAll(() => {
   harness("ui-db-down", "--name", DB_NAME);
 });
 
-test("the admin UI sets up the bench API in the manifest's console steps, and it answers every form", async ({
+test("a fresh install's admin UI sets up the bench API in the manifest's console steps, and it answers every form", async ({
   page,
 }) => {
   test.setTimeout(900000);
   await page.addInitScript(() => localStorage.setItem("provisa_tour_seen", "true"));
+  // The fresh-install backend: domains off, nothing registered (playwright.config.ts).
+  await routeUiToFreshBackend(page);
   const ui = new Recorder(page);
   const panel = page.getByRole("complementary");
   await ui.open("/", "Open the admin UI");
-  await expect(page).toHaveURL(/\/sources/);
-
-  // The domain the tables are published in: Admin, from the user menu.
-  await ui.click(page.getByRole("button", { name: "anonymous" }), "Click the user menu");
-  await ui.click(page.getByRole("menuitem", { name: "Admin" }), "Click Admin");
-  await ui.click(page.getByRole("link", { name: "Domains", exact: true }).first(), "Click Domains");
-  await ui.click(page.getByTestId("new-domain-open"), "Click Add Domain");
-  await ui.type(page.getByTestId("new-domain-id"), "tlc", "Type the domain id tlc");
-  await ui.click(page.getByTestId("new-domain-save"), "Click Save");
-  await expect(page.getByTestId("domain-detail-tlc")).toBeVisible({ timeout: 30000 });
 
   // The restricted role, before the tables: a table's columns are registered visible to the roles
   // that exist then.
@@ -175,10 +168,12 @@ test("the admin UI sets up the bench API in the manifest's console steps, and it
     "Reads card-paid trips only.",
     "Type the description",
   );
+  // A role reaches one or more domains, or all. With domains off there is one domain of the
+  // user's tables, and All Domains is the one choice that does not name it.
   await panel.getByRole("combobox", { name: /Domain Access/i }).click();
   await ui.pickOption(
-    page.getByRole("option", { name: "tlc", exact: true }).first(),
-    "Pick the domain tlc",
+    page.getByRole("option", { name: "All Domains", exact: true }).first(),
+    "Pick All Domains",
   );
   await page.keyboard.press("Escape");
   await ui.click(page.getByTestId("save-role"), "Click Save");
@@ -214,17 +209,8 @@ test("the admin UI sets up the bench API in the manifest's console steps, and it
   await ui.type(field(/^Database/), db.database, "Type the database");
   await ui.click(page.getByTestId("sources-submit"), "Click Save");
   await expect(page.getByTestId("source-setup-register-step")).toBeVisible({ timeout: 60000 });
-  // The Register step does not offer the domain added in this session (issue #400): the user
-  // reloads and opens the step again.
-  await expect(
-    page.getByTestId("register-table-domain-select").locator('option[value="tlc"]'),
-  ).toHaveCount(0);
-  // The address names the saved source, not the create form it was saved from (issue #401).
-  await expect(page).toHaveURL(/\/sources\?expanded=tlc-pg$/);
-  await ui.reload("Reload the page");
-  await ui.click(panel.getByRole("button", { name: "2 Register tables" }), "Click Register tables");
-  await expect(page.getByTestId("source-setup-register-step")).toBeVisible({ timeout: 60000 });
-  await ui.select(page.getByTestId("register-table-domain-select"), "tlc", "Pick the domain tlc");
+  // Domains off: the Register step asks no domain, and both tables are selected.
+  await expect(page.getByTestId("register-table-domain-select")).toHaveCount(0);
   await ui.click(
     page.getByRole("button", { name: "Register 2 tables" }),
     "Click Register 2 tables",
@@ -296,8 +282,6 @@ test("the admin UI sets up the bench API in the manifest's console steps, and it
     "Type the description",
   );
   await ui.click(page.getByTestId("save-rule"), "Click Save");
-  // The form closes once the rule is saved, and the rule is listed: the Domains menu holds the
-  // domain that got its first table in this session (issue #402).
   await expect(page.getByTestId("save-rule")).toHaveCount(0, { timeout: 30000 });
   await expect(
     page
@@ -317,7 +301,7 @@ test("the admin UI sets up the bench API in the manifest's console steps, and it
         "--product",
         PRODUCT,
         "--base-url",
-        BACKEND_URL,
+        FRESH_BACKEND_URL,
         "--port",
         String(DB_PORT),
       ),

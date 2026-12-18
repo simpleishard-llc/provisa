@@ -61,7 +61,7 @@ def test_the_ui_path_is_counted_by_input_and_page_beside_hasuras_console() -> No
     assert hasura.pages is None  # its pages were not measured
     [ui] = UI_MANIFESTS.values()
     assert ui.spelling == "provisa"  # it serves the API the config-file path serves
-    assert ui.root_prefix == "t__"  # under the install config's domain prefix
+    assert ui.root_prefix == ""  # a fresh install has domains off: no domain prefix
     assert all(m.root_prefix == "" for m in MANIFESTS.values())
     tally = se.tally(ui)
     assert tally.clicks + tally.typed + tally.picks == tally.console_actions > 0
