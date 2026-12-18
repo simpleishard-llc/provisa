@@ -173,6 +173,7 @@ KINDS: dict[str, Kind] = {
     "region": Kind("org_regions", "id"),  # REQ-1921
     "synthetic_dataset": Kind("synthetic_datasets", "id"),  # REQ-1939
     "reference_document": Kind("reference_documents", "id"),  # REQ-2185
+    "reference_collection": Kind("reference_collections", "id"),  # REQ-2389
     "term_scan": Kind("glossary_term_scans", "id"),  # REQ-2179
     "discovery_run": Kind("discovery_runs", "id"),  # REQ-413
     "ontology_import": Kind("glossary_ontology_imports", "id"),  # REQ-2237
@@ -181,6 +182,7 @@ KINDS: dict[str, Kind] = {
     "data_product_offer": Kind("data_product_offers", "id"),  # REQ-2180
     "data_product_bid": Kind("data_product_bids", "id"),  # REQ-2180
     "access_review": Kind("access_reviews", "id"),  # REQ-2266
+    "channel": Kind("channels", "id"),  # REQ-2411
     "catalog_publish": Kind("catalog_publishes", "id"),  # REQ-2259
     "product_suggestion": Kind("product_suggestions", "id"),  # REQ-2180
     "creation_request": Kind("creation_requests", "id"),  # REQ-2340
@@ -434,6 +436,8 @@ REFERENCES: tuple[Reference, ...] = (
     # REQ-2185: a document's domains and its embedded passages go with the document.
     _part("reference_document_domains", "document_id", "reference_document"),
     _part("reference_passages", "document_id", "reference_document"),
+    # REQ-2389: a folder's or a repository's files are documents that go with it.
+    _part("reference_documents", "collection_id", "reference_collection"),
     # REQ-2208: the tags on the document and its sections go with it.
     _part("reference_document_tags", "document_id", "reference_document"),
     # REQ-2179: a scan keeps the document's title and source, so it outlives the document.
@@ -460,6 +464,11 @@ REFERENCES: tuple[Reference, ...] = (
     # --- to an access review ---------------------------------------------------------------------
     # REQ-2266: a review's rows are what it found and what was decided on each; they go with it.
     _part("access_review_rows", "review_id", "access_review"),
+    # --- to a channel (REQ-2411) ---------------------------------------------------------------
+    # A channel's members, invitations and posts are the channel; they go with it.
+    _part("channel_members", "channel_id", "channel"),
+    _part("channel_invitations", "channel_id", "channel"),
+    _part("channel_posts", "channel_id", "channel"),
     # --- to a catalog publish -------------------------------------------------------------------
     # REQ-2259: what a publish sent to each data product is the publish's record; it goes with it.
     _part("catalog_publish_products", "publish_id", "catalog_publish"),

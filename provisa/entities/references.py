@@ -112,15 +112,44 @@ _READ = (
 def link_read_sql(entity_name: str, domain_id: str) -> str:
     """The governed statement reading entity ``entity_name``'s links in ``domain_id``'s link
     table, one :data:`_READ` row per link, as a reader's query names that table."""
+    return _governed_read(
+        entity_name, domain_id, _READ, reference_links(), ("source_table", "raw_value")
+    )
+
+
+#: The columns of an unmatched row a steward is shown.
+UNMATCHED_READ = ("source_table", "source_column", "raw_value", "role", "hub_key", "score")
+
+
+def unmatched_read_sql(entity_name: str, domain_id: str) -> str:
+    """The governed statement reading a closed entity's unmatched rows in ``domain_id``'s link
+    table, one :data:`UNMATCHED_READ` row each."""
+    return _governed_read(
+        entity_name,
+        domain_id,
+        UNMATCHED_READ,
+        exp.EQ(this=exp.column("match"), expression=exp.Literal.string("unmatched")),
+        UNMATCHED_READ[:3],
+    )
+
+
+def _governed_read(
+    entity_name: str,
+    domain_id: str,
+    columns: Iterable[str],
+    condition: exp.Expr,
+    order: Iterable[str],
+) -> str:
+    """A reader's query of entity ``entity_name``'s rows of ``domain_id``'s link table."""
     from provisa.compiler.naming import domain_to_sql_name
     from provisa.entities.served import link_table
 
     return (
-        exp.select(*(exp.column(c) for c in _READ))
+        exp.select(*(exp.column(c) for c in columns))
         .from_(exp.table_(link_table(domain_id).alias, db=domain_to_sql_name(domain_id)))
         .where(exp.EQ(this=exp.column("entity"), expression=exp.Literal.string(entity_name)))
-        .where(reference_links())
-        .order_by(exp.column("source_table"), exp.column("raw_value"))
+        .where(condition)
+        .order_by(*(exp.column(c) for c in order))
         .sql(dialect="postgres")
     )
 

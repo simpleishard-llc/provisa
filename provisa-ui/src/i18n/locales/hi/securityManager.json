@@ -6,7 +6,8 @@
       "authentication": "प्रमाणीकरण",
       "localUsers": "स्थानीय उपयोगकर्ता",
       "secrets": "सीक्रेट",
-      "secretsService": "सीक्रेट सेवा"
+      "secretsService": "सीक्रेट सेवा",
+      "approvalHook": "अनुमोदन हुक"
     }
   }
 }

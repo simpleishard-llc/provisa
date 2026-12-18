@@ -47,6 +47,12 @@ License (https://creativecommons.org/licenses/by/3.0/); only the summed noun-tag
 competing forms are bundled. Both notices and the changes made are in
 provisa/core/data/THIRD_PARTY_NOTICES.
 
+provisa/security/data/words.txt.gz
+----------------------------------
+The English words are the entries of the lookup tables of lemminflect 0.2.3 by Brad Jascob
+(https://github.com/bjascob/LemmInflect), used under the MIT License; the licence text is in
+provisa/security/data/THIRD_PARTY_NOTICES.
+
 provisa/_encoders (compiled module)
 -----------------------------------
 provisa._encoders, Provisa's encoders compiled from Rust (rust/encoders and the encoder crates it

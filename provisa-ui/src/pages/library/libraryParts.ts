@@ -15,6 +15,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
   fetchWritableDomains,
+  type LibraryCollection,
   type LibraryDocument,
   type WritableDomains,
 } from "../../api/referenceLibrary";
@@ -116,4 +117,13 @@ export function libraryRowTexts(d: LibraryDocument, t: TFunction, language: stri
     ...d.domains.map((domain) => readerLabel(domain, t)),
     when(addedOrRefreshed(d), language),
   ];
+}
+
+/** REQ-2389: the URL parameter naming the open folder's or repository's panel. */
+export const COLLECTION_PARAM = "collection";
+
+/** Where a collection reads from, as one line. */
+export function collectionSource(c: LibraryCollection): string {
+  if (c.source_kind === "github") return c.ref ? `${c.root}@${c.ref}` : c.root;
+  return c.root ? `${c.source_id}:${c.root}` : `${c.source_id ?? ""}`;
 }

@@ -30,6 +30,7 @@ import sqlglot.expressions as exp
 from provisa.core import request_deadline
 from provisa.federation.land_guard import LandGuard
 from provisa.executor.result import QueryResult, ResultStream
+from provisa.security.redaction import note_live_credential, note_secret_value
 from provisa.federation.runtime_support import (
     close_cursor,
     open_cursor,
@@ -58,6 +59,7 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
         # urlparse does not percent-decode; a DSN encodes reserved chars in the token,
         # so decode it back before use.
         self._token = unquote(u.password or u.username or "")
+        note_secret_value("databricks_token", self._token)
         self._engine: Any = None
         from databricks import sql as dbsql
 
@@ -208,7 +210,9 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
             endpoint_url=os.environ["AWS_ENDPOINT_OVERRIDE"],
             credential={
                 "access_key_id": os.environ["AWS_ACCESS_KEY_ID"],
-                "secret_access_key": os.environ["AWS_SECRET_ACCESS_KEY"],
+                "secret_access_key": note_live_credential(
+                    "env:AWS_SECRET_ACCESS_KEY", os.environ["AWS_SECRET_ACCESS_KEY"], platform=True
+                ),
                 "account_id": os.environ["CLOUDFLARE_ACCOUNT_ID"],
             },
             uc_host=self._host,

@@ -177,14 +177,95 @@ def test_no_suite_step_fetches_the_splunk_cim_add_on():
     assert not [r for r in runs if "fetch-splunk-cim" in r]
 
 
-def test_the_lane_gets_the_splunkbase_credentials_for_that_fetch():
-    lane = next(step for step in _suite_steps() if step.get("name") == "Run lane")
-    assert {"SPLUNKBASE_USERNAME", "SPLUNKBASE_PASSWORD"} <= set(lane["env"])
-    # ... which the suite passes by name; the lane workflow inherits no secret.
-    passed = _suite_job()["secrets"]
-    assert isinstance(passed, dict)
-    for name in ("SPLUNKBASE_USERNAME", "SPLUNKBASE_PASSWORD"):
-        assert passed[name] == f"${{{{ secrets.{name} }}}}"
+def _splunk_cim_image() -> str:
+    fetch = (REPO / "scripts" / "fetch-splunk-cim.sh").read_text()
+    found = re.search(
+        r'^IMAGE="(ghcr\.io/simpleishard-llc/splunk-cim@sha256:[0-9a-f]{64})"$', fetch, re.M
+    )
+    assert found, "scripts/fetch-splunk-cim.sh pins no ghcr.io/simpleishard-llc/splunk-cim digest"
+    return found.group(1)
+
+
+def test_the_splunk_cim_add_on_comes_from_the_pinned_ghcr_image():
+    """Maintainer 2026-12-16: the add-on is 8.9.0, read from the private image the lead pushed,
+    pinned by digest; Splunkbase is not reached and its account is not needed."""
+    fetch = (REPO / "scripts" / "fetch-splunk-cim.sh").read_text()
+    assert _splunk_cim_image().endswith(
+        "@sha256:ecf4323481ae45eb0f923e63a8ff95f8a3eaff54d60b39ac1118d2a4207f06ef"
+    )
+    assert 'VERSION="8.9.0"' in fetch
+    assert 'docker cp "$CID:/splunk-cim.tgz"' in fetch
+    assert "splunkbase" not in fetch.lower()
+
+
+def test_no_workflow_reads_a_splunkbase_credential():
+    places = [*(REPO / ".github").rglob("*.yml"), REPO / "packaging" / "nixos" / "vm-guest.nix"]
+    for path in places:
+        assert "SPLUNKBASE" not in path.read_text(), path.relative_to(REPO)
+
+
+def test_the_lane_logs_in_to_ghcr_before_the_fetch():
+    """tests/conftest.py runs the fetch inside the lane's command, so the login is a step before
+    it, taken only when the cached tarball was not restored; it uses the job's own token."""
+    steps = _suite_steps()
+    names = [s.get("name") for s in steps]
+    login = next(
+        s
+        for s in steps
+        if str(s.get("uses", "")).startswith("docker/login-action")
+        and s["with"]["registry"] == "ghcr.io"
+    )
+    assert names.index(login["name"]) < names.index("Run lane")
+    assert login["with"]["password"] == "${{ github.token }}"
+    assert "inputs.splunk-cim-cache" in login["if"]
+    assert "steps.splunk-cim.outputs.cache-hit != 'true'" in login["if"]
+
+
+def test_the_suite_token_can_read_the_splunk_cim_package():
+    """A called workflow is refused at start when it asks for more than its caller gives, so the
+    grant runs down the chain: integration-suite.yml's lanes job, the suite job, and lane.yml,
+    which sets no token permissions of its own and so takes its caller's."""
+    import yaml
+
+    workflows = REPO / ".github" / "workflows"
+    read = {"contents": "read", "packages": "read"}
+    top = yaml.safe_load((workflows / "integration-suite.yml").read_text())
+    assert top["jobs"]["lanes"]["permissions"] == read
+    assert _suite_job()["permissions"] == read
+    lane = yaml.safe_load((workflows / "lane.yml").read_text())
+    assert "permissions" not in lane
+    assert "permissions" not in lane["jobs"]["lane"]
+    # Every other caller of lane.yml still hands it a token that reads the repository only.
+    for path in sorted(workflows.glob("*.yml")):
+        doc = yaml.safe_load(path.read_text())
+        for job, body in (doc.get("jobs") or {}).items():
+            if body.get("uses") != LANE or (path.name, job) == (
+                "integration-suite-lanes.yml",
+                "suite",
+            ):
+                continue
+            granted = body.get("permissions", doc.get("permissions"))
+            assert granted == {"contents": "read"}, f"{path.name}:{job} grants {granted}"
+    nixos = yaml.safe_load((workflows / "nixos.yml").read_text())
+    assert nixos["jobs"]["lane"]["permissions"]["packages"] == "read"
+
+
+def test_the_splunk_cim_cache_is_keyed_on_the_pinned_digest():
+    digest = _splunk_cim_image().split("@", 1)[1]
+    steps = _suite_steps()
+    keys = [
+        s["with"]["key"]
+        for s in steps
+        if str(s.get("uses", "")).startswith("actions/cache/") and "splunk" in s["with"]["path"]
+    ]
+    assert len(keys) == 2
+    import yaml
+
+    lane = yaml.safe_load((REPO / ".github" / "workflows" / "lane.yml").read_text())
+    assert lane["env"]["SPLUNK_CIM_DIGEST"] == digest
+    assert lane["env"]["SPLUNK_CIM_VERSION"] == "8.9.0"
+    for key in keys:
+        assert key == "splunk-cim-${{ env.SPLUNK_CIM_VERSION }}-${{ env.SPLUNK_CIM_DIGEST }}"
 
 
 def test_a_tarball_fetched_inside_the_lane_is_saved_under_the_restored_key():
@@ -210,6 +291,48 @@ def test_a_tarball_fetched_inside_the_lane_is_saved_under_the_restored_key():
     fetch = (REPO / "scripts" / "fetch-splunk-cim.sh").read_text()
     assert 'CACHE="${PROVISA_SPLUNK_CIM_CACHE:-$HOME/.cache/provisa-splunk-cim}"' in fetch
     assert restore["with"]["path"] == "~/.cache/provisa-splunk-cim"
+
+
+def test_the_code_runtimes_a_test_fetches_are_kept_between_runs():
+    """Run 49697217168: a code table's server fetched the pinned pyarrow wheel (48.8 MB) from PyPI
+    into a cache of the test's own, every run, and lost 8 tests when the download stopped at
+    13.9 MB. The suite keeps the code runtimes a test resolves (tests/code_runtimes_cache.py) by
+    their pins: restored before the lane, saved after it whatever its outcome when it fetched any,
+    under the same path and key."""
+    from tests import code_runtimes_cache
+
+    assert _suite_job()["with"]["code-runtimes-cache"] is True
+    steps = _suite_steps()
+    names = [s.get("name") for s in steps]
+    restore = steps[names.index("Restore code runtimes")]
+    fetched = steps[names.index("Code runtimes fetched")]
+    save = steps[names.index("Cache code runtimes")]
+    assert restore["uses"] == "actions/cache/restore@v4"
+    assert save["uses"] == "actions/cache/save@v4"
+    assert restore["if"] == "inputs.code-runtimes-cache"
+    path = "~/" + str(code_runtimes_cache.SHARED.relative_to(Path.home()))
+    assert restore["with"]["path"] == save["with"]["path"] == path
+    key = "code-runtimes-${{ hashFiles('provisa/runtime_deps/code_runtimes.py') }}"
+    assert restore["with"]["key"] == save["with"]["key"] == key
+    assert fetched["if"] == (
+        "always() && inputs.code-runtimes-cache && steps.code-runtimes.outputs.cache-hit != 'true'"
+    )
+    assert save["if"] == "always() && steps.code-runtimes-fetched.outputs.present == 'true'"
+    assert restore["id"] == "code-runtimes" and fetched["id"] == "code-runtimes-fetched"
+    assert names.index("Restore code runtimes") < names.index("Run lane")
+    assert names.index("Run lane") < names.index("Code runtimes fetched")
+
+
+def test_a_test_server_resolves_its_code_runtimes_into_the_kept_cache(tmp_path, monkeypatch):
+    """The cache root a test gives its server is its own; the code runtimes in it are the kept
+    ones, where a resolution of the server's lands."""
+    from tests import code_runtimes_cache
+
+    monkeypatch.setattr(code_runtimes_cache, "SHARED", tmp_path / "kept")
+    root = code_runtimes_cache.runtime_deps_cache(tmp_path / "own")
+    assert root == tmp_path / "own"
+    (root / "code" / "pyarrow").mkdir(parents=True)
+    assert (tmp_path / "kept" / "pyarrow").is_dir()
 
 
 def _job_steps(job: str) -> list[dict]:

@@ -136,7 +136,9 @@ def test_apq_cache_log_line_carries_no_redis_password(
     lines = [r.getMessage() for r in caplog.records if r.name == log.name]
     assert any(line.startswith("APQ cache initialized") for line in lines), lines
     assert all(SECRET not in line for line in lines), lines
-    assert any("redis://default@cache.internal:6379/0" in line for line in lines), lines
+    # The user part of an address is where a credential stands, so it is replaced (REQ-2087); where
+    # the cache is stays readable.
+    assert any("@cache.internal:6379/0, ttl=60s" in line for line in lines), lines
 
 
 def test_a_rate_limited_download_names_its_mirror_without_the_password(

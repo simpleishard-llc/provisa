@@ -117,7 +117,7 @@ def _audited(coro) -> None:
 
 def test_resolve_table_ids_uses_the_governance_table_map():
     """The ids recorded are the same registered_tables ids governance resolved — the ops
-    usage spine (ops_table_usage) casts each element to INTEGER, so a name would break it."""
+    usage spine (ops_table_usage) casts each element to BIGINT, so a name would break it."""
     tree = sqlglot.parse_one("SELECT * FROM sales.orders JOIN sales.customers USING (id)")
     ctx = _Ctx(table_map={"sales.orders": 7, "orders": 7, "sales.customers": 9, "customers": 9})
     assert resolve_table_ids(tree, ctx) == [7, 9]
@@ -202,6 +202,7 @@ def test_write_audit_appends_the_completed_statement(captured):
         surface="pgwire",
         role_id="analyst",
         query_text="SELECT * FROM sales.orders",
+        language="sql",
         table_ids=[7],
         started=0.0,
         model_stamp=1,
@@ -228,7 +229,9 @@ def test_the_recorded_tenant_is_the_org_that_owns_the_row(captured):
     try:
         _audited(
             write_audit(
-                PendingAudit("alice", "http", "org_admin", "SELECT 1", [], 0.0, 1, {}),
+                PendingAudit(
+                    "alice", "http", "org_admin", "SELECT 1", [], 0.0, 1, {}, language="sql"
+                ),
                 200,
                 _CapturingState(org_id="default"),
             )
@@ -251,7 +254,7 @@ def test_write_audit_refuses_to_run_without_a_tenant_database(captured):
         record_db = None
         org_id = "default"
 
-    pending = PendingAudit("alice", "pgwire", "analyst", "SELECT 1", [], 0.0, 1, {})
+    pending = PendingAudit("alice", "pgwire", "analyst", "SELECT 1", [], 0.0, 1, {}, language="sql")
     with pytest.raises(RuntimeError, match="record database"):
         _audited(write_audit(pending, 200, _NoTenant()))
     assert captured == []
@@ -328,7 +331,9 @@ def test_finalize_audit_writes_once_per_plan(captured):
     _execute_plan must not produce a second row."""
     from provisa.pgwire._pipeline import finalize_audit
 
-    plan = _plan_with_audit(PendingAudit("alice", "flight", "analyst", "SELECT 1", [], 0.0, 1, {}))
+    plan = _plan_with_audit(
+        PendingAudit("alice", "flight", "analyst", "SELECT 1", [], 0.0, 1, {}, language="sql")
+    )
 
     async def _main():
         await finalize_audit(plan, 200, _CapturingState())
@@ -440,7 +445,7 @@ def test_the_row_names_the_region_whose_data_answered(captured, region_launch):
     only what another region keeps, in place there — then that region."""
 
     region_launch(EU_US, requested="us")
-    pending = PendingAudit("alice", "pgwire", "analyst", "SELECT 1", [], 0.0, 1, {})
+    pending = PendingAudit("alice", "pgwire", "analyst", "SELECT 1", [], 0.0, 1, {}, language="sql")
     _audited(write_audit(pending, 200, _CapturingState()))
     _audited(write_audit(pending, 200, _CapturingState(), answered_in="eu"))
     assert [row["region"] for row in captured] == ["us", "eu"]

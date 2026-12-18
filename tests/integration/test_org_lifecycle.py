@@ -68,7 +68,7 @@ from provisa.core.schema_org import roles, user_role_assignments
 from provisa.transpiler.metadata_settings import CLIENT_ROLE
 from tests.integration.test_auth_integration import _FirebaseLikeProvider
 from tests.served_config import served_config
-from tests.integration.signin_tables import SIGN_IN_TABLES
+from tests.integration.signin_tables import SIGN_IN_TABLES, stamp_plane
 
 pytestmark = [pytest.mark.integration, pytest.mark.deployment_org("root")]
 
@@ -181,6 +181,7 @@ def _prepare_sync():
 
         conn.execute(text(f"SET search_path TO {_ORG_SCHEMAS['root']}"))
         org_metadata.create_all(conn, tables=[*_TENANT_TABLES, *_ROOT_EXTRA_TABLES])
+        stamp_plane(conn)
         _lay_out_query_audit_log(conn)
         conn.execute(insert(sources).values(id="provisa-admin", type="postgres"))
         conn.execute(insert(domains).values(id="meta"))
@@ -204,6 +205,7 @@ def _prepare_sync():
         org_metadata.create_all(
             conn, tables=[t for t in org_metadata.sorted_tables if t is not query_audit_log]
         )
+        stamp_plane(conn)
         _lay_out_query_audit_log(conn)
         conn.execute(insert(domains).values(id="acmeonlydomain"))
         for role_id, caps in _SEEDED_ROLE_CAPS.items():
@@ -226,6 +228,7 @@ def _prepare_sync():
 
         conn.execute(text(f"SET search_path TO {_ORG_SCHEMAS['sandbox']}"))
         org_metadata.create_all(conn, tables=_TENANT_TABLES)
+        stamp_plane(conn)
         _lay_out_query_audit_log(conn)
         for role_id, caps in _SEEDED_ROLE_CAPS.items():
             conn.execute(

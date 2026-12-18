@@ -35,6 +35,8 @@ vi.mock("../hooks/useAdminOpsQueries", async (importOriginal) => ({
   useCreateScheduledTask: () => ({ createScheduledTask: createSpy }),
   useUpdateScheduledTask: () => ({ updateScheduledTask: updateSpy }),
   useDeleteScheduledTask: () => ({ deleteScheduledTask: deleteSpy }),
+  // The load view under the list has a test of its own (TriggerLoad.test.tsx).
+  useTriggerLoad: () => ({ load: null, loading: false, error: undefined }),
 }));
 
 // The embedded columns under the list have a test of their own (TextEmbeddings.test.tsx).

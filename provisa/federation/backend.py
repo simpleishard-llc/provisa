@@ -23,6 +23,7 @@ every Trino reference inside the Trino engine's own instance and out of the gene
 from __future__ import annotations
 
 from provisa.core.read_refusal import ReadRefused
+from provisa.core.secrets import note_entered
 from provisa.core.session_time_zone import carrying_zone
 import asyncio
 import logging
@@ -30,6 +31,7 @@ import re
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
+from provisa.security import redaction
 from provisa.transpiler.bind_style import DIALECT, BindStyle, BoundStatement
 
 if TYPE_CHECKING:
@@ -126,6 +128,8 @@ class EngineBackend:
     #: REQ-1448, REQ-2073, REQ-2403: whether the engine starts and stops apart from this process
     #: and loses its catalogs with it (``coordinator_start``): a read makes sure it serves first.
     starts_apart = False
+    #: The dialect :attr:`dialect` looked up, once it has.
+    _dialect: str | None = None
 
     def __init__(self, engine: FederationEngine) -> None:
         self.engine = engine
@@ -153,7 +157,10 @@ class EngineBackend:
     def dialect(self) -> str:
         """The physical SQL dialect the engine speaks (transpile target), from
         ``source_registry.engine_dialect`` over its native store (the engine name when it has
-        none). An engine whose product has no sqlglot dialect is refused by name."""
+        none). An engine whose product has no sqlglot dialect is refused by name. Looked up once:
+        the lookup loads sqlglot's dialect modules each time, on every statement's path."""
+        if self._dialect is not None:
+            return self._dialect
         from provisa.core.source_registry import engine_dialect
 
         store = self.engine_kind
@@ -163,6 +170,7 @@ class EngineBackend:
                 f"federation engine {self.engine.name!r} (native store {store!r}) has no "
                 "sqlglot dialect; its SQL cannot be transpiled"
             )
+        self._dialect = dialect
         return dialect
 
     def statement(self, pg_sql: str) -> exp.Expr:
@@ -1197,6 +1205,21 @@ class EngineBackend:
             f"live ENGINE-terminal execution for engine {self.engine.name!r} is not wired"
         )
 
+    def lends(self, state: Any, statement: BoundStatement) -> bool:
+        """REQ-2404: whether ``statement`` is read on a connection lent as a direct PostgreSQL
+        source's is (:meth:`lent_read`), which the compiled adapter can be lent too. Only
+        PostgreSQL's engine lends one."""
+        del state, statement
+        return False
+
+    def lent_read(self, state: Any, statement: BoundStatement) -> Any:
+        """REQ-2404: ``statement`` (one :meth:`lends`) as a ``DirectResultStream``."""
+        raise NotImplementedError(f"engine {self.engine.name!r} lends no connection")
+
+    def lent_pool(self, state: Any) -> Any:
+        """REQ-2404: the ``PostgreSQLDriver`` whose lender lends a read's connections."""
+        raise NotImplementedError(f"engine {self.engine.name!r} lends no connection")
+
     def describe_sync(self, state: Any, statement: BoundStatement) -> ResultStream | None:
         """Describe a statement's result shape without running it (REQ-589). ``None``: this
         engine has no describe-without-running (Trino, the Arrow warehouse engines — the pgwire
@@ -1804,7 +1827,17 @@ class TrinoBackend(EngineBackend):
             named = attach_type(source, self.engine)
             if named is not None:
                 source = attach_view(source, named)
-            catalog.create_catalog(conn, source, resolved_password, catalog_name=catalog_name)
+            with redaction.held_for(self._opened_with(source.id, catalog_name)):
+                note_entered(
+                    {"username": source.username, "password": resolved_password}, stored=True
+                )
+                catalog.create_catalog(conn, source, resolved_password, catalog_name=catalog_name)
+
+    @staticmethod
+    def _opened_with(source_id: str, catalog_name: str | None) -> tuple[str, str, str | None]:
+        """What central redaction knows the credentials of a source's catalog by: the coordinator
+        signs in with them, and may name them, for as long as the catalog stands (REQ-2087)."""
+        return ("trino catalog", source_id, catalog_name)
 
     def drop_source(self, state: Any, source_id: str, catalog_name: str | None = None) -> None:
         with self._provisioning_conn(state) as conn:
@@ -1812,6 +1845,7 @@ class TrinoBackend(EngineBackend):
                 from provisa.core import catalog
 
                 catalog.drop_catalog(conn, source_id, catalog_name=catalog_name)
+                redaction.release(self._opened_with(source_id, catalog_name))
 
     def analyze(
         self, state: Any, source: Any, tables: list, catalog_name: str | None = None

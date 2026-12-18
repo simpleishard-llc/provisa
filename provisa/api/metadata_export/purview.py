@@ -55,6 +55,7 @@ from provisa.api.metadata_export.atlas import PURVIEW_SCOPE, AtlasExport
 from provisa.api.metadata_export.provider import AssetError, AssetRefStub, PublishResult
 from provisa.api.metadata_export.registry import register_provider
 from provisa.security import sandbox_egress  # REQ-2006: held to public destinations
+from provisa.security.redaction import note_token_answer
 
 if TYPE_CHECKING:
     from provisa.api.metadata_export.model import (
@@ -222,7 +223,9 @@ class PurviewExport(AtlasExport):  # REQ-2118
             },
         )
         response.raise_for_status()
-        return response.json()["access_token"]
+        answered = response.json()
+        note_token_answer(answered, f"export {self._config.id}")
+        return answered["access_token"]
 
     async def publish(self, snapshot: "MetadataSnapshot") -> PublishResult:
         result = await super().publish(snapshot)

@@ -175,6 +175,10 @@ class IsolatedServer:
     """Manages one isolated Provisa server subprocess. ``start()`` blocks until the
     HTTP /health (and, if requested, the Arrow Flight port) is reachable."""
 
+    # A command the server's command is started under, which then becomes it (``exec``): the
+    # benchmarks start the server inside its cgroup with it, so no process of it begins outside.
+    launch_prefix: tuple[str, ...] = ()
+
     def __init__(
         self,
         org_id: str,
@@ -357,6 +361,7 @@ class IsolatedServer:
         )
         self._proc = subprocess.Popen(
             [
+                *self.launch_prefix,
                 sys.executable,
                 "-m",
                 "uvicorn",

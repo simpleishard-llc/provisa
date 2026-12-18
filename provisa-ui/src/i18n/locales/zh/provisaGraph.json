@@ -34,6 +34,8 @@
     "overCapDomains": "选择域",
     "overCapFilter": "筛选",
     "includeParameterized": "包含参数化表",
-    "parameterizedHidden": "已隐藏的参数化表：{{n}}"
+    "parameterizedHidden": "已隐藏的参数化表：{{n}}",
+    "includeViews": "包含视图",
+    "viewsHidden": "已隐藏的视图：{{n}}"
   }
 }

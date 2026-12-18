@@ -247,7 +247,21 @@ def test_postgresql_engine_is_told_as_set_local(on_zone):
     connection = MagicMock()
     pg_runtime._tell_zone(connection, "SELECT 1")
     cursor = connection.cursor.return_value.__enter__.return_value
-    cursor.execute.assert_called_once_with("SELECT set_config('TimeZone', %s, true)", ("FOO5BAR",))
+    cursor.execute.assert_called_once_with(
+        "SELECT set_config('TimeZone', %s, %s)", ("FOO5BAR", True)
+    )
+
+
+@pytest.mark.parametrize("on_zone", [_RULED], indirect=True)
+def test_postgresql_engine_tells_a_read_with_no_transaction_for_its_session(on_zone):
+    """A read that is its own transaction (``local`` false) is told for the session; the wipe that
+    gives its connection back resets it."""
+    connection = MagicMock()
+    pg_runtime._tell_zone(connection, "SELECT 1", local=False)
+    cursor = connection.cursor.return_value.__enter__.return_value
+    cursor.execute.assert_called_once_with(
+        "SELECT set_config('TimeZone', %s, %s)", ("FOO5BAR", False)
+    )
 
 
 @pytest.fixture

@@ -54,6 +54,7 @@ from provisa.core.schema_admin import metadata as admin_metadata
 from provisa.core.schema_org import metadata as org_metadata
 from provisa.core.schema_org import domains, roles, sources
 from tests.served_config import served_config
+from tests.integration.signin_tables import stamp_plane
 
 # The middleware here is built without the wiring, so it serves its own default org, root; the app
 # serves root as its own org to match (REQ-1266) -- every request reads that org's runtime.
@@ -130,6 +131,7 @@ def _prepare_sync():
         conn.execute(text(f'CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA "{pgvector.SCHEMA}"'))
         conn.execute(text(f"SET search_path TO {_TENANT_SCHEMA}"))
         org_metadata.create_all(conn)
+        stamp_plane(conn)
         # schema.sql seeds org_admin/analyst/platform_admin per org; provisioning is stubbed here, so
         # the FK targets for user_role_assignments have to exist up front. The bootstrap claim
         # grants platform_admin as well as org_admin (REQ-1297).

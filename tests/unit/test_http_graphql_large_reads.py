@@ -351,10 +351,14 @@ def test_a_client_that_leaves_part_way_ends_the_statement(server, records):
     assert _ask(server, "{ zones { id } }", role="reader").status == 200
 
 
-@pytest.mark.parametrize("at", [10, _STREAM_BATCH_ROWS + 30_000], ids=["first", "part way"])
+@pytest.mark.parametrize(
+    "at",
+    [10, _STREAM_BATCH_ROWS + 500, _STREAM_BATCH_ROWS + 30_000],
+    ids=["first", "after the first batch, nothing sent", "part way"],
+)
 def test_a_read_that_fails_at_a_row_ends_as_pythons_does(server, records, at):
-    """Before anything is sent the request fails; past it the list ends at its last whole row and
-    the answer says why (REQ-2399)."""
+    """Before the first batch of rows is read the request fails; past it the list ends at its last
+    whole row and the answer says why (REQ-2399), whether or not any of it was sent yet."""
     query = "{ brittle(order_by: {id: asc}) { id part } zones(order_by: {id: asc}) { id } }"
     _kept(server, query, role="reader")
     with psycopg.connect(_dsn(server), autocommit=True) as conn:

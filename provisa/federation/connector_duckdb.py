@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from provisa.compiler.naming import attach_catalog, engine_attach_name
 from provisa.core import engine_memory
+from provisa.core.clickhouse_native_port import native_port
 from provisa.federation.connector_base import (
     Capability,
     Connector,
@@ -60,6 +61,7 @@ from provisa.federation.pg_quoting import (
     pg_lit,
 )
 from provisa.federation.sql_nodes import table_function
+from provisa.security.redaction import note_live_credential
 
 if TYPE_CHECKING:
     from provisa.core.models import Source
@@ -634,9 +636,9 @@ class DuckDBMssqlConnector(_DuckDBExtensionConnector):  # REQ-899
                 "attach": attach(dsn, alias, attach_option("TYPE", "mssql")),
                 "raw_alias": alias,
             }
-        from provisa.core.secrets import resolve_secrets
+        from provisa.core.secrets import resolve_secret_fields
 
-        hints = {k: resolve_secrets(v) for k, v in source.federation_hints.items()}
+        hints = resolve_secret_fields(source.federation_hints)
         secret = f"az_{source.id}"
         if hints.get("tenant_id") and hints.get("client_id") and hints.get("client_secret"):
             provider: list[tuple[str, Any]] = [
@@ -1101,8 +1103,10 @@ class PgClickHouseFdwConnector(Connector):  # REQ-1870
     bundled+built into provisa_pg_ext (scripts/ci/build_pg_extensions.sh), unlike the
     operator-installed FDWs (oracle_fdw, mongo_fdw candidate). The source's port is ClickHouse's
     HTTP port (as for the native driver and DuckDBClickHouseConnector), so the attach uses
-    pg_clickhouse's http driver; ``secure`` in federation_hints selects TLS, stated outright
-    because pg_clickhouse would infer it only from the default TLS ports.
+    pg_clickhouse's http driver there, unless the source declares ``federation_hints.native_port``
+    (issue #432): then the binary driver at that port, which keeps its connections where the http
+    driver opens one per remote statement. ``secure`` in federation_hints selects TLS, stated
+    outright because pg_clickhouse would infer it only from the default TLS ports.
     """
 
     engine = "postgres"
@@ -1128,7 +1132,14 @@ class PgClickHouseFdwConnector(Connector):  # REQ-1870
         local_schema = engine_attach_name("ch", attach_catalog(source))
         remote_database = source.database or source.federation_hints.get("database") or "default"
         secure = str(source.federation_hints.get("secure", "")).lower() in ("1", "true", "yes")
-        port = source.port or (8443 if secure else 8123)
+        # Issue #432: a declared native port takes the binary driver, which keeps its connections;
+        # the http driver opens one per remote statement, so a per-row subquery under concurrency
+        # can exhaust the engine's local ports (REQ-1870, amended 2026-12-15).
+        declared_native = native_port(source.federation_hints)
+        if declared_native is not None:
+            driver, port = "binary", declared_native
+        else:
+            driver, port = "http", source.port or (8443 if secure else 8123)
         return {
             "attach_ddl": [
                 "CREATE EXTENSION IF NOT EXISTS pg_clickhouse",
@@ -1136,7 +1147,7 @@ class PgClickHouseFdwConnector(Connector):  # REQ-1870
                     server,
                     "clickhouse_fdw",
                     [
-                        ("driver", "http"),
+                        ("driver", driver),
                         ("host", source.host),
                         ("port", port),
                         ("secure", "on" if secure else "off"),
@@ -1820,6 +1831,7 @@ def _resolve_biglake_metadata_location(source: Source) -> str:
     else:
         credentials, _ = google.auth.default(scopes=scopes)
     credentials.refresh(google.auth.transport.requests.Request())
+    note_live_credential("cloud_token", credentials.token, holder=f"biglake {source.id}")
 
     # BigLake Metastore's Iceberg REST Catalog implements the Apache Iceberg REST spec's
     # LoadTable endpoint; the response's "metadata-location" is the table's current metadata pointer.

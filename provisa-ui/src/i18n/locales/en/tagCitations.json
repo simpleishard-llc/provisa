@@ -35,6 +35,8 @@
     "citationsLabel": "Citation",
     "neededForCoverage": "Required",
     "definitionLabel": "Definition source",
-    "definitionDesc": "The document and section that define this tag. A citation for one assignment goes on that assignment."
+    "definitionDesc": "The document and section that define this tag. A citation for one assignment goes on that assignment.",
+    "definedLoading": "Loading the sections that define it…",
+    "definedNone": "No document section defines it yet"
   }
 }

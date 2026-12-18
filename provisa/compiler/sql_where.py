@@ -270,6 +270,13 @@ def decimal_digits(val: str) -> Decimal:
     return exact
 
 
+def timestamp_text(val: str) -> str:
+    """``val`` as a timestamp compared with a column of a timestamp type is bound: ISO 8601's 'T'
+    separator is not accepted by every engine's text-to-timestamp cast, so a space stands in its
+    place. PostgreSQL reads the two alike."""
+    return _ISO_T_SEPARATOR_RE.sub(r"\1 ", val)
+
+
 @dataclass(frozen=True)
 class ExactDecimal:
     """How a filter value of a sized numeric column is read (``ValueRead``)."""
@@ -282,11 +289,10 @@ class ExactDecimal:
 
 @dataclass(frozen=True)
 class TimestampText:
-    """How a filter value of a timestamp column is read (``ValueRead``): ISO 8601's 'T' separator
-    is not accepted by every engine's text-to-timestamp cast."""
+    """How a filter value of a timestamp column is read (``ValueRead``): :func:`timestamp_text`."""
 
     def __call__(self, value: Any) -> Any:
-        return _ISO_T_SEPARATOR_RE.sub(r"\1 ", value) if isinstance(value, str) else value
+        return timestamp_text(value) if isinstance(value, str) else value
 
 
 def _value_read(data_type: str | None, cast_type: exp.DataType | None) -> ValueRead | None:
@@ -308,16 +314,22 @@ def _comparison_value(
     collector: ParamCollector,
     cast_type: exp.DataType | None,
     read: ValueRead | None,
+    typed: bool = False,
 ) -> exp.Expr:
     """What a comparison value is compared as: bound as ``read`` makes it, and cast to
-    ``cast_type`` when it is text for a typed column; one with neither, as
-    ``_timestamp_literal_or_param`` reads it. A value already written as an expression (a money's
-    amount, ``_money_amount``) is compared as it is."""
+    ``cast_type`` when it is text for a typed column, else bound as it is. ``typed``: the column's
+    type is registered. A value already written as an expression (a money's amount,
+    ``_money_amount``) is compared as it is.
+
+    REQ-1877 (amended 2026-12-14, DATES, TIMESTAMPS AND UUIDS ARE VALUES TOO): an ISO date,
+    timestamp or UUID is bound as its column's own type, like any other value, so statements that
+    differ only in it are one. Only text compared with a column of no registered type is read
+    as ``_timestamp_literal_or_param`` reads it: an ISO date is written into the statement."""
     if isinstance(val, exp.Expr):
         return val
     if cast_type is not None and isinstance(val, str):
         return exp.Cast(this=param(collector, val, read), to=cast_type.copy())
-    if read is not None:
+    if read is not None or typed:
         return param(collector, val, read)
     return _timestamp_literal_or_param(val, collector)
 
@@ -653,7 +665,7 @@ def _compile_column_filter(
             )
             parts.append(_COMPARISONS[op](this=column.copy(), expression=value))
         elif op in _COMPARISONS:
-            rhs = _comparison_value(val, collector, cast_type, read)
+            rhs = _comparison_value(val, collector, cast_type, read, data_type is not None)
             parts.append(_COMPARISONS[op](this=column.copy(), expression=rhs))
         elif op in ("in", "nin") and not val:
             # REQ-2398: of no value, IN keeps no row and NOT IN every row, a null column's too

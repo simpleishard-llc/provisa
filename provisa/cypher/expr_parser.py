@@ -562,6 +562,13 @@ def _parse_cached(text: str) -> CypherExpr:
         result = _GRAMMAR.parse_string(text, parse_all=True)
     except pp.ParseBaseException as exc:  # noqa: BLE001 — normalize to our error type
         raise CypherExprParseError(f"cannot parse Cypher expression {text!r}: {exc}") from exc
+    finally:
+        # REQ-2149: the packrat cache keeps each failed alternative's exception, and one raised
+        # again from it takes the frames it passes through, the caller's included (a request's,
+        # holding its surface and so a whole model). Its entries answer only this text, which
+        # the lru_cache above answers from now on, so it is emptied as the parse ends rather
+        # than at the next one's start.
+        pp.ParserElement.reset_cache()
     from provisa.cypher.parser import subquery_statement
 
     expr = _e(result[0])

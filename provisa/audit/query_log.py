@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 
     from provisa.core.database import Database
     from provisa.encryption import EncryptionService
+    from provisa.security.redaction import StatementLanguage
 
 AUDIT_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS query_audit_log (
@@ -142,7 +143,7 @@ def _names_of(tables: Sequence[dict]) -> tuple[dict[str, str], dict[tuple[str, .
         if len(_named) >= _NAMED_LISTS:
             # Lists of models no longer served; the ones in use are indexed again on next use.
             _named.clear()
-        _named[id(tables)] = (tables, by_id, statements)
+        identity_caches.keep(_named, tables, (tables, by_id, statements))
     return by_id, statements
 
 
@@ -174,8 +175,10 @@ async def log_query(  # REQ-074, REQ-689
     user_id: str,
     role_id: str,
     query_text: str,
+    # The language query_text is written in (redact_statement).
+    language: StatementLanguage,
     # registered_tables ids (ints) from the pipeline; the ops_table_usage view casts each
-    # element to INTEGER. Sequence keeps older str-keyed callers (tests, fixtures) type-clean.
+    # element to BIGINT. Sequence keeps older str-keyed callers (tests, fixtures) type-clean.
     table_ids: Sequence[int | str],
     # Each of table_ids' tables by its qualified name, in the same order (qualified_table_names).
     table_names: Sequence[str],
@@ -201,9 +204,9 @@ async def log_query(  # REQ-074, REQ-689
             "each id is named, in the same order"
         )
     # REQ-2087: redacted before it is hashed or encrypted, as the batch writer does.
-    from provisa.security.redaction import redact
+    from provisa.security.redaction import redact_statement
 
-    query_text = redact(query_text, tenant_id)
+    query_text = redact_statement(query_text, tenant_id, language)
     query_hash = hashlib.sha256(query_text.encode()).hexdigest()
     query_text_enc = encryption.encrypt(query_text.encode("utf-8"))
     async with pool.acquire() as conn:

@@ -52,6 +52,8 @@ one plan takes every slot from one :class:`ModelView`:
   the default row limit and the security mode. Neither moves the schema generation when it
   changes, so a plan built under the old value would otherwise answer until evicted.
 - there is no time expiry: the rules above are the invalidation.
+- a rebuild lets go of the plans of the model it replaces, each of which holds that model, and a
+  statement still running on that model keeps none after it (REQ-2149).
 - nothing is kept while a schema rebuild is in progress, or when the generation moved between the
   lookup and the keep: the state the plan read was changing.
 - requests that miss on one key at the same time, under the same versions and objects, build it
@@ -60,7 +62,7 @@ one plan takes every slot from one :class:`ModelView`:
 What a stage must not keep (a write, a statement that runs a registered command, an approval-hook
 deployment) is that stage's own rule, applied before it calls :meth:`PlanSlot.keep`."""
 
-# Requirements: REQ-1877, REQ-2403, REQ-2404
+# Requirements: REQ-1877, REQ-2149, REQ-2403, REQ-2404
 
 from __future__ import annotations
 
@@ -253,11 +255,15 @@ class ModelView:
 
     def may_keep(self) -> bool:
         """Whether what is built from this view is what a later request would build."""
+        runtime = acting_runtime(self.state)
         return (
             not self.store.closed
             and not self.rebuilding
             and not _rebuild_in_progress()
             and self.in_force()
+            # REQ-2149: a statement a rebuild overtook keeps nothing: its plan would answer no
+            # later request and hold the replaced model whole.
+            and (runtime is self.state or runtime.reads_in_force)
         )
 
     def in_force(self) -> bool:

@@ -175,7 +175,7 @@ test("the admin UI sets up the bench API in the manifest's console steps, and it
     "Reads card-paid trips only.",
     "Type the description",
   );
-  await panel.getByRole("textbox", { name: /Domain Access/i }).click();
+  await panel.getByRole("combobox", { name: /Domain Access/i }).click();
   await ui.pickOption(
     page.getByRole("option", { name: "tlc", exact: true }).first(),
     "Pick the domain tlc",

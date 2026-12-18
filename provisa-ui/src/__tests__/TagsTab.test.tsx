@@ -207,7 +207,7 @@ async function pickPolicy(testid: string, label: string) {
 
 // The Allowed Domains field's MultiSelect: its options are in the listbox its input names.
 function pickDomain(id: string) {
-  const input = within(screen.getByTestId("tags-allowed-domains")).getByRole("textbox");
+  const input = within(screen.getByTestId("tags-allowed-domains")).getByRole("combobox");
   fireEvent.click(input);
   const listbox = document.getElementById(input.getAttribute("aria-controls") as string);
   const option = [...(listbox as HTMLElement).querySelectorAll("*")].find(

@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from provisa.fakes.digest import fingerprint
+from provisa.security.redaction import note_live_credential
 
 if TYPE_CHECKING:
     from provisa.core.database import Database
@@ -64,6 +65,7 @@ def ensure(db: "Database") -> bytes:
         deployment_settings.create(db, SETTING, sealed, updated_by="platform")
         held = settings_registry.stored_value(SETTING)
     assert held is not None  # stored above, by this process or another
+    note_live_credential("fake_key", held, platform=True)
     # This process runs on the key from here on: a key created at this first start is the value it
     # booted on, not a restart pending.
     settings_registry.adopt_created(SETTING)

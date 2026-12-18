@@ -92,7 +92,10 @@ async def _close(app_mod) -> None:
 
 
 def main() -> None:
+    from provisa.observability.redaction_otel import install_on_every_handler
+
     logging.basicConfig(level=logging.WARNING)
+    install_on_every_handler()  # REQ-2087: from the first line, before boot installs it again
     asyncio.run(boot())
 
 

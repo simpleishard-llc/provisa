@@ -389,6 +389,9 @@ _USED: dict[type, Any] = {
 }
 
 
+_PLAIN: dict[type, Any] = {used: plain for plain, used in _USED.items()}
+
+
 def _with_use(value: Any, use: ValueUse) -> Any:  # noqa: ANN401 -- a str, int, float or Decimal
     used = _USED[type(value)](value)
     used.use = use
@@ -419,8 +422,8 @@ def value_as_given(_variable: str | None, value: Any) -> Any:  # noqa: ANN401 --
 
 
 def same_use(value: Any, read: Any) -> Any:  # noqa: ANN401 -- a value and what it spells
-    """``read`` in the place of ``value``, which spells it: binding it binds ``value``. For a
-    reading that is the same for every value the statement is kept for."""
+    """``read`` in the place of ``value``, which spells it: binding it binds ``read`` as the use of
+    ``value``. For a reading that is the same for every value the statement is kept for."""
     return _with_use(read, value.use) if isinstance(value, _Used) else read
 
 
@@ -448,7 +451,9 @@ class ParamCollector:
         statement binds another request's value by the same step (REQ-1877); None: as given."""
         if isinstance(value, _Used):
             value.use.bound, value.use.read = True, read
-            value = value.use.value if type(value) is not _UsedDecimal else Decimal(value)
+            # What the compiler made of the value (``same_use``: a decimal its digits spell), as a
+            # plain value.
+            value = _PLAIN[type(value)](value)
         if read is not None:
             self._reads.append((len(self._params), read))
             value = read(value)

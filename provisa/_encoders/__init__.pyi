@@ -18,6 +18,7 @@ from . import grpc as grpc
 from . import http_graphql as http_graphql
 from . import json as json
 from . import listener as listener
+from . import mysqlexec as mysqlexec
 from . import pgexec as pgexec
 from . import pgwire as pgwire
 from . import plans as plans

@@ -131,7 +131,7 @@ async def test_the_registry_is_told_what_the_refresh_did(
     registry = _Registry()
     marking = RegistryMarking(registry, control_plane.org(), control_plane.org(holds="state"))
     mv = _gold()
-    assert marking.started(mv)() is False
+    assert await marking.started(mv)() is False
     await marking(mv)(change)
     assert registry.calls == [call]
 
@@ -147,7 +147,7 @@ async def test_a_view_marked_refreshed_is_read_as_fresh(control_plane, region_la
     assert mv.status != MVStatus.FRESH
     region_launch(EU_US, requested="eu")
     marking = RegistryMarking(registry, control_plane.org(), control_plane.org(holds="state"))
-    marking.started(mv)()
+    await marking.started(mv)()
     await marking(mv)(("replace", {"rows": 5, "landed": "x"}))
     assert mv.status == MVStatus.FRESH and mv.row_count == 5
     assert registry.get_fresh() == [mv]
@@ -182,7 +182,7 @@ async def test_a_build_the_loop_records_outlasts_the_regions_sweep(control_plane
     region_launch(EU_US, requested="eu")
     model, state = control_plane.org(), control_plane.org(holds="state")
     marking, mv = RegistryMarking(MVRegistry(), model, state), _gold()
-    marking.started(mv)()
+    await marking.started(mv)()
     await marking(mv)(("replace", {"rows": 5, "landed": "x"}))
     await prune_state_parts(model, state)
     async with state.acquire() as conn:
@@ -204,15 +204,15 @@ async def test_a_view_redefined_while_the_loop_builds_it_is_not_fresh(control_pl
     marking = RegistryMarking(registry, control_plane.org(), control_plane.org(holds="state"))
     landed = ("replace", {"rows": 5, "landed": "x"})
 
-    assert marking.started(mv)() is False  # nothing is held yet
+    assert await marking.started(mv)() is False  # nothing is held yet
     mv.semantic_sql = "SELECT 2 AS x"
     await marking(mv)(landed)
     assert mv.status == MVStatus.STALE
 
-    assert marking.started(mv)() is True
+    assert await marking.started(mv)() is True
     await marking(mv)(landed)
     assert mv.status == MVStatus.FRESH
-    assert marking.started(mv)() is False
+    assert await marking.started(mv)() is False
 
 
 @pytest.mark.parametrize("another", [True, False])
@@ -230,6 +230,10 @@ async def test_rows_of_another_definition_are_built_whole_by_the_loop(control_pl
         up = await queue.post_event(conn, source_table="mv.silver", event_type="replace")
         await queue.fan_out(conn, up, ["mv.gold"])
         view = _view(db, generate, [])
-        view._on_started = lambda: another
+
+        async def told() -> bool:
+            return another
+
+        view._on_started = told
         await view.process_pending(conn)
     assert forced == [another]
