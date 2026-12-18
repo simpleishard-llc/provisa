@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 9c8d7753-3aa4-47ff-bb82-3c4a9d221d51
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """The macOS installer's UI build runs with an explicit Node heap.
 
 `npm run build` is `tsc -b && vite build`. On the macos-15-arm64 runner (7 GB RAM) Node's
