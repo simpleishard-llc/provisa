@@ -205,9 +205,21 @@ def test_relationship_names_are_identifiers() -> None:
     def relations(table: str, name: str) -> Hop | None:
         return Hop("s.orders", [("id", "cust id")]) if name == "orders" else None
 
-    rule = bool_expr_to_sql({"orders": {"total": {"_gt": 5}}}, table="s.c", relations=relations)
+    rule = bool_expr_to_sql(
+        {"orders": {"total": {"_gt": 5}}}, table="s.c", row="c", relations=relations
+    )
     tree = _parsed(rule)
     assert any(c.name == "cust id" for c in tree.find_all(exp.Column))
+
+
+def test_a_relationship_filter_with_no_row_to_join_is_refused() -> None:
+    """REQ-263: the row's side is always qualified; a bare one would be read of the related table."""
+
+    def relations(table: str, name: str) -> Hop | None:
+        return Hop("s.orders", [("id", "cust_id")]) if name == "orders" else None
+
+    with pytest.raises(ValueError, match="names no row to join"):
+        bool_expr_to_sql({"orders": {"total": {"_gt": 5}}}, table="s.c", relations=relations)
 
 
 def test_numbers_booleans_and_null_are_typed_literals() -> None:
