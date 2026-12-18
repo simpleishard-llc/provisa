@@ -13,10 +13,12 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same ref supersedes the run before it.
+# A newer push to the same ref supersedes the run before it, except on main and release/*: every
+# landing pushes main, so cancelling there left no finished main run to compare a branch against.
+# There a running run finishes and GitHub keeps only the newest waiting one.
 concurrency:
   group: ui-unit-tests-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release/') }}
 
 jobs:
   # The type check, lint and the generated-page checks, beside the vitest shards. It also lists
