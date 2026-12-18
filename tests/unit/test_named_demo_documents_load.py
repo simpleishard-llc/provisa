@@ -36,9 +36,32 @@ _SHIPPING = sorted(
 
 
 def test_the_demos_shipping_documents_are_found():
-    assert {"agentdata", "churn", "churnprod", "quality", "starthere", "storefront"} <= set(
-        _SHIPPING
-    )
+    # The demos given their context in lead/reports/demo-context-review.md J2 to J5.
+    assert {
+        "affirmation",
+        "agentdata",
+        "banksecrecy",
+        "churn",
+        "churnprod",
+        "cloudpolicy",
+        "dataroom",
+        "datavault",
+        "files",
+        "groupexposure",
+        "hasuramigration",
+        "insider",
+        "profiling",
+        "provisioning",
+        "quality",
+        "retail",
+        "reviews",
+        "sonnets",
+        "starthere",
+        "storefront",
+        "streaming",
+        "weblogs",
+        "worldcup",
+    } <= set(_SHIPPING)
 
 
 @pytest.mark.asyncio
