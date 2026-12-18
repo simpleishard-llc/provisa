@@ -18,7 +18,7 @@ the engine would read such a name of the client's relation around the rule; qual
 fails every read. Either way the rule is refused where it is applied, reads and writes alike
 (REQ-039, REQ-1676, REQ-263)."""
 
-# Requirements: REQ-039, REQ-1676, REQ-263
+# Requirements: REQ-039, REQ-1676, REQ-263, REQ-151
 
 from __future__ import annotations
 
@@ -219,6 +219,97 @@ async def test_a_name_folded_past_the_listed_column_is_refused(monkeypatch, mode
     rule = SHAPES["derived table, listed"].format(name="d.FareAmt")
     with pytest.raises(RuleNameUnanswered, match="no such column"):
         await source._physical(monkeypatch, _CORRELATED, rule)
+
+
+# --- the row read through a derived table: a path column (REQ-151) --------------------------------
+
+#: trips stores ``TripFare`` (served as ``trip_fare``) and registers ``tag`` at ``doc.tag``, so its
+#: governed relation reads it through a derived table standing in for it as stored. The rule
+#: correlates each shape's ``d`` with the row's ``TripFare``: trip 2 alone, whose fare is its
+#: cell's and over 15. zones, the client's relation, stores ``TripFare`` too: read past the derived
+#: table, a row name answers zone 2 nothing.
+_PATH_REGISTERED = {
+    "trips": [("id", "integer"), ("TripFare", "integer"), ("doc", "json"), ("tag", "varchar")],
+    "zones": [("id", "integer"), ("TripFare", "integer")],
+    "cells": [("id", "integer"), ("FareAmt", "integer")],
+}
+_PATH_DUCKDB = """
+CREATE SCHEMA s;
+CREATE TABLE s.trips(id INT, "TripFare" INT, doc JSON);
+INSERT INTO s.trips VALUES (1, 10, '{"tag": "a"}'), (2, 20, '{"tag": "b"}');
+CREATE TABLE s.zones(id INT, "TripFare" INT);
+INSERT INTO s.zones VALUES (1, 0), (2, 0);
+CREATE TABLE s.cells(id INT, "FareAmt" INT);
+INSERT INTO s.cells VALUES (1, 10), (2, 20);
+"""
+_PATH_PG_TABLES = {
+    "s.trips": [
+        {"id": 1, "TripFare": 10, "doc": {"tag": "a"}},
+        {"id": 2, "TripFare": 20, "doc": {"tag": "b"}},
+    ],
+    "s.zones": [{"id": 1, "TripFare": 0}, {"id": 2, "TripFare": 0}],
+    "s.cells": [{"id": 1, "FareAmt": 10}, {"id": 2, "FareAmt": 20}],
+}
+#: The row's ``TripFare`` as the rule names it: qualified by its table's name, or bare. Bare, a
+#: shape reading trips itself (``t2``, joined on the cell's id) answers it, as SQL binds the name:
+#: the same fare, read of the rule's own relation through its derived table, never of zones.
+_ROW_SAID = {"qualified row": 'trips."TripFare"', "bare row": '"TripFare"'}
+
+
+def _with_path(served):
+    """The model of :data:`_PATH_REGISTERED` on a PostgreSQL source, trips' ``tag`` at
+    ``doc.tag`` and ``TripFare`` served under the SQL convention's name, as the compilation
+    context records it (``context.physical_to_sql``)."""
+    import dataclasses
+
+    from provisa.compiler.naming import apply_sql_name
+
+    def wrapped(rule, mask):
+        state = served(rule, mask)
+        context = state.contexts["analyst"]
+        context.physical_to_sql[(1, "TripFare")] = apply_sql_name("TripFare")
+        for key, meta in list(context.tables.items()):
+            context.tables[key] = dataclasses.replace(meta, source_type="postgresql")
+        for table in state.tables:
+            for column in table["columns"]:
+                column["visible_to"] = ["analyst"]
+                if (table["table_name"], column["column_name"]) == ("trips", "tag"):
+                    column["path"] = "doc.tag"
+        return state
+
+    return wrapped
+
+
+@pytest.fixture
+def path_model(monkeypatch):
+    monkeypatch.setattr(source, "_REGISTERED", _PATH_REGISTERED)
+    monkeypatch.setattr(source, "_served", _with_path(source._served))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("shape", "said", "row"),
+    [
+        pytest.param(shape, said, row, id=f"{shape}-{held}-{form}")
+        for shape in SHAPES
+        for held, said in HELD.items()
+        if (shape, held) != ("derived table, listed", "stored")
+        for form, row in _ROW_SAID.items()
+    ],
+)
+async def test_a_path_tables_rule_reads_the_rows_stored_name_of_the_row(
+    monkeypatch, path_model, pg, shape, said, row
+):
+    """The rule keeps trip 2 alone: zone 2, on DuckDB and PostgreSQL, the row's ``TripFare``
+    read of the row through its derived table, never of zones, and never refused by the engine."""
+    rule = SHAPES[shape].format(name=f"{said} = {row} AND {said}")
+    physical = await source._physical(monkeypatch, _CORRELATED, rule)
+    written = source._written(physical, "duckdb")
+    with duckdb.connect() as con:
+        con.execute(_PATH_DUCKDB)
+        assert [r[0] for r in con.execute(written).fetchall()] == [2], written
+    written = source._written(physical, "postgres")
+    assert pg.answer(written, _PATH_PG_TABLES) == [(2,)], written
 
 
 # --- a write ---------------------------------------------------------------------------------------

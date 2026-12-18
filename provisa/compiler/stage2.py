@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING, Any
 import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import (
+    RULE_NAME_AS_JUDGED,
+    RULE_ROW_NAME,
     ctes_read,
     is_write_target,
     keep_reads,
@@ -1425,25 +1427,82 @@ def _read_stored(body: exp.Expr, tbl: exp.Table, tid: int, gov_ctx: GovernanceCo
     holding a column at a path in a JSON column -- as the table its source stores, IN PLACE: a
     derived table under the same alias exposing every column by its name, a path column as the
     extraction from its JSON column (PostgreSQL's ``->``/``->>``; the engine's transpile writes
-    its own). Every level above reads the path column by its name, as every read names it."""
+    its own).
+
+    The row's own read (under :data:`SOURCE_NAME`) exposes each column by the name every level
+    above reads it by (the SQL convention's); the row rule there reads the row by its stored names
+    (rls.qualified_filter), as it reads the table where no derived table stands in for it, and each
+    such reference is read of the derived table by the name it exposes the column under
+    (:func:`_row_rule_reads_stored`). A read of the table inside the rule's subquery, under the
+    rule's alias, exposes each column by its registered name, the one the rule's guard judged the
+    rule by (REQ-263, ``_stored``): the rule reads that relation as it reads the table itself."""
     from provisa.compiler.naming import apply_sql_name
 
     paths = gov_ctx.stored_paths[tid]
     for node in [t for t in body.find_all(exp.Table) if _same_table(t, tbl)]:
         alias = _alias_for(node)
+        own = alias == SOURCE_NAME
+        if own:
+            _row_rule_reads_stored(node, alias, tid, gov_ctx)
         stored: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
         for physical, _ in gov_ctx.all_columns.get(tid, []):
-            name = apply_sql_name(physical)
+            name = apply_sql_name(physical) if own else physical
             if physical in paths:
                 source, keys = paths[physical]
-                value = _extracted(
-                    exp.column(apply_sql_name(source), table=alias, quoted=True), keys
+                read_from = exp.column(
+                    apply_sql_name(source) if own else source, table=alias, quoted=True
                 )
-                stored.append(exp.alias_(value, name, quoted=True))
+                if not own:
+                    read_from.meta[RULE_NAME_AS_JUDGED] = True
+                stored.append(exp.alias_(_extracted(read_from, keys), name, quoted=True))
             else:
-                stored.append(exp.column(name, table=alias, quoted=True))
+                column = exp.column(name, table=alias, quoted=True)
+                if not own:
+                    # Read as the rule's guard judged it: the lowering renames none of its names.
+                    column.meta[RULE_NAME_AS_JUDGED] = True
+                stored.append(column)
         read = exp.select(*stored).from_(_plain(node, alias))
         node.replace(_derived(read, alias))
+
+
+def _row_rule_reads_stored(
+    node: exp.Table, alias: str, tid: int, gov_ctx: GovernanceContext
+) -> None:  # REQ-151, REQ-263, REQ-039
+    """Each reference of the row rule applied over ``node`` -- the row's table under ``alias``,
+    about to be read through a derived table (:func:`_read_stored`) -- to a column of the row,
+    read of that derived table by the name it exposes, IN PLACE.
+
+    The rule names the row's columns by their stored names: qualified (by ``alias``, as
+    rls.qualified_filter qualifies the rule's bare columns and those it qualifies by its table's
+    name) or, inside a subquery of the rule, bare, a name its guard judged the row's
+    (:data:`RULE_ROW_NAME`). The derived table exposes each column by the name the levels above
+    read it by (the SQL convention's), so a stored name that differs would name nothing there:
+    qualified, the engine refuses every read; bare, it is read past the derived table, of the
+    statement around the governed relation. Each is named as the derived table exposes it, and a
+    bare one qualified by the row's relation (:data:`SOURCE_NAME`, at every level of the chain,
+    which no relation of the rule's goes by): the row's column, on every level whose rule reads
+    the row here. A column of a subquery keeps its mark (RULE_NAME_AS_JUDGED), so the lowering
+    leaves the name as given."""
+    from provisa.compiler.naming import apply_sql_name
+
+    holder = node.find_ancestor(exp.Select)
+    if holder is None:
+        return
+    exposed = {physical: apply_sql_name(physical) for physical, _ in gov_ctx.all_columns[tid]}
+    for column in holder.find_all(exp.Column):
+        if not isinstance(column.this, exp.Identifier):
+            continue
+        qualifier = column.args.get("table")
+        if qualifier is not None:
+            if column.args.get("db") or column.args.get("catalog") or column.table != alias:
+                continue
+        elif not column.meta.get(RULE_ROW_NAME):
+            continue
+        name = exposed.get(column.name)
+        if name is None or (qualifier is not None and name == column.name):
+            continue
+        column.set("this", exp.to_identifier(name, quoted=True))
+        column.set("table", exp.to_identifier(alias, quoted=True))
 
 
 def _same_table(node: exp.Table, tbl: exp.Table) -> bool:

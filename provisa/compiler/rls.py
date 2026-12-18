@@ -27,6 +27,7 @@ from sqlglot import exp
 
 from provisa.compiler.cte_utils import (
     RULE_NAME_AS_JUDGED,
+    RULE_ROW_NAME,
     ColumnsOf,
     relation_gives,
     relation_name,
@@ -298,6 +299,7 @@ def _refuse_open_names(
         # REQ-263: the name as the engine reads it (quoted as written, so exact) must be a physical
         # column of the row; a served name or a case variant is read of the relations around.
         if row is not None and row.get(name) == name:
+            column.meta[RULE_ROW_NAME] = True
             continue
         instead = None if model_only is None else model_only.get(name, model_only.get(name.lower()))
         if instead is not None:

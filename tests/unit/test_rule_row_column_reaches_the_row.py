@@ -8,21 +8,19 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A row rule's subquery reads the row's column of the row, wherever the rule is applied: it is
-never read of a relation the client's statement supplies (REQ-039, REQ-1676, REQ-263).
+"""A row rule reads the row's column of the row, wherever the rule is applied: it is never read
+of a relation the client's statement supplies, and a rule that saves runs (REQ-039, REQ-1676,
+REQ-263, REQ-151).
 
-Two places the rule is applied put something other than the row's physical relation around the
-rule's subquery:
+A table registering a column at a path in a JSON column (REQ-151) is read through a derived
+relation standing in for the table as its source stores it, exposing each column by the name the
+levels above read it by (the SQL convention's) and only the columns they read. The rule names the
+row's columns by their stored names: a bare one inside the rule's subquery would be read of the
+client's enclosing query past the derived relation, and a qualified one, or one outside a
+subquery, would name nothing there. Each keeps only the rows the rule keeps.
 
-- a table registering a column at a path in a JSON column (REQ-151) is read through a derived
-  relation exposing only the columns a level above reads, so a bare row column the guard admits
-  inside the rule's subquery is read of the client's enclosing query, and a qualified one is not
-  there at all;
-- an UPDATE or DELETE applies the rule under the client's own alias of the target, so a client
-  alias equal to the rule's subquery alias turns the rule's correlation with the row into a
-  comparison of the rule's relation with itself.
-
-Each is either refused by name or keeps only the rows the rule keeps."""
+The same collision under a write's alias (a client alias equal to the rule's subquery alias) is
+job write-rule-target-alias's, tested there."""
 
 # Requirements: REQ-039, REQ-1676, REQ-263, REQ-151
 
@@ -33,32 +31,37 @@ import dataclasses
 import duckdb
 import pytest
 
+from provisa.compiler.naming import apply_sql_name
 from provisa.compiler.rls import RuleNameUnanswered
-from provisa.compiler.stage2 import GovernanceContext
-from provisa.compiler.write_admission import WriteNotAdmitted
+from provisa.fakes import digest as digest_mod
+from provisa.fakes.duckdb_functions import register
+from provisa.security.masking import MaskingRule, MaskType
 from tests.governed_pg import Refused, governed_database
-from tests.sql_text import apply_governance
 from tests.unit import test_governed_relation_source_name as source
 
-# --- a table with a path column ------------------------------------------------------------------
-
-#: trips stores ``id, FareAmt, doc`` and registers ``tag`` at ``doc.tag``. Trip 1's fare matches
-#: cell 1's; trip 2's (20) does not match cell 2's (99): the rule keeps trip 1 alone.
+#: trips stores ``id, FareAmt, doc, name`` and registers ``tag`` at ``doc.tag``. Trip 1's fare
+#: matches cell 1's; trip 2's (20) does not match cell 2's (99): the rule keeps trip 1 alone.
 _REGISTERED = {
-    "trips": [("id", "integer"), ("FareAmt", "integer"), ("doc", "json"), ("tag", "varchar")],
+    "trips": [
+        ("id", "integer"),
+        ("FareAmt", "integer"),
+        ("doc", "json"),
+        ("name", "varchar"),
+        ("tag", "varchar"),
+    ],
     "cells": [("id", "integer"), ("fare", "integer")],
 }
 _DUCKDB = """
 CREATE SCHEMA s;
-CREATE TABLE s.trips(id INT, "FareAmt" INT, doc JSON);
-INSERT INTO s.trips VALUES (1, 10, '{"tag": "a"}'), (2, 20, '{"tag": "b"}');
+CREATE TABLE s.trips(id INT, "FareAmt" INT, doc JSON, name VARCHAR);
+INSERT INTO s.trips VALUES (1, 10, '{"tag": "a"}', 'x'), (2, 20, '{"tag": "b"}', 'y');
 CREATE TABLE s.cells(id INT, fare INT);
 INSERT INTO s.cells VALUES (1, 10), (2, 99);
 """
 _PG_TABLES = {
     "s.trips": [
-        {"id": 1, "FareAmt": 10, "doc": '{"tag": "a"}'},
-        {"id": 2, "FareAmt": 20, "doc": '{"tag": "b"}'},
+        {"id": 1, "FareAmt": 10, "doc": {"tag": "a"}, "name": "x"},
+        {"id": 2, "FareAmt": 20, "doc": {"tag": "b"}, "name": "y"},
     ],
     "s.cells": [{"id": 1, "fare": 10}, {"id": 2, "fare": 99}],
 }
@@ -67,12 +70,27 @@ _QUERY = 'SELECT (SELECT max(t.id) FROM s.trips t) AS m FROM (SELECT 99 AS "Fare
 _RULES = {
     "bare": 'id IN (SELECT d.id FROM s.cells d WHERE d.fare = "FareAmt")',
     "qualified": 'id IN (SELECT d.id FROM s.cells d WHERE d.fare = trips."FareAmt")',
+    "outside a subquery": '"FareAmt" = 10',
+    "outside a subquery, qualified": 'trips."FareAmt" = 10',
 }
 
 
-def _with_path(served):
+#: Each way the governed relation reads the row under the rule: as the table itself, or through
+#: the faked projection of a column faked for the role (REQ-1494).
+_ROUTES = ["plain", "faked"]
+
+
+def _with_path(served, route):
+    """The model with trips' ``tag`` registered at ``doc.tag`` on a PostgreSQL source, and
+    ``FareAmt`` served under the SQL convention's name ``fare_amt``, as the compilation context
+    records it (``context.physical_to_sql``); on the faked route, trips' ``name`` faked."""
+
     def wrapped(rule, mask):
         state = served(rule, mask)
+        if route == "faked":
+            fake = MaskingRule(mask_type=MaskType.fake, fake="email()")
+            state.masking_rules = {(1, "analyst"): {"name": (fake, "varchar")}}
+        state.contexts["analyst"].physical_to_sql[(1, "FareAmt")] = apply_sql_name("FareAmt")
         tables = state.contexts["analyst"].tables
         for key, meta in list(tables.items()):
             tables[key] = dataclasses.replace(meta, source_type="postgresql")
@@ -86,10 +104,11 @@ def _with_path(served):
     return wrapped
 
 
-@pytest.fixture
-def path_model(monkeypatch):
+@pytest.fixture(params=_ROUTES)
+def path_model(monkeypatch, request):
+    monkeypatch.setattr(digest_mod, "_key", b"k" * 32)
     monkeypatch.setattr(source, "_REGISTERED", _REGISTERED)
-    monkeypatch.setattr(source, "_served", _with_path(source._served))
+    monkeypatch.setattr(source, "_served", _with_path(source._served, request.param))
 
 
 @pytest.fixture(scope="module")
@@ -122,57 +141,6 @@ async def test_a_path_tables_rule_reads_the_rows_column_on_duckdb(monkeypatch, p
         return
     written = source._written(physical, "duckdb")
     with duckdb.connect() as con:
+        register(con)
         con.execute(_DUCKDB)
         assert con.execute(written).fetchall() == [(1,)], written
-
-
-# --- a write under the client's alias ------------------------------------------------------------
-
-_ORDERS_RULE = "id IN (SELECT d.id FROM public.cells d WHERE d.fare = orders.fare)"
-_ROWS = {
-    "public.orders": [{"id": 1, "fare": 10}, {"id": 2, "fare": 20}],
-    "public.cells": [{"id": 1, "fare": 10}, {"id": 2, "fare": 99}],
-}
-
-
-def _gov() -> GovernanceContext:
-    gov = GovernanceContext()
-    gov.role_id = "customer"
-    gov.can_write = True
-    gov.table_map = {"public.orders": 1, "orders": 1, "public.cells": 2, "cells": 2}
-    gov.all_columns = {
-        1: [("id", "integer"), ("fare", "integer")],
-        2: [("id", "integer"), ("fare", "integer")],
-    }
-    gov.write_grants = {
-        1: {
-            "delete": {
-                "role": "customer",
-                "operation": "delete",
-                "columns": [],
-                "rows": None,
-                "check": None,
-                "presets": [],
-            }
-        }
-    }
-    gov.rls_rules = {1: _ORDERS_RULE}
-    gov.write_ops = {1: frozenset({"insert", "update", "delete"})}
-    gov.write_returns_rows = {1: True}
-    gov.write_refused_forms = {1: frozenset()}
-    return gov
-
-
-@pytest.mark.parametrize("alias", ["o", "d"])
-def test_a_delete_reaches_only_the_rows_the_rule_keeps_whatever_the_clients_alias(pg, alias):
-    """Order 1 alone is readable (its fare matches cell 1's), so a DELETE of every order deletes
-    order 1 alone, whatever alias the client gives the target -- ``d`` included, the alias of the
-    rule's own subquery relation."""
-    try:
-        governed = apply_governance(
-            f"DELETE FROM public.orders AS {alias} WHERE {alias}.id > 0", _gov(), session_vars={}
-        )
-    except (RuleNameUnanswered, WriteNotAdmitted):
-        return
-    after = pg.written(governed, _ROWS).after["public.orders"]
-    assert after == [(2, 20)], governed
