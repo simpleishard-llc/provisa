@@ -30,17 +30,11 @@ import {
   type SiteverifyCall,
 } from "../test-utils/siteD1";
 
-// prettier-ignore
-// @ts-expect-error plain ESM outside the UI's tsconfig
 import { onRequestPost as subscribe } from "../../../site/functions/api/subscribe.js";
-// prettier-ignore
-// @ts-expect-error plain ESM outside the UI's tsconfig
 import { onRequestPost as register } from "../../../site/functions/api/register.js";
-// prettier-ignore
-// @ts-expect-error plain ESM outside the UI's tsconfig
 import { onRequestPost as contact } from "../../../site/functions/api/contact.js";
 
-type Handler = (c: unknown) => Promise<Response>;
+type Handler = typeof register;
 
 const SECRET = "turnstile-secret-test";
 
