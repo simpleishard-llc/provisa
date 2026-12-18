@@ -1785,7 +1785,8 @@ def test_each_artifact_the_attach_job_takes_is_one_its_leg_uploads():
 
 def _fake_gh(tmp: Path) -> Path:
     """A ``gh`` serving runs' artifacts from ``tmp/runs/<id>/<artifact>/`` (``.expired`` marks one
-    expired) and a draft whose assets are the lines of ``tmp/assets``."""
+    expired), a draft whose assets are the lines of ``tmp/assets``, and published releases, newest
+    first, as the folders ``tmp/releases/<n>-<tag>/`` holding their assets."""
     bin_dir = tmp / "bin"
     bin_dir.mkdir()
     gh = bin_dir / "gh"
@@ -1798,6 +1799,9 @@ def _fake_gh(tmp: Path) -> Path:
         "log = root / 'log'\n"
         "with log.open('a') as f:\n"
         "    f.write(' '.join(a) + '\\n')\n"
+        "releases = root / 'releases'\n"
+        "published = sorted(releases.iterdir()) if releases.is_dir() else []\n"
+        "tags = {d.name.split('-', 1)[1]: d for d in published}\n"
         "if a[:2] == ['api', '--paginate']:\n"
         "    run = a[2].split('/')[-2]\n"
         "    for d in sorted((root / 'runs' / run).iterdir()):\n"
@@ -1805,6 +1809,17 @@ def _fake_gh(tmp: Path) -> Path:
         "elif a[:2] == ['run', 'download']:\n"
         "    src = root / 'runs' / a[2] / a[a.index('-n') + 1]\n"
         "    shutil.copytree(src, a[a.index('-D') + 1])\n"
+        "elif a[:2] == ['release', 'list']:\n"
+        "    assert '--exclude-drafts' in a, a\n"
+        "    for d in published:\n"
+        "        print(d.name.split('-', 1)[1])\n"
+        "elif a[:2] == ['release', 'view'] and a[2] in tags:\n"
+        "    for f in sorted(tags[a[2]].iterdir()):\n"
+        "        print(f.name)\n"
+        "elif a[:2] == ['release', 'download']:\n"
+        "    out = pathlib.Path(a[a.index('-D') + 1])\n"
+        "    out.mkdir(parents=True, exist_ok=True)\n"
+        "    shutil.copy(tags[a[2]] / a[a.index('-p') + 1], out)\n"
         "elif a[:2] == ['release', 'view']:\n"
         "    print(assets.read_text(), end='')\n"
         "elif a[:2] == ['release', 'upload']:\n"
@@ -1929,6 +1944,85 @@ def test_the_undraft_step_marks_the_release_by_its_channel(tmp_path, channel, ed
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert (tmp_path / "log").read_text().splitlines() == [edit]
+
+
+def _published(tmp: Path, order: int, tag: str, *files: str) -> None:
+    folder = tmp / "releases" / f"{order}-{tag}"
+    folder.mkdir(parents=True)
+    for file in files:
+        (folder / file).write_text(f"{tag} {file}")
+
+
+def test_the_attach_step_carries_an_unchanged_required_file_from_the_newest_published_release(
+    tmp_path,
+):
+    """REQ-1989 (amended 2026-12-17: never rebuild unchanged code). 518 requires the pg-ext wheels,
+    which build-pg-extensions.yml builds, not the build run; pg-ext is unchanged since 517 (0.3.0).
+    A required file the run did not attach is copied, inside the runner, from the newest published
+    release holding a file of that name: these packages carry their own version in the name, so
+    the same name is the same build."""
+    (tmp_path / "assets").write_text("")
+    _artifact(tmp_path, "11", "linux-dist", "P-linux.AppImage")
+    _published(
+        tmp_path, 1, "v0.1.0-alpha.517", "provisa_pg_ext-0.3.0-py3-none-macosx_15_0_arm64.whl"
+    )
+    _published(
+        tmp_path,
+        2,
+        "v0.1.0-alpha.516",
+        "provisa_pg_ext-0.2.0-py3-none-macosx_15_0_arm64.whl",
+        "P-linux.AppImage",
+    )
+    result = _run_attach(
+        tmp_path,
+        ["P-linux.AppImage", "provisa_pg_ext-*-py3-none-macosx_15_0_arm64.whl"],
+        "11",
+        "linux linux-dist\n",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (tmp_path / "assets").read_text().splitlines() == [
+        "P-linux.AppImage",
+        "provisa_pg_ext-0.3.0-py3-none-macosx_15_0_arm64.whl",
+    ]
+    log = (tmp_path / "log").read_text().splitlines()
+    downloads = [line for line in log if line.startswith("release download")]
+    assert len(downloads) == 1, downloads
+    assert downloads[0].startswith(
+        "release download v0.1.0-alpha.517 -p provisa_pg_ext-0.3.0-py3-none-macosx_15_0_arm64.whl"
+    )
+    assert any(
+        line.startswith("release upload v9.9.9-alpha.1 ")
+        and line.endswith("/provisa_pg_ext-0.3.0-py3-none-macosx_15_0_arm64.whl")
+        for line in log
+    ), log
+    assert "carried provisa_pg_ext-0.3.0-py3-none-macosx_15_0_arm64.whl from v0.1.0-alpha.517" in (
+        result.stdout
+    )
+
+
+def test_the_attach_step_carries_nothing_when_the_run_attached_every_required_file(tmp_path):
+    (tmp_path / "assets").write_text("")
+    _artifact(tmp_path, "11", "linux-dist", "P-linux.AppImage")
+    _published(tmp_path, 1, "v0.1.0-alpha.517", "P-linux.AppImage")
+    result = _run_attach(tmp_path, ["P-linux.AppImage"], "11", "linux linux-dist\n")
+    assert result.returncode == 0, result.stdout + result.stderr
+    log = (tmp_path / "log").read_text()
+    assert "release list" not in log and "release download" not in log
+
+
+def test_the_attach_step_fails_when_no_published_release_holds_the_missing_file(tmp_path):
+    (tmp_path / "assets").write_text("")
+    _artifact(tmp_path, "11", "linux-dist", "P-linux.AppImage")
+    _published(tmp_path, 1, "v0.1.0-alpha.517", "provisa_pg_ext-0.3.0-py3-none-win_amd64.whl")
+    result = _run_attach(
+        tmp_path,
+        ["P-linux.AppImage", "provisa_pg_ext-*-py3-none-macosx_15_0_arm64.whl"],
+        "11",
+        "linux linux-dist\n",
+    )
+    assert result.returncode != 0
+    assert "lacks provisa_pg_ext-*-py3-none-macosx_15_0_arm64.whl" in result.stdout
+    assert "release download" not in (tmp_path / "log").read_text()
 
 
 def test_the_attach_step_fails_on_a_leg_with_no_run(tmp_path):

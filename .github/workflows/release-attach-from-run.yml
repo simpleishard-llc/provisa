@@ -3,7 +3,9 @@
 # REQ-1989 (amended 2026-12-17): a release publishing earlier runs' builds skips every build leg,
 # and each leg is what attaches its assets to the draft. This workflow creates the draft if it is
 # missing, attaches the run's assets -- one artifact at a time, only the files the undraft requires
-# and not yet attached -- and checks the draft holds every one. An expired artifact (a dry run
+# and not yet attached -- then copies each required file still missing from the newest published
+# release holding a file of that name (unchanged code is never rebuilt: the pg-ext wheels carry
+# their own version in the name), and checks the draft holds every one. An expired artifact (a dry run
 # keeps them a day) fails here, publishing nothing. Everything happens inside GitHub: no build is
 # made locally and transferred (maintainer 2026-12-17).
 #
@@ -194,6 +196,50 @@ jobs:
               rm -rf "$work"
             done <<< "$names"
           done <<< "$ARTIFACTS"
+
+          # REQ-1989 (amended 2026-12-17: never rebuild unchanged code). A required file the run
+          # did not attach (the pg-ext wheels: build-pg-extensions.yml builds them, only when
+          # pg-ext changes) is copied, here in the runner, from the newest published release
+          # holding a file of that name. These packages carry their own version in the name, so
+          # the same name is the same build.
+          on_draft() {
+            local have
+            while IFS= read -r have; do
+              # shellcheck disable=SC2053 # a required name may be a glob
+              [[ -n "$have" && "$have" == $1 ]] && return 0
+            done <<< "$attached"
+            return 1
+          }
+          attached="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          absent=()
+          while IFS= read -r want; do
+            [ -z "$want" ] && continue
+            on_draft "$want" || absent+=("$want")
+          done <<< "$REQUIRED"
+          if [ "${#absent[@]}" -gt 0 ]; then
+            releases="$(gh release list --exclude-drafts --limit 20 --json tagName --jq '.[].tagName')"
+            for want in "${absent[@]}"; do
+              while IFS= read -r rel; do
+                [[ -z "$rel" || "$rel" == "$TAG" ]] && continue
+                names="$(gh release view "$rel" --json assets --jq '.assets[].name')"
+                found=""
+                while IFS= read -r name; do
+                  # shellcheck disable=SC2053 # a required name may be a glob
+                  [[ -n "$name" && "$name" == $want ]] && found+="$name"$'\n'
+                done <<< "$names"
+                [ -z "$found" ] && continue
+                while IFS= read -r name; do
+                  [ -z "$name" ] && continue
+                  rm -rf "$work"
+                  gh release download "$rel" -p "$name" -D "$work"
+                  gh release upload "$TAG" "$work/$name"
+                  echo "carried $name from $rel (unchanged since)"
+                  rm -rf "$work"
+                done <<< "$found"
+                break
+              done <<< "$releases"
+            done
+          fi
 
           attached="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
           missing=()
