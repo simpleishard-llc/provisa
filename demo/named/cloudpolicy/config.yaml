@@ -400,3 +400,48 @@ scheduled_triggers:
     (review_date, resource_id, resource_name, cloud_provider, account_id, application, status, incident_number)
     SELECT CAST('{{YYYY-MM-DD}}' AS DATE), resource_id, resource_name, cloud_provider, account_id, application, status, incident_number
     FROM "cloudpolicy"."view_daily_review"
+# The demo's context (REQ-1858): its terms, the compute resource entity (the class of
+# compute_resources), its metrics and the tags its
+# documents (documents/documents.yaml) cite.
+glossary_terms:
+- name: compute resource
+  approve: true
+  definition: A virtual machine an application team runs in Azure, AWS or Google Cloud, known by its name.
+  domains:
+  - cloudpolicy
+  entity:
+    groundings:
+    - {table: compute_resources, column: instance_name, role: name}
+    canonical:
+    - {table: compute_resources, column: instance_name}
+- name: customer-managed key
+  approve: true
+  definition: An encryption key the company creates and rotates in its own key vault, rather than one the cloud manages.
+  domains:
+  - cloudpolicy
+- name: cmek coverage
+  approve: true
+  definition: The share of disks encrypted with a customer-managed key.
+  calculation_method: Disks with a customer-managed key, divided by every disk in the inventory.
+  domains:
+  - cloudpolicy
+  edges:
+  - to: customer-managed key
+    rel_type: DERIVED_FROM
+metrics:
+- name: cmek_coverage
+  description: The share of disks encrypted with a customer-managed key
+  expression: CAST(COUNT(storage_resources.key_id) AS DOUBLE) / COUNT(storage_resources.resource_id)
+  datatype: double
+  term: cmek coverage
+  visible_to: [data_steward, auditor, app_payments]
+- name: open_incidents
+  description: The incidents not yet resolved
+  expression: SUM(CASE WHEN incident.resolved_at IS NULL THEN 1 ELSE 0 END)
+  datatype: bigint
+  visible_to: [data_steward, auditor, app_payments]
+tag_assignments:
+# A disk is named in every ticket, though its name is not its key.
+- {tag_id: identifier, object_type: column, table_ref: inventory.inventory.storage_resources, column_name: resource_name}
+# An incident's short description is prose, searched for the disks and terms it names.
+- {tag_id: natural_language, object_type: column, table_ref: itsm.itsm.incident, column_name: short_description}

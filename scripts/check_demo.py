@@ -432,13 +432,7 @@ CONTEXT_EXEMPT = (
 #: fails a demo listed here that no longer needs to be: the list only shrinks.
 CONTEXT_RATCHET = frozenset(
     {
-        "cloudpolicy",
-        "files",
-        "profiling",
-        "provisioning",
-        "sonnets",
         "starthere",
-        "worldcup",
     }
 )
 _COLUMN_REF = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\.[A-Za-z_]")

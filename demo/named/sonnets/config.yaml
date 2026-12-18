@@ -329,3 +329,39 @@ relationships:
 - {id: line-searches, relation_kind: related, alias: SEARCHED, cardinality: one-to-many, source_table_id: line, source_column: text, target_table_id: lines_like, target_column: _nf_query, parameters: {query: text, sonnet: sonnet_number}}
 - {id: search-to-line, relation_kind: related, alias: FOUND, cardinality: many-to-one, source_table_id: lines_like, source_column: id, target_table_id: line, target_column: id}
 - {id: lines-self, relation_kind: identity, alias: VECTOR_OF, cardinality: one-to-one, source_table_id: sonnet_lines, source_column: id, target_table_id: line, target_column: id}
+# The demo's context (REQ-1858): its terms, the theme entity, its metrics and the tags its documents
+# (documents/documents.yaml) cite.
+glossary_terms:
+- name: theme
+  approve: true
+  definition: A subject the sonnets return to, such as time or beauty, known by its name and searched for by a phrase of its own.
+  domains:
+  - sonnets
+  entity:
+    groundings:
+    - {table: theme, column: name, role: name}
+    canonical:
+    - {table: theme, column: name}
+- name: echo
+  approve: true
+  definition: Two lines in different sonnets whose meanings are close; its score, from 0 to 1, is how close.
+  calculation_method: The pairs of lines in different sonnets whose meanings score above 0.8.
+  domains:
+  - sonnets
+metrics:
+- name: echo_count
+  description: The pairs of lines that echo each other
+  expression: COUNT(echo.line_id)
+  datatype: bigint
+  term: echo
+  visible_to: [data_steward]
+- name: lines_per_sonnet
+  description: The lines a sonnet has, on average
+  expression: CAST(COUNT(line.id) AS DOUBLE) / COUNT(DISTINCT line.sonnet_number)
+  datatype: double
+  visible_to: [data_steward]
+tag_assignments:
+# A sonnet is known by its first line, though its number is its key.
+- {tag_id: identifier, object_type: column, table_ref: sonnets.sonnets.sonnet, column_name: first_line}
+# A line's words are prose, searched for the themes and terms they name.
+- {tag_id: natural_language, object_type: column, table_ref: sonnets.sonnets.line, column_name: text}
