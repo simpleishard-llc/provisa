@@ -515,3 +515,38 @@ variable "other_vm_max_hours" {
   type        = number
   default     = 4
 }
+
+# ── Control-plane database (REQ-2421: off the node, so accounts and orgs outlive an instance) ──
+variable "control_db" {
+  description = <<-EOT
+    Where the control-plane database runs. "node": the control-db service on the coordinator,
+    its data on the object-store disk (control_db_setup). "cloudsql": a Cloud SQL for PostgreSQL 16
+    instance on the VPC's private services access range, which a new coordinator reaches before
+    the old one stops, so a blue/green release (REQ-2421) can test the new instances against the
+    live accounts and orgs. Switching is a data move, not an apply: docs/ops/control-db-off-node.md.
+  EOT
+  type        = string
+  default     = "node"
+  validation {
+    condition     = contains(["node", "cloudsql"], var.control_db)
+    error_message = "control_db is \"node\" or \"cloudsql\"."
+  }
+}
+
+variable "cloudsql_tier" {
+  description = <<-EOT
+    Cloud SQL machine tier, with control_db = "cloudsql". The server takes the control-db
+    template's max_connections (2,000: the sandbox tier's 1,728-connection budget and the
+    coordinator's processes, tests/unit/test_sandbox_supervisor_deploy.py); 2 vCPU and 13 GB
+    is the memory the coordinator's 16 GB gave the database and the app together. A tier change
+    restarts the instance.
+  EOT
+  type        = string
+  default     = "db-custom-2-13312"
+}
+
+variable "cloudsql_disk_gb" {
+  description = "Cloud SQL SSD size in GB, with control_db = \"cloudsql\"; it grows by itself."
+  type        = number
+  default     = 20
+}

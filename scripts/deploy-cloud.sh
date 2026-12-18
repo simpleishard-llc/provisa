@@ -9,7 +9,8 @@
 #
 # TOPOLOGY (REQ-1447..1451): the coordinator VM is the control plane. It runs the app, the UI
 # proxy, the control-plane database (the control-db service, terraform/gcp-saas/main.tf
-# control_db_setup), the observability tier and the demo mock backends; it runs no Trino of its
+# control_db_setup, unless the control DB is external: REQ-2421, scripts/move-control-db.sh), the
+# observability tier and the demo mock backends; it runs no Trino of its
 # own. Every query is dispatched to a Trino shard the control plane provisions on GKE
 # (provisa-saas-engine, namespace provisa-engines) and scales to zero when idle. The sandbox tier
 # runs on a VM of its own when the deployment has one (terraform/gcp-saas/sandbox.tf).
@@ -876,18 +877,13 @@ push_app() {
 # database. It is rendered here from that same template, as templatefile renders it: the one
 # variable is coordinator_internal's address, which terraform makes the coordinator's network_ip, so
 # it is read from the instance. Installed when the node's differs, and control-db alone is recreated
-# from it under provisa.service's own environment and compose files (scripts/provisa sourced, as
-# `provisa start` builds them) and waited for until healthy (its healthcheck is pg_isready). After
-# every push and before the arm's one restart, so the app reconnects once, at that restart.
+# from it (cloud-node-lib.sh recreate_control_db). After every push and before the arm's one
+# restart, so the app reconnects once, at that restart.
+#
+# REQ-2421: a node whose control DB is external (terraform's control_db = "cloudsql", moved there by
+# scripts/move-control-db.sh) names its address in CONFIG_DB_HOST and runs no control-db: there is
+# nothing to sync, and a control-db compose still installed there is a move left half done.
 CONTROL_DB_TEMPLATE="terraform/gcp-saas/control-db.compose.yml.tftpl"
-CONTROL_DB_YML="/root/.provisa/extensions/control-db/docker-compose.control-db.yml"
-# provisa.service's ExecStart (first-launch.sh install_systemd: LOCAL_BIN/provisa, run as root).
-PROVISA_BIN="/root/.local/bin/provisa"
-
-node_vpc_address() {
-  gcloud compute instances describe "$NODE" --zone "$ZONE" --project "$PROJECT" \
-    --format='value(networkInterfaces[0].networkIP)'
-}
 
 # Writes the control-db compose for $NODE to $1.
 render_control_db_compose() {
@@ -900,17 +896,25 @@ render_control_db_compose() {
     || { echo "cannot render the control-db compose from $CONTROL_DB_TEMPLATE" >&2; exit 1; }
 }
 
-# Recreates control-db alone on $NODE and returns once it is healthy (compose --wait).
-recreate_control_db() {
-  echo "== control-db: recreating ($NODE)"
-  # shellcheck disable=SC2016  # $(get_compose) and $COMPOSE_FILES expand on the node, from scripts/provisa
-  ssh_node "sudo systemd-run --quiet --pipe --wait --collect -p User=root -p EnvironmentFile=-$ENV_FILE -p \"Environment=\$(systemctl show provisa -p Environment --value)\" /bin/bash -c '. $PROVISA_BIN help >/dev/null && \$(get_compose) \$COMPOSE_FILES up -d --no-deps --wait control-db'"
-  echo "== control-db: healthy ($NODE)"
-}
-
 push_control_db() {
+  local host want have
+  host="$(node_control_db_host)"
+  if [ "$host" != control-db ]; then
+    local installed
+    installed="$(ssh_node "if sudo test -e $CONTROL_DB_YML; then echo yes; else echo no; fi" | tr -d '\r')"
+    case "$installed" in
+      no)
+        echo "== control-db compose: none; the control DB is external ($host)"
+        return ;;
+      yes)
+        echo "$NODE's control DB is $host, yet $CONTROL_DB_YML is still installed: a move left half done (scripts/move-control-db.sh)" >&2
+        exit 1 ;;
+      *)
+        echo "cannot tell whether $CONTROL_DB_YML is on $NODE" >&2
+        exit 1 ;;
+    esac
+  fi
   render_control_db_compose "$STAGE/docker-compose.control-db.yml"
-  local want have
   want="$(shasum -a 256 "$STAGE/docker-compose.control-db.yml" | cut -d' ' -f1)"
   have="$(ssh_node "sudo shasum -a 256 $CONTROL_DB_YML" | tr -d '\r' | cut -d' ' -f1)" || have=""
   # control_db_setup writes this file on every coordinator; an unreadable one means control-db is

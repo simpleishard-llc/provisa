@@ -24,7 +24,8 @@ def test_the_sandbox_vm_runs_the_tier_alone_against_the_coordinator():
     sandbox = (_TF / "sandbox.tf").read_text()
     for line in (
         "export COMPOSE_PROFILES=sandbox",
-        'export CONFIG_DB_HOST="${local.coordinator_ip}"',
+        # control-db at the coordinator's VPC address, or Cloud SQL's private one (REQ-2421).
+        'export CONFIG_DB_HOST="${local.control_db_vpc_host}"',
         'export PROVISA_REDIS_HOST="${local.coordinator_ip}"',
         'export PROVISA_MINIO_HOST="${local.coordinator_ip}"',
         'export PROVISA_SANDBOX_PUBLISH="${var.sandbox_internal_ip}:8000"',

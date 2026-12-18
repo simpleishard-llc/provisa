@@ -17,8 +17,9 @@ PROJECT="${PROJECT:-provisa-test-473}"
 CONTAINERS="${CONTAINERS:-compose-provisa-1 compose-provisa-ui-1 compose-provisa-sandbox-1}"
 SITE="${SITE:-https://cloud.provisa.dev}"
 # The control plane is the control-db service on the coordinator (terraform/gcp-saas/main.tf,
-# control_db_setup). No app container is a psql client, so SQL runs in a throwaway container joined
-# to the app's own network, which is the network control-db answers on.
+# control_db_setup), or an external database at the address CONFIG_DB_HOST names (REQ-2421,
+# terraform's control_db). No app container is a psql client, so SQL runs in a throwaway container
+# joined to the app's own network, which reaches either.
 SQL_IMAGE="${SQL_IMAGE:-postgres:16}"
 API_CONTAINER="${API_CONTAINER:-compose-provisa-1}"
 
@@ -268,9 +269,10 @@ push_plugins() {
   REPO="${COMMERCIAL_DIR%/.claude/commercial}" CONTAINERS="$(node_containers)" push_commercial
 }
 
-# Runs SQL against the control plane, the control-db service on the coordinator. A throwaway psql
-# container is joined to the API container's own network, because that network is what reaches
-# control-db (and, run against the sandbox VM, the coordinator's control-db address); the DSN is read
+# Runs SQL against the control plane: the control-db service on the coordinator, or the external
+# database its CONFIG_DB_HOST names. A throwaway psql container is joined to the API container's own
+# network, because that network is what reaches control-db (and, run against the sandbox VM, the
+# coordinator's control-db address) as well as an external one's private address; the DSN is read
 # out of the API container's env inside the remote shell and passed by file, so the password stays
 # out of both the transcript and the node's process list. The +driver part of the SQLAlchemy URL is
 # stripped because libpq rejects it.
@@ -361,6 +363,38 @@ OVERLAY_EXT="/root/.provisa/extensions/overlay/docker-compose.overlay.yml"
 
 # The systemd EnvironmentFile first-launch.sh writes; the containers' environment comes from it.
 ENV_FILE="/root/.provisa/provisa.env"
+
+# The coordinator's control-db, when the control DB is the node's own (terraform/gcp-saas/main.tf
+# control_db_setup writes this extension compose). scripts/provisa layers every extension compose.
+CONTROL_DB_YML="/root/.provisa/extensions/control-db/docker-compose.control-db.yml"
+# provisa.service's ExecStart (first-launch.sh install_systemd: LOCAL_BIN/provisa, run as root).
+PROVISA_BIN="/root/.local/bin/provisa"
+
+node_vpc_address() {
+  gcloud compute instances describe "$NODE" --zone "$ZONE" --project "$PROJECT" \
+    --format='value(networkInterfaces[0].networkIP)'
+}
+
+# Where $NODE's containers reach the control DB (REQ-2421): "control-db", the coordinator's own
+# service, or an external database's private address. Read from provisa.env, which first-launch
+# writes from terraform's startup export and scripts/move-control-db.sh rewrites when it moves the
+# data; a node that names none is refused.
+node_control_db_host() {
+  local host
+  host="$(ssh_node "sudo sed -n 's/^CONFIG_DB_HOST=//p' $ENV_FILE" | tr -d '\r' | tail -1)"
+  [ -n "$host" ] || { echo "$NODE's $ENV_FILE names no CONFIG_DB_HOST" >&2; exit 1; }
+  printf '%s\n' "$host"
+}
+
+# Recreates control-db alone on $NODE and returns once it is healthy (compose --wait), under
+# provisa.service's own environment and compose files (scripts/provisa sourced, as `provisa start`
+# builds them).
+recreate_control_db() {
+  echo "== control-db: recreating ($NODE)"
+  # shellcheck disable=SC2016  # $(get_compose) and $COMPOSE_FILES expand on the node, from scripts/provisa
+  ssh_node "sudo systemd-run --quiet --pipe --wait --collect -p User=root -p EnvironmentFile=-$ENV_FILE -p \"Environment=\$(systemctl show provisa -p Environment --value)\" /bin/bash -c '. $PROVISA_BIN help >/dev/null && \$(get_compose) \$COMPOSE_FILES up -d --no-deps --wait control-db'"
+  echo "== control-db: healthy ($NODE)"
+}
 
 # REQ-1330: the origin invite links are built from. It is not a per-node knob an operator sets — it
 # is $SITE, the address this script already deploys to and verifies against, and terraform derives

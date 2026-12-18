@@ -52,5 +52,7 @@ def test_the_warehouse_and_the_catalogs_database_are_on_that_disk():
 def test_the_disk_is_mounted_before_the_control_db_is_set_up():
     coordinator = _MAIN[_MAIN.index('resource "google_compute_instance" "coordinator"') :]
     assert coordinator.index("${local.object_store_mount}") < coordinator.index(
-        "${local.control_db_setup}"
+        "${local.control_db_node_setup}"
     )
+    # control_db_setup itself, on the coordinator while the control DB is the node's own (REQ-2421).
+    assert 'control_db_node_setup = var.control_db == "node" ? local.control_db_setup : ""' in _MAIN

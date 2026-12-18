@@ -34,8 +34,13 @@ output "control_plane_public_ip" {
   value       = google_compute_instance.coordinator.network_interface[0].access_config[0].nat_ip
 }
 
+output "control_db_host" {
+  description = "Where the coordinator's containers reach the control DB: control-db, or the Cloud SQL private address (var.control_db)."
+  value       = local.control_db_host
+}
+
 output "control_db_password" {
-  description = "Generated password of the control-db 'provisa' user."
+  description = "Generated password of the control DB's 'provisa' user (control-db or Cloud SQL)."
   value       = random_password.db.result
   sensitive   = true
 }
