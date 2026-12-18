@@ -42,7 +42,7 @@ from google.protobuf.message import DecodeError
 
 from provisa.compiler.directives import cache_hint_from_grpc_metadata
 from provisa.core import request_deadline
-from provisa.core.request_context import reset_current_org
+from provisa.core.request_context import reset_serving
 from provisa.grpc.auth import org_bound_for_rpc
 from provisa.grpc.descriptor import SERVICE_NAME, bound_descriptor, role_descriptor
 from provisa.core.read_refusal import ReadRefused
@@ -410,22 +410,25 @@ class ProvisaServicer:  # REQ-045, REQ-143
         its one org. Returns the reset token, or None when there is nothing for the handler to
         reset. Each RPC runs in its own context (``provisa.grpc.rpc_scope``), so a plain set/reset
         isolates the binding."""
-        from provisa.core.request_context import set_current_org
+        from provisa.core.environments import PROD
+        from provisa.core.request_context import set_serving
 
         if org_bound_for_rpc.get():
             # Bound before the handler ran, or where the RPC was received, before its request
             # could be decoded (_received): that binding stands for the whole RPC.
             return None
+        # REQ-1503, REQ-1596: an unsecured RPC has no principal, so no credential names an
+        # environment and no membership pins one: it is served prod, as unsecured HTTP is.
         if not getattr(self._state, "multitenancy", False):
-            return set_current_org(self._state.org_id)
+            return set_serving(self._state.org_id, PROD)
         raw = metadata.get("x-provisa-org")
         org_id = raw.decode() if isinstance(raw, bytes) else raw
         if not org_id:
             raise ValueError("Missing x-provisa-org metadata")
         from provisa.api.app import ensure_serving_runtime
 
-        await ensure_serving_runtime(org_id)
-        return set_current_org(org_id)
+        await ensure_serving_runtime(org_id, PROD)
+        return set_serving(org_id, PROD)
 
     async def _acting(self, role_id: str, context) -> str:
         """The role an RPC acts as, once its org is bound (REQ-1952). Secured, the interceptor
@@ -472,7 +475,7 @@ class ProvisaServicer:  # REQ-045, REQ-143
         def reset() -> None:
             org_bound_for_rpc.reset(bound)
             if org_token is not None:
-                reset_current_org(org_token)
+                reset_serving(org_token)
 
         try:
             role_id = await self._acting(role_id, context)  # REQ-1952
@@ -563,7 +566,7 @@ class ProvisaServicer:  # REQ-045, REQ-143
         another role's or another organisation's."""
         from grpc_reflection.v1alpha import reflection, reflection_pb2
 
-        from provisa.core.request_context import reset_current_org
+        from provisa.core.request_context import reset_serving
         from provisa.grpc.rpc_scope import rpc_scope
 
         async def described(context):
@@ -584,7 +587,7 @@ class ProvisaServicer:  # REQ-045, REQ-143
                 found = role_descriptor(self._state, role_id)
             finally:
                 if token is not None:
-                    reset_current_org(token)
+                    reset_serving(token)
             if found is None:
                 await context.abort(
                     grpc.StatusCode.NOT_FOUND, f"role {role_id!r} has no gRPC service"
@@ -829,9 +832,9 @@ class ProvisaServicer:  # REQ-045, REQ-143
             )
         finally:
             if _org_token is not None:
-                from provisa.core.request_context import reset_current_org
+                from provisa.core.request_context import reset_serving
 
-                reset_current_org(_org_token)
+                reset_serving(_org_token)
 
     async def _handle_resolve(self, request, context):
         """Dereference a semantic address through the one resolve function (REQ-1365): the
@@ -878,9 +881,9 @@ class ProvisaServicer:  # REQ-045, REQ-143
             )
         finally:
             if _org_token is not None:
-                from provisa.core.request_context import reset_current_org
+                from provisa.core.request_context import reset_serving
 
-                reset_current_org(_org_token)
+                reset_serving(_org_token)
 
     async def _handle_call_command(self, request, context):
         """Invoke a registered command (tracked function) via the one governed executor (REQ-1156).
@@ -935,9 +938,9 @@ class ProvisaServicer:  # REQ-045, REQ-143
             )
         finally:
             if _org_token is not None:
-                from provisa.core.request_context import reset_current_org
+                from provisa.core.request_context import reset_serving
 
-                reset_current_org(_org_token)
+                reset_serving(_org_token)
 
     async def _handle_insert(self, request, context, type_name: str):
         """Stub handler for insert RPCs."""
@@ -966,9 +969,9 @@ class ProvisaServicer:  # REQ-045, REQ-143
                 yield self._meter_msg(_m)
         finally:
             if _org_token is not None:
-                from provisa.core.request_context import reset_current_org
+                from provisa.core.request_context import reset_serving
 
-                reset_current_org(_org_token)
+                reset_serving(_org_token)
 
     async def _handle_query_batch(self, request, context, type_name: str):
         """REQ-1899: batched-rows counterpart to _handle_query — streams {Type}Batch messages
@@ -1017,9 +1020,9 @@ class ProvisaServicer:  # REQ-045, REQ-143
                 yield self._meter_msg(_m)
         finally:
             if _org_token is not None:
-                from provisa.core.request_context import reset_current_org
+                from provisa.core.request_context import reset_serving
 
-                reset_current_org(_org_token)
+                reset_serving(_org_token)
 
     async def _handle_query_bound(
         self, request, context, type_name: str, role_id: str, batch: tuple | None = None
@@ -1520,9 +1523,9 @@ class ProvisaServicer:  # REQ-045, REQ-143
             )
         finally:
             if _org_token is not None:
-                from provisa.core.request_context import reset_current_org
+                from provisa.core.request_context import reset_serving
 
-                reset_current_org(_org_token)
+                reset_serving(_org_token)
 
     async def _handle_query_aggregate_bound(self, request, context, type_name: str, role_id: str):
         from provisa.compiler.parser import GraphQLValidationError, parse_query
@@ -1604,9 +1607,9 @@ class ProvisaServicer:  # REQ-045, REQ-143
                 yield self._meter_msg(_m)
         finally:
             if _org_token is not None:
-                from provisa.core.request_context import reset_current_org
+                from provisa.core.request_context import reset_serving
 
-                reset_current_org(_org_token)
+                reset_serving(_org_token)
 
     async def _handle_query_group_by_bound(self, request, context, type_name: str, role_id: str):
         import json

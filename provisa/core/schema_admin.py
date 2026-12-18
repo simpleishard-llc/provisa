@@ -421,6 +421,8 @@ minted_call_tokens = Table(
     Column("qualifiers", JSON, nullable=False),
     Column("user_id", Text, nullable=False),
     Column("org_id", Text),
+    # REQ-1503, REQ-1596: the environment the call's caller is served by, where its reads are made.
+    Column("env", Text, nullable=False),
     Column("tables", JSON, nullable=False),
     Column("session_vars", JSON, nullable=False),
     Column("entitlements", JSON(none_as_null=True)),

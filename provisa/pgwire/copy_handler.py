@@ -28,7 +28,7 @@ import io
 import logging
 import re
 import struct
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import sqlglot.expressions as exp
 
@@ -51,6 +51,7 @@ if TYPE_CHECKING:
     from provisa.api.org_runtime import SourcesRead
     from provisa.executor.result import QueryResult
     from provisa.compiler.sql_gen import TableMeta
+    from provisa.pgwire.server import ProvisaSession
     from provisa.pgwire._pipeline import _Plan
 
 
@@ -415,13 +416,13 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         user_id = _ctx.session.user_id  # type: ignore[attr-defined]
         if not user_id:
             raise RuntimeError("Not authenticated")
-        org_id = _ctx.session.org_id  # type: ignore[attr-defined]
+        session = cast("ProvisaSession", _ctx.session)
         # REQ-074/REQ-1386: bind the principal inside the coroutine so the governor's audit write
         # attributes this COPY; REQ-1266 binds the session's org there too — the row lands in its
         # tenant schema. Runs on this connection's own loop, on this thread (REQ-1882).
         plan = run_on_connection_loop(
             _srv._run_with_org(
-                org_id,
+                session,
                 with_audit_identity(
                     user_id,
                     "pgwire",
@@ -444,17 +445,17 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
             else:
                 messages, nrows = self._exec_direct_plan(plan, fmt)
         except Exception:
-            self._finalize_audit(plan, 500, org_id)
+            self._finalize_audit(plan, 500, session)
             raise
         plan.row_count = nrows
-        self._finalize_audit(plan, 200, org_id)
+        self._finalize_audit(plan, 200, session)
 
         self._send_copy_out_response(fmt)
         self._send_copy_data(messages)
         self._send_copy_done()
         return nrows
 
-    def _finalize_audit(self, plan: _Plan, status_code: int, org_id: str | None) -> None:
+    def _finalize_audit(self, plan: _Plan, status_code: int, session: "ProvisaSession") -> None:
         """Write the governed plan's audit row on this connection's loop (REQ-074/REQ-1386).
 
         COPY drains the engine/source terminal here, so the plan never reaches ``_execute_plan`` on
@@ -464,7 +465,7 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         from provisa.pgwire._pipeline import finalize_audit
 
         run_on_connection_loop(
-            _srv._run_with_org(org_id, finalize_audit(plan, status_code)), timeout=30
+            _srv._run_with_org(session, finalize_audit(plan, status_code)), timeout=30
         )
 
     def _exec_engine_flight(self, plan: _Plan, fmt: str) -> tuple[list[bytes], int]:
@@ -618,7 +619,7 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         session: Any = ctx.session
         rule = run_on_connection_loop(
             _srv._run_with_org(
-                session.org_id,
+                session,
                 with_audit_identity(
                     session.user_id,
                     "pgwire",

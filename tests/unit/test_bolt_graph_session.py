@@ -63,6 +63,7 @@ def _connection(user: str | None = "ada"):
 
     session, _writer = _make_session(["analyst"], graph_session=True)
     session._sign_in.org_id, session._sign_in.org_resolved = "default", True
+    session._sign_in.env = "prod"
     session._sign_in.user_id = user or "neo4j"
     session._sign_in.identity = (
         None if user is None else SimpleNamespace(user_id=user, roles=["analyst"], derived_roles={})
@@ -173,6 +174,7 @@ async def test_the_connection_ending_leaves_the_graph_session_as_it_was(served, 
 
     async def _loop(session, _reader, _writer):
         session._sign_in.org_id, session._sign_in.org_resolved = "default", True
+        session._sign_in.env = "prod"
         session._sign_in.roles, session._sign_in.role_id = ["analyst"], "analyst"
         session._sign_in.identity = SimpleNamespace(
             user_id="ada", roles=["analyst"], derived_roles={}

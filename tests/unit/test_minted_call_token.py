@@ -49,6 +49,7 @@ def _call(call_id: str = "call-1", **changes) -> MintedCall:
         "qualifiers": (),
         "user_id": "alice",
         "org_id": "org1",
+        "env": "prod",
         "tables": (ORDERS,),
         "session_vars": {"provisa.region": "emea"},
         "entitlements": None,
