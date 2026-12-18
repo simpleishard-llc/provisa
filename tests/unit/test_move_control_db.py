@@ -318,15 +318,26 @@ _DRIVER_FUNCTIONS = (
     "require_on_node",
     "require_moved",
     "point_at",
+    "signed_in",
     "verify_signed_in_to",
     "wake",
     "do_move",
+    "do_rollback",
 )
 
 
 def _run_move(
-    tmp_path: Path, fail_phase: str = "", api_host: str = _DST
+    tmp_path: Path,
+    fail_phase: str = "",
+    api_host: str = _DST,
+    entry: str = "do_move",
+    coordinator_db: str = "control-db",
+    sandbox_db: str = _SRC,
+    sandbox_api_host: str = _DST,
 ) -> tuple[subprocess.CompletedProcess, list[str]]:
+    """``entry`` run with gcloud and ssh stubbed: the coordinator's provisa.env names
+    ``coordinator_db`` and its API signs in to ``api_host``, the sandbox VM's ``sandbox_db`` and
+    ``sandbox_api_host``."""
     text = _SCRIPT.read_text()
     lib = _LIB.read_text()
     log = tmp_path / "log"
@@ -337,6 +348,7 @@ set -Eeuo pipefail
 STAGE={tmp_path}/stage; mkdir -p "$STAGE"
 NODE=provisa-saas-coordinator COORDINATOR=provisa-saas-coordinator SANDBOX_NODE=provisa-saas-sandbox
 ENV_FILE=/root/.provisa/provisa.env API_CONTAINER=compose-provisa-1
+{re.search(r"^SANDBOX_CONTAINER=.*$", text, re.M).group(0)}
 {re.search(r"^CONTROL_DB_YML=.*$", lib, re.M).group(0)}
 {re.search(r"^MOVED_EXT_DIR=.*$", text, re.M).group(0)}
 NODE_DB_HOST=control-db STOPPED="" SWITCHED="" CLOUDSQL_INSTANCE=provisa-saas-control-db
@@ -358,15 +370,17 @@ ssh_node() {{
   say "ssh $NODE: ${{1//$'\\n'/ }}"
   case "$1" in
     *CONFIG_DB_HOST*)
-      if [ "$NODE" = provisa-saas-coordinator ]; then echo control-db; else echo {_SRC}; fi ;;
+      if [ "$NODE" = provisa-saas-coordinator ]; then echo {coordinator_db}; else echo {sandbox_db}; fi ;;
     *"docker inspect"*)
-      echo "PLATFORM_DATABASE_URL=postgresql+asyncpg://provisa:pw@{api_host}:5432/provisa" ;;
+      if [ "$NODE" = provisa-saas-coordinator ]; then host={api_host}; else host={sandbox_api_host}; fi
+      echo "PLATFORM_DATABASE_URL=postgresql+asyncpg://provisa:pw@$host:5432/provisa" ;;
+    *"ls -1d"*) echo "/root/.provisa/control-db-moved/extension-20261218T170000Z" ;;
   esac
 }}
 {_function(lib, "node_control_db_host")}
 {functions}
 trap on_exit EXIT
-do_move
+{entry}
 """
     done = subprocess.run(["bash", "-c", harness], capture_output=True, text=True, timeout=30)
     return done, log.read_text().splitlines()
@@ -421,9 +435,60 @@ def test_a_failure_before_the_switch_starts_the_stack_again_on_control_db(tmp_pa
 def test_an_api_that_does_not_sign_in_to_cloud_sql_fails_the_move(tmp_path):
     done, lines = _run_move(tmp_path, api_host="control-db")
     assert done.returncode != 0
-    assert f"does not sign in to {_DST}" in done.stderr
+    assert (
+        f"compose-provisa-1 on provisa-saas-coordinator does not sign in to {_DST}" in done.stderr
+    )
     # Past the switch nothing is undone by itself: rollback is its own, explicit step.
     assert len([line for line in lines if "systemctl start provisa" in line]) == 2
+
+
+def test_a_sandbox_tier_that_does_not_sign_in_to_cloud_sql_fails_the_move(tmp_path):
+    done, _ = _run_move(tmp_path, sandbox_api_host=_SRC)
+    assert done.returncode != 0
+    assert f"compose-provisa-sandbox-1 on provisa-saas-sandbox does not sign in to {_DST}" in (
+        done.stderr
+    )
+
+
+def test_a_node_already_moved_is_refused_by_the_move(tmp_path):
+    done, lines = _run_move(tmp_path, coordinator_db=_DST, sandbox_db=_DST)
+    assert done.returncode != 0
+    assert f"provisa-saas-coordinator's control DB is {_DST}, not control-db" in done.stderr
+    assert not [line for line in lines if line.startswith("remote ") or "systemctl" in line]
+
+
+def test_rollback_puts_both_vms_back_on_control_db(tmp_path):
+    done, lines = _run_move(
+        tmp_path,
+        entry="do_rollback",
+        coordinator_db=_DST,
+        sandbox_db=_DST,
+        api_host="control-db",
+        sandbox_api_host=_SRC,
+    )
+    assert done.returncode == 0, done.stderr
+    order = [
+        _at(lines, "ssh provisa-saas-coordinator: sudo systemctl stop provisa"),
+        _at(lines, "ssh provisa-saas-sandbox: sudo systemctl stop provisa"),
+        _at(
+            lines,
+            "sudo mv /root/.provisa/control-db-moved/extension-20261218T170000Z "
+            "/root/.provisa/extensions/control-db",
+        ),
+        _at(lines, "env provisa-saas-coordinator CONFIG_DB_HOST=control-db"),
+        _at(lines, f"env provisa-saas-sandbox CONFIG_DB_HOST={_SRC}"),
+        _at(lines, "ssh provisa-saas-coordinator: sudo systemctl start provisa"),
+        _at(lines, "ssh provisa-saas-sandbox: sudo systemctl start provisa"),
+    ]
+    assert order == sorted(order), lines
+    assert "systemctl enable --now provisa-control-db-backup.timer" in lines[order[2]]
+
+
+def test_rollback_refuses_a_node_that_was_never_moved(tmp_path):
+    done, lines = _run_move(tmp_path, entry="do_rollback")
+    assert done.returncode != 0
+    assert f"provisa-saas-coordinator's control DB is control-db, not {_DST}" in done.stderr
+    assert not [line for line in lines if "systemctl" in line]
 
 
 def test_a_node_already_moved_is_not_moved_again(tmp_path):

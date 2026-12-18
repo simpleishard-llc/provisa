@@ -49,6 +49,8 @@ MOVE_DIR="/var/lib/provisa-object-store/control-db-move"
 # Where the control-db extension compose is kept once moved out of the extensions directory.
 MOVED_EXT_DIR="/root/.provisa/control-db-moved"
 NODE_DB_HOST="control-db"
+# The sandbox tier's API container on its own VM (deploy-cloud.sh deploy_sandbox_vm).
+SANDBOX_CONTAINER="compose-provisa-sandbox-1"
 
 STOPPED=""
 SWITCHED=""
@@ -249,17 +251,24 @@ point_at() {
   done
 }
 
-# The API signs in where CONFIG_DB_HOST says, and the site answers.
-verify_signed_in_to() {
+# The container $2 on the VM $1 signs in to the control DB at $3.
+signed_in() {
   local url
-  url="$(NODE="$COORDINATOR" ssh_node "sudo docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' $API_CONTAINER" \
+  url="$(NODE="$1" ssh_node "sudo docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' $2" \
     | tr -d '\r' | sed -n 's/^PLATFORM_DATABASE_URL=//p')"
   case "$url" in
-    *"@$1:"* | *"@$1/"*) echo "== $API_CONTAINER signs in to $1" ;;
-    *) echo "$API_CONTAINER does not sign in to $1" >&2; exit 1 ;;
+    *"@$3:"* | *"@$3/"*) echo "== $2 on $1 signs in to $3" ;;
+    *) echo "$2 on $1 does not sign in to $3" >&2; exit 1 ;;
   esac
+}
+
+# The site and the API answer, the coordinator's API signs in to $1 and the sandbox tier, on a VM of
+# its own, to $2.
+verify_signed_in_to() {
   verify
   verify_api
+  signed_in "$COORDINATOR" "$API_CONTAINER" "$1"
+  if sandbox_on_own_vm; then signed_in "$SANDBOX_NODE" "$SANDBOX_CONTAINER" "$2"; fi
 }
 
 wake() {
@@ -305,14 +314,14 @@ do_move() {
     sudo docker ps -aq --filter label=com.docker.compose.service=control-db | xargs -r sudo docker rm -f >/dev/null
     sudo systemctl disable --now provisa-control-db-backup.timer"
   start_stack
-  verify_signed_in_to "$dst"
+  verify_signed_in_to "$dst" "$dst"
   echo "== moved: the control DB is $CLOUDSQL_INSTANCE ($dst); control-db's data stays on $COORDINATOR for rollback"
 }
 
 # Back to control-db, from the data it held when the move stopped the stack: what was written to
 # Cloud SQL since is not carried back, which is why the flag says so.
 do_rollback() {
-  local dst moved vm
+  local dst src moved vm
   dst="$(cloudsql_address)"
   wake
   require_moved "$dst"
@@ -326,12 +335,14 @@ do_rollback() {
     sudo mv $moved $(dirname "$CONTROL_DB_YML")
     sudo systemctl enable --now provisa-control-db-backup.timer"
   # The sandbox VM reaches control-db at the coordinator's VPC address, the coordinator by name.
+  src="$(node_vpc_address)"
+  [ -n "$src" ] || { echo "cannot read $COORDINATOR's VPC address" >&2; exit 1; }
   NODE="$COORDINATOR" set_node_env CONFIG_DB_HOST "$NODE_DB_HOST"
   if sandbox_on_own_vm; then
-    NODE="$SANDBOX_NODE" set_node_env CONFIG_DB_HOST "$(node_vpc_address)"
+    NODE="$SANDBOX_NODE" set_node_env CONFIG_DB_HOST "$src"
   fi
   start_stack
-  verify_signed_in_to "$NODE_DB_HOST"
+  verify_signed_in_to "$NODE_DB_HOST" "$src"
   echo "== rolled back: the control DB is control-db on $COORDINATOR; apply terraform with control_db = \"node\" before the next full boot"
 }
 
