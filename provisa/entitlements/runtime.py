@@ -28,7 +28,7 @@ import logging
 from collections.abc import Collection, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -78,12 +78,19 @@ def _with_role_rows(
 @dataclass(frozen=True)
 class EntitlementRequest:
     """One person's identity-provider lists, as bound for a call. What Provisa holds is read
-    where the mask is, in the org the request is bound to."""
+    where the mask is, in the org the request is bound to.
+
+    ``credential`` is the authenticated identity the surface bound the call for, as it signed in
+    (its credential kind and a personal access token's scopes, REQ-1263): what a data-change
+    command's admin route is handed as the caller (provisa.api.data_change_commands). None where
+    the person was bound again from what a call captured, carrying no credential. Not part of
+    what the mask is keyed by."""
 
     user_id: str
     idp: IdpLists
     idp_hash: str
     acting_roles: tuple[str, ...] = ()
+    credential: Any = field(default=None, compare=False, repr=False)
 
 
 _current: ContextVar[EntitlementRequest | None] = ContextVar("provisa_entitlements", default=None)
@@ -94,7 +101,9 @@ def bind_entitlements(identity: Any) -> Token:
     cannot be read raises :class:`~provisa.entitlements.lists.EntitlementClaimError`."""
     idp = parse_idp_entitlements(identity.raw_claims, identity.entitlements_claim)
     acting = tuple(role_ids_from_claims(getattr(identity, "acting_roles", None) or ()))
-    return _current.set(EntitlementRequest(identity.user_id, idp, idp_lists_hash(idp), acting))
+    return _current.set(
+        EntitlementRequest(identity.user_id, idp, idp_lists_hash(idp), acting, identity)
+    )
 
 
 def reset_entitlements(token: Token) -> None:

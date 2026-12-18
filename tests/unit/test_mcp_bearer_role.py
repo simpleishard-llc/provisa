@@ -75,7 +75,7 @@ async def test_valid_bearer_sets_request_role(monkeypatch):
 
     monkeypatch.setattr(mcp_server, "_validate_mcp_token", _fake_validate)
 
-    async def _roles(identity, state, org_id):
+    async def _roles(identity, state, org_id, env):
         return "analyst", ["analyst"]
 
     monkeypatch.setattr(mcp_server, "_roles_for_identity", _roles)
@@ -83,7 +83,10 @@ async def test_valid_bearer_sets_request_role(monkeypatch):
     app = mcp_server._wrap_role_auth(
         downstream,
         SimpleNamespace(
-            org_id="default", user_attributes={}, settings_overrides={"derived_roles": []}
+            org_id="default",
+            user_attributes={},
+            settings_overrides={"derived_roles": []},
+            admin_db=None,  # no control plane bound: no environment pin to read (REQ-1596)
         ),
         require_token=True,
     )

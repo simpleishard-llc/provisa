@@ -2384,10 +2384,14 @@ async def ensure_org_encryption(org_id: str) -> None:  # REQ-1574
     set_org_encryption(org_id, await load_org_ring(state.admin_db, org_id))
 
 
-async def ensure_serving_runtime(org_id: str, env: str | None = None) -> None:  # REQ-1266
+async def ensure_serving_runtime(org_id: str, env: str) -> None:  # REQ-1266, REQ-1503
     """Make the runtime an entrypoint is about to bind ready: the deployment org's prod runtime is
-    the one the boot built, every other is built here on first use (``ensure_org_runtime``)."""
-    if org_id == state.org_id and (env is None or env == PROD):
+    the one the boot built, every other is built here on first use (``ensure_org_runtime``).
+
+    ``env`` has no default: every entrypoint names the environment it serves, decided by the one
+    rule (:func:`provisa.api.env_routing.resolve_selected_env`), so none can be served production
+    by leaving it out (REQ-1503, REQ-1596)."""
+    if org_id == state.org_id and env == PROD:
         return
     await ensure_org_runtime(org_id, env)
 
