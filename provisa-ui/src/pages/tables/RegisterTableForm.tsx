@@ -662,6 +662,7 @@ export function RegisterTableForm({
     sourceId,
     sourceType,
     domainId,
+    domainsEnabled,
     schemaName: listedSchema,
     regionInput,
     roleIds: roles.map((r) => r.id),

@@ -51,3 +51,30 @@ def test_the_parquet_check_queries_the_registered_schema():
     table = next(t for t in config["tables"] if t["source_id"] == "smoke-parquet")
     module = (SMOKE / "test_main_is_startable.py").read_text()
     assert f"FROM {table['schema']}.{table['table']} WHERE id = 1" in module
+
+
+def test_the_staged_mcp_pin_imports_under_the_installed_python(tmp_path):
+    """The installed host seats the MCP principal with the install's own Python, which has no
+    checkout: it imports tests.integration.mcp_pin from the copy the smoke stages under its
+    root, and every tests module that copy imports must be staged beside it."""
+    import subprocess
+    import sys
+
+    from tests.smoke.installed_config import stage_mcp_pin
+
+    stage_mcp_pin(tmp_path)
+    probe = (
+        "import sys; sys.path.insert(0, sys.argv[1]); "
+        "from tests.integration import mcp_pin; from tests import workflow_log; "
+        "print(mcp_pin.__file__); print(workflow_log.__file__)"
+    )
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", probe, str(tmp_path)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    for loaded in done.stdout.split():
+        assert Path(loaded).is_relative_to(tmp_path), loaded
