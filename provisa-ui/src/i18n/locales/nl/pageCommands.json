@@ -31,6 +31,7 @@
     "termStewardship": "Sluit de open term en toon het stewardship-overzicht: wat agents zien en wat op een goedkeuring wacht.",
     "ontologyView": "Teken de termen en hun relaties als een graaf in plaats van de lijst.",
     "ontologyImports": "Importeer een ontologiebestand en beoordeel de termen en afstemmingen die het meebrengt.",
-    "ontologyGenerate": "Stel met AI termen op uit een document, of relaties en definities voor uw termen."
+    "ontologyGenerate": "Stel met AI termen op uit een document, of relaties en definities voor uw termen.",
+    "writeDocument": "Schrijf een document in Markdown. Het wordt in de bibliotheek bewaard en hier bewerkt."
   }
 }

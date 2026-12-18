@@ -119,6 +119,21 @@
     "skippedHeading": "未讀取的檔案",
     "rescan": "重新掃描",
     "removeCollectionTitle": "移除此資料夾或儲存庫？",
-    "removeCollectionConsequence": "「{{title}}」及其 {{n}} 份文件將被移除，任何助手都不再依據它們。"
+    "removeCollectionConsequence": "「{{title}}」及其 {{n}} 份文件將被移除，任何助手都不再依據它們。",
+    "write": "編寫文件",
+    "writeDialogTitle": "編寫文件",
+    "editDialogTitle": "編輯 {{title}}",
+    "edit": "編輯",
+    "fieldMarkdown": "Markdown",
+    "writePreview": "預覽",
+    "writePreviewEmpty": "預覽按閱讀時的樣子顯示文件。",
+    "writeTitleHelp": "文件的標題，也是文件檔案的名稱 <title>.md。",
+    "writeMarkdownHelp": "用 Markdown 編寫。每個 # 標題開始一個章節，與上載的 .md 檔案相同。",
+    "writeTagsHelp": "文件上的登記冊標籤，與其面板中的相同。",
+    "writeTagsAfterSave": "文件儲存後即可加上標籤。",
+    "writeTitleRequired": "請輸入文件的標題。",
+    "writeMarkdownRequired": "請編寫文件的正文。",
+    "writeLoading": "正在載入文件…",
+    "writeSaved": "{{title}} 已儲存。正在搜尋其中的術語。"
   }
 }

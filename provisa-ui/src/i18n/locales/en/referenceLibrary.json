@@ -119,6 +119,21 @@
     "skippedHeading": "Files not read",
     "rescan": "Rescan",
     "removeCollectionTitle": "Remove this folder or repository?",
-    "removeCollectionConsequence": "\"{{title}}\" and its {{n}} documents are removed, and no assistant draws on them."
+    "removeCollectionConsequence": "\"{{title}}\" and its {{n}} documents are removed, and no assistant draws on them.",
+    "write": "Write document",
+    "writeDialogTitle": "Write a document",
+    "editDialogTitle": "Edit {{title}}",
+    "edit": "Edit",
+    "fieldMarkdown": "Markdown",
+    "writePreview": "Preview",
+    "writePreviewEmpty": "The preview shows the document as it reads.",
+    "writeTitleHelp": "The document's title. It also names the document's file, <title>.md.",
+    "writeMarkdownHelp": "Write in Markdown. Each # heading starts a section, as in an uploaded .md file.",
+    "writeTagsHelp": "The registry's tags on the document, the same as on its panel.",
+    "writeTagsAfterSave": "Tags can be put on the document once it is saved.",
+    "writeTitleRequired": "Enter the document's title.",
+    "writeMarkdownRequired": "Write the document's text.",
+    "writeLoading": "Loading the document…",
+    "writeSaved": "{{title}} is saved. Its terms are being looked for."
   }
 }

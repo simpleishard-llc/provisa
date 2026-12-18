@@ -119,6 +119,21 @@
     "skippedHeading": "Niet gelezen bestanden",
     "rescan": "Opnieuw scannen",
     "removeCollectionTitle": "Deze map of repository verwijderen?",
-    "removeCollectionConsequence": "\"{{title}}\" en de {{n}} documenten ervan worden verwijderd, en geen assistent steunt er nog op."
+    "removeCollectionConsequence": "\"{{title}}\" en de {{n}} documenten ervan worden verwijderd, en geen assistent steunt er nog op.",
+    "write": "Document schrijven",
+    "writeDialogTitle": "Een document schrijven",
+    "editDialogTitle": "{{title}} bewerken",
+    "edit": "Bewerken",
+    "fieldMarkdown": "Markdown",
+    "writePreview": "Voorbeeld",
+    "writePreviewEmpty": "Het voorbeeld toont het document zoals het leest.",
+    "writeTitleHelp": "De titel van het document. Die geeft ook het bestand van het document zijn naam, <title>.md.",
+    "writeMarkdownHelp": "Schrijf in Markdown. Elke #-kop begint een sectie, zoals in een geüpload .md-bestand.",
+    "writeTagsHelp": "De tags uit het register op het document, dezelfde als in zijn paneel.",
+    "writeTagsAfterSave": "Tags kunnen op het document worden gezet zodra het is opgeslagen.",
+    "writeTitleRequired": "Voer de titel van het document in.",
+    "writeMarkdownRequired": "Schrijf de tekst van het document.",
+    "writeLoading": "Document laden…",
+    "writeSaved": "{{title}} is opgeslagen. Er wordt naar zijn termen gezocht."
   }
 }

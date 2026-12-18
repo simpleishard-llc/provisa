@@ -119,6 +119,21 @@
     "skippedHeading": "Arquivos não lidos",
     "rescan": "Varrer novamente",
     "removeCollectionTitle": "Remover esta pasta ou este repositório?",
-    "removeCollectionConsequence": "\"{{title}}\" e seus {{n}} documentos são removidos, e nenhum assistente se apoia neles."
+    "removeCollectionConsequence": "\"{{title}}\" e seus {{n}} documentos são removidos, e nenhum assistente se apoia neles.",
+    "write": "Escrever documento",
+    "writeDialogTitle": "Escrever um documento",
+    "editDialogTitle": "Editar {{title}}",
+    "edit": "Editar",
+    "fieldMarkdown": "Markdown",
+    "writePreview": "Pré-visualização",
+    "writePreviewEmpty": "A pré-visualização mostra o documento como ele é lido.",
+    "writeTitleHelp": "O título do documento. Ele também dá nome ao arquivo do documento, <title>.md.",
+    "writeMarkdownHelp": "Escreva em Markdown. Cada título # inicia uma seção, como em um arquivo .md enviado.",
+    "writeTagsHelp": "As tags do registro no documento, as mesmas do seu painel.",
+    "writeTagsAfterSave": "As tags podem ser colocadas no documento depois que ele for salvo.",
+    "writeTitleRequired": "Informe o título do documento.",
+    "writeMarkdownRequired": "Escreva o texto do documento.",
+    "writeLoading": "Carregando o documento…",
+    "writeSaved": "{{title}} foi salvo. Seus termos estão sendo procurados."
   }
 }

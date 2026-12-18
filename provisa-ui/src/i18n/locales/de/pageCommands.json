@@ -31,6 +31,7 @@
     "termStewardship": "Schließen Sie den geöffneten Begriff und zeigen Sie die Data-Stewardship-Übersicht: was Agenten sehen und was auf eine Freigabe wartet.",
     "ontologyView": "Zeichnen Sie die Begriffe und ihre Beziehungen als Graph anstelle der Liste.",
     "ontologyImports": "Importieren Sie eine Ontologie-Datei und prüfen Sie die Begriffe und Zuordnungen, die sie mitbringt.",
-    "ontologyGenerate": "Entwerfen Sie mit KI Begriffe aus einem Dokument oder Beziehungen und Definitionen für Ihre Begriffe."
+    "ontologyGenerate": "Entwerfen Sie mit KI Begriffe aus einem Dokument oder Beziehungen und Definitionen für Ihre Begriffe.",
+    "writeDocument": "Schreiben Sie ein Dokument in Markdown. Es wird in der Bibliothek aufbewahrt und hier bearbeitet."
   }
 }

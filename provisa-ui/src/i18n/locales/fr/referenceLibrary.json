@@ -119,6 +119,21 @@
     "skippedHeading": "Fichiers non lus",
     "rescan": "Analyser à nouveau",
     "removeCollectionTitle": "Retirer ce dossier ou ce dépôt ?",
-    "removeCollectionConsequence": "« {{title}} » et ses {{n}} documents sont retirés, et aucun assistant ne s'y appuie plus."
+    "removeCollectionConsequence": "« {{title}} » et ses {{n}} documents sont retirés, et aucun assistant ne s'y appuie plus.",
+    "write": "Rédiger un document",
+    "writeDialogTitle": "Rédiger un document",
+    "editDialogTitle": "Modifier {{title}}",
+    "edit": "Modifier",
+    "fieldMarkdown": "Markdown",
+    "writePreview": "Aperçu",
+    "writePreviewEmpty": "L'aperçu montre le document tel qu'il se lit.",
+    "writeTitleHelp": "Le titre du document. Il nomme aussi le fichier du document, <title>.md.",
+    "writeMarkdownHelp": "Rédigez en Markdown. Chaque titre # commence une section, comme dans un fichier .md téléversé.",
+    "writeTagsHelp": "Les tags du registre sur le document, les mêmes que dans son panneau.",
+    "writeTagsAfterSave": "Des tags peuvent être posés sur le document une fois qu'il est enregistré.",
+    "writeTitleRequired": "Saisissez le titre du document.",
+    "writeMarkdownRequired": "Rédigez le texte du document.",
+    "writeLoading": "Chargement du document…",
+    "writeSaved": "{{title}} est enregistré. Ses termes sont en cours de recherche."
   }
 }

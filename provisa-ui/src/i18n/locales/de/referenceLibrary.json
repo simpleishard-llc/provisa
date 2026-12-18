@@ -119,6 +119,21 @@
     "skippedHeading": "Nicht gelesene Dateien",
     "rescan": "Erneut scannen",
     "removeCollectionTitle": "Diesen Ordner oder dieses Repository entfernen?",
-    "removeCollectionConsequence": "\"{{title}}\" und seine {{n}} Dokumente werden entfernt, und kein Assistent stützt sich mehr darauf."
+    "removeCollectionConsequence": "\"{{title}}\" und seine {{n}} Dokumente werden entfernt, und kein Assistent stützt sich mehr darauf.",
+    "write": "Dokument schreiben",
+    "writeDialogTitle": "Ein Dokument schreiben",
+    "editDialogTitle": "{{title}} bearbeiten",
+    "edit": "Bearbeiten",
+    "fieldMarkdown": "Markdown",
+    "writePreview": "Vorschau",
+    "writePreviewEmpty": "Die Vorschau zeigt das Dokument so, wie es sich liest.",
+    "writeTitleHelp": "Der Titel des Dokuments. Er benennt auch die Datei des Dokuments, <title>.md.",
+    "writeMarkdownHelp": "Schreiben Sie in Markdown. Jede #-Überschrift beginnt einen Abschnitt, wie in einer hochgeladenen .md-Datei.",
+    "writeTagsHelp": "Die Tags der Registry am Dokument, dieselben wie in seinem Bereich.",
+    "writeTagsAfterSave": "Tags können gesetzt werden, sobald das Dokument gespeichert ist.",
+    "writeTitleRequired": "Geben Sie den Titel des Dokuments ein.",
+    "writeMarkdownRequired": "Schreiben Sie den Text des Dokuments.",
+    "writeLoading": "Dokument wird geladen…",
+    "writeSaved": "{{title}} ist gespeichert. Seine Begriffe werden gesucht."
   }
 }

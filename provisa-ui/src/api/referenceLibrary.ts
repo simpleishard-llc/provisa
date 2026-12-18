@@ -50,6 +50,8 @@ export interface LibraryDocument {
   /** REQ-2389: the folder or repository the document is a file of, and its path there. */
   collection_id: number | null;
   member_path: string | null;
+  /** REQ-2185 (amended 2026-12-18): written in Provisa, so its Markdown is edited here. */
+  authored: boolean;
 }
 
 export interface LibraryPassage {
@@ -67,12 +69,15 @@ export interface LibraryPassage {
 
 export interface LibraryDocumentDetail extends LibraryDocument {
   passage_list: LibraryPassage[];
+  /** A written document's Markdown; null for any other. */
+  markdown: string | null;
 }
 
-/** A document to add: by its URL, or by a file. */
+/** A document to add: by its URL, by a file, or written here in Markdown with its title. */
 export type NewDocument =
   | { url: string; domains: string[]; title?: string }
-  | { file: File; domains: string[]; title?: string };
+  | { file: File; domains: string[]; title?: string }
+  | { markdown: string; domains: string[]; title: string };
 
 async function ok<T>(res: Response, op: string): Promise<T> {
   if (!res.ok) {
@@ -128,7 +133,12 @@ export async function fetchLibraryDocument(id: number): Promise<LibraryDocumentD
 
 export async function addLibraryDocument(doc: NewDocument): Promise<LibraryDocument> {
   const title = doc.title?.trim() ? { title: doc.title.trim() } : {};
-  const source = "url" in doc ? { url: doc.url } : await upload(doc.file);
+  const source =
+    "url" in doc
+      ? { url: doc.url }
+      : "markdown" in doc
+        ? { markdown: doc.markdown }
+        : await upload(doc.file);
   return ok(
     await fetch(BASE, send("POST", { ...source, ...title, domains: doc.domains })),
     "Add document",
@@ -198,6 +208,16 @@ export async function requestLibraryDomains(
     await fetch(`${BASE}/${id}/domain-request`, send("POST", { domains })),
     "Request domains",
   );
+}
+
+/** REQ-2185 (amended 2026-12-18): a written document saved again with its edited Markdown. */
+export async function saveLibraryMarkdown(id: number, markdown: string): Promise<LibraryDocument> {
+  return ok(await fetch(`${BASE}/${id}/markdown`, send("PUT", { markdown })), "Save document");
+}
+
+/** A document's new title. */
+export async function renameLibraryDocument(id: number, title: string): Promise<LibraryDocument> {
+  return ok(await fetch(`${BASE}/${id}`, send("PATCH", { title })), "Rename document");
 }
 
 export async function keepLibraryDocument(id: number): Promise<LibraryDocument> {

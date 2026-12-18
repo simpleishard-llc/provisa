@@ -119,6 +119,21 @@
     "skippedHeading": "नहीं पढ़ी गई फ़ाइलें",
     "rescan": "फिर से स्कैन करें",
     "removeCollectionTitle": "यह फ़ोल्डर या रिपॉज़िटरी हटाएँ?",
-    "removeCollectionConsequence": "\"{{title}}\" और उसके {{n}} दस्तावेज़ हटा दिए जाते हैं, और कोई सहायक उन पर निर्भर नहीं रहता।"
+    "removeCollectionConsequence": "\"{{title}}\" और उसके {{n}} दस्तावेज़ हटा दिए जाते हैं, और कोई सहायक उन पर निर्भर नहीं रहता।",
+    "write": "दस्तावेज़ लिखें",
+    "writeDialogTitle": "एक दस्तावेज़ लिखें",
+    "editDialogTitle": "{{title}} संपादित करें",
+    "edit": "संपादित करें",
+    "fieldMarkdown": "Markdown",
+    "writePreview": "पूर्वावलोकन",
+    "writePreviewEmpty": "पूर्वावलोकन दस्तावेज़ को वैसा दिखाता है जैसा वह पढ़ा जाता है।",
+    "writeTitleHelp": "दस्तावेज़ का शीर्षक। यही दस्तावेज़ की फ़ाइल का नाम भी है, <title>.md।",
+    "writeMarkdownHelp": "Markdown में लिखें। हर # शीर्षक एक अनुभाग शुरू करता है, जैसे अपलोड की गई .md फ़ाइल में।",
+    "writeTagsHelp": "दस्तावेज़ पर रजिस्ट्री के टैग, वही जो उसके पैनल पर हैं।",
+    "writeTagsAfterSave": "दस्तावेज़ सहेजे जाने के बाद उस पर टैग लगाए जा सकते हैं।",
+    "writeTitleRequired": "दस्तावेज़ का शीर्षक दर्ज करें।",
+    "writeMarkdownRequired": "दस्तावेज़ का टेक्स्ट लिखें।",
+    "writeLoading": "दस्तावेज़ लोड हो रहा है…",
+    "writeSaved": "{{title}} सहेजा गया। उसके शब्द खोजे जा रहे हैं।"
   }
 }
