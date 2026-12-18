@@ -78,11 +78,22 @@ class TestAccepted:
         assert validate_rls_predicate("orders.region = 'east'", [ORDERS], REGISTRY) is None
 
     def test_exists_subquery_over_registered_table(self):
+        # REQ-263: inside a subquery the row's column is read by its stored name.
+        pred = (
+            'EXISTS (SELECT 1 FROM customers c WHERE c.id = "custId" '
+            "AND c.tier = current_setting('provisa.tier'))"
+        )
+        assert validate_rls_predicate(pred, [ORDERS], REGISTRY) is None
+
+    def test_the_rows_published_name_inside_a_subquery_is_refused_naming_its_stored_column(self):
+        # REQ-1676, REQ-263: the rule's application reads it of the relations around the row,
+        # so the save refuses it, for the application's reason.
         pred = (
             "EXISTS (SELECT 1 FROM customers c WHERE c.id = customer_id "
             "AND c.tier = current_setting('provisa.tier'))"
         )
-        assert validate_rls_predicate(pred, [ORDERS], REGISTRY) is None
+        msg = validate_rls_predicate(pred, [ORDERS], REGISTRY)
+        assert msg is not None and "'custId'" in msg, msg
 
     def test_in_subquery_domain_qualified_table(self):
         pred = "id IN (SELECT order_id FROM sales.shipments)"

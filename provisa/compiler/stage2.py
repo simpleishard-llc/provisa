@@ -34,7 +34,16 @@ from provisa.compiler.governed_relation import (
     SOURCE_NAME,
     keep_each_read,
 )
-from provisa.compiler.rls import Rule, all_of, every_row, qualified_filter
+from provisa.compiler.rls import (
+    AnyCaseNames,
+    Rule,
+    all_of,
+    answering_names,
+    every_row,
+    model_only_names,
+    qualified_filter,
+    row_names,
+)
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import extracts_paths, stored_path
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
@@ -2049,18 +2058,36 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
     names = _names_of(gov_ctx, tid, {c.table for c in rule.find_all(exp.Column) if c.table})
     column_types = {name: dtype for name, dtype in gov_ctx.all_columns.get(tid, [])}
 
-    # REQ-263: a table the rule reads, however it reaches it, holds only its stored columns.
+    # REQ-263: a table the rule reads, however it reaches it, holds only its stored columns ...
     def columns_of(table: exp.Table) -> set[str] | None:
         return _stored(gov_ctx, _table_id_for_node(table, gov_ctx))
 
+    # ... and answers, where it is applied, to each name the engine or the lowering reads as one.
+    def answers_of(table: exp.Table) -> AnyCaseNames | None:
+        held = _table_id_for_node(table, gov_ctx)
+        stored = _stored(gov_ctx, held)
+        if stored is None or held is None:
+            return None
+        return answering_names(stored, gov_ctx.published.get(held, {}))
+
+    published = gov_ctx.published.get(tid, {})
+    physical = (
+        [name for name, _ in gov_ctx.all_columns[tid]] if tid in gov_ctx.all_columns else None
+    )
+    computed = {
+        name: tree.sql(dialect="postgres") for name, tree in gov_ctx.computed_columns.get(tid, [])
+    }
     return qualified_filter(
         rule,
         alias,
         column_types,
         names,
         columns_of,
-        _row_names(gov_ctx, tid),
-        _model_only_names(gov_ctx, tid),
+        None if physical is None else row_names(physical, published),
+        model_only_names(
+            computed, [name for name, _ in gov_ctx.parameter_columns.get(tid, [])], published
+        ),
+        answers_of,
     )
 
 
@@ -2083,62 +2110,6 @@ def _stored(gov_ctx: GovernanceContext, tid: int | None) -> set[str] | None:
     if tid is None or tid not in gov_ctx.all_columns:
         return None
     return {name for name, _ in gov_ctx.all_columns[tid]}
-
-
-def _row_names(gov_ctx: GovernanceContext, tid: int) -> dict[str, str] | None:
-    """Each name the model gives a physical column of ``tid``'s row, to the column's physical
-    name: a physical name to itself; the SQL convention's, a published alias and a letter-case
-    variant, in lower case. The row a rule judges is the physical relation (``all_columns``), so
-    only a physical name is the row's to the engine (REQ-263); the others name the column a rule
-    meant. A computed column or an API parameter is no column of that relation
-    (:func:`_model_only_names`). None where the model registers no such table."""
-    from provisa.compiler.naming import apply_sql_name
-
-    if tid not in gov_ctx.all_columns:
-        return None
-    physical = [name for name, _ in gov_ctx.all_columns[tid]]
-    served = {
-        **{name.lower(): name for name in physical},
-        **{apply_sql_name(name).lower(): name for name in physical},
-        **{
-            alias: name
-            for alias, name in gov_ctx.published.get(tid, {}).items()
-            if name in physical
-        },
-    }
-    return {**served, **{name: name for name in physical}}
-
-
-def _model_only_names(gov_ctx: GovernanceContext, tid: int) -> dict[str, str]:
-    """Each name the model gives ``tid``'s row that its physical relation does not hold -- a
-    computed column (REQ-2378), an API parameter (REQ-301) -- as written and in lower case (its
-    SQL convention's and a published alias too), to what a rule writes in its place inside a
-    subquery: the computed column's expression over the physical columns, or a column of the row,
-    since an API input is none (REQ-263)."""
-    from provisa.compiler.naming import apply_sql_name
-
-    instead = {
-        name: (
-            f"{name!r} is a computed column, which the row does not hold. Write its expression "
-            f"over the row's columns there: {tree.sql(dialect='postgres')}"
-        )
-        for name, tree in gov_ctx.computed_columns.get(tid, [])
-    } | {
-        name: (
-            f"{name!r} is an API input, which the row does not hold. Name a column of the row there"
-        )
-        for name, _ in gov_ctx.parameter_columns.get(tid, [])
-    }
-    variants = {
-        **{name.lower(): why for name, why in instead.items()},
-        **{apply_sql_name(name).lower(): why for name, why in instead.items()},
-        **{
-            alias: instead[name]
-            for alias, name in gov_ctx.published.get(tid, {}).items()
-            if name in instead
-        },
-    }
-    return {**variants, **instead}
 
 
 def _row_filter(gov_ctx: GovernanceContext, tid: int, alias: str) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]

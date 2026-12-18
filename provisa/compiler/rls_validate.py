@@ -43,8 +43,17 @@ from provisa.compiler.cte_utils import (
     relations_around,
     relations_of,
 )
+from provisa.compiler.governed_relation import SOURCE_NAME
 from provisa.compiler.naming import apply_sql_name, domain_to_sql_name
-from provisa.compiler.rls import unanswered
+from provisa.compiler.rls import (
+    AnyCaseNames,
+    RuleNameUnanswered,
+    answering_names,
+    model_only_names,
+    qualified_filter,
+    row_names,
+    unanswered,
+)
 from provisa.core.domain_policy import ReservedPrefixName, refuse_reserved_names_of
 from provisa.security.domain_tree import descendants
 
@@ -75,6 +84,13 @@ class _Table:
     schemas: frozenset[str]  # qualifiers this table answers to (domain SQL schema, domain id)
     columns: dict[str, str] = field(default_factory=dict)  # accepted column name → data_type
     boolean_columns: frozenset[str] = frozenset()
+    # REQ-263: as the rule is applied (stage2 ``_own_rule``): the stored columns, each published
+    # name (lower case) to its stored column, the API inputs, and each computed column's
+    # expression over the stored columns.
+    stored: tuple[str, ...] = ()
+    published: dict[str, str] = field(default_factory=dict)
+    parameters: tuple[str, ...] = ()
+    computed: dict[str, str] = field(default_factory=dict)
 
 
 class _AnyCase(frozenset[str]):
@@ -100,13 +116,48 @@ def _table_from_row(row: dict) -> _Table:
             columns[name] = dtype
             if dtype in ("boolean", "bool"):
                 booleans.add(name)
+    cols = row.get("columns") or []
+    stored = tuple(c["column_name"] for c in cols if not c.get("native_filter_type"))
     return _Table(
         label=exposed,
         names=frozenset(names),
         schemas=frozenset(schemas),
         columns=columns,
         boolean_columns=frozenset(booleans),
+        stored=stored,
+        published=_published(cols),
+        parameters=tuple(c["column_name"] for c in cols if c.get("native_filter_type")),
+        computed=_computed(row, stored),
     )
+
+
+def _published(cols: list[dict]) -> dict[str, str]:
+    """Each name a column is published under that is not its stored name, in lower case, to the
+    stored name, as ``sql_rewrite.published_columns`` reads the model: its alias, else the SQL
+    convention's name; one that is another stored column's name names that column."""
+    stored = {c["column_name"].lower() for c in cols}
+    out: dict[str, str] = {}
+    for col in cols:
+        phys = col["column_name"]
+        exposed = col.get("alias") or apply_sql_name(phys)
+        if exposed == phys or (exposed.lower() in stored and exposed.lower() != phys.lower()):
+            continue
+        out[exposed.lower()] = phys
+    return out
+
+
+def _computed(row: dict, stored: tuple[str, ...]) -> dict[str, str]:
+    """Each computed column of ``row`` (REQ-2378) to its expression over the stored columns, as
+    stage2 expands it."""
+    computed = row.get("computed_columns")
+    if not computed:
+        return {}
+    from provisa.compiler.computed_expand import expanded
+
+    return {
+        name: tree.sql(dialect="postgres")
+        for name, tree in expanded(row.get("table_name", ""), computed, list(stored))
+    }
 
 
 def _resolve_table(ref: exp.Table, registry: list[_Table]) -> _Table | None:
@@ -319,4 +370,41 @@ def validate_rls_predicate(  # REQ-1676
 
     own = frozenset(name for table in target_tables for name in table.names)
     problem = unanswered(tree, own, columns_of)
-    return None if problem is None else f"RLS predicate: {problem}"
+    if problem is not None:
+        return f"RLS predicate: {problem}"
+    # REQ-1676: what the rule's application refuses, the save refuses, for the same reason.
+    return _refused_where_applied(tree, target_tables, registry_tables)
+
+
+def _refused_where_applied(
+    tree: exp.Expression, targets: list[_Table], registry: list[_Table]
+) -> str | None:  # REQ-1676, REQ-263
+    """Why the rule is refused where it is applied to one of ``targets``, or None: the guard the
+    rule meets on every read and write of the table (``rls.qualified_filter``, as stage2
+    ``_own_rule`` calls it), judged now, so a rule that saves applies. The reason is the one the
+    apply gives."""
+
+    def stored_of(ref: exp.Table) -> set[str] | None:
+        table = _resolve_table(ref, registry)
+        return None if table is None else set(table.stored)
+
+    def answers_of(ref: exp.Table) -> AnyCaseNames | None:
+        table = _resolve_table(ref, registry)
+        return None if table is None else answering_names(table.stored, table.published)
+
+    qualifiers = {c.table for c in tree.find_all(exp.Column) if c.table}
+    for target in targets:
+        try:
+            qualified_filter(
+                tree,
+                SOURCE_NAME,
+                None,
+                frozenset(q for q in qualifiers if q in target.names),
+                stored_of,
+                row_names(target.stored, target.published),
+                model_only_names(target.computed, target.parameters, target.published),
+                answers_of,
+            )
+        except RuleNameUnanswered as refused:
+            return str(refused)
+    return None

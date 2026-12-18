@@ -203,7 +203,7 @@ def _ruled(rule: str) -> exp.Select:
         row,
         names=frozenset({"trips", "s.trips"}),
         columns_of=_columns_of,
-        row=_COLUMNS["trips"],
+        row={name: name for name in _COLUMNS["trips"]},
     )
     return exp.select("id").from_(f"s.trips AS {row}").where(where).order_by("id")
 

@@ -79,11 +79,12 @@ async def test_a_name_the_physical_row_lacks_is_refused_naming_its_physical_colu
 ):
     """REQ-263: the convention's name and every letter-case variant of ``FareAmt`` are read of the
     relations around the row -- and of the relations beyond the table's own relation where the
-    rule reads that one (its stored relation holds ``FareAmt`` alone); the refusal names the
-    physical column to write."""
+    rule reads that one (its stored relation holds ``FareAmt`` alone), or, a letter-case variant
+    of a name the rule's own relation holds, of that relation where the engine binds names in any
+    letter case (DuckDB); the refusal names the physical column to write."""
     monkeypatch.setattr(source, "_REGISTERED", _REGISTERED)
     rule = f"id IN (SELECT c.id FROM {inner} WHERE {said} > 15)"
-    with pytest.raises(RuleNameUnanswered, match="the row's column is 'FareAmt'"):
+    with pytest.raises(RuleNameUnanswered, match="'FareAmt'"):
         await source._physical(monkeypatch, _CORRELATED, rule)
 
 

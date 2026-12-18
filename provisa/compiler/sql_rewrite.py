@@ -29,7 +29,12 @@ from typing import Any, cast
 import sqlglot
 import sqlglot.expressions as exp
 
-from provisa.compiler.cte_utils import is_write_target, lead_with, names_a_cte_in_scope
+from provisa.compiler.cte_utils import (
+    RULE_NAME_AS_JUDGED,
+    is_write_target,
+    lead_with,
+    names_a_cte_in_scope,
+)
 from provisa.compiler.governed_relation import RULE_NAME, ReadThrough, read_name, read_through
 from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
@@ -937,6 +942,10 @@ def _lower_column_aliases(tree: exp.Expression, ctx: CompilationContext) -> None
             continue
         renamed: dict[int, str] = {}
         for col in scope.columns:
+            if col.meta.get(RULE_NAME_AS_JUDGED):
+                # REQ-263: a row rule's subquery is read as its guard judged it, by the names
+                # it writes (rls.qualified_filter).
+                continue
             published = col.name
             key = published.lower()
             if col.table:

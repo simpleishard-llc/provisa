@@ -143,16 +143,106 @@ _PUBLISHED_QUALIFIED = "id IN (SELECT d.id FROM s.cells d WHERE d.price > 15)"
 
 @pytest.mark.asyncio
 async def test_a_rule_the_save_admits_is_applied(monkeypatch):
-    """The save admits a column of a relation the rule reads by its published name, and the
-    lowering reads it by its stored name where the rule runs; the rule's application refuses it,
-    so every read of the table by the role fails after a save that succeeded."""
+    """A column of a relation the rule reads, by its published name: were the save to admit it
+    and the rule's application refuse it, every read of the table by the role would fail after a
+    save that succeeded. The save refuses what the application refuses, with the application's
+    reason, which names the stored column (REQ-1676, REQ-263)."""
     from provisa.compiler.rls_validate import validate_rls_predicate
 
     monkeypatch.setattr(source, "_REGISTERED", _REGISTERED)
     monkeypatch.setattr(source, "_served", _with_names(source._served, "price"))
     rows = {t["table_name"]: t for t in source._served(None, None).tables}
-    assert (
-        validate_rls_predicate(_PUBLISHED_QUALIFIED, [rows["trips"]], list(rows.values())) is None
-    )
-    physical = await source._physical(monkeypatch, _QUERY, _PUBLISHED_QUALIFIED)
+    problem = validate_rls_predicate(_PUBLISHED_QUALIFIED, [rows["trips"]], list(rows.values()))
+    try:
+        physical = await source._physical(monkeypatch, _QUERY, _PUBLISHED_QUALIFIED)
+    except RuleNameUnanswered as refused:
+        assert problem == str(refused)
+        assert '"FareAmt"' in problem, problem
+        return
+    assert problem is None
     assert _on_duckdb(source._written(physical, "duckdb")) == [2]
+
+
+#: Rules the rule's application refuses inside a subquery, with how the model names cells'
+#: ``FareAmt`` (its published alias; None: the SQL convention's name alone).
+_REFUSED_IN_SUBQUERY = {
+    "published alias": ("price", 'id IN (SELECT d.id FROM s.cells d WHERE d."FareAmt" = price)'),
+    "sql convention": (None, 'id IN (SELECT d.id FROM s.cells d WHERE d."FareAmt" = fare_amt)'),
+    "case variant": (None, 'id IN (SELECT d.id FROM s.cells d WHERE d."FareAmt" = fareamt)'),
+    "published, qualified": ("price", "id IN (SELECT d.id FROM s.cells d WHERE d.price > 15)"),
+    "row's case variant": (
+        None,
+        'id IN (SELECT d.id FROM s.cells d WHERE d.id = trips."FARE_AMT")',
+    ),
+    "no column": (None, "id IN (SELECT d.id FROM s.cells d WHERE d.id = trips.fare)"),
+}
+#: Those the save's own checks admit, so that the reason the save gives is the application's.
+_SAVE_ADMITS = {"published alias", "sql convention", "case variant", "published, qualified"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", list(_REFUSED_IN_SUBQUERY))
+async def test_the_save_refuses_what_the_application_refuses(monkeypatch, case):
+    """A rule the application refuses is refused at its save (REQ-1676): where the save's own
+    checks admit it, for the application's reason, which names the stored column."""
+    from provisa.compiler.rls_validate import validate_rls_predicate
+
+    alias, rule = _REFUSED_IN_SUBQUERY[case]
+    monkeypatch.setattr(source, "_REGISTERED", _REGISTERED)
+    monkeypatch.setattr(source, "_served", _with_names(source._served, alias))
+    rows = {t["table_name"]: t for t in source._served(None, None).tables}
+    problem = validate_rls_predicate(rule, [rows["trips"]], list(rows.values()))
+    with pytest.raises(RuleNameUnanswered) as refused:
+        await source._physical(monkeypatch, _QUERY, rule)
+    assert problem is not None
+    if case in _SAVE_ADMITS:
+        assert problem == str(refused.value)
+        assert '"FareAmt"' in problem, problem
+
+
+# --- the lowering reads a rule's subquery as the guard judged it ------------------------------
+#: A rule the guard admits: cells' column by its stored name, the row's by its physical name
+#: qualified with the rule's table.
+_ADMITTED = 'id IN (SELECT d.id FROM s.cells d WHERE d."FareAmt" = trips.fare_amt)'
+
+
+@pytest.mark.asyncio
+async def test_the_lowering_renames_no_name_of_a_rule_subquery(monkeypatch):
+    """Every column of a rule's subquery carries the guard's mark, and the published-name
+    lowering leaves a marked column as written: a published name of cells' ``FareAmt`` written
+    there stays as written, where an unmarked one is renamed (REQ-263)."""
+    from sqlglot import exp
+
+    from provisa.compiler.cte_utils import RULE_NAME_AS_JUDGED
+    from provisa.compiler.sql_rewrite import lowered_to_physical
+    from provisa.pgwire import _pipeline
+
+    import provisa.api.app as app_mod
+
+    monkeypatch.setattr(source, "_REGISTERED", _REGISTERED)
+    served = _with_names(source._served, "price")
+    monkeypatch.setattr(app_mod, "state", served(_ADMITTED, None), raising=False)
+    governed = await _pipeline.govern_statement(_QUERY, "analyst")
+    judged = [c for c in governed.tree.find_all(exp.Column) if c.meta.get(RULE_NAME_AS_JUDGED)]
+    assert {c.name for c in judged} == {"id", "FareAmt", "fare_amt"}, governed.tree.sql()
+    stored = next(c for c in judged if c.name == "FareAmt")
+    stored.set("this", exp.to_identifier("price", quoted=True))
+    unmarked = stored.copy()
+    unmarked.meta.pop(RULE_NAME_AS_JUDGED)
+    twin = exp.EQ(this=unmarked, expression=exp.Literal.number(0))
+    where = stored.find_ancestor(exp.Where)
+    assert where is not None
+    where.set("this", exp.and_(where.this, twin))
+    physical = lowered_to_physical(governed.tree.copy(), governed.ctx)
+    names = [c.name for c in physical.find_all(exp.Column) if c.table == "d"]
+    assert names.count("price") == 1 and names.count("FareAmt") == 1, physical.sql()
+
+
+@pytest.mark.asyncio
+async def test_a_rule_written_by_stored_names_keeps_the_rows_it_keeps(monkeypatch):
+    """The refusals' own advice: cells' column by its stored name, the row's qualified with the
+    rule's table, keeps trip 1 alone on DuckDB."""
+    monkeypatch.setattr(source, "_REGISTERED", _REGISTERED)
+    monkeypatch.setattr(source, "_served", _with_names(source._served, "price"))
+    physical = await source._physical(monkeypatch, _QUERY, _ADMITTED)
+    assert _on_duckdb(source._written(physical, "duckdb")) == [1]

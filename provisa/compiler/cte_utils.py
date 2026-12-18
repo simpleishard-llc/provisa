@@ -14,6 +14,14 @@ from collections.abc import Callable, Container, Iterator
 
 import sqlglot.expressions as exp
 
+from provisa.core.domain_policy import trusted_mark
+
+#: The mark on each column of a row rule's subquery as the rule's guard judged it
+#: (``rls.qualified_filter``): the published-name lowering leaves it as written
+#: (``sql_rewrite._lower_column_aliases``), so the engine reads the name the guard admitted
+#: (REQ-263, REQ-039).
+RULE_NAME_AS_JUDGED = trusted_mark("provisa_rule_name_as_judged")  # REQ-039: keyed
+
 # Requirements: REQ-039, REQ-264, REQ-347
 
 
@@ -307,42 +315,59 @@ def unregistered(_table: exp.Table) -> None:
     return None
 
 
-def relation_gives(relation: exp.Expr, column: exp.Column, columns_of: ColumnsOf) -> bool | None:
+def relation_gives(
+    relation: exp.Expr, column: exp.Column, columns_of: ColumnsOf, *, any_case: bool = False
+) -> bool | None:
     """Whether ``relation``, the one ``column`` names (:func:`relation_named`), has a column of its
     name. None where neither the statement nor ``columns_of`` says: a table the model does not
-    hold, a function's rows, an expression given no name."""
+    hold, a function's rows, an expression given no name. ``any_case``: an output of a derived
+    relation, a CTE or a column alias list answers the name in any letter case, as an engine that
+    binds names case-insensitively (DuckDB) reads it; a registered table's names match as
+    ``columns_of``'s container decides (REQ-263)."""
     if isinstance(column.this, exp.Star):
         return True
-    return _gives(relation, _folded(column.this), columns_of, frozenset())
+    return _gives(relation, _folded(column.this), columns_of, frozenset(), any_case)
+
+
+def _among(name: str, said: list[str], any_case: bool) -> bool:
+    """Whether ``name`` is one of ``said``: exactly, or in any letter case under ``any_case``."""
+    return name.lower() in [s.lower() for s in said] if any_case else name in said
 
 
 def _gives(
-    relation: exp.Expr, name: str, columns_of: ColumnsOf, read: frozenset[int]
+    relation: exp.Expr,
+    name: str,
+    columns_of: ColumnsOf,
+    read: frozenset[int],
+    any_case: bool = False,
 ) -> bool | None:
     """:func:`relation_gives` for the folded ``name``; ``read`` holds the CTEs already being
     read, so that a recursive one is read once."""
     alias = relation.args.get("alias")
     listed = alias.args.get("columns") if isinstance(alias, exp.TableAlias) else None
     if listed:  # ``t(a, b)``: these names, in place of the relation's first columns
-        if name in [_folded(c.this if isinstance(c, exp.ColumnDef) else c) for c in listed]:
+        said = [_folded(c.this if isinstance(c, exp.ColumnDef) else c) for c in listed]
+        if _among(name, said, any_case):
             return True
-        return _gives_past(relation, len(listed), name)
+        return _gives_past(relation, len(listed), name, any_case)
     if isinstance(relation, exp.Table):
         cte = cte_in_scope(relation)
         if cte is not None:
-            return None if id(cte) in read else _gives(cte, name, columns_of, read | {id(cte)})
+            if id(cte) in read:
+                return None
+            return _gives(cte, name, columns_of, read | {id(cte)}, any_case)
         registered = columns_of(relation) if isinstance(relation.this, exp.Identifier) else None
         return None if registered is None else name in registered
     body = relation.this
     if isinstance(relation, (exp.Subquery, exp.CTE, exp.Lateral)):
         if isinstance(relation, exp.Subquery) and _is_a_group(body):
-            return _any_gives(_members(body), name, columns_of, read)
+            return _any_gives(_members(body), name, columns_of, read, any_case)
         if isinstance(body, exp.Query):
-            return _query_gives(body, name, columns_of, read)
+            return _query_gives(body, name, columns_of, read, any_case)
     return None
 
 
-def _gives_past(relation: exp.Expr, renamed: int, name: str) -> bool | None:
+def _gives_past(relation: exp.Expr, renamed: int, name: str, any_case: bool = False) -> bool | None:
     """Whether a column of ``relation`` after its first ``renamed`` is called ``name``."""
     if isinstance(relation, (exp.Values, exp.Unnest)) or isinstance(
         relation.this, (exp.Unnest, exp.GenerateSeries, exp.ExplodingGenerateSeries)
@@ -353,7 +378,7 @@ def _gives_past(relation: exp.Expr, renamed: int, name: str) -> bool | None:
     select = _first_select(relation.this)
     if select is None or select.is_star:
         return None
-    return _names_one(select.expressions[renamed:], name)
+    return _names_one(select.expressions[renamed:], name, any_case)
 
 
 def _is_a_group(body: exp.Expr) -> bool:
@@ -371,25 +396,33 @@ def _first_select(query: exp.Expr) -> exp.Select | None:
     return query if isinstance(query, exp.Select) else None
 
 
-def _names_one(projections: list[exp.Expr], name: str) -> bool | None:
+def _names_one(projections: list[exp.Expr], name: str, any_case: bool = False) -> bool | None:
     """Whether one of ``projections``, none a ``*``, is an output called ``name``."""
     said = [
         _folded(p.args["alias"] if isinstance(p, exp.Alias) else p.this)
         for p in projections
         if isinstance(p, (exp.Alias, exp.Column))
     ]
-    return True if name in said else None if len(said) < len(projections) else False
+    return True if _among(name, said, any_case) else None if len(said) < len(projections) else False
 
 
 def _any_gives(
-    relations: list[exp.Expr], name: str, columns_of: ColumnsOf, read: frozenset[int]
+    relations: list[exp.Expr],
+    name: str,
+    columns_of: ColumnsOf,
+    read: frozenset[int],
+    any_case: bool = False,
 ) -> bool | None:
-    given = [_gives(relation, name, columns_of, read) for relation in relations]
+    given = [_gives(relation, name, columns_of, read, any_case) for relation in relations]
     return True if True in given else None if None in given else False
 
 
 def _query_gives(
-    query: exp.Expr, name: str, columns_of: ColumnsOf, read: frozenset[int]
+    query: exp.Expr,
+    name: str,
+    columns_of: ColumnsOf,
+    read: frozenset[int],
+    any_case: bool = False,
 ) -> bool | None:
     """Whether an output of ``query`` is called ``name``; a ``*`` gives what the relations it
     stands for do."""
@@ -397,14 +430,14 @@ def _query_gives(
     if select is None:
         return None
     starred = [p for p in select.expressions if p.is_star]
-    given = [_names_one([p for p in select.expressions if not p.is_star], name)]
+    given = [_names_one([p for p in select.expressions if not p.is_star], name, any_case)]
     for projection in starred:
         named = relation_named(projection) if isinstance(projection, exp.Column) else None
         stood_for = [named] if isinstance(projection, exp.Column) else relations_of(select)
         star = projection.this if isinstance(projection, exp.Column) else projection
         known = [relation for relation in stood_for if relation is not None]
         whole = known and not any(star.args.values())  # no ``* EXCLUDE``, no name unanswered
-        given.append(_any_gives(known, name, columns_of, read) if whole else None)
+        given.append(_any_gives(known, name, columns_of, read, any_case) if whole else None)
     return True if True in given else None if None in given else False
 
 
