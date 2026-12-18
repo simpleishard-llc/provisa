@@ -1,0 +1,21 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# The insider demo's reference library (REQ-1858): the bank's information barrier policy, loaded
+# when the demo starts and when its template is prepared (provisa/api/demo_context.py). `terms` are
+# the glossary terms that cite it and `tags` the column tag assignments (config.yaml
+# tag_assignments) that do, each with the section cited.
+documents:
+- file: information-barrier-policy.md
+  domains: [bank]
+  terms:
+    employee: Who the Policy Covers
+    watch list: The Watch List
+    over the wall: Bringing Someone Over the Wall
+    screening hit: Outbound Mail Review
+  tags:
+  - {tag: pii, table: customer, column: ssn, section: Customer Data}
+  - {tag: pii, table: customer, column: account_no, section: Customer Data}
+  - {tag: pii, table: customer, column: email, section: Customer Data}

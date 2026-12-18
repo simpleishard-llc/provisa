@@ -1,0 +1,22 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# The affirmation demo's reference library (REQ-1858): Larkspur's trade affirmation policy, loaded
+# when the demo starts and when its template is prepared (provisa/api/demo_context.py). `terms` are
+# the glossary terms that cite it and `tags` the column tag assignments (config.yaml
+# tag_assignments) that do, each with the section cited.
+documents:
+- file: affirmation-policy.md
+  domains: [postrade]
+  terms:
+    trader: Orders
+    allocation: Allocations
+    broker: Confirmations
+    affirmation: Affirmation
+    settlement break: Breaks
+  tags:
+  - {tag: identifier, table: orders, column: isin, section: Orders}
+  - {tag: pii, table: orders, column: trader, section: Orders}
+  - {tag: identifier, table: ssi, column: safekeeping_account, section: Standing Settlement Instructions}

@@ -429,3 +429,51 @@ relationships:
 - {id: affirmation-allocation, relation_kind: identity, alias: AFFIRMS, cardinality: one-to-one, source_table_id: affirmation_log, source_column: trade_ref, target_table_id: allocations, target_column: trade_ref}
 - {id: queue-allocation, relation_kind: related, alias: HOLDS_UP, cardinality: many-to-one, source_table_id: view_break_queue, source_column: trade_ref, target_table_id: allocations, target_column: trade_ref}
 - {id: queue-rule, relation_kind: lookup, alias: CUT_OFF_BY, cardinality: many-to-one, source_table_id: view_break_queue, source_column: market, target_table_id: settlement_rules, target_column: market}
+# The desk's vocabulary (REQ-1858): the trader an entity recognized by name on the orders, and the
+# terms the trade affirmation policy (documents/affirmation-policy.md) is cited by.
+glossary_terms:
+- name: trader
+  approve: true
+  definition: 'The person on the equity desk who placed an order with a broker.'
+  domains: [postrade]
+  entity:
+    groundings:
+    - {table: orders, column: trader, role: name}
+    canonical:
+    - {table: orders, column: trader}
+- name: broker
+  approve: true
+  definition: 'The firm that executed an order and confirms each of its allocations, known by its broker code.'
+  domains: [postrade]
+- name: allocation
+  approve: true
+  definition: 'The part of an order given to one fund, with its own trade reference that the confirmation and the instruction carry.'
+  domains: [postrade]
+- name: affirmation
+  approve: true
+  definition: 'The desk''s agreement that an allocation''s four records match, logged before its market''s cutoff.'
+  domains: [postrade]
+- name: settlement break
+  approve: true
+  definition: 'A difference between an allocation''s order, fills, confirmation and instruction that stops it being affirmed.'
+  domains: [postrade]
+# The ISIN and a safekeeping account identify what they name without being a key; a trader's name
+# is personal data. The affirmation policy cites each.
+tag_assignments:
+- {tag_id: identifier, object_type: column, table_ref: oms.public.orders, column_name: isin}
+- {tag_id: pii, object_type: column, table_ref: oms.public.orders, column_name: trader}
+- {tag_id: identifier, object_type: column, table_ref: desk.public.ssi, column_name: safekeeping_account}
+# The allocations, measured (REQ-1317): how many, and the shares allocated, by any attribute of
+# the allocation.
+metrics:
+- name: allocation_count
+  description: How many allocations, by any attribute of the allocation
+  expression: COUNT(allocations.trade_ref)
+  datatype: bigint
+  term: allocation
+  visible_to: [data_steward, settlements]
+- name: allocated_shares
+  description: The shares allocated to the funds
+  expression: SUM(allocations.quantity)
+  datatype: bigint
+  visible_to: [data_steward, settlements]
