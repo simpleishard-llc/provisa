@@ -119,6 +119,9 @@ class PendingAudit:
     enforced: "dict[str, Any] | Callable[[], dict[str, Any]]"
     # The language ``query_text`` is written in: only SQL's literals are read when it is redacted.
     language: StatementLanguage = field(kw_only=True)
+    # REQ-203: the statement was approved by a remembered answer of the approval service (its
+    # plan's ``approval_remembered``; a GraphQL request's fields, noted on its RequestAudit).
+    approval_remembered: bool = False
 
 
 def _audited_text(
@@ -321,6 +324,18 @@ def _with_acting_roles(pending: PendingAudit, state: Any) -> Any:
     return {**enforced, "acting_roles": members}
 
 
+def _with_approval(
+    enforced: "dict[str, Any] | Callable[[], dict[str, Any]]", remembered: bool
+) -> "dict[str, Any] | Callable[[], dict[str, Any]]":
+    """``enforced``, saying the approval was a remembered one when it was (REQ-203)."""
+    if not remembered:
+        return enforced
+    if callable(enforced):
+        resolve = enforced
+        return lambda: {**resolve(), "approval": "remembered"}
+    return {**enforced, "approval": "remembered"}
+
+
 def build_audit_record(
     pending: PendingAudit | None,
     status_code: int,
@@ -393,7 +408,10 @@ def build_audit_record(
         route=route,
         row_count=row_count,
         model_stamp=pending.model_stamp,
-        enforced=_with_acting_roles(pending, state),
+        enforced=_with_approval(
+            _with_acting_roles(pending, state),
+            pending.approval_remembered,
+        ),
         route_reason=route_reason,
         sources=tuple(sources),
         data_age=data_age,
@@ -423,6 +441,7 @@ async def write_denial(
     # The pipeline's statements are SQL (REQ-913); a surface that refuses a statement of its own
     # language before translating it (Cypher's hops) names that language.
     language: StatementLanguage = "sql",
+    approval_remembered: bool = False,
 ) -> None:
     """Record a governance refusal (403) — what ``policy_denials`` reports on.
 
@@ -452,6 +471,8 @@ async def write_denial(
             model_stamp=state.model_stamp,
             # A refused statement had nothing enforced on its rows: it was given none.
             enforced={},
+            # REQ-203: refused by a remembered answer of the approval service.
+            approval_remembered=approval_remembered,
         ),
         403,
         state,

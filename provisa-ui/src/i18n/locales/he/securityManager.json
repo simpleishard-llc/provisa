@@ -6,7 +6,8 @@
       "authentication": "אימות",
       "localUsers": "משתמשים מקומיים",
       "secrets": "סודות",
-      "secretsService": "שירות סודות"
+      "secretsService": "שירות סודות",
+      "approvalHook": "Hook אישור"
     }
   }
 }

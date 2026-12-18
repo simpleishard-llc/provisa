@@ -828,7 +828,7 @@ Un flag salvato ha effetto subito, come una configurazione applicata, e viene re
 
 Una tabella coperta attiva l'hook su ogni protocollo, per letture e scritture, e quando viene letta tramite una vista. Per le righe inviate a `POST /data/ingest/{source}/{table}` si chiede prima che ne venga scritta alcuna. Per un'istruzione che non legge alcuna tabella registrata, come `SELECT 1`, non si chiede.
 
-Finché un hook è impostato, nulla di ciò che Provisa conserva riceve risposta senza chiedere. La ripetizione di un'istruzione preparata viene richiesta di nuovo, e così una richiesta la cui risposta è nella cache delle risposte. In un ambiente le cui mutazioni sono Reversible, per una mutazione si chiede una volta, come `mutation`. La lettura delle righe che modificherebbe ne fa parte, porta lo stesso filtro aggiunto e non viene richiesta di nuovo.
+Finché un hook è impostato, nulla di ciò che Provisa conserva riceve risposta senza chiedere, a meno che non attiviate le [approvazioni ricordate](#remembered-approvals). La ripetizione di un'istruzione preparata viene richiesta di nuovo, e così una richiesta la cui risposta è nella cache delle risposte. In un ambiente le cui mutazioni sono Reversible, per una mutazione si chiede una volta, come `mutation`. La lettura delle righe che modificherebbe ne fa parte, porta lo stesso filtro aggiunto e non viene richiesta di nuovo.
 
 La costruzione di una vista materializzata su una tabella coperta viene richiesta come `build`. La vostra policy deve consentire `build`. Se nega le operazioni che non conosce, quelle viste smettono di essere aggiornate e vengono lette tramite le loro definizioni.
 
@@ -975,6 +975,31 @@ Due rifiuti, entrambi 403:
 
 - `functions.approval_unavailable`: nessun hook è configurato. A differenza di una query, un comando che richiede approvazione non passa mai senza di esso.
 - `functions.approval_denied`: l'hook non ha approvato, oppure ha aggiunto un filtro, che un comando non può portare. Il motivo è nel messaggio.
+
+### Approvazioni ricordate {: #remembered-approvals }
+
+Potete fare in modo che Provisa ricordi le risposte del servizio per un breve tempo, così che per la stessa query della stessa persona non si chieda di nuovo entro quel tempo. È disattivato per impostazione predefinita. Attivatelo in **Admin > Security > Approval Hook**, oppure impostate `remember_s` nel blocco dell'hook. Attivato dalla pagina, parte da 5 secondi; si può impostare da 1 a 60. L'impostazione ha effetto dopo un riavvio.
+
+```yaml
+auth:
+  approval_hook:
+    type: webhook
+    url: "http://opa.internal:8181/v1/data/provisa/allow"
+    remember_s: 5       # 0 (the default) asks the service for every query
+```
+
+Con questa opzione attiva, il vostro servizio di approvazione non vede più ogni query, e una modifica apportata al servizio impiega fino a `remember_s` secondi per avere effetto. La pagina lo indica accanto all'impostazione.
+
+Che cosa viene ricordato, e per cosa:
+
+- Una risposta viene riutilizzata solo per una domanda che coincide in tutto ciò che viene inviato al servizio: `user`, `roles`, `tables`, `columns`, `operation` e i valori di sessione. Per un'altra colonna o un'altra persona si chiede.
+- Vengono ricordate solo le query. Per una mutazione, un `build` e una chiamata a un comando si chiede ogni volta.
+- Un diniego viene ricordato per lo stesso tempo di un'approvazione.
+- Il `additional_filter` di un'approvazione viene ricordato con essa e applicato ogni volta che l'approvazione viene usata.
+- Una risposta che il servizio non ha dato non viene mai ricordata: la risposta di `fallback` per un servizio non raggiungibile, troppo lento o dietro un circuit breaker aperto vale solo per quella richiesta.
+- Le risposte sono tenute nella memoria di ogni processo Provisa. Una modifica alla configurazione dell'hook riparte senza risposte ricordate.
+
+Il log di audit delle query indica quando un'istruzione è stata lasciata passare, o rifiutata, in base a una risposta ricordata: la sua colonna `enforced` contiene `"approval": "remembered"`.
 
 ### Timeout e fallback {: #timeout-and-fallback }
 

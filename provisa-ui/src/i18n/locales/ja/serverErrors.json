@@ -643,7 +643,9 @@
       "federation_role_unknown": "フェデレーションのロール '{{role}}' はこの組織のロールではありません",
       "columns_unknown_key": "列の設定ではありません: {{fields}}",
       "default_read_roles_invalid": "既定の読み取りロールはロール ID のリストである必要があります",
-      "default_read_roles_unknown": "この組織のロールではありません: {{roles}}"
+      "default_read_roles_unknown": "この組織のロールではありません: {{roles}}",
+      "approval_hook_remember": "承認の記憶 ({{field}}) には 0 (オフ) または 1 から 60 までの秒数を指定します。",
+      "approval_hook_not_configured": "承認フックが構成されていないため (auth.approval_hook)、記憶する承認はありません。"
     },
     "setup": {
       "admin_credentials_required": "admin_username と admin_password が必要です",
@@ -1133,6 +1135,11 @@
       "role_required": "投稿を読むロールを指定してください",
       "sign_in_required": "チャネルを使用するにはサインインしてください",
       "statement_required": "投稿には実行したステートメントが必要です"
+    },
+    "reference_library": {
+      "collection_in_use": "フォルダーまたはリポジトリ {{collection}} は {{names}} で使用されています",
+      "collection_not_found": "参照ライブラリにフォルダーまたはリポジトリ {{collection}} はありません",
+      "scan_running": "{{title}} は現在スキャン中です。そのスキャンが終わってから再スキャンしてください"
     }
   }
 }

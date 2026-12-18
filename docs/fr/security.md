@@ -830,7 +830,7 @@ Un indicateur enregistré prend effet immédiatement, comme une configuration ap
 
 Une table couverte déclenche le hook sur chaque protocole, en lecture et en écriture, et quand elle est lue à travers une vue. Pour les lignes envoyées à `POST /data/ingest/{source}/{table}`, la question est posée avant qu'aucune ne soit écrite. Pour une instruction qui ne lit aucune table enregistrée, comme `SELECT 1`, aucune question n'est posée.
 
-Tant qu'un hook est défini, rien de ce que Provisa conserve n'est répondu sans demander. La répétition d'une instruction préparée est redemandée, de même qu'une requête dont la réponse est dans le cache de réponses. Dans un environnement dont les mutations sont Reversible, une mutation est demandée une fois, comme `mutation`. La lecture des lignes qu'elle modifierait en fait partie, porte le même filtre ajouté et n'est pas redemandée.
+Tant qu'un hook est défini, rien de ce que Provisa conserve n'est répondu sans demander, sauf si vous activez les [approbations mémorisées](#remembered-approvals). La répétition d'une instruction préparée est redemandée, de même qu'une requête dont la réponse est dans le cache de réponses. Dans un environnement dont les mutations sont Reversible, une mutation est demandée une fois, comme `mutation`. La lecture des lignes qu'elle modifierait en fait partie, porte le même filtre ajouté et n'est pas redemandée.
 
 La construction d'une vue matérialisée sur une table couverte est demandée comme `build`. Votre politique doit autoriser `build`. Si elle refuse les opérations qu'elle ne connaît pas, ces vues ne sont plus rafraîchies et sont lues à travers leurs définitions.
 
@@ -977,6 +977,31 @@ Deux refus, tous deux 403 :
 
 - `functions.approval_unavailable` : aucun point d'ancrage n'est configuré. Contrairement à une requête, une commande qui a besoin d'une approbation ne passe jamais sans lui.
 - `functions.approval_denied` : le hook n'a pas approuvé, ou il a ajouté un filtre, qu'une commande ne peut pas porter. Le motif figure dans le message.
+
+### Approbations mémorisées {: #remembered-approvals }
+
+Vous pouvez faire mémoriser par Provisa les réponses du service pendant un court instant, afin que la même requête de la même personne ne soit pas redemandée pendant ce délai. C'est désactivé par défaut. Activez-le sous **Admin > Security > Approval Hook**, ou définissez `remember_s` dans le bloc du hook. Activé depuis la page, il commence à 5 secondes ; il peut être réglé de 1 à 60. Le réglage prend effet après un redémarrage.
+
+```yaml
+auth:
+  approval_hook:
+    type: webhook
+    url: "http://opa.internal:8181/v1/data/provisa/allow"
+    remember_s: 5       # 0 (the default) asks the service for every query
+```
+
+Lorsqu'il est activé, votre service d'approbation ne voit plus chaque requête, et une modification que vous apportez au service peut mettre jusqu'à `remember_s` secondes à prendre effet. La page l'indique à côté du réglage.
+
+Ce qui est mémorisé, et pour quoi :
+
+- Une réponse n'est réutilisée que pour une question identique en tout ce qui est envoyé au service : `user`, `roles`, `tables`, `columns`, `operation` et les valeurs de session. Pour une autre colonne ou une autre personne, la question est posée.
+- Seules les requêtes sont mémorisées. Une mutation, un `build` et un appel de commande sont demandés à chaque fois.
+- Un refus est mémorisé aussi longtemps qu'une approbation.
+- Le `additional_filter` d'une approbation est mémorisé avec elle et appliqué chaque fois que l'approbation est utilisée.
+- Une réponse que le service n'a pas donnée n'est jamais mémorisée : la réponse `fallback` pour un service indisponible, trop lent ou derrière un disjoncteur ouvert ne sert que pour cette requête.
+- Les réponses sont conservées dans la mémoire de chaque processus Provisa. Une modification de la configuration du hook repart sans aucune réponse mémorisée.
+
+Le journal d'audit des requêtes indique quand une instruction a été laissée passer, ou refusée, sur une réponse mémorisée : sa colonne `enforced` contient `"approval": "remembered"`.
 
 ### Délai et repli {: #timeout-and-fallback }
 

@@ -643,7 +643,9 @@
       "federation_role_unknown": "A função de federação '{{role}}' não é uma função desta organização",
       "columns_unknown_key": "Não é uma configuração de colunas: {{fields}}",
       "default_read_roles_invalid": "As funções de leitura padrão devem ser uma lista de ids de função",
-      "default_read_roles_unknown": "Não é uma função desta organização: {{roles}}"
+      "default_read_roles_unknown": "Não é uma função desta organização: {{roles}}",
+      "approval_hook_remember": "As aprovações lembradas ({{field}}) aceitam 0 (desativado) ou um número de segundos de 1 a 60.",
+      "approval_hook_not_configured": "Nenhum hook de aprovação está configurado (auth.approval_hook), portanto não há aprovações a lembrar."
     },
     "setup": {
       "admin_credentials_required": "admin_username e admin_password obrigatórios",
@@ -1133,6 +1135,11 @@
       "role_required": "Informe a função com a qual ler as publicações",
       "sign_in_required": "Entre para usar os canais",
       "statement_required": "Uma publicação contém a instrução que executou"
+    },
+    "reference_library": {
+      "collection_in_use": "A pasta ou repositório {{collection}} é usado por {{names}}",
+      "collection_not_found": "A biblioteca de referência não tem nenhuma pasta ou repositório {{collection}}",
+      "scan_running": "{{title}} está sendo verificado agora; verifique-o novamente quando essa verificação terminar"
     }
   }
 }

@@ -643,7 +643,9 @@
       "federation_role_unknown": "Federation role '{{role}}' is not a role of this organization",
       "columns_unknown_key": "Not a columns setting: {{fields}}",
       "default_read_roles_invalid": "Default read roles must be a list of role ids",
-      "default_read_roles_unknown": "Not a role of this organization: {{roles}}"
+      "default_read_roles_unknown": "Not a role of this organization: {{roles}}",
+      "approval_hook_remember": "Remembered approvals ({{field}}) take 0 (off) or a number of seconds from 1 to 60.",
+      "approval_hook_not_configured": "No approval hook is configured (auth.approval_hook), so there are no approvals to remember."
     },
     "setup": {
       "admin_credentials_required": "admin_username and admin_password required",
@@ -1133,6 +1135,11 @@
       "role_required": "Name the role to read the posts as",
       "sign_in_required": "Sign in to use channels",
       "statement_required": "A post carries the statement it ran"
+    },
+    "reference_library": {
+      "collection_in_use": "Folder or repository {{collection}} is used by {{names}}",
+      "collection_not_found": "The reference library has no folder or repository {{collection}}",
+      "scan_running": "{{title}} is being scanned now; rescan it once that scan has ended"
     }
   }
 }

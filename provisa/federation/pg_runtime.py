@@ -59,6 +59,7 @@ from provisa.federation.pg_quoting import (
     pg_create_schema,
     pg_ident,
     pg_table,
+    server_fetch_size_ddl,
 )
 from provisa.federation.sql_nodes import (
     column,
@@ -798,6 +799,14 @@ def _install_raise_function(con: Any) -> None:
         cur.close()
 
 
+def pg_fdw_fetch_size() -> int:
+    """REQ-2404: the rows a postgres_fdw foreign server of this engine fetches a round trip, the
+    operator setting ``engine.pg_fdw_fetch_size``. A value the setting refuses is raised, naming it."""
+    from provisa.core import settings_registry
+
+    return int(settings_registry.value("engine.pg_fdw_fetch_size"))
+
+
 @contextlib.contextmanager
 def _advisory_lock(cur: Any, key: str) -> Iterator[None]:
     """Hold the advisory lock ``key``. A transaction holds it until it ends; a connection with
@@ -1062,6 +1071,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         server, mark = details["server"], connection_mark(source)
         at = f"@{details['endpoint']}" if "endpoint" in details else ""
         made = self._servers.setdefault((source.id, source.catalog), {})
+        rows = pg_fdw_fetch_size()  # a refused value stops the attach before any change
         with _advisory_lock(cur, f"provisa.foreign_server/{server}"):
             there, held = self._server_mark(cur, server)
             ours = held is not None and _connection_marked(held) == mark
@@ -1071,6 +1081,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 _drop_server(cur, server)
             for statement in ddl:
                 cur.execute(statement)
+            self._hold_fetch_size(cur, server, rows)
             if ours and held != mark + at and server not in made:
                 host, _, port = details["endpoint"].rpartition(":")
                 cur.execute(move_server_ddl(server, host, port))
@@ -1078,6 +1089,24 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             if held is None or not ours:
                 cur.execute(comment_on_server_ddl(server, mark + at))
             made[server] = mark
+
+    @staticmethod
+    def _hold_fetch_size(cur: Any, server: str, rows: int) -> None:
+        """REQ-2404: a postgres_fdw server fetches ``rows`` a round trip. One made before, or with
+        another size, is altered; a server of any other wrapper is left as it is."""
+        cur.execute(
+            "SELECT w.fdwname, s.srvoptions FROM pg_foreign_server s "
+            "JOIN pg_foreign_data_wrapper w ON w.oid = s.srvfdw WHERE s.srvname = %s",
+            (server,),
+        )
+        row = cur.fetchone()
+        assert row is not None  # made just before, under the server's lock
+        wrapper, options = row
+        if wrapper != "postgres_fdw":
+            return
+        held = dict(opt.split("=", 1) for opt in options or ())
+        if held.get("fetch_size") != str(rows):
+            cur.execute(server_fetch_size_ddl(server, rows, "fetch_size" in held))
 
     def release_source(self, source_id: str, catalog: str) -> None:
         """REQ-1914: remove what this process attached for ``source_id`` under ``catalog``, whose
@@ -1752,6 +1781,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             raise RuntimeError(
                 f"{name!r}: that region's replicas store must name a host, a database and a user"
             )
+        rows = pg_fdw_fetch_size()  # a refused value stops the import before any change
         server = self._region_server(name)
         local = f"{server}__{schema}"
         options = {"host": url.host, "port": str(url.port or 5432), "dbname": url.database}
@@ -1764,6 +1794,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             cur.execute("CREATE EXTENSION IF NOT EXISTS postgres_fdw")
             cur.execute(fdw_server_ddl(server, "postgres_fdw", [("updatable", "false")]))
             self._set_server_options(cur, server, options)
+            self._hold_fetch_size(cur, server, rows)
             cur.execute(fdw_user_mapping_ddl(server))
             self._set_user_mapping(cur, server, user)
             cur.execute(pg_create_schema(local))

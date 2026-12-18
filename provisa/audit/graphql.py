@@ -160,6 +160,7 @@ def audit_graphql_request(
             started=started,
             model_stamp=state.model_stamp,
             enforced=lambda: summary(_kept_table_ids(key, ctx)),
+            approval_remembered=outcome is not None and outcome.approval_remembered,
         ),
         status_code,
         state,

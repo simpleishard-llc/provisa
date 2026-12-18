@@ -211,6 +211,9 @@ class RequestAudit:
     reads: list["StatementRead"] = field(default_factory=list)
     # Rows already written for statements this request ran (an action field's governed statement).
     statements_audited: int = 0
+    # REQ-203: a statement of the request was approved by a remembered answer of the approval
+    # service, not by asking it.
+    approval_remembered: bool = False
 
     def route(self) -> str | None:
         """The route the request was answered by; several, when its fields took different ones."""
@@ -271,3 +274,13 @@ def note_statement_audited() -> None:
     outcome = _current_request_audit.get()
     if outcome is not None:
         outcome.statements_audited += 1
+
+
+def note_approval(remembered: bool) -> None:
+    """REQ-203: the approval stage answered a statement from what the hook ``remembered``. The
+    request's audit (a GraphQL request, whose row is the request's) says so when any of its
+    statements was. A statement's own row reads its plan's ``approval_remembered``."""
+    if remembered:
+        outcome = _current_request_audit.get()
+        if outcome is not None:
+            outcome.approval_remembered = True

@@ -832,7 +832,7 @@ Explore 的 Python 和 Notebook 标签页在访问者的浏览器中运行 Pytho
 
 被覆盖的表在每种协议上、读取和写入时、以及通过视图读取时都会调用钩子。推送到 `POST /data/ingest/{source}/{table}` 的行会在写入任何一行之前询问。不读取任何已注册表的语句（如 `SELECT 1`）不会询问。
 
-只要设置了钩子，Provisa 保存的任何内容都不会不经询问就作答。重复执行预备语句会再次询问，答案在响应缓存中的请求也会再次询问。在其变更为 Reversible 的环境中，变更只以 `mutation` 询问一次。读取它将更改的行是其一部分，带有相同的附加过滤器，不会再次询问。
+只要设置了钩子，除非开启[记住审批](#remembered-approvals)，Provisa 保存的任何内容都不会不经询问就作答。重复执行预备语句会再次询问，答案在响应缓存中的请求也会再次询问。在其变更为 Reversible 的环境中，变更只以 `mutation` 询问一次。读取它将更改的行是其一部分，带有相同的附加过滤器，不会再次询问。
 
 在被覆盖的表上构建物化视图会以 `build` 询问。你的策略必须允许 `build`。如果它拒绝自己不认识的操作，这些视图将停止刷新，并通过其定义读取。
 
@@ -979,6 +979,31 @@ Provisa 从不使用空的 `user` 询问。既不指明某个人也不指明系�
 
 - `functions.approval_unavailable`：未配置钩子。与查询不同，需要批准的命令在没有钩子时从不放行。
 - `functions.approval_denied`：钩子没有批准，或者添加了命令无法承载的过滤器。原因在消息中。
+
+### 记住审批 {: #remembered-approvals }
+
+您可以让 Provisa 在短时间内记住服务的答复，这样同一个人的同一查询在这段时间内不会再次询问。默认关闭。在 **Admin > Security > Approval Hook** 下开启，或在钩子的配置块中设置 `remember_s`。在页面中开启时，初始为 5 秒；可设置为 1 到 60。该设置在重启后生效。
+
+```yaml
+auth:
+  approval_hook:
+    type: webhook
+    url: "http://opa.internal:8181/v1/data/provisa/allow"
+    remember_s: 5       # 0 (the default) asks the service for every query
+```
+
+开启后，您的审批服务将不再看到每一次查询，您在服务端所做的更改最多需要 `remember_s` 秒才能生效。页面会在该设置旁说明这一点。
+
+记住什么，用于什么：
+
+- 答复只会再次用于在发送给服务的所有内容上都一致的问题：`user`、`roles`、`tables`、`columns`、`operation` 以及会话值。换一列或换一个人都会询问。
+- 只记住查询。变更、`build` 和命令调用每次都会询问。
+- 拒绝与批准记住的时间相同。
+- 批准的 `additional_filter` 会随批准一起记住，并在每次使用该批准时应用。
+- 服务未给出的答复永远不会被记住：服务宕机、过慢或处于断路器打开状态时的 `fallback` 答复只用于该次请求。
+- 答复保存在每个 Provisa 进程的内存中。钩子配置更改后，从没有任何记住的答复开始。
+
+查询审计日志会说明语句何时依据记住的答复被放行或拒绝：其 `enforced` 列包含 `"approval": "remembered"`。
 
 ### 超时及回退处理 {: #timeout-and-fallback }
 
