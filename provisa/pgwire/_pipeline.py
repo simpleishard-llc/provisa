@@ -91,6 +91,9 @@ _CACHED_SOURCES = "cached_sources"
 _ROUTE = plans.Key("decision", "", "route")
 _UNANSWERED = plans.Key("decision", "", "unanswered")
 _MODEL_ROUTE = plans.Key("decision", "", "route by model")
+_HOT_ROUTE = plans.Key("decision", "", "route with hot rows")
+#: How the optimization stage names a table whose rows held hot it put in (REQ-1517).
+_HOT_INLINE = "hot-table inline: "
 
 
 def resolve_settings(tree: sqlglot.exp.Expr, session_vars: Mapping[str, str]) -> sqlglot.exp.Expr:
@@ -697,7 +700,7 @@ async def _optimize_and_route(
     # the only place that knows which rewrite applied to which table.
     opt_labels: list[str] = []
     for _tn in sorted(_values_ctes):
-        opt_labels.append(f"hot-table inline: {_tn}")
+        opt_labels.append(f"{_HOT_INLINE}{_tn}")
     for _tn in sorted(_actually_dropped):
         opt_labels.append(f"branch dropped: {_tn}")
     for _tn in sorted(_rewrites):
@@ -1382,7 +1385,9 @@ async def _optimize_and_route_cached(
     ``memo``: the kept governed statement's own (``_kept_lowering``), given with ``kept_shape``.
     The decision this function reaches through the routing cache is kept in it too
     (:func:`_kept_route`), so a repeat of a kept plan neither walks the statement again nor asks
-    the routing cache (REQ-2403).
+    the routing cache (REQ-2403). A kept statement given no arguments of its own whose only
+    optimization is rows held hot keeps its routed result there under the hot tier's generation
+    (:func:`_hot_route_slot`, REQ-232).
     """
     from provisa.api.data.materialization import would_materialize_optimize
 
@@ -1411,7 +1416,7 @@ async def _optimize_and_route_cached(
     # statement a view answers depends on the view being fresh now: never the shape's to keep.
     # REQ-2190: nor is a catalog statement's: a form can read as a client's own statement does
     # (CAST(NULL AS TIMESTAMPTZ)), which must not inherit the control plane as its route.
-    if (
+    _live = (
         steward_hint is not None
         or current_catalog_request.get() is not None
         or would_materialize_optimize(
@@ -1419,7 +1424,29 @@ async def _optimize_and_route_cached(
         )
         or _view_answering(exec_tree, ctx, state, is_mutation=is_mutation, building=building)
         is not None
-    ):
+    )
+    if _live and _slot is not None and steward_hint is None:
+        _hot_slot = _hot_route_slot(
+            memo, state, exec_tree, ctx, (*table_ids, *views_read), building
+        )
+        if _hot_slot is not None and not (nf_args or read_args or extra_selections):
+            return await _hot_routed(
+                _hot_slot,
+                state,
+                lambda: _optimize_and_route(
+                    exec_tree.copy(),
+                    governed_sql,
+                    gov_ctx,
+                    ctx,
+                    state,
+                    governed_tree=governed_tree,
+                    table_ids=table_ids,
+                    views_read=views_read,
+                    has_json_extract=has_json_extract,
+                    building=building,
+                ),
+            )
+    if _live:
         return await _optimize_and_route(
             _routed_tree(),
             governed_sql,
@@ -1505,6 +1532,84 @@ async def _optimize_and_route_cached(
         if _slot is not None:
             _slot.keep((decision, frozenset(sources)))
     return result
+
+
+def _hot_route_slot(
+    memo: Any,
+    state: Any,
+    exec_tree: Any,
+    ctx: Any,
+    read_ids: tuple[int, ...],
+    building: str | None,
+) -> DecisionSlot | None:
+    """Where the route of a kept statement (``_kept_lowering``, given no arguments of its own) the
+    API stage only puts rows held hot into is kept (REQ-232, REQ-1877): beside the decision's own
+    registry and settings (:func:`_route_slot`), under the hot tier's generation, which moves
+    whenever a table's held rows change, and the views' (a fresh view answering it is asked first,
+    and moves that). None when the stage does more than that, or a view answers the statement.
+
+    The generation is taken before the statement is routed: a change meanwhile leaves the route
+    behind, and the next request routes it again."""
+    from provisa.api.data.materialization import inlines_hot_rows_only
+
+    hot = getattr(state, "hot_manager", None)
+    if hot is None:
+        return None
+    generation = hot.generation
+    if not inlines_hot_rows_only(exec_tree, state, table_ids=read_ids, kept=True):
+        return None
+    if _view_answering(exec_tree, ctx, state, is_mutation=False, building=building) is not None:
+        return None
+    return DecisionSlot(
+        memo,
+        _HOT_ROUTE,
+        (state.federation_engine,),
+        (
+            state.schema_boot_id,
+            state.schema_version,
+            state.replica_routes.generation,
+            *governance_settings(state),
+            generation,
+            state.mv_registry.generation,
+            building,
+        ),
+    )
+
+
+async def _hot_routed(slot: DecisionSlot, state: Any, route: Callable[[], Awaitable[tuple]]):
+    """The routed statement :func:`_hot_route_slot` keeps, or the one ``route`` gives, kept when
+    rows held hot were all the optimization stage put in. The kept tree is never handed out: each
+    request is given its own copy, which the stages after routing may change."""
+    kept = slot.cached()
+    if kept is None:
+        tree, decision, optimized, sources, labels = await route()
+        if labels and all(label.startswith(_HOT_INLINE) for label in labels):
+            slot.keep((tree.copy(), decision, optimized, frozenset(sources), labels))
+        return tree, decision, optimized, sources, labels
+    tree, decision, optimized, sources, labels = kept
+    _refuse_unbound(state, sources)
+    return tree.copy(), decision, optimized, set(sources), labels
+
+
+def _hot_generation(state: Any) -> int | None:
+    """The hot tier's generation (``HotTableManager.generation``), None with no hot tier."""
+    hot = getattr(state, "hot_manager", None)
+    return None if hot is None else hot.generation
+
+
+def _hot_lowered(
+    memo: dict[str, Any], key: str, generation: int | None, labels: tuple[str, ...]
+) -> DecisionSlot | None:
+    """Where the direct lowering ``key`` names of a kept statement is kept when the optimization
+    stage only put rows held hot into it (REQ-232, REQ-913): under the hot tier's ``generation``,
+    taken before the statement was routed (:func:`_hot_routed`), so a change to the rows leaves
+    it behind. None when the statement was routed as its own (``generation`` None) or anything
+    else changed it."""
+    if generation is None or not labels:
+        return None
+    if not all(label.startswith(_HOT_INLINE) for label in labels):
+        return None
+    return DecisionSlot(memo, plans.Key("decision", "", f"hot {key}"), (), (generation,))
 
 
 def _route_slot(memo: dict[str, Any], state: Any) -> DecisionSlot:
@@ -4501,6 +4606,11 @@ async def route_governed(
     exec_params = _bound.params if _bound.params != (embedded_params or []) else embedded_params
     _nf_args = _bound.nf_args or None
 
+    # Taken before routing: what a lowering of a statement rows held hot were put into is kept
+    # under (_hot_lowered).
+    _hot_gen = (
+        _hot_generation(state) if _physical is _kept and not (_read_args or _nf_args) else None
+    )
     (
         _qualified,
         decision,
@@ -4526,6 +4636,7 @@ async def route_governed(
         kept_shape=_kept_lowering_text(governed.memo) if _physical is _kept else None,
         memo=governed.memo,
     )
+    _routed_out = _qualified
     # REQ-1910: the sources are known now — a window opened on one of them covers this request.
     await extend_trace_scope_to_sources(state, role_id, frozenset(_sources))
 
@@ -4896,7 +5007,15 @@ async def route_governed(
             f"direct_sql\x00{_direct_sid}\x00{dialect}\x00{_flat}\x00{_cap}\x00{zone_cache_key()}"
             f"\x00{source_indexes.turn(state, _direct_sid)}"
         )
-        _kept_direct = None if _optimized else governed.memo.get(_direct_key)
+        _hot_slot = (
+            _hot_lowered(governed.memo, _direct_key, _hot_gen, _opts)
+            if _optimized and _qualified is _routed_out
+            else None
+        )
+        if _hot_slot is not None:
+            _kept_direct = _hot_slot.cached()
+        else:
+            _kept_direct = None if _optimized else governed.memo.get(_direct_key)
         if _kept_direct is None:
             if _optimized:
                 from provisa.compiler.sql_rewrite import strip_catalog_tree
@@ -4936,6 +5055,8 @@ async def route_governed(
             _kept_direct = (_lowered_direct, _lowered_direct.text())
             if not _optimized:
                 governed.memo[_direct_key] = _kept_direct
+            elif _hot_slot is not None:
+                _hot_slot.keep(_kept_direct)
         _direct, sql_to_run = _kept_direct
 
         async def _engine_landing() -> Any:
@@ -8704,6 +8825,13 @@ async def _route_compiled(
         # them: a child endpoint joined to its parent is fetched for the parent's keys in one
         # batch, a path-parameter endpoint once per parent key (api_source.fill_cache).
         await _hydrate_api_tables_before_engine(api_compiled, ctx, state)
+    # Taken before routing: what a lowering of a statement rows held hot were put into is kept
+    # under (_hot_lowered).
+    _hot_gen = (
+        _hot_generation(state)
+        if _exec_tree is _kept and not _read_args and not _nf_args and not extra_selections
+        else None
+    )
     # Route on the OUTPUT of the optimization stage (REQ-863): sources whose every referenced
     # table was inlined/pruned drop out of the routing set.
     (
@@ -8732,6 +8860,7 @@ async def _route_compiled(
         kept_shape=_kept_lowering_text(memo) if _exec_tree is _kept else None,
         memo=memo,
     )
+    _routed_out = _exec_tree if not _history_read else None
     # REQ-2401: the ontology's history is in the routed tree alone, so a direct route reads that
     # tree, never the governed statement lowered afresh.
     _optimized = _optimized or _history_read
@@ -8987,7 +9116,15 @@ async def _route_compiled(
             f"direct_sql\x00{_direct_sid}\x00{dialect}\x00{_flat}\x00{_cap}\x00{zone_cache_key()}"
             f"\x00{source_indexes.turn(state, _direct_sid)}"
         )
-        _direct = None if _optimized else memo.get(_direct_key)
+        _hot_slot = (
+            _hot_lowered(memo, _direct_key, _hot_gen, _opts)
+            if _optimized and _exec_tree is _routed_out
+            else None
+        )
+        if _hot_slot is not None:
+            _direct = _hot_slot.cached()
+        else:
+            _direct = None if _optimized else memo.get(_direct_key)
         if _direct is None:
             if _optimized:
                 from provisa.compiler.sql_rewrite import strip_catalog_tree
@@ -9035,6 +9172,8 @@ async def _route_compiled(
             _direct = (_lowered_direct, _lowered_direct.text(), physical_sql)
             if not _optimized:
                 memo[_direct_key] = _direct
+            elif _hot_slot is not None:
+                _hot_slot.keep(_direct)
         _lowered_direct, sql_to_run, physical_sql = _direct
 
         async def _engine_landing() -> Any:
