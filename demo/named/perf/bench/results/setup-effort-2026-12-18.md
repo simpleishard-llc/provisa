@@ -58,6 +58,6 @@ The committed `provisa.yaml` of 2026-12-11 wrote ten columns as `{name: fare_amo
 
 ## Proof
 
-`tests/integration/test_bench_setup_effort_e2e.py` carried out Provisa's config-file manifest end to end against the bench PostgreSQL in a test stack of its own, and all five answers came back correct: CI run RUN_ID. The admin-UI path's last passing run is the one recorded in the 2026-12-11 report, and its manifest is unchanged.
+`tests/integration/test_bench_setup_effort_e2e.py` carried out Provisa's config-file manifest end to end against the bench PostgreSQL in a test stack of its own, and all five answers came back correct: CI run 50388093645 on commit 2ac0b4a53c (1 passed). The admin-UI path's last passing run is the one recorded in the 2026-12-11 report, and its manifest is unchanged.
 
 Reproduce the tally with `python demo/named/perf/bench/setup-effort/setup_effort.py count`.
