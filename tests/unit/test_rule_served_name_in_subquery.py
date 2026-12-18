@@ -64,3 +64,30 @@ async def test_a_served_name_inside_a_subquery_is_refused_where_the_physical_row
             con.execute(_DUCKDB)
             rows = con.execute(source._written(physical, "duckdb")).fetchall()
         pytest.fail(f"served, answering zones {[r[0] for r in rows]}")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "said",
+    ["fare_amt", "fareamt", '"fareamt"', '"FAREAMT"'],
+)
+async def test_a_name_the_physical_row_lacks_is_refused_naming_its_physical_column(
+    monkeypatch, said
+):
+    """REQ-263: the convention's name and every letter-case variant of ``FareAmt`` are read of the
+    relations around the row; the refusal names the physical column to write."""
+    monkeypatch.setattr(source, "_REGISTERED", _REGISTERED)
+    rule = f"id IN (SELECT c.id FROM s.cells c WHERE {said} > 15)"
+    with pytest.raises(RuleNameUnanswered, match="the row's column is 'FareAmt'"):
+        await source._physical(monkeypatch, _CORRELATED, rule)
+
+
+@pytest.mark.asyncio
+async def test_the_physical_name_inside_a_subquery_keeps_the_rows_the_rule_keeps(monkeypatch):
+    """The physical name, as written, is the row's: the rule keeps trip 2, so zone 2 alone."""
+    monkeypatch.setattr(source, "_REGISTERED", _REGISTERED)
+    rule = 'id IN (SELECT c.id FROM s.cells c WHERE "FareAmt" > 15)'
+    physical = await source._physical(monkeypatch, _CORRELATED, rule)
+    with duckdb.connect() as con:
+        con.execute(_DUCKDB)
+        assert con.execute(source._written(physical, "duckdb")).fetchall() == [(2,)]

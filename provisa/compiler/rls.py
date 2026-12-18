@@ -18,7 +18,7 @@ pipeline (compiler/stage2) ANDs each table's filter into every SELECT that reads
 
 from __future__ import annotations
 
-from collections.abc import Container, Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -78,16 +78,19 @@ def _folded_name(column: exp.Column) -> str:
 
 
 def _refuse_open_names(
-    rule: Rule, alias: str, row: Container[str] | None, columns_of: ColumnsOf
-) -> None:  # REQ-039, REQ-1676
+    rule: Rule, alias: str, row: Mapping[str, str] | None, columns_of: ColumnsOf
+) -> None:  # REQ-039, REQ-1676, REQ-263
     """The last guard of a rule about to stand in a statement, however the rule got in (a save, a
     configuration, a deploy, a table that joined its domain later): refused
     (:class:`RuleNameUnanswered`) where it still holds a name the statement's own relations could
     answer -- a qualifier neither ``alias``, the row's, nor a relation of the rule's; or a bare
     column, left inside one of the rule's subqueries, that no relation of the rule around it is
-    known (``columns_of`` the model) to have and that is no column of ``row`` (the row's
-    registered columns, in lower case; None where the model registers none). Such a name would be
-    read of whatever relation the statement puts beside the rule."""
+    known (``columns_of`` the model) to have and that is no physical column of the row. ``row``
+    maps each physical column name to itself and each other name the model serves the column by
+    (the SQL convention's, a published alias, a letter-case variant), in lower case, to its
+    physical name; None where the model registers none. Such a name would be read of whatever
+    relation the statement puts beside the rule: the row is the physical relation, so the engine
+    answers a bare name with it only by a physical name, as the engine reads the name."""
     for column in rule.find_all(exp.Column):
         if column.table:
             if column.table == alias or relation_named(column) is not None:
@@ -103,9 +106,17 @@ def _refuse_open_names(
             for item in relations_around(column)
         ):
             continue
-        # REQ-263: ``row`` is in lower case, as relation_gives reads a relation's registered names.
-        if row is not None and name.lower() in row:
+        # REQ-263: the name as the engine reads it (quoted as written, so exact) must be a physical
+        # column of the row; a served name or a case variant is read of the relations around.
+        if row is not None and row.get(name) == name:
             continue
+        physical = None if row is None else row.get(name, row.get(name.lower()))
+        if physical is not None:
+            raise RuleNameUnanswered(
+                f"Row rule: {_said(column)!r} names no column of the row as the engine reads it "
+                f"inside a subquery: the row's column is {physical!r}. Write it as "
+                f'"{physical}" there'
+            )
         raise RuleNameUnanswered(
             f"Row rule: {_said(column)!r} names no column of the row and no relation the rule "
             "reads has it. Qualify it with the alias of the relation it is read of (for example "
@@ -428,7 +439,7 @@ def qualified_filter(
     column_types: dict[str, str] | None = None,
     names: frozenset[str] = frozenset(),
     columns_of: ColumnsOf = unregistered,
-    row: Container[str] | None = None,
+    row: Mapping[str, str] | None = None,
 ) -> Rule:  # REQ-913
     """A copy of ``rule`` -- an administrator's rule, read once where it entered -- with its bare
     columns qualified by ``alias``, and so each column it qualifies by one of ``names``, the names
@@ -439,7 +450,7 @@ def qualified_filter(
 
     Refused (:class:`RuleNameUnanswered`) where a name in it would be left for the statement it
     stands in to answer (:func:`unanswered`, ``columns_of`` the model; :func:`_refuse_open_names`,
-    ``row`` the columns the model registers for its table, in lower case).
+    ``row`` the names of its table's physical columns, see there).
     """
     problem = unanswered(rule, names, columns_of)
     if problem is not None:

@@ -2052,7 +2052,7 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
     def columns_of(table: exp.Table) -> set[str] | None:
         return _registered(gov_ctx, _table_id_for_node(table, gov_ctx))
 
-    return qualified_filter(rule, alias, column_types, names, columns_of, _registered(gov_ctx, tid))
+    return qualified_filter(rule, alias, column_types, names, columns_of, _row_names(gov_ctx, tid))
 
 
 def _names_of(gov_ctx: GovernanceContext, tid: int, said: set[str]) -> frozenset[str]:
@@ -2081,6 +2081,29 @@ def _registered(gov_ctx: GovernanceContext, tid: int | None) -> set[str] | None:
     ]
     names = {*physical, *map(apply_sql_name, physical), *gov_ctx.published.get(tid, {})}
     return {name.lower() for name in names}
+
+
+def _row_names(gov_ctx: GovernanceContext, tid: int) -> dict[str, str] | None:
+    """Each name the model gives a column of ``tid``'s row, to the column's physical name: a
+    physical name to itself; the SQL convention's, a published alias and a letter-case variant,
+    in lower case. The row a rule judges is the physical relation, so only a physical name is
+    the row's to the engine (REQ-263); the others name the column a rule meant. None where the
+    model registers no such table."""
+    from provisa.compiler.naming import apply_sql_name
+
+    if tid not in gov_ctx.all_columns:
+        return None
+    physical = [
+        name
+        for held in (gov_ctx.all_columns, gov_ctx.parameter_columns, gov_ctx.computed_columns)
+        for name, _ in held.get(tid, [])
+    ]
+    served = {
+        **{name.lower(): name for name in physical},
+        **{apply_sql_name(name).lower(): name for name in physical},
+        **gov_ctx.published.get(tid, {}),
+    }
+    return {**served, **{name: name for name in physical}}
 
 
 def _row_filter(gov_ctx: GovernanceContext, tid: int, alias: str) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
