@@ -1292,12 +1292,14 @@ class _Statements:
             if region is not None and region[0] in self.literal_at:
                 line_start = region[0]
             start = max(head, line_start)
-            stop = line_end
-            if self._begins_statement(start, line_end):
+            stop = min(line_end, end)
+            # Only a statement that goes on past the line is read further: each statement reads
+            # its own part of the line, so the cost stays in proportion to the text.
+            if stop < end and self._begins_statement(start, stop):
                 stop = end
             literals = self.parts.literals
             i = bisect_left(self._literal_starts, line_end) - 1
-            if i >= 0 and literals[i].start >= start:
+            if stop < end and i >= 0 and literals[i].start >= start:
                 stop = max(stop, self.chain(literals[i])[-1].end)
             self._scopes[key] = (start, min(stop, end))
         return self._scopes[key]
@@ -1819,12 +1821,17 @@ def _credential_word_statements(
             else:
                 start, at = region[0], max(at, region[1])
             call = _call_name(sql, start, at, quoted=region is not None) if identifier else None
-            if call is not None and sql.scope(call)[0] not in called:
-                called.add(sql.scope(call)[0])
-                found.extend(sql.numbers(call, end, identifier=True, call=True))
+            if call is not None and sql.head(call) not in called:
+                called.add(sql.head(call))
                 # A call named for a credential is a statement wherever it stands, its literals
                 # hidden from its name on as its numbers are (REQ-2087, amended after review 20).
-                found.extend(span for span in sql.hide_literals(call, end) if span[0] not in keys)
+                # It is a statement its line begins, so in a record too it is hidden to its end,
+                # its arguments on later lines included (amended 2026-12-17).
+                call_end = sql.end(call)
+                found.extend(sql.numbers(call, call_end, identifier=True, call=True))
+                found.extend(
+                    span for span in sql.hide_literals(call, call_end) if span[0] not in keys
+                )
             continue
         if identifier or not by_identifier:
             at = max(at, end + 1)
