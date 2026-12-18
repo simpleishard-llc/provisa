@@ -152,6 +152,14 @@ test("a fresh install's admin UI sets up the bench API in the manifest's console
   await page.addInitScript(() => localStorage.setItem("provisa_tour_seen", "true"));
   // The fresh-install backend: domains off, nothing registered (playwright.config.ts).
   await routeUiToFreshBackend(page);
+  // DIAG (temporary): every refused API call, to read a stalled step from the lane's log.
+  page.on("response", async (r) => {
+    if (r.status() >= 400) {
+      console.log(
+        `DIAG ${r.status()} ${r.request().method()} ${r.url()} ${(await r.text().catch(() => "")).slice(0, 600)}`,
+      );
+    }
+  });
   const ui = new Recorder(page);
   const panel = page.getByRole("complementary");
   await ui.open("/", "Open the admin UI");
@@ -215,9 +223,16 @@ test("a fresh install's admin UI sets up the bench API in the manifest's console
     page.getByRole("button", { name: "Register 2 tables" }),
     "Click Register 2 tables",
   );
-  await expect(page.getByRole("button", { name: "Reviewed data" })).toBeVisible({
-    timeout: 120000,
-  });
+  try {
+    await expect(page.getByRole("button", { name: "Reviewed data" })).toBeVisible({
+      timeout: 120000,
+    });
+  } catch (e) {
+    // DIAG (temporary): what the page shows where the step stalled.
+    console.log(`DIAG URL ${page.url()}`);
+    console.log(`DIAG PAGE ${(await page.locator("body").innerText()).slice(0, 4000)}`);
+    throw e;
+  }
 
   // Nothing turns aggregates on: a registered table serves them by default (REQ-2400), and the
   // aggregate form below is answered without an action here.
