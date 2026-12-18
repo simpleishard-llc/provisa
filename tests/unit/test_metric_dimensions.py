@@ -221,13 +221,16 @@ def test_the_install_demo_metrics_state_their_dimensions():
         }
         for r in config["relationships"]
     ]
-    metrics = [
-        Metric(name=m["name"], expression=m["expression"], from_fact=m["from_fact"])
-        for m in config["metrics"]
-    ]
-    assert [m.name for m in metrics] == ["fact_pet_inquiries_id_count"]
-    dims = metric_dimensions(metrics[0], tables, rels, metrics)
-    assert {"dim_pet.species", "animal_breeds.care_level"} <= set(dims)
+    metrics = [Metric.model_validate(m) for m in config["metrics"]]
+    assert [m.name for m in metrics] == ["fact_pet_inquiries_id_count", "adoption_rate"]
+    dims = {m.name: metric_dimensions(m, tables, rels, metrics) for m in metrics}
+    assert {"dim_pet.species", "animal_breeds.care_level"} <= set(
+        dims["fact_pet_inquiries_id_count"]
+    )
+    # REQ-1858: adoption_rate reads inquiries, so it groups by the inquiry's own columns, all but
+    # the two it aggregates.
+    assert "inquiries.submitted_at" in dims["adoption_rate"]
+    assert not {"inquiries.inquiry_type", "inquiries.status"} & set(dims["adoption_rate"])
 
 
 # ── every listed dimension is queryable through metrics.<name> expansion ──────

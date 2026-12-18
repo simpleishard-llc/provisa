@@ -431,6 +431,12 @@ glossary_terms:
   edges:
   - to: customer journey
     rel_type: RELATED_TO
+  # REQ-1858 (amended 2026-12-18): the customer is an entity, grounded on the name the shop shows.
+  entity:
+    groundings:
+    - {table: customers, column: name, role: name}
+    canonical:
+    - {table: customers, column: name}
 - name: customer email
   approve: true
   definition: The email address a customer signed up with.
@@ -764,6 +770,30 @@ glossary_terms:
     rel_type: PART_OF
   - to: product
     rel_type: RELATED_TO
+# REQ-1858 (amended 2026-12-18): two metrics on the access log, each naming the term it measures.
+metrics:
+- name: server_error_rate
+  expression: AVG(CASE WHEN access_log.status >= 500 THEN 1.0 ELSE 0.0 END)
+  datatype: double
+  description: The share of requests the shop answered with an HTTP status of 500 or above
+  term: server error
+  visible_to: [data_steward, shop_analyst]
+- name: average_response_ms
+  expression: AVG(access_log.request_time) * 1000
+  datatype: double
+  description: How long nginx took to answer a request, on average, in milliseconds
+  term: page latency
+  visible_to: [data_steward, shop_analyst]
+# The tags the shop's logging standard cites (documents/documents.yaml).
+tag_assignments:
+- tag_id: pii
+  object_type: column
+  table_ref: shop-db.shop.customers
+  column_name: email
+  reason: A customer's email address names the person; the logs never carry it.
+- {tag_id: defined, object_type: term, term: customer}
+- {tag_id: defined, object_type: term, term: server error}
+- {tag_id: defined, object_type: term, term: page latency}
 relationships:
 - {id: access-to-customer, relation_kind: related, alias: BY_CUSTOMER, cardinality: many-to-one, source_table_id: access_log, source_column: customer_id, target_table_id: customers, target_column: id}
 - {id: access-to-product, relation_kind: related, alias: VIEWED_PRODUCT, cardinality: many-to-one, source_table_id: access_log, source_column: product_id, target_table_id: products, target_column: id}

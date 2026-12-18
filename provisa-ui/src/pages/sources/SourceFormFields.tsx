@@ -27,6 +27,7 @@ import { UPLOAD_TYPES, fileLocationOf } from "./sourceUpload";
 import { AthenaFields } from "./AthenaFields";
 import { SPARK, SPARK_CLUSTER } from "./spark";
 import { SparkSourceCluster } from "../../components/spark/SparkClusterFields";
+import { SourceUriField } from "./SourceUriField";
 
 export interface SourceFormState {
   id: string;
@@ -86,6 +87,8 @@ export interface SourceFormFieldsProps {
   authFields: Record<string, string>;
   setAuthFields: (f: Record<string, string>) => void;
   editingSourceId: string | null;
+  /** REQ-2400: the ids of the sources there are, which an id proposed from a URI is kept clear of. */
+  takenSourceIds: ReadonlySet<string>;
   /** The short step that creates a source: only what it needs in order to exist -- how it is
    * reached and signed in to. Everything else starts at its default and is set in the edit
    * form the new source then opens in. */
@@ -192,6 +195,8 @@ export function SourceFormFields(props: SourceFormFieldsProps) {
 
   return (
     <>
+      {/* REQ-2400: one URI field, read into the detail fields below when it loses focus. */}
+      {props.essential && <SourceUriField key={form.type} {...props} />}
       {!props.essential && (
         <FormField size="long">
           <TextInput

@@ -419,6 +419,11 @@ async def _compile_on_surface(
 
     for root_index, _compiled_orig in enumerate(compiled_queries):
         pre_mv_sources = set(_compiled_orig.sources)
+        # REQ-266, REQ-603: the statement shown and handed to SQL Explorer is the one the role can
+        # send itself -- the compiled statement before governance, which its run applies again. The
+        # governed one names governance's own relations (_provisa_source), refused V008 as a
+        # role's text. Taken before governing, which replaces the compiled query's statement.
+        sendable_tree = _compiled_orig.statement_copy()
         compiled, mv_applied, routed = await _apply_pipeline_transforms(
             _compiled_orig, surface, role_id, fresh_mvs, state
         )
@@ -441,11 +446,9 @@ async def _compile_on_surface(
             compiled, pre_mv_sources, mv_applied, directives, decision, sampling
         )
 
-        # REQ-913: the governed tree (_govern), Kafka window filters edited on it (kafka/window.py).
-        statement = compiled.statement_tree
         # REQ-603: the statement shown carries its values as the provisa-params directive, written
         # from the tree's metadata where the statement leaves as text.
-        semantic_tree = make_semantic_sql(with_params(statement.copy(), compiled.params), ctx)
+        semantic_tree = make_semantic_sql(with_params(sendable_tree, compiled.params), ctx)
         raw_semantic_sql = render_with_params(semantic_tree)
         semantic_sql_str = sql_comment_prefix + raw_semantic_sql
 

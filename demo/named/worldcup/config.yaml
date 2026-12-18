@@ -156,6 +156,7 @@ tables:
   domain_id: worldcup
   schema: wikipedia
   table: list_of_fifa_world_cup_finals__list_of_fifa_world_cup_finals
+  class_term: final
   alias: finals
   description: 'Every FIFA World Cup final from 1930 to 2026, as Wikipedia lists it: the winners and runners-up
     by the names of their day (West Germany), the score, venue and crowd'
@@ -397,12 +398,16 @@ tables:
   domain_id: worldcup
   schema: kaggle_worldcup
   table: world_cups__world_cups
+  class_term: world cup
   alias: world_cups
   description: 'Each World Cup from 1930 to 2014 from Kaggle''s FIFA World Cup dataset (WorldCups.csv): the host,
     the top four by the names of their day (Germany FR), goals, teams and matches'
   columns:
+  # One row a tournament, keyed on its year: the key the national team entity's groundings locate a
+  # row by (REQ-2281).
   - name: year
     data_type: integer
+    is_primary_key: true
     visible_to: *id001
     description: The year of the tournament
   - name: country
@@ -445,6 +450,7 @@ tables:
   domain_id: worldcup
   schema: kaggle_worldcup
   table: world_cup_matches__world_cup_matches
+  class_term: match
   alias: matches
   description: Every World Cup match from 1930 to 2014 from Kaggle's FIFA World Cup dataset (WorldCupMatches.csv),
     its teams by the names of their day; the file's blank lines are rows with no values
@@ -561,6 +567,7 @@ tables:
   domain_id: worldcup
   schema: kaggle_results
   table: goalscorers__goalscorers
+  class_term: goalscorer
   alias: goalscorers
   description: Every goal in men's international football since 1916 from Kaggle's international results dataset
     (goalscorers.csv), each team by the name of its day
@@ -599,6 +606,7 @@ tables:
   domain_id: worldcup
   schema: default
   table: country_alias
+  class_term: country alias
   description: 'The FIFA member each team name stands for, from the country_alias function: West Germany and Germany
     FR are Germany (GER). The table every cross-source relationship joins through'
   columns:
@@ -779,3 +787,49 @@ relationships:
   source_column: match_id
   target_table_id: matches
   target_column: match_id
+# The demo's context (REQ-1858): its terms, the national team entity, its metrics and the tags its
+# documents (documents/documents.yaml) cite.
+glossary_terms:
+# REQ-2141: the entity's term is not "country": a term of that name is the concept of the
+# countries view (view_countries), which a rebuild grounds in it as its Class, and a Class owns
+# no column ref. The entity is the team a nation fields, under the names the sources write.
+- name: national team
+  approve: true
+  definition: The team a nation's football association fields, recorded under the name it played under that year.
+  domains:
+  - worldcup
+  entity:
+    groundings:
+    - {table: world_cups, column: winner, role: name}
+    - {table: world_cups, column: country, role: name}
+    canonical:
+    - {table: world_cups, column: winner}
+- name: goals per match
+  approve: true
+  definition: The goals scored in a tournament, both teams together, for each match played.
+  calculation_method: Home and away goals summed over every match, divided by the matches played.
+  domains:
+  - worldcup
+- name: title
+  approve: true
+  definition: A World Cup final won.
+  domains:
+  - worldcup
+metrics:
+- name: goals_per_match
+  description: The goals scored, both teams together, for each match played
+  expression: CAST(SUM(matches.home_team_goals + matches.away_team_goals) AS DOUBLE) / COUNT(matches.match_id)
+  datatype: double
+  term: goals per match
+  visible_to: [data_steward, fan]
+- name: titles
+  description: The finals won; grouped by the winners, each country's titles
+  expression: COUNT(finals.year)
+  datatype: bigint
+  term: title
+  visible_to: [data_steward, fan]
+tag_assignments:
+# A final is known by its year, though the table declares no key.
+- {tag_id: identifier, object_type: column, table_ref: wikipedia.wikipedia.list_of_fifa_world_cup_finals__list_of_fifa_world_cup_finals, column_name: year}
+# How a match was won, in words: on penalties, after extra time.
+- {tag_id: natural_language, object_type: column, table_ref: kaggle_worldcup.kaggle_worldcup.world_cup_matches__world_cup_matches, column_name: win_conditions}

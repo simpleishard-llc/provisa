@@ -87,6 +87,7 @@ tables:
   domain_id: shop
   schema: public
   table: customers
+  class_term: customer
   description: The storefront's customers
   columns:
   - {name: id, data_type: integer, is_primary_key: true, description: The customer's id, visible_to: [data_steward, customer, shop_analyst]}
@@ -97,6 +98,7 @@ tables:
   domain_id: shop
   schema: public
   table: orders
+  class_term: order
   description: Each order a customer placed
   columns:
   - {name: id, data_type: integer, is_primary_key: true, description: The order's id, visible_to: [data_steward, customer, shop_analyst]}
@@ -107,6 +109,7 @@ tables:
   domain_id: shop
   schema: public
   table: order_items
+  class_term: order line
   description: Each line of an order -- a product and how many
   columns:
   - {name: order_id, data_type: integer, is_primary_key: true, description: The order the line is on, visible_to: [data_steward, customer, shop_analyst]}
@@ -118,6 +121,7 @@ tables:
   domain_id: shop
   schema: catalog${env:STOREFRONT_MONGO_NS}
   table: products
+  class_term: product
   description: What the storefront sells, one MongoDB document a product
   columns:
   - {name: product_id, data_type: integer, path: _id, is_primary_key: true, description: The product's id, visible_to: [data_steward, customer, shop_analyst]}
@@ -129,6 +133,7 @@ tables:
   domain_id: shop
   schema: default
   table: list_shipments
+  class_term: shipment
   alias: shipments
   description: Each order's shipment, from the shipping service
   columns:
@@ -186,3 +191,66 @@ rls_rules:
 - {description: "The signed-in customer reads only their own orders.", table_id: orders, role_id: customer, filter: "customer_id = 42"}
 - {description: "The signed-in customer reads only the lines of their own orders.", table_id: order_items, role_id: customer, filter: "order_id IN (SELECT own_o.id FROM \"shop\".\"orders\" AS own_o WHERE own_o.customer_id = 42)"}
 - {description: "The signed-in customer reads only the shipments of their own orders.", table_id: shipments, role_id: customer, filter: "order_id IN (SELECT own_o.id FROM \"shop\".\"orders\" AS own_o WHERE own_o.customer_id = 42)"}
+
+# REQ-1858: the demo's context, small examples of each feature for a live demo. Each table's Class,
+# the customer entity on the customers' names, the measures the metrics name, and the shipping
+# policy (documents/shipping-policy.md) that defines them.
+metrics:
+- name: order_revenue
+  expression: SUM(order_items.quantity * order_items.unit_price)
+  datatype: decimal
+  description: What the order lines came to, in USD
+  term: order revenue
+  visible_to: [data_steward, shop_analyst]
+- name: on_time_shipment_rate
+  expression: >-
+    SUM(CASE WHEN shipments.delivered_at <= shipments.promised_at THEN 1 ELSE 0 END) * 1.0
+    / COUNT(shipments.delivered_at)
+  datatype: double
+  description: The share of delivered shipments that arrived on or before the date promised
+  term: on-time shipment rate
+  visible_to: [data_steward, shop_analyst]
+glossary_terms:
+- name: customer
+  approve: true
+  definition: A person with an account on the storefront.
+  domains: [shop]
+  entity:
+    groundings:
+    - {table: customers, column: name, role: name}
+    canonical:
+    - {table: customers, column: name}
+- name: order
+  approve: true
+  definition: A purchase one customer placed; processing, shipped or cancelled.
+  domains: [shop]
+- name: order line
+  approve: true
+  definition: One product on an order, with how many were ordered and the price of one.
+  domains: [shop]
+- name: product
+  approve: true
+  definition: Something the storefront sells, one catalog document each.
+  domains: [shop]
+- name: shipment
+  approve: true
+  definition: The delivery of one order, by one carrier, against the date the customer was promised.
+  domains: [shop]
+- name: order revenue
+  approve: true
+  definition: What orders came to.
+  calculation_method: Sum quantity times the price of one over the order lines.
+  domains: [shop]
+- name: on-time shipment rate
+  approve: true
+  definition: The share of delivered shipments that arrived on or before the date promised.
+  calculation_method: The number of delivered shipments delivered on or before their promised date, divided by the number of delivered shipments.
+  domains: [shop]
+# A carrier's tracking number identifies a shipment to the carrier but may be reused after a year:
+# an identifier, not a key.
+tag_assignments:
+- {tag_id: identifier, object_type: column, table_ref: shipping.default.list_shipments, column_name: tracking}
+- {tag_id: defined, object_type: term, term: customer}
+- {tag_id: defined, object_type: term, term: shipment}
+- {tag_id: defined, object_type: term, term: on-time shipment rate}
+- {tag_id: defined, object_type: term, term: order revenue}

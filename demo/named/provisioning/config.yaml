@@ -311,3 +311,32 @@ glossary_terms:
   definition: 'Revenue less what the goods cost: what finance reads in full and data science sees masked.'
   domains:
   - provisioning
+# The demo's context (REQ-1858): the product entity, the metrics and the tags its documents
+# (documents/documents.yaml) cite.
+- name: product
+  approve: true
+  definition: Something the roaster sells, known by its name and keyed by its code.
+  domains:
+  - provisioning
+  entity:
+    groundings:
+    - {table: products, column: name, role: name}
+    canonical:
+    - {table: products, column: name}
+metrics:
+- name: total_margin
+  description: Revenue less the cost of the goods sold, in USD
+  expression: SUM(order_margins.margin)
+  datatype: decimal
+  term: margin
+  visible_to: [data_steward, finance]
+- name: pull_count
+  description: The pulls the consuming teams made of the dataset
+  expression: COUNT(pulls.pull_id)
+  datatype: bigint
+  visible_to: [data_steward, finance, data_science]
+tag_assignments:
+# A product's name identifies it in reports and pulls, though the code is its key.
+- {tag_id: identifier, object_type: column, table_ref: warehouse.public.products, column_name: name}
+# Why a pull was refused, in plain words.
+- {tag_id: natural_language, object_type: column, table_ref: warehouse.public.pulls, column_name: refused}

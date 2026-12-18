@@ -19,7 +19,7 @@ order 2 alone, whose served tier (``customer_profile.tier``) is ``silver``. The 
 whose served tier ``tiers`` allows (gold): orders 1 and 3. A rule that read the document's
 top-level field in place of the served column would keep order 2."""
 
-# Requirements: REQ-039, REQ-263, REQ-1494, REQ-1620, REQ-1942
+# Requirements: REQ-039, REQ-041, REQ-263, REQ-1494, REQ-1620, REQ-1942
 
 from __future__ import annotations
 
@@ -218,3 +218,29 @@ def test_a_refusal_of_a_row_column_inside_a_subquery_says_what_to_write():
     with pytest.raises(RuleNameUnanswered) as refused:
         apply_governance("SELECT id FROM public.orders", _orders_gov(rule), session_vars={})
     assert "Write" in str(refused.value) or "Qualify" in str(refused.value), str(refused.value)
+
+
+# -- the importer writes each column so PostgreSQL reads it as that column (REQ-041, REQ-263) ---
+
+_KEYWORD_DDL = """
+CREATE SCHEMA IF NOT EXISTS public;
+CREATE TABLE public.orders(id INT, "{col}" VARCHAR);
+INSERT INTO public.orders VALUES (1, 'u1'), (2, 'u2');
+"""
+
+
+@pytest.mark.parametrize("col", ["current_user", "session_user", "from", "desc", "end"])
+def test_an_imported_rule_on_a_column_named_like_a_keyword_reads_that_column(col):
+    """A Hasura column may be named as a SQL keyword or a niladic function. Written bare,
+    ``current_user = 'u1'`` compares the engine's login role, and ``from = 'u1'`` does not parse:
+    the importer quotes such a name, so the rule reads the column -- order 1 alone."""
+    from provisa.import_shared.filters import bool_expr_to_sql
+
+    rule = bool_expr_to_sql({col: {"_eq": "u1"}}, table="orders", row="orders")
+    governed = apply_governance(
+        "SELECT id FROM public.orders", _orders_gov(rule, ("id", col)), session_vars={}
+    )
+    with duckdb.connect() as c:
+        c.execute(_KEYWORD_DDL.format(col=col))
+        rows = c.execute(sqlglot.transpile(governed, read="postgres", write="duckdb")[0]).fetchall()
+    assert rows == [(1,)], governed

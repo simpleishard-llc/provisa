@@ -149,7 +149,7 @@ def test_quote_and_sql_in_a_value_is_one_string_literal() -> None:
     rule = bool_expr_to_sql({"name": {"_eq": INJECTION}})
     tree = _parsed(rule)
     assert isinstance(tree, exp.EQ)
-    assert tree.this == exp.column("name")
+    assert tree.this == exp.column("name", quoted=True)
     assert isinstance(tree.expression, exp.Literal) and tree.expression.is_string
     assert tree.expression.this == INJECTION
     assert not list(tree.find_all(exp.Or))

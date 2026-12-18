@@ -21,9 +21,10 @@ published: true
 group: compliance
 extras:
 - vector
-# The oldest Provisa this demo's bundle runs on (REQ-2049): a puller running an older one is refused
-# by name. The first release carrying the demo and its scans for terms carried in its bundle.
-requires_provisa: 0.1.0a499
+# The oldest Provisa this demo's bundle runs on (REQ-2049): the first release carrying document
+# files shipped with a documents manifest (REQ-1858, documents/documents.yaml), which
+# check_demo.py's _FEATURES names.
+requires_provisa: 0.1.0a520
 # The demo's video: its tagline names what the demo shows Provisa being.
 video:
   tagline: "The Law, Read and Asked"
