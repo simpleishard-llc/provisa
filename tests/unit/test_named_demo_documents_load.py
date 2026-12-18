@@ -24,7 +24,12 @@ import pytest
 
 from provisa.api import demo_context
 from provisa.core.config_loader import apply_config, parse_config_dict, read_config_with_includes
-from tests.unit.test_demo_class_grounding import _REPO, launched, plane  # noqa: F401 - fixtures
+from tests.unit.test_demo_class_grounding import (  # noqa: F401 - fixtures
+    _REPO,
+    demo_environment,
+    launched,
+    plane,
+)
 
 _NAMED = _REPO / "demo" / "named"
 #: Every named demo shipping a documents manifest.
@@ -71,11 +76,10 @@ async def test_a_named_demo_s_documents_load_cited_by_all_its_manifest_names(
     monkeypatch,
     name,
 ):
-    from provisa.core.demo_bundles import store_namespaces
     from provisa.reference_library import citations, domain_tables, store
 
     home = _NAMED / name
-    for variable, value in store_namespaces(home).items():
+    for variable, value in demo_environment(home / "config.yaml").items():
         monkeypatch.setenv(variable, value)
     monkeypatch.setenv("PROVISA_NAMED_DEMO_DIR", str(home))
     async with plane.acquire() as conn:

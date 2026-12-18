@@ -156,6 +156,7 @@ tables:
   domain_id: worldcup
   schema: wikipedia
   table: list_of_fifa_world_cup_finals__list_of_fifa_world_cup_finals
+  class_term: final
   alias: finals
   description: 'Every FIFA World Cup final from 1930 to 2026, as Wikipedia lists it: the winners and runners-up
     by the names of their day (West Germany), the score, venue and crowd'
@@ -397,6 +398,7 @@ tables:
   domain_id: worldcup
   schema: kaggle_worldcup
   table: world_cups__world_cups
+  class_term: world cup
   alias: world_cups
   description: 'Each World Cup from 1930 to 2014 from Kaggle''s FIFA World Cup dataset (WorldCups.csv): the host,
     the top four by the names of their day (Germany FR), goals, teams and matches'
@@ -448,6 +450,7 @@ tables:
   domain_id: worldcup
   schema: kaggle_worldcup
   table: world_cup_matches__world_cup_matches
+  class_term: match
   alias: matches
   description: Every World Cup match from 1930 to 2014 from Kaggle's FIFA World Cup dataset (WorldCupMatches.csv),
     its teams by the names of their day; the file's blank lines are rows with no values
@@ -564,6 +567,7 @@ tables:
   domain_id: worldcup
   schema: kaggle_results
   table: goalscorers__goalscorers
+  class_term: goalscorer
   alias: goalscorers
   description: Every goal in men's international football since 1916 from Kaggle's international results dataset
     (goalscorers.csv), each team by the name of its day
@@ -602,6 +606,7 @@ tables:
   domain_id: worldcup
   schema: default
   table: country_alias
+  class_term: country alias
   description: 'The FIFA member each team name stands for, from the country_alias function: West Germany and Germany
     FR are Germany (GER). The table every cross-source relationship joins through'
   columns:

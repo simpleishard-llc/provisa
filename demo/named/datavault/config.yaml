@@ -84,6 +84,7 @@ tables:
   domain_id: orders
   schema: orders
   table: customer
+  class_term: order system customer
   # New rows are a change: the probe reads the latest load date, and the views over the table
   # refresh.
   watermark_column: load_date
@@ -110,6 +111,7 @@ tables:
   domain_id: orders
   schema: orders
   table: product
+  class_term: product
   watermark_column: load_date
   change_signal: probe
   cache_ttl: 10
@@ -131,6 +133,7 @@ tables:
   domain_id: orders
   schema: orders
   table: sales_order
+  class_term: sales order
   watermark_column: load_date
   change_signal: probe
   cache_ttl: 10
@@ -149,6 +152,7 @@ tables:
   domain_id: orders
   schema: orders
   table: order_line
+  class_term: order line
   description: What each order contains
   columns:
   - {name: order_id, data_type: integer, is_primary_key: true, description: The order, visible_to: [data_steward, analyst_eu]}
@@ -160,6 +164,7 @@ tables:
   domain_id: crm
   schema: crm
   table: account
+  class_term: account
   watermark_column: load_date
   change_signal: probe
   cache_ttl: 10
@@ -545,6 +550,13 @@ glossary_terms:
     - {table: account, column: account_name, role: name}
     canonical:
     - {table: customer, column: company_name}
+# The order system's customer table is that system's record of a customer, not the customer the
+# vault's mart (dim_customer) stands for: its own Class, so the two are not one Class unjoined.
+- name: order system customer
+  approve: true
+  definition: A customer as the order system records it, under its customer code; the vault's
+    customer hub joins it to the CRM's account.
+  domains: [orders]
 - name: order
   approve: true
   definition: A purchase a customer placed in the order system, with its lines and its freight.

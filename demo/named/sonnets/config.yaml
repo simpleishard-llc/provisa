@@ -74,6 +74,7 @@ tables:
   domain_id: sonnets
   schema: sonnets
   table: sonnet
+  class_term: sonnet
   description: One row a sonnet
   columns:
   - {name: number, data_type: integer, is_primary_key: true, description: 'The sonnet''s number, 1 to 154', visible_to: [data_steward]}
@@ -83,6 +84,7 @@ tables:
   domain_id: sonnets
   schema: sonnets
   table: line
+  class_term: line
   description: One row a line of a sonnet
   columns:
   - {name: id, data_type: integer, is_primary_key: true, description: 'The line''s id: its sonnet''s number times 100 plus its line number, so 3613 is sonnet 36, line 13', visible_to: [data_steward]}
@@ -93,6 +95,7 @@ tables:
   domain_id: sonnets
   schema: sonnets
   table: theme
+  class_term: theme
   description: A theme the lines are searched for, by a phrase of its own
   columns:
   - {name: id, data_type: varchar, is_primary_key: true, description: The theme's id, visible_to: [data_steward]}
@@ -102,6 +105,7 @@ tables:
   domain_id: sonnets
   schema: sonnets
   table: echo
+  class_term: echo
   description: Each line's three nearest lines in other sonnets, by meaning, with their similarity;
     written by link_echoes
   columns:
@@ -117,6 +121,7 @@ tables:
   schema: default
   # The collection, by its name where it is loaded; queried by the name the demo gives it.
   table: sonnet_lines${env:SONNETS_QDRANT_NS}
+  class_term: sonnet line
   alias: sonnet_lines
   description: One point a line, its vector the embedding of the line's words; written by embed_lines
   columns:

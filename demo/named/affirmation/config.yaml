@@ -119,6 +119,7 @@ tables:
   domain_id: postrade
   schema: public
   table: orders
+  class_term: order
   enable_aggregates: true
   enable_group_by: true
   description: 'Each order the traders placed today: the security, side, quantity, market and the broker it went to'
@@ -137,6 +138,7 @@ tables:
   domain_id: postrade
   schema: public
   table: allocations
+  class_term: allocation
   enable_aggregates: true
   enable_group_by: true
   description: 'Each order split across the funds: the allocation is the trade the broker confirms and the custodian settles'
@@ -151,6 +153,7 @@ tables:
   domain_id: postrade
   schema: public
   table: executions
+  class_term: execution
   enable_aggregates: true
   enable_group_by: true
   description: 'Each fill of each order, at the price it was done at'
@@ -164,6 +167,7 @@ tables:
   domain_id: postrade
   schema: public
   table: confirmations
+  class_term: confirmation
   enable_aggregates: true
   enable_group_by: true
   description: 'Each broker confirmation: the allocation it confirms, the broker''''s price, commission and net amount, and the settlement instructions it will deliver to'
@@ -184,6 +188,7 @@ tables:
   domain_id: postrade
   schema: public
   table: instructions
+  class_term: instruction
   enable_aggregates: true
   enable_group_by: true
   description: 'Each settlement instruction Larkspur sent its custodian: what the fund receives or delivers, against what cash, on what day'
@@ -200,6 +205,7 @@ tables:
   domain_id: postrade
   schema: public
   table: ssi
+  class_term: ssi
   enable_aggregates: true
   enable_group_by: true
   description: 'Each fund''''s standing settlement instructions in each market: the custodian and account a broker must deliver to'
@@ -212,6 +218,7 @@ tables:
   domain_id: postrade
   schema: public
   table: settlement_rules
+  class_term: settlement rule
   enable_aggregates: true
   enable_group_by: true
   description: 'Each market''''s settlement cycle, its affirmation cutoff and what a failed settlement costs a day there'
@@ -226,6 +233,7 @@ tables:
   domain_id: postrade
   schema: public
   table: desk_clock
+  class_term: desk clock
   enable_aggregates: true
   enable_group_by: true
   description: 'The time the desk is at: the cutoffs count down from it'
@@ -235,6 +243,7 @@ tables:
   domain_id: postrade
   schema: public
   table: affirmation_log
+  class_term: affirmation log
   enable_aggregates: true
   enable_group_by: true
   description: 'Each allocation affirmed, when and by what: written by the affirm_matched command'

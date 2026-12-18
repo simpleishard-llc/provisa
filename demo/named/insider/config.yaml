@@ -130,6 +130,7 @@ tables:
   domain_id: bank
   schema: bank
   table: deal_match
+  class_term: deal match
   enable_aggregates: true
   enable_group_by: true
   description: 'Per message and deal it speaks of: how strongly it names the deal, how close it reads to
@@ -153,6 +154,7 @@ tables:
   domain_id: bank
   schema: bank
   table: employee
+  class_term: employee
   enable_aggregates: true
   enable_group_by: true
   description: 'The bank''''s employees and their desks'
@@ -165,6 +167,7 @@ tables:
   domain_id: bank
   schema: bank
   table: desk_reviewer
+  class_term: desk reviewer
   enable_aggregates: true
   enable_group_by: true
   description: 'Which first-level reviewer each desk''''s mail goes to'
@@ -175,6 +178,7 @@ tables:
   domain_id: bank
   schema: bank
   table: customer
+  class_term: customer
   enable_aggregates: true
   enable_group_by: true
   description: 'The bank''''s customers'
@@ -188,6 +192,7 @@ tables:
   domain_id: bank
   schema: bank
   table: customer_access
+  class_term: customer access
   enable_aggregates: true
   enable_group_by: true
   description: 'The bank''''s own log of who read customer records, and when'
@@ -201,6 +206,7 @@ tables:
   domain_id: bank
   schema: control_room
   table: watch_list__deals
+  class_term: deal
   alias: deal
   enable_aggregates: true
   enable_group_by: true
@@ -218,6 +224,7 @@ tables:
   domain_id: bank
   schema: control_room
   table: watch_list__deal_team
+  class_term: deal team
   alias: deal_team
   enable_aggregates: true
   enable_group_by: true
@@ -230,6 +237,7 @@ tables:
   domain_id: bank
   schema: control_room
   table: watch_list__counterparties
+  class_term: deal counterparty
   alias: deal_counterparty
   enable_aggregates: true
   enable_group_by: true
@@ -241,6 +249,7 @@ tables:
   domain_id: bank
   schema: control_room
   table: watch_list__screening
+  class_term: screening
   alias: screening
   description: 'The screening scope: each message and each watch-list deal it is screened against; the workbook''s sheet "screening"'
   columns:
@@ -250,6 +259,7 @@ tables:
   domain_id: bank
   schema: default
   table: messages
+  class_term: message
   enable_aggregates: true
   enable_group_by: true
   description: 'The employees'' sent mail, in Microsoft 365: one row a message, in its sender''s mailbox'
@@ -301,6 +311,7 @@ tables:
   domain_id: bank
   schema: default
   table: message_recipients
+  class_term: message recipient
   enable_aggregates: true
   enable_group_by: true
   description: 'Each message''s sender and recipients, in Microsoft 365: one row an address'
@@ -317,6 +328,7 @@ tables:
   domain_id: bank
   schema: bank
   table: personal_mail_domain
+  class_term: personal mail domain
   enable_aggregates: true
   enable_group_by: true
   description: 'The personal mail providers the bank''s compliance team lists: mail to one is mail to a person'

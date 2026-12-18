@@ -99,6 +99,7 @@ tables:
   domain_id: dataroom
   schema: public
   table: customers
+  class_term: customer
   profiler_source_id: room-profiler
   description: 'Who each customer is and where they buy: a bidder reads every column but the name, with
     the email and phone masked'
@@ -158,6 +159,7 @@ tables:
   domain_id: dataroom
   schema: public
   table: orders
+  class_term: order
   profiler_source_id: room-profiler
   description: Every order since 2023
   columns:
@@ -186,6 +188,7 @@ tables:
   domain_id: dataroom
   schema: public
   table: invoices
+  class_term: invoice
   profiler_source_id: room-profiler
   description: The invoice of each order and when it was paid
   columns:
@@ -214,6 +217,7 @@ tables:
   domain_id: dataroom
   schema: crm
   table: Account
+  class_term: account
   alias: accounts
   description: 'Each business customer''s account in the CRM: a bidder reads every column but the business''s
     name'
@@ -251,6 +255,7 @@ tables:
   domain_id: dataroom
   schema: crm
   table: Opportunity
+  class_term: opportunity
   alias: opportunities
   description: 'Each open and closed deal with an account: a bidder reads every column but the deal''s
     name'

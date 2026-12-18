@@ -76,6 +76,7 @@ tables:
   domain_id: store
   schema: public
   table: customers
+  class_term: customer
   description: The store's customers; a business customer names its Salesforce account
   enable_aggregates: true
   columns:
@@ -107,6 +108,7 @@ tables:
   domain_id: store
   schema: public
   table: order_items
+  class_term: order item
   description: The lines of each order
   enable_aggregates: true
   columns:
@@ -132,6 +134,7 @@ tables:
   domain_id: store
   schema: public
   table: orders
+  class_term: order
   description: Each order a customer placed, its status and total
   enable_aggregates: true
   columns:
@@ -175,6 +178,7 @@ tables:
   domain_id: store
   schema: public
   table: products
+  class_term: catalog
   alias: catalog
   root_fields: {select_by_pk: catalog_item, select_aggregate: catalog_aggregate}
   description: The catalog the store sells
@@ -202,6 +206,7 @@ tables:
   domain_id: crm
   schema: crm
   table: Account
+  class_term: account
   alias: accounts
   description: The sales team's accounts in Salesforce -- who owns the relationship with each business
   columns:

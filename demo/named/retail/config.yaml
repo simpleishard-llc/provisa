@@ -130,6 +130,7 @@ tables:
   domain_id: retail
   schema: public
   table: customers
+  class_term: eu customer
   alias: eu_customers
   region: eu
   description: The EU subsidiary's loyalty-programme customers, with their marketing consent
@@ -145,6 +146,7 @@ tables:
   domain_id: retail
   schema: public
   table: orders
+  class_term: eu order
   alias: eu_orders
   region: eu
   description: The EU subsidiary's orders
@@ -159,6 +161,7 @@ tables:
   domain_id: retail
   schema: public
   table: staff
+  class_term: eu staff
   alias: eu_staff
   region: eu
   description: The EU subsidiary's staff, and whether each may read customer records
@@ -173,6 +176,7 @@ tables:
   domain_id: retail
   schema: public
   table: outbound_mail
+  class_term: eu outbound mail
   alias: eu_outbound_mail
   region: eu
   description: Mail the EU subsidiary's staff sent outside the group -- scored in the EU, never read
@@ -207,6 +211,7 @@ tables:
   domain_id: retail
   schema: public
   table: orders
+  class_term: us order
   alias: us_orders
   region: us
   description: The US subsidiary's orders
@@ -222,6 +227,7 @@ tables:
   domain_id: retail
   schema: public
   table: products
+  class_term: product
   description: What the group sells
   columns:
   - {name: product_id, data_type: integer, is_primary_key: true, description: The product's id, visible_to: [data_steward, group_analyst, marketing_eu, dpo]}
@@ -232,6 +238,7 @@ tables:
   domain_id: retail
   schema: public
   table: stores
+  class_term: store
   description: The group's stores, and the region each one's subsidiary keeps its data in
   columns:
   - {name: store_id, data_type: integer, is_primary_key: true, description: The store's id, visible_to: [data_steward, group_analyst, marketing_eu, dpo]}
@@ -243,6 +250,7 @@ tables:
   domain_id: retail
   schema: public
   table: subject_requests
+  class_term: subject request
   description: The group's register of data subject requests -- who asked, for access or erasure,
     and when
   columns:

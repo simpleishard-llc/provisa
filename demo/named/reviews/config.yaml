@@ -83,6 +83,7 @@ tables:
   domain_id: store
   schema: catalog${env:REVIEWS_MONGO_NS}
   table: products
+  class_term: product
   description: What the shop sells, one MongoDB document a product
   columns:
   - {name: product_id, data_type: integer, path: _id, is_primary_key: true, description: The product's id, visible_to: [data_steward, store_analyst]}
@@ -114,6 +115,7 @@ tables:
   schema: default
   # The index, by its name where it is loaded; queried by the name the demo gives it.
   table: reviews${env:REVIEWS_ES_NS}
+  class_term: review
   alias: reviews
   description: Every review a customer wrote, one Elasticsearch document a review
   # GraphQL's Aggregate and GroupBy fields, which the example queries (queries/) use.
@@ -147,6 +149,7 @@ tables:
   domain_id: store
   schema: neo4j
   table: customers
+  class_term: customer
   description: The shop's customers, one (:Customer) node each
   query_template: >-
     MATCH (c:Customer)

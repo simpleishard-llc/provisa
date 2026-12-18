@@ -1554,7 +1554,10 @@ _ENTITIES = {"route": _ENTITIES_PAGE, "capability": "glossary_read"}
 def test_a_demo_s_entities_are_its_terms_entity_blocks():
     config = yaml.safe_load((_REALCUSTOMERS / "config.yaml").read_text())
     assert set(declared_entities(config)) == {"customer", "document"}
-    assert declared_entities(yaml.safe_load((_WEBLOGS / "config.yaml").read_text())) == {}
+    # reproduce is a one-table kit, exempt from the context check (scripts/check_demo.py): it
+    # declares no entity.
+    reproduce = yaml.safe_load((_NAMED / "reproduce" / "config.yaml").read_text())
+    assert declared_entities(reproduce) == {}
 
 
 def test_a_demo_s_entities_are_served_as_their_hub_values_and_link_tables():
