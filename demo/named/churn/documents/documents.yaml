@@ -1,0 +1,15 @@
+# The churn demo's reference library (REQ-1858): its documents, loaded when the demo starts and when
+# its template is prepared (provisa/api/demo_context.py). `terms` are the glossary terms that cite
+# each, and `tags` the tag assignments that do (a column's, a table's, a term's or an entity's), each
+# with the section cited.
+documents:
+- file: churn-definition.md
+  domains: [churn]
+  terms:
+    customer: Customers
+    churn rate: When a Customer Has Churned
+    usage month: Monthly Usage
+  tags:
+  - {tag: defined, entity: customer, section: Customers}
+  - {tag: defined, term: churn rate, section: When a Customer Has Churned}
+  - {tag: defined, term: usage month, section: Monthly Usage}

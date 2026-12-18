@@ -1,0 +1,16 @@
+# The quality demo's reference library (REQ-1858): its documents, loaded when the demo starts and when
+# its template is prepared (provisa/api/demo_context.py). `terms` are the glossary terms that cite
+# each, and `tags` the tag assignments that do (a column's, a table's, a term's or an entity's), each
+# with the section cited.
+documents:
+- file: bronze-data-contract.md
+  domains: [sales]
+  terms:
+    store: Shops
+    feed line: Feed Lines
+    invalid price share: Prices
+  tags:
+  - {tag: defined, entity: store, section: Shops}
+  - {tag: defined, term: feed line, section: Feed Lines}
+  - {tag: defined, term: invalid price share, section: Prices}
+  - {tag: identifier, table: bronze, column: sale_id, section: Sale Ids}

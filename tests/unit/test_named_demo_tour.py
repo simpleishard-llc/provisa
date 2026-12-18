@@ -311,10 +311,14 @@ def _identity_sources(
     from provisa.core.config_loader import views_as_tables
     from provisa.entities.model import LOCATOR_ROLE
 
-    classes = {
-        config_table_name(t): (t.get("class_term") or "").strip().lower()
-        for t in views_as_tables(json.loads(json.dumps(config)))["tables"]
-    }
+    # A relationship names a table by its virtual name (its alias, else its table name), as
+    # by_name holds it: each table's Class under both.
+    classes: dict[str, str] = {}
+    for t in views_as_tables(json.loads(json.dumps(config)))["tables"]:
+        class_term = (t.get("class_term") or "").strip().lower()
+        classes[config_table_name(t)] = class_term
+        if t.get("alias"):
+            classes[t["alias"]] = class_term
     rels = [r for r in config.get("relationships") or [] if r.get("relation_kind") == "identity"]
     held = {s["table_id"] for s in sources if s["entity"] == name}
     out: list[dict] = []
