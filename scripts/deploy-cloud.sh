@@ -1503,17 +1503,54 @@ push_sandbox_route_env() {
 }
 
 # The sandbox VM's images no container runs and its whole build cache, after the deploy's
-# restart: each dependency layer build (push_deps) retags the image and leaves the one it replaced
-# dangling, and its cache stays. Neither was ever removed: 16 GB of dangling images and 12 GB of
-# cache, part of the disk that filled to 92% on 2026-12-05 and jammed Elasticsearch. After the
-# restart, so the image the recreated tier left behind is no container's and goes too.
-# Each deploy of code also pulls its commit's demo image (push_demo_image), several gigabytes
-# that no dangling-image prune removes: every demo image but the one the tier now runs goes too.
+# restart and before the demo stores start: each dependency layer build (push_deps) retags the
+# image and leaves the one it replaced dangling, and its cache stays. Neither was ever removed:
+# 16 GB of dangling images and 12 GB of cache, part of the disk that filled to 92% on 2026-12-05
+# and jammed Elasticsearch. After the restart, so the image the recreated tier left behind is no
+# container's and goes too.
+# Each deploy of code also pulls its commit's demo image (push_demo_image), 12 GB that no
+# dangling-image prune removes: every pulled demo image no container, running or stopped, was
+# created from goes too, but the one the tier runs. One built on the VM (no registry digest) is
+# never removed. Before the stores: on 2026-12-18 the previous and the new demo image held 25 GB,
+# the disk reached 90%, and Elasticsearch refused to allocate the restored reviews index.
 prune_sandbox_images() {
-  echo "== sandbox VM: removing dangling images, demo images not run and the build cache"
+  echo "== sandbox VM: removing dangling images, pulled demo images no container uses and the build cache"
   ssh_node "sudo docker image prune --force"
-  ssh_node "sudo docker images --format '{{.Repository}}:{{.Tag}}' $DEMO_IMAGE_REPO | grep -vxF '$SANDBOX_IMAGE' | xargs -r sudo docker rmi"
+  ssh_node "used=\"\$(sudo docker ps -aq | xargs -r sudo docker inspect -f '{{.Image}}' | tr '\\n' ' ')\";"\
+" sudo docker images --no-trunc --format '{{.ID}} {{.Repository}}:{{.Tag}} {{.Digest}}' $DEMO_IMAGE_REPO"\
+" | while read -r id ref digest; do"\
+" [ \"\$digest\" != '<none>' ] || continue;"\
+" case \"\$ref\" in *:'<none>'|'$SANDBOX_IMAGE') continue ;; esac;"\
+" case \" \$used \" in *\" \$id \"*) continue ;; esac;"\
+" echo \"\$ref\"; done | xargs -r sudo docker rmi"
   ssh_node "sudo docker builder prune --all --force"
+}
+
+# Elasticsearch's low disk watermark (cluster.routing.allocation.disk.watermark.low): at or past
+# it, it allocates no new shard, so a demo store's restored index stays red and
+# provisa-demo-stores.service fails. The demo stores' Elasticsearch
+# (packaging/linux/demo-stores/docker-compose.shared.yml) sets none, so it runs with
+# Elasticsearch's default, 85%.
+SANDBOX_ES_LOW_WATERMARK_PCT=85
+
+# Before the demo stores start on the sandbox VM: the disk holding docker's volumes (Elasticsearch's
+# data among them) under Elasticsearch's low watermark, used as Elasticsearch counts it (total less
+# available). Short, the deploy is refused with the numbers, before a store's restore fails red.
+check_sandbox_disk() {
+  local root total avail used_pct need_kb
+  root="$(ssh_node "sudo docker info -f '{{.DockerRootDir}}'" | tr -d '\r')"
+  [ -n "$root" ] || { echo "sandbox VM: docker names no root directory" >&2; exit 1; }
+  read -r _ total _ avail _ <<<"$(ssh_node "df -Pk $root | tail -n 1" | tr -d '\r')"
+  used_pct=$(( (total - avail) * 100 / total ))
+  if [ "$used_pct" -ge "$SANDBOX_ES_LOW_WATERMARK_PCT" ]; then
+    need_kb=$(( total * (100 - SANDBOX_ES_LOW_WATERMARK_PCT) / 100 - avail ))
+    awk -v node="$SANDBOX_NODE" -v root="$root" -v pct="$used_pct" -v wm="$SANDBOX_ES_LOW_WATERMARK_PCT" \
+      -v avail="$avail" -v total="$total" -v need="$need_kb" 'BEGIN {
+        printf "sandbox VM %s: %s is %d%% used (%.1f GiB free of %.1f GiB), at or past Elasticsearch'"'"'s low watermark (%d%%): the demo stores'"'"' restored indices would not be allocated. Free %.1f GiB more before deploying.\n",
+          node, root, pct, avail / 1048576, total / 1048576, wm, need / 1048576 > "/dev/stderr" }'
+    exit 1
+  fi
+  echo "== sandbox VM: $root is ${used_pct}% used, under Elasticsearch's low watermark (${SANDBOX_ES_LOW_WATERMARK_PCT}%)"
 }
 
 deploy_sandbox_vm() {
@@ -1586,8 +1623,9 @@ deploy_sandbox_vm() {
   else
     restart
   fi
-  start_demo_stores
   prune_sandbox_images
+  check_sandbox_disk
+  start_demo_stores
   verify_sandbox_demos
 }
 
