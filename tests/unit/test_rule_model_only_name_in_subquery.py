@@ -84,7 +84,10 @@ async def test_a_model_only_name_inside_a_subquery_is_refused(monkeypatch, name)
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("name", "instead"),
-    [("band", "Write its expression over the row's columns there: fare"), ("region", "API input")],
+    [
+        ("band", 'Write its expression over the row\'s columns there: "fare"'),
+        ("region", "API input"),
+    ],
 )
 @pytest.mark.parametrize(
     "inner", ["s.cells c", "s.trips t2"], ids=["other relation", "the table's own relation"]
