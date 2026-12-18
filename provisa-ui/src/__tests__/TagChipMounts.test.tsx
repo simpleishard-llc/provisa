@@ -63,9 +63,11 @@ const DOC: LibraryDocument = {
   replaced_at: null,
   collection_id: null,
   member_path: null,
+  authored: false,
 };
 const DETAIL: LibraryDocumentDetail = {
   ...DOC,
+  markdown: null,
   passage_list: [
     {
       ordinal: 0,

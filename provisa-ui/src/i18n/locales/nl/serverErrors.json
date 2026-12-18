@@ -270,7 +270,8 @@
       "engine_unavailable": "Geen engine beschikbaar voor ingest-bron '{{source_id}}'",
       "invalid_json": "Aanvraagbody moet geldige JSON zijn",
       "source_not_found": "Ingest-bron '{{source_id}}' niet gevonden",
-      "table_not_found": "Ingest-tabel '{{table}}' niet gevonden voor bron '{{source_id}}'"
+      "table_not_found": "Ingest-tabel '{{table}}' niet gevonden voor bron '{{source_id}}'",
+      "item_not_object": "Item {{position}} van de aanvraag is geen JSON-object; er is geen gebeurtenis opgeslagen"
     },
     "invites": {
       "config_not_loaded": "Serverconfiguratie is niet geladen",

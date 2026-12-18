@@ -270,7 +270,8 @@
       "engine_unavailable": "No engine available for ingest source '{{source_id}}'",
       "invalid_json": "Request body must be valid JSON",
       "source_not_found": "Ingest source '{{source_id}}' not found",
-      "table_not_found": "Ingest table '{{table}}' not found for source '{{source_id}}'"
+      "table_not_found": "Ingest table '{{table}}' not found for source '{{source_id}}'",
+      "item_not_object": "Item {{position}} of the request is not a JSON object; no event was saved"
     },
     "invites": {
       "config_not_loaded": "Server configuration is not loaded",

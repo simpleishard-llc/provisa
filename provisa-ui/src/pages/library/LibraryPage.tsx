@@ -19,6 +19,8 @@
 // whole-org (*) document under every domain; clearing it shows every document the role reads.
 // REQ-2389: above the list, the folders and repositories it reads, each file a document of the list;
 // one is opened in the panel by ?collection=<id>, and the page reads both again while one scans.
+// REQ-2185 (amended 2026-12-18): Write document opens the Markdown editor (LibraryWriteDialog); a
+// written document's panel opens it again to edit it.
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -64,6 +66,7 @@ import { IndexBadge, ReaderBadges, StatusBadge } from "./LibraryBadges";
 import { LibraryAddForm } from "./LibraryAddForm";
 import { LibraryCollectionList, LibraryCollectionPanel } from "./LibraryCollections";
 import { LibraryDetail } from "./LibraryDetail";
+import { LibraryWriteDialog } from "./LibraryWriteDialog";
 import {
   addedOrRefreshed,
   COLLECTION_PARAM,
@@ -154,6 +157,8 @@ export function LibraryPage() {
   const setSelected = (id: number | null) =>
     id === null ? detail.close() : detail.open(String(id));
   const [adding, setAdding] = useState(false);
+  // The document open in the Markdown editor: "new" writes one; null, the editor is closed.
+  const [writing, setWriting] = useState<LibraryDocument | "new" | null>(null);
 
   const readCollections = useCallback(
     () =>
@@ -280,12 +285,24 @@ export function LibraryPage() {
       tab={detail.tab ?? "overview"}
       onTab={detail.setTab}
       onChanged={replace}
+      onEdit={canEdit ? setWriting : undefined}
       onRemoved={(id) => {
         setDocuments((prev) => (prev ?? []).filter((x) => x.id !== id));
         setSelected(null);
       }}
     />
   ) : null;
+
+  const written = (d: LibraryDocument) => {
+    setDocuments((prev) =>
+      (prev ?? []).some((x) => x.id === d.id)
+        ? (prev ?? []).map((x) => (x.id === d.id ? d : x))
+        : [d, ...(prev ?? [])],
+    );
+    setAdding(false);
+    setOpenCollection(null);
+    setSelected(d.id);
+  };
 
   return (
     <div className="page page-sticky-head" data-tour="reference-library">
@@ -324,6 +341,20 @@ export function LibraryPage() {
                 }}
               >
                 {t("referenceLibrary.add")}
+              </Button>
+            </PageCommand>
+          )}
+          {canEdit && (
+            <PageCommand
+              description={t("pageCommands.writeDocument")}
+              docs="ontology/#finding-terms-in-documents-and-tables"
+            >
+              <Button
+                variant="default"
+                data-testid="reflib-write"
+                onClick={() => setWriting("new")}
+              >
+                {t("referenceLibrary.write")}
               </Button>
             </PageCommand>
           )}
@@ -440,6 +471,13 @@ export function LibraryPage() {
       >
         {panel}
       </SplitPane>
+      {writing !== null && (
+        <LibraryWriteDialog
+          doc={writing === "new" ? null : writing}
+          onSaved={written}
+          onClose={() => setWriting(null)}
+        />
+      )}
     </div>
   );
 }

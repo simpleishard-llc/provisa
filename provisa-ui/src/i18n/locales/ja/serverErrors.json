@@ -270,7 +270,8 @@
       "engine_unavailable": "取り込みソース「{{source_id}}」に利用可能なエンジンがありません",
       "invalid_json": "リクエストボディは有効な JSON である必要があります",
       "source_not_found": "取り込みソース「{{source_id}}」が見つかりません",
-      "table_not_found": "ソース「{{source_id}}」の取り込みテーブル「{{table}}」が見つかりません"
+      "table_not_found": "ソース「{{source_id}}」の取り込みテーブル「{{table}}」が見つかりません",
+      "item_not_object": "リクエストの {{position}} 番目の項目は JSON オブジェクトではありません。イベントは保存されませんでした"
     },
     "invites": {
       "config_not_loaded": "サーバー設定が読み込まれていません",

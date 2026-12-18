@@ -270,7 +270,8 @@
       "engine_unavailable": "אין מנוע זמין עבור מקור הקליטה '{{source_id}}'",
       "invalid_json": "גוף הבקשה חייב להיות JSON תקין",
       "source_not_found": "מקור הקליטה '{{source_id}}' לא נמצא",
-      "table_not_found": "טבלת הקליטה '{{table}}' לא נמצאה עבור המקור '{{source_id}}'"
+      "table_not_found": "טבלת הקליטה '{{table}}' לא נמצאה עבור המקור '{{source_id}}'",
+      "item_not_object": "פריט {{position}} בבקשה אינו אובייקט JSON; לא נשמר אף אירוע"
     },
     "invites": {
       "config_not_loaded": "תצורת השרת אינה טעונה",

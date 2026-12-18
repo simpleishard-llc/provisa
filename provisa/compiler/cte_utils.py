@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Container, Iterator
+from collections.abc import Callable, Collection, Container, Iterator
 
 import sqlglot.expressions as exp
 
@@ -42,15 +42,27 @@ def names_a_cte_in_scope(table: exp.Table) -> bool:
     return cte_in_scope(table) is not None
 
 
-def _folded(identifier: exp.Expr) -> str:
+def folded_identifier(identifier: exp.Expr) -> str:
     """The name ``identifier`` denotes: as written when quoted, in lower case when not."""
     quoted = isinstance(identifier, exp.Identifier) and identifier.quoted
     return identifier.name if quoted else identifier.name.lower()
 
 
+def registered_spelling(identifier: exp.Expr, registered: Collection[str]) -> str | None:
+    """The one of a table's ``registered`` column names ``identifier`` reads, or None: the name as
+    PostgreSQL resolves it (:func:`folded_identifier`: unquoted in lower case, quoted as written),
+    else the one registered name equal to it without case -- the save-time validator compares a
+    rule's names without case (:func:`relation_gives`), so a rule it admitted reads that column."""
+    name = folded_identifier(identifier)
+    if name in registered:
+        return name
+    alike = [r for r in registered if r.lower() == name.lower()]
+    return alike[0] if len(alike) == 1 else None
+
+
 def folded_name(cte: exp.CTE) -> str:
     """The name the CTE ``cte`` is read by, as PostgreSQL folds it: no two of one WITH share it."""
-    return _folded(cte.args["alias"].this)
+    return folded_identifier(cte.args["alias"].this)
 
 
 def cte_in_scope(table: exp.Table) -> exp.CTE | None:  # REQ-039
@@ -65,7 +77,7 @@ def cte_in_scope(table: exp.Table) -> exp.CTE | None:  # REQ-039
         return None
     if not isinstance(table.this, exp.Identifier) or is_write_target(table):
         return None
-    name = _folded(table.this)
+    name = folded_identifier(table.this)
     below: exp.Expr = table
     node = table.parent
     within: exp.CTE | None = None  # the CTE, of the WITH next above, that ``table`` is in
@@ -250,7 +262,7 @@ def relation_named(column: exp.Column) -> exp.Expr | None:
     qualifier = column.args.get("table")
     if qualifier is None:
         return None
-    name = _folded(qualifier)
+    name = folded_identifier(qualifier)
     return next((item for item in relations_around(column) if relation_name(item) == name), None)
 
 
@@ -270,7 +282,9 @@ def relation_name(item: exp.Expr) -> str:
     said = alias.this if isinstance(alias, exp.TableAlias) else alias
     if said is None and isinstance(item, exp.Table):
         said = item.this
-    return _folded(said) if isinstance(said, exp.Identifier) else item.alias_or_name.lower()
+    return (
+        folded_identifier(said) if isinstance(said, exp.Identifier) else item.alias_or_name.lower()
+    )
 
 
 def table_read(column: exp.Column) -> exp.Table | None:
@@ -312,7 +326,7 @@ def relation_gives(relation: exp.Expr, column: exp.Column, columns_of: ColumnsOf
     hold, a function's rows, an expression given no name."""
     if isinstance(column.this, exp.Star):
         return True
-    return _gives(relation, _folded(column.this), columns_of, frozenset())
+    return _gives(relation, folded_identifier(column.this), columns_of, frozenset())
 
 
 def _gives(
@@ -323,7 +337,9 @@ def _gives(
     alias = relation.args.get("alias")
     listed = alias.args.get("columns") if isinstance(alias, exp.TableAlias) else None
     if listed:  # ``t(a, b)``: these names, in place of the relation's first columns
-        if name in [_folded(c.this if isinstance(c, exp.ColumnDef) else c) for c in listed]:
+        if name in [
+            folded_identifier(c.this if isinstance(c, exp.ColumnDef) else c) for c in listed
+        ]:
             return True
         return _gives_past(relation, len(listed), name)
     if isinstance(relation, exp.Table):
@@ -373,7 +389,7 @@ def _first_select(query: exp.Expr) -> exp.Select | None:
 def _names_one(projections: list[exp.Expr], name: str) -> bool | None:
     """Whether one of ``projections``, none a ``*``, is an output called ``name``."""
     said = [
-        _folded(p.args["alias"] if isinstance(p, exp.Alias) else p.this)
+        folded_identifier(p.args["alias"] if isinstance(p, exp.Alias) else p.this)
         for p in projections
         if isinstance(p, (exp.Alias, exp.Column))
     ]

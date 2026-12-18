@@ -191,11 +191,12 @@ async def _attach_api_places(sources: list[Source], conn: Any) -> None:
 
 def operator_floor(state: Any, table_ids: Iterable[int]) -> dict[str, str]:  # REQ-030, REQ-826
     """{source_id: operator setting} for the sources a statement may not read live, judged by the
-    tables the STATEMENT reads (``table_ids``: the registered tables the pipeline resolved for
-    it) — the floor ``decide_route`` enforces (REQ-030, amended 2026-09-30).
+    tables the READ reads (``table_ids``: the registered tables the pipeline resolved for it,
+    each table a row rule reads included, REQ-1366) — the floor ``decide_route`` enforces
+    (REQ-030, amended 2026-09-30).
 
-    A source is in the map when one of the statement's tables of it is put on its replica by the
-    operator's settings (``replica_routing.table_floor``: load_protected, ``replicate: 0``, a
+    A source is in the map when one of the tables the read reads of it is put on its replica by
+    the operator's settings (``replica_routing.table_floor``: load_protected, ``replicate: 0``, a
     promoted table, or a source floored as a whole). A statement that reads no such table keeps
     its direct route even when its source has other replicated tables. Read from the floored
     tables published with the replica routes at schema build, the same registry read the

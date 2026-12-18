@@ -81,3 +81,12 @@ async def test_yugabytedb_source_reads_through_pool(pool):
     )
     assert result.column_names == ["id", "name"]
     assert result.rows == [(1, "a"), (2, "b"), (3, "c")]
+
+
+async def test_yugabytedb_bulk_load_is_whole_or_not_at_all(pool):  # REQ-586
+    # More rows than the 20,000 YugabyteDB commits a COPY by outside a transaction.
+    from tests.integration.bulk_load_checks import load_and_fail
+
+    await load_and_fail(
+        pool, _SID, "public", "widgets", ("id", "name"), ["not a number", "x"], count=25_000
+    )

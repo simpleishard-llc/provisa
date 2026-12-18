@@ -119,6 +119,21 @@
     "skippedHeading": "読み取らなかったファイル",
     "rescan": "再スキャン",
     "removeCollectionTitle": "このフォルダーまたはリポジトリを削除しますか？",
-    "removeCollectionConsequence": "「{{title}}」とその {{n}} 件のドキュメントが削除され、どのアシスタントもそれらを参照しなくなります。"
+    "removeCollectionConsequence": "「{{title}}」とその {{n}} 件のドキュメントが削除され、どのアシスタントもそれらを参照しなくなります。",
+    "write": "ドキュメントを書く",
+    "writeDialogTitle": "ドキュメントを書く",
+    "editDialogTitle": "{{title}} を編集",
+    "edit": "編集",
+    "fieldMarkdown": "Markdown",
+    "writePreview": "プレビュー",
+    "writePreviewEmpty": "プレビューには、読まれるとおりのドキュメントが表示されます。",
+    "writeTitleHelp": "ドキュメントのタイトル。ドキュメントのファイル名 <title>.md にもなります。",
+    "writeMarkdownHelp": "Markdown で書きます。アップロードした .md ファイルと同じく、# の見出しごとにセクションが始まります。",
+    "writeTagsHelp": "ドキュメントに付いたレジストリのタグ。パネルのものと同じです。",
+    "writeTagsAfterSave": "タグはドキュメントを保存した後に付けられます。",
+    "writeTitleRequired": "ドキュメントのタイトルを入力してください。",
+    "writeMarkdownRequired": "ドキュメントの本文を書いてください。",
+    "writeLoading": "ドキュメントを読み込んでいます…",
+    "writeSaved": "{{title}} を保存しました。用語を探しています。"
   }
 }

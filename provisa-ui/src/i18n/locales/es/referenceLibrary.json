@@ -119,6 +119,21 @@
     "skippedHeading": "Archivos no leídos",
     "rescan": "Volver a escanear",
     "removeCollectionTitle": "¿Quitar esta carpeta o este repositorio?",
-    "removeCollectionConsequence": "Se quitan \"{{title}}\" y sus {{n}} documentos, y ningún asistente se basa en ellos."
+    "removeCollectionConsequence": "Se quitan \"{{title}}\" y sus {{n}} documentos, y ningún asistente se basa en ellos.",
+    "write": "Escribir documento",
+    "writeDialogTitle": "Escribir un documento",
+    "editDialogTitle": "Editar {{title}}",
+    "edit": "Editar",
+    "fieldMarkdown": "Markdown",
+    "writePreview": "Vista previa",
+    "writePreviewEmpty": "La vista previa muestra el documento tal como se lee.",
+    "writeTitleHelp": "El título del documento. También da nombre a su archivo, <title>.md.",
+    "writeMarkdownHelp": "Escriba en Markdown. Cada encabezado # inicia una sección, como en un archivo .md subido.",
+    "writeTagsHelp": "Las etiquetas del registro en el documento, las mismas que en su panel.",
+    "writeTagsAfterSave": "Las etiquetas se pueden poner en el documento una vez guardado.",
+    "writeTitleRequired": "Introduzca el título del documento.",
+    "writeMarkdownRequired": "Escriba el texto del documento.",
+    "writeLoading": "Cargando el documento…",
+    "writeSaved": "{{title}} se ha guardado. Se están buscando sus términos."
   }
 }

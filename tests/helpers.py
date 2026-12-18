@@ -290,10 +290,18 @@ def stand_in_plan(**fields: Any) -> _Plan:
     It is a real ``_Plan``: a field the test does not name holds the plan's own default, so a
     field added to the plan is in every stand-in at once. The four fields a plan has no default
     for are filled here when the test does not name them: no route, no source and no text, in the
-    governed dialect. ``fields`` may also replace a method of the plan (``bound_statement``); a
+    governed dialect. A stand-in whose test names no ``read_table_ids`` reads the tables it names
+    (``table_ids``): a statement with no row rule reading another table, as every pipeline
+    constructor sets it. ``fields`` may also replace a method of the plan (``bound_statement``); a
     name the plan does not have is refused."""
     methods = {n: fields.pop(n) for n in list(fields) if inspect.isfunction(vars(_Plan).get(n))}
-    unnamed = {"route": None, "sql": "", "source_id": None, "dialect": "postgres"}
+    unnamed = {
+        "route": None,
+        "sql": "",
+        "source_id": None,
+        "dialect": "postgres",
+        "read_table_ids": tuple(fields.get("table_ids", ())),
+    }
     plan = _Plan(**{**unnamed, **fields})
     for name, method in methods.items():
         setattr(plan, name, method)

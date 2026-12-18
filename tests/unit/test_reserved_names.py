@@ -45,6 +45,7 @@ from provisa.core.models import (
 )
 from provisa.transpiler import transpile
 from tests.unit import test_governed_relation_source_name as source
+from tests.unit.rule_naming_fixture import PLAIN_NAMING
 from tests.unit.test_governed_relation_source_name import (
     _DUCKDB,
     _MASK,
@@ -514,8 +515,13 @@ def test_a_predicate_of_a_reserved_name_is_refused_when_it_is_saved():
     from provisa.compiler.rls_validate import validate_rls_predicate
 
     tables = source._served(None, None).tables
-    assert validate_rls_predicate(_RULE.replace("_provisa_source", "z"), tables[:1], tables) is None
-    refused = validate_rls_predicate(_RULE, tables[:1], tables)
+    assert (
+        validate_rls_predicate(
+            _RULE.replace("_provisa_source", "z"), tables[:1], tables, naming=PLAIN_NAMING
+        )
+        is None
+    )
+    refused = validate_rls_predicate(_RULE, tables[:1], tables, naming=PLAIN_NAMING)
     assert refused is not None and _RESERVED in refused
 
 

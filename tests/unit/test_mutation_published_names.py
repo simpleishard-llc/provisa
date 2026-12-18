@@ -260,7 +260,14 @@ def test_a_cypher_create_names_the_columns_published_name_and_writes_the_physica
         parse_cypher_write("CREATE (c:Customers {id: 1, givenName: 'Ana'})")
     )
     gov = _writer(["id", "first_name"])
-    gov.table_map = {"store.customers": 1, "public.customers": 1, "customers": 1}
+    # As governance holds it (stage2.context_relation_names), its catalog-physical name among them: the
+    # write names the table by it.
+    gov.table_map = {
+        "store.customers": 1,
+        "public.customers": 1,
+        "pg.public.customers": 1,
+        "customers": 1,
+    }
     assert '"first_name"' in admitted(sql, gov)
     assert '"first_name"' in lower_to_catalog_physical(sql, ctx)
 

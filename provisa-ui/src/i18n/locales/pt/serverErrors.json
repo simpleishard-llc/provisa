@@ -270,7 +270,8 @@
       "engine_unavailable": "Nenhum mecanismo disponível para a fonte de ingestão '{{source_id}}'",
       "invalid_json": "O corpo da solicitação deve ser JSON válido",
       "source_not_found": "Fonte de ingestão '{{source_id}}' não encontrada",
-      "table_not_found": "Tabela de ingestão '{{table}}' não encontrada para a fonte '{{source_id}}'"
+      "table_not_found": "Tabela de ingestão '{{table}}' não encontrada para a fonte '{{source_id}}'",
+      "item_not_object": "O item {{position}} da solicitação não é um objeto JSON; nenhum evento foi salvo"
     },
     "invites": {
       "config_not_loaded": "A configuração do servidor não está carregada",

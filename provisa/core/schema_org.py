@@ -3274,6 +3274,10 @@ reference_documents = Table(
     Column("pending_content", LargeBinary, nullable=True),
     # Why terms were not looked for once it was ready (no term-finding model), else null.
     Column("terms_note", Text, nullable=True),
+    # REQ-2185 (amended 2026-12-18): a document written in Provisa, its Markdown as written, the
+    # text its editor opens; null for one uploaded, fetched or read from a folder or repository,
+    # which is not edited in place. It is read and indexed as an uploaded <title>.md file.
+    Column("markdown", Text, nullable=True),
     # REQ-2389: a file of a folder or repository (reference_collections): the collection, the
     # file's path in it, and the stamp it was read at (a repository's blob sha; a folder's file
     # version), so a rescan reads again only a file whose stamp moved.

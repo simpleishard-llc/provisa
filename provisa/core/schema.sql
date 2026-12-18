@@ -3537,6 +3537,7 @@ CREATE TABLE IF NOT EXISTS reference_documents (
     index_progress_at TIMESTAMPTZ,
     pending_content BYTEA,
     terms_note      TEXT,
+    markdown        TEXT,
     collection_id   INTEGER REFERENCES reference_collections(id) ON DELETE CASCADE,
     member_path     TEXT,
     member_stamp    TEXT,
@@ -3552,6 +3553,8 @@ ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS index_launch TEXT;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS index_progress_at TIMESTAMPTZ;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS pending_content BYTEA;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS terms_note TEXT;
+-- REQ-2185 (amended 2026-12-18): a document written in Provisa keeps its Markdown, to be edited.
+ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS markdown TEXT;
 -- REQ-2389: a folder's or a repository's files are documents of two more kinds, each naming its
 -- collection, its path there and the stamp it was read at.
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS collection_id INTEGER

@@ -270,7 +270,8 @@
       "engine_unavailable": "इनजेस्ट स्रोत '{{source_id}}' के लिए कोई इंजन उपलब्ध नहीं है",
       "invalid_json": "अनुरोध बॉडी मान्य JSON होनी चाहिए",
       "source_not_found": "इनजेस्ट स्रोत '{{source_id}}' नहीं मिला",
-      "table_not_found": "स्रोत '{{source_id}}' के लिए इनजेस्ट टेबल '{{table}}' नहीं मिली"
+      "table_not_found": "स्रोत '{{source_id}}' के लिए इनजेस्ट टेबल '{{table}}' नहीं मिली",
+      "item_not_object": "अनुरोध का आइटम {{position}} JSON ऑब्जेक्ट नहीं है; कोई इवेंट सहेजा नहीं गया"
     },
     "invites": {
       "config_not_loaded": "सर्वर कॉन्फ़िगरेशन लोड नहीं है",

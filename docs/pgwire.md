@@ -198,6 +198,18 @@ Supported formats: `text` (tab-delimited, default), `csv` and `binary`, PostgreS
 
 **COPY FROM STDIN** is a data write into an existing registered table. It is admitted by the same write admission as an `INSERT` of the same rows, with the added condition that the `insert` grant has no presets (see [Data writes](#data-writes-insert-update-delete-merge-copy-from-stdin)). It reads `text` (default) and `csv`. Any other format is refused with SQLSTATE 0A000, naming it, before any data is sent.
 
+The rows are written in bulk, never one statement per row:
+
+| Source | How the rows are written | When the load fails |
+| --- | --- | --- |
+| PostgreSQL, CockroachDB, YugabyteDB, Greenplum | The source's own `COPY`, in one transaction. A view, a foreign table, a table with rules or row-level security, and a `GENERATED ALWAYS` identity column take `INSERT` statements of many rows instead, because a `COPY` into them differs from an `INSERT`. So does every table of a server older than PostgreSQL 10 (Greenplum 6) | No row is left |
+| MySQL, MariaDB, TiDB, SingleStore | `INSERT` statements of many rows, in one transaction | No row is left. A table whose storage engine has no transactions (MyISAM) may keep rows, and the error says so |
+| SQL Server, Azure Synapse, Microsoft Fabric, Oracle, Redshift, SAP HANA, Snowflake, BigQuery, Exasol, DuckDB, SQLite | Batches of many rows, in one transaction | No row is left |
+| A JDBC source with a `jdbc:` URL | JDBC batches, in one transaction where the driver reports that the database has them | No row is left where the database has transactions, else rows may remain |
+| Salesforce, SharePoint and every other source written through its own pgwire server; ClickHouse, Databricks, Hive, Athena, Spark, Trino, Qdrant; a JDBC source whose URL names any other database | `INSERT` statements of many rows, each committed as it runs | **Rows may remain** |
+
+Where rows may remain, the error gives the source's own message followed by `rows written before the failure may remain`. Look at what the table holds before sending the load again, or the rows it kept are written twice.
+
 ### Transactions and Session Commands
 
 SET, BEGIN, COMMIT, ROLLBACK, SAVEPOINT, RELEASE, DISCARD, RESET and DEALLOCATE are intercepted and answered with an empty success. The server keeps no transaction state, so there's no transaction isolation and no rollback.

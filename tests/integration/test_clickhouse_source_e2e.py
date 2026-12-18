@@ -403,6 +403,36 @@ async def test_a_result_read_as_arrow_holds_the_row_reads_values(seeded):
             assert g.utcoffset() == e.utcoffset(), name
 
 
+@pytest.mark.requires_clickhouse_26
+@pytest.mark.asyncio
+async def test_a_bulk_load_that_fails_says_rows_may_remain(seeded):  # REQ-586
+    from tests.integration.bulk_load_checks import load_and_fail
+
+    pool = SourcePool()
+    await pool.add(
+        source_id=_SID,
+        source_type="clickhouse",
+        host=_HOST or "localhost",
+        port=_port(),
+        database="default",
+        user=os.environ.get("CLICKHOUSE_USER", "default"),
+        password=os.environ.get("CLICKHOUSE_PASSWORD", ""),
+        made_at=0,
+    )
+    handles = pool.now("a test")
+    try:
+        # A load ClickHouse takes is written whole.
+        rows = [[str(n), f"r{n}"] for n in range(10, 2510)]
+        await handles.load(_SID, "default", seeded, ["id", "name"], rows)
+        counted = pool.bound(_SID, f"SELECT COUNT(*) FROM {seeded}", ())
+        assert (await handles.execute(_SID, counted)).rows == [(2503,)]
+        await load_and_fail(
+            pool, _SID, "default", seeded, ("id", "name"), ["not a number", "x"], whole=False
+        )
+    finally:
+        await pool.close_all()
+
+
 @pytest.fixture
 def compared():
     """The tables the quantified comparisons are asked over, on the server."""

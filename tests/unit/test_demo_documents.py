@@ -14,7 +14,7 @@ starts; and every build of Provisa that ships the demo ships them. Against a rea
 (embedded PostgreSQL) holding the shipped configuration; the domain tables, which an engine builds,
 are covered by tests/integration/test_demo_context_pages_e2e.py."""
 
-# Requirements: REQ-2282
+# Requirements: REQ-2282, REQ-1858
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ import shutil
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from provisa.api import demo_context
 from provisa.core.config_loader import apply_config, parse_config_dict, read_config_with_includes
@@ -101,18 +102,155 @@ async def test_a_role_is_shown_the_documents_of_its_domains(demo):
     assert shown({"sales"}) == set()
 
 
-def test_only_the_default_demo_has_them(monkeypatch, tmp_path):
+def test_the_default_demo_and_a_named_demo_with_a_manifest_have_them(monkeypatch, tmp_path):
+    """REQ-1858 (amended 2026-12-18): a named demo's documents are its own folder's, when it ships
+    a manifest; the default demo's are beside the pet store's data."""
     source = SimpleNamespace(id="pet-store-sqlite", path=str(tmp_path / "files" / "x.sqlite"))
     config = SimpleNamespace(sources=[source])
     monkeypatch.setenv("PROVISA_DEMO", "true")
     monkeypatch.delenv("PROVISA_NAMED_DEMO_DIR", raising=False)
     assert demo_context.documents_directory(config) == tmp_path / "files" / "documents"
     assert demo_context.documents_directory(SimpleNamespace(sources=[])) is None
-    monkeypatch.setenv("PROVISA_NAMED_DEMO_DIR", str(tmp_path))
+    named = tmp_path / "harbor"
+    named.mkdir()
+    monkeypatch.setenv("PROVISA_NAMED_DEMO_DIR", str(named))
     assert demo_context.documents_directory(config) is None
+    (named / "documents").mkdir()
+    (named / "documents" / "documents.yaml").write_text("documents: []\n")
+    assert demo_context.documents_directory(config) == named / "documents"
     monkeypatch.delenv("PROVISA_NAMED_DEMO_DIR")
     monkeypatch.setenv("PROVISA_DEMO", "false")
     assert demo_context.documents_directory(config) is None
+
+
+_STARTHERE = _REPO / "demo" / "named" / "starthere"
+
+
+@pytest.fixture
+async def starthere(plane, monkeypatch):  # noqa: F811
+    """The Start here demo's configuration loaded, as its template is (REQ-1858)."""
+    from provisa.core.demo_bundles import store_namespaces
+    from provisa.reference_library import domain_tables
+
+    for name, value in store_namespaces(_STARTHERE).items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("PROVISA_NAMED_DEMO_DIR", str(_STARTHERE))
+    raw = read_config_with_includes(_STARTHERE / "config.yaml")
+    raw["tag_assignments"] += [
+        {
+            "tag_id": "identifier",
+            "object_type": "table",
+            "table_ref": "inquiries-sqlite.default.users",
+        },
+        {"tag_id": "natural_language", "object_type": "term", "term": "referral"},
+        {"tag_id": "natural_language", "object_type": "term", "term": "customer"},
+    ]
+    async with plane.acquire() as conn:
+        await apply_config(parse_config_dict(raw), conn)
+
+    async def refresh(document_id, before):
+        return None
+
+    monkeypatch.setattr(domain_tables, "refresh_document", refresh)
+    return SimpleNamespace(model_db=plane)
+
+
+async def test_a_named_demo_s_manifest_loads_its_documents_cited(starthere):
+    """Start here's manifest, the pet store's data requirements, cited by its terms and tags."""
+    from provisa.reference_library import citations
+
+    directory = demo_context.manifest_directory(_STARTHERE)
+    assert directory == _STARTHERE / "documents"
+    assert await demo_context.load_documents(starthere, directory) == 1
+    library = await _library(starthere)
+    assert set(library) == {"Data Requirements"}
+    [(document_id, _)] = library.values()
+    async with starthere.model_db.acquire() as conn:
+        cited = await citations.citing(conn, document_id)
+    [entry] = demo_context.read_manifest(directory)
+    assert len(cited) == len(entry["terms"]) + len(entry["tags"])
+    assert {c.state for c in cited} == {citations.CURRENT}
+
+
+async def test_a_manifest_tag_cites_a_table_a_term_or_an_entity(starthere, tmp_path):
+    from provisa.reference_library import citations
+
+    directory = tmp_path / "documents"
+    directory.mkdir()
+    (directory / "data-requirements.md").write_bytes(
+        (_STARTHERE / "documents" / "data-requirements.md").read_bytes()
+    )
+    tags = [
+        {"tag": "identifier", "table": "users", "section": "Customer Records"},
+        {"tag": "natural_language", "term": "referral", "section": "Referral Records"},
+        {"tag": "natural_language", "entity": "customer", "section": "Customer Records"},
+    ]
+    manifest = {
+        "documents": [{"file": "data-requirements.md", "domains": ["pet-store"], "tags": tags}]
+    }
+    (directory / "documents.yaml").write_text(yaml.safe_dump(manifest))
+    assert await demo_context.load_documents(starthere, directory) == 1
+    [(document_id, _)] = (await _library(starthere)).values()
+    async with starthere.model_db.acquire() as conn:
+        cited = await citations.citing(conn, document_id)
+    assert len(cited) == 3
+    assert {c.citer_kind for c in cited} == {citations.TAG_ASSIGNMENT}
+
+
+@pytest.mark.parametrize(
+    ("tagged", "refused"),
+    [
+        ({"tag": "pii", "entity": "referral"}, "no entity 'referral' is declared"),
+        ({"tag": "pii", "term": "vessel"}, "the glossary has no term 'vessel'"),
+        ({"tag": "pii", "table": "vessels"}, "no table 'vessels' is registered"),
+        ({"tag": "pii"}, "names nothing"),
+        ({"tag": "pii", "table": "users", "term": "customer"}, "names table, term"),
+    ],
+)
+async def test_a_manifest_tag_naming_nothing_held_is_refused_by_name(
+    starthere, tmp_path, tagged, refused
+):
+    directory = tmp_path / "documents"
+    directory.mkdir()
+    (directory / "notes.md").write_text("# Notes\n\n## Customer Records\n\nWho asks.\n")
+    entry = {
+        "file": "notes.md",
+        "domains": ["pet-store"],
+        "tags": [{**tagged, "section": "Customer Records"}],
+    }
+    (directory / "documents.yaml").write_text(yaml.safe_dump({"documents": [entry]}))
+    with pytest.raises(ValueError, match=refused):
+        await demo_context.load_documents(starthere, directory)
+
+
+async def test_a_template_is_prepared_with_its_demo_s_documents(monkeypatch, tmp_path):
+    """REQ-1858: a template loads the documents its demo's folder ships, in its own org; a demo
+    shipping none loads nothing, and a manifest refused leaves the template not ready by name."""
+    from provisa.api import demo_templates
+    from provisa.core.request_context import current_org
+
+    loaded: list[tuple[str | None, object]] = []
+
+    async def load(state, directory):
+        loaded.append((current_org.get(), directory))
+        return 1
+
+    monkeypatch.setattr(demo_context, "load_documents", load)
+    demo = SimpleNamespace(name="harbor", directory=tmp_path)
+    assert await demo_templates.documents_template(demo, "sbxtplharbor") == []
+    assert loaded == []
+    (tmp_path / "documents").mkdir()
+    (tmp_path / "documents" / "documents.yaml").write_text("documents: []\n")
+    assert await demo_templates.documents_template(demo, "sbxtplharbor") == []
+    assert loaded == [("sbxtplharbor", tmp_path / "documents")]
+
+    async def refuse(state, directory):
+        raise ValueError("notes.md: the glossary has no term 'vessel'")
+
+    monkeypatch.setattr(demo_context, "load_documents", refuse)
+    assert await demo_templates.documents_template(demo, "sbxtplharbor") == [
+        "notes.md: the glossary has no term 'vessel'"
+    ]
 
 
 def test_every_build_that_ships_the_demo_ships_its_documents():

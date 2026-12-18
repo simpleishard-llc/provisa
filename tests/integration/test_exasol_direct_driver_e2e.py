@@ -89,3 +89,31 @@ async def test_exasol_direct_driver_ddl_dml_select() -> None:
     finally:
         await driver.execute(_exa(f"DROP TABLE IF EXISTS {_TABLE}"))
         await driver.close()
+
+
+async def test_exasol_bulk_load_is_whole_or_not_at_all() -> None:  # REQ-586
+    from provisa.executor.pool import SourcePool
+    from tests.integration.bulk_load_checks import load_and_fail
+
+    pool = SourcePool()
+    await pool.add(
+        "exa",
+        "exasol",
+        _HOST,
+        _PORT,
+        "",
+        _USER,
+        _PASSWORD,
+        extra={"tls_fingerprint": _served_fingerprint(_HOST, _PORT)},
+        made_at=0,
+    )
+    driver = pool.now("a test").get("exa")
+    try:
+        await driver.execute(_exa(f"CREATE SCHEMA IF NOT EXISTS {_SCHEMA}"))
+        await driver.execute(
+            _exa(f"CREATE OR REPLACE TABLE {_SCHEMA}.{_TABLE} (ID INTEGER, NAME VARCHAR(64))")
+        )
+        await load_and_fail(pool, "exa", _SCHEMA, _TABLE, ("ID", "NAME"), ["not a number", "x"])
+    finally:
+        await driver.execute(_exa(f"DROP TABLE IF EXISTS {_SCHEMA}.{_TABLE}"))
+        await pool.close_all()

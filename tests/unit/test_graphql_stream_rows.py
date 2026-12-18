@@ -121,7 +121,7 @@ def _plan(route: Route, **fields: Any) -> P._Plan:
         physical_sql="SELECT n FROM t",
         physical_tree=sqlglot.parse_one("SELECT n FROM t"),
         stamp=P._mint_stamp(),
-        **{"answer_parts": True, **fields},
+        **{"answer_parts": True, "read_table_ids": (), **fields},
     )
 
 

@@ -270,7 +270,8 @@
       "engine_unavailable": "Нет доступного движка для источника загрузки '{{source_id}}'",
       "invalid_json": "Тело запроса должно быть допустимым JSON",
       "source_not_found": "Источник загрузки '{{source_id}}' не найден",
-      "table_not_found": "Таблица загрузки '{{table}}' не найдена для источника '{{source_id}}'"
+      "table_not_found": "Таблица загрузки '{{table}}' не найдена для источника '{{source_id}}'",
+      "item_not_object": "Элемент {{position}} запроса не является объектом JSON; ни одно событие не сохранено"
     },
     "invites": {
       "config_not_loaded": "Конфигурация сервера не загружена",

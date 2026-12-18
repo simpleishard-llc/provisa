@@ -270,7 +270,8 @@
       "engine_unavailable": "No hay motor disponible para el origen de ingesta '{{source_id}}'",
       "invalid_json": "El cuerpo de la solicitud debe ser JSON válido",
       "source_not_found": "No se encontró el origen de ingesta '{{source_id}}'",
-      "table_not_found": "No se encontró la tabla de ingesta '{{table}}' para el origen '{{source_id}}'"
+      "table_not_found": "No se encontró la tabla de ingesta '{{table}}' para el origen '{{source_id}}'",
+      "item_not_object": "El elemento {{position}} de la solicitud no es un objeto JSON; no se guardó ningún evento"
     },
     "invites": {
       "config_not_loaded": "La configuración del servidor no está cargada",

@@ -270,7 +270,8 @@
       "engine_unavailable": "Aucun moteur disponible pour la source d'ingestion « {{source_id}} »",
       "invalid_json": "Le corps de la requête doit être un JSON valide",
       "source_not_found": "Source d'ingestion « {{source_id}} » introuvable",
-      "table_not_found": "Table d'ingestion « {{table}} » introuvable pour la source « {{source_id}} »"
+      "table_not_found": "Table d'ingestion « {{table}} » introuvable pour la source « {{source_id}} »",
+      "item_not_object": "L'élément {{position}} de la requête n'est pas un objet JSON ; aucun événement n'a été enregistré"
     },
     "invites": {
       "config_not_loaded": "La configuration du serveur n'est pas chargée",

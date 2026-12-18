@@ -156,6 +156,16 @@ def run_as_system_sync(
     )
 
 
+def read_as_system(engine: Any, tree: exp.Expr, reason: str) -> ResultStream:
+    """:func:`run_as_system` on the engine-read terminal (``execute_engine_read``): the answer as
+    the engine gave it, never in an Arrow client's types -- for a hand-off into a store of the
+    engine's own kind, which reads those types back as they were."""
+    statement = engine.bound(tree, ())
+    return engine.execute_engine_read(
+        statement, kept=False, authorization=system_auth(reason, statement.text)
+    )
+
+
 def stream_as_system(engine: Any, tree: exp.Expr, reason: str) -> Any:
     """:func:`run_as_system` on the Arrow stream terminal: ``(schema, RecordBatch generator)``."""
     statement = engine.bound(tree, ())

@@ -85,3 +85,32 @@ views:
   - {name: total, data_type: decimal, description: What they came to in USD, visible_to: [data_steward, __DOMAIN___analyst]}
 relationships:
 - {id: order-to-customer, relation_kind: related, alias: PLACED_BY, cardinality: many-to-one, source_table_id: orders, source_column: customer_id, target_table_id: customers, target_column: id}
+# The demo's context on its own tables (REQ-1858, amended 2026-12-18): an entity grounded on one of
+# its columns, the terms its document (documents/documents.yaml) is cited by, and two metrics on its
+# tables, one naming a term. TODO: the demo's own.
+glossary_terms:
+- name: customer
+  approve: true
+  definition: "TODO: who a customer of this demo is."
+  domains: [__DOMAIN__]
+  entity:
+    groundings:
+    - {table: customers, column: name, role: name}
+    canonical:
+    - {table: customers, column: name}
+- name: order
+  approve: true
+  definition: "TODO: what an order of this demo is."
+  domains: [__DOMAIN__]
+metrics:
+- name: order_count
+  description: "TODO: the number of orders, by any attribute of their customer"
+  expression: COUNT(orders.id)
+  datatype: bigint
+  term: order
+  visible_to: [data_steward, __DOMAIN___analyst]
+- name: order_revenue
+  description: "TODO: what the orders came to in USD"
+  expression: SUM(orders.amount)
+  datatype: decimal
+  visible_to: [data_steward, __DOMAIN___analyst]

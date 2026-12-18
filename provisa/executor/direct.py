@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+from collections.abc import Sequence
 
 from provisa.executor.pool import SourceHandles
 from provisa.executor.result import QueryResult
@@ -28,7 +29,7 @@ from provisa.otel_compat import stage as _stage
 log = logging.getLogger(__name__)
 _tracer = _get_tracer(__name__)
 
-# Requirements: REQ-027, REQ-031, REQ-052
+# Requirements: REQ-027, REQ-031, REQ-052, REQ-586
 
 
 def _backoff_secs(attempt: int, cap: float = 30.0) -> float:
@@ -117,6 +118,30 @@ async def execute_direct(  # REQ-027, REQ-031
         span.set_attribute("error", True)
         span.set_attribute("error.message", str(last_exc)[:500])
         raise last_exc  # type: ignore[misc]
+
+
+async def load_direct(  # REQ-586
+    pool: SourceHandles,
+    source_id: str,
+    schema: str,
+    table: str,
+    columns: Sequence[str],
+    rows: Sequence[Sequence[object]],  # object-ok: the rows' values
+) -> None:
+    """Write ``rows`` into a source's table in bulk through its driver (:meth:`SourceHandles.load`).
+    Never tried again: a write is sent once."""
+    with _stage(_tracer, "direct.load", name="execute") as span:
+        span.set_attribute("db.source_id", source_id)
+        span.set_attribute("db.row_count", len(rows))
+        log.info(
+            "[LOAD DIRECT] source=%s | table=%s.%s | rows=%d", source_id, schema, table, len(rows)
+        )
+        try:
+            await pool.load(source_id, schema, table, columns, rows)
+        except Exception as exc:
+            span.set_attribute("error", True)
+            span.set_attribute("error.message", str(exc)[:500])
+            raise
 
 
 async def open_direct_stream(  # REQ-1190

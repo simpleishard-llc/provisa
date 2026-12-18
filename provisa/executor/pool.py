@@ -26,6 +26,7 @@ from provisa.core.source_type_descriptor import dialects
 from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream, RegistryDriver
 from provisa.executor.drivers.registry import create_driver
+from provisa.executor.drivers.row_load import RowLoad
 from provisa.executor.result import QueryResult
 from provisa.security import redaction
 from provisa.transpiler.bind_style import BindStyle, BoundStatement
@@ -35,7 +36,7 @@ if TYPE_CHECKING:
 
     from provisa.transpiler.transpile import Lowered
 
-# Requirements: REQ-027, REQ-031, REQ-052, REQ-053, REQ-1914
+# Requirements: REQ-027, REQ-031, REQ-052, REQ-053, REQ-586, REQ-1914
 
 
 class SourceVersions(Protocol):
@@ -309,6 +310,32 @@ class SourceHandles:  # REQ-1914
         except (FileLocked, UnprotectedWrite) as refused:
             raise refused.of(source_id) from None  # REQ-1997: the refusal names the source
 
+    async def load(
+        self,
+        source_id: str,
+        schema: str,
+        table: str,
+        columns: Sequence[str],
+        rows: Sequence[Sequence[object]],  # object-ok: the rows' values
+    ) -> None:  # REQ-586
+        """Write ``rows`` into a table of the source in bulk (:meth:`DirectDriver.load`): all of
+        them, or none where the source can roll back."""
+        from provisa.federation.file_locks import FileLocked, UnprotectedWrite
+
+        load = RowLoad(
+            schema,
+            table,
+            columns,
+            rows,
+            lower=lambda insert: self.lowered(source_id, insert),
+            style=self.bind_style(source_id),
+        )
+        driver = self.get(source_id)
+        try:
+            await driver.load(load)
+        except (FileLocked, UnprotectedWrite) as refused:
+            raise refused.of(source_id) from None  # REQ-1997: the refusal names the source
+
     async def execute_reporting_generated(
         self, source_id: str, statement: BoundStatement
     ) -> QueryResult:  # REQ-2167
@@ -429,5 +456,5 @@ class RemoteHandles:  # REQ-1914
             self._versions.refuse_entry(source_id, version)
         return entry
 
-    def __contains__(self, source_id: object) -> bool:
+    def __contains__(self, source_id: object) -> bool:  # object-ok: Mapping.__contains__ signature
         return source_id in self._held

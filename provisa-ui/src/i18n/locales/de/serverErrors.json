@@ -270,7 +270,8 @@
       "engine_unavailable": "Keine Engine für Ingest-Quelle '{{source_id}}' verfügbar",
       "invalid_json": "Anfragetext muss gültiges JSON sein",
       "source_not_found": "Ingest-Quelle '{{source_id}}' nicht gefunden",
-      "table_not_found": "Ingest-Tabelle '{{table}}' für Quelle '{{source_id}}' nicht gefunden"
+      "table_not_found": "Ingest-Tabelle '{{table}}' für Quelle '{{source_id}}' nicht gefunden",
+      "item_not_object": "Element {{position}} der Anfrage ist kein JSON-Objekt; es wurde kein Ereignis gespeichert"
     },
     "invites": {
       "config_not_loaded": "Serverkonfiguration ist nicht geladen",

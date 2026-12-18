@@ -286,11 +286,15 @@ def put_on_plan(plan: Any, residency: Residency) -> None:
 
 async def make_resident(state: Any, plan: Any) -> None:
     """Have every replica and stored view ``plan`` reads there to be read (:func:`ensure_resident`),
-    and put on it what it is answered from, for its audit record."""
+    and put on it what it is answered from, for its audit record. Every table the governed
+    statement reads is judged (``plan.read_table_ids``), a row rule's included (REQ-1366): a
+    replica only a rule reads is built, waited for and judged fresh for the reader before the rule
+    decides access, and listed among the replicas read."""
+    assert plan.read_table_ids is not None, "a plan built without the tables it reads"
     put_on_plan(
         plan,
         await ensure_resident(
-            state, plan.sources, reader_role=plan.role_id, table_ids=plan.table_ids
+            state, plan.sources, reader_role=plan.role_id, table_ids=plan.read_table_ids
         ),
     )
     await note_stored_views(state, plan)
@@ -717,9 +721,10 @@ async def ensure_resident(
     landing and reads the table as empty (``Residency.no_rows``). A replica that has landed and
     gone stale is waited for as before, bounded by the request.
 
-    ``table_ids`` are the registered tables the STATEMENT reads (REQ-826): only those are judged
-    and waited for. A statement that reads one table of a source does not wait on the source's
-    other tables, and is not moved onto a replica by a setting on a table it does not read.
+    ``table_ids`` are the registered tables the READ reads, each table a row rule reads included
+    (REQ-826, REQ-1366): only those are judged and waited for. A read that reads one table of a
+    source does not wait on the source's other tables, and is not moved onto a replica by a
+    setting on a table it does not read.
 
     ``reader_role`` is the governed role the query runs as (REQ-1907): staleness is judged against
     its effective TTL per table. None is a caller with no reader (it uses each table's cache_ttl).
