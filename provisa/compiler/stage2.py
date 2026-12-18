@@ -2052,6 +2052,9 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
     def columns_of(table: exp.Table) -> set[str] | None:
         return _registered(gov_ctx, _table_id_for_node(table, gov_ctx))
 
+    def physical_of(table: exp.Table) -> set[str] | None:
+        return _stored(gov_ctx, _table_id_for_node(table, gov_ctx))
+
     return qualified_filter(
         rule,
         alias,
@@ -2060,6 +2063,7 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
         columns_of,
         _row_names(gov_ctx, tid),
         _model_only_names(gov_ctx, tid),
+        physical_of,
     )
 
 
@@ -2090,6 +2094,15 @@ def _registered(gov_ctx: GovernanceContext, tid: int | None) -> set[str] | None:
     }
     names = {*physical, *map(apply_sql_name, physical), *published}
     return {name.lower() for name in names}
+
+
+def _stored(gov_ctx: GovernanceContext, tid: int | None) -> set[str] | None:
+    """The names of the columns the stored relation of table ``tid`` holds, exactly as stored:
+    those the engine reads a bare name of that relation by (REQ-263). None where the model
+    registers no such table."""
+    if tid is None or tid not in gov_ctx.all_columns:
+        return None
+    return {name for name, _ in gov_ctx.all_columns[tid]}
 
 
 def _row_names(gov_ctx: GovernanceContext, tid: int) -> dict[str, str] | None:

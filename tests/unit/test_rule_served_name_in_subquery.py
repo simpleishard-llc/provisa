@@ -71,13 +71,18 @@ async def test_a_served_name_inside_a_subquery_is_refused_where_the_physical_row
     "said",
     ["fare_amt", "fareamt", '"fareamt"', '"FAREAMT"'],
 )
+@pytest.mark.parametrize(
+    "inner", ["s.cells c", "s.trips c"], ids=["other relation", "the table's own relation"]
+)
 async def test_a_name_the_physical_row_lacks_is_refused_naming_its_physical_column(
-    monkeypatch, said
+    monkeypatch, said, inner
 ):
     """REQ-263: the convention's name and every letter-case variant of ``FareAmt`` are read of the
-    relations around the row; the refusal names the physical column to write."""
+    relations around the row -- and of the relations beyond the table's own relation where the
+    rule reads that one (its stored relation holds ``FareAmt`` alone); the refusal names the
+    physical column to write."""
     monkeypatch.setattr(source, "_REGISTERED", _REGISTERED)
-    rule = f"id IN (SELECT c.id FROM s.cells c WHERE {said} > 15)"
+    rule = f"id IN (SELECT c.id FROM {inner} WHERE {said} > 15)"
     with pytest.raises(RuleNameUnanswered, match="the row's column is 'FareAmt'"):
         await source._physical(monkeypatch, _CORRELATED, rule)
 

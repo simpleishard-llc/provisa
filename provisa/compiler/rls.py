@@ -27,6 +27,7 @@ from sqlglot import exp
 
 from provisa.compiler.cte_utils import (
     ColumnsOf,
+    cte_in_scope,
     relation_gives,
     relation_name,
     relation_named,
@@ -83,13 +84,15 @@ def _refuse_open_names(
     row: Mapping[str, str] | None,
     columns_of: ColumnsOf,
     model_only: Mapping[str, str] | None,
+    physical_of: ColumnsOf,
 ) -> None:  # REQ-039, REQ-1676, REQ-263
     """The last guard of a rule about to stand in a statement, however the rule got in (a save, a
     configuration, a deploy, a table that joined its domain later): refused
     (:class:`RuleNameUnanswered`) where it still holds a name the statement's own relations could
     answer -- a qualifier neither ``alias``, the row's, nor a relation of the rule's; or a bare
     column, left inside one of the rule's subqueries, that no relation of the rule around it is
-    known (``columns_of`` the model) to have and that is no physical column of the row. ``row``
+    known (``columns_of`` the model; a registered table by its stored columns, ``physical_of``,
+    see :func:`_holds`) to have and that is no physical column of the row. ``row``
     maps each physical column name to itself and each other name the model serves the column by
     (the SQL convention's, a published alias, a letter-case variant), in lower case, to its
     physical name; None where the model registers none. ``model_only`` maps each name the model
@@ -109,7 +112,7 @@ def _refuse_open_names(
             )
         name = _folded_name(column)
         if any(
-            relation_name(item) == name or relation_gives(item, column, columns_of) is True
+            relation_name(item) == name or _holds(item, column, columns_of, physical_of)
             for item in relations_around(column)
         ):
             continue
@@ -135,6 +138,24 @@ def _refuse_open_names(
             "reads has it. Qualify it with the alias of the relation it is read of (for example "
             f"z.{_said(column)} for FROM ... z), or name a column one of them has"
         )
+
+
+def _holds(
+    item: exp.Expr, column: exp.Column, columns_of: ColumnsOf, physical_of: ColumnsOf
+) -> bool:
+    """Whether the engine reads the bare ``column`` of ``item``, a relation around it in a rule:
+    a table the model registers (``physical_of``) only by a name its stored relation holds, as the
+    engine reads the name (REQ-263) -- the SQL convention's, a published alias or a case variant of
+    it is read of the relations further out; any other relation as the statement shows it."""
+    alias = item.args.get("alias")
+    renamed = isinstance(alias, exp.TableAlias) and bool(alias.args.get("columns"))
+    # A table given column names (``t(a, b)``) is read by those, as the statement shows them.
+    if isinstance(item, exp.Table) and isinstance(item.this, exp.Identifier) and not renamed:
+        if cte_in_scope(item) is None:
+            held = physical_of(item)
+            if held is not None:
+                return _folded_name(column) in held
+    return relation_gives(item, column, columns_of) is True
 
 
 def read_rule(text: str) -> Rule:  # REQ-913, REQ-266
@@ -454,6 +475,7 @@ def qualified_filter(
     columns_of: ColumnsOf = unregistered,
     row: Mapping[str, str] | None = None,
     model_only: Mapping[str, str] | None = None,
+    physical_of: ColumnsOf = unregistered,
 ) -> Rule:  # REQ-913
     """A copy of ``rule`` -- an administrator's rule, read once where it entered -- with its bare
     columns qualified by ``alias``, and so each column it qualifies by one of ``names``, the names
@@ -465,13 +487,14 @@ def qualified_filter(
     Refused (:class:`RuleNameUnanswered`) where a name in it would be left for the statement it
     stands in to answer (:func:`unanswered`, ``columns_of`` the model; :func:`_refuse_open_names`,
     ``row`` the names of its table's physical columns and ``model_only`` those it gives that the
-    physical relation does not hold, see there).
+    physical relation does not hold, ``physical_of`` the columns each table's stored relation
+    holds, see there).
     """
     problem = unanswered(rule, names, columns_of)
     if problem is not None:
         raise RuleNameUnanswered(f"Row rule: {problem}")
     pred = _qualified_predicate(rule, alias, names)
-    _refuse_open_names(pred, alias, row, columns_of, model_only)
+    _refuse_open_names(pred, alias, row, columns_of, model_only, physical_of)
     if column_types:
         cast_session_terms(pred, column_types)
     return pred
