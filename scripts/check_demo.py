@@ -430,11 +430,7 @@ CONTEXT_EXEMPT = (
 #: The published demos still short of the context the check asks (lead/reports/
 #: demo-context-review.md, 2026-12-18). A demo leaves the list as it gains it, and the check
 #: fails a demo listed here that no longer needs to be: the list only shrinks.
-CONTEXT_RATCHET = frozenset(
-    {
-        "starthere",
-    }
-)
+CONTEXT_RATCHET: frozenset[str] = frozenset()
 _COLUMN_REF = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\.[A-Za-z_]")
 
 
