@@ -6,7 +6,7 @@ documents:
 - file: tournament-format-note.md
   domains: [worldcup]
   terms:
-    country: Countries
+    national team: Countries
     goals per match: Goals per Match
     title: Titles
   tags:
