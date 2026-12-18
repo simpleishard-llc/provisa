@@ -15,8 +15,11 @@ and its tour's words in every locale of the UI.
 
 What it writes passes scripts/check_demo.py's checks from the start, except what only the demo's
 author can supply: the card's screenshot, and the translations of the tour's words (each locale
-other than English starts with the English words). The template is scripts/new_demo_template/;
-every TODO in it is the author's to replace.
+other than English starts with the English words). It carries a stub of the context every
+published demo needs (REQ-1858, amended 2026-12-18; check_demo.py's context check): an entity
+grounded on one of its columns, a documents manifest (documents/documents.yaml) whose document its
+terms cite, and two metrics on its tables, one naming a term. The template is
+scripts/new_demo_template/; every TODO in it is the author's to replace.
 """
 
 from __future__ import annotations

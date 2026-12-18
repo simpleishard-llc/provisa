@@ -8,17 +8,20 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The default demo's Context pages, filled from a fresh start (REQ-2281, REQ-2282).
+"""A demo's Context pages, filled from a fresh start (REQ-2281, REQ-2282, REQ-1858).
 
 A configuration declares the demo's searched columns and its entities; it has no section for a
-reference document. The demo's documents are files beside its SQLite data, listed with the terms and
-tagged columns that cite them in ``documents/documents.yaml``, and :func:`load` puts them in the
-library. It then runs once, at once, what the schedulers would first run an interval later: the
+reference document. The demo's documents are files listed in a documents manifest,
+``documents/documents.yaml``, with the terms and tagged objects (a table, a column, a term or an
+entity) that cite them: the default demo's beside its SQLite data, a named demo's in its own folder
+(REQ-1858, amended 2026-12-18), carried in its bundle and loaded into its template when the template
+is prepared (provisa.api.demo_templates.documents_template). :func:`load` puts a started demo's in
+the library. It then runs once, at once, what the schedulers would first run an interval later: the
 entity refresh, the text scan and the embeddings. It runs after the worker reports ready, so a
 start waits for none of it, and is safe to run again: every start of a demo does.
 """
 
-# Requirements: REQ-2281, REQ-2282
+# Requirements: REQ-2281, REQ-2282, REQ-1858
 
 from __future__ import annotations
 
@@ -32,21 +35,37 @@ if TYPE_CHECKING:
 #: The default demo's own source, whose file the documents' directory is beside.
 PET_STORE_SOURCE = "pet-store-sqlite"
 MANIFEST = "documents.yaml"
+#: The folder of a demo holding its documents and their manifest.
+DOCUMENTS = "documents"
+#: What a manifest's tag names the tagged object by: the tag assignment it cites.
+_TAGGED = ("column", "table", "term", "entity")
+
+
+def manifest_directory(home: Path) -> Path | None:
+    """The documents directory of the named demo in ``home`` (REQ-1858): its ``documents/``
+    folder, when it holds a manifest; None when the demo ships no documents."""
+    directory = home / DOCUMENTS
+    return directory if (directory / MANIFEST).is_file() else None
 
 
 def documents_directory(config: Any) -> Path | None:
-    """The default demo's documents directory. None when this deployment is not the default demo:
-    not a demo, a named demo (its bundle is its own), or a configuration without the pet store."""
+    """The documents directory of the demo this deployment was started as: a named demo's own
+    (:func:`manifest_directory`), else the default demo's, beside the pet store's data. None when
+    this deployment is not a demo, or is one with no documents: a named demo shipping none, or a
+    configuration without the pet store."""
     from provisa.core.demo import is_demo, started_demo_directory
     from provisa.core.org_files import resolve_path
     from provisa.core.secrets import resolve_secrets
 
-    if not is_demo() or started_demo_directory() is not None:
+    if not is_demo():
         return None
+    named = started_demo_directory()
+    if named is not None:
+        return manifest_directory(named)
     source = next((s for s in config.sources if s.id == PET_STORE_SOURCE), None)
     if source is None:
         return None
-    return Path(resolve_path(resolve_secrets(source.path))).parent / "documents"
+    return Path(resolve_path(resolve_secrets(source.path))).parent / DOCUMENTS
 
 
 def read_manifest(directory: Path) -> list[dict[str, Any]]:
@@ -84,30 +103,68 @@ async def _in_library(conn: "Connection", path: Path, domains: list[str]) -> tup
     return added, True
 
 
-async def _cite(conn: "Connection", document_id: int, entry: dict[str, Any]) -> None:
-    """The entry's terms and tagged columns cite their sections of the document."""
-    from provisa.core.models import TagAssignment
+async def _term(conn: "Connection", entry: dict[str, Any], name: str) -> int:
     from provisa.core.repositories import glossary as glossary_repo
+
+    term_id = await glossary_repo.resolve_reference(conn, name, near=entry["domains"])
+    if term_id is None:
+        raise ValueError(f"{entry['file']}: the glossary has no term {name!r}")
+    return term_id
+
+
+async def _table(conn: "Connection", entry: dict[str, Any], name: str) -> int:
     from provisa.core.repositories import table as table_repo
+
+    table = await table_repo.find_by_table_name(conn, name)
+    if table is None:
+        raise ValueError(f"{entry['file']}: no table {name!r} is registered")
+    return int(table["id"])
+
+
+async def _assignment(conn: "Connection", entry: dict[str, Any], tagged: dict[str, Any]) -> Any:
+    """The tag assignment a manifest's tag names: its tag on a column (``table`` and
+    ``column``), a table (``table`` alone), a term (``term``) or an entity (``entity``, the term
+    the entity is a property of, REQ-2281)."""
+    from provisa.core.models import TagAssignment
+    from provisa.entities import store as entity_store
+
+    named = [kind for kind in _TAGGED if kind in tagged]
+    if named == ["column", "table"] or named == ["table"]:
+        table_id = await _table(conn, entry, tagged["table"])
+        if "column" in tagged:
+            return TagAssignment(
+                tag_id=tagged["tag"],
+                object_type="column",
+                table_id=table_id,
+                column_name=tagged["column"],
+            )
+        return TagAssignment(tag_id=tagged["tag"], object_type="table", table_id=table_id)
+    if named == ["term"]:
+        term_id = await _term(conn, entry, tagged["term"])
+        return TagAssignment(tag_id=tagged["tag"], object_type="term", term_id=term_id)
+    if named == ["entity"]:
+        name = tagged["entity"]
+        if await entity_store.get_entity(conn, name.strip().lower()) is None:
+            raise ValueError(f"{entry['file']}: no entity {name!r} is declared")
+        term_id = await _term(conn, entry, name)
+        return TagAssignment(tag_id=tagged["tag"], object_type="term", term_id=term_id)
+    raise ValueError(
+        f"{entry['file']}: tag {tagged['tag']!r} names {', '.join(named) or 'nothing'}; a tag "
+        "names a table and a column, a table, a term or an entity"
+    )
+
+
+async def _cite(conn: "Connection", document_id: int, entry: dict[str, Any]) -> None:
+    """The entry's terms and tagged objects cite their sections of the document."""
     from provisa.core.repositories import tag as tag_repo
     from provisa.reference_library import citations
 
     for name, section in entry.get("terms", {}).items():
-        term_id = await glossary_repo.resolve_reference(conn, name, near=entry["domains"])
-        if term_id is None:
-            raise ValueError(f"{entry['file']}: the glossary has no term {name!r}")
+        term_id = await _term(conn, entry, name)
         place = citations.Place(document_id, section)
         await citations.cite(conn, citations.TERM, None, citations.term_key(term_id), place, None)
     for tagged in entry.get("tags", []):
-        table = await table_repo.find_by_table_name(conn, tagged["table"])
-        if table is None:
-            raise ValueError(f"{entry['file']}: no table {tagged['table']!r} is registered")
-        assignment = TagAssignment(
-            tag_id=tagged["tag"],
-            object_type="column",
-            table_id=int(table["id"]),
-            column_name=tagged["column"],
-        )
+        assignment = await _assignment(conn, entry, tagged)
         place = citations.Place(document_id, tagged["section"])
         await tag_repo.cite_assignment(conn, assignment, place, None)
 
@@ -146,7 +203,7 @@ async def _scan_text(log: logging.Logger) -> None:
 
 
 async def load(log: logging.Logger) -> None:
-    """Fill the default demo's Context pages; nothing to do on any other deployment."""
+    """Fill a started demo's Context pages; nothing to do on a deployment with no documents."""
     from provisa.api.app import state
     from provisa.entities.text.scope import load_targets
     from provisa.vector import text_runtime
