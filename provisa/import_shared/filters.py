@@ -151,20 +151,22 @@ def bool_expr_to_sql(
     table_alias: str = "",
     *,
     table: str = "",
+    row: str = "",
     relations: Relations | None = None,
-) -> str:  # REQ-041, REQ-040
+) -> str:  # REQ-041, REQ-040, REQ-263
     """Convert a Hasura boolean expression to a SQL WHERE clause.
 
     A key naming one of ``table``'s relationships (``relations``) filters through it: the rows
     whose related row matches, as an EXISTS over the related table aliased ``_r1``, ``_r2`` ...
-    by depth. Inside one, a session variable is compared with a column as text: the related
+    by depth, whose join to the row qualifies the row's side by ``row``, the table's own name
+    (REQ-263: the name a rule's qualifier is resolved by wherever the rule is applied). Inside one, a session variable is compared with a column as text: the related
     column's type is not this table's to cast it to (REQ-1686 casts this table's own).
 
     Returns the SQL WHERE clause (without the WHERE keyword).
     """
     if not expr:
         return "TRUE"
-    return _convert_node(expr, table_alias, table=table, relations=relations, depth=0)
+    return _convert_node(expr, table_alias, table=table, row=row, relations=relations, depth=0)
 
 
 def _is_operator_map(value: Any) -> bool:
@@ -182,11 +184,12 @@ def _convert_node(
     table_alias: str,
     *,
     table: str = "",
+    row: str = "",
     relations: Relations | None = None,
     depth: int = 0,
 ) -> str:
     parts: list[str] = []
-    inner = {"table": table, "relations": relations, "depth": depth}
+    inner = {"table": table, "row": row, "relations": relations, "depth": depth}
 
     for key, value in node.items():
         if key == "_and":
@@ -234,10 +237,13 @@ def _convert_node(
             and (hop := relations(table, key)) is not None
         ):
             alias = f"_r{depth + 1}"
-            # REQ-1676: the row's own side is qualified -- by the rule's table name at the top,
-            # which a rule may qualify its own column by -- since a bare name inside the EXISTS is
-            # read of the related table first wherever that table has a column of the name.
-            outer = table_alias or table
+            # REQ-1676, REQ-263: the row's own side is qualified -- at the top by ``row``, the
+            # table's own name, which every rule's qualifier resolves by wherever it is applied --
+            # since a bare name inside the EXISTS is read of the related table first wherever that
+            # table has a column of the name.
+            outer = table_alias or row
+            if not outer:
+                raise ValueError(f"relationship filter {key!r} on {table!r} names no row to join")
             joined = " AND ".join(
                 f"{_col_ref(theirs, alias)} = {_col_ref(ours, outer)}" for ours, theirs in hop.pairs
             )

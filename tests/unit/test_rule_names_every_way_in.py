@@ -20,6 +20,7 @@ follows two relationships loads and keeps the rows Hasura keeps, on DuckDB and o
 
 from __future__ import annotations
 
+import dataclasses
 import types
 from typing import Any
 from unittest.mock import AsyncMock
@@ -297,8 +298,9 @@ def _permission(role: str, columns: list[str], row_filter: dict | None = None) -
     return {"role": role, "permission": {"columns": columns, "filter": row_filter or {}}}
 
 
-def _hasura(items_filter: dict, orders_filter: dict) -> dict:
-    """customers <- orders <- order_items, each read by role ``buyer`` through ``*_filter``."""
+def _hasura(items_filter: dict, orders_filter: dict, named: dict[str, str] | None = None) -> dict:
+    """customers <- orders <- order_items, each read by role ``buyer`` through ``*_filter``; each
+    table in ``named`` exported under that custom name."""
 
     def fk(column: str, table: str) -> dict:
         return {
@@ -327,6 +329,10 @@ def _hasura(items_filter: dict, orders_filter: dict) -> dict:
             "select_permissions": [_permission("buyer", ["id", "order_id", "qty"], items_filter)],
         },
     ]
+    for table in tables:
+        custom = (named or {}).get(table["table"]["name"])
+        if custom is not None:
+            table["configuration"] = {"custom_name": custom}
     source_ = {
         "name": "default",
         "kind": "postgres",
@@ -352,10 +358,14 @@ _TWO_HOPS = {"order": {"customer": {"email": {"_eq": "b@x"}}}}
 _THROUGH_AN_ARRAY = {"items": {"qty": {"_gt": 1}}}
 
 
-def _converted() -> Any:
+#: Custom names none of which is its table's name in another case or convention.
+_CUSTOM = {"customers": "Buyers", "orders": "Purchases", "order_items": "LineItems"}
+
+
+def _converted(named: dict[str, str] | None = None) -> Any:
     """The export converted, each column given the type the source's discovery would."""
     collector = WarningCollector()
-    metadata = parse_metadata_document(_hasura(_TWO_HOPS, _THROUGH_AN_ARRAY), collector)
+    metadata = parse_metadata_document(_hasura(_TWO_HOPS, _THROUGH_AN_ARRAY, named), collector)
     config = convert_metadata(metadata, collector)
     for table in config.tables:
         types_of = dict(_SHOP_COLUMNS[table.table_name])
@@ -367,6 +377,24 @@ def _converted() -> Any:
 def _rule_of(config: Any, table: str) -> str:
     (rule,) = [r for r in config.rls_rules if r.table_id == table]
     return rule.filter
+
+
+def _served_under(named: dict[str, str]) -> Any:
+    """source._served, each table in ``named`` served under the field name its custom name gives
+    (the default apollo_graphql convention: the custom name with its first letter lowered)."""
+    served = source._served
+
+    def renamed(rule: str | None, mask: Any) -> Any:
+        state = served(rule, mask)
+        tables = state.contexts["analyst"].tables
+        for name, custom in named.items():
+            if name in tables:
+                tables[name] = dataclasses.replace(
+                    tables[name], field_name=custom[0].lower() + custom[1:]
+                )
+        return state
+
+    return renamed
 
 
 def _shop_duckdb() -> duckdb.DuckDBPyConnection:
@@ -425,6 +453,29 @@ async def test_on_clickhouse_the_hasura_filter_keeps_the_same_rows(monkeypatch):
 
 def test_the_rows_own_side_of_a_relationship_is_qualified_by_its_table():
     assert "_r1.order_id = orders.id" in _rule_of(_converted(), "orders")
+
+
+@pytest.mark.parametrize(("table", "kept"), [("order_items", [20]), ("orders", [20])])
+async def test_a_custom_named_tables_hasura_filter_loads_and_keeps_hasuras_rows(
+    control_plane, monkeypatch, table, kept
+):
+    """REQ-263: the row's side of a relationship is qualified by the table's own name, which every
+    read resolves, never by its custom name, which a read under another field name does not."""
+    config = _converted(_CUSTOM)
+    rule = _rule_of(config, _CUSTOM[table])
+    assert f"= {table}." in rule
+    async with _store(control_plane, monkeypatch) as conn:
+        await apply_config(config, conn)
+        stored = [r["filter_expr"] for r in await rls_repo.list_all(conn) if r["table_id"]]
+    assert rule in stored
+    monkeypatch.setattr(source, "_REGISTERED", {table: _SHOP_COLUMNS[table], **_SHOP_COLUMNS})
+    monkeypatch.setattr(source, "_served", _served_under(_CUSTOM))
+    physical = await source._physical(
+        monkeypatch, f"SELECT x.id FROM s.{table} x ORDER BY x.id", rule
+    )
+    with _shop_duckdb() as con:
+        rows = con.execute(source._written(physical, "duckdb")).fetchall()
+    assert [r[0] for r in rows] == kept
 
 
 async def test_an_import_meeting_a_refused_rule_answers_with_the_reason(control_plane, monkeypatch):
