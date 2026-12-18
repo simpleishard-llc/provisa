@@ -1724,11 +1724,14 @@ async def _with_synthetic_masks(  # REQ-2180, REQ-1494
 async def _load_kept(conn: Any) -> None:  # REQ-1942
     """The tables of this environment with kept mutations (Reversible), each with its change log's
     address -- the environment's schema on the control plane, which the engine reads as its
-    ``provisa_admin`` catalog -- and its primary key, published on the runtime. Prod keeps none:
-    its mutations change its own data."""
+    ``provisa_admin`` catalog -- and its primary key, published on the runtime. Each log is given
+    the columns the model now registers for its table that it does not hold yet (a column
+    registered after its first kept write), so a read never misses one. Prod keeps none: its
+    mutations change its own data."""
     from provisa.api.app import state
-    from provisa.core.env_changes import log_name, logged
+    from provisa.core.env_changes import conform, log_name, logged
     from provisa.core.environments import PROD, org_schema
+    from provisa.core.ir_types import to_ir
     from provisa.core.request_context import require_current_org
 
     runtime = state._active_runtime()
@@ -1736,23 +1739,31 @@ async def _load_kept(conn: Any) -> None:  # REQ-1942
         runtime.kept = {}
         return
     schema = org_schema(require_current_org(), runtime.env)
-    tables = await logged(conn, schema)
-    kept: dict[int, tuple[tuple[str, ...], list[str]]] = {}
-    for table_id in sorted(tables):
-        rows = (
-            await conn.execute_core(
-                select(_table_columns_t.c.column_name).where(
-                    _table_columns_t.c.table_id == table_id,
-                    _table_columns_t.c.is_primary_key.is_(True),
+    # The logs are the environment's state, kept where kept_mutations.keep writes them.
+    if runtime.tenant_db is None:
+        raise RuntimeError(f"environment {runtime.env!r} has no state store bound for its logs")
+    async with runtime.tenant_db.acquire() as logs:
+        tables = await logged(logs, schema)
+        kept: dict[int, tuple[tuple[str, ...], list[str]]] = {}
+        for table_id in sorted(tables):
+            rows = (
+                await conn.execute_core(
+                    select(
+                        _table_columns_t.c.column_name,
+                        _table_columns_t.c.data_type,
+                        _table_columns_t.c.is_primary_key,
+                    )
+                    .where(_table_columns_t.c.table_id == table_id)
+                    .order_by(_table_columns_t.c.id)
                 )
-            )
-        ).fetchall()
-        key = [r[0] for r in rows]
-        if not key:
-            raise RuntimeError(
-                f"table {table_id} has kept mutations but no primary key to apply them by"
-            )
-        kept[table_id] = (("provisa_admin", schema, log_name(table_id)), key)
+            ).fetchall()
+            key = [r[0] for r in rows if r[2]]
+            if not key:
+                raise RuntimeError(
+                    f"table {table_id} has kept mutations but no primary key to apply them by"
+                )
+            await conform(logs, schema, table_id, [(r[0], to_ir(r[1])) for r in rows])
+            kept[table_id] = (("provisa_admin", schema, log_name(table_id)), key)
     runtime.kept = kept
 
 
