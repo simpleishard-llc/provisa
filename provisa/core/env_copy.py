@@ -396,6 +396,7 @@ async def schemas_holding(conn: "Connection", table: str, schemas: list[str]) ->
 #: REQ-2201: a library document, its domains, passages and tags (REQ-2208), and the scans of it with their drafts,
 #: in the order their foreign keys need.
 _SCAN_TABLES = (
+    "reference_collections",  # REQ-2389: the folders and repositories its documents are files of
     "reference_documents",
     "reference_document_domains",
     "reference_passages",

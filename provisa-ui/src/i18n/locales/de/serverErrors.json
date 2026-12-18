@@ -1135,6 +1135,11 @@
       "role_required": "Nennen Sie die Rolle, mit der die Beiträge gelesen werden",
       "sign_in_required": "Melden Sie sich an, um Kanäle zu nutzen",
       "statement_required": "Ein Beitrag enthält die ausgeführte Anweisung"
+    },
+    "reference_library": {
+      "collection_in_use": "Ordner oder Repository {{collection}} wird von {{names}} verwendet",
+      "collection_not_found": "Die Referenzbibliothek enthält keinen Ordner und kein Repository {{collection}}",
+      "scan_running": "{{title}} wird gerade gescannt; scannen Sie es erneut, sobald dieser Scan beendet ist"
     }
   }
 }

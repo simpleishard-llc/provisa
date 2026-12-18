@@ -1135,6 +1135,11 @@
       "role_required": "Indique el rol con el que leer las publicaciones",
       "sign_in_required": "Inicie sesión para usar los canales",
       "statement_required": "Una publicación incluye la sentencia que ejecutó"
+    },
+    "reference_library": {
+      "collection_in_use": "La carpeta o el repositorio {{collection}} lo usa {{names}}",
+      "collection_not_found": "La biblioteca de referencia no tiene ninguna carpeta ni repositorio {{collection}}",
+      "scan_running": "{{title}} se está escaneando ahora; vuelva a escanearlo cuando termine ese escaneo"
     }
   }
 }

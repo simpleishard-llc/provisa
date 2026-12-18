@@ -1135,6 +1135,11 @@
       "role_required": "投稿を読むロールを指定してください",
       "sign_in_required": "チャネルを使用するにはサインインしてください",
       "statement_required": "投稿には実行したステートメントが必要です"
+    },
+    "reference_library": {
+      "collection_in_use": "フォルダーまたはリポジトリ {{collection}} は {{names}} で使用されています",
+      "collection_not_found": "参照ライブラリにフォルダーまたはリポジトリ {{collection}} はありません",
+      "scan_running": "{{title}} は現在スキャン中です。そのスキャンが終わってから再スキャンしてください"
     }
   }
 }

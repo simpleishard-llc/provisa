@@ -1135,6 +1135,11 @@
       "role_required": "Name the role to read the posts as",
       "sign_in_required": "Sign in to use channels",
       "statement_required": "A post carries the statement it ran"
+    },
+    "reference_library": {
+      "collection_in_use": "Folder or repository {{collection}} is used by {{names}}",
+      "collection_not_found": "The reference library has no folder or repository {{collection}}",
+      "scan_running": "{{title}} is being scanned now; rescan it once that scan has ended"
     }
   }
 }
