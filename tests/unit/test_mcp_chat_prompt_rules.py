@@ -348,3 +348,24 @@ class TestGraphExplorersRunUnlessHeld:  # REQ-1159 (amended 2026-11-28)
         assert 'state.hold="parameters"' in s
         assert "On every other surface pass state.autoRun=true" in s
         assert "Always pass state.autoRun=true" not in s
+
+
+class TestRecommendedOptionsArriveSelected:
+    # REQ-1816 (amended 2026-12-17): Polly said "Recommended: cash transaction (2), ..." in the
+    # question and every checkbox was empty. Which options she recommends travels as data.
+
+    @staticmethod
+    def _present_choice() -> dict:
+        return next(t for t in chat_mod._CLIENT_TOOLS if t["name"] == "present_choice")
+
+    def test_the_tool_schema_carries_a_recommended_list_of_option_values(self):
+        props = self._present_choice()["input_schema"]["properties"]
+        assert props["recommended"]["type"] == "array"
+        assert props["recommended"]["items"] == {"type": "string"}
+        assert "recommended" not in self._present_choice()["input_schema"]["required"]
+        assert "exactly as written in `options`" in _flat(props["recommended"]["description"])
+
+    def test_the_prompt_tells_polly_to_fill_recommended_whenever_she_recommends(self):
+        s = _flat(chat_mod._SYSTEM)
+        assert "Whenever you recommend some of the options, list them in `recommended`" in s
+        assert "they arrive already selected" in s
