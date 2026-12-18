@@ -485,6 +485,7 @@ def _redacted(text: str, org_id: str | None, named: bool) -> str:
     from provisa.core.domain_policy import without_key_marks
 
     text = without_key_marks(text)  # REQ-039: an internal name is in no record and no answer
+    source = text
     state = _state
     shared = state.scopes[""]
     patterns = (*_BUILTIN_PATTERNS, *shared.patterns)
@@ -530,7 +531,55 @@ def _redacted(text: str, org_id: str | None, named: bool) -> str:
     standing = _within_dollar_quotes(text, credential_positions.standing_in(read))
     standing += _sql_in_line(text)
     text = _marked(text, [(*span, CREDENTIAL_FIELD.name) for span in standing], named)
+    echoes = _echoes_hidden(source, text)
+    text = _marked(text, [(*span, CREDENTIAL_FIELD.name) for span in echoes], named)
     return text if named else _NAMED_MARKER.sub(CLIENT_MARKER, text)
+
+
+#: PostgreSQL's syntax error, which repeats the token where it stopped (``at or near "x"``); the
+#: token runs to the first quote that ends a word.
+_ECHO = re.compile(r'at or near "(?P<token>[^\n]*?)"(?=\s|$)')
+#: The statement line a PostgreSQL error shows (``LINE 1: ALTER ROLE r PASSWORD x``).
+_ECHO_LINE = re.compile(r"(?m)^LINE \d++: (?P<line>[^\n]*+)")
+
+
+def _echo_lines(text: str) -> list[tuple[int, int, str, str]]:
+    """Each ``at or near "token"`` of ``text``: where the token begins, where it ends (the last
+    quote of its line, so what the token would leave of a quote it holds is in it), the token, and
+    the LINE text that follows it (empty where none does)."""
+    lines = [(m.start(), m.group("line")) for m in _ECHO_LINE.finditer(text)]
+    starts = [start for start, _ in lines]
+    echoes = []
+    for m in _ECHO.finditer(text):
+        i = bisect_left(starts, m.end())
+        line_end = text.find("\n", m.end())
+        last_quote = text.rfind('"', m.start("token"), len(text) if line_end < 0 else line_end)
+        echoes.append(
+            (m.start("token"), last_quote, m.group("token"), lines[i][1] if i < len(lines) else "")
+        )
+    return echoes
+
+
+def _echoes_hidden(source: str, text: str) -> list[tuple[int, int]]:
+    """Where ``text``, ``source`` redacted, still repeats in a PostgreSQL error's ``at or near``
+    a token its LINE text no longer shows as often as ``source`` showed it: what the LINE hides,
+    the echo hides too (REQ-2087). Each echo of ``text`` is read against the next echo of
+    ``source`` with the same token."""
+    if "at or near" not in text:
+        return []
+    given = _echo_lines(source)
+    found: list[tuple[int, int]] = []
+    i = 0
+    for start, end, token, line in _echo_lines(text):
+        while i < len(given) and given[i][2] != token:
+            i += 1
+        if i == len(given):
+            break
+        shown = given[i][3].count(token) if token else 0
+        if line.count(token) < shown and not credential_positions.is_stand_in(token):
+            found.append((start, end))
+        i += 1
+    return found
 
 
 def _within_dollar_quotes(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -1052,6 +1101,14 @@ _TAKES_CLAUSE = frozenset(
 )  # fmt: skip
 
 
+#: The first words of the statements whose SET assigns columns, never a setting: UPDATE's SET,
+#: INSERT's ON CONFLICT DO UPDATE SET and MySQL's INSERT ... SET, MERGE's UPDATE SET, and each
+#: of those a WITH, EXPLAIN or PREPARE ... AS begins.
+_ASSIGNS_COLUMNS = frozenset(
+    {"update", "insert", "merge", "upsert", "replace", "with", "explain", "prepare"}
+)
+
+
 def _char_before(text: str, at: int) -> str:
     """The last character before ``at`` that is no white space; empty where none is."""
     while at > 0 and text[at - 1].isspace():
@@ -1066,6 +1123,8 @@ _NUMBER_VALUE = re.compile(r"\d[^\s;,()'\"]*+")
 #: prefix and digit separators (``73914826``, ``1.5e3``, ``.5``, ``0x0100``, ``1_000``); none
 #: begins inside a name or after a parameter's ``$``.
 _NUMBER_LITERAL = re.compile(r"(?<![\w$.])(?:\d|\.\d)[\w.]*+")
+#: A subscript of whole positions: ``[1]``, ``[1:2]``, ``[:2]``, ``[1:]``.
+_SUBSCRIPT = re.compile(r"\[\s*+(?:\d++\s*+)?(?::\s*+(?:\d++\s*+)?)?\]")
 #: A word that begins SQL, after which a log line's text is read as a statement whose numbers are
 #: literals.
 _SQL_WORD = re.compile(
@@ -1171,7 +1230,7 @@ class _Statements:
                 if m.start() > begin
                 and self.region_at(m.start()) is None
                 and _char_before(text, m.start()) not in ("(", ",")
-                and self._opening_word(heads[bisect_right(heads, m.start()) - 1])
+                and self.opening_word(heads[bisect_right(heads, m.start()) - 1])
                 not in _TAKES_CLAUSE
             ]
         )
@@ -1365,18 +1424,34 @@ class _Statements:
         i = bisect_right(self.starts, at)
         while at < end:
             gap_end = min(end, self.regions[i][0]) if i < len(self.regions) else end
+            # A subscript's numbers are positions in the value it is written after, never a value
+            # (``password[1]``, ``password[1:2]``).
+            positions = [
+                m.span()
+                for m in _SUBSCRIPT.finditer(text, at, gap_end)
+                if self._subscripts(m.start())
+            ]
             found += [
                 m.span()
                 for m in _NUMBER_LITERAL.finditer(text, at, gap_end)
                 # In such a line a number a hyphen joins to a word is part of a word of prose
                 # (``the-servers-own-value-7f3a``), as a hyphenated word names no identifier.
                 if not (prose and _hyphenated(text, m.start(), m.end()))
+                and not any(start < m.start() < stop for start, stop in positions)
             ]
             if i >= len(self.regions):
                 break
             at = max(at, self.regions[i][1])
             i += 1
         return found
+
+    def _subscripts(self, at: int) -> bool:
+        """Whether the ``[`` at ``at`` subscripts what is written before it (a name, a quoted name,
+        a parenthesis or another subscript), not ARRAY's ``[``, which opens values."""
+        before = _char_before(self.text, at)
+        if before in ('"', ")", "]"):
+            return True
+        return (before.isalnum() or before in "_$") and self.word_before(at) != "array"
 
     @property
     def lists(self) -> _Lists:
@@ -1447,7 +1522,7 @@ class _Statements:
             return True
         return self.word_before(at) in _EXPRESSION_WORDS
 
-    def _opening_word(self, head: int) -> str:
+    def opening_word(self, head: int) -> str:
         """The first bare word of the statement that begins at ``head``, in lower case; empty
         where a quoted name or no word begins it. Read once for each statement."""
         if head not in self._openings:
@@ -2155,7 +2230,13 @@ def _sql_credential_positions(
             continue
         kind, own = sql.kind(start)
         # Postgres's SET, and the SET of ALTER ROLE, DATABASE or SYSTEM, take ``name TO value``.
-        setting = kind == "set" or sql.word_before(first) == "set"
+        # UPDATE's SET assigns a column from an expression: a bare word there is a column or a
+        # function the statement reads, as in its WHERE clause (REQ-2087, the valid PostgreSQL
+        # reading).
+        setting = kind == "set" or (
+            sql.word_before(first) == "set"
+            and sql.opening_word(sql.head(first)) not in _ASSIGNS_COLUMNS
+        )
         # A setting holds a credential where any word of its name names one
         # (``ssl_passphrase_command``).
         if not (_names_credential(whole) or (setting and _words_name_credential(whole))):
