@@ -576,7 +576,9 @@ export function LibraryDetail({
                   </ActionIcon>
                 </Tip>
               )}
+              {/* REQ-2389: a folder's or repository's file is read again by a rescan of it. */}
               {ready &&
+                doc.collection_id === null &&
                 (doc.source_kind === "url" ? (
                   <Tip text={t("referenceLibrary.refresh")} named>
                     <ActionIcon

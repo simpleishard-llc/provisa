@@ -55,6 +55,7 @@ from provisa.api.metadata_export.model import junction_payload, previous_uris_pa
 from provisa.api.metadata_export.refs import glossary_uri, terms_prefix
 from provisa.api.metadata_export.registry import register_provider
 from provisa.security import sandbox_egress  # REQ-2006: held to public destinations
+from provisa.security.redaction import note_token_answer
 
 if TYPE_CHECKING:
     from provisa.api.metadata_export.model import (
@@ -1042,7 +1043,9 @@ class AtlasExport(MetadataExport):  # REQ-1069
                 },
             )
             response.raise_for_status()
-            return response.json()["access_token"]
+            answered = response.json()
+            note_token_answer(answered, f"export {self._config.id}")
+            return answered["access_token"]
         return self._config.token.get_secret_value() or self._config.api_key.get_secret_value()
 
     async def _headers(self, client: httpx.AsyncClient) -> dict[str, str]:

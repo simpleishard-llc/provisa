@@ -89,6 +89,8 @@ class _Release:
         self.green_at: dict[str, list[str]] = {}
         #: Green runs on branches other than the one being cut, by (workflow, branch).
         self.green_on: dict[tuple[str, str], list[str]] = {}
+        #: Green runs only a lookup on any ref finds, by workflow: (commit, ref).
+        self.green_any: dict[str, list[tuple[str, str]]] = {}
         self.listed_branches: list[str] = []
         self.viewed: list[int] = []
         gate = self.gate
@@ -98,14 +100,14 @@ class _Release:
         monkeypatch.setattr(gate, "successful_runs", self._successful_runs)
         monkeypatch.setattr(gate, "run_view", self._run_view)
 
-    def _run_state(self, workflow: str, branch: str, sha: str) -> str:
-        assert branch == "release/v"
+    def _run_state(self, workflow: str, branch: str | None, sha: str) -> str:
+        # REQ-1989 (amended 2026-12-17): the cut commit's runs are read from any ref.
+        assert branch is None
         if workflow in self.tip_red:
             return "never run  "
         return "completed success http://tip"
 
-    def _successful_runs(self, workflow: str, branch: str) -> list[dict]:
-        self.listed_branches.append(branch)
+    def _runs_on(self, workflow: str, branch: str) -> list[dict]:
         if branch == "release/v":
             shas = self.green_at.get(workflow, [])
             prefix = f"http://run/{workflow}"
@@ -113,9 +115,25 @@ class _Release:
             shas = self.green_on.get((workflow, branch), [])
             prefix = f"http://run/{branch}/{workflow}"
         return [
-            {"databaseId": 100 + i, "headSha": sha, "url": f"{prefix}/{i}"}
+            {"databaseId": 100 + i, "headSha": sha, "headBranch": branch, "url": f"{prefix}/{i}"}
             for i, sha in enumerate(shas)
         ]
+
+    def _successful_runs(
+        self, workflow: str, branch: str | None, commit: str | None = None
+    ) -> list[dict]:
+        self.listed_branches.append(branch)
+        if branch is not None:
+            runs = self._runs_on(workflow, branch)
+        else:
+            # Any ref: every branch's and tag's runs, and those of refs no other lookup names.
+            refs = {"release/v", *(b for w, b in self.green_on if w == workflow)}
+            runs = [run for ref in sorted(refs) for run in self._runs_on(workflow, ref)]
+            runs += [
+                {"databaseId": 900 + i, "headSha": sha, "headBranch": ref, "url": f"http://any/{i}"}
+                for i, (sha, ref) in enumerate(self.green_any.get(workflow, []))
+            ]
+        return [run for run in runs if commit is None or run["headSha"] == commit]
 
     def publish(self, branch: str, sha: str = "HEAD") -> None:
         """Push ``sha`` to the origin as ``branch``."""
@@ -303,13 +321,20 @@ def test_a_change_to_the_accepts_record_alone_needs_no_rerun(release, tmp_path):
     assert "changes only .github/release-gate-accepts.json" in out.read_text()
 
 
-def test_an_older_green_run_on_the_cut_commit_does_not_hide_its_newer_failure(release, tmp_path):
-    # The latest run on the cut commit is what counts there; only an ancestor's run is taken.
+def test_a_green_run_on_the_cut_commit_counts_though_a_later_run_there_is_not_green(
+    release, tmp_path
+):
+    # REQ-1989 (amended 2026-12-17): a green run of the same code counts wherever it ran. A later
+    # run on the same commit that is not green (a publishing run the gate itself refused, 518) does
+    # not take it away: unchanged code is never rebuilt to satisfy the gate.
     tip = _commit(release.repo, "docs", docs__a_md="a\n")
     release.tip_red.add("unit-tests.yml")
     release.green_at["unit-tests.yml"] = [tip]
-    code, out = release.cut(_ALPHA, tmp_path)
-    assert f"no green run on an ancestor of {tip[:10]}" in out.read_text()
+    code, out = release.cut(_BETA, tmp_path)
+    assert code == 0
+    listing = out.read_text()
+    assert f"`unit-tests.yml`: http://run/unit-tests.yml/0 on `{tip[:10]}`" in listing
+    assert f"`{tip[:10]}`: the same code (git tree) as {tip[:10]}" in listing
 
 
 def test_a_run_on_a_commit_outside_the_history_is_not_taken(release, tmp_path):
@@ -404,7 +429,9 @@ def test_a_run_on_a_branch_that_is_not_a_release_branch_is_not_accepted(release,
     listing = out.read_text()
     assert "Runs accepted" not in listing
     assert "no green run on an ancestor" in listing
-    assert set(release.listed_branches) == {"release/v"}
+    # Another ref's run counts only for the same code (git tree): an ancestor's is looked for on
+    # the release branches and the version's tag alone (None is the lookup on any ref).
+    assert set(release.listed_branches) == {"release/v", _ALPHA, None}
 
 
 def test_later_commits_after_a_parent_branch_run_are_judged_the_same_way(release, tmp_path):
@@ -462,3 +489,88 @@ def test_the_committed_accepts_record_names_every_run_by_id():
         assert len(sha) == 40 and len(entry["tested_sha"]) == 40
         assert entry["runs"] and all(isinstance(r, int) for r in entry["runs"])
         assert entry["reason"]
+
+
+# ── REQ-1989 (amended 2026-12-17): a green run of the same code counts from any ref ─────────────
+# 518 (run 50158666820): the packaging dry run ran green on the version's tag at the release
+# commit (run 50121581570, the very run publish_from_run published) and the gate, looking only on
+# release/* branches, refused.
+
+
+def test_a_green_build_on_the_versions_tag_at_the_cut_commit_counts(release, tmp_path):
+    tip = release.base
+    release.tip_red.add("build-dmg.yml")
+    release.green_on[("build-dmg.yml", _ALPHA)] = [tip]
+    code, out = release.cut(_ALPHA, tmp_path)
+    assert code == 0
+    listing = out.read_text()
+    assert f"`build-dmg.yml`: http://run/{_ALPHA}/build-dmg.yml/0 on `{tip[:10]}`" in listing
+    assert f"of `{_ALPHA}`" in listing
+    assert "Known failures" not in listing
+
+
+def test_a_green_build_on_the_tag_at_an_ancestor_counts_when_every_later_commit_is_covered(
+    release, tmp_path
+):
+    release.tip_red.add("build-dmg.yml")
+    release.green_on[("build-dmg.yml", _BETA)] = [release.base]
+    docs = _commit(release.repo, "docs", docs__a_md="a\n")
+    code, out = release.cut(_BETA, tmp_path)
+    assert code == 0
+    listing = out.read_text()
+    assert f"on `{release.base[:10]}` of `{_BETA}`" in listing
+    assert f"`{docs[:10]}`: documentation only" in listing
+
+
+def test_a_build_on_the_tag_at_an_ancestor_with_unlisted_code_after_it_is_refused(
+    release, tmp_path, capsys
+):
+    release.tip_red.add("build-dmg.yml")
+    release.green_on[("build-dmg.yml", _ALPHA)] = [release.base]
+    code_commit = _commit(release.repo, "code", app__core_py="x = 3\n")
+    code, out = release.cut(_ALPHA, tmp_path)
+    assert code == 2
+    printed = capsys.readouterr().out
+    assert "::error::build-dmg.yml" in printed
+    assert f"{code_commit[:10]} changes code and is not listed" in printed
+
+
+def test_a_green_run_of_the_same_tree_on_any_ref_counts(release, tmp_path):
+    # The same code at another commit (a re-made merge, a cherry-pick of nothing) on a ref no
+    # other lookup names: its tree is the cut commit's.
+    tree = _git(release.repo, "rev-parse", f"{release.base}^{{tree}}")
+    twin = _git(release.repo, "commit-tree", tree, "-p", release.base, "-m", "same code")
+    release.tip_red.add("unit-tests.yml")
+    release.green_any["unit-tests.yml"] = [(twin, "feature/x")]
+    code, out = release.cut(_BETA, tmp_path)
+    assert code == 0
+    listing = out.read_text()
+    assert f"`unit-tests.yml`: http://any/0 on `{twin[:10]}` of `feature/x`" in listing
+    assert f"`{twin[:10]}`: the same code (git tree) as {release.base[:10]}" in listing
+
+
+def test_a_green_run_of_other_code_on_any_ref_is_not_taken(release, tmp_path):
+    _git(release.repo, "checkout", "-q", "-b", "feature/x")
+    other = _commit(release.repo, "other", app__core_py="x = 9\n")
+    _git(release.repo, "checkout", "-q", "release/v")
+    release.tip_red.add("unit-tests.yml")
+    release.green_any["unit-tests.yml"] = [(other, "feature/x")]
+    code, out = release.cut(_BETA, tmp_path)
+    assert code == 2
+    assert not out.exists()
+
+
+def test_the_cut_commit_is_looked_up_on_any_ref_by_its_sha(release, tmp_path):
+    # The lookup on any ref by the commit itself, so an older run of it is not lost behind the
+    # newest hundred runs of the workflow.
+    release.tip_red.add("unit-tests.yml")
+    asked: list[tuple[str | None, str | None]] = []
+    listed = release.gate.successful_runs
+
+    def spy(workflow, branch, commit=None):
+        asked.append((branch, commit))
+        return listed(workflow, branch, commit)
+
+    release.gate.successful_runs = spy
+    release.cut(_ALPHA, tmp_path)
+    assert (None, release.base) in asked

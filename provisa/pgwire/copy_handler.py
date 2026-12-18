@@ -14,10 +14,10 @@ COPY TO: runs governance pipeline, executes via Flight SQL (the engine) or direc
          serialises result to PG COPY text/csv wire format.
 COPY FROM: a bulk INSERT into an existing registered table, admitted like one (the write
            right and the role's insert grant and its columns before any data is asked for, the
-           grant's check over every row before any row is written), then written at the source.
+           grant's check over every row before any row is written), then written at the source in bulk.
 """
 
-# Requirements: REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
+# Requirements: REQ-038, REQ-040, REQ-129, REQ-266, REQ-272, REQ-586
 
 from __future__ import annotations
 
@@ -307,13 +307,15 @@ def _find_table_meta(schema: str | None, table: str, role_id: str) -> tuple[Tabl
 async def _insert_rows(
     source_id: str, schema: str, table: str, col_names: list[str], rows: list[list]
 ) -> int:
-    """Bulk-insert *rows* into a writable source, one parameterised INSERT per row."""
+    """Write *rows* into a table of a writable source in bulk (REQ-586): by the source's own COPY
+    where it has one, by INSERTs of many rows elsewhere, whole or not at all where the source can
+    roll back."""
     import provisa.pgwire.copy_handler as _m
 
     _state = _m.state
     if _state is None:
         from provisa.api.app import state as _state  # type: ignore[assignment]
-    from provisa.executor.direct import execute_direct
+    from provisa.executor.direct import load_direct
 
     if not rows:
         return 0
@@ -322,29 +324,18 @@ async def _insert_rows(
 
     await ensure_write_pool(_state, source_id)
 
-    # Positional placeholders in the form every direct driver takes ($1 … $n).
-    placeholders = exp.Tuple(
-        expressions=[
-            exp.Parameter(this=exp.Literal.number(i)) for i in range(1, len(col_names) + 1)
-        ]
+    width = len(col_names)
+    # A short CSV row: NULL columns.
+    whole = [[*row[:width], *[None] * (width - len(row))] for row in rows]
+    await load_direct(
+        _state.source_pools,  # type: ignore[union-attr]
+        source_id,
+        schema,
+        table,
+        col_names,
+        whole,
     )
-    insert = exp.insert(
-        exp.Values(expressions=[placeholders]),
-        exp.table_(table, db=schema, quoted=True),
-        columns=[exp.to_identifier(c, quoted=True) for c in col_names],
-    )
-    # REQ-913: lowered once for the source; each row's values bound at its own render.
-    pools = _state.source_pools  # type: ignore[union-attr]
-    lowered = pools.lowered(source_id, insert)
-    style = pools.bind_style(source_id)
-
-    inserted = 0
-    for row in rows:
-        values = list(row[: len(col_names)])
-        values.extend([None] * (len(col_names) - len(values)))  # a short CSV row: NULL columns
-        await execute_direct(pools, source_id, lowered.bound(style, values))
-        inserted += 1
-    return inserted
+    return len(whole)
 
 
 class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272

@@ -55,14 +55,15 @@ _engines_lock = threading.Lock()
 
 
 def _engine_for(url: str, *, pool_size: int, max_overflow: int) -> "Engine":
-    from provisa.core.database import create_engine_from_url
+    from provisa.core.database import create_engine_from_url, hold_login
 
     with _engines_lock:
         engine = _engines.get(url)
         if engine is None:
             engine = create_engine_from_url(url, pool_size=pool_size, max_overflow=max_overflow)
             _engines[url] = engine
-        return engine
+    hold_login(engine)  # REQ-2087: in the text of each org whose store it is
+    return engine
 
 
 def open_org_stores(

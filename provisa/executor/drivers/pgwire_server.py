@@ -20,13 +20,23 @@ pooled connection that never enters a transaction is returned without a ROLLBACK
 
 from __future__ import annotations
 
+from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.postgresql import PostgreSQLDriver
+from provisa.executor.drivers.row_load import BatchLimits, RowLoad
 from provisa.transpiler.bind_style import BoundStatement
 
 
 class PgwireServerDriver(PostgreSQLDriver):
     # REQ-2167: the server is no PostgreSQL database; it has no catalog to say what it generates.
     generated_keys = None
+    # REQ-586: the server sends an INSERT's rows on in calls of 200 (the most one Salesforce
+    # collection call takes), so a larger statement saves nothing and leaves more behind.
+    load_limits = BatchLimits(rows=200)
+
+    async def load(self, load: RowLoad) -> None:  # REQ-586
+        """In INSERTs, each committed by the server as it runs: it has no COPY, and it cannot roll
+        back."""
+        await DirectDriver.load(self, load)
 
     @property
     def supports_streaming(self) -> bool:

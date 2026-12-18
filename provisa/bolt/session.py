@@ -1551,31 +1551,32 @@ class BoltSession:
 # ── Cypher execution ───────────────────────────────────────────────────────────
 
 
-def _bolt_label_map(ctx: Any, role_id: str, include_ops: bool, app_state: Any) -> Any:
+def _bolt_label_map(
+    ctx: Any, role_id: str, include_ops: bool, app_state: Any, statement: str = ""
+) -> Any:
     """Build a CypherLabelMap scoped to the role's domain rights (the hard ceiling).
 
     include_ops=False additionally drops system/meta/ops domains (the "provisa_<role>"
     business view); include_ops=True keeps them ("provisa_ops_<role>"). The role's
     domain_access is always applied first, so no db name can exceed the role's rights.
+    ``statement``: the text the client sent, for the record of a refusal of the role.
     """
-    from provisa.api.rest.cypher_plan import kept_label_map
+    from provisa.api.rest.cypher_plan import GraphModel, kept_label_map
     from provisa.gql.label_map import CypherLabelMap
 
-    domain_access = _bolt_domain_access(app_state, role_id)
-    cache = app_state.schema_build_cache
+    model = GraphModel(app_state, role_id, ctx, statement)
+    domain_access = model.role["domain_access"]
 
     def _role_map() -> CypherLabelMap:
         return CypherLabelMap.from_schema(
             ctx,
             domain_access=domain_access,
-            all_tables=cache.get("tables"),
+            all_tables=model.registry.get("tables"),
         )
 
     # REQ-1877: a pure function of the registry — built once per schema generation and kept.
     base = kept_label_map(
-        app_state,
-        role_id,
-        context=ctx,
+        model,
         domain_access=domain_access,
         cross_domain=True,
         business_view=False,
@@ -1584,9 +1585,7 @@ def _bolt_label_map(ctx: Any, role_id: str, include_ops: bool, app_state: Any) -
     if include_ops:
         return base
     return kept_label_map(
-        app_state,
-        role_id,
-        context=ctx,
+        model,
         domain_access=domain_access,
         cross_domain=True,
         business_view=True,
@@ -1785,7 +1784,7 @@ def _system_query(
 
     # db.labels / db.relationshipTypes / db.propertyKeys compound query
     if "db.labels()" in q or "db.relationshipTypes()" in q or "db.propertyKeys()" in q:
-        label_map = _bolt_label_map(ctx, role_id, include_ops, app_state)
+        label_map = _bolt_label_map(ctx, role_id, include_ops, app_state, q)
         labels = sorted(
             {nm.table_label for nm in label_map.nodes.values()}
             | {nm.domain_label for nm in label_map.nodes.values() if nm.domain_label}
@@ -2256,7 +2255,7 @@ async def _execute_cypher(
         made = await seam.write(
             cypher,
             parameters,
-            _bolt_label_map(ctx, role_id, include_ops, app_state),
+            _bolt_label_map(ctx, role_id, include_ops, app_state, cypher),
             temp,
             app_state,
             run_read,
@@ -2277,8 +2276,10 @@ async def _execute_cypher(
             return (*seam.rows_of(made, temp), None)
     involved = ephemeral_read.involved(temp)
 
+    sent = cypher
+
     # REQ-2404: the translation and whether it is one to keep; None for a write.
-    async def translate() -> tuple[CypherTranslation | None, bool]:
+    async def translate(cypher: str, parameters: dict) -> tuple[CypherTranslation | None, bool]:
         # Try write path first; fall through to read path if it doesn't parse as a write.
         from provisa.cypher.write_translator import CypherWriteParseError, parse_cypher_write
 
@@ -2291,7 +2292,7 @@ async def _execute_cypher(
         else:
             return None, False
 
-        model_map = _bolt_label_map(ctx, role_id, include_ops, app_state)
+        model_map = _bolt_label_map(ctx, role_id, include_ops, app_state, sent)
         label_map = seam.label_map(model_map, temp)
         try:
             ast = parse_cypher(cypher, label_map)
@@ -2340,7 +2341,9 @@ async def _execute_cypher(
         )
         return made, not composed
 
-    translation = (await translate())[0] if involved else await kept.planned(translate)
+    translation = (
+        (await translate(cypher, parameters))[0] if involved else await kept.planned(translate)
+    )
     if translation is None:
         return (
             *await _execute_write_cypher(cypher, parameters, role_id, ctx, include_ops, app_state),
@@ -2412,7 +2415,7 @@ async def _execute_write_cypher(
     except CypherWriteParseError as exc:
         raise ValueError(str(exc)) from exc
 
-    label_map = _bolt_label_map(ctx, role_id, include_ops, app_state)
+    label_map = _bolt_label_map(ctx, role_id, include_ops, app_state, cypher)
     translator = WriteTranslator(label_map)
 
     async def _read(query: str, params: dict) -> tuple[list[str], list[list[Any]]]:

@@ -34,6 +34,8 @@
     "overCapDomains": "Seleziona domini",
     "overCapFilter": "Filtra",
     "includeParameterized": "Includi tabelle parametrizzate",
-    "parameterizedHidden": "Tabelle parametrizzate nascoste: {{n}}"
+    "parameterizedHidden": "Tabelle parametrizzate nascoste: {{n}}",
+    "includeViews": "Includi viste",
+    "viewsHidden": "Viste nascoste: {{n}}"
   }
 }

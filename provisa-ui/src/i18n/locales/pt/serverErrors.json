@@ -268,6 +268,7 @@
     "ingest": {
       "engine_unavailable": "Nenhum mecanismo disponível para a fonte de ingestão '{{source_id}}'",
       "invalid_json": "O corpo da solicitação deve ser JSON válido",
+      "item_not_object": "O item {{position}} da solicitação não é um objeto JSON; nenhum evento foi salvo",
       "source_not_found": "Fonte de ingestão '{{source_id}}' não encontrada",
       "table_not_found": "Tabela de ingestão '{{table}}' não encontrada para a fonte '{{source_id}}'"
     },
@@ -611,7 +612,7 @@
       "name_refused": "{{name}} não é um nome dentro dos segredos desta organização em {{service}}: um nome é relativo à organização e não pode sair dela",
       "name_too_long": "{{name}} é um nome longo demais: com o prefixo desta organização tem {{length}} caracteres, e {{service}} aceita no máximo {{limit}}",
       "org_not_found": "Organização '{{org_id}}' não encontrada",
-      "still_referenced": "{{secret}} ainda é nomeado por {{count}} valor(es) armazenado(s) nesta organização. Altere ou remova cada um e exclua novamente."
+      "still_referenced": "{{name}} ainda é nomeado por {{count}} valor(es) armazenado(s) nesta organização. Altere ou remova cada um e exclua novamente."
     },
     "security": {
       "unknown_mode": "modo de segurança desconhecido '{{mode}}'",
@@ -643,7 +644,9 @@
       "federation_role_unknown": "A função de federação '{{role}}' não é uma função desta organização",
       "columns_unknown_key": "Não é uma configuração de colunas: {{fields}}",
       "default_read_roles_invalid": "As funções de leitura padrão devem ser uma lista de ids de função",
-      "default_read_roles_unknown": "Não é uma função desta organização: {{roles}}"
+      "default_read_roles_unknown": "Não é uma função desta organização: {{roles}}",
+      "approval_hook_remember": "As aprovações lembradas ({{field}}) aceitam 0 (desativado) ou um número de segundos de 1 a 60.",
+      "approval_hook_not_configured": "Nenhum hook de aprovação está configurado (auth.approval_hook), portanto não há aprovações a lembrar."
     },
     "setup": {
       "admin_credentials_required": "admin_username e admin_password obrigatórios",
@@ -1133,6 +1136,11 @@
       "role_required": "Informe a função com a qual ler as publicações",
       "sign_in_required": "Entre para usar os canais",
       "statement_required": "Uma publicação contém a instrução que executou"
+    },
+    "reference_library": {
+      "collection_in_use": "A pasta ou repositório {{collection}} é usado por {{names}}",
+      "collection_not_found": "A biblioteca de referência não tem nenhuma pasta ou repositório {{collection}}",
+      "scan_running": "{{title}} está sendo verificado agora; verifique-o novamente quando essa verificação terminar"
     }
   }
 }

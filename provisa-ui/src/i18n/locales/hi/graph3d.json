@@ -66,6 +66,7 @@
     "loadError": "ग्राफ़ पढ़ा नहीं जा सका: {{error}}",
     "zoomTo": "उस पर ज़ूम करें",
     "openInErd": "ERD में खोलें",
+    "lineage": "लिनिएज",
     "edge_column_lineage": "कॉलम को डेटा देता है",
     "preset_taxonomy": "टैक्सोनॉमी",
     "layer_domains": "डोमेन",

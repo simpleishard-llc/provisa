@@ -135,17 +135,25 @@ build_ui() {
   # image predates it and the SDL view would render blank.
   # swagger-ui/ is Swagger UI, copied from the swagger-ui-dist npm package by the build, which the
   # REST docs page loads; left behind, that page renders blank.
-  tar czf "$STAGE/ui.tgz" -C "$REPO/provisa-ui/dist" assets index.html auth-relay.html voyager swagger-ui
+  # shellcheck disable=SC2086  # UI_DIRS is a list of directory names, one argument each
+  tar czf "$STAGE/ui.tgz" -C "$REPO/provisa-ui/dist" $UI_DIRS index.html auth-relay.html
 }
+
+# The directories of the UI build shipped whole: push_ui replaces each, so a file a release deleted
+# (or a content-hashed bundle a build no longer emits) is gone from the next tree.
+UI_DIRS="assets voyager swagger-ui"
 
 push_ui() {
   echo "== pushing UI ($(du -h "$STAGE/ui.tgz" | cut -f1))"
   scp_node "$STAGE/ui.tgz" /tmp/provisa-ui-deploy.tgz
   # One host directory, bind-mounted into both containers by push_overlay — there is no longer a
   # per-container copy for the two to disagree about.
-  # The old assets are removed first: filenames are content-hashed, so extracting
+  # The shipped directories are removed first: asset filenames are content-hashed, so extracting
   # over them accumulates every bundle ever deployed and hides which one is live.
-  ssh_node "sudo rm -rf $OVERLAY_NEXT/static/assets \
+  local dirs
+  # shellcheck disable=SC2086  # UI_DIRS is a list of directory names, one argument each
+  dirs="$(printf " $OVERLAY_NEXT/static/%s" $UI_DIRS)"
+  ssh_node "sudo rm -rf$dirs \
     && sudo tar xzf /tmp/provisa-ui-deploy.tgz -C $OVERLAY_NEXT/static \
     && echo \"static assets=\$(sudo ls $OVERLAY_NEXT/static/assets | wc -l)\""
 }
@@ -182,8 +190,14 @@ build_api() {
 push_api() {
   echo "== pushing python package ($(du -h "$STAGE/api.tgz" | cut -f1))"
   scp_node "$STAGE/api.tgz" /tmp/provisa-api-deploy.tgz
-  # The tarball's top-level entry IS `provisa/`, so it unpacks into $OVERLAY_NEXT itself.
-  ssh_node "sudo tar xzf /tmp/provisa-api-deploy.tgz -C $OVERLAY_NEXT \
+  # The tarball's top-level entries ARE `provisa/` and `buenavista/`, so it unpacks into
+  # $OVERLAY_NEXT itself. Both packages are replaced, not unpacked over the copy of the live tree:
+  # 518 deleted provisa/codesource/source_descriptor.py, 517's copy stayed, and the dependency layer
+  # failed on "source type 'spark' is declared twice". provisa/_graph_render alone stays: the image
+  # builds the renderer there and build_api leaves it out of the tarball.
+  ssh_node "sudo find $OVERLAY_NEXT/provisa -mindepth 1 -maxdepth 1 ! -name _graph_render -exec rm -rf {} + \
+    && sudo rm -rf $OVERLAY_NEXT/buenavista \
+    && sudo tar xzf /tmp/provisa-api-deploy.tgz -C $OVERLAY_NEXT \
     && echo \"host provisa=\$(sudo ls $OVERLAY_NEXT/provisa | wc -l)\""
 }
 
@@ -209,6 +223,8 @@ provisa-sandbox-regions.yaml"
 # with TABLE_NOT_FOUND. Same explicit list as the Dockerfile COPY; the paths are relative to the
 # repo root so they unpack to demo/files/ under /app/config.
 DEMO_DATA="demo/files/pet_store.sqlite demo/files/inquiries.sqlite demo/files/documents"
+# The directories in the config tarball, shipped whole: push_cfg replaces each.
+CONFIG_DIRS="pgbouncer demo/files/documents"
 
 build_cfg() {
   echo "== packaging configs"
@@ -226,7 +242,11 @@ push_cfg() {
   # disagreed with the running engine on every page load. preflight_engine has already asserted the
   # node agrees with this value, so it is written, not discovered.
   local pin="$ENGINE_PIN"
-  ssh_node "sudo tar xzf /tmp/provisa-cfg-deploy.tgz -C $OVERLAY_NEXT/config \
+  local dirs
+  # shellcheck disable=SC2086  # CONFIG_DIRS is a list of paths, one argument each
+  dirs="$(printf " $OVERLAY_NEXT/config/%s" $CONFIG_DIRS)"
+  ssh_node "sudo rm -rf$dirs \
+    && sudo tar xzf /tmp/provisa-cfg-deploy.tgz -C $OVERLAY_NEXT/config \
     && sudo sed -i \"s|^federation_engine:.*|federation_engine: $pin|\" $OVERLAY_NEXT/config/provisa-install.yaml \
     && echo \"host config=\$(sudo sh -c 'ls $OVERLAY_NEXT/config/*.yaml' | wc -l) \$(sudo grep ^federation_engine: $OVERLAY_NEXT/config/provisa-install.yaml)\""
 }
@@ -331,8 +351,9 @@ push_deps() {
   if [ "$action" = install ]; then
     echo "== dependencies on $NODE: installing the set into $image"
     # The layer stages the DuckDB extensions with the pushed code (push_api ran first), not the
-    # image's: deploy_deps.layer_dockerfile.
-    ssh_node "sudo cp -r $OVERLAY_NEXT/provisa $DEPS_DIR/provisa"
+    # image's: deploy_deps.layer_dockerfile. The copy replaces DEPS_DIR/provisa whole: cp -r into
+    # an existing one nests the package in it and keeps every module the release deleted.
+    ssh_node "sudo rm -rf $DEPS_DIR/provisa && sudo cp -r $OVERLAY_NEXT/provisa $DEPS_DIR/provisa"
     # The build's whole output goes to a log on the node, and its tail is printed when the build
     # fails: a --quiet build failed on 2026-11-30 naming only its RUN line, not the command in it
     # that exited.
@@ -490,7 +511,9 @@ push_plugin_tree() {
     --exclude='__pycache__' --exclude='*.pyc' provisa_commercial
   echo "== pushing provisa_commercial ($(du -h "$STAGE/commercial.tgz" | cut -f1))"
   scp_node "$STAGE/commercial.tgz" /tmp/provisa-commercial-deploy.tgz
-  ssh_node "sudo tar xzf /tmp/provisa-commercial-deploy.tgz -C $OVERLAY_NEXT \
+  # Replaced whole, so a module the plugin deleted is gone from the next tree.
+  ssh_node "sudo rm -rf $OVERLAY_NEXT/provisa_commercial \
+    && sudo tar xzf /tmp/provisa-commercial-deploy.tgz -C $OVERLAY_NEXT \
     && echo \"host provisa_commercial=\$(sudo ls $OVERLAY_NEXT/provisa_commercial | wc -l)\""
 }
 

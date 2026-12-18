@@ -44,9 +44,11 @@ router = APIRouter(prefix="/admin/entity-alias-review", tags=["admin"])
 async def review(request: Request) -> dict:
     """Every alias suggestion of every resolved entity, best first, each with the canonical names
     it may stand for, their scores and signals, and where it was seen, in the domains the caller
-    reaches; the names seen only in others are counted. The suggestions are the stewards' to
-    decide: another reader of the Entities domain is told it is not one of them, and no name."""
+    reaches and from columns it reads as they are; the names seen only elsewhere are counted. The
+    suggestions are the stewards' to decide: another reader of the Entities domain is told it
+    is not one of them, and no name."""
     from provisa.api import _entity_tables
+    from provisa.api._entity_admission import ALIASED, NAMED, kept_reads
     from provisa.api._entity_text import load_settings
     from provisa.entities.text.builtin import BY_KEY
     from provisa.entities.text.found import found_values
@@ -74,6 +76,20 @@ async def review(request: Request) -> dict:
             if setting.resolve_against is not None:
                 against.setdefault(setting.resolve_against, []).append(BY_KEY[key].entity)
         found = [v for v in await found_values(c) if v["approved"]]
+        reads = await kept_reads(c, request.state.role)
+
+    def admits(e: alias_review.Evidence, entity: str, term_id: int) -> bool:
+        """A conflicting column alias is its table's own two values; any other evidence names a hub
+        row, beside the text it was found in or the name a table holds."""
+        if e.domain_id is None:
+            return reads.hub_names(term_id)
+        if allowed is not None and e.domain_id not in allowed:
+            return False
+        assert e.table_name is not None  # evidence seen in a domain names its table
+        if e.kind == alias_review.COLUMN:
+            return reads.table(entity, e.domain_id, e.table_name, ALIASED)
+        return reads.table(entity, e.domain_id, e.table_name, NAMED) and reads.hub_names(term_id)
+
     out: list[dict] = []
     hidden = 0
     for term_id, entity in listed:
@@ -81,12 +97,12 @@ async def review(request: Request) -> dict:
         evidence = await _entity_tables.alias_evidence(
             entity, term_id, sorted(fed.get(entity.name, set())), texts
         )
-        reached = [
-            e for e in evidence if e.domain_id is None or allowed is None or e.domain_id in allowed
-        ]
+        # A column alias's agreement is a share of the statements shown, never of those withheld.
+        reached = alias_review.agreed([e for e in evidence if admits(e, entity.name, term_id)])
         shown = alias_review.suggestions(entity, reached)
         hidden += len(alias_review.suggestions(entity, evidence)) - len(shown)
         out.extend(shown)
+    await reads.approved("ENTITY ALIAS SUGGESTIONS")
     out.sort(key=lambda s: (-s["score"], s["entity"], s["alias"]))
     return {"can_decide": True, "suggestions": out, "hidden_count": hidden}
 

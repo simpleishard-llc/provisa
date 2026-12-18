@@ -258,7 +258,9 @@ def test_a_graphql_requests_own_row_says_what_its_statements_rows_say(monkeypatc
     state = SimpleNamespace(schema_boot_id="b", schema_version=1, model_stamp=1)
     surface = SimpleNamespace(context=None)
     at = datetime(2026, 1, 2, tzinfo=timezone.utc)
-    pending = pipeline.PendingAudit("alice", "http", "analyst", "{ a }", [], 0.0, 1, {})
+    pending = pipeline.PendingAudit(
+        "alice", "http", "analyst", "{ a }", [], 0.0, 1, {}, language="graphql"
+    )
 
     def field(reason: str, source: str, **read):
         return stand_in_plan(
@@ -317,6 +319,7 @@ def _audit_record(stamp: int | None, enforced: dict):
         user_id="alice",
         role_id="analyst",
         query_text="SELECT 1",
+        language="sql",
         table_ids=(1,),
         source="http",
         status_code=200,

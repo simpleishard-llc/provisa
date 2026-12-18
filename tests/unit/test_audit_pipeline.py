@@ -202,6 +202,7 @@ def test_write_audit_appends_the_completed_statement(captured):
         surface="pgwire",
         role_id="analyst",
         query_text="SELECT * FROM sales.orders",
+        language="sql",
         table_ids=[7],
         started=0.0,
         model_stamp=1,
@@ -228,7 +229,9 @@ def test_the_recorded_tenant_is_the_org_that_owns_the_row(captured):
     try:
         _audited(
             write_audit(
-                PendingAudit("alice", "http", "org_admin", "SELECT 1", [], 0.0, 1, {}),
+                PendingAudit(
+                    "alice", "http", "org_admin", "SELECT 1", [], 0.0, 1, {}, language="sql"
+                ),
                 200,
                 _CapturingState(org_id="default"),
             )
@@ -251,7 +254,7 @@ def test_write_audit_refuses_to_run_without_a_tenant_database(captured):
         record_db = None
         org_id = "default"
 
-    pending = PendingAudit("alice", "pgwire", "analyst", "SELECT 1", [], 0.0, 1, {})
+    pending = PendingAudit("alice", "pgwire", "analyst", "SELECT 1", [], 0.0, 1, {}, language="sql")
     with pytest.raises(RuntimeError, match="record database"):
         _audited(write_audit(pending, 200, _NoTenant()))
     assert captured == []
@@ -286,6 +289,25 @@ def test_write_denial_without_a_resolved_tree_records_no_tables(captured):
     assert captured[0]["table_ids"] == []
 
 
+def test_the_denial_of_a_removed_set_of_roles_is_recorded_with_its_members(captured):
+    """A set of roles acts as its meta-role, which a rebuild removes: the refusal of a request
+    still acting as it is recorded, naming the roles it acted as."""
+    from provisa.pgwire.governed_plan import ModelView
+    from provisa.security.meta_role import meta_role_id
+    from tests.role_state import RoleState
+
+    acting = meta_role_id(("reader", "checker"))
+    state = RoleState(contexts={}, **vars(_CapturingState()))
+    assert acting not in state.meta_roles
+    with audit_identity_scope("mallory", "http"):
+        with pytest.raises(PermissionError, match="No schema for role"):
+            ModelView(state, acting, "SELECT 1")
+    _audited(asyncio.sleep(0))
+    ((row),) = captured
+    assert (row["role_id"], row["status_code"], row["query_text_enc"]) == (acting, 403, b"SELECT 1")
+    assert row["enforced"] == {"acting_roles": ["checker", "reader"]}
+
+
 def test_write_denial_without_an_identity_writes_nothing(captured):
     tree = sqlglot.parse_one("SELECT * FROM hr.salaries")
     _audited(
@@ -309,7 +331,9 @@ def test_finalize_audit_writes_once_per_plan(captured):
     _execute_plan must not produce a second row."""
     from provisa.pgwire._pipeline import finalize_audit
 
-    plan = _plan_with_audit(PendingAudit("alice", "flight", "analyst", "SELECT 1", [], 0.0, 1, {}))
+    plan = _plan_with_audit(
+        PendingAudit("alice", "flight", "analyst", "SELECT 1", [], 0.0, 1, {}, language="sql")
+    )
 
     async def _main():
         await finalize_audit(plan, 200, _CapturingState())
@@ -421,7 +445,7 @@ def test_the_row_names_the_region_whose_data_answered(captured, region_launch):
     only what another region keeps, in place there — then that region."""
 
     region_launch(EU_US, requested="us")
-    pending = PendingAudit("alice", "pgwire", "analyst", "SELECT 1", [], 0.0, 1, {})
+    pending = PendingAudit("alice", "pgwire", "analyst", "SELECT 1", [], 0.0, 1, {}, language="sql")
     _audited(write_audit(pending, 200, _CapturingState()))
     _audited(write_audit(pending, 200, _CapturingState(), answered_in="eu"))
     assert [row["region"] for row in captured] == ["us", "eu"]

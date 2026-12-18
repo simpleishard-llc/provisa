@@ -206,6 +206,7 @@ async def test_no_hook_costs_a_statement_nothing(pipeline, path, monkeypatch):  
         raise AssertionError("worked out with no hook set")
 
     monkeypatch.setattr(view_read, "tables_behind", _never)
+    monkeypatch.setattr(view_read, "tables_copied_behind", _never)
     monkeypatch.setattr("provisa.auth.approval_hook.should_check", _never)
     await _PATHS[path](pipeline)
 
@@ -247,7 +248,12 @@ _PLANNERS = {
     },
     "_route_compiled": {"_govern_and_route_compiled_planned", "_route_compiled"},
 }
-_ASKS = {"_approved", "_govern_and_route_compiled_planned", "approved_load"}
+_ASKS = {
+    "_approved",
+    "_govern_and_route_compiled_planned",
+    "approved_load",
+    "approved_kept_read",
+}
 
 
 def _callers(tree: ast.AST, name: str) -> dict[str, list[int]]:

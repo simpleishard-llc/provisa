@@ -339,7 +339,12 @@ def _require_registered_definition(registry: MVRegistry, mv: MVDefinition) -> No
 
 
 async def apply_bitemporal_append(
-    engine, mv: MVDefinition, registry: MVRegistry, *, system_ts: datetime | None = None
+    engine,
+    mv: MVDefinition,
+    registry: MVRegistry,
+    *,
+    system_ts: datetime | None = None,
+    whole: bool = False,
 ) -> str:
     """Append one bitemporal refresh for ``mv`` and return the target ref (REQ-1162). The reusable
     entry point for BOTH refresh paths: the scheduled materializer (wall-clock stamp) and the
@@ -349,11 +354,14 @@ async def apply_bitemporal_append(
     Each statement is authorized as the system's own work, pinned to its text (REQ-2302) — not a
     per-role governance claim, since a refresh always runs unrestricted by design (REQ-1756;
     governance is enforced on read of the MV, not on this landing write). A view whose definition
-    is not the registered one is refused (:func:`_require_registered_definition`)."""
+    is not the registered one is refused (:func:`_require_registered_definition`).
+
+    ``whole``: the rows held are known, by the region's record, to be of another definition (the
+    event loop's start of the build asked it): a view inheriting its versions rebuilds them all."""
     _require_registered_definition(registry, mv)
     target = _target_ref(mv)
     reason = f"mv_bitemporal_append:{mv.id}"
-    inherited = await _inherited(engine, mv, reason, full=mv.built_for_another)
+    inherited = await _inherited(engine, mv, reason, full=whole or mv.built_for_another)
     if inherited is not None and inherited.select is None:
         return target  # REQ-2109: no input row changed since its watermark — nothing appended
     select = (
@@ -840,7 +848,12 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
     # What this run's rows are of: they are fresh for this definition alone, however the view is
     # defined when it ends. Rows held from another are never kept as they are, nor added to.
     started = started_definition(mv)
-    redefined = mv.holds_another(started)
+    if ledger is not None:
+        from provisa.mv.view_rebuild import holds_another  # noqa: PLC0415
+
+        redefined = await holds_another(state, ledger, mv, started)
+    else:
+        redefined = mv.holds_another(started)
 
     target = _target_ref(mv)
     start = time.time()
@@ -862,14 +875,43 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
 
     if coordinated:
         assert ledger is not None and writer is not None  # coordinated ⇒ both set (see above)
-        from provisa.mv.coordination import claim_refresh, ensure_mv_row  # noqa: PLC0415
+        from provisa.mv.coordination import (  # noqa: PLC0415
+            claim_refresh,
+            ensure_mv_row,
+            finished_build_of_another,
+            model_current,
+            stored_version,
+        )
 
         # The in-memory registry never writes the control-plane catalog row; seed it here so
         # the atomic claim below has a row to elect on (else 0 rows → permanent STALE).
         assert store is not None  # coordinated ⇒ both stores
         await ensure_mv_row(store, ledger, mv)
+        # Another definition's build is replaced only by a worker holding the model as it is
+        # stored: one that has not loaded a redefinition yet never overwrites its build.
+        held = await stored_version(ledger, mv.id)
+        replaces = None
+        if finished_build_of_another(held, started.version):
+            if not await model_current(store):
+                # Recorded as the view's error: a rebuild waiting on it (view_rebuild) ends, and
+                # the model this worker loads next registers the view anew and builds it.
+                behind = (
+                    "its stored rows are of another definition and this worker has not loaded "
+                    "the model stored yet: it is built once it has"
+                )
+                registry.mark_refresh_failed(mv.id, behind)
+                log.info("MV %s not refreshed: %s", mv.id, behind)
+                if window is not None:
+                    raise SealedBuildNotDone(mv.id, window, "held")
+                return
+            replaces = held
         claimed = await claim_refresh(
-            ledger, mv.id, writer, target_token, definition_version=started.version
+            ledger,
+            mv.id,
+            writer,
+            target_token,
+            definition_version=started.version,
+            replaces=replaces,
         )
         if not claimed:
             # 0 rows: another fleet instance owns this refresh, or the store already holds this

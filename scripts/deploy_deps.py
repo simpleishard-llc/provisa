@@ -154,12 +154,18 @@ def layer_dockerfile() -> str:
 
     The wheels are built here, not fetched: the release's Pages index serves a provisa-duckdb-ext
     release only after that release is published, and the code pins it before (2026-11-30). The
-    build tools go to a directory the layer removes, so the image gains only the staged files."""
+    build tools go to a directory the layer removes, so the image gains only the staged files.
+
+    The image's /app/provisa is the previous release's code, and COPY merges into a directory, so
+    every entry but _graph_render (built into the image, never shipped) is removed before the pushed
+    package is copied: a module the release deleted would otherwise stay (2026-12-18, 518: "source
+    type 'spark' is declared twice")."""
     return (
         "ARG BASE\n"
         "FROM ${BASE}\n"
         f"COPY requirements.txt torch.txt fingerprint deploy_deps.py {_DEPS}/\n"
         f"COPY ext-src {EXT_SRC}\n"
+        "RUN find /app/provisa -mindepth 1 -maxdepth 1 ! -name _graph_render -exec rm -rf {} +\n"
         "COPY provisa /app/provisa\n"
         f'RUN pip install --no-cache-dir "$(cat {_DEPS}/torch.txt)" \\\n'
         "      --index-url https://download.pytorch.org/whl/cpu \\\n"

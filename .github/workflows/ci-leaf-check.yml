@@ -221,6 +221,21 @@ jobs:
             if [ -e "$dir" ]; then echo "::error::$dir is still there"; exit 1; fi
           done
 
+  # The daemon takes mirror.gcr.io (the action fails by name when it does not), and a Docker Hub
+  # image pulls with no account.
+  dockerhub-mirror:
+    name: action / dockerhub-mirror
+    needs: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dockerhub-mirror
+      - name: A Docker Hub image pulls through the mirror
+        run: |
+          jq -e '."registry-mirrors" == ["https://mirror.gcr.io"]' /etc/docker/daemon.json
+          docker pull alpine:3.20
+
   # The real key, primed (a hit asks Maven Central for nothing; a miss downloads every jar once,
   # each checked by sha256), then a lane's restore of it: the jars come back and verify, from the
   # cache, or from the run's artifact when main's entry is missing (a branch with main's pins saves
@@ -691,6 +706,7 @@ jobs:
       - mssql-odbc
       - docs-site-deps
       - free-runner-disk
+      - dockerhub-mirror
       - demo-bundle
       - trino-plugins
       - zaychik-image
@@ -916,6 +932,7 @@ jobs:
       - mssql-odbc
       - docs-site-deps
       - free-runner-disk
+      - dockerhub-mirror
       - demo-bundle
       - trino-plugins
       - zaychik-image

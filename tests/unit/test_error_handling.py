@@ -18,6 +18,8 @@ behaviour, tested separately to confirm the contract is intentional.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -35,6 +37,7 @@ from provisa.webhooks.executor import execute_webhook
 
 
 #: A webhook trigger's stored row, as its run is given it.
+_DUE = datetime(2026, 12, 16, 2, 0, tzinfo=UTC)
 _HOOK = {"id": "trigger-1", "kind": "webhook", "url": "https://example.com/hook",
          "webhook_name": None, "args": {}}  # fmt: skip
 
@@ -187,8 +190,11 @@ class TestScheduledTriggerSwallowsExceptions:
             mock_cls.return_value = mock_client
 
             # Must not raise — a trigger's run records its end instead (REQ-2054)
-            with patch("provisa.scheduler.trigger_runs.record", AsyncMock()):
-                result = await run_trigger(_HOOK, "default", given={}, fired_by=None)
+            with (
+                patch("provisa.scheduler.trigger_runs.record", AsyncMock()),
+                patch("provisa.scheduler.trigger_load.keep", AsyncMock()),
+            ):
+                result = await run_trigger(_HOOK, "default", given={}, fired_by=None, due_at=_DUE)
         assert result == "failed"
 
     @pytest.mark.asyncio
@@ -209,6 +215,9 @@ class TestScheduledTriggerSwallowsExceptions:
             mock_client.post = AsyncMock(return_value=mock_response)
             mock_cls.return_value = mock_client
 
-            with patch("provisa.scheduler.trigger_runs.record", AsyncMock()):
-                result = await run_trigger(_HOOK, "default", given={}, fired_by=None)
+            with (
+                patch("provisa.scheduler.trigger_runs.record", AsyncMock()),
+                patch("provisa.scheduler.trigger_load.keep", AsyncMock()),
+            ):
+                result = await run_trigger(_HOOK, "default", given={}, fired_by=None, due_at=_DUE)
         assert result == "failed"

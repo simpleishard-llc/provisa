@@ -1,0 +1,168 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 4ef97b20-7bc8-4058-8aa0-2af98e8712d4
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2281, REQ-203: what a person is shown of the entity values Provisa keeps in tables it
+serves to nobody -- vetoed pairs, oversized blocks, names' weights, column aliases -- and of the
+names an alias review reads for them. They are copies of registered tables' values, read from the
+store as the system, so no statement of the reader's is governed on the way.
+
+They are shown as a read of the reader's own would show them, or not at all:
+
+* a value is shown only where the reader's role reads the columns it was copied from whole: no row
+  of the table withheld, each column served and unmasked (``entities.governance.reads_whole``),
+  and, of a table that is a view, nothing of any table behind it narrowed. A number counted over
+  an entity's values (a block's size, a name's weight, a node it would have joined by) asks this
+  of every column counted, in every domain feeding it. What is not shown is counted by the caller;
+* the approval hook is asked for those tables as the person (:meth:`KeptReads.approved`), and its
+  denial, or a filter, refuses the read.
+"""
+
+# Requirements: REQ-203, REQ-2281
+
+from __future__ import annotations
+
+from collections.abc import Collection
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from provisa.compiler.stage2 import GovernanceContext
+    from provisa.core.database import Connection
+
+#: The grounding roles each kind of kept row holds values of.
+VETOED = frozenset({"name", "identifier"})
+ALIASED = frozenset({"name", "alias"})
+BLOCKED = frozenset({"name", "alias", "identifier"})
+#: A name's weights: its frequencies count names and aliases, and its m and m_pairs the pairs of
+#: rows that share an identifier (``entities.build``).
+WEIGHED = BLOCKED
+NAMED = frozenset({"name"})
+
+#: The hub columns an alias review names a row by.
+_HUB_NAMES = ("display_name", "norm_name")
+
+
+class KeptReads:
+    """One read of kept entity values as ``role_id``: what it may show, and the tables those were
+    copied from, which the approval hook is asked for before any is shown."""
+
+    def __init__(
+        self,
+        state: Any,
+        role_id: str,
+        gov: "GovernanceContext | None",
+        sources: list[dict],
+        alias_lists: dict[str, list[dict]],
+    ) -> None:
+        """``sources``: the ``groundings.entity_sources`` rows; ``alias_lists``: each entity's, by
+        its name; ``gov``: the role's governance, None for a role served no data."""
+        self._state = state
+        self._role_id = role_id
+        self._gov = gov
+        self._sources = sources
+        self._alias_lists = alias_lists
+        self._served = {t["id"]: t for t in state.tables}
+        self._asked: dict[int, set[str]] = {}
+
+    def _columns(
+        self, entity: str, domain_id: str | None, roles: Collection[str]
+    ) -> dict[int, set[str]]:
+        """The columns of ``domain_id`` (None: of every domain) feeding ``entity`` in ``roles``, by
+        table: its groundings, and its alias lists for the alias role."""
+        out: dict[int, set[str]] = {}
+        for s in self._sources:
+            if s["entity"] == entity and domain_id in (None, s["domain_id"]) and s["role"] in roles:
+                out.setdefault(s["table_id"], set()).add(s["column_name"])
+        for a in self._alias_lists[entity] if "alias" in roles else ():
+            table = self._served.get(a["table_id"])
+            # A list whose table is out of service has no domain here: it is asked of each.
+            if table is None or domain_id in (None, table["domain_id"]):
+                out.setdefault(a["table_id"], set()).update(
+                    (a["canonical_column"], a["alias_column"])
+                )
+        return out
+
+    def _whole(self, columns: dict[int, set[str]]) -> bool:
+        from provisa.entities.governance import reads_whole
+
+        if (
+            not columns
+            or self._gov is None
+            or not all(reads_whole(t, named, self._gov) for t, named in columns.items())
+            or not all(self._whole_behind(t) for t in columns)
+        ):
+            return False
+        for table_id, named in columns.items():
+            self._asked.setdefault(table_id, set()).update(named)
+        return True
+
+    def _whole_behind(self, table_id: int) -> bool:
+        """Whether, if ``table_id`` is a view, the role reads every table behind it whole: which of
+        their columns a value of the view came from is not known here, so a rule on any of them
+        narrows it (``mv.view_read.views_behind``)."""
+        from provisa.mv.view_read import narrowed, views_behind
+
+        assert self._gov is not None  # judged only for a role served data
+        behind = views_behind({table_id}, self._state.view_sql_map, self._state, self._gov)
+        behind.discard(table_id)
+        return all(t in self._gov.all_columns and not narrowed(t, self._gov) for t in behind)
+
+    def entity(self, entity: str, roles: Collection[str]) -> bool:
+        """Whether a number counted over every value of ``entity`` in ``roles``, whichever domain
+        holds it, may be shown."""
+        return self._whole(self._columns(entity, None, roles))
+
+    def domain(self, entity: str, domain_id: str, roles: Collection[str]) -> bool:
+        """Whether a value drawn from every column of ``domain_id`` feeding ``entity`` in
+        ``roles`` may be shown."""
+        return self._whole(self._columns(entity, domain_id, roles))
+
+    def table(self, entity: str, domain_id: str, table_name: str, roles: Collection[str]) -> bool:
+        """Whether a value drawn from ``table_name``'s columns feeding ``entity`` in ``roles`` may
+        be shown: of each table of that name in ``domain_id``, as a kept row names no schema."""
+        return self._whole(
+            {
+                table_id: named
+                for table_id, named in self._columns(entity, domain_id, roles).items()
+                if table_id in self._served and self._served[table_id]["table_name"] == table_name
+            }
+        )
+
+    def hub_names(self, term_id: int) -> bool:
+        """Whether the names of the hub of term ``term_id`` may be shown, as a read of it shows
+        them."""
+        from provisa.entities.served import hub_table_id
+
+        return self._whole({hub_table_id(term_id): set(_HUB_NAMES)})
+
+    async def approved(self, what: str) -> None:
+        """Ask the approval hook for every table a value admitted here was copied from; none
+        admitted asks nothing. ``what``: the read as it is recorded if it is denied."""
+        from provisa.pgwire._pipeline import approved_kept_read
+
+        if self._asked:
+            assert self._gov is not None  # nothing is admitted for a role served no data
+            await approved_kept_read(what, self._role_id, self._state, self._gov, self._asked)
+
+
+async def kept_reads(conn: "Connection", role_id: str) -> KeptReads:
+    """A read of kept entity values as ``role_id``, over the bound org environment's model."""
+    from provisa.api.app import state
+    from provisa.api.role_surface import role_surface
+    from provisa.entities import groundings, store
+    from provisa.pgwire.governed_plan import role_governance
+
+    surface = role_surface(state, role_id)
+    return KeptReads(
+        state,
+        role_id,
+        None if surface is None else role_governance(state, surface, role_id),
+        await groundings.entity_sources(conn),
+        {e["name"]: e["alias_lists"] for e in await store.list_entities(conn)},
+    )

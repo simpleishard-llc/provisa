@@ -210,6 +210,11 @@ class _Read:
     passages: list[store.StoredPassage]
 
 
+async def read_content(content: Content) -> _Read:
+    """``content`` read into its title, digest and passages; nothing is written."""
+    return await _read(content)
+
+
 async def _read(content: Content) -> _Read:
     document = _readable(
         lambda: extract.read(content.data, content.media_type, content.name, content.charset)
@@ -429,12 +434,31 @@ async def _ready(conn: Connection, document_id: int) -> store.DocumentRow:
 async def refresh(conn: Connection, document_id: int, org_id: str | None) -> None:
     """Fetch a URL document again and replace its content with what the URL serves now."""
     held = await _ready(conn, document_id)
+    _not_a_member(held)
     if held.source_kind != store.URL:
         raise LibraryRefused(
             f"document {document_id} was uploaded as a file: upload a new version of it instead"
         )
     content = await fetch(held.source, org_id)
     await _replace(conn, held, content, await _read(content), source=None, refreshed=True)
+
+
+def _not_a_member(held: store.DocumentRow) -> None:
+    """Refuse to refresh or replace a file of a folder or repository by itself (REQ-2389): its
+    content is what its folder or repository holds, read again by a rescan of it."""
+    if held.collection_id is not None:
+        raise LibraryRefused(
+            f"document {held.id} is {held.member_path!r} of a folder or repository: rescan it to "
+            f"read the file again"
+        )
+
+
+async def replace_read(
+    conn: Connection, held: store.DocumentRow, content: Content, read: _Read, *, stamp: str | None
+) -> None:
+    """A folder's or repository's file read again (REQ-2389): its content replaced as a refresh
+    replaces a URL document's, and the stamp it was read at taken."""
+    await _replace(conn, held, content, read, source=None, refreshed=True, stamp=stamp)
 
 
 async def _replace(
@@ -445,6 +469,7 @@ async def _replace(
     *,
     source: str | None,
     refreshed: bool,
+    stamp: str | None = None,
 ) -> None:
     """The document's content replaced by ``read``. Content that is what the document already held
     keeps its citations (REQ-2389): its words are the same, however its text is written now, so a
@@ -462,6 +487,7 @@ async def _replace(
             passages=read.passages,
             source=source,
             refreshed=refreshed,
+            stamp=stamp,
         )
         if current:
             await citations.keep_current(conn, current)
@@ -470,6 +496,7 @@ async def _replace(
 async def new_version(conn: Connection, document_id: int, content: Content) -> None:
     """Replace a file document's content with an uploaded file, which names it from now on."""
     held = await _ready(conn, document_id)
+    _not_a_member(held)
     if held.source_kind != store.FILE:
         raise LibraryRefused(
             f"document {document_id} was added from its URL: refresh it to fetch it again instead"

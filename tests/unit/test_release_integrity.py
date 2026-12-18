@@ -72,6 +72,15 @@ _VERSION_CHECK = "version-check"
 #: checks built this version with every build leg and the install test green (REQ-1989). Every
 #: publication needs it; it builds only the spaCy model, rebuilt for an earlier run's publication.
 _SOURCE = "publish-source"
+#: REQ-1989 (amended 2026-12-17): where each leg built in a run that builds only some legs takes
+#: the artifacts of a leg it reads and that run does not build.
+_LEG_INPUTS = "leg-inputs"
+#: REQ-1989 (amended 2026-12-17): a release publishing earlier runs' builds creates the draft and
+#: attaches their assets here, before any publication; every publication needs it.
+_ATTACH_FROM_RUN = "attach-from-run"
+#: The workflow it calls, which is also dispatched by hand for a release whose tag holds a
+#: build-dmg.yml that attaches nothing (518, REQ-1989 amended 2026-12-17).
+_ATTACH_WORKFLOW = {_ATTACH_FROM_RUN: "release-attach-from-run.yml"}
 #: PyPI allows one pending trusted publisher per repo+workflow+environment; `pypi` is
 #: provisa-pyspark's, so provisa-python-runtime's and provisa-spacy-en-core-web-sm's jobs have their own.
 _PYPI_ENV = {
@@ -122,10 +131,15 @@ def test_build_dmg_publish_job_exists():
     """The release has a publish-release job, in the leg the orchestrator calls `publish`."""
     orchestrator = _load("build-dmg.yml")["jobs"]
     assert {job: body["uses"] for job, body in orchestrator.items() if "uses" in body} == {
-        job: f"./.github/workflows/{leg}" for job, leg in {**_LEGS, **_INSTALL_TEST}.items()
+        job: f"./.github/workflows/{leg}"
+        for job, leg in {**_LEGS, **_INSTALL_TEST, **_ATTACH_WORKFLOW}.items()
     }
     assert set(orchestrator) == (
-        {_VERSION_CHECK, _SOURCE} | set(_LEGS) | _PUBLISH_GATES | set(_PYPI) | set(_IMAGE_PUSHES)
+        {_VERSION_CHECK, _SOURCE, _LEG_INPUTS, _ATTACH_FROM_RUN}
+        | set(_LEGS)
+        | _PUBLISH_GATES
+        | set(_PYPI)
+        | set(_IMAGE_PUSHES)
     )
     assert "publish-release" in _load("release-publish.yml")["jobs"]
 
@@ -178,13 +192,22 @@ def test_build_dmg_publish_job_depends_on_all_builds():
     and each build job is a job of one of those legs."""
     orchestrator = _load("build-dmg.yml")["jobs"]
     assert set(orchestrator["publish"]["needs"]) == (
-        (set(_LEGS) - {"publish"}) | _PUBLISH_GATES | set(_PYPI) | set(_IMAGE_PUSHES) | {_SOURCE}
+        (set(_LEGS) - {"publish"})
+        | _PUBLISH_GATES
+        | set(_PYPI)
+        | set(_IMAGE_PUSHES)
+        | {_SOURCE, _ATTACH_FROM_RUN}
     )
     for push in _IMAGE_PUSHES:
-        assert set(orchestrator[push]["needs"]) == (set(_LEGS) - {"publish"}) | {_SOURCE}, push
+        assert set(orchestrator[push]["needs"]) == (
+            (set(_LEGS) - {"publish"}) | {"full-set", _SOURCE, _ATTACH_FROM_RUN}
+        ), push
     for job in _PYPI:
         assert set(orchestrator[job]["needs"]) == (
-            (set(_LEGS) - {"publish"}) | _PUBLISH_GATES | {_SOURCE} | _PYPI_AFTER.get(job, set())
+            (set(_LEGS) - {"publish"})
+            | _PUBLISH_GATES
+            | {_SOURCE, _ATTACH_FROM_RUN}
+            | _PYPI_AFTER.get(job, set())
         ), job
     built = {job for leg in set(_LEGS) - {"publish"} for job in _load(_LEGS[leg])["jobs"]}
     required = {
@@ -207,10 +230,16 @@ def test_build_dmg_publish_job_depends_on_all_builds():
         "package-python-runtime",
     }
     assert required <= built, f"no leg builds: {required - built}"
-    # A leg that reads another leg's artifacts starts after it.
+    # A leg that reads another leg's artifacts starts after it, and after the job that says which
+    # run it reads them from when that leg is not built in this one (REQ-1989, amended 2026-12-17).
     for leg in ("macos", "linux"):
-        assert orchestrator[leg]["needs"] == "prebuilt"
-    assert orchestrator["windows"]["needs"] == ["prebuilt", "python-runtime"]
+        assert orchestrator[leg]["needs"] == [_VERSION_CHECK, _LEG_INPUTS, "prebuilt"]
+    assert orchestrator["windows"]["needs"] == [
+        _VERSION_CHECK,
+        _LEG_INPUTS,
+        "prebuilt",
+        "python-runtime",
+    ]
     for leg in ("python-runtime", "prebuilt", "packages"):
         assert orchestrator[leg]["needs"] == _VERSION_CHECK
     # Inside the last leg the engine image still follows the release it reads its assets from.
@@ -487,12 +516,16 @@ def test_no_publication_is_reachable_without_every_build():
     # too, so the release is undrafted only after every wheel is on PyPI.
     for job in _PYPI:
         assert set(orchestrator[job]["needs"]) == (
-            legs_built | _PUBLISH_GATES | {_SOURCE} | _PYPI_AFTER.get(job, set())
+            legs_built | _PUBLISH_GATES | {_SOURCE, _ATTACH_FROM_RUN} | _PYPI_AFTER.get(job, set())
         ), job
     for job in _IMAGE_PUSHES:
-        assert set(orchestrator[job]["needs"]) == legs_built | {_SOURCE}, job
+        assert set(orchestrator[job]["needs"]) == legs_built | {
+            "full-set",
+            _SOURCE,
+            _ATTACH_FROM_RUN,
+        }, job
     assert set(orchestrator["publish"]["needs"]) == (
-        legs_built | _PUBLISH_GATES | set(_PYPI) | set(_IMAGE_PUSHES) | {_SOURCE}
+        legs_built | _PUBLISH_GATES | set(_PYPI) | set(_IMAGE_PUSHES) | {_SOURCE, _ATTACH_FROM_RUN}
     )
     # The image push is gated as the PyPI uploads are: never on a dry run.
     for push in _IMAGE_PUSHES:
@@ -547,7 +580,11 @@ def _release_jobs() -> dict[tuple[str, str], set[tuple[str, str]]]:
         needs = body.get("needs") or []
         return [needs] if isinstance(needs, str) else list(needs)
 
-    called = {leg: name for leg, name in {**_LEGS, **_INSTALL_TEST}.items() if leg in orchestrator}
+    called = {
+        leg: name
+        for leg, name in {**_LEGS, **_INSTALL_TEST, **_ATTACH_WORKFLOW}.items()
+        if leg in orchestrator
+    }
     jobs = {leg: _load(name)["jobs"] for leg, name in called.items()}
     jobs["orchestrator"] = {j: b for j, b in orchestrator.items() if "uses" not in b}
     before: dict[tuple[str, str], set[tuple[str, str]]] = {}
@@ -585,7 +622,8 @@ def test_every_artifact_a_release_job_takes_is_built_before_it():
     release published to PyPI only after every leg; the block asked PyPI and found nothing."""
     before = _release_jobs()
     loaded = {"orchestrator": _load("build-dmg.yml")["jobs"]} | {
-        leg: _load(name)["jobs"] for leg, name in {**_LEGS, **_INSTALL_TEST}.items()
+        leg: _load(name)["jobs"]
+        for leg, name in {**_LEGS, **_INSTALL_TEST, **_ATTACH_WORKFLOW}.items()
     }
     uploads: dict[str, set[tuple[str, str]]] = {}
     for leg, job in before:
@@ -986,9 +1024,11 @@ def test_no_publish_job_uploads_a_file_without_checking_its_recorded_digest():
             assert given == {
                 "name": "provisa-python-runtime-wheels",
                 "path": "dist/",
-                # This run's, or the earlier run's whose builds the release publishes.
-                "run-id": "${{ inputs.publish_from_run || github.run_id }}",
-                "github-token": "${{ inputs.publish_from_run != '' && github.token || '' }}",
+                # This run's, or the earlier run's whose Python runtime the release publishes.
+                "run-id": "${{ needs.publish-source.outputs.python_runtime || github.run_id }}",
+                "github-token": (
+                    "${{ needs.publish-source.outputs.python_runtime != '' && github.token || '' }}"
+                ),
             }, job
         [checkout] = [s for s in steps if s.get("uses") == "actions/checkout@v4"]
         assert "sparse-checkout" in checkout["with"], (name, job)

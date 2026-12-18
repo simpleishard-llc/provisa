@@ -41,6 +41,7 @@ def _record(reason: str, sql: str, state: Any) -> None:
             surface=identity.surface,
             role_id=role,
             query_text=sql,
+            language="sql",
             table_ids=[],
             started=time.monotonic(),
             model_stamp=state.model_stamp,

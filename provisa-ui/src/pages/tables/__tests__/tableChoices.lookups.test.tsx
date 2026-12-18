@@ -52,7 +52,7 @@ const SHOP: Offered[] = [
 
 /** The open list's headings and, under each, its options. */
 async function openList() {
-  await userEvent.click(screen.getByRole("textbox", { name: "Tables" }));
+  await userEvent.click(screen.getByRole("combobox", { name: "Tables" }));
   await screen.findAllByRole("option", { hidden: true });
   const list = document.querySelector("[role='listbox']") as HTMLElement;
   return [...list.querySelectorAll(".mantine-MultiSelect-group")].map((g) => [

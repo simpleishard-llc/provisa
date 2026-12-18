@@ -320,18 +320,20 @@ def test_no_write_server_is_started_for_a_source_its_config_fakes_with_declared_
 
 @_aio
 async def test_a_copy_opens_the_pool_before_its_first_insert(monkeypatch, registered):
-    from provisa.executor import direct
+    from provisa.executor.drivers.pgwire_server import PgwireServerDriver
+    from provisa.executor.pool import SourcePool
     from provisa.pgwire import copy_handler
 
     ports = pr.PortPair(pgwire_port=5999, calcite_child_host="127.0.0.1", calcite_child_port=6099)
     monkeypatch.setattr(pr, "ensure_endpoint_for_discovery", lambda source: ports)
     state = _state()
+    state.source_pools = SourcePool()
     ran: list[tuple[bool, str]] = []
 
-    async def _execute(pools, source_id, statement, span_attrs=None):
-        ran.append((pools.has(source_id), statement.text, statement.values))
+    async def _execute(driver, statement):
+        ran.append((state.source_pools.has("sf-sales"), statement.text, statement.values))
 
-    monkeypatch.setattr(direct, "execute_direct", _execute)
+    monkeypatch.setattr(PgwireServerDriver, "execute", _execute)
     monkeypatch.setattr(copy_handler, "state", state)
     inserted = await copy_handler._insert_rows("sf-sales", "sf_sales", "Account", ["Name"], [["a"]])
     assert inserted == 1

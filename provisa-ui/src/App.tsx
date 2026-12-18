@@ -14,7 +14,8 @@ import { BrowserRouter, Routes, Route, Navigate, matchPath, useLocation } from "
 import { ApolloProvider } from "@apollo/client/react";
 import { client } from "./apolloClient";
 import { AuthProvider, useAuth } from "./context/AuthContext";
-import { DomainFilterProvider } from "./context/DomainFilterContext";
+// REQ-2277 (amended 2026-12-16): the domain filter, and whether the route hides the system domains.
+import { RouteDomainFilterProvider } from "./components/systemDomainsHidden";
 import { StorageScopeGate } from "./components/StorageScopeGate";
 import {
   NamedDemoContext,
@@ -355,7 +356,7 @@ function App() {
                   <OnboardGate onSessionExpired={handleLoginSuccess}>
                     <RequireAuth>
                       <StorageScopeGate>
-                        <DomainFilterProvider>
+                        <RouteDomainFilterProvider>
                           <PollyProvider>
                             <TourProvider>
                               <TourAutoStart demoMode={demoMode} />
@@ -985,7 +986,7 @@ function App() {
                               <LicenseBadge />
                             </TourProvider>
                           </PollyProvider>
-                        </DomainFilterProvider>
+                        </RouteDomainFilterProvider>
                       </StorageScopeGate>
                     </RequireAuth>
                   </OnboardGate>

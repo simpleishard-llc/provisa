@@ -10,6 +10,7 @@
     "automaticTitle": "Segreti oscurati automaticamente",
     "automaticHelp": "I segreti nel vault di questa organizzazione e ogni segreto citato dal suo modello, solo per nome. I valori risolti per i singoli utenti si aggiungono man mano che vengono usati ({{count}} finora).",
     "builtinTitle": "Pattern integrati",
+    "credentialField": "Ciò che occupa il posto di una credenziale: dopo il nome di un campo password o segreto, nella parte utente di un indirizzo o in un valore di autorizzazione Basic.",
     "none": "Nessuna",
     "name": "Nome",
     "value": "Pattern o riferimento",

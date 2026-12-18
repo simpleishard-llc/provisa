@@ -1,0 +1,8653 @@
+{
+ "settings": {
+  "scale": 10.0,
+  "clients": [
+   1,
+   8
+  ],
+  "rounds": 3,
+  "timeout_s": 300.0,
+  "seed": 2396,
+  "engine_mem": "32g",
+  "source_mem": "16g",
+  "provisa_mem": "8g",
+  "pg_engine_settings": [
+   "shared_preload_libraries=pg_duckdb",
+   "shared_buffers=8192MB",
+   "effective_cache_size=24576MB",
+   "max_connections=200"
+  ],
+  "trino_heap_mb": 24576,
+  "trino_config": "coordinator=true\nnode-scheduler.include-coordinator=true\nhttp-server.http.port=0\ndiscovery.uri=http://localhost:0\ncatalog.management=dynamic\ncatalog.store=memory\n",
+  "role": "org_admin_unguarded",
+  "placement": {
+   "customer": "postgresql",
+   "orders": "postgresql",
+   "nation": "postgresql",
+   "region": "postgresql",
+   "lineitem": "clickhouse",
+   "part": "clickhouse",
+   "partsupp": "clickhouse",
+   "supplier": "clickhouse"
+  }
+ },
+ "load": {
+  "generate_s": 20.56058184599999,
+  "load_s": 172.35704392899993,
+  "rows": {
+   "customer": 1500000,
+   "orders": 15000000,
+   "nation": 25,
+   "region": 5,
+   "lineitem": 59986052,
+   "part": 2000000,
+   "partsupp": 8000000,
+   "supplier": 100000
+  },
+  "columns": {
+   "customer": [
+    [
+     "c_custkey",
+     "BIGINT"
+    ],
+    [
+     "c_name",
+     "VARCHAR"
+    ],
+    [
+     "c_address",
+     "VARCHAR"
+    ],
+    [
+     "c_nationkey",
+     "INTEGER"
+    ],
+    [
+     "c_phone",
+     "VARCHAR"
+    ],
+    [
+     "c_acctbal",
+     "DECIMAL(15,2)"
+    ],
+    [
+     "c_mktsegment",
+     "VARCHAR"
+    ],
+    [
+     "c_comment",
+     "VARCHAR"
+    ]
+   ],
+   "orders": [
+    [
+     "o_orderkey",
+     "BIGINT"
+    ],
+    [
+     "o_custkey",
+     "BIGINT"
+    ],
+    [
+     "o_orderstatus",
+     "VARCHAR"
+    ],
+    [
+     "o_totalprice",
+     "DECIMAL(15,2)"
+    ],
+    [
+     "o_orderdate",
+     "DATE"
+    ],
+    [
+     "o_orderpriority",
+     "VARCHAR"
+    ],
+    [
+     "o_clerk",
+     "VARCHAR"
+    ],
+    [
+     "o_shippriority",
+     "INTEGER"
+    ],
+    [
+     "o_comment",
+     "VARCHAR"
+    ]
+   ],
+   "nation": [
+    [
+     "n_nationkey",
+     "INTEGER"
+    ],
+    [
+     "n_name",
+     "VARCHAR"
+    ],
+    [
+     "n_regionkey",
+     "INTEGER"
+    ],
+    [
+     "n_comment",
+     "VARCHAR"
+    ]
+   ],
+   "region": [
+    [
+     "r_regionkey",
+     "INTEGER"
+    ],
+    [
+     "r_name",
+     "VARCHAR"
+    ],
+    [
+     "r_comment",
+     "VARCHAR"
+    ]
+   ],
+   "lineitem": [
+    [
+     "l_orderkey",
+     "BIGINT"
+    ],
+    [
+     "l_partkey",
+     "BIGINT"
+    ],
+    [
+     "l_suppkey",
+     "BIGINT"
+    ],
+    [
+     "l_linenumber",
+     "BIGINT"
+    ],
+    [
+     "l_quantity",
+     "DECIMAL(15,2)"
+    ],
+    [
+     "l_extendedprice",
+     "DECIMAL(15,2)"
+    ],
+    [
+     "l_discount",
+     "DECIMAL(15,2)"
+    ],
+    [
+     "l_tax",
+     "DECIMAL(15,2)"
+    ],
+    [
+     "l_returnflag",
+     "VARCHAR"
+    ],
+    [
+     "l_linestatus",
+     "VARCHAR"
+    ],
+    [
+     "l_shipdate",
+     "DATE"
+    ],
+    [
+     "l_commitdate",
+     "DATE"
+    ],
+    [
+     "l_receiptdate",
+     "DATE"
+    ],
+    [
+     "l_shipinstruct",
+     "VARCHAR"
+    ],
+    [
+     "l_shipmode",
+     "VARCHAR"
+    ],
+    [
+     "l_comment",
+     "VARCHAR"
+    ]
+   ],
+   "part": [
+    [
+     "p_partkey",
+     "BIGINT"
+    ],
+    [
+     "p_name",
+     "VARCHAR"
+    ],
+    [
+     "p_mfgr",
+     "VARCHAR"
+    ],
+    [
+     "p_brand",
+     "VARCHAR"
+    ],
+    [
+     "p_type",
+     "VARCHAR"
+    ],
+    [
+     "p_size",
+     "INTEGER"
+    ],
+    [
+     "p_container",
+     "VARCHAR"
+    ],
+    [
+     "p_retailprice",
+     "DECIMAL(15,2)"
+    ],
+    [
+     "p_comment",
+     "VARCHAR"
+    ]
+   ],
+   "partsupp": [
+    [
+     "ps_partkey",
+     "BIGINT"
+    ],
+    [
+     "ps_suppkey",
+     "BIGINT"
+    ],
+    [
+     "ps_availqty",
+     "BIGINT"
+    ],
+    [
+     "ps_supplycost",
+     "DECIMAL(15,2)"
+    ],
+    [
+     "ps_comment",
+     "VARCHAR"
+    ]
+   ],
+   "supplier": [
+    [
+     "s_suppkey",
+     "BIGINT"
+    ],
+    [
+     "s_name",
+     "VARCHAR"
+    ],
+    [
+     "s_address",
+     "VARCHAR"
+    ],
+    [
+     "s_nationkey",
+     "INTEGER"
+    ],
+    [
+     "s_phone",
+     "VARCHAR"
+    ],
+    [
+     "s_acctbal",
+     "DECIMAL(15,2)"
+    ],
+    [
+     "s_comment",
+     "VARCHAR"
+    ]
+   ]
+  }
+ },
+ "reference": {
+  "1": {
+   "rows": 4,
+   "seconds": 0.09366929099996923
+  },
+  "2": {
+   "rows": 100,
+   "seconds": 0.032238617000075465
+  },
+  "3": {
+   "rows": 10,
+   "seconds": 0.07594400400000723
+  },
+  "4": {
+   "rows": 5,
+   "seconds": 0.08262073599996711
+  },
+  "5": {
+   "rows": 5,
+   "seconds": 0.07781619399997908
+  },
+  "6": {
+   "rows": 1,
+   "seconds": 0.019400208999968527
+  },
+  "7": {
+   "rows": 4,
+   "seconds": 0.0618904499999644
+  },
+  "8": {
+   "rows": 2,
+   "seconds": 0.07881879700005356
+  },
+  "9": {
+   "rows": 175,
+   "seconds": 0.18130827900006352
+  },
+  "10": {
+   "rows": 20,
+   "seconds": 0.12433684200004791
+  },
+  "11": {
+   "rows": 8685,
+   "seconds": 0.02979033300005085
+  },
+  "12": {
+   "rows": 2,
+   "seconds": 0.06373521299997265
+  },
+  "13": {
+   "rows": 46,
+   "seconds": 0.18559446200004004
+  },
+  "14": {
+   "rows": 1,
+   "seconds": 0.043152043000077356
+  },
+  "15": {
+   "rows": 1,
+   "seconds": 0.0341438799999878
+  },
+  "16": {
+   "rows": 27840,
+   "seconds": 0.07055250200005503
+  },
+  "17": {
+   "rows": 1,
+   "seconds": 0.04523598499997661
+  },
+  "18": {
+   "rows": 100,
+   "seconds": 0.15482878900002106
+  },
+  "19": {
+   "rows": 1,
+   "seconds": 0.040483593999965706
+  },
+  "20": {
+   "rows": 1804,
+   "seconds": 0.05731492900008561
+  },
+  "21": {
+   "rows": 100,
+   "seconds": 0.11487479400000211
+  },
+  "22": {
+   "rows": 7,
+   "seconds": 0.05671750700003031
+  }
+ },
+ "gate": [
+  {
+   "engine": "pg",
+   "query": 1,
+   "crosses_sources": false,
+   "seconds": 2.0348446760000343,
+   "rows": 4,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 0.0460509999999994,
+    "provisa": 0.31633899999999926,
+    "postgresql": 0.0459549999999993,
+    "clickhouse": 10.33417,
+    "client": 0.006247135000023718
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 2,
+   "crosses_sources": true,
+   "seconds": 167.50690673499992,
+   "rows": 100,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 12.001501000000001,
+    "provisa": 1.7156909999999925,
+    "postgresql": 2.5688689999999994,
+    "clickhouse": 199.789365,
+    "client": 0.06646935300000223
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 3,
+   "crosses_sources": true,
+   "seconds": 46.435323300999926,
+   "rows": 10,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 35.328262,
+    "provisa": 0.48538900000001206,
+    "postgresql": 9.473392000000004,
+    "clickhouse": 6.71813800000001,
+    "client": 0.02137335999998413
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 4,
+   "crosses_sources": true,
+   "seconds": 31.821531681000124,
+   "rows": 5,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 30.156693999999995,
+    "provisa": 0.3154870000000045,
+    "postgresql": 2.296816999999997,
+    "clickhouse": 3.708281999999997,
+    "client": 0.016588077999983852
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 5,
+   "crosses_sources": true,
+   "seconds": 37.236610675000065,
+   "rows": 5,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 33.363527000000005,
+    "provisa": 0.5186360000000008,
+    "postgresql": 3.750205000000001,
+    "clickhouse": 9.94432599999999,
+    "client": 0.017689424000025156
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 6,
+   "crosses_sources": false,
+   "seconds": 0.8404282479998528,
+   "rows": 1,
+   "verdict": "different: row []: [752448391.6111] where [1230113636.0101] wanted",
+   "cpu_s": {
+    "engine": 0.0,
+    "provisa": 0.16443000000001007,
+    "postgresql": 3.799999999642978e-05,
+    "clickhouse": 3.9832460000000083,
+    "client": 0.005473388000041268
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 7,
+   "crosses_sources": true,
+   "seconds": 32.75635309300014,
+   "rows": 4,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 21.154239000000004,
+    "provisa": 0.4033539999999931,
+    "postgresql": 8.648769000000001,
+    "clickhouse": 7.1310379999999896,
+    "client": 0.01644188599999552
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 8,
+   "crosses_sources": true,
+   "seconds": 12.670816432000038,
+   "rows": 2,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 6.425182000000007,
+    "provisa": 0.19987700000000075,
+    "postgresql": 4.417938000000007,
+    "clickhouse": 4.993715000000009,
+    "client": 0.009481413999992583
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 9,
+   "crosses_sources": true,
+   "seconds": 35.89081160799992,
+   "rows": 175,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 23.44789499999999,
+    "provisa": 0.40119299999999214,
+    "postgresql": 8.709126999999995,
+    "clickhouse": 8.752941999999962,
+    "client": 0.019726523000031193
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 10,
+   "crosses_sources": true,
+   "seconds": 19.355920834000017,
+   "rows": 20,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 16.59704099999999,
+    "provisa": 0.26343299999999203,
+    "postgresql": 3.1405910000000006,
+    "clickhouse": 4.388486999999998,
+    "client": 0.013017017000038322
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 11,
+   "crosses_sources": true,
+   "seconds": 5.551240889999917,
+   "rows": 8685,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 5.518325000000004,
+    "provisa": 0.1262739999999951,
+    "postgresql": 0.09300000000000352,
+    "clickhouse": 2.5101019999999608,
+    "client": 0.06299305500004948
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 12,
+   "crosses_sources": true,
+   "seconds": 0.1766992459999983,
+   "verdict": "error: SqlRoutineException: pg_clickhouse: Code: 53. DB::Exception: Cannot convert string '1995-01-01 00:00:00' to type Date: while executing function less on arguments __table1.l_receiptdate Date UInt16(size = 0), '1995-01-01 00:00:00'_String String Const(size = 0, String(size = 1)). (TYPE_MISMATCH)",
+   "cpu_s": {
+    "engine": 0.00885700000000611,
+    "provisa": 0.17311699999999064,
+    "postgresql": 0.05776399999999171,
+    "clickhouse": 0.05058200000001989,
+    "client": 0.006385212999987289
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 13,
+   "crosses_sources": false,
+   "seconds": 5.252811774999827,
+   "rows": 46,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 0.0911609999999996,
+    "provisa": 0.10685399999999845,
+    "postgresql": 14.135238999999999,
+    "clickhouse": 0.5216919999999732,
+    "client": 0.008168194999996103
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 14,
+   "crosses_sources": false,
+   "seconds": 1.017930541999931,
+   "rows": 1,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 2.8999999983625457e-05,
+    "provisa": 0.1851300000000009,
+    "postgresql": 0.0,
+    "clickhouse": 4.929468999999983,
+    "client": 0.005624573999966742
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 15,
+   "crosses_sources": false,
+   "seconds": 0.08531296099999963,
+   "verdict": "error: SqlRoutineException: pg_clickhouse: Code: 53. DB::Exception: Cannot convert string '1996-04-01 00:00:00' to type Date: while executing function less on arguments __table1.l_shipdate Date UInt16(size = 0), '1996-04-01 00:00:00'_String String Const(size = 0, String(size = 1)). (TYPE_MISMATCH)",
+   "cpu_s": {
+    "engine": 0.05654200000000742,
+    "provisa": 0.07228800000000035,
+    "postgresql": 0.04669200000000728,
+    "clickhouse": 0.04060100000003786,
+    "client": 0.005232906000003368
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 16,
+   "crosses_sources": false,
+   "seconds": 0.33829776000015954,
+   "rows": 27840,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 0.0,
+    "provisa": 0.1390840000000111,
+    "postgresql": 0.0,
+    "clickhouse": 1.1576820000000225,
+    "client": 0.33070648500000743
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 17,
+   "crosses_sources": false,
+   "seconds": 0.9701433309999175,
+   "rows": 1,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 0.014138000000002648,
+    "provisa": 0.055275000000008845,
+    "postgresql": 0.0038990000000040936,
+    "clickhouse": 5.423849000000018,
+    "client": 0.0066818910000279175
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 18,
+   "crosses_sources": true,
+   "seconds": 66.8457521140001,
+   "rows": 100,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 49.51071300000001,
+    "provisa": 0.6852909999999923,
+    "postgresql": 14.456862000000001,
+    "clickhouse": 12.410969000000023,
+    "client": 0.030892117000007602
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 19,
+   "crosses_sources": false,
+   "seconds": 1.1323891000001822,
+   "rows": 1,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 0.0,
+    "provisa": 0.19306199999999762,
+    "postgresql": 0.0,
+    "clickhouse": 5.64729600000004,
+    "client": 0.006435463000002528
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 20,
+   "crosses_sources": true,
+   "seconds": 0.11072040699991703,
+   "verdict": "error: SqlRoutineException: pg_clickhouse: Code: 53. DB::Exception: Cannot convert string '1995-01-01 00:00:00' to type Date: while executing function less on arguments __table4.l_shipdate Date UInt16(size = 0), '1995-01-01 00:00:00'_String String Const(size = 0, String(size = 1)). (TYPE_MISMATCH)",
+   "cpu_s": {
+    "engine": 0.015351000000009662,
+    "provisa": 0.09110700000000804,
+    "postgresql": 0.05122699999999725,
+    "clickhouse": 0.04795599999999922,
+    "client": 0.005903015000001233
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 21,
+   "crosses_sources": true,
+   "seconds": 300.0339112969998,
+   "verdict": "timeout: not finished in 300 s",
+   "cpu_s": {
+    "engine": 302.92425299999996,
+    "provisa": 2.940337999999997,
+    "postgresql": 4.591360999999992,
+    "clickhouse": 67.79098499999998,
+    "client": 0.11269250999998803
+   }
+  },
+  {
+   "engine": "pg",
+   "query": 22,
+   "crosses_sources": false,
+   "seconds": 1.861533856000051,
+   "rows": 7,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 0.0466899999999999,
+    "provisa": 0.42765899999999135,
+    "postgresql": 4.263877000000008,
+    "clickhouse": 0.10915800000009312,
+    "client": 0.006174687000054746
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 1,
+   "crosses_sources": false,
+   "seconds": 2.4179792540001017,
+   "rows": 4,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 2.5602309999999875,
+    "provisa": 0.35799700000000456,
+    "postgresql": 0.04659300000000144,
+    "clickhouse": 11.006664,
+    "client": 0.007776723000006314
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 2,
+   "crosses_sources": true,
+   "seconds": 5.940840492999996,
+   "rows": 100,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 38.60591199999999,
+    "provisa": 0.2017100000000056,
+    "postgresql": 0.1254030000000057,
+    "clickhouse": 2.8823430000001053,
+    "client": 0.010736173999987386
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 3,
+   "crosses_sources": true,
+   "seconds": 17.84880209699986,
+   "rows": 10,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 68.50292000000002,
+    "provisa": 0.29212499999999864,
+    "postgresql": 3.9193539999999985,
+    "clickhouse": 6.184993999999961,
+    "client": 0.013398708000011084
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 4,
+   "crosses_sources": true,
+   "seconds": 21.856949850999854,
+   "rows": 5,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 50.78307099999995,
+    "provisa": 0.5804580000000001,
+    "postgresql": 1.640074999999996,
+    "clickhouse": 6.218206000000009,
+    "client": 0.014449089999970965
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 5,
+   "crosses_sources": true,
+   "seconds": 20.78399520500011,
+   "rows": 5,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 54.11994200000004,
+    "provisa": 0.2859070000000017,
+    "postgresql": 2.236446000000001,
+    "clickhouse": 9.75002100000006,
+    "client": 0.014509517000021788
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 6,
+   "crosses_sources": false,
+   "seconds": 0.8684935169999335,
+   "rows": 1,
+   "verdict": "different: row []: [752448391.6111] where [1230113636.0101] wanted",
+   "cpu_s": {
+    "engine": 1.3108909999999128,
+    "provisa": 0.18823899999999583,
+    "postgresql": 0.0,
+    "clickhouse": 4.022728000000029,
+    "client": 0.007211209000047347
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 7,
+   "crosses_sources": true,
+   "seconds": 15.12023799099984,
+   "rows": 4,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 49.52788199999998,
+    "provisa": 0.3019960000000026,
+    "postgresql": 4.329062999999991,
+    "clickhouse": 7.416238000000021,
+    "client": 0.012309467000022778
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 8,
+   "crosses_sources": true,
+   "seconds": 35.15283911300003,
+   "rows": 2,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 111.96258599999993,
+    "provisa": 0.5223830000000049,
+    "postgresql": 3.0191520000000196,
+    "clickhouse": 12.694826000000035,
+    "client": 0.018256549000000177
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 9,
+   "crosses_sources": true,
+   "seconds": 39.02677753000012,
+   "rows": 175,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 140.48994600000003,
+    "provisa": 0.5057490000000016,
+    "postgresql": 4.482336000000004,
+    "clickhouse": 16.920492999999965,
+    "client": 0.02169562300002781
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 10,
+   "crosses_sources": true,
+   "seconds": 8.92215231199998,
+   "rows": 20,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 29.789868999999953,
+    "provisa": 0.23290500000000236,
+    "postgresql": 2.518804999999986,
+    "clickhouse": 5.089742000000001,
+    "client": 0.010054217999993398
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 11,
+   "crosses_sources": true,
+   "seconds": 3.4772839879999538,
+   "rows": 8685,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 11.683774999999969,
+    "provisa": 0.1552950000000024,
+    "postgresql": 0.06016999999999939,
+    "clickhouse": 2.0427949999999555,
+    "client": 0.05887784300000476
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 12,
+   "crosses_sources": true,
+   "seconds": 8.555565794999893,
+   "rows": 2,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 17.006793000000016,
+    "provisa": 0.14735200000000503,
+    "postgresql": 4.085877000000011,
+    "clickhouse": 3.418376999999964,
+    "client": 0.010278779999964627
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 13,
+   "crosses_sources": false,
+   "seconds": 5.0623275020000165,
+   "rows": 46,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 2.3808860000000323,
+    "provisa": 0.11188999999999538,
+    "postgresql": 13.485281999999984,
+    "clickhouse": 0.848062999999911,
+    "client": 0.008125640000002932
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 14,
+   "crosses_sources": false,
+   "seconds": 1.023921941000026,
+   "rows": 1,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 0.24336700000003475,
+    "provisa": 0.20250500000000216,
+    "postgresql": 0.0,
+    "clickhouse": 4.703368999999952,
+    "client": 0.006968368000002556
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 15,
+   "crosses_sources": false,
+   "seconds": 1.4436670400000366,
+   "rows": 1,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 5.389478000000054,
+    "provisa": 0.0868990000000025,
+    "postgresql": 5.000000001587068e-05,
+    "clickhouse": 5.378520999999978,
+    "client": 0.007088095999961297
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 16,
+   "crosses_sources": false,
+   "seconds": 0.3423671860000468,
+   "rows": 27840,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 0.034333000000060565,
+    "provisa": 0.1433579999999992,
+    "postgresql": 0.04706600000000094,
+    "clickhouse": 1.1128160000000662,
+    "client": 0.22607263600002625
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 17,
+   "crosses_sources": false,
+   "seconds": 17.108496597000112,
+   "rows": 1,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 74.00594799999988,
+    "provisa": 0.2322160000000011,
+    "postgresql": 0.23253599999998187,
+    "clickhouse": 10.482458999999949,
+    "client": 0.014081928999985394
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 18,
+   "crosses_sources": true,
+   "seconds": 16.80298138100011,
+   "rows": 100,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 26.35994800000003,
+    "provisa": 0.2972699999999975,
+    "postgresql": 6.854096999999996,
+    "clickhouse": 8.401156000000015,
+    "client": 0.01406495100002303
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 19,
+   "crosses_sources": false,
+   "seconds": 1.1614278480001303,
+   "rows": 1,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 0.05704100000002654,
+    "provisa": 0.21200499999999778,
+    "postgresql": 0.04545800000002487,
+    "clickhouse": 5.598325000000045,
+    "client": 0.00692237999999179
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 20,
+   "crosses_sources": true,
+   "seconds": 4.395327685000211,
+   "rows": 1804,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 21.433361999999875,
+    "provisa": 0.13809400000000238,
+    "postgresql": 0.055912999999975455,
+    "clickhouse": 4.440201999999999,
+    "client": 0.0202754420000133
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 21,
+   "crosses_sources": true,
+   "seconds": 39.37626617800015,
+   "rows": 100,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 159.07849800000008,
+    "provisa": 0.5160249999999991,
+    "postgresql": 3.1067130000000134,
+    "clickhouse": 18.479143999999906,
+    "client": 0.021413911000024655
+   }
+  },
+  {
+   "engine": "trino",
+   "query": 22,
+   "crosses_sources": false,
+   "seconds": 1.4605511849999857,
+   "rows": 7,
+   "verdict": "same",
+   "cpu_s": {
+    "engine": 0.037689000000000306,
+    "provisa": 0.0954980000000063,
+    "postgresql": 4.0984650000000045,
+    "clickhouse": 0.08273700000006556,
+    "client": 0.007105588000001717
+   }
+  }
+ ],
+ "steps": [
+  {
+   "engine": "pg",
+   "clients": 1,
+   "round": 0,
+   "wall_s": 464.07744396,
+   "samples": [
+    {
+     "query": 17,
+     "client": 0,
+     "began": 1797366899.0576653,
+     "seconds": 0.9944066400003067,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 0,
+     "began": 1797366900.0534012,
+     "seconds": 14.417084367999905,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 0,
+     "began": 1797366914.4716659,
+     "seconds": 68.02233415,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 0,
+     "began": 1797366982.4951801,
+     "seconds": 155.28704372799984,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 0,
+     "began": 1797367137.783442,
+     "seconds": 19.637874284999725,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 0,
+     "began": 1797367157.4226756,
+     "seconds": 39.15339703499967,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 0,
+     "began": 1797367196.577352,
+     "seconds": 32.69202942599986,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 0,
+     "began": 1797367229.2721906,
+     "seconds": 0.36251992500001506,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 0,
+     "began": 1797367229.6359673,
+     "seconds": 5.563109442000041,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 0,
+     "began": 1797367235.201897,
+     "seconds": 1.4535716720001801,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 0,
+     "began": 1797367236.656707,
+     "seconds": 1.0211011979999967,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 0,
+     "began": 1797367237.6790211,
+     "seconds": 35.46320994400003,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 0,
+     "began": 1797367273.1436214,
+     "seconds": 1.110357489999842,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 0,
+     "began": 1797367274.2550855,
+     "seconds": 37.459652746999836,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 0,
+     "began": 1797367311.7158117,
+     "seconds": 44.00186096300013,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 0,
+     "began": 1797367355.718838,
+     "seconds": 5.513951413999621,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 0,
+     "began": 1797367361.2340784,
+     "seconds": 1.8986588859997937,
+     "rows": 4,
+     "error": null
+    }
+   ],
+   "cpu_s": {
+    "engine": 235.050928,
+    "provisa": 5.970573000000002,
+    "postgresql": 76.97229799999997,
+    "clickhouse": 279.44350800000007,
+    "client": 0.20483567500002664
+   }
+  },
+  {
+   "engine": "pg",
+   "clients": 8,
+   "round": 0,
+   "wall_s": 583.901558007,
+   "samples": [
+    {
+     "query": 17,
+     "client": 0,
+     "began": 1797367366.3006723,
+     "seconds": 2.8689495910002734,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 0,
+     "began": 1797367369.1757748,
+     "seconds": 21.790733671999988,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 0,
+     "began": 1797367390.967646,
+     "seconds": 90.66469428899973,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 0,
+     "began": 1797367481.6335237,
+     "seconds": 112.94646954536438,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 10,
+     "client": 0,
+     "began": 1797367594.5800314,
+     "seconds": 22.84282728700009,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 0,
+     "began": 1797367617.4700809,
+     "seconds": 50.57157617699977,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 0,
+     "began": 1797367668.0429204,
+     "seconds": 36.88611988999992,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 0,
+     "began": 1797367704.930283,
+     "seconds": 0.9850853929997356,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 0,
+     "began": 1797367705.9167469,
+     "seconds": 8.674067179000303,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 0,
+     "began": 1797367714.5932949,
+     "seconds": 2.6231214979998185,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 0,
+     "began": 1797367717.2177038,
+     "seconds": 1.5346207620000314,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 0,
+     "began": 1797367718.7534328,
+     "seconds": 41.5919309359997,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 0,
+     "began": 1797367760.3465407,
+     "seconds": 1.409114862000024,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 0,
+     "began": 1797367761.7570193,
+     "seconds": 40.73205436099988,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 0,
+     "began": 1797367802.4901843,
+     "seconds": 50.22640887599982,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 0,
+     "began": 1797367852.7177467,
+     "seconds": 5.531646802000068,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 0,
+     "began": 1797367858.2506263,
+     "seconds": 1.8431794269999955,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 1,
+     "began": 1797367366.3012393,
+     "seconds": 53.176839496999946,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 1,
+     "began": 1797367419.482509,
+     "seconds": 6.127525973000047,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 1,
+     "began": 1797367425.6112316,
+     "seconds": 1.9167705529998784,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 1,
+     "began": 1797367427.5297465,
+     "seconds": 2.1195108750002873,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 1,
+     "began": 1797367429.6504862,
+     "seconds": 23.10750427699986,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 1,
+     "began": 1797367452.7592216,
+     "seconds": 8.364674758999627,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 1,
+     "began": 1797367461.1250358,
+     "seconds": 88.41199231100018,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 1,
+     "began": 1797367549.5381327,
+     "seconds": 1.602448914999968,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 1,
+     "began": 1797367551.1418052,
+     "seconds": 51.276860140999815,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 1,
+     "began": 1797367602.4199255,
+     "seconds": 4.867707767999946,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 1,
+     "began": 1797367607.2888422,
+     "seconds": 219.51851210199993,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 1,
+     "began": 1797367826.8085449,
+     "seconds": 40.72259809000025,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 1,
+     "began": 1797367867.5323517,
+     "seconds": 32.61663946500039,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 1,
+     "began": 1797367900.150085,
+     "seconds": 12.956907597999816,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 1,
+     "began": 1797367913.108166,
+     "seconds": 0.2482198210000206,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 1,
+     "began": 1797367913.357835,
+     "seconds": 1.040831545000401,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 1,
+     "began": 1797367914.4009924,
+     "seconds": 35.79920687099957,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 2,
+     "began": 1797367366.3016975,
+     "seconds": 50.25151023799981,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 2,
+     "began": 1797367416.5570579,
+     "seconds": 88.98235644600027,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 2,
+     "began": 1797367505.5406327,
+     "seconds": 37.82601424300037,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 2,
+     "began": 1797367543.3679714,
+     "seconds": 2.7291581350000342,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 2,
+     "began": 1797367546.0984905,
+     "seconds": 1.616482661000191,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 2,
+     "began": 1797367547.7161644,
+     "seconds": 17.61237845300002,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 2,
+     "began": 1797367565.329714,
+     "seconds": 43.881312895000065,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 2,
+     "began": 1797367609.212204,
+     "seconds": 54.56120235200024,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 2,
+     "began": 1797367663.7745783,
+     "seconds": 4.014905546999671,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 2,
+     "began": 1797367667.7906811,
+     "seconds": 0.5991758159998426,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 2,
+     "began": 1797367668.3911223,
+     "seconds": 42.50765894599999,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 2,
+     "began": 1797367710.901004,
+     "seconds": 8.567350539000017,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 2,
+     "began": 1797367719.4696038,
+     "seconds": 21.896025437999924,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 2,
+     "began": 1797367741.366804,
+     "seconds": 1.7203057740002805,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 2,
+     "began": 1797367743.0883694,
+     "seconds": 1.8382731769997918,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 2,
+     "began": 1797367744.9277573,
+     "seconds": 190.764781803,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 2,
+     "began": 1797367935.693701,
+     "seconds": 5.891782521000096,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 3,
+     "began": 1797367366.3022904,
+     "seconds": 54.42622939700004,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 3,
+     "began": 1797367420.7332747,
+     "seconds": 1.5964044719999038,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 3,
+     "began": 1797367422.330883,
+     "seconds": 19.612235126000087,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 3,
+     "began": 1797367441.9442267,
+     "seconds": 1.1401719309997134,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 3,
+     "began": 1797367443.085553,
+     "seconds": 151.62208437919617,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 3,
+     "client": 3,
+     "began": 1797367594.707653,
+     "seconds": 53.683585353000126,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 3,
+     "began": 1797367648.3997931,
+     "seconds": 1.8040069059998132,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 3,
+     "began": 1797367650.2050714,
+     "seconds": 2.5152556759999243,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 3,
+     "began": 1797367652.7214346,
+     "seconds": 0.3857314829997449,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 3,
+     "began": 1797367653.1086512,
+     "seconds": 5.833646649000002,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 3,
+     "began": 1797367658.944774,
+     "seconds": 1.7053924189999634,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 3,
+     "began": 1797367660.6517231,
+     "seconds": 35.812226247000126,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 3,
+     "began": 1797367696.4651175,
+     "seconds": 40.59627442500005,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 3,
+     "began": 1797367737.0625703,
+     "seconds": 43.71075740200013,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 3,
+     "began": 1797367780.774456,
+     "seconds": 20.990820837999763,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 3,
+     "began": 1797367801.7663746,
+     "seconds": 8.306519397000102,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 3,
+     "began": 1797367810.074159,
+     "seconds": 76.1815660100001,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 4,
+     "began": 1797367366.3027368,
+     "seconds": 1.2619319209998139,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 4,
+     "began": 1797367367.56837,
+     "seconds": 5.780634454999927,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 4,
+     "began": 1797367373.35158,
+     "seconds": 6.835719874999995,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 4,
+     "began": 1797367380.188437,
+     "seconds": 1.3330808109999452,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 4,
+     "began": 1797367381.5235052,
+     "seconds": 46.03119652800024,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 4,
+     "began": 1797367427.5559995,
+     "seconds": 19.43545207399984,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 4,
+     "began": 1797367446.992675,
+     "seconds": 40.23031908299981,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 4,
+     "began": 1797367487.2242892,
+     "seconds": 41.689513407999584,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 4,
+     "began": 1797367528.9150298,
+     "seconds": 2.3731317289998515,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 4,
+     "began": 1797367531.2893596,
+     "seconds": 8.87696596600017,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 4,
+     "began": 1797367540.1675708,
+     "seconds": 42.518901027000084,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 4,
+     "began": 1797367582.687568,
+     "seconds": 51.45786712299969,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 4,
+     "began": 1797367634.1466465,
+     "seconds": 1.2596535789998597,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 4,
+     "began": 1797367635.4074872,
+     "seconds": 218.9549370300001,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 4,
+     "began": 1797367854.363669,
+     "seconds": 2.114167453999926,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 4,
+     "began": 1797367856.4791415,
+     "seconds": 22.928757875999963,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 4,
+     "began": 1797367879.4089825,
+     "seconds": 65.8767966989999,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 5,
+     "began": 1797367366.303322,
+     "seconds": 9.469658934000108,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 5,
+     "began": 1797367375.775728,
+     "seconds": 58.859799034999924,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 5,
+     "began": 1797367434.6367276,
+     "seconds": 3.4064769169999636,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 5,
+     "began": 1797367438.0443907,
+     "seconds": 52.48208906400032,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 5,
+     "began": 1797367490.52765,
+     "seconds": 104.17114043235779,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 17,
+     "client": 5,
+     "began": 1797367594.6988354,
+     "seconds": 1.3066657889999078,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 5,
+     "began": 1797367596.0225732,
+     "seconds": 4.057660761000079,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 5,
+     "began": 1797367600.0814157,
+     "seconds": 25.64157760099988,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 5,
+     "began": 1797367625.7241807,
+     "seconds": 18.955170758999884,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 5,
+     "began": 1797367644.680539,
+     "seconds": 5.903060503000233,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 5,
+     "began": 1797367650.584829,
+     "seconds": 37.84931972000004,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 5,
+     "began": 1797367688.4360397,
+     "seconds": 0.3908549339998899,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 5,
+     "began": 1797367688.8281975,
+     "seconds": 42.595063626999945,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 5,
+     "began": 1797367731.4261737,
+     "seconds": 40.248836226000094,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 5,
+     "began": 1797367771.6762576,
+     "seconds": 2.031003144999886,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 5,
+     "began": 1797367773.7084253,
+     "seconds": 1.0840665979999358,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 5,
+     "began": 1797367774.7935886,
+     "seconds": 72.31679586900009,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 6,
+     "began": 1797367366.3038466,
+     "seconds": 9.84181618499997,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 6,
+     "began": 1797367376.1491394,
+     "seconds": 2.0189678110000386,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 6,
+     "began": 1797367378.1693766,
+     "seconds": 26.396713917999932,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 6,
+     "began": 1797367404.5673351,
+     "seconds": 90.78758411199988,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 6,
+     "began": 1797367495.3561552,
+     "seconds": 50.876203077000355,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 6,
+     "began": 1797367546.233575,
+     "seconds": 40.073878526000044,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 6,
+     "began": 1797367586.3086808,
+     "seconds": 8.29082989692688,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 3,
+     "client": 6,
+     "began": 1797367594.5995271,
+     "seconds": 52.14745759699963,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 6,
+     "began": 1797367646.8013766,
+     "seconds": 18.84770339900024,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 6,
+     "began": 1797367665.650287,
+     "seconds": 36.27169150999998,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 6,
+     "began": 1797367701.9231317,
+     "seconds": 1.8131945399995857,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 6,
+     "began": 1797367703.737454,
+     "seconds": 0.3931291569997484,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 6,
+     "began": 1797367704.1318226,
+     "seconds": 41.25342071200021,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 6,
+     "began": 1797367745.3879867,
+     "seconds": 3.1493569429999297,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 6,
+     "began": 1797367748.5385609,
+     "seconds": 1.1838233850003235,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 6,
+     "began": 1797367749.723518,
+     "seconds": 1.2681796580000082,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 6,
+     "began": 1797367750.9928722,
+     "seconds": 5.666529970999818,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 7,
+     "began": 1797367366.3047783,
+     "seconds": 6.561642305000078,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 7,
+     "began": 1797367372.8868551,
+     "seconds": 1.680636134999986,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 7,
+     "began": 1797367374.5686476,
+     "seconds": 48.2094851679999,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 7,
+     "began": 1797367422.7795022,
+     "seconds": 20.11687405099974,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 7,
+     "began": 1797367442.8975909,
+     "seconds": 2.056966922999891,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 7,
+     "began": 1797367444.9558141,
+     "seconds": 85.778144806,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 7,
+     "began": 1797367530.7351482,
+     "seconds": 2.5840683630003696,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 7,
+     "began": 1797367533.3204741,
+     "seconds": 61.39403486251831,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 11,
+     "client": 7,
+     "began": 1797367594.7145243,
+     "seconds": 5.910886999000013,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 7,
+     "began": 1797367600.6350188,
+     "seconds": 40.041576664999866,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 7,
+     "began": 1797367640.6784546,
+     "seconds": 39.03555676899987,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 7,
+     "began": 1797367679.7152724,
+     "seconds": 43.06894298899988,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 7,
+     "began": 1797367722.7853813,
+     "seconds": 22.89541324699985,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 7,
+     "began": 1797367745.6819654,
+     "seconds": 1.5858842370003003,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 7,
+     "began": 1797367747.2691813,
+     "seconds": 51.49565888899997,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 7,
+     "began": 1797367798.7672043,
+     "seconds": 1.2496230349997859,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 7,
+     "began": 1797367800.018162,
+     "seconds": 8.4606805909998,
+     "rows": 46,
+     "error": null
+    }
+   ],
+   "cpu_s": {
+    "engine": 2094.6296310000002,
+    "provisa": 8.175263999999999,
+    "postgresql": 722.212266,
+    "clickhouse": 1586.6684450000002,
+    "client": 1.3608287559999894
+   }
+  },
+  {
+   "engine": "trino",
+   "clients": 1,
+   "round": 0,
+   "wall_s": 203.90332634600009,
+   "samples": [
+    {
+     "query": 17,
+     "client": 0,
+     "began": 1797367973.6090152,
+     "seconds": 16.720734754000205,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 0,
+     "began": 1797367990.331196,
+     "seconds": 31.802032815000075,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 0,
+     "began": 1797368022.1344104,
+     "seconds": 18.065626976999738,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 0,
+     "began": 1797368040.2012377,
+     "seconds": 2.7234701630000018,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 0,
+     "began": 1797368042.9260256,
+     "seconds": 8.268863541999963,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 0,
+     "began": 1797368051.196136,
+     "seconds": 39.78122825700029,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 0,
+     "began": 1797368090.9786885,
+     "seconds": 20.302288668000074,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 0,
+     "began": 1797368111.2822871,
+     "seconds": 0.25748143800001344,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 0,
+     "began": 1797368111.5409741,
+     "seconds": 5.246171039999808,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 0,
+     "began": 1797368116.7895672,
+     "seconds": 1.393166242999996,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 0,
+     "began": 1797368118.1839585,
+     "seconds": 0.8077562060002492,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 0,
+     "began": 1797368118.9928942,
+     "seconds": 22.34617588099991,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 0,
+     "began": 1797368141.3402536,
+     "seconds": 0.9341857700001128,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 0,
+     "began": 1797368142.2756233,
+     "seconds": 13.929819538000174,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 0,
+     "began": 1797368156.2064867,
+     "seconds": 16.395412419999957,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 0,
+     "began": 1797368172.6033857,
+     "seconds": 3.2405376450001313,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 0,
+     "began": 1797368175.8451397,
+     "seconds": 1.6648576210000101,
+     "rows": 4,
+     "error": null
+    }
+   ],
+   "cpu_s": {
+    "engine": 546.3909509999999,
+    "provisa": 2.6658350000000013,
+    "postgresql": 48.43631899999991,
+    "clickhouse": 118.97316999999975,
+    "client": 0.11266253299999107
+   }
+  },
+  {
+   "engine": "trino",
+   "clients": 8,
+   "round": 0,
+   "wall_s": 436.45202883699994,
+   "samples": [
+    {
+     "query": 17,
+     "client": 0,
+     "began": 1797368189.39481,
+     "seconds": 43.5537610399997,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 0,
+     "began": 1797368232.9533281,
+     "seconds": 80.38710126900014,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 0,
+     "began": 1797368313.3417203,
+     "seconds": 36.63050258200019,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 0,
+     "began": 1797368349.9735365,
+     "seconds": 9.194070460000148,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 0,
+     "began": 1797368359.1688888,
+     "seconds": 16.885653859000286,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 0,
+     "began": 1797368376.055896,
+     "seconds": 82.12210179699969,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 0,
+     "began": 1797368458.179287,
+     "seconds": 41.42351239300024,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 0,
+     "began": 1797368499.6041155,
+     "seconds": 0.8991728949999924,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 0,
+     "began": 1797368500.5048387,
+     "seconds": 6.842575403999945,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 0,
+     "began": 1797368507.349705,
+     "seconds": 1.8678847350001888,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 0,
+     "began": 1797368509.218889,
+     "seconds": 3.482864391000021,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 0,
+     "began": 1797368512.7029853,
+     "seconds": 43.065924758000165,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 0,
+     "began": 1797368555.7701023,
+     "seconds": 2.7781897099998787,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 0,
+     "began": 1797368558.5494933,
+     "seconds": 27.323405322000326,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 0,
+     "began": 1797368585.8740754,
+     "seconds": 30.59163547900016,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 0,
+     "began": 1797368616.4669864,
+     "seconds": 4.038253418000295,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 0,
+     "began": 1797368620.5065556,
+     "seconds": 2.438014772000315,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 1,
+     "began": 1797368189.39547,
+     "seconds": 100.68723750114441,
+     "rows": 0,
+     "error": "InternalError_: [FlightSQL] Query killed because the cluster is out of memory. Please try again in a few minutes. (ResourceExhausted; DoGet: endpoint 0: [uri:\"arrow-flight-reuse-connection://?\"])"
+    },
+    {
+     "query": 11,
+     "client": 1,
+     "began": 1797368290.082727,
+     "seconds": 8.51443980499971,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 1,
+     "began": 1797368298.5986466,
+     "seconds": 2.009660165999776,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 1,
+     "began": 1797368300.6101635,
+     "seconds": 3.423970262000239,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 1,
+     "began": 1797368304.0352647,
+     "seconds": 19.585082805000184,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 1,
+     "began": 1797368323.6214325,
+     "seconds": 7.150798533999932,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 1,
+     "began": 1797368330.7736287,
+     "seconds": 39.96697620999976,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 1,
+     "began": 1797368370.7417464,
+     "seconds": 38.17245267699991,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 1,
+     "began": 1797368408.9157045,
+     "seconds": 32.45701524799961,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 1,
+     "began": 1797368441.3741527,
+     "seconds": 7.083057285999985,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 1,
+     "began": 1797368448.4584606,
+     "seconds": 6.3105377080000835,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 1,
+     "began": 1797368454.7702267,
+     "seconds": 28.20812160000014,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 1,
+     "began": 1797368482.9796627,
+     "seconds": 35.83349562800004,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 1,
+     "began": 1797368518.8144119,
+     "seconds": 64.66521581699999,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 1,
+     "began": 1797368583.4810402,
+     "seconds": 0.8288810300000478,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 1,
+     "began": 1797368584.3113236,
+     "seconds": 2.3490733999997246,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 1,
+     "began": 1797368586.6627681,
+     "seconds": 37.246659133999856,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 2,
+     "began": 1797368189.3967078,
+     "seconds": 71.05695366859436,
+     "rows": 0,
+     "error": "InternalError_: [FlightSQL] Query killed because the cluster is out of memory. Please try again in a few minutes. (ResourceExhausted; DoGet: endpoint 0: [uri:\"arrow-flight-reuse-connection://?\"])"
+    },
+    {
+     "query": 18,
+     "client": 2,
+     "began": 1797368260.4536798,
+     "seconds": 41.668494379000094,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 2,
+     "began": 1797368302.1239767,
+     "seconds": 49.188272463999965,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 2,
+     "began": 1797368351.3136206,
+     "seconds": 5.346593358000064,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 2,
+     "began": 1797368356.6614597,
+     "seconds": 1.9384989479999604,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 2,
+     "began": 1797368358.6011531,
+     "seconds": 73.13774430800004,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 2,
+     "began": 1797368431.7401016,
+     "seconds": 27.060073171000113,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 2,
+     "began": 1797368458.8014078,
+     "seconds": 30.098123893999855,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 2,
+     "began": 1797368488.9008348,
+     "seconds": 3.1830240559997947,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 2,
+     "began": 1797368492.0852692,
+     "seconds": 0.8880475700002535,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 2,
+     "began": 1797368492.9746594,
+     "seconds": 38.82150138199995,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 2,
+     "began": 1797368531.7984731,
+     "seconds": 6.540676420000182,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 2,
+     "began": 1797368538.3404605,
+     "seconds": 15.027748255000006,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 2,
+     "began": 1797368553.369408,
+     "seconds": 36.158809591000136,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 2,
+     "began": 1797368589.5296137,
+     "seconds": 2.073993554000026,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 2,
+     "began": 1797368591.6048617,
+     "seconds": 5.801130549000391,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 2,
+     "began": 1797368597.40718,
+     "seconds": 6.526669902000322,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 3,
+     "began": 1797368189.3972652,
+     "seconds": 86.05335259437561,
+     "rows": 0,
+     "error": "InternalError_: [FlightSQL] Query killed because the cluster is out of memory. Please try again in a few minutes. (ResourceExhausted; DoGet: endpoint 0: [uri:\"arrow-flight-reuse-connection://?\"])"
+    },
+    {
+     "query": 22,
+     "client": 3,
+     "began": 1797368275.450635,
+     "seconds": 1.9713535250002678,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 3,
+     "began": 1797368277.4232154,
+     "seconds": 76.94979051500013,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 3,
+     "began": 1797368354.3742273,
+     "seconds": 2.893977178000114,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 3,
+     "began": 1797368357.2696285,
+     "seconds": 9.108218289999968,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 3,
+     "began": 1797368366.3790402,
+     "seconds": 30.986534798999855,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 3,
+     "began": 1797368397.3668616,
+     "seconds": 37.95055083900024,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 3,
+     "began": 1797368435.3186681,
+     "seconds": 5.78784389700013,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 3,
+     "began": 1797368441.1077302,
+     "seconds": 0.9394462850000309,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 3,
+     "began": 1797368442.0484686,
+     "seconds": 5.727339492999818,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 3,
+     "began": 1797368447.7781122,
+     "seconds": 2.116765337999823,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 3,
+     "began": 1797368449.8966303,
+     "seconds": 42.44595615800017,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 3,
+     "began": 1797368492.343829,
+     "seconds": 43.35049792100017,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 3,
+     "began": 1797368535.69554,
+     "seconds": 24.87521176700011,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 3,
+     "began": 1797368560.572018,
+     "seconds": 17.619008523000048,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 3,
+     "began": 1797368578.1922739,
+     "seconds": 7.899094504000004,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 3,
+     "began": 1797368586.0925167,
+     "seconds": 32.13719862400012,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 4,
+     "began": 1797368189.39803,
+     "seconds": 0.9891586530002314,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 4,
+     "began": 1797368190.3955202,
+     "seconds": 2.772554542999842,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 4,
+     "began": 1797368193.1706147,
+     "seconds": 9.61057209899991,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 4,
+     "began": 1797368202.7826247,
+     "seconds": 43.54666353899984,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 4,
+     "began": 1797368246.3311193,
+     "seconds": 33.77962938900009,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 4,
+     "began": 1797368280.1121202,
+     "seconds": 74.40278336300025,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 4,
+     "began": 1797368354.5161738,
+     "seconds": 46.01873330499984,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 4,
+     "began": 1797368400.53631,
+     "seconds": 48.03108429799977,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 4,
+     "began": 1797368448.5687382,
+     "seconds": 2.0405546970000614,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 4,
+     "began": 1797368450.6105943,
+     "seconds": 6.939120565000394,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 4,
+     "began": 1797368457.551009,
+     "seconds": 73.21450774799996,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 4,
+     "began": 1797368530.7667203,
+     "seconds": 29.10334429500017,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 4,
+     "began": 1797368559.8712993,
+     "seconds": 4.296626449000087,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 4,
+     "began": 1797368564.1692924,
+     "seconds": 6.855025271999693,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 4,
+     "began": 1797368571.0255575,
+     "seconds": 5.72866804799969,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 4,
+     "began": 1797368576.7556617,
+     "seconds": 15.152580310999838,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 4,
+     "began": 1797368591.9093876,
+     "seconds": 31.44953623399988,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 5,
+     "began": 1797368189.39856,
+     "seconds": 11.6345496859999,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 5,
+     "began": 1797368201.0459545,
+     "seconds": 30.777579866999986,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 5,
+     "began": 1797368231.8248448,
+     "seconds": 2.441187536000143,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 5,
+     "began": 1797368234.2673666,
+     "seconds": 92.9323554749999,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 5,
+     "began": 1797368327.20092,
+     "seconds": 5.769066718999966,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 5,
+     "began": 1797368332.9712925,
+     "seconds": 40.82981395900015,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 5,
+     "began": 1797368373.8023489,
+     "seconds": 5.446278142999745,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 5,
+     "began": 1797368379.2499182,
+     "seconds": 17.367847456999698,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 5,
+     "began": 1797368396.6190097,
+     "seconds": 69.92098515999987,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 5,
+     "began": 1797368466.5412793,
+     "seconds": 6.576331373999892,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 5,
+     "began": 1797368473.1189876,
+     "seconds": 37.243168120000064,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 5,
+     "began": 1797368510.3638997,
+     "seconds": 0.870125415000075,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 5,
+     "began": 1797368511.2355628,
+     "seconds": 42.75203166300025,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 5,
+     "began": 1797368553.9903367,
+     "seconds": 26.8068299939996,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 5,
+     "began": 1797368580.8003678,
+     "seconds": 2.6904855990001124,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 5,
+     "began": 1797368583.4920616,
+     "seconds": 2.555089728999974,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 5,
+     "began": 1797368586.0482903,
+     "seconds": 33.26277707899999,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 6,
+     "began": 1797368189.3991337,
+     "seconds": 10.992455362999863,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 6,
+     "began": 1797368200.3961816,
+     "seconds": 2.238666833000025,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 6,
+     "began": 1797368202.6361132,
+     "seconds": 26.578492231999917,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 6,
+     "began": 1797368229.215797,
+     "seconds": 38.60586637899996,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 6,
+     "began": 1797368267.8230515,
+     "seconds": 96.89397936599971,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 6,
+     "began": 1797368364.7183182,
+     "seconds": 45.74209437300033,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 6,
+     "began": 1797368410.4618397,
+     "seconds": 6.722994616000051,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 6,
+     "began": 1797368417.1861043,
+     "seconds": 30.50669122299996,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 6,
+     "began": 1797368447.6941764,
+     "seconds": 59.53506185199967,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 6,
+     "began": 1797368507.2306123,
+     "seconds": 39.683130990000336,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 6,
+     "began": 1797368546.9150019,
+     "seconds": 1.9584529869998732,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 6,
+     "began": 1797368548.8747673,
+     "seconds": 0.8797816520000197,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 6,
+     "began": 1797368549.7559004,
+     "seconds": 28.42287887800012,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 6,
+     "began": 1797368578.1811385,
+     "seconds": 3.016003300999728,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 6,
+     "began": 1797368581.1984713,
+     "seconds": 3.298125280000022,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 6,
+     "began": 1797368584.4977176,
+     "seconds": 34.04872508900007,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 6,
+     "began": 1797368618.5476205,
+     "seconds": 3.824466465000114,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 7,
+     "began": 1797368189.4007244,
+     "seconds": 1.8295010440001533,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 7,
+     "began": 1797368191.247993,
+     "seconds": 3.241533557999901,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 7,
+     "began": 1797368194.490761,
+     "seconds": 98.4929994830004,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 7,
+     "began": 1797368292.985151,
+     "seconds": 73.80113901200002,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 7,
+     "began": 1797368366.7875712,
+     "seconds": 2.0656285740001294,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 7,
+     "began": 1797368368.8544111,
+     "seconds": 34.53056307199995,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 7,
+     "began": 1797368403.3861985,
+     "seconds": 6.502561232000062,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 7,
+     "began": 1797368409.8904564,
+     "seconds": 6.633885050000117,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 7,
+     "began": 1797368416.52552,
+     "seconds": 7.657389588000115,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 7,
+     "began": 1797368424.1841948,
+     "seconds": 48.88691473600011,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 7,
+     "began": 1797368473.073007,
+     "seconds": 40.24636139099994,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 7,
+     "began": 1797368513.3206606,
+     "seconds": 26.496452320000117,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 7,
+     "began": 1797368539.8183541,
+     "seconds": 14.365724740000132,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 7,
+     "began": 1797368554.1853163,
+     "seconds": 0.7234204840001439,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 7,
+     "began": 1797368554.9102192,
+     "seconds": 33.12458682799979,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 7,
+     "began": 1797368588.0372386,
+     "seconds": 31.41110856899968,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 7,
+     "began": 1797368619.4501143,
+     "seconds": 6.39462615299999,
+     "rows": 46,
+     "error": null
+    }
+   ],
+   "cpu_s": {
+    "engine": 4737.1310539999995,
+    "provisa": 8.768956000000003,
+    "postgresql": 472.5490340000001,
+    "clickhouse": 754.5608710000001,
+    "client": 1.257954016000042
+   }
+  },
+  {
+   "engine": "trino",
+   "clients": 1,
+   "round": 1,
+   "wall_s": 201.73784117000014,
+   "samples": [
+    {
+     "query": 17,
+     "client": 0,
+     "began": 1797368651.9230213,
+     "seconds": 16.6105520469996,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 0,
+     "began": 1797368668.534869,
+     "seconds": 7.977569228999982,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 0,
+     "began": 1797368676.5136178,
+     "seconds": 16.75807277800004,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 0,
+     "began": 1797368693.272831,
+     "seconds": 5.313199107999935,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 0,
+     "began": 1797368698.5872185,
+     "seconds": 15.060314672999993,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 0,
+     "began": 1797368713.6486425,
+     "seconds": 13.166755268000088,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 0,
+     "began": 1797368726.8165147,
+     "seconds": 0.868614462000096,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 0,
+     "began": 1797368727.686326,
+     "seconds": 2.4704496719996314,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 0,
+     "began": 1797368730.1580198,
+     "seconds": 42.625724485999854,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 0,
+     "began": 1797368772.7849617,
+     "seconds": 1.652513442000327,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 0,
+     "began": 1797368774.438687,
+     "seconds": 19.796919565999815,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 0,
+     "began": 1797368794.2367597,
+     "seconds": 0.2708101829998668,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 0,
+     "began": 1797368794.5090384,
+     "seconds": 2.99464398300006,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 0,
+     "began": 1797368797.5060277,
+     "seconds": 21.728123104000133,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 0,
+     "began": 1797368819.2357001,
+     "seconds": 31.98083335199999,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 0,
+     "began": 1797368851.2177892,
+     "seconds": 1.4748391359999005,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 0,
+     "began": 1797368852.6937647,
+     "seconds": 0.9654280579998158,
+     "rows": 1,
+     "error": null
+    }
+   ],
+   "cpu_s": {
+    "engine": 520.8806079999995,
+    "provisa": 2.539555000000007,
+    "postgresql": 46.8249179999998,
+    "clickhouse": 119.04497500000025,
+    "client": 0.09494028400001753
+   }
+  },
+  {
+   "engine": "trino",
+   "clients": 8,
+   "round": 1,
+   "wall_s": 440.9838415670001,
+   "samples": [
+    {
+     "query": 17,
+     "client": 0,
+     "began": 1797368873.9616222,
+     "seconds": 38.393405707000056,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 0,
+     "began": 1797368912.3587923,
+     "seconds": 15.872760676000325,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 0,
+     "began": 1797368928.232761,
+     "seconds": 34.785614877000626,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 0,
+     "began": 1797368963.0196898,
+     "seconds": 8.048741941000117,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 0,
+     "began": 1797368971.0699034,
+     "seconds": 30.229421809000087,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 0,
+     "began": 1797369001.300787,
+     "seconds": 24.571648509000624,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 0,
+     "began": 1797369025.873665,
+     "seconds": 3.0567981340000188,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 0,
+     "began": 1797369028.9316056,
+     "seconds": 8.690419333000136,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 0,
+     "began": 1797369037.623209,
+     "seconds": 80.28198059499937,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 0,
+     "began": 1797369117.90654,
+     "seconds": 4.9463136509994,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 0,
+     "began": 1797369122.8540728,
+     "seconds": 45.14648474900059,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 0,
+     "began": 1797369168.0017884,
+     "seconds": 0.8420989630003533,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 0,
+     "began": 1797369168.8452659,
+     "seconds": 8.164463437999984,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 0,
+     "began": 1797369177.012351,
+     "seconds": 43.642988585999774,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 0,
+     "began": 1797369220.6569865,
+     "seconds": 71.15683640499992,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 0,
+     "began": 1797369291.8152251,
+     "seconds": 2.320034117999967,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 0,
+     "began": 1797369294.1365788,
+     "seconds": 1.7160597399997641,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 1,
+     "began": 1797368873.9622045,
+     "seconds": 3.572513136999987,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 1,
+     "began": 1797368877.537722,
+     "seconds": 6.418250216999695,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 1,
+     "began": 1797368883.9572132,
+     "seconds": 33.45297079000011,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 1,
+     "began": 1797368917.4114704,
+     "seconds": 47.01517749600043,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 1,
+     "began": 1797368964.4280138,
+     "seconds": 44.876950345000296,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 1,
+     "began": 1797369009.3063343,
+     "seconds": 63.98934000600002,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 1,
+     "began": 1797369073.2969115,
+     "seconds": 26.080987336999897,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 1,
+     "began": 1797369099.3793132,
+     "seconds": 3.3633347860004505,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 1,
+     "began": 1797369102.7438025,
+     "seconds": 2.245309672000076,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 1,
+     "began": 1797369104.9902303,
+     "seconds": 6.529815457000041,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 1,
+     "began": 1797369111.5211337,
+     "seconds": 40.200695525999436,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 1,
+     "began": 1797369151.7229903,
+     "seconds": 35.16895836899948,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 1,
+     "began": 1797369186.8932528,
+     "seconds": 7.382104287999937,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 1,
+     "began": 1797369194.2766683,
+     "seconds": 17.45590070900016,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 1,
+     "began": 1797369211.7343438,
+     "seconds": 4.838330968000264,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 1,
+     "began": 1797369216.573889,
+     "seconds": 89.04212190900034,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 1,
+     "began": 1797369305.6172712,
+     "seconds": 0.3516513370004759,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 2,
+     "began": 1797368873.9627347,
+     "seconds": 6.5036983479999435,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 2,
+     "began": 1797368880.4706538,
+     "seconds": 80.42188367100016,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 2,
+     "began": 1797368960.8937843,
+     "seconds": 5.2805130619999545,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 2,
+     "began": 1797368966.1757088,
+     "seconds": 31.186435059999894,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 2,
+     "began": 1797368997.3639219,
+     "seconds": 36.44686605000061,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 2,
+     "began": 1797369033.8120515,
+     "seconds": 32.379624662000424,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 2,
+     "began": 1797369066.1929045,
+     "seconds": 39.28016743599983,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 2,
+     "began": 1797369105.4743133,
+     "seconds": 71.08470574399962,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 2,
+     "began": 1797369176.5603023,
+     "seconds": 6.87868998399972,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 2,
+     "began": 1797369183.4401546,
+     "seconds": 49.57679933500003,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 2,
+     "began": 1797369233.01812,
+     "seconds": 1.969722114000433,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 2,
+     "began": 1797369234.9891574,
+     "seconds": 3.376253197000551,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 2,
+     "began": 1797369238.366551,
+     "seconds": 0.8826006969993614,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 2,
+     "began": 1797369239.2505252,
+     "seconds": 40.61846226999933,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 2,
+     "began": 1797369279.8713808,
+     "seconds": 2.2091431959997863,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 2,
+     "began": 1797369282.0817792,
+     "seconds": 7.531596040000295,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 2,
+     "began": 1797369289.6145487,
+     "seconds": 20.075897001999692,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 3,
+     "began": 1797368873.9633725,
+     "seconds": 5.124003000999892,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 3,
+     "began": 1797368879.090796,
+     "seconds": 29.533171328999742,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 3,
+     "began": 1797368908.6253045,
+     "seconds": 4.773739129000205,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 3,
+     "began": 1797368913.4002483,
+     "seconds": 68.67213664500014,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 3,
+     "began": 1797368982.0735881,
+     "seconds": 1.9739094349997686,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 3,
+     "began": 1797368984.0487866,
+     "seconds": 47.957057158999305,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 3,
+     "began": 1797369032.0071015,
+     "seconds": 32.43852319399957,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 3,
+     "began": 1797369064.4468052,
+     "seconds": 4.384107670999583,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 3,
+     "began": 1797369068.8322082,
+     "seconds": 0.8642601190003916,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 3,
+     "began": 1797369069.697738,
+     "seconds": 8.154573081999843,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 3,
+     "began": 1797369077.8547058,
+     "seconds": 40.73952732199996,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 3,
+     "began": 1797369118.595451,
+     "seconds": 78.86873304399978,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 3,
+     "began": 1797369197.4653826,
+     "seconds": 3.6505927749994953,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 3,
+     "began": 1797369201.117265,
+     "seconds": 6.843525354000121,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 3,
+     "began": 1797369207.9619856,
+     "seconds": 19.17826860199966,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 3,
+     "began": 1797369227.1419115,
+     "seconds": 46.00877147099982,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 3,
+     "began": 1797369273.152115,
+     "seconds": 37.80129302500063,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 4,
+     "began": 1797368873.964028,
+     "seconds": 32.820784356999866,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 4,
+     "began": 1797368906.7884793,
+     "seconds": 7.371260170999449,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 4,
+     "began": 1797368914.160949,
+     "seconds": 47.933631684999455,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 4,
+     "began": 1797368962.0959811,
+     "seconds": 3.5403717429999233,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 4,
+     "began": 1797368965.6377203,
+     "seconds": 2.870156640999994,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 4,
+     "began": 1797368968.5091732,
+     "seconds": 68.55661178700029,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 4,
+     "began": 1797369037.0671625,
+     "seconds": 83.61740955500045,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 4,
+     "began": 1797369120.6858678,
+     "seconds": 5.368071781999788,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 4,
+     "began": 1797369126.055191,
+     "seconds": 7.073934673000622,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 4,
+     "began": 1797369133.1303089,
+     "seconds": 8.263522809000278,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 4,
+     "began": 1797369141.3950918,
+     "seconds": 26.01211602999956,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 4,
+     "began": 1797369167.4088042,
+     "seconds": 3.4059948249996523,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 4,
+     "began": 1797369170.8160007,
+     "seconds": 53.15999468700011,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 4,
+     "began": 1797369223.9771526,
+     "seconds": 15.091145777999373,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 4,
+     "began": 1797369239.0696366,
+     "seconds": 41.259812391000196,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 4,
+     "began": 1797369280.3306565,
+     "seconds": 1.046460028999718,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 4,
+     "began": 1797369281.3786006,
+     "seconds": 33.56336128699968,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 5,
+     "began": 1797368873.9645112,
+     "seconds": 41.800869089000116,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 5,
+     "began": 1797368915.7674327,
+     "seconds": 37.35131760200056,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 5,
+     "began": 1797368953.1200795,
+     "seconds": 8.550979483999981,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 5,
+     "began": 1797368961.6723633,
+     "seconds": 5.018996458000402,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 5,
+     "began": 1797368966.6932106,
+     "seconds": 68.4118557920001,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 5,
+     "began": 1797369035.1063108,
+     "seconds": 31.982616391999727,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 5,
+     "began": 1797369067.0901911,
+     "seconds": 7.835288915999627,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 5,
+     "began": 1797369074.9267068,
+     "seconds": 46.576665833000334,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 5,
+     "began": 1797369121.5044901,
+     "seconds": 1.361255959999653,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 5,
+     "began": 1797369122.8670993,
+     "seconds": 19.73244745899956,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 5,
+     "began": 1797369142.6018238,
+     "seconds": 2.917638443999749,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 5,
+     "began": 1797369145.5208237,
+     "seconds": 41.97948825200001,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 5,
+     "began": 1797369187.5015836,
+     "seconds": 26.967747857000177,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 5,
+     "began": 1797369214.4704773,
+     "seconds": 1.971922634999828,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 5,
+     "began": 1797369216.443697,
+     "seconds": 1.6946426900003644,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 5,
+     "began": 1797369218.1395192,
+     "seconds": 87.66794906399991,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 5,
+     "began": 1797369305.8086817,
+     "seconds": 3.9514556660005837,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 6,
+     "began": 1797368873.9656374,
+     "seconds": 1.9196365639995747,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 6,
+     "began": 1797368875.8937187,
+     "seconds": 17.04830362499979,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 6,
+     "began": 1797368892.9433408,
+     "seconds": 35.91467034000016,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 6,
+     "began": 1797368928.8592274,
+     "seconds": 82.54323632100022,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 6,
+     "began": 1797369011.4038694,
+     "seconds": 7.518903516000137,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 6,
+     "began": 1797369018.9240284,
+     "seconds": 3.890215315000205,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 6,
+     "began": 1797369022.815305,
+     "seconds": 32.10898880399964,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 6,
+     "began": 1797369054.9254076,
+     "seconds": 7.1880522359997485,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 6,
+     "began": 1797369062.1149864,
+     "seconds": 4.345772017000854,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 6,
+     "began": 1797369066.4624863,
+     "seconds": 3.3635548040001595,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 6,
+     "began": 1797369069.8271801,
+     "seconds": 45.8247376649997,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 6,
+     "began": 1797369115.6531217,
+     "seconds": 0.801235304000329,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 6,
+     "began": 1797369116.455633,
+     "seconds": 30.90303419400061,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 6,
+     "began": 1797369147.3610303,
+     "seconds": 63.539453278999645,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 6,
+     "began": 1797369210.9018502,
+     "seconds": 46.717077205999885,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 6,
+     "began": 1797369257.6201375,
+     "seconds": 6.20864200699998,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 6,
+     "began": 1797369263.8302302,
+     "seconds": 40.964624912000545,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 7,
+     "began": 1797368873.9670072,
+     "seconds": 1.2485480659997847,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 7,
+     "began": 1797368875.2281168,
+     "seconds": 44.014216540000234,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 7,
+     "began": 1797368919.244981,
+     "seconds": 2.7118507499999396,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 7,
+     "began": 1797368921.9580739,
+     "seconds": 70.6391098009999,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 7,
+     "began": 1797368992.5985124,
+     "seconds": 2.6884493009993093,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 7,
+     "began": 1797368995.288439,
+     "seconds": 31.936393822000355,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 7,
+     "began": 1797369027.2259731,
+     "seconds": 26.775563334000253,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 7,
+     "began": 1797369054.002791,
+     "seconds": 7.523552961999485,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 7,
+     "began": 1797369061.527542,
+     "seconds": 2.5623378579994096,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 7,
+     "began": 1797369064.0911033,
+     "seconds": 32.236217929000304,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 7,
+     "began": 1797369096.328518,
+     "seconds": 6.3935516909996295,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 7,
+     "began": 1797369102.7233255,
+     "seconds": 2.22969266400014,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 7,
+     "began": 1797369104.9547565,
+     "seconds": 81.57391189000009,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 7,
+     "began": 1797369186.52983,
+     "seconds": 30.375369305000277,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 7,
+     "began": 1797369216.9064174,
+     "seconds": 47.43265446999976,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 7,
+     "began": 1797369264.3403919,
+     "seconds": 5.891600618999291,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 7,
+     "began": 1797369270.2333784,
+     "seconds": 40.19659965400024,
+     "rows": 1,
+     "error": null
+    }
+   ],
+   "cpu_s": {
+    "engine": 4789.3035770000015,
+    "provisa": 8.054830999999993,
+    "postgresql": 474.1115550000002,
+    "clickhouse": 770.302549,
+    "client": 1.083746194000014
+   }
+  },
+  {
+   "engine": "pg",
+   "clients": 1,
+   "round": 1,
+   "wall_s": 448.94202740000037,
+   "samples": [
+    {
+     "query": 17,
+     "client": 0,
+     "began": 1797369318.6990368,
+     "seconds": 0.9523552910004582,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 0,
+     "began": 1797369319.6527185,
+     "seconds": 19.06786990100045,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 0,
+     "began": 1797369338.7217252,
+     "seconds": 65.7287551469999,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 0,
+     "began": 1797369404.4517083,
+     "seconds": 6.1014169299996865,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 0,
+     "began": 1797369410.5543644,
+     "seconds": 43.52002717399955,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 0,
+     "began": 1797369454.0755558,
+     "seconds": 31.58996547300012,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 0,
+     "began": 1797369485.6667092,
+     "seconds": 0.948162216000128,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 0,
+     "began": 1797369486.616015,
+     "seconds": 152.6679690179999,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 0,
+     "began": 1797369639.2851002,
+     "seconds": 34.896705870000005,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 0,
+     "began": 1797369674.1829715,
+     "seconds": 1.653945198000656,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 0,
+     "began": 1797369675.8380342,
+     "seconds": 36.07484849499997,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 0,
+     "began": 1797369711.9139736,
+     "seconds": 0.24346173200046906,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 0,
+     "began": 1797369712.158752,
+     "seconds": 5.486483847000272,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 0,
+     "began": 1797369717.6475697,
+     "seconds": 34.164419620000444,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 0,
+     "began": 1797369751.8135464,
+     "seconds": 13.286706876000608,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 0,
+     "began": 1797369765.1014102,
+     "seconds": 1.6165123639993908,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 0,
+     "began": 1797369766.7190666,
+     "seconds": 0.9202792879996196,
+     "rows": 1,
+     "error": null
+    }
+   ],
+   "cpu_s": {
+    "engine": 232.32124599999997,
+    "provisa": 4.343506999999988,
+    "postgresql": 74.604288,
+    "clickhouse": 289.23682800000006,
+    "client": 0.17522552000002634
+   }
+  },
+  {
+   "engine": "pg",
+   "clients": 8,
+   "round": 1,
+   "wall_s": 601.7307774810006,
+   "samples": [
+    {
+     "query": 17,
+     "client": 0,
+     "began": 1797369770.8516393,
+     "seconds": 2.4898438509999323,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 0,
+     "began": 1797369773.3462124,
+     "seconds": 21.75250235800013,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 0,
+     "began": 1797369795.099889,
+     "seconds": 86.30210606400033,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 0,
+     "began": 1797369881.4034588,
+     "seconds": 8.85302707199935,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 0,
+     "began": 1797369890.2578652,
+     "seconds": 52.43458355000075,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 0,
+     "began": 1797369942.6938813,
+     "seconds": 40.90061778999916,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 0,
+     "began": 1797369983.5956004,
+     "seconds": 1.2733317969996278,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 0,
+     "began": 1797369984.8700376,
+     "seconds": 161.4239158630371,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 9,
+     "client": 0,
+     "began": 1797370146.2939775,
+     "seconds": 47.12695339400034,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 0,
+     "began": 1797370193.4376268,
+     "seconds": 2.3731935370005885,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 0,
+     "began": 1797370195.812137,
+     "seconds": 39.73822523800027,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 0,
+     "began": 1797370235.5515983,
+     "seconds": 0.3855151450006815,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 0,
+     "began": 1797370235.9384525,
+     "seconds": 5.567997957000443,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 0,
+     "began": 1797370241.5089295,
+     "seconds": 34.800689183999566,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 0,
+     "began": 1797370276.3112798,
+     "seconds": 15.517104904999542,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 0,
+     "began": 1797370291.829645,
+     "seconds": 1.9632179609998275,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 0,
+     "began": 1797370293.7940094,
+     "seconds": 2.0858076539998365,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 1,
+     "began": 1797369770.8522072,
+     "seconds": 3.8746240070004205,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 1,
+     "began": 1797369774.7318592,
+     "seconds": 227.35474630999943,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 1,
+     "began": 1797370002.0877397,
+     "seconds": 53.72052829899985,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 1,
+     "began": 1797370055.8094976,
+     "seconds": 40.51110970100035,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 1,
+     "began": 1797370096.3218687,
+     "seconds": 36.37417378700047,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 1,
+     "began": 1797370132.69711,
+     "seconds": 17.896535672000027,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 1,
+     "began": 1797370150.5948365,
+     "seconds": 47.68142627799989,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 1,
+     "began": 1797370198.2775419,
+     "seconds": 1.9147219919996132,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 1,
+     "began": 1797370200.193622,
+     "seconds": 2.3031307139999626,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 1,
+     "began": 1797370202.498099,
+     "seconds": 8.159550956000203,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 1,
+     "began": 1797370210.658836,
+     "seconds": 1.5976076509996346,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 1,
+     "began": 1797370212.257709,
+     "seconds": 74.64444164700035,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 1,
+     "began": 1797370286.9033918,
+     "seconds": 5.618949611000062,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 1,
+     "began": 1797370292.5235682,
+     "seconds": 22.260224910000034,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 1,
+     "began": 1797370314.7854164,
+     "seconds": 2.243110594999962,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 1,
+     "began": 1797370317.0297706,
+     "seconds": 45.65492553900003,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 1,
+     "began": 1797370362.6858852,
+     "seconds": 0.29752886000005674,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 2,
+     "began": 1797369770.8526525,
+     "seconds": 5.050375595999867,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 2,
+     "began": 1797369775.9072227,
+     "seconds": 46.94688545200006,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 2,
+     "began": 1797369822.8552647,
+     "seconds": 5.566456588999245,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 2,
+     "began": 1797369828.423116,
+     "seconds": 46.71348003300045,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 2,
+     "began": 1797369875.1385264,
+     "seconds": 82.63968595000006,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 2,
+     "began": 1797369957.7794614,
+     "seconds": 50.584636337999655,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 2,
+     "began": 1797370008.3652537,
+     "seconds": 36.76833183200051,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 2,
+     "began": 1797370045.1348033,
+     "seconds": 17.959958052999355,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 2,
+     "began": 1797370063.0959897,
+     "seconds": 8.43478023300031,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 2,
+     "began": 1797370071.5319166,
+     "seconds": 39.38518159500018,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 2,
+     "began": 1797370110.9183733,
+     "seconds": 2.1138438339994536,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 2,
+     "began": 1797370113.033491,
+     "seconds": 2.0461418720005895,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 2,
+     "began": 1797370115.0807605,
+     "seconds": 0.4670145820000471,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 2,
+     "began": 1797370115.549037,
+     "seconds": 1.9184329629997592,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 2,
+     "began": 1797370117.4697871,
+     "seconds": 1.8705002999995486,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 2,
+     "began": 1797370119.341605,
+     "seconds": 26.957593202590942,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 10,
+     "client": 2,
+     "began": 1797370146.2992127,
+     "seconds": 23.575732762999905,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 3,
+     "began": 1797369770.8531728,
+     "seconds": 228.79398403399955,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 3,
+     "began": 1797369999.6519089,
+     "seconds": 41.99251227100012,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 3,
+     "began": 1797370041.6456344,
+     "seconds": 2.2756750159996955,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 3,
+     "began": 1797370043.922457,
+     "seconds": 18.149983383999825,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 3,
+     "began": 1797370062.0735612,
+     "seconds": 2.1380141769996044,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 3,
+     "began": 1797370064.2128148,
+     "seconds": 39.53219376400011,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 3,
+     "began": 1797370103.7460787,
+     "seconds": 50.82863764800004,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 3,
+     "began": 1797370154.575885,
+     "seconds": 3.9994977000005747,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 3,
+     "began": 1797370158.5766504,
+     "seconds": 0.9333360969994828,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 3,
+     "began": 1797370159.5112975,
+     "seconds": 8.343840462999651,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 3,
+     "began": 1797370167.8574886,
+     "seconds": 1.3004198080006972,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 3,
+     "began": 1797370169.15913,
+     "seconds": 49.48020006000024,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 3,
+     "began": 1797370218.6405554,
+     "seconds": 4.033273926999755,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 3,
+     "began": 1797370222.6751382,
+     "seconds": 5.656599670000105,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 3,
+     "began": 1797370228.3328729,
+     "seconds": 21.65438681299929,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 3,
+     "began": 1797370249.989355,
+     "seconds": 36.23962322599982,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 3,
+     "began": 1797370286.2304323,
+     "seconds": 77.47603764500036,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 4,
+     "began": 1797369770.8538272,
+     "seconds": 52.20578124399981,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 4,
+     "began": 1797369823.0623753,
+     "seconds": 8.904324238999834,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 4,
+     "began": 1797369831.967884,
+     "seconds": 38.27547317900007,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 4,
+     "began": 1797369870.244631,
+     "seconds": 1.2373248290004994,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 4,
+     "began": 1797369871.483306,
+     "seconds": 2.4140310599996155,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 4,
+     "began": 1797369873.8988736,
+     "seconds": 20.190589619000093,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 4,
+     "began": 1797369894.0907009,
+     "seconds": 50.50194897500023,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 4,
+     "began": 1797369944.5938015,
+     "seconds": 3.43504308699994,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 4,
+     "began": 1797369948.0300808,
+     "seconds": 198.30934119224548,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 11,
+     "client": 4,
+     "began": 1797370146.3394396,
+     "seconds": 5.9699405159999515,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 4,
+     "began": 1797370152.3154905,
+     "seconds": 46.249873767999816,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 4,
+     "began": 1797370198.5672076,
+     "seconds": 2.265936763999889,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 4,
+     "began": 1797370200.834424,
+     "seconds": 39.52723606100062,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 4,
+     "began": 1797370240.362912,
+     "seconds": 21.315721648999897,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 4,
+     "began": 1797370261.6799116,
+     "seconds": 1.1643114089993105,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 4,
+     "began": 1797370262.845449,
+     "seconds": 0.30813414200019906,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 4,
+     "began": 1797370263.1548417,
+     "seconds": 76.04914843499955,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 5,
+     "began": 1797369770.854528,
+     "seconds": 83.62339528600023,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 5,
+     "began": 1797369854.4942966,
+     "seconds": 1.3012131559999034,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 5,
+     "began": 1797369855.7967405,
+     "seconds": 5.626778619000106,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 5,
+     "began": 1797369861.4247472,
+     "seconds": 2.687514602000192,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 5,
+     "began": 1797369864.114085,
+     "seconds": 20.320881063999877,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 5,
+     "began": 1797369884.4361856,
+     "seconds": 53.20765940399997,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 5,
+     "began": 1797369937.6450984,
+     "seconds": 7.31679459300085,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 5,
+     "began": 1797369944.9630995,
+     "seconds": 40.87780279599974,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 5,
+     "began": 1797369985.8420165,
+     "seconds": 0.3421617559997685,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 5,
+     "began": 1797369986.1854255,
+     "seconds": 22.54700047499955,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 5,
+     "began": 1797370008.734579,
+     "seconds": 1.9723151099997267,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 5,
+     "began": 1797370010.7080774,
+     "seconds": 36.71645678100049,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 5,
+     "began": 1797370047.42561,
+     "seconds": 42.72863331000008,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 5,
+     "began": 1797370090.155395,
+     "seconds": 2.0567077219993735,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 5,
+     "began": 1797370092.2132685,
+     "seconds": 1.3895804180001505,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 5,
+     "began": 1797370093.6039226,
+     "seconds": 42.48246060299971,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 5,
+     "began": 1797370136.087538,
+     "seconds": 229.4287382020002,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 6,
+     "began": 1797369770.8554332,
+     "seconds": 1.80598038899916,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 6,
+     "began": 1797369772.664372,
+     "seconds": 21.833688118000282,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 6,
+     "began": 1797369794.4993198,
+     "seconds": 1.1935941960000491,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 6,
+     "began": 1797369795.694083,
+     "seconds": 51.277098300000034,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 6,
+     "began": 1797369846.9722927,
+     "seconds": 8.76561777400002,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 6,
+     "began": 1797369855.7391894,
+     "seconds": 1.4782053899998573,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 6,
+     "began": 1797369857.2186508,
+     "seconds": 45.69508935600061,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 6,
+     "began": 1797369902.9149108,
+     "seconds": 6.00921919800021,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 6,
+     "began": 1797369908.9253123,
+     "seconds": 2.1509661780000897,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 6,
+     "began": 1797369911.0779295,
+     "seconds": 1.0679693110005246,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 6,
+     "began": 1797369912.1471345,
+     "seconds": 36.30172467800003,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 6,
+     "began": 1797369948.4499948,
+     "seconds": 1.0275178850006341,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 6,
+     "began": 1797369949.478909,
+     "seconds": 50.99537828499979,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 6,
+     "began": 1797370000.477156,
+     "seconds": 18.286010146999615,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 6,
+     "began": 1797370018.7645555,
+     "seconds": 41.46194462800031,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 6,
+     "began": 1797370060.2277174,
+     "seconds": 86.09827828407288,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 18,
+     "client": 6,
+     "began": 1797370146.3260148,
+     "seconds": 79.86163862800004,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 7,
+     "began": 1797369770.8559484,
+     "seconds": 1.5529011329999776,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 7,
+     "began": 1797369772.429934,
+     "seconds": 38.67776846000015,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 7,
+     "began": 1797369811.110225,
+     "seconds": 1.1440112800000861,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 7,
+     "began": 1797369812.2555082,
+     "seconds": 19.812710938000237,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 7,
+     "began": 1797369832.0694983,
+     "seconds": 1.7872015070006455,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 7,
+     "began": 1797369833.8580415,
+     "seconds": 55.541519604000314,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 7,
+     "began": 1797369889.4006908,
+     "seconds": 22.272716388000845,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 7,
+     "began": 1797369911.6747167,
+     "seconds": 8.176050928000222,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 7,
+     "began": 1797369919.851965,
+     "seconds": 2.225057382999694,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 7,
+     "began": 1797369922.078218,
+     "seconds": 82.68915932499931,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 7,
+     "began": 1797370004.7686965,
+     "seconds": 5.602922727000077,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 7,
+     "began": 1797370010.3730328,
+     "seconds": 2.041253265000705,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 7,
+     "began": 1797370012.4160063,
+     "seconds": 48.84216002100038,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 7,
+     "began": 1797370061.2594416,
+     "seconds": 42.62891971699992,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 7,
+     "began": 1797370103.8896317,
+     "seconds": 41.49679809400004,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 7,
+     "began": 1797370145.3876293,
+     "seconds": 226.25785628799986,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 7,
+     "began": 1797370371.6486373,
+     "seconds": 0.9317758899996988,
+     "rows": 1,
+     "error": null
+    }
+   ],
+   "cpu_s": {
+    "engine": 2062.313781,
+    "provisa": 8.166820000000001,
+    "postgresql": 726.5558209999999,
+    "clickhouse": 1898.8838910000004,
+    "client": 1.3906944529999805
+   }
+  },
+  {
+   "engine": "pg",
+   "clients": 1,
+   "round": 2,
+   "wall_s": 438.6213479380003,
+   "samples": [
+    {
+     "query": 9,
+     "client": 0,
+     "began": 1797370376.1388533,
+     "seconds": 32.55970165599956,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 0,
+     "began": 1797370408.6998994,
+     "seconds": 5.558572111000103,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 0,
+     "began": 1797370414.2596035,
+     "seconds": 36.055887215999974,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 0,
+     "began": 1797370450.3171165,
+     "seconds": 18.425248213000486,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 0,
+     "began": 1797370468.7434766,
+     "seconds": 5.286506344999907,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 0,
+     "began": 1797370474.0337255,
+     "seconds": 0.9702628889999687,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 0,
+     "began": 1797370475.0051749,
+     "seconds": 0.8151483250003366,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 0,
+     "began": 1797370475.8213816,
+     "seconds": 41.567982585999744,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 0,
+     "began": 1797370517.390463,
+     "seconds": 0.9050825020003685,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 0,
+     "began": 1797370518.2967203,
+     "seconds": 11.79711258899988,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 0,
+     "began": 1797370530.0949204,
+     "seconds": 1.3916468249999525,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 0,
+     "began": 1797370531.487638,
+     "seconds": 0.23314880999987508,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 0,
+     "began": 1797370531.721929,
+     "seconds": 62.959489902000314,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 0,
+     "began": 1797370594.6837358,
+     "seconds": 31.727419277999616,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 0,
+     "began": 1797370626.4123528,
+     "seconds": 157.01431870100078,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 0,
+     "began": 1797370783.427867,
+     "seconds": 29.72857282700079,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 0,
+     "began": 1797370813.1576118,
+     "seconds": 1.6010770939992653,
+     "rows": 4,
+     "error": null
+    }
+   ],
+   "cpu_s": {
+    "engine": 225.72198600000047,
+    "provisa": 4.19981199999998,
+    "postgresql": 67.53756399999975,
+    "clickhouse": 276.5855300000003,
+    "client": 0.16583526499999834
+   }
+  },
+  {
+   "engine": "pg",
+   "clients": 8,
+   "round": 2,
+   "wall_s": 582.0987536000002,
+   "samples": [
+    {
+     "query": 9,
+     "client": 0,
+     "began": 1797370817.928469,
+     "seconds": 51.02194598500046,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 0,
+     "began": 1797370868.9534464,
+     "seconds": 6.8050435550003385,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 0,
+     "began": 1797370875.7597084,
+     "seconds": 43.5627721489991,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 0,
+     "began": 1797370919.3240867,
+     "seconds": 24.069809876999898,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 0,
+     "began": 1797370943.3950794,
+     "seconds": 8.40502877200015,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 0,
+     "began": 1797370951.8012114,
+     "seconds": 2.967842283999744,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 0,
+     "began": 1797370954.770181,
+     "seconds": 1.3976844840008198,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 0,
+     "began": 1797370956.1690025,
+     "seconds": 51.592944685000475,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 0,
+     "began": 1797371007.7630517,
+     "seconds": 1.4499947509993945,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 0,
+     "began": 1797371009.214307,
+     "seconds": 17.607916152000143,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 0,
+     "began": 1797371026.823307,
+     "seconds": 4.540161455999623,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 0,
+     "began": 1797371031.364661,
+     "seconds": 0.747877582000001,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 0,
+     "began": 1797371032.1137457,
+     "seconds": 84.39714095900035,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 0,
+     "began": 1797371116.5134969,
+     "seconds": 38.02935573200011,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 0,
+     "began": 1797371154.5442154,
+     "seconds": 212.38942177599984,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 0,
+     "began": 1797371366.934848,
+     "seconds": 31.47950483800014,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 0,
+     "began": 1797371398.415453,
+     "seconds": 1.6096655249994,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 1,
+     "began": 1797370817.9290767,
+     "seconds": 3.107214759999806,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 1,
+     "began": 1797370821.0412006,
+     "seconds": 50.56624866599941,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 1,
+     "began": 1797370871.609785,
+     "seconds": 45.591228012999636,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 1,
+     "began": 1797370917.2022235,
+     "seconds": 8.937762690000454,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 1,
+     "began": 1797370926.1412034,
+     "seconds": 2.087936961000196,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 1,
+     "began": 1797370928.230263,
+     "seconds": 36.92671397100003,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 1,
+     "began": 1797370965.1581867,
+     "seconds": 2.0249168749996898,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 1,
+     "began": 1797370967.184291,
+     "seconds": 5.627863687000172,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 1,
+     "began": 1797370972.813249,
+     "seconds": 16.66516666500047,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 1,
+     "began": 1797370989.48018,
+     "seconds": 1.8180051310000636,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 1,
+     "began": 1797370991.2993977,
+     "seconds": 34.526808977127075,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 14,
+     "client": 1,
+     "began": 1797371025.8262224,
+     "seconds": 0.6175899505615234,
+     "rows": 0,
+     "error": "InternalError_: Error ('Connection aborted.', ConnectionResetError(104, 'Connection reset by peer')) executing HTTP request attempt 3 ([internal address])"
+    },
+    {
+     "query": 5,
+     "client": 1,
+     "began": 1797371026.4438326,
+     "seconds": 0.1896815299987793,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 18,
+     "client": 1,
+     "began": 1797371026.633528,
+     "seconds": 85.51076730499972,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 1,
+     "began": 1797371112.1484928,
+     "seconds": 56.95620829900054,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 1,
+     "began": 1797371169.1059809,
+     "seconds": 20.58313253600045,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 1,
+     "began": 1797371189.69027,
+     "seconds": 1.2413134610005727,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 2,
+     "began": 1797370817.929522,
+     "seconds": 2.8659159759999966,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 2,
+     "began": 1797370820.797994,
+     "seconds": 37.31141045000004,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 2,
+     "began": 1797370858.1105287,
+     "seconds": 84.78090788699956,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 2,
+     "began": 1797370942.8926785,
+     "seconds": 2.2602522189999945,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 2,
+     "began": 1797370945.1540296,
+     "seconds": 41.27757765299975,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 2,
+     "began": 1797370986.4327068,
+     "seconds": 46.76039996000054,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 2,
+     "began": 1797371033.19428,
+     "seconds": 206.18600359499942,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 2,
+     "began": 1797371239.3814347,
+     "seconds": 20.170542685999862,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 2,
+     "began": 1797371259.5532331,
+     "seconds": 2.1501662370001213,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 2,
+     "began": 1797371261.7045975,
+     "seconds": 5.497698944000149,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 2,
+     "began": 1797371267.2034855,
+     "seconds": 6.344310423999559,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 2,
+     "began": 1797371273.5494702,
+     "seconds": 1.2564798270004758,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 2,
+     "began": 1797371274.8072863,
+     "seconds": 1.1477157569997871,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 2,
+     "began": 1797371275.9561844,
+     "seconds": 0.3186049849991832,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 2,
+     "began": 1797371276.2761126,
+     "seconds": 13.500244030999966,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 2,
+     "began": 1797371289.7787573,
+     "seconds": 36.07522307399995,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 2,
+     "began": 1797371325.855219,
+     "seconds": 43.02728913899955,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 3,
+     "began": 1797370817.9301944,
+     "seconds": 84.69600724300017,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 3,
+     "began": 1797370902.638129,
+     "seconds": 43.51456860300004,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 3,
+     "began": 1797370946.1539953,
+     "seconds": 5.513268126999719,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 3,
+     "began": 1797370951.6683974,
+     "seconds": 2.0170558789995994,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 3,
+     "began": 1797370953.6871982,
+     "seconds": 72.16448450088501,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 5,
+     "client": 3,
+     "began": 1797371025.8516977,
+     "seconds": 0.21316742897033691,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 9,
+     "client": 3,
+     "began": 1797371026.0648777,
+     "seconds": 0.14792871475219727,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 8,
+     "client": 3,
+     "began": 1797371026.2128193,
+     "seconds": 0.13741230964660645,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 22,
+     "client": 3,
+     "began": 1797371026.350247,
+     "seconds": 4.335445980000259,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 3,
+     "began": 1797371030.6868503,
+     "seconds": 25.07351670299977,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 3,
+     "began": 1797371055.7614663,
+     "seconds": 7.005802050999591,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 3,
+     "began": 1797371062.7684276,
+     "seconds": 3.0277554170006624,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 3,
+     "began": 1797371065.7973251,
+     "seconds": 0.744764108999334,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 3,
+     "began": 1797371066.5433981,
+     "seconds": 41.045039487000395,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 3,
+     "began": 1797371107.59139,
+     "seconds": 1.3988776670003062,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 3,
+     "began": 1797371108.991714,
+     "seconds": 52.99593117600034,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 3,
+     "began": 1797371161.9887893,
+     "seconds": 1.199376017000759,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 4,
+     "began": 1797370817.930739,
+     "seconds": 23.60949914699995,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 4,
+     "began": 1797370841.5496027,
+     "seconds": 89.87529224399987,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 4,
+     "began": 1797370931.4259644,
+     "seconds": 48.190077053000095,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 4,
+     "began": 1797370979.6171713,
+     "seconds": 38.759522393000225,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 4,
+     "began": 1797371018.377814,
+     "seconds": 0.33887912900081574,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 4,
+     "began": 1797371018.718093,
+     "seconds": 2.0622111669999867,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 4,
+     "began": 1797371020.7826912,
+     "seconds": 1.544465480999861,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 4,
+     "began": 1797371022.3283532,
+     "seconds": 3.473177671432495,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 11,
+     "client": 4,
+     "began": 1797371025.8015475,
+     "seconds": 0.21076250076293945,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 1,
+     "client": 4,
+     "began": 1797371026.0123265,
+     "seconds": 0.5954360961914062,
+     "rows": 0,
+     "error": "InternalError_: Error ('Connection aborted.', RemoteDisconnected('Remote end closed connection without response')) executing HTTP request attempt 3 ([internal address])"
+    },
+    {
+     "query": 13,
+     "client": 4,
+     "began": 1797371026.6077812,
+     "seconds": 11.73715820399957,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 4,
+     "began": 1797371038.370456,
+     "seconds": 3.4377465790003043,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 4,
+     "began": 1797371041.8093147,
+     "seconds": 54.2888651559997,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 4,
+     "began": 1797371096.0993133,
+     "seconds": 1.0236232089991972,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 4,
+     "began": 1797371097.1242037,
+     "seconds": 43.67820826100069,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 4,
+     "began": 1797371140.8035357,
+     "seconds": 37.840572553999664,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 4,
+     "began": 1797371178.6453636,
+     "seconds": 21.25054282000019,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 5,
+     "began": 1797370817.9315715,
+     "seconds": 7.7065215519996855,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 5,
+     "began": 1797370825.6462646,
+     "seconds": 0.9299445939996076,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 5,
+     "began": 1797370826.5773847,
+     "seconds": 38.36802339299993,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 5,
+     "began": 1797370864.9474995,
+     "seconds": 1.4006035989996235,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 5,
+     "began": 1797370866.349303,
+     "seconds": 85.48850041800051,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 5,
+     "began": 1797370951.838947,
+     "seconds": 3.407302151999829,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 5,
+     "began": 1797370955.2475355,
+     "seconds": 1.9696428770002967,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 5,
+     "began": 1797370957.2183516,
+     "seconds": 7.8643525110001065,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 5,
+     "began": 1797370965.0838215,
+     "seconds": 60.72467923164368,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 8,
+     "client": 5,
+     "began": 1797371025.8085198,
+     "seconds": 0.22025728225708008,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 9,
+     "client": 5,
+     "began": 1797371026.0287943,
+     "seconds": 0.17658782005310059,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 17,
+     "client": 5,
+     "began": 1797371026.2053978,
+     "seconds": 0.09907841682434082,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 3,
+     "client": 5,
+     "began": 1797371026.3044908,
+     "seconds": 0.45923781394958496,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 10,
+     "client": 5,
+     "began": 1797371026.7637477,
+     "seconds": 24.500385872999686,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 5,
+     "began": 1797371051.2652795,
+     "seconds": 46.59561675199984,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 5,
+     "began": 1797371097.862053,
+     "seconds": 5.91511392800021,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 5,
+     "began": 1797371103.778487,
+     "seconds": 42.89255465899987,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 6,
+     "began": 1797370817.932602,
+     "seconds": 5.675875549999546,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 6,
+     "began": 1797370823.6213222,
+     "seconds": 56.9928472470001,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 6,
+     "began": 1797370880.6159284,
+     "seconds": 22.617784424999627,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 6,
+     "began": 1797370903.2350473,
+     "seconds": 2.0115781240001525,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 6,
+     "began": 1797370905.2479846,
+     "seconds": 2.2355168430003687,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 6,
+     "began": 1797370907.4846091,
+     "seconds": 45.930444917000386,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 6,
+     "began": 1797370953.416175,
+     "seconds": 34.911480902999756,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 6,
+     "began": 1797370988.3287573,
+     "seconds": 39.8169013859997,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 6,
+     "began": 1797371028.1468856,
+     "seconds": 12.540545089999796,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 6,
+     "began": 1797371040.6886342,
+     "seconds": 87.36470148600074,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 6,
+     "began": 1797371128.0544176,
+     "seconds": 48.34019504600019,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 6,
+     "began": 1797371176.3958502,
+     "seconds": 1.4269279489999462,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 6,
+     "began": 1797371177.8239355,
+     "seconds": 16.905206134000764,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 6,
+     "began": 1797371194.7302613,
+     "seconds": 200.02019610500065,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 6,
+     "began": 1797371394.7516391,
+     "seconds": 0.2374301480003851,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 6,
+     "began": 1797371394.9903066,
+     "seconds": 0.9255147109997779,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 6,
+     "began": 1797371395.918108,
+     "seconds": 0.8195740809997005,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 7,
+     "began": 1797370817.9331977,
+     "seconds": 5.643970176000039,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 7,
+     "began": 1797370823.5955594,
+     "seconds": 2.9062888150001527,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 7,
+     "began": 1797370826.5029788,
+     "seconds": 7.8903195360007885,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 7,
+     "began": 1797370834.3943858,
+     "seconds": 24.954979088999607,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 7,
+     "began": 1797370859.3505428,
+     "seconds": 6.3777516229993125,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 7,
+     "began": 1797370865.7295759,
+     "seconds": 0.776529716999903,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 7,
+     "began": 1797370866.5078354,
+     "seconds": 159.36955904960632,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 3,
+     "client": 7,
+     "began": 1797371025.87862,
+     "seconds": 0.37603044509887695,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 7,
+     "client": 7,
+     "began": 1797371026.2546654,
+     "seconds": 0.13989949226379395,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 17,
+     "client": 7,
+     "began": 1797371026.3945804,
+     "seconds": 0.10172653198242188,
+     "rows": 0,
+     "error": "SqlclientUnableToEstablishSqlconnection: pg_clickhouse: communication error: Recv failure: Connection reset by peer"
+    },
+    {
+     "query": 22,
+     "client": 7,
+     "began": 1797371026.4963226,
+     "seconds": 9.029201419999481,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 7,
+     "began": 1797371035.5266068,
+     "seconds": 5.952349444999527,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 7,
+     "began": 1797371041.4801223,
+     "seconds": 50.25265835399932,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 7,
+     "began": 1797371091.7338643,
+     "seconds": 40.71424516799925,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 7,
+     "began": 1797371132.4494598,
+     "seconds": 76.5672706639998,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 7,
+     "began": 1797371209.0180047,
+     "seconds": 14.225290189000589,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 7,
+     "began": 1797371223.2444332,
+     "seconds": 38.09731566699975,
+     "rows": 5,
+     "error": null
+    }
+   ],
+   "cpu_s": {
+    "engine": 1835.006821,
+    "provisa": 7.890162000000004,
+    "postgresql": 637.43192,
+    "clickhouse": 1447.4325059999992,
+    "client": 1.0623574239999698
+   }
+  },
+  {
+   "engine": "trino",
+   "clients": 1,
+   "round": 2,
+   "wall_s": 197.2669315940002,
+   "samples": [
+    {
+     "query": 9,
+     "client": 0,
+     "began": 1797371409.4511683,
+     "seconds": 37.83346701899973,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 0,
+     "began": 1797371447.285959,
+     "seconds": 2.9887170800002423,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 0,
+     "began": 1797371450.2759783,
+     "seconds": 18.636486213000353,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 0,
+     "began": 1797371468.9141154,
+     "seconds": 8.04724934099977,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 0,
+     "began": 1797371476.9626038,
+     "seconds": 5.310397057000046,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 0,
+     "began": 1797371482.2741754,
+     "seconds": 18.159438841000338,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 0,
+     "began": 1797371500.4347825,
+     "seconds": 0.8330877640000836,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 0,
+     "began": 1797371501.269019,
+     "seconds": 16.208841951000068,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 0,
+     "began": 1797371517.478959,
+     "seconds": 1.007679399999688,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 0,
+     "began": 1797371518.4879298,
+     "seconds": 31.969525770000473,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 0,
+     "began": 1797371550.4586108,
+     "seconds": 1.4637227839994011,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 0,
+     "began": 1797371551.923505,
+     "seconds": 0.24588787900029274,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 0,
+     "began": 1797371552.170614,
+     "seconds": 16.795171707999543,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 0,
+     "began": 1797371568.9680948,
+     "seconds": 20.334340303999852,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 0,
+     "began": 1797371589.3036618,
+     "seconds": 2.7711297770001693,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 0,
+     "began": 1797371592.0759883,
+     "seconds": 12.965483252999547,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 0,
+     "began": 1797371605.0426478,
+     "seconds": 1.673824004999915,
+     "rows": 4,
+     "error": null
+    }
+   ],
+   "cpu_s": {
+    "engine": 502.55747500000143,
+    "provisa": 2.4552420000000126,
+    "postgresql": 47.469916999999896,
+    "clickhouse": 107.47061100000064,
+    "client": 0.09570241699998405
+   }
+  },
+  {
+   "engine": "trino",
+   "clients": 8,
+   "round": 2,
+   "wall_s": 436.9570680019997,
+   "samples": [
+    {
+     "query": 9,
+     "client": 0,
+     "began": 1797371627.1069825,
+     "seconds": 83.16160486899935,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 0,
+     "began": 1797371710.2715173,
+     "seconds": 5.519876688000295,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 0,
+     "began": 1797371715.7927575,
+     "seconds": 42.29196542200043,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 0,
+     "began": 1797371758.0864365,
+     "seconds": 15.554827052000292,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 0,
+     "began": 1797371773.64244,
+     "seconds": 7.00246714900004,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 0,
+     "began": 1797371780.6461072,
+     "seconds": 43.94570648300032,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 0,
+     "began": 1797371824.5929134,
+     "seconds": 3.114038687000175,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 0,
+     "began": 1797371827.7082229,
+     "seconds": 36.08607726199989,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 0,
+     "began": 1797371863.7954125,
+     "seconds": 2.8453490820002116,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 0,
+     "began": 1797371866.642057,
+     "seconds": 78.26437323899972,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 0,
+     "began": 1797371944.9075427,
+     "seconds": 2.0758415629998126,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 0,
+     "began": 1797371946.9847186,
+     "seconds": 0.8757104189999154,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 0,
+     "began": 1797371947.861723,
+     "seconds": 31.524554409999837,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 0,
+     "began": 1797371979.388564,
+     "seconds": 46.0150142120001,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 0,
+     "began": 1797372025.4049954,
+     "seconds": 6.259070400999917,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 0,
+     "began": 1797372031.665497,
+     "seconds": 26.647244517000217,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 0,
+     "began": 1797372058.3141797,
+     "seconds": 2.925538417000098,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 1,
+     "began": 1797371627.107643,
+     "seconds": 0.9476707969997733,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 1,
+     "began": 1797371628.0591254,
+     "seconds": 82.84361071700005,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 1,
+     "began": 1797371710.9053273,
+     "seconds": 22.70627798700025,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 1,
+     "began": 1797371733.6129591,
+     "seconds": 7.72661625299952,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 1,
+     "began": 1797371741.3411298,
+     "seconds": 6.1805586809996385,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 1,
+     "began": 1797371747.5228379,
+     "seconds": 42.92646738000076,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 1,
+     "began": 1797371790.4504046,
+     "seconds": 1.8042391459994178,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 1,
+     "began": 1797371792.2560005,
+     "seconds": 10.275738315000126,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 1,
+     "began": 1797371802.5328944,
+     "seconds": 76.4091655000002,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 1,
+     "began": 1797371878.9438064,
+     "seconds": 42.653743624000526,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 1,
+     "began": 1797371921.5988133,
+     "seconds": 7.061596128999554,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 1,
+     "began": 1797371928.6617362,
+     "seconds": 1.7239109140000437,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 1,
+     "began": 1797371930.386879,
+     "seconds": 43.704512326999975,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 1,
+     "began": 1797371974.0925255,
+     "seconds": 33.211377603000074,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 1,
+     "began": 1797372007.305231,
+     "seconds": 31.86489636999977,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 1,
+     "began": 1797372039.1715045,
+     "seconds": 16.239677114999722,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 1,
+     "began": 1797372055.412431,
+     "seconds": 1.612238959000024,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 2,
+     "began": 1797371627.1081095,
+     "seconds": 41.39198431300065,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 2,
+     "began": 1797371668.504507,
+     "seconds": 45.89019285500035,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 2,
+     "began": 1797371714.3959975,
+     "seconds": 31.916259894000177,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 2,
+     "began": 1797371746.3135288,
+     "seconds": 1.7109830819999843,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 2,
+     "began": 1797371748.0257423,
+     "seconds": 27.15402986800018,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 2,
+     "began": 1797371775.1809337,
+     "seconds": 92.56764550699972,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 2,
+     "began": 1797371867.7497911,
+     "seconds": 5.374385727999652,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 2,
+     "began": 1797371873.1254208,
+     "seconds": 20.725327178999578,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 2,
+     "began": 1797371893.8520133,
+     "seconds": 6.818342194000252,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 2,
+     "began": 1797371900.6716537,
+     "seconds": 7.957886503000736,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 2,
+     "began": 1797371908.630745,
+     "seconds": 6.238016223000159,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 2,
+     "began": 1797371914.8705738,
+     "seconds": 3.9406940489998306,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 2,
+     "began": 1797371918.8124187,
+     "seconds": 2.8233349439997255,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 2,
+     "began": 1797371921.6368637,
+     "seconds": 0.8180054390004443,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 2,
+     "began": 1797371922.456196,
+     "seconds": 64.19075952599997,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 2,
+     "began": 1797371986.6494641,
+     "seconds": 48.91041445399969,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 2,
+     "began": 1797372035.5611966,
+     "seconds": 28.500548537000213,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 3,
+     "began": 1797371627.1086419,
+     "seconds": 39.64155478199973,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 3,
+     "began": 1797371666.7572794,
+     "seconds": 26.245961302999604,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 3,
+     "began": 1797371693.0044596,
+     "seconds": 6.55265185799999,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 3,
+     "began": 1797371699.5584435,
+     "seconds": 2.511561287999939,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 3,
+     "began": 1797371702.0716784,
+     "seconds": 9.581595280999863,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 3,
+     "began": 1797371711.6544456,
+     "seconds": 40.1027559310005,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 3,
+     "began": 1797371751.7584233,
+     "seconds": 87.1293192080002,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 3,
+     "began": 1797371838.8890853,
+     "seconds": 78.2874248600001,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 3,
+     "began": 1797371917.1777053,
+     "seconds": 1.8152225369994994,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 3,
+     "began": 1797371918.9941115,
+     "seconds": 18.385587283999484,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 3,
+     "began": 1797371937.3809178,
+     "seconds": 6.591821590000109,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 3,
+     "began": 1797371943.9739633,
+     "seconds": 3.308184708999761,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 3,
+     "began": 1797371947.2835057,
+     "seconds": 0.9821376159998181,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 3,
+     "began": 1797371948.2670088,
+     "seconds": 41.15951371899973,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 3,
+     "began": 1797371989.4288301,
+     "seconds": 37.74974628400014,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 3,
+     "began": 1797372027.179884,
+     "seconds": 31.148750791000566,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 3,
+     "began": 1797372058.3299608,
+     "seconds": 2.2369738739998866,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 4,
+     "began": 1797371627.1092062,
+     "seconds": 68.84341544200015,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 4,
+     "began": 1797371695.9565563,
+     "seconds": 36.21360179600015,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 4,
+     "began": 1797371732.171368,
+     "seconds": 86.65997357200013,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 4,
+     "began": 1797371818.8325617,
+     "seconds": 48.89610434899987,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 4,
+     "began": 1797371867.7298725,
+     "seconds": 0.9332500800001071,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 4,
+     "began": 1797371868.6644578,
+     "seconds": 1.8102477649999855,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 4,
+     "began": 1797371870.4770823,
+     "seconds": 3.7535684309996213,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 4,
+     "began": 1797371874.231909,
+     "seconds": 7.819075604000318,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 4,
+     "began": 1797371882.052138,
+     "seconds": 10.227261343000464,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 4,
+     "began": 1797371892.2806475,
+     "seconds": 6.849048260999552,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 4,
+     "began": 1797371899.131548,
+     "seconds": 6.15609978700013,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 4,
+     "began": 1797371905.2888398,
+     "seconds": 39.915238006000436,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 4,
+     "began": 1797371945.2053099,
+     "seconds": 28.07946722500037,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 4,
+     "began": 1797371973.2860122,
+     "seconds": 1.370215341000403,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 4,
+     "began": 1797371974.657454,
+     "seconds": 27.341870995000136,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 4,
+     "began": 1797372002.000476,
+     "seconds": 44.87004957800036,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 4,
+     "began": 1797372046.8717835,
+     "seconds": 14.337937726999371,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 5,
+     "began": 1797371627.1101341,
+     "seconds": 5.316283063999435,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 5,
+     "began": 1797371632.429846,
+     "seconds": 1.0053470570001082,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 5,
+     "began": 1797371633.4366302,
+     "seconds": 42.47113759599961,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 5,
+     "began": 1797371675.910239,
+     "seconds": 2.0485786970002664,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 5,
+     "began": 1797371677.9601712,
+     "seconds": 37.069428834000064,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 5,
+     "began": 1797371715.0310295,
+     "seconds": 2.5951464330000817,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 5,
+     "began": 1797371717.6274066,
+     "seconds": 2.1062244089998785,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 5,
+     "began": 1797371719.7347791,
+     "seconds": 7.556338476999372,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 5,
+     "began": 1797371727.2925458,
+     "seconds": 5.078599974000099,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 5,
+     "began": 1797371732.372292,
+     "seconds": 66.30296539099982,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 5,
+     "began": 1797371798.6764576,
+     "seconds": 94.65946589000032,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 5,
+     "began": 1797371893.3371408,
+     "seconds": 37.28615013000035,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 5,
+     "began": 1797371930.6245067,
+     "seconds": 30.858480009999766,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 5,
+     "began": 1797371961.4843676,
+     "seconds": 14.337272814000244,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 5,
+     "began": 1797371975.8228817,
+     "seconds": 27.581045730999904,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 5,
+     "began": 1797372003.4051383,
+     "seconds": 8.907062821000181,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 5,
+     "began": 1797372012.313476,
+     "seconds": 46.292225589000736,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 6,
+     "began": 1797371627.111482,
+     "seconds": 8.890418361999764,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 6,
+     "began": 1797371636.0076804,
+     "seconds": 30.986210830000346,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 6,
+     "began": 1797371666.9956124,
+     "seconds": 16.07588420399952,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 6,
+     "began": 1797371683.0728848,
+     "seconds": 1.9057919460001358,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 6,
+     "began": 1797371684.9799867,
+     "seconds": 5.869819326999277,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 6,
+     "began": 1797371690.8510182,
+     "seconds": 28.88430956600041,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 4,
+     "client": 6,
+     "began": 1797371719.7364805,
+     "seconds": 39.11417030800021,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 6,
+     "began": 1797371758.854014,
+     "seconds": 53.140941038000165,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 6,
+     "began": 1797371811.9964619,
+     "seconds": 6.404197787999692,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 6,
+     "began": 1797371818.4018033,
+     "seconds": 34.13152608499968,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 6,
+     "began": 1797371852.5345037,
+     "seconds": 92.49681238899939,
+     "rows": 175,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 6,
+     "began": 1797371945.0326347,
+     "seconds": 4.396740164000221,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 6,
+     "began": 1797371949.43059,
+     "seconds": 64.95231012499971,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 6,
+     "began": 1797372014.3840296,
+     "seconds": 6.508786117999989,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 6,
+     "began": 1797372020.8940315,
+     "seconds": 0.9641299650002111,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 6,
+     "began": 1797372021.8596683,
+     "seconds": 35.6959480280002,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 6,
+     "began": 1797372057.5580611,
+     "seconds": 1.0645891699996355,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 14,
+     "client": 7,
+     "began": 1797371627.1119313,
+     "seconds": 5.14629037099985,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 19,
+     "client": 7,
+     "began": 1797371632.2769344,
+     "seconds": 2.727728892000414,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 13,
+     "client": 7,
+     "began": 1797371635.0060031,
+     "seconds": 8.182371424999474,
+     "rows": 46,
+     "error": null
+    },
+    {
+     "query": 10,
+     "client": 7,
+     "began": 1797371643.189625,
+     "seconds": 17.51992902099937,
+     "rows": 20,
+     "error": null
+    },
+    {
+     "query": 11,
+     "client": 7,
+     "began": 1797371660.710761,
+     "seconds": 5.222847624999304,
+     "rows": 8685,
+     "error": null
+    },
+    {
+     "query": 16,
+     "client": 7,
+     "began": 1797371665.935035,
+     "seconds": 0.8977630990002581,
+     "rows": 27840,
+     "error": null
+    },
+    {
+     "query": 2,
+     "client": 7,
+     "began": 1797371666.834598,
+     "seconds": 5.397594011000365,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 3,
+     "client": 7,
+     "began": 1797371672.2347941,
+     "seconds": 32.96066178899946,
+     "rows": 10,
+     "error": null
+    },
+    {
+     "query": 7,
+     "client": 7,
+     "began": 1797371705.1968586,
+     "seconds": 23.77447987300002,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 17,
+     "client": 7,
+     "began": 1797371728.972554,
+     "seconds": 34.942518044999815,
+     "rows": 1,
+     "error": null
+    },
+    {
+     "query": 22,
+     "client": 7,
+     "began": 1797371763.916366,
+     "seconds": 1.8414999070000704,
+     "rows": 7,
+     "error": null
+    },
+    {
+     "query": 1,
+     "client": 7,
+     "began": 1797371765.7590914,
+     "seconds": 3.711432000000059,
+     "rows": 4,
+     "error": null
+    },
+    {
+     "query": 9,
+     "client": 7,
+     "began": 1797371769.4716961,
+     "seconds": 85.53407001495361,
+     "rows": 0,
+     "error": "InternalError_: [FlightSQL] Query killed because the cluster is out of memory. Please try again in a few minutes. (ResourceExhausted; DoGet: endpoint 0: [uri:\"arrow-flight-reuse-connection://?\"])"
+    },
+    {
+     "query": 4,
+     "client": 7,
+     "began": 1797371855.0057847,
+     "seconds": 51.49526511000022,
+     "rows": 5,
+     "error": null
+    },
+    {
+     "query": 18,
+     "client": 7,
+     "began": 1797371906.502231,
+     "seconds": 40.1303349180007,
+     "rows": 100,
+     "error": null
+    },
+    {
+     "query": 8,
+     "client": 7,
+     "began": 1797371946.6338809,
+     "seconds": 65.23555243400006,
+     "rows": 2,
+     "error": null
+    },
+    {
+     "query": 5,
+     "client": 7,
+     "began": 1797372011.8706882,
+     "seconds": 46.467503363000105,
+     "rows": 5,
+     "error": null
+    }
+   ],
+   "cpu_s": {
+    "engine": 4806.993555999999,
+    "provisa": 8.589667999999989,
+    "postgresql": 460.81842400000005,
+    "clickhouse": 736.3339370000012,
+    "client": 0.9694905929999891
+   }
+  }
+ ],
+ "skipped": [],
+ "facts": {
+  "cpu_model": "Intel(R) Xeon(R) CPU @ 2.80GHz",
+  "logical_cpus": 32,
+  "plan": {
+   "system": [
+    0,
+    16
+   ],
+   "postgresql": [
+    1,
+    2,
+    3,
+    17,
+    18,
+    19
+   ],
+   "clickhouse": [
+    4,
+    5,
+    6,
+    20,
+    21,
+    22
+   ],
+   "engine": [
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28
+   ],
+   "provisa": [
+    13,
+    14,
+    29,
+    30
+   ],
+   "harness": [
+    15,
+    31
+   ]
+  },
+  "placement": {
+   "postgresql": "1,2,3,17,18,19",
+   "clickhouse": "4,5,6,20,21,22",
+   "engine-pg": "7,8,9,10,11,12,23,24,25,26,27,28",
+   "trino": "7,8,9,10,11,12,23,24,25,26,27,28",
+   "zaychik": "7,8,9,10,11,12,23,24,25,26,27,28"
+  },
+  "provisa_processes": {
+   "pg": {
+    "114992": "13,14,29,30"
+   },
+   "trino": {
+    "79905": "13,14,29,30"
+   }
+  },
+  "harness": "15,31",
+  "commit": "2de0c08827571b71e297a15be9c5ec2c6cad03e1",
+  "provisa_starts": 2
+ }
+}

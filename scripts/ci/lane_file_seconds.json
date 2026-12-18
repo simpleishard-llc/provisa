@@ -185,6 +185,7 @@
   "tests/integration/test_dq_registration_path.py": 4.8,
   "tests/integration/test_dq_scan_history_e2e.py": 57.4,
   "tests/integration/test_sap_sandbox_e2e.py": 0.0,
+  "tests/integration/test_statement_shape_on_postgres.py": 20.0,
   "tests/integration/test_with_statements_every_transport.py": 45.0,
   "tests/integration/test_withdrawn_e2e.py": 410.0,
   "tests/integration/test_wikidata_live.py": 120.0,
@@ -424,6 +425,7 @@
   "tests/integration/test_mutations.py": 0.1,
   "tests/integration/test_mv_refresh_lineage_native_e2e.py": 0.0,
   "tests/integration/test_my_invites.py": 0.5,
+  "tests/integration/test_mysql_rust_driver.py": 240.0,
   "tests/integration/test_org_join_request_table.py": 1.0,
   "tests/integration/test_native_json_postgres.py": 0.2,
   "tests/integration/test_graphql_hasura_operators_pg.py": 1.0,
@@ -549,6 +551,7 @@
   "tests/integration/test_raw_sql_response_cache_e2e.py": 48.8,
   "tests/integration/test_raw_sql_response_cache_passthrough_e2e.py": 13.7,
   "tests/integration/test_rdf_export_graph_store.py": 45.0,
+  "tests/integration/test_rebuilt_model_memory.py": 742.3,
   "tests/integration/test_redeem_invite.py": 1.5,
   "tests/integration/test_redirect_bucket_first_redirect_e2e.py": 29.1,
   "tests/integration/test_redirect_encryption_minio.py": 0.1,
@@ -696,6 +699,7 @@
   "tests/integration/test_trace_detail_span_count_e2e.py": 120.8,
   "tests/integration/test_trace_scope_e2e.py": 222.9,
   "tests/integration/test_transform_view_reader_rules_e2e.py": 60.0,
+  "tests/integration/test_trigger_load_api.py": 30.0,
   "tests/integration/test_triggers_on_change_e2e.py": 30.9,
   "tests/integration/test_trino_arrow_parity.py": 30.0,
   "tests/integration/test_trino_clickhouse_catalog_e2e.py": 20.5,
@@ -891,6 +895,7 @@
   "tests/integration/test_demo_stores_kafka_probe.py": 0.0,
   "tests/integration/test_sandbox_supervised.py": 0.0,
   "tests/integration/test_quantified_comparisons_e2e.py": 60.0,
-  "tests/integration/test_sandbox_child_rss.py": 60.0
+  "tests/integration/test_sandbox_child_rss.py": 60.0,
+  "tests/integration/test_node_failover.py": 150.0
  }
 }

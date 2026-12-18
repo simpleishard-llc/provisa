@@ -66,6 +66,7 @@
     "loadError": "グラフを読み込めませんでした: {{error}}",
     "zoomTo": "ズーム",
     "openInErd": "ERDで開く",
+    "lineage": "リネージ",
     "edge_column_lineage": "列に供給",
     "preset_taxonomy": "タクソノミー",
     "layer_domains": "ドメイン",

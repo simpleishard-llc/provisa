@@ -815,6 +815,13 @@
        }
       },
       {
+       "name": "passesThrough",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Boolean"
+       }
+      },
+      {
        "name": "profiledTableId",
        "type": {
         "kind": "SCALAR",
@@ -1359,6 +1366,13 @@
       },
       {
        "name": "parameterRequiredBySteward",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Boolean"
+       }
+      },
+      {
+       "name": "passesThrough",
        "type": {
         "kind": "SCALAR",
         "name": "Boolean"

@@ -26,6 +26,7 @@ from sqlalchemy import func, insert, select
 from provisa.api.errors import ApiError
 from provisa.auth.scram_store import write_verifier
 from provisa.core.schema_admin import local_users
+from provisa.security.redaction import note_live_credential
 
 from provisa.core.demo import is_demo as _is_demo
 
@@ -33,6 +34,11 @@ if TYPE_CHECKING:
     from provisa.core.database import Database
 
 router = APIRouter(prefix="/setup", tags=["setup"])
+
+
+def _signing_key() -> str:
+    """A new key the browser sessions are signed with."""
+    return note_live_credential("session_key", secrets.token_urlsafe(48), platform=True)
 
 
 def _superuser_section() -> dict[str, str]:
@@ -151,7 +157,7 @@ def _idp_config_update(provider: str) -> tuple[dict, bool] | None:
         # external IdP before this existed has no jwt_secret, and the break-glass browser
         # sign-in refuses to issue a session without one.
         if "jwt_secret" not in cfg["auth"]:
-            cfg["auth"]["jwt_secret"] = secrets.token_urlsafe(48)
+            cfg["auth"]["jwt_secret"] = _signing_key()
             changed = True
         return (cfg, False) if changed else None
 
@@ -189,7 +195,7 @@ def _idp_config_update(provider: str) -> tuple[dict, bool] | None:
     # and without a secret the browser's /auth/login answers 503. REQ-1472: written for every
     # provider, not just basic, because the break-glass browser session signs with the same key
     # and an external-IdP deployment is exactly where that sign-in is needed.
-    auth_section["jwt_secret"] = secrets.token_urlsafe(48)
+    auth_section["jwt_secret"] = _signing_key()
 
     cfg["auth"] = auth_section
     # multitenancy is a top-level config field (models.py), not part of the auth section.
@@ -544,7 +550,7 @@ async def run_setup(body: SetupRequest):  # REQ-120, REQ-121, REQ-124, REQ-125, 
         # REQ-124: the browser exchanges its password for a signed session token at
         # /auth/login, so the basic provider needs a signing key from the moment setup
         # writes the config — otherwise the first sign-in from the UI answers 503.
-        auth_section["jwt_secret"] = secrets.token_urlsafe(48)
+        auth_section["jwt_secret"] = _signing_key()
 
     elif body.provider == "firebase":
         project_id = body.firebase_project_id or os.environ.get("FIREBASE_PROJECT_ID", "")

@@ -29,6 +29,8 @@ import { WhatsNewModal } from "./WhatsNewModal";
 import { RELEASE_NOTES } from "../lib/releaseNotes";
 import { useDomainFilter } from "../context/DomainFilterContext";
 import { NavBarDomainList } from "./NavBarDomainList";
+import { hidesSystemDomains } from "./systemDomainsHidden";
+import { isInternalDomain } from "../lib/internalDomains";
 import { useTechnicalScope } from "../hooks/useTagQueries";
 import { useAuth } from "../context/AuthContext";
 import { signOut } from "../lib/session";
@@ -194,7 +196,13 @@ export function NavBar() {
   // the whole System group.
   const onContextPage = location.pathname.startsWith("/context/");
   const { technicalScope, loaded: technicalLoaded } = useTechnicalScope(onContextPage);
-  const inOntology = (d: string) => technicalLoaded && !technicalScope.domains.includes(d);
+  // REQ-2277 (amended 2026-12-16): the Context pages that hide the system domains list no System
+  // group either; Entities keeps it, its data being the Entities domain's.
+  const systemHidden = hidesSystemDomains(location.pathname);
+  const inOntology = (d: string) =>
+    technicalLoaded &&
+    !technicalScope.domains.includes(d) &&
+    !(systemHidden && isInternalDomain(d));
   const offered = onProductsPage ? productDomains : roleDomains;
   const domains = onContextPage ? offered.filter(inOntology) : offered;
   // The domain mode could not be read: no menu, and each page the menu narrows says why. The bar is

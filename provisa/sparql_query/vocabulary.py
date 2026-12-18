@@ -48,7 +48,7 @@ the label map built for it, so a class or predicate the role cannot read is not 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
@@ -400,6 +400,14 @@ def _props_by_column(nm) -> dict[str, str]:
     return out
 
 
+def property_terms_of(terms: Iterable[str], class_names: Collection[str]) -> tuple[str, ...]:
+    """The terms a column is published under: those it is bound to that are no Class term.
+    REQ-2163 (amended 2026-12-17): a column grounded to an entity's Class term as its name or
+    identifier (REQ-2281) keeps its own property IRI, so a Class term's IRI names the class alone
+    and is never also a property; only a plain term's binding takes the term's IRI."""
+    return tuple(t for t in terms if t not in class_names)
+
+
 def grounding_from_refs(
     lm: CypherLabelMap,
     table_terms: dict[int, str],
@@ -419,15 +427,17 @@ def grounding_from_refs(
     labels_of_table: dict[int, list[str]] = defaultdict(list)
     for label, nm in lm.nodes.items():
         labels_of_table[nm.table_id].append(label)
+    class_names = set(table_terms.values())
     for label, nm in lm.nodes.items():
         if nm.table_id in table_terms:
             class_terms[label] = table_terms[nm.table_id]
         by_column = _props_by_column(nm)
         for (table_id, column), terms in column_terms.items():
-            if table_id == nm.table_id and column in by_column:
+            kept = property_terms_of(terms, class_names)
+            if table_id == nm.table_id and column in by_column and kept:
                 prop = by_column[column]
-                property_terms[(label, prop)] = tuple(terms)
-                for term in terms:
+                property_terms[(label, prop)] = kept
+                for term in kept:
                     if term in object_terms:
                         # An object property's every bound column is such a key (_axioms).
                         objects[(label, prop, term)] = tuple(

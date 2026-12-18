@@ -722,7 +722,9 @@ mod here {
                 .is_some_and(|ask| self.0.holds(&ask, role.or(ask.roles).unwrap_or_default()))
         }
 
-        #[pyo3(signature = (adapter, headers, body, role, bound, fields, *, epochs, source_id, pool, role_limit_ms, record, queue, trace))]
+        /// `valid_until`: seconds since the epoch at which the plan is not served any more (the
+        /// first replica it reads that its age makes stale for the reader); None: never.
+        #[pyo3(signature = (adapter, headers, body, role, bound, fields, *, epochs, source_id, pool, valid_until, role_limit_ms, record, queue, trace))]
         #[allow(clippy::too_many_arguments)]
         fn keep(
             &self,
@@ -736,6 +738,7 @@ mod here {
             epochs: &PyEpochs,
             source_id: &str,
             pool: &str,
+            valid_until: Option<f64>,
             role_limit_ms: Option<u64>,
             record: Option<Py<PyAny>>,
             queue: &PyQueue,
@@ -767,9 +770,12 @@ mod here {
                     })
                 })
                 .collect::<PyResult<_>>()?;
+            let valid_until = valid_until
+                .map(|at| seconds("valid_until", at.max(0.0)).map(|since| UNIX_EPOCH + since))
+                .transpose()?;
             let plan = Kept {
                 epochs: epochs.0.clone(),
-                valid_until: None,
+                valid_until,
                 destination: Destination { source_id: source_id.into(), pool: pool.into() },
                 role_limit_ms,
                 served: Served {

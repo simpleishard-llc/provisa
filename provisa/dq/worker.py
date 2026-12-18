@@ -72,6 +72,10 @@ def _configure_logging() -> None:
         root.removeHandler(handler)
     root.addHandler(logging.StreamHandler(stream=sys.stderr))
     root.setLevel(logging.WARNING)
+    # REQ-2087: what this process writes is redacted as the server's is; the server reports it.
+    from provisa.observability.redaction_otel import install_on_every_handler
+
+    install_on_every_handler()
 
 
 class DQChecker(ABC):  # REQ-1443
@@ -103,6 +107,9 @@ def main(argv: list[str]) -> int:
     _configure_logging()
     with open(argv[1], encoding="utf-8") as f:
         payload = json.load(f)
+    from provisa.core.secrets import note_entered
+
+    note_entered(payload["connection"], stored=True)
     checker = payload["checker"]
     # Built fresh per call (not module-level) so a monkeypatched run_soda/run_gx is picked up —
     # SodaChecker/GreatExpectationsChecker look the module-level function up by name at call time.
