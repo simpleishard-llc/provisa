@@ -58,10 +58,13 @@ from typing import Any
 import httpx
 import pytest
 
-from tests.integration import mcp_pin
 from tests.integration.mcp_pin import principal_env, seat_principal
 from provisa.core.port_lease import lease_ports
-from tests.smoke.installed_config import installed_files_dir, write_installed_smoke_config
+from tests.smoke.installed_config import (
+    installed_files_dir,
+    stage_mcp_pin,
+    write_installed_smoke_config,
+)
 from tests.workflow_log import masked
 
 pytestmark = [pytest.mark.isolated]
@@ -599,15 +602,13 @@ def _installed_instance() -> Iterator[Instance]:
             if line and not line.startswith("#")
         )
         database_url = installed_env["PLATFORM_DATABASE_URL"]
-        pin = root / "mcp_pin.py"
-        shutil.copy(Path(mcp_pin.__file__), pin)
-        pin.chmod(0o644)
+        stage_mcp_pin(root)
         _as_service(
             install,
             [
                 "-c",
-                "import sys; sys.path.insert(0, sys.argv[1]); import mcp_pin; "
-                "mcp_pin.seat_principal(sys.argv[2])",
+                "import sys; sys.path.insert(0, sys.argv[1]); "
+                "from tests.integration import mcp_pin; mcp_pin.seat_principal(sys.argv[2])",
                 str(root),
                 database_url,
             ],
