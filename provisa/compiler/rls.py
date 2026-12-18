@@ -58,7 +58,7 @@ class AnyCaseNames(dict[str, str]):  # REQ-263
     alias), which the published-name lowering renames to it -- in lower case, to the stored name.
     A name matches in any letter case."""
 
-    def __contains__(self, name: object) -> bool:
+    def __contains__(self, name: object) -> bool:  # object-ok: Container protocol signature
         return isinstance(name, str) and super().__contains__(name.lower())
 
     def stored(self, name: str) -> str | None:
@@ -671,12 +671,35 @@ def qualified_filter(
         )
         raise RuleNameUnanswered(f"Row rule: {problem}{advice}")
     _refuse_open_names(pred, alias, row, columns_of, model_only, answers_of)
+    _qualify_row_names(pred, alias)
     for column in pred.find_all(exp.Column):
         if column.find_ancestor(exp.Query) is not None:
             column.meta[RULE_NAME_AS_JUDGED] = True
     if column_types:
         cast_session_terms(pred, column_types)
     return pred
+
+
+def _qualify_row_names(pred: Rule, alias: str) -> None:  # REQ-039, REQ-263, REQ-1942
+    """Each bare name inside a subquery of ``pred`` that its guard judged the row's
+    (:data:`RULE_ROW_NAME`), qualified by ``alias``, the relation the rule is applied over, IN
+    PLACE: on every route (the row's read, a change log's version, a member flag, a faked
+    projection, a write). Bare, the engine would read it of the nearest relation holding the name,
+    so where the row's relation lacks it (a change log created before the column was registered)
+    the statement around the rule would answer it. Qualified, a relation lacking it is refused by
+    the engine, and nothing else is read in its place. Refused (:class:`RuleNameUnanswered`) where
+    a relation of the rule around the name goes by ``alias`` itself: there ``alias`` names that
+    relation, not the row."""
+    for column in pred.find_all(exp.Column):
+        if not column.meta.get(RULE_ROW_NAME):
+            continue
+        if any(relation_name(item) == alias for item in relations_around(column)):
+            raise RuleNameUnanswered(
+                f"Row rule: {_said(column)!r} is the row's column, but a relation the rule reads "
+                f"goes by {alias!r}, the name the row is read under, so the row cannot be named "
+                "inside it. Read the table under another alias"
+            )
+        column.set("table", exp.to_identifier(alias, quoted=True))
 
 
 def _qualify_filter(

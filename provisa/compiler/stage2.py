@@ -20,7 +20,6 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import (
     RULE_NAME_AS_JUDGED,
-    RULE_ROW_NAME,
     ctes_read,
     is_write_target,
     keep_reads,
@@ -1472,17 +1471,14 @@ def _row_rule_reads_stored(
     about to be read through a derived table (:func:`_read_stored`) -- to a column of the row,
     read of that derived table by the name it exposes, IN PLACE.
 
-    The rule names the row's columns by their stored names: qualified (by ``alias``, as
-    rls.qualified_filter qualifies the rule's bare columns and those it qualifies by its table's
-    name) or, inside a subquery of the rule, bare, a name its guard judged the row's
-    (:data:`RULE_ROW_NAME`). The derived table exposes each column by the name the levels above
-    read it by (the SQL convention's), so a stored name that differs would name nothing there:
-    qualified, the engine refuses every read; bare, it is read past the derived table, of the
-    statement around the governed relation. Each is named as the derived table exposes it, and a
-    bare one qualified by the row's relation (:data:`SOURCE_NAME`, at every level of the chain,
-    which no relation of the rule's goes by): the row's column, on every level whose rule reads
-    the row here. A column of a subquery keeps its mark (RULE_NAME_AS_JUDGED), so the lowering
-    leaves the name as given."""
+    The rule names the row's columns by their stored names, each qualified by ``alias``
+    (rls.qualified_filter qualifies the rule's bare columns, those it qualifies by its table's
+    name, and each bare one inside a subquery of the rule its guard judged the row's). The derived
+    table exposes each column by the name the levels above read it by (the SQL convention's), so
+    a stored name that differs would name nothing there and the engine would refuse every read.
+    Each is named as the derived table exposes it: the row's column, on every level whose rule
+    reads the row here. A column of a subquery keeps its mark (RULE_NAME_AS_JUDGED), so the
+    lowering leaves the name as given."""
     from provisa.compiler.naming import apply_sql_name
 
     holder = node.find_ancestor(exp.Select)
@@ -1492,17 +1488,12 @@ def _row_rule_reads_stored(
     for column in holder.find_all(exp.Column):
         if not isinstance(column.this, exp.Identifier):
             continue
-        qualifier = column.args.get("table")
-        if qualifier is not None:
-            if column.args.get("db") or column.args.get("catalog") or column.table != alias:
-                continue
-        elif not column.meta.get(RULE_ROW_NAME):
+        if column.args.get("db") or column.args.get("catalog") or column.table != alias:
             continue
         name = exposed.get(column.name)
-        if name is None or (qualifier is not None and name == column.name):
+        if name is None or name == column.name:
             continue
         column.set("this", exp.to_identifier(name, quoted=True))
-        column.set("table", exp.to_identifier(alias, quoted=True))
 
 
 def _same_table(node: exp.Table, tbl: exp.Table) -> bool:
