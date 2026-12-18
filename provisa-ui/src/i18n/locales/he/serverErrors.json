@@ -1135,6 +1135,11 @@
       "role_required": "ציינו את התפקיד שבו ייקראו הפרסומים",
       "sign_in_required": "היכנסו כדי להשתמש בערוצים",
       "statement_required": "פרסום כולל את המשפט שהריץ"
+    },
+    "reference_library": {
+      "collection_in_use": "התיקייה או המאגר {{collection}} בשימוש על ידי {{names}}",
+      "collection_not_found": "בספריית העיון אין תיקייה או מאגר {{collection}}",
+      "scan_running": "{{title}} נסרק כעת; סרקו אותו מחדש לאחר שהסריקה תסתיים"
     }
   }
 }
