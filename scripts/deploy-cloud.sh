@@ -1234,7 +1234,10 @@ push_mail_env() {
   if [ "$key" = "$want_key" ]; then
     echo "== mail key: up to date"
   else
-    echo "== mail key: ${key:+<stale>}${key:-<unset>} -> <set>"
+    # Only whether the node had a key: ${key:-<unset>} printed the old key in full (2026-12-18).
+    local was="<unset>"
+    [ -z "$key" ] || was="<stale>"
+    echo "== mail key: $was -> <set>"
     set_node_env PROVISA_EMAIL_API_KEY "$want_key"
     changed=1
   fi
