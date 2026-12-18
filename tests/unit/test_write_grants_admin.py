@@ -75,6 +75,14 @@ async def plane(monkeypatch, control_plane) -> Database:
         rebuilds.append(1)
 
     monkeypatch.setattr(appmod.state, "tenant_db", db, raising=False)
+    # A request is served after a role build, which leaves its inputs: the org's naming among them
+    # (a grant's predicate is validated under it, compiler.rls_validate.RuleNaming).
+    monkeypatch.setattr(
+        appmod.state,
+        "role_build_inputs",
+        {"withdrawn_tables": [], "naming_rules": [], "domains": [], "domain_prefix": False},
+        raising=False,
+    )
     monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
     db.rebuilds = rebuilds  # type: ignore[attr-defined]

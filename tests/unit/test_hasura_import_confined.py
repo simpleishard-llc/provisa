@@ -203,7 +203,7 @@ def test_exists_table_names_are_identifiers() -> None:
 
 def test_relationship_names_are_identifiers() -> None:
     def relations(table: str, name: str) -> Hop | None:
-        return Hop("s.orders", [("id", "cust id")]) if name == "orders" else None
+        return Hop("orders", [("id", "cust id")], "s") if name == "orders" else None
 
     rule = bool_expr_to_sql({"orders": {"total": {"_gt": 5}}}, table="s.c", relations=relations)
     tree = _parsed(rule)

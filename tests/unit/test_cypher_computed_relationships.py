@@ -96,7 +96,12 @@ def _model(kind: str):
         )
     }
     gov = GovernanceContext()
-    gov.table_map = {f"public.{n}": tid for n, (tid, _) in _COLUMNS.items()}
+    # As governance holds it (stage2.context_relation_names): physical schema.table and catalog-physical.
+    gov.table_map = {
+        f"{prefix}{n}": tid
+        for n, (tid, _) in _COLUMNS.items()
+        for prefix in ("public.", "pg.public.")
+    }
     gov.all_columns = {tid: [(c, "varchar") for c in cols] for _, (tid, cols) in _COLUMNS.items()}
     nodes = {
         name.capitalize(): NodeMapping(

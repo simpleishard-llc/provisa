@@ -27,6 +27,7 @@ import pytest
 import sqlglot
 
 from provisa.api.role_surface import RoleSurface
+from provisa.compiler.stage2 import GovernanceContext
 from provisa.executor.result import QueryResult
 from provisa.pgwire import _pipeline
 from provisa.mv.time_travel import Travel
@@ -42,11 +43,12 @@ _UPSERT = (
 
 def _governed(sql: str = _UPSERT, table_ids=(1, 2), embed=None):
     ctx = SimpleNamespace(
+        registry=(),  # CompilationContext.registry: no table beyond the role's
         tables={
             "docs": SimpleNamespace(table_id=1, source_id="qdrant"),
             "tickets": SimpleNamespace(table_id=2, source_id="pg"),
             "notes": SimpleNamespace(table_id=3, source_id="qdrant"),
-        }
+        },
     )
     import sqlglot
 
@@ -55,7 +57,7 @@ def _governed(sql: str = _UPSERT, table_ids=(1, 2), embed=None):
         role_id="steward",
         role=None,
         ctx=ctx,
-        gov_ctx=SimpleNamespace(),
+        gov_ctx=GovernanceContext(),
         comment_params=None,
         parsed=sqlglot.parse_one(sql, read="postgres"),
         metric_semantic_sql=None,

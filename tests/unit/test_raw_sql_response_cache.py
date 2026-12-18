@@ -71,7 +71,8 @@ def _ctx() -> SimpleNamespace:
         tables={
             "a": SimpleNamespace(table_id=7, source_id="pg"),
             "b": SimpleNamespace(table_id=8, source_id="ch"),
-        }
+        },
+        registry=(),  # every registered table is served (CompilationContext.registry)
     )
 
 
@@ -96,6 +97,9 @@ def _plan(sql: str = "SELECT id, amount, ts FROM t", *, params=None, role="analy
         audit=audit,
         role_id=role,
         table_ids=(7, 8),
+        read_table_ids=kw.pop("read_table_ids", (7, 8)),
+        # As the planner sets it on an opted-in read: every table it reads (_pipeline._kept_by).
+        cache_table_ids=kw.pop("cache_table_ids", (7, 8)),
         ctx=kw.pop("ctx", None) or _ctx(),  # as the pipeline plans: its request's own context
         response_cacheable=kw.pop("response_cacheable", True),
         cache_opt_in=kw.pop("cache_opt_in", True),  # REQ-544 (amended): opted-in reads

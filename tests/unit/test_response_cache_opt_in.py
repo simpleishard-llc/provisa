@@ -102,7 +102,10 @@ def test_opt_in_ttl_is_gated_by_the_operator():
 
 
 #: The context the plan is built on and the state serves.
-_CTX = SimpleNamespace(tables={"t": SimpleNamespace(table_id=7, source_id="pg")})
+_CTX = SimpleNamespace(
+    tables={"t": SimpleNamespace(table_id=7, source_id="pg")},
+    registry=(),  # every registered table is served (CompilationContext.registry)
+)
 
 
 def _plan(**kw) -> _Plan:
@@ -125,6 +128,9 @@ def _plan(**kw) -> _Plan:
         audit=audit,
         role_id="analyst",
         table_ids=(7,),
+        read_table_ids=(7,),
+        # As the planner sets it: every table an opted-in read reads (_pipeline._kept_by).
+        cache_table_ids=(7,) if kw.get("cache_opt_in") else None,
         response_cacheable=True,
         ctx=_CTX,
         **kw,

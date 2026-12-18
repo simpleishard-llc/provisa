@@ -319,6 +319,7 @@ def test_a_session_on_utc_keeps_the_entry_every_other_surface_writes():
 
 def _plan(zone: str | None) -> _pipeline._Plan:
     return _pipeline._Plan(
+        read_table_ids=(),
         route=None,
         sql=_TEXT,
         source_id=None,

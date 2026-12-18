@@ -469,8 +469,9 @@ def _reader_filter(
 ) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     """The reader's row ``rule`` on the input read as ``alias``, read over the stored table
     (under ``held``)'s kept columns of it."""
-    from provisa.compiler.rls import cast_session_terms  # noqa: PLC0415
+    from provisa.compiler.rls import cast_session_terms, refuse_unresolved_tables  # noqa: PLC0415
 
+    refuse_unresolved_tables(rule)  # REQ-039: a table it names no one registered table by
     pred = rule.copy()
     cast_session_terms(pred, {name: dtype for name, dtype in gov.all_columns.get(table_id, [])})
     for column in list(pred.find_all(exp.Column)):
@@ -545,8 +546,9 @@ def _related_filter(
     """EXISTS a row of the table ``name`` under the reader's ``rule`` whose ``input_column`` is
     the stored row's ``view_column``: the reader's rule on that input, held through its
     relationship to the view."""
-    from provisa.compiler.rls import cast_session_terms  # noqa: PLC0415
+    from provisa.compiler.rls import cast_session_terms, refuse_unresolved_tables  # noqa: PLC0415
 
+    refuse_unresolved_tables(rule)  # REQ-039: a table it names no one registered table by
     inner = f"__rule_{table_id}"
     pred = rule.copy()
     cast_session_terms(pred, {n: dtype for n, dtype in gov.all_columns.get(table_id, [])})
