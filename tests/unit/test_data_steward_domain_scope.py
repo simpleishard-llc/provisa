@@ -173,6 +173,14 @@ async def plane(request, monkeypatch, control_plane):
     monkeypatch.setattr(appmod.state, "tenant_db", db, raising=False)
     monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     monkeypatch.setattr(appmod.state, "roles", _roles(steward_id), raising=False)
+    # REQ-1366: a rule is named at save by the field names the built generation serves (its
+    # build inputs: no naming rules, no domain prefix here).
+    monkeypatch.setattr(
+        appmod.state,
+        "role_build_inputs",
+        {"naming_rules": [], "domain_prefix": False, "domains": []},
+        raising=False,
+    )
     from provisa.core.models import ProvisaConfig
 
     monkeypatch.setattr(

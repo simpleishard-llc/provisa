@@ -282,6 +282,33 @@ async def scan_template(demo: "PublishedDemo", org_id: str) -> list[str]:
     return []
 
 
+async def documents_template(demo: "PublishedDemo", org_id: str) -> list[str]:
+    """Load the documents demo's folder ships into its template's library (REQ-1858, amended
+    2026-12-18): each file its documents manifest lists, kept in its domains and cited by the
+    terms and tagged objects the manifest names (provisa.api.demo_context.load_documents). The
+    files are in the demo's folder and so in its bundle; a sandbox is cloned with its template's
+    library (env_copy.copy_term_scans). Returns what kept them from loading; empty when the demo
+    ships no documents or they loaded."""
+    import logging
+
+    from provisa.api import demo_context
+    from provisa.api.app import state
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    directory = demo_context.manifest_directory(demo.directory)
+    if directory is None:
+        return []
+    token = set_current_org(org_id)
+    try:
+        written = await demo_context.load_documents(state, directory)
+    except ValueError as exc:
+        return [str(exc)]
+    finally:
+        reset_current_org(token)
+    logging.getLogger(__name__).info("demo template %s: %d documents loaded", demo.name, written)
+    return []
+
+
 def demo_entities(config: Any) -> list[str]:
     """The entities a demo's configuration declares on its terms (REQ-2281), by name."""
     return [t.name.strip().lower() for t in config.glossary_terms if t.entity is not None]
@@ -2256,6 +2283,11 @@ async def _prepare(demo: PublishedDemo, build: bool) -> bool:
         failed_scans = await scan_template(demo, org_id)
         if failed_scans:
             log.error("demo template %s: scans not loaded: %s", demo.name, failed_scans)
+            return False
+        # REQ-1858 (amended 2026-12-18): and the documents its folder ships, as its scans.
+        failed_documents = await documents_template(demo, org_id)
+        if failed_documents:
+            log.error("demo template %s: documents not loaded: %s", demo.name, failed_documents)
             return False
     token = set_current_org(org_id)
     try:

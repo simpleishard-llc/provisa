@@ -311,6 +311,9 @@ async def _staged_run(
     governed = SimpleNamespace(
         role_id="analyst",
         governed_semantic=governed_sql,
+        # REQ-1366: the governed statement, whose every table read (a row rule's included) the
+        # staged plan carries as its read tables (_pipeline._read_by).
+        tree=_tree(governed_sql),
         parsed=None,
         memo={},
         table_ids=(1, 2),

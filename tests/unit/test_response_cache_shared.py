@@ -117,6 +117,7 @@ def _make_plan(sql: str = "SELECT id FROM t", role_id: str = "role-1") -> _Plan:
         enforced={},
     )
     return _Plan(
+        read_table_ids=tuple((42,)),
         route=Route.ENGINE,
         sql=sql,
         source_id="engine",

@@ -752,3 +752,51 @@ def test_every_call_gives_the_sidecar_the_operators_bounds_as_they_are_then(
     with psycopg.connect(_dsn(port), autocommit=True) as conn:
         assert _rows(conn, "SELECT count(*) FROM orders WHERE _nf_n = 2") == [(2,)]
     assert json.loads(held.read_text()) == changed
+
+
+def _stale_packages(tmp_path: Path) -> Path:
+    """A directory holding a stale buenavista and provisa, as a node image's site-packages held
+    the previous release's buenavista (2026-12-18)."""
+    stale = tmp_path / "stale"
+    for package in ("buenavista", "provisa"):
+        (stale / package).mkdir(parents=True)
+        (stale / package / "__init__.py").write_text("STALE = True\n")
+    return stale
+
+
+def test_the_sidecar_imports_the_buenavista_and_provisa_the_app_runs(code, monkeypatch, tmp_path):
+    """2026-12-18, cloud-dev on 518: the sidecar ran as a program, its path its own directory then
+    site-packages, so it imported the image's site-packages buenavista (the previous release's,
+    importing a module 518 deleted) while the app imported the pushed one; registering a dev-mode
+    code source failed at startup. The sidecar's environment puts the app's own provisa and
+    buenavista first, ahead of whatever else the interpreter's path holds."""
+    import buenavista
+
+    import provisa
+
+    monkeypatch.setenv("PYTHONPATH", str(_stale_packages(tmp_path)))
+    program = tmp_path / "program" / "probe.py"
+    program.parent.mkdir()
+    program.write_text(
+        "import buenavista, provisa\nprint(buenavista.__file__)\nprint(provisa.__file__)\n"
+    )
+    env = _sidecar(code, _free_port()).environment()
+    done = subprocess.run(
+        [sys.executable, str(program)], capture_output=True, text=True, env=env, check=True
+    )
+    assert done.stdout.splitlines() == [buenavista.__file__, provisa.__file__]
+
+
+def test_the_sidecar_starts_with_its_environment(code, monkeypatch, tmp_path):
+    running = _sidecar(code, _free_port())
+    seen: dict = {}
+
+    def popen(*args, **kwargs):
+        seen.update(kwargs)
+        raise RuntimeError("recorded")
+
+    monkeypatch.setenv("PYTHONPATH", str(_stale_packages(tmp_path)))
+    monkeypatch.setattr(pgwire_sidecar.subprocess, "Popen", popen)
+    with pytest.raises(RuntimeError, match="recorded"):
+        running.start()
+    assert seen["env"] == running.environment()

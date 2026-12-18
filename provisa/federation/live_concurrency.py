@@ -350,9 +350,9 @@ async def live_caps_for_plan(state: Any, plan: Any) -> tuple[str | None, list[tu
     request's own thread, so a synchronous terminal resolves the caps on its loop and then waits
     for permits on its own thread under the request's deadline.
 
-    A source is read live unless the tables of it that the statement reads (``plan.table_ids``)
-    are served from their replicas (``registry_view.operator_floor``, the floor routing applied
-    to this same statement)."""
+    A source is read live unless the tables of it that the governed statement reads
+    (``plan.read_table_ids``, a row rule's included: REQ-1366) are served from their replicas
+    (``registry_view.operator_floor``, the floor routing applied to this same statement)."""
     from provisa.core.request_context import current_org
     from provisa.federation.registry_view import operator_floor, registered_sources
 
@@ -373,9 +373,10 @@ async def live_caps_for_plan(state: Any, plan: Any) -> tuple[str | None, list[tu
     # A source is off the live path for this statement only when EVERY table of it the statement
     # reads is on its replica: a statement that also reads one of its tables in place still holds
     # the source's live permit.
+    assert plan.read_table_ids is not None, "a plan built without the tables it reads"
     unfloored = state.replica_routes.unfloored
-    read_in_place = {unfloored[t] for t in plan.table_ids if t in unfloored}
-    replicated = set(operator_floor(state, plan.table_ids)) - read_in_place
+    read_in_place = {unfloored[t] for t in plan.read_table_ids if t in unfloored}
+    replicated = set(operator_floor(state, plan.read_table_ids)) - read_in_place
     live = _live_source_ids(state, plan, capped_sources, replicated)
     return org_id, [(sid, caps[sid]) for sid in live if sid in caps]
 
@@ -409,7 +410,7 @@ async def acquire_for_route(
         route=route,
         source_id=source_id or "",
         sources=frozenset(sources),
-        table_ids=frozenset(table_ids),
+        read_table_ids=frozenset(table_ids),
     )
     org_id, capped = await live_caps_for_plan(state, view)
     if not capped:

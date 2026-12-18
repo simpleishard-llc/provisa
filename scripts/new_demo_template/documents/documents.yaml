@@ -1,0 +1,16 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# The demo's reference library (REQ-1858): the documents in this folder, loaded when the demo
+# starts and when its template is prepared (provisa/api/demo_context.py). `domains` are the
+# domains a document is kept in, `terms` the glossary terms that cite it with the section cited,
+# and `tags` (optional) the tag assignments that cite it: a tag on a table and column, a table, a
+# term or an entity, each with its section. TODO: the demo's own documents.
+documents:
+- file: notes.md
+  domains: [__DOMAIN__]
+  terms:
+    customer: Customers
+    order: Orders

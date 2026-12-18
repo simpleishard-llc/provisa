@@ -162,13 +162,17 @@ def pgwire_port():
     state = _build_state()
 
     async def _fake_plan(sql: str, role_id: str, *, as_of=None, parsed=None):
-        return _pl._Plan(route=Route.DIRECT, sql=sql, source_id="sales-pg", dialect="postgres")
+        return _pl._Plan(
+            read_table_ids=(), route=Route.DIRECT, sql=sql, source_id="sales-pg", dialect="postgres"
+        )
 
     async def _fake_govern(
         statement, role_id: str, params=None, wire_formats=None, *, deliver, as_of=None
     ):
         sql = statement.text
-        return _pl._Plan(route=Route.DIRECT, sql=sql, source_id="sales-pg", dialect="postgres")
+        return _pl._Plan(
+            read_table_ids=(), route=Route.DIRECT, sql=sql, source_id="sales-pg", dialect="postgres"
+        )
 
     async def _fake_execute_plan(plan, _state=None):
         if "orders" in plan.sql:

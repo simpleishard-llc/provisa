@@ -54,8 +54,15 @@ class ModelAnswers:
     registry: tuple[Any, ...]
 
     def asks_residency(self, plan: Any) -> bool:
-        """Whether running ``plan`` may have to wait for, fetch or attach rows first."""
-        return self.row_level or bool(plan.pk_bounds) or not self.judged.isdisjoint(plan.table_ids)
+        """Whether running ``plan`` may have to wait for, fetch or attach rows first. Judged by
+        every table the governed statement reads (``plan.read_table_ids``), a row rule's included
+        (REQ-1366): a replica only a rule reads is waited for as one the statement names."""
+        assert plan.read_table_ids is not None, "a plan built without the tables it reads"
+        return (
+            self.row_level
+            or bool(plan.pk_bounds)
+            or not self.judged.isdisjoint(plan.read_table_ids)
+        )
 
 
 def _holder(state: Any) -> Any:

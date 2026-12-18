@@ -34,6 +34,7 @@ from provisa.lineage.source_definitions import definition_views
 from provisa.mv import view_read
 from provisa.pgwire import _pipeline
 from provisa.transpiler.transpile import transpile
+from tests.unit.rule_naming_fixture import PLAIN_NAMING
 from tests.unit.test_governed_sql_engine_internals import _state
 from tests.unit.test_view_route import _state as _view_state
 
@@ -118,13 +119,13 @@ _PETS = {
 
 @_reads_the_table
 def test_a_rule_reading_a_table_the_model_does_not_register_is_refused(sql):
-    reason = validate_rls_predicate(f"EXISTS ({sql})", [_PETS], [_PETS])
+    reason = validate_rls_predicate(f"EXISTS ({sql})", [_PETS], [_PETS], naming=PLAIN_NAMING)
     assert reason is not None and "reads table 'orders'" in reason
 
 
 def test_a_rule_reading_its_own_cte_is_saved():
     rule = "id IN (WITH orders AS (SELECT 1 AS id) SELECT id FROM orders)"
-    assert validate_rls_predicate(rule, [_PETS], [_PETS]) is None
+    assert validate_rls_predicate(rule, [_PETS], [_PETS], naming=PLAIN_NAMING) is None
 
 
 @_reads_the_table
