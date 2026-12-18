@@ -129,9 +129,15 @@ glossary_terms:
   domains: [churn]
   entity:
     groundings:
-    - {table: customers, column: email, role: identifier, key_space: email_address}
+    - {table: customers, column: email, role: identifier, key_space: email_address, term: customer email}
     canonical:
     - {table: customers, column: email}
+# REQ-2141: the customer term grounds the customers table, so it is a Class and owns no column
+# ref; the email address identifying a customer is a Property of the customer, its own term.
+- name: customer email
+  approve: true
+  definition: The email address on a customer's account; one address, one customer.
+  domains: [churn]
 - name: usage month
   approve: true
   definition: One customer's sign-ins and support tickets in one month.
