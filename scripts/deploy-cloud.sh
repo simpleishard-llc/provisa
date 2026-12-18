@@ -351,8 +351,9 @@ push_deps() {
   if [ "$action" = install ]; then
     echo "== dependencies on $NODE: installing the set into $image"
     # The layer stages the DuckDB extensions with the pushed code (push_api ran first), not the
-    # image's: deploy_deps.layer_dockerfile.
-    ssh_node "sudo cp -r $OVERLAY_NEXT/provisa $DEPS_DIR/provisa"
+    # image's: deploy_deps.layer_dockerfile. The copy replaces DEPS_DIR/provisa whole: cp -r into
+    # an existing one nests the package in it and keeps every module the release deleted.
+    ssh_node "sudo rm -rf $DEPS_DIR/provisa && sudo cp -r $OVERLAY_NEXT/provisa $DEPS_DIR/provisa"
     # The build's whole output goes to a log on the node, and its tail is printed when the build
     # fails: a --quiet build failed on 2026-11-30 naming only its RUN line, not the command in it
     # that exited.
