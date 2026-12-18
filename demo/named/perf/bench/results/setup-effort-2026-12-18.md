@@ -22,6 +22,8 @@ The target sets up a source and its API with one paste of the source's URI, then
 
 ### The source and its tables (11 actions, the target's 4)
 
+Today's source form takes no pasted URI for a PostgreSQL source. The only connection strings the admin UI splits into fields are a MongoDB connection string in the Host field and a Spark Connect address (`provisa-ui/src/pages/sources/SourceFormFields.tsx`, `components/spark/SparkClusterFields.tsx`). The setup flow's buttons are Save, Register N tables, Reviewed data, Skip step and Finish later; no button is named Done or Review.
+
 | Action | Why it is needed today |
 |---|---|
 | Open the admin UI | The bench counts it on every console path, Hasura's included. |
