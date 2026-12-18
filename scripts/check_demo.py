@@ -432,18 +432,13 @@ CONTEXT_EXEMPT = (
 #: fails a demo listed here that no longer needs to be: the list only shrinks.
 CONTEXT_RATCHET = frozenset(
     {
-        "affirmation",
         "agentdata",
-        "banksecrecy",
         "churn",
         "churnprod",
         "cloudpolicy",
-        "dataroom",
         "datavault",
         "files",
-        "groupexposure",
         "hasuramigration",
-        "insider",
         "profiling",
         "provisioning",
         "quality",

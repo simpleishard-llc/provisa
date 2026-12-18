@@ -522,6 +522,49 @@ tag_assignments:
 - {tag_id: pii, object_type: column, table_ref: bank.bank.customer, column_name: email}
 - {tag_id: pii, object_type: column, table_ref: bank.bank.customer, column_name: ssn}
 - {tag_id: pii, object_type: column, table_ref: bank.bank.customer, column_name: account_no}
+# The control room's vocabulary (REQ-1858): the employee an entity recognized by name, and the
+# terms the information barrier policy (documents/information-barrier-policy.md) is cited by.
+glossary_terms:
+- name: employee
+  approve: true
+  definition: 'Anyone who works at the bank, recorded once with their name, bank address and desk.'
+  domains: [bank]
+  entity:
+    groundings:
+    - {table: employee, column: name, role: name}
+    canonical:
+    - {table: employee, column: name}
+- name: watch list
+  approve: true
+  definition: 'The control room''s list of the deals in discussion, the companies they are about, and who is over the wall for each.'
+  domains: [bank]
+- name: over the wall
+  approve: true
+  definition: 'Brought onto a deal by the control room, and so allowed to know of it.'
+  domains: [bank]
+  edges:
+  - to: watch list
+    rel_type: RELATED_TO
+- name: screening hit
+  approve: true
+  definition: 'A message that matches a watch-list deal by name, ticker, code name or meaning.'
+  domains: [bank]
+  edges:
+  - to: watch list
+    rel_type: RELATED_TO
+# The matches, measured (REQ-1317): how many screening hits, and how many messages they are in.
+metrics:
+- name: screening_hits
+  description: How many message and deal matches the screening found
+  expression: COUNT(deal_match.message_id)
+  datatype: bigint
+  term: screening hit
+  visible_to: [data_steward, control_room]
+- name: flagged_messages
+  description: How many messages matched at least one deal
+  expression: COUNT(DISTINCT deal_match.message_id)
+  datatype: bigint
+  visible_to: [data_steward, control_room]
 relationships:
 - {id: screening-message, relation_kind: related, alias: SCREENS, cardinality: many-to-one, source_table_id: screening, source_column: message_id, target_table_id: messages, target_column: id}
 - {id: screening-deal, relation_kind: related, alias: SCREENED_AGAINST, cardinality: many-to-one, source_table_id: screening, source_column: deal_id, target_table_id: deal, target_column: deal_id}
