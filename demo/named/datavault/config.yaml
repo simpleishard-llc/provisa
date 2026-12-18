@@ -530,3 +530,52 @@ relationships:
 - {id: customer-as-known, relation_kind: related, alias: KNOWN_AS, cardinality: one-to-many, source_table_id: view_hub_customer, source_column: customer_hk, target_table_id: view_customer_as_known, target_column: customer_hk}
 - {id: customer-now, relation_kind: identity, alias: STANDS_AS, cardinality: one-to-one, source_table_id: view_hub_customer, source_column: customer_hk, target_table_id: view_dim_customer, target_column: customer_hk}
 - {id: product-sat, relation_kind: related, alias: DESCRIBED_AS, cardinality: one-to-many, source_table_id: view_hub_product, source_column: product_hk, target_table_id: view_sat_product, target_column: product_hk}
+# REQ-1858 (amended 2026-12-18): a small example of each Context page for a live demo. The terms
+# the vault loading standard (documents/) defines; the customer is an entity, grounded on the name
+# each system gives it -- the order system's company name and the CRM's account name.
+glossary_terms:
+- name: customer
+  approve: true
+  definition: A business that buys from Northwind, known by its name in the order system and in the
+    CRM, and by the customer code both share.
+  domains: [orders, crm, vault]
+  entity:
+    groundings:
+    - {table: customer, column: company_name, role: name}
+    - {table: account, column: account_name, role: name}
+    canonical:
+    - {table: customer, column: company_name}
+- name: order
+  approve: true
+  definition: A purchase a customer placed in the order system, with its lines and its freight.
+  domains: [orders, vault]
+- name: line revenue
+  approve: true
+  definition: What the lines of an order came to after their discounts, freight left out.
+  calculation_method: The sum, over the lines, of the unit price times the quantity times one less
+    the discount.
+  domains: [orders, vault]
+# Two metrics on the order system: how many orders, and what their lines came to.
+metrics:
+- name: order_count
+  expression: COUNT(sales_order.order_id)
+  datatype: bigint
+  description: How many orders customers placed
+  term: order
+  visible_to: [data_steward, analyst_eu]
+- name: line_revenue
+  expression: SUM(order_line.unit_price * order_line.quantity * (1 - order_line.discount))
+  datatype: decimal
+  description: What the order lines came to after their discounts
+  term: line revenue
+  visible_to: [data_steward, analyst_eu]
+# The tags the vault loading standard cites (documents/documents.yaml).
+tag_assignments:
+- tag_id: pii
+  object_type: column
+  table_ref: crm.crm.account
+  column_name: contact_email
+  reason: A contact's email address names the person; the satellites carry it masked for an analyst.
+- {tag_id: defined, object_type: term, term: customer}
+- {tag_id: defined, object_type: term, term: order}
+- {tag_id: defined, object_type: term, term: line revenue}

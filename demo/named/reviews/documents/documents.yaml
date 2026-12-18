@@ -1,0 +1,16 @@
+# The reviews demo's reference library (REQ-1858, amended 2026-12-18): the shop's review
+# moderation policy, loaded when the demo starts and when its template is prepared
+# (provisa/api/demo_context.py). `terms` are the glossary terms that cite it, and `tags` the tag
+# assignments that do (a column's, a term's or an entity's), each with the section cited.
+documents:
+- file: review-moderation-policy.md
+  domains: [store]
+  terms:
+    product: Products
+    review: Reviews
+    star rating: Star Ratings
+  tags:
+  - {tag: pii, table: customers, column: name, section: Reviewer Names}
+  - {tag: defined, entity: product, section: Products}
+  - {tag: defined, term: review, section: Reviews}
+  - {tag: defined, term: star rating, section: Star Ratings}

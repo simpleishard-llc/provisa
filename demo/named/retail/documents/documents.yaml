@@ -1,0 +1,14 @@
+# The retail demo's reference library (REQ-1858, amended 2026-12-18): the group's procedure for
+# data subject requests, loaded when the demo starts and when its template is prepared
+# (provisa/api/demo_context.py). `terms` are the glossary terms that cite it, and `tags` the tag
+# assignments that do (a column's, a term's or an entity's), each with the section cited.
+documents:
+- file: subject-request-procedure.md
+  domains: [retail]
+  terms:
+    data subject request: Receiving a Request
+    customer: Finding the Customer
+  tags:
+  - {tag: pii, table: us_customers, column: email, section: Finding the Customer}
+  - {tag: defined, entity: customer, section: Finding the Customer}
+  - {tag: defined, term: data subject request, section: Receiving a Request}

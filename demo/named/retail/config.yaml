@@ -411,3 +411,52 @@ relationships:
 - {id: us-order-store, relation_kind: related, alias: PLACED_IN, graphql_alias: store, cardinality: many-to-one, source_table_id: us_orders, source_column: store_id, target_table_id: stores, target_column: store_id}
 - {id: eu-order-product, relation_kind: related, alias: OF, graphql_alias: product, cardinality: many-to-one, source_table_id: eu_orders, source_column: product_id, target_table_id: products, target_column: product_id}
 - {id: us-order-product, relation_kind: related, alias: OF, graphql_alias: product, cardinality: many-to-one, source_table_id: us_orders, source_column: product_id, target_table_id: products, target_column: product_id}
+# REQ-1858 (amended 2026-12-18): a small example of each Context page for a live demo. The terms
+# the subject request procedure (documents/) defines; the customer is an entity, grounded on the US
+# subsidiary's loyalty customers -- an EU name never leaves the EU, so no entity reads one.
+glossary_terms:
+- name: customer
+  approve: true
+  definition: A person in one of the group's loyalty programmes, known by name and by the email
+    address they joined with.
+  domains: [retail]
+  entity:
+    groundings:
+    - {table: us_customers, column: full_name, role: name}
+    - {table: us_customers, column: email, role: identifier, key_space: email_address}
+    canonical:
+    - {table: us_customers, column: full_name}
+- name: data subject request
+  approve: true
+  definition: A person's request, under the GDPR, to see or to erase what the group holds about
+    them, received at the address they write from.
+  domains: [retail]
+- name: order revenue
+  approve: true
+  definition: What a subsidiary's customers paid for their orders, in its own currency.
+  calculation_method: The sum of the order totals, cancelled orders included, as the shop records
+    them.
+  domains: [retail]
+# Two metrics: the data protection officer's workload, and US order revenue.
+metrics:
+- name: subject_request_count
+  expression: COUNT(subject_requests.request_id)
+  datatype: bigint
+  description: How many data subject requests the group received
+  term: data subject request
+  visible_to: [data_steward, dpo]
+- name: us_order_revenue
+  expression: SUM(us_orders.amount)
+  datatype: decimal
+  description: What the US subsidiary's orders came to, in USD
+  term: order revenue
+  visible_to: [data_steward, group_analyst, dpo]
+# The tags the subject request procedure cites (documents/documents.yaml).
+tag_assignments:
+- tag_id: pii
+  object_type: column
+  table_ref: us-shop.public.customers
+  column_name: email
+  reason: A customer's email address names the person and is how a data subject request finds them.
+- {tag_id: defined, object_type: term, term: customer}
+- {tag_id: defined, object_type: term, term: data subject request}

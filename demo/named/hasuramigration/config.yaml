@@ -284,3 +284,50 @@ scheduled_triggers:
   cron: "0 6 * * *"
   url: "${env:REPORTS_BASE_URL:-https://reports.example}/digest"
   enabled: false
+# REQ-1858 (amended 2026-12-18): a small example of each Context page for a live demo. The terms
+# the migration notes (documents/) define; the account is an entity, grounded on the business
+# names of the sales team's Salesforce accounts.
+glossary_terms:
+- name: account
+  approve: true
+  definition: A business the sales team manages in Salesforce, known by its name; a business
+    customer of the store buys for one.
+  domains: [crm]
+  entity:
+    groundings:
+    - {table: accounts, column: Name, role: name}
+    canonical:
+    - {table: accounts, column: Name}
+- name: order
+  approve: true
+  definition: A purchase a customer placed in the store, with its lines, its status and its total.
+  domains: [store]
+- name: order revenue
+  approve: true
+  definition: What the store's orders came to, in US dollars.
+  calculation_method: The sum of the order totals, which the store keeps in cents, divided by 100.
+  domains: [store]
+# Two metrics on the orders: how many, and what they came to.
+metrics:
+- name: order_count
+  expression: COUNT(orders.id)
+  datatype: bigint
+  description: How many orders customers placed
+  term: order
+  visible_to: [analyst, data_steward, support, support_lead]
+- name: order_revenue
+  expression: SUM(orders.total_cents) / 100.0
+  datatype: decimal
+  description: What the orders came to, in USD
+  term: order revenue
+  visible_to: [analyst, data_steward, support, support_lead]
+# The tags the migration notes cite (documents/documents.yaml).
+tag_assignments:
+- tag_id: pii
+  object_type: column
+  table_ref: outfitters.public.customers
+  column_name: email
+  reason: A customer's email address identifies the person; the app signs customers in with it.
+- {tag_id: defined, object_type: term, term: account}
+- {tag_id: defined, object_type: term, term: order}
+- {tag_id: defined, object_type: term, term: order revenue}
