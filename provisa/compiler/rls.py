@@ -1009,12 +1009,13 @@ def _qualify_row_names(pred: Rule, alias: str) -> None:  # REQ-039, REQ-263, REQ
     so where the row's relation lacks it (a change log created before the column was registered)
     the statement around the rule would answer it. Qualified, a relation lacking it is refused by
     the engine, and nothing else is read in its place. Refused (:class:`RuleNameUnanswered`) where
-    a relation of the rule around the name goes by ``alias`` itself: there ``alias`` names that
-    relation, not the row."""
+    a relation of the rule around the name goes by ``alias`` itself, in any letter case: there
+    ``alias`` names that relation, not the row, on an engine that matches relation names without
+    case (DuckDB, Trino), quoted or not."""
     for column in pred.find_all(exp.Column):
         if not column.meta.get(RULE_ROW_NAME):
             continue
-        if any(relation_name(item) == alias for item in relations_around(column)):
+        if any(relation_name(item).lower() == alias.lower() for item in relations_around(column)):
             raise RuleNameUnanswered(
                 f"Row rule: {_said(column)!r} is the row's column, but a relation the rule reads "
                 f"goes by {alias!r}, the name the row is read under, so the row cannot be named "

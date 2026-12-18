@@ -24,9 +24,11 @@ RULE_NAME_AS_JUDGED = trusted_mark("provisa_rule_name_as_judged")  # REQ-039: ke
 
 #: The mark on each bare column of a row rule's subquery its guard judged the row's: no relation
 #: of the rule around it holds the name, and the row stores it as written
-#: (``rls._refuse_open_names``). Where the row is read through a derived table standing in for it
-#: (``stage2._read_stored``, REQ-151), the column is qualified by the row's relation there, so it
-#: is read of the row and of nothing around the rule (REQ-263, REQ-039).
+#: (``rls._refuse_open_names``). On every route the rule is applied by -- the row's read, a change
+#: log's version, a member flag, a faked projection, a write -- the column is qualified by the
+#: relation the rule is applied over (``rls._qualify_row_names``, called by
+#: ``rls.qualified_filter``), so it is read of the row and of nothing around the rule (REQ-263,
+#: REQ-039, REQ-1942).
 RULE_ROW_NAME = trusted_mark("provisa_rule_row_name")  # REQ-039: keyed
 
 # Requirements: REQ-039, REQ-264, REQ-347
