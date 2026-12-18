@@ -47,7 +47,7 @@ import cores
 
 PROJECT = "provisa-benchtiming"
 # The servers that run on Node, each under PM2 in cluster mode, one instance a CPU (start.sh).
-NODE_SERVERS = ("postgraphile", "apollo")
+NODE_SERVERS = cl.NODE_SERVERS
 # Above every connection of the largest step: 16 workers' reads, engines and control planes, and
 # the pools of the Node servers' processes, one a CPU each (PM2 cluster mode).
 MAX_CONNECTIONS = 1000

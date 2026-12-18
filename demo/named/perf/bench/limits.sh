@@ -5,6 +5,7 @@
 #
 #   demo/named/perf/bench/limits.sh --ref SHA [--machine n2-highmem-8] [--mem-limit 16g]
 #                                   [--months '2024-01 ... 2024-07'] [--product P ...]
+#                                   [--to-table P ...]  (P doubles past 2 GiB to the whole table)
 #
 # The VM is created, used and deleted by spot-bench.sh (Spot, 4 h max run, termination DELETE, a
 # trap that deletes it on any exit and lists instances and disks afterwards). Results land in
@@ -17,6 +18,7 @@ MONTHS="2024-01 2024-02 2024-03 2024-04 2024-05 2024-06 2024-07"; PRODUCTS=""
 while [ $# -gt 0 ]; do case $1 in
   --ref) REF=$2; shift 2;; --machine) MACHINE=$2; shift 2;; --mem-limit) MEM_LIMIT=$2; shift 2;;
   --months) MONTHS=$2; shift 2;; --product) PRODUCTS="$PRODUCTS --product $2"; shift 2;;
+  --to-table) PRODUCTS="$PRODUCTS --to-table $2"; shift 2;;
   *) echo "bad arg $1"; exit 2;; esac; done
 [ -n "$REF" ] || { echo "--ref SHA is required (a pushed commit)"; exit 2; }
 DATE=$(date +%Y%m%d)
