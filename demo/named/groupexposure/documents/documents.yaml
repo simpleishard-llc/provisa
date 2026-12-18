@@ -1,0 +1,22 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# The groupexposure demo's reference library (REQ-1858): the bank's large exposures policy, loaded
+# when the demo starts and when its template is prepared (provisa/api/demo_context.py). `terms` are
+# the glossary terms that cite it and `tags` the column tag assignments (config.yaml
+# tag_assignments) that do, each with the section cited.
+documents:
+- file: large-exposures-policy.md
+  domains: [groupexposure]
+  terms:
+    counterparty: Recording Borrowers and Owners
+    legal entity identifier: Recording Borrowers and Owners
+    committed exposure: Measuring Exposure
+    large exposure: Limits
+    group of connected clients: Groups of Connected Clients
+    tier 1 capital: Tier 1 Capital
+  tags:
+  - {tag: identifier, table: counterparties, column: name, section: Recording Borrowers and Owners}
+  - {tag: pii, table: counterparties, column: relationship_manager, section: Monitoring}

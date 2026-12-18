@@ -1,0 +1,22 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# The banksecrecy demo's reference library (REQ-1858): the bank's own cash procedure, loaded when
+# the demo starts and when its template is prepared (provisa/api/demo_context.py), beside the
+# regulation its setup.yaml scans. `terms` are the glossary terms that cite it and `tags` the
+# column tag assignments (config.yaml tag_assignments) that do, each with the section cited.
+documents:
+- file: cash-procedure.md
+  domains: [banksecrecy]
+  terms:
+    customer: Customers at the Window
+    cash transaction: Taking Cash
+    business day: The Business Day
+    multiple transactions: Counting Cash Together
+    currency transaction report: Filing the Report
+    structuring: Structuring
+  tags:
+  - {tag: pii, table: customers, column: tax_id, section: Customers at the Window}
+  - {tag: pii, table: accounts, column: account_number, section: Customers at the Window}
