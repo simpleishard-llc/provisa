@@ -48,7 +48,30 @@ def _expr(rule: MaskingRule, data_type: str) -> exp.Expr:  # pyright: ignore[rep
 
 @pytest.mark.parametrize(("family", "data_type"), _family_types())
 def test_a_constant_mask_on_a_non_text_column_reads_null(family: str, data_type: str) -> None:
-    assert isinstance(_expr(_STARS, data_type), exp.Null), (family, data_type)
+    """NULL of the column's declared type, so a comparison with the column's own values is typed
+    as the unmasked column's (a bare NULL is text on PostgreSQL)."""
+    masked = _expr(_STARS, data_type)
+    assert isinstance(masked, exp.Cast) and isinstance(masked.this, exp.Null), (family, data_type)
+    assert masked.to == exp.DataType.build(data_type, dialect="trino"), (family, data_type)
+
+
+_ENGINES = ["postgres", "trino", "duckdb", "clickhouse", "tsql", "snowflake", "mysql", "oracle"]
+
+
+@pytest.mark.parametrize("engine", _ENGINES)
+@pytest.mark.parametrize("data_type", ["integer", "decimal(10,2)", "date", "varchar(100)"])
+def test_a_null_mask_is_written_as_a_cast_on_every_engine(engine: str, data_type: str) -> None:
+    for rule in (_STARS, MaskingRule(mask_type=MaskType.constant, value=None)):
+        written = _expr(rule, data_type).sql(dialect=engine)
+        if rule is _STARS and data_type.startswith("varchar"):
+            assert written == "'***'"
+        else:
+            assert written.upper().startswith("CAST(NULL AS "), (engine, data_type, written)
+
+
+def test_a_null_constant_on_a_text_column_keeps_the_text_type() -> None:
+    null = MaskingRule(mask_type=MaskType.constant, value=None)
+    assert _expr(null, "varchar(100)").sql(dialect="postgres") == "CAST(NULL AS VARCHAR(100))"
 
 
 @pytest.mark.parametrize(("family", "data_type"), _family_types())
@@ -73,4 +96,4 @@ def test_a_reader_holding_no_entry_reads_a_float_output_as_null() -> None:
     masks = [{"to": ["steward"], "mask": None}]
     rule = resolve(masks, ["analyst"], "double")
     assert rule is not None
-    assert isinstance(_expr(rule, "double"), exp.Null)
+    assert _expr(rule, "double").sql(dialect="postgres") == "CAST(NULL AS DOUBLE PRECISION)"

@@ -35,6 +35,8 @@
     "citationsLabel": "Zitat",
     "neededForCoverage": "Erforderlich",
     "definitionLabel": "Definitionsquelle",
-    "definitionDesc": "Das Dokument und der Abschnitt, die diesen Tag definieren. Ein Zitat für eine einzelne Zuweisung gehört zu dieser Zuweisung."
+    "definitionDesc": "Das Dokument und der Abschnitt, die diesen Tag definieren. Ein Zitat für eine einzelne Zuweisung gehört zu dieser Zuweisung.",
+    "definedLoading": "Abschnitte, die es definieren, werden geladen…",
+    "definedNone": "Noch kein Dokumentabschnitt definiert es"
   }
 }

@@ -168,16 +168,22 @@ def produced_iris(
 ) -> dict[str, str]:
     """Each class and predicate IRI the ``tables`` produce on Provisa's own endpoint, to the
     table producing it: its table class and its class term, and each column's predicate -- its
-    property terms when terms ground it, else its own (provisa.sparql_query.vocabulary)."""
-    from provisa.sparql_query.vocabulary import column_iri, table_class_iri, term_iri
+    property terms when plain terms ground it, else its own (vocabulary.property_terms_of)."""
+    from provisa.sparql_query.vocabulary import (
+        column_iri,
+        property_terms_of,
+        table_class_iri,
+        term_iri,
+    )
 
+    class_names = set(table_terms.values())
     produced: dict[str, str] = {}
     for t in tables:
         produced[table_class_iri(base, t.domain, t.model_name)] = t.model_name
         if t.table_id in table_terms:
             produced[term_iri(base, table_terms[t.table_id])] = t.model_name
         for column, model_name in t.columns:
-            terms = column_terms.get((t.table_id, column), [])
+            terms = property_terms_of(column_terms.get((t.table_id, column), []), class_names)
             iris = (
                 [term_iri(base, term) for term in terms]
                 if terms

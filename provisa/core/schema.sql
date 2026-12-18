@@ -1892,8 +1892,12 @@ CREATE TABLE IF NOT EXISTS lineage_edges (
     source_table_id    INTEGER,
     source_column_name TEXT,
     target_table_id    INTEGER,
-    target_column_name TEXT
+    target_column_name TEXT,
+    -- REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): the target is the source passed through
+    -- unchanged (provisa.lineage.edges.fold), so the view is not where the value originates.
+    passthrough        BOOLEAN NOT NULL DEFAULT FALSE
 );
+ALTER TABLE lineage_edges ADD COLUMN IF NOT EXISTS passthrough BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- REQ-2229: what OpenLineage events reported: one row per dataset of a job's latest run. Kept apart
 -- from lineage_edges, which each model build replaces whole.
@@ -3179,6 +3183,28 @@ CREATE TABLE IF NOT EXISTS trigger_runs (
     fired_by   TEXT            -- the table and event that fired it; NULL for a schedule
 );
 
+-- REQ-2054 (TRIGGER LOAD): one row per trigger run, for the admin load view (see schema_org.py).
+-- Mirrors provisa.core.schema_org.trigger_run_log.
+CREATE TABLE IF NOT EXISTS trigger_run_log (
+    id          UUID PRIMARY KEY,
+    trigger_id  TEXT NOT NULL,
+    owner_kind  TEXT NOT NULL,     -- hand | mv | bot
+    owner_id    TEXT,              -- the owning MV's or bot's id; NULL for one made by hand
+    fired_by    TEXT,
+    due_at      TIMESTAMPTZ NOT NULL,
+    started_at  TIMESTAMPTZ NOT NULL,
+    wait_ms     DOUBLE PRECISION NOT NULL,
+    duration_ms DOUBLE PRECISION NOT NULL,
+    cpu_ms      DOUBLE PRECISION NOT NULL,
+    rows        BIGINT,
+    engine_ms   DOUBLE PRECISION,
+    outcome     TEXT NOT NULL,     -- succeeded | refused | failed | skipped
+    error       TEXT
+);
+CREATE INDEX IF NOT EXISTS trigger_run_log_started ON trigger_run_log (started_at);
+CREATE INDEX IF NOT EXISTS trigger_run_log_trigger_started
+    ON trigger_run_log (trigger_id, started_at);
+
 -- REQ-2282: the embedding of each natural_language column as a job (see schema_org.py).
 -- Mirrors provisa.core.schema_org.text_embedding_runs.
 CREATE TABLE IF NOT EXISTS text_embedding_runs (
@@ -3453,11 +3479,37 @@ CREATE TABLE IF NOT EXISTS code_source_vectors (
 -- held as its passages; each domain's sections table made from them is searched by its
 -- natural_language companion embeddings (REQ-2282). Mirrors schema_org.reference_documents,
 -- reference_document_domains and reference_passages.
+-- REQ-2389: a folder or a GitHub repository the library reads, each matching file one library
+-- document (reference_documents.collection_id). Mirrors schema_org.reference_collections.
+CREATE TABLE IF NOT EXISTS reference_collections (
+    id               SERIAL PRIMARY KEY,
+    title            TEXT NOT NULL,
+    source_kind      TEXT NOT NULL CONSTRAINT reference_collections_kind_check
+                         CHECK (source_kind IN ('folder', 'github')),
+    source_id        TEXT,
+    root             TEXT NOT NULL,
+    ref              TEXT,
+    token            TEXT,
+    glob             TEXT NOT NULL,
+    exclude_dirs     JSONB NOT NULL DEFAULT '[]',
+    domains          JSONB NOT NULL DEFAULT '[]',
+    last_commit      TEXT,
+    added_by         TEXT,
+    added_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    scan_status      TEXT NOT NULL DEFAULT 'scanning',
+    scan_error       TEXT,
+    scan_launch      TEXT,
+    scan_progress_at TIMESTAMPTZ,
+    scanned_at       TIMESTAMPTZ,
+    scan_report      JSONB,
+    tenant_id        UUID
+);
+
 CREATE TABLE IF NOT EXISTS reference_documents (
     id              SERIAL PRIMARY KEY,
     title           TEXT NOT NULL,
     source_kind     TEXT NOT NULL CONSTRAINT reference_documents_kind_check
-                        CHECK (source_kind IN ('file', 'url')),
+                        CHECK (source_kind IN ('file', 'url', 'folder', 'github')),
     source          TEXT NOT NULL,
     media_type      TEXT NOT NULL,
     content_sha256  TEXT NOT NULL,
@@ -3476,7 +3528,12 @@ CREATE TABLE IF NOT EXISTS reference_documents (
     index_progress_at TIMESTAMPTZ,
     pending_content BYTEA,
     terms_note      TEXT,
-    tenant_id       UUID
+    markdown        TEXT,
+    collection_id   INTEGER REFERENCES reference_collections(id) ON DELETE CASCADE,
+    member_path     TEXT,
+    member_stamp    TEXT,
+    tenant_id       UUID,
+    CONSTRAINT reference_documents_collection_id_member_path_key UNIQUE (collection_id, member_path)
 );
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS index_status TEXT NOT NULL DEFAULT 'ready';
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS index_error TEXT;
@@ -3487,6 +3544,27 @@ ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS index_launch TEXT;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS index_progress_at TIMESTAMPTZ;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS pending_content BYTEA;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS terms_note TEXT;
+-- REQ-2185 (amended 2026-12-18): a document written in Provisa keeps its Markdown, to be edited.
+ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS markdown TEXT;
+-- REQ-2389: a folder's or a repository's files are documents of two more kinds, each naming its
+-- collection, its path there and the stamp it was read at.
+ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS collection_id INTEGER
+    REFERENCES reference_collections(id) ON DELETE CASCADE;
+ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS member_path TEXT;
+ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS member_stamp TEXT;
+ALTER TABLE reference_documents DROP CONSTRAINT IF EXISTS reference_documents_kind_check;
+ALTER TABLE reference_documents ADD CONSTRAINT reference_documents_kind_check
+    CHECK (source_kind IN ('file', 'url', 'folder', 'github'));
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'reference_documents_collection_id_member_path_key'
+          AND conrelid = 'reference_documents'::regclass
+    ) THEN
+        ALTER TABLE reference_documents ADD CONSTRAINT
+            reference_documents_collection_id_member_path_key UNIQUE (collection_id, member_path);
+    END IF;
+END $$;
 -- Maintainer decision 2026-12-02 (REQ-2185 / REQ-2282, amended 2026-12-02): the library keeps one
 -- embedding, the sections tables' natural_language companion; the per-document model name and the
 -- passage vector are retired. A control plane laid out before still has both columns NOT NULL, so
@@ -3821,6 +3899,55 @@ CREATE TABLE IF NOT EXISTS access_review_rows (
     decided_at    TIMESTAMPTZ,
     reason        TEXT,
     UNIQUE (review_id, user_id, role_id, domain_id)
+);
+
+-- REQ-2411: shared channels. A channel is a conversation members of this org share on the MCP
+-- server and in Polly; its owner invites people of the same org, who join only by their own accept.
+-- A post is an immutable request: the statement and its resolved parameters, its poster (a label,
+-- never used for access), its time and the model version then; never rows. Each reader runs it as a
+-- new request under their own rights. A member's last_seen_post is the newest post they have read:
+-- the new-post notice counts the posts after it. Mirrors schema_org.channels and the rest.
+CREATE TABLE IF NOT EXISTS channels (
+    id                  BIGSERIAL PRIMARY KEY,
+    name                TEXT NOT NULL UNIQUE,
+    owner_id            TEXT NOT NULL,
+    members_may_invite  BOOLEAN NOT NULL DEFAULT false,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    archived_at         TIMESTAMPTZ,            -- read-only, kept and restorable
+    owner_left_at       TIMESTAMPTZ             -- the owner left: read-only until a new owner
+);
+
+CREATE TABLE IF NOT EXISTS channel_members (
+    channel_id      BIGINT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    user_id         TEXT NOT NULL,
+    joined_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen_post  BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (channel_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS channel_invitations (
+    id          BIGSERIAL PRIMARY KEY,
+    channel_id  BIGINT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    invitee_id  TEXT NOT NULL,
+    invited_by  TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    decision    TEXT CONSTRAINT channel_invitations_decision_check
+                    CHECK (decision IN ('accepted', 'declined')),
+    decided_at  TIMESTAMPTZ
+);
+-- One pending invitation per person and channel.
+CREATE UNIQUE INDEX IF NOT EXISTS channel_invitations_pending
+    ON channel_invitations (channel_id, invitee_id) WHERE decision IS NULL;
+
+CREATE TABLE IF NOT EXISTS channel_posts (
+    id             BIGSERIAL PRIMARY KEY,
+    channel_id     BIGINT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    poster_id      TEXT NOT NULL,           -- the label only, never used for access
+    question       TEXT NOT NULL,           -- what the poster typed, shown as theirs
+    statement      TEXT NOT NULL,
+    parameters     JSONB NOT NULL DEFAULT '[]'::jsonb,  -- the values of $1..$n, as resolved
+    model_version  BIGINT NOT NULL,         -- the model config stamp when posted
+    posted_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- REQ-2281: entity_exclusions.entity FK must be DEFERRABLE so a deploy can clear then re-insert

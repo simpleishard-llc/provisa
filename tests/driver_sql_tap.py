@@ -103,6 +103,7 @@ def install(path: str) -> None:
     real_open_stream = SourcePool.open_stream
     real_engine = EngineRuntime.execute_engine
     real_engine_sync = EngineRuntime.execute_engine_sync
+    real_engine_lent = EngineRuntime.execute_engine_lent
 
     # REQ-913: a source terminal takes a BoundStatement written for its driver; an engine
     # terminal a physical tree or a BoundStatement. Each wrapper records the text and values the
@@ -125,8 +126,13 @@ def install(path: str) -> None:
         _write("engine", bound.text, None, bound.values)
         return real_engine_sync(self, bound, **kwargs)
 
+    def execute_engine_lent(self, statement, **kwargs):  # type: ignore[no-untyped-def]
+        _write("engine", statement.text, None, statement.values)
+        return real_engine_lent(self, statement, **kwargs)
+
     SourcePool.execute = execute  # type: ignore[method-assign]
     SourcePool.open_stream = open_stream  # type: ignore[method-assign]
     EngineRuntime.execute_engine = execute_engine  # type: ignore[method-assign]
     EngineRuntime.execute_engine_sync = execute_engine_sync  # type: ignore[method-assign]
+    EngineRuntime.execute_engine_lent = execute_engine_lent  # type: ignore[method-assign]
     _install_sqlglot_tap()

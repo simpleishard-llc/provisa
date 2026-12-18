@@ -32,9 +32,10 @@ from pymysql.constants import FIELD_TYPE
 from provisa.transpiler.bind_style import FORMAT, BoundStatement
 
 from provisa.core import request_deadline
-from provisa.core.sync_pool import SOURCE_POOL_MAX, BlockingPool
+from provisa.core.sync_pool import SOURCE_POOL_MAX, BlockingPool, PoolTimeout
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.cursor_stream import PooledCursorStream, fetch_chunked
+from provisa.executor.drivers.row_load import BatchLimits, RowLoad, RowsMayRemain
 from provisa.executor.result import QueryResult
 
 
@@ -64,6 +65,13 @@ WHERE table_schema = coalesce(%s, database()) AND table_name = %s
   AND extra LIKE '%%auto_increment%%'
 ORDER BY ordinal_position
 """
+
+
+#: MySQL's warning that a ROLLBACK did not undo a change to a table whose engine (MyISAM, Aria)
+#: has no transactions.
+_NOT_ROLLED_BACK = 1196
+#: The modes that make a value a column does not take an error.
+_STRICT_MODES = frozenset({"STRICT_ALL_TABLES", "STRICT_TRANS_TABLES"})
 
 
 class MySQLDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
@@ -127,6 +135,22 @@ class MySQLDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
             raise RuntimeError("MySQLDriver is not connected")
         return self._pool
 
+    @property
+    def pool_name(self) -> str:
+        """The name the source's pool is opened under (REQ-2404: what a kept read names it by)."""
+        return str(self._require_pool().counts()["name"])
+
+    @property
+    def pool_max(self) -> int:
+        """The most connections the source's pool opens in this worker (REQ-2404: the threads
+        that run its kept reads' statements)."""
+        return self._require_pool().maxsize
+
+    def no_connection(self, wait_s: float) -> PoolTimeout:
+        """What the source's pool tells a borrower that waited ``wait_s`` for a connection none
+        returned (REQ-2404: a kept read that waited as long to be run)."""
+        return self._require_pool().timed_out(wait_s)
+
     def _kill_query(self, thread_id: int) -> None:
         """Cancel the statement running on server thread ``thread_id`` from a second connection."""
         assert self._connect is not None
@@ -151,6 +175,47 @@ class MySQLDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
                 # the count pgwire's command tag answers.
                 affected = cur.rowcount if cur.description is None and cur.rowcount >= 0 else None
         return QueryResult(rows=rows, column_names=columns, rowcount=affected)
+
+    # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
+    async def load(self, load: RowLoad) -> None:  # REQ-586
+        """The rows in INSERTs of many, in one transaction. A table whose engine has no
+        transactions keeps what was written: MySQL says so as it rolls back, and so does the
+        error.
+
+        MySQL takes a bad value met after a statement's first row with a warning, where it refuses
+        the same value in a statement of one row: in a table with no transactions, unless
+        STRICT_ALL_TABLES is set, which the load's session adds; and, in a session with no strict
+        mode, a NULL for a NOT NULL column in any table, which only a statement per row refuses."""
+        with self._require_pool().connection(is_broken=_is_broken) as conn, conn.cursor() as cur:
+            cur.execute("SELECT @@SESSION.sql_mode")
+            (mode,) = cur.fetchone()
+            strict = bool(_STRICT_MODES & set(mode.split(",")))
+            if strict:
+                cur.execute("SET SESSION sql_mode = %s", (f"{mode},STRICT_ALL_TABLES",))
+            try:
+                self._load_whole(
+                    conn, cur, load, self.load_limits if strict else BatchLimits(rows=1)
+                )
+            except Exception as failure:
+                # A connection that is gone, or was cut mid-statement, is not asked for more: the
+                # pool closes it, and the server rolls back.
+                if not conn.open or request_deadline.interrupted(failure):
+                    raise
+                conn.rollback()
+                kept = any(code == _NOT_ROLLED_BACK for _, code, _ in conn.show_warnings())
+                cur.execute("SET SESSION sql_mode = %s", (mode,))
+                if kept:
+                    raise RowsMayRemain(load, failure) from failure
+                raise
+            cur.execute("SET SESSION sql_mode = %s", (mode,))
+
+    def _load_whole(self, conn: Any, cur: Any, load: RowLoad, limits: BatchLimits) -> None:  # noqa: ANN401
+        thread_id = conn.thread_id()
+        conn.begin()
+        with request_deadline.cancel_on_deadline(lambda: self._kill_query(thread_id)):
+            for statement in load.statements(limits):
+                cur.execute(*statement.args(self.bind_style))
+            conn.commit()
 
     async def generated_columns(self, schema: str | None, table: str):  # REQ-2167
         from provisa.executor.drivers.base import GeneratedColumn

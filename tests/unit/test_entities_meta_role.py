@@ -31,6 +31,7 @@ from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.stage2 import GovernanceContext, build_governance_context
 from tests.sql_text import apply_governance
 from provisa.entities.governance import LinkInput, with_link_masks, with_link_rules
+from tests.unit.test_entities_governance import _roles
 from provisa.entities.served import link_table_id
 from provisa.security.masking import reader_masks
 from provisa.security.meta_role import ensure_meta_role
@@ -100,7 +101,7 @@ def _state() -> RoleState:
         {"role_id": "open", "table_id": None, "domain_id": "crm", "right": "R",
          "filter_expr": sqlglot.parse_one("region IN ('EU', 'US')", read="postgres")},
     ]  # fmt: skip
-    rules = with_link_rules(resolved, tables, _INPUTS, list(_MEMBERS))
+    rules = with_link_rules(resolved, tables, _INPUTS, _roles(*_MEMBERS))
     email_masks = [
         {"to": ["masked", "masked_too"], "mask": {"type": "constant", "value": _MASK}},
         {"mask": None},

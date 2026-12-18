@@ -944,7 +944,8 @@ async def test_a_replica_read_with_no_build_in_this_store_is_refused_not_left_ou
 
 
 @pytest.mark.asyncio
-async def test_the_engine_residency_step_puts_what_was_read_on_the_plan(monkeypatch):
+@pytest.mark.parametrize("row_level", [False, True], ids=["whole copies", "rows by key"])
+async def test_the_engine_residency_step_puts_what_was_read_on_the_plan(monkeypatch, row_level):
     """pgwire and Flight SQL share this step: what the statement read from replicas, and the region
     whose data answered it (REQ-1922), go on the plan, where the audit record takes them from."""
     from provisa.federation import query_residency
@@ -958,9 +959,13 @@ async def test_the_engine_residency_step_puts_what_was_read_on_the_plan(monkeypa
     async def resident(*args, **kwargs):
         return Residency(built=[], replicas_read=read, answered_in="eu")
 
+    async def by_key(*args, **kwargs):
+        return row_level
+
     monkeypatch.setattr(query_residency, "ensure_rows_resident", nothing)
     monkeypatch.setattr(query_residency, "pushdown_row_materialize", nothing)
     monkeypatch.setattr(query_residency, "ensure_resident", resident)
+    monkeypatch.setattr(query_residency, "_reads_row_level", by_key)
     plan = stand_in_plan(
         pk_bounds={},
         role_id="r",
@@ -975,6 +980,8 @@ async def test_the_engine_residency_step_puts_what_was_read_on_the_plan(monkeypa
     await prepare_engine_residency(state, plan)
     assert plan.replicas_read == read
     assert plan.answered_in == "eu"
+    # REQ-2404: rows landed by key for each read are fresh by no age: a kept read is not made of it.
+    assert plan.replicas_aged is not row_level
 
 
 _PLATFORM = {

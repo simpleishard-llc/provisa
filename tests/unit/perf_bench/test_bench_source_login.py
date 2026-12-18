@@ -58,6 +58,7 @@ def test_the_proof_server_is_given_the_source_login_password() -> None:
         "neo4j-http": 4,
         "neo4j-bolt": 5,
         "mcp": 6,
+        "bench-clickhouse-native": 7,
     }
     assert lp._server_env(ports)[PASSWORD_ENV] == SECRET  # noqa: SLF001
 

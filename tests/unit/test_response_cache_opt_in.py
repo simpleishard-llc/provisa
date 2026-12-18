@@ -101,12 +101,20 @@ def test_opt_in_ttl_is_gated_by_the_operator():
 # -- raw-SQL plans: no hint, no read, no write ------------------------------------------------------
 
 
+#: The context the plan is built on and the state serves.
+_CTX = SimpleNamespace(
+    tables={"t": SimpleNamespace(table_id=7, source_id="pg")},
+    registry=(),  # every registered table is served (CompilationContext.registry)
+)
+
+
 def _plan(**kw) -> _Plan:
     audit = PendingAudit(
         user_id="u",
         surface="pgwire",
         role_id="analyst",
         query_text="SELECT id FROM t",
+        language="sql",
         table_ids=[7],
         started=time.time(),
         model_stamp=1,
@@ -120,7 +128,11 @@ def _plan(**kw) -> _Plan:
         audit=audit,
         role_id="analyst",
         table_ids=(7,),
+        read_table_ids=(7,),
+        # As the planner sets it: every table an opted-in read reads (_pipeline._kept_by).
+        cache_table_ids=(7,) if kw.get("cache_opt_in") else None,
         response_cacheable=True,
+        ctx=_CTX,
         **kw,
     )
 
@@ -133,9 +145,7 @@ def _state(store, *, source_cache=None):
         tenant_db="fake",
         org_id="org-a",
         model_stamp=1,
-        contexts={
-            "analyst": SimpleNamespace(tables={"t": SimpleNamespace(table_id=7, source_id="pg")})
-        },
+        contexts={"analyst": _CTX},
         source_cache=source_cache if source_cache is not None else {},
         table_cache={},
         response_cache_default_ttl=300,

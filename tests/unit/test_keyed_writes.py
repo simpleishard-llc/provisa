@@ -93,7 +93,9 @@ def _gov(*, two_steps: bool) -> GovernanceContext:
     return gov
 
 
-_CTX = SimpleNamespace(tables={"sales.orders": SimpleNamespace(table_id=1, source_id="shop")})
+_CTX = SimpleNamespace(
+    registry=(), tables={"sales.orders": SimpleNamespace(table_id=1, source_id="shop")}
+)
 _STATE = SimpleNamespace(source_dialects={"shop": "mysql"})
 
 
@@ -110,6 +112,7 @@ def _governed(sql: str, *, two_steps: bool):
         role_id="writer",
         table_ids=(1,),
         gov_ctx=gov,
+        ctx=_CTX,
     )
 
 
@@ -167,7 +170,7 @@ async def test_the_terminal_reads_the_keys_then_writes_by_key(monkeypatch):
 
     governed = _governed(
         "UPDATE sales.orders SET region = 'east' WHERE id IN (SELECT id FROM sales.orders) "
-        "RETURNING id",
+        "RETURNING id, region",
         two_steps=True,
     )
     routed: list[tuple[str, list | None]] = []
@@ -209,7 +212,8 @@ async def test_the_terminal_reads_the_keys_then_writes_by_key(monkeypatch):
     assert "WITH" not in statement.upper() and '"orders"."id" IN ($2, $3)' in statement
     assert '"orders"."region" = \'east\'' in statement  # the read rule, in the write by key
     assert result.rowcount == 2
-    assert result.column_names == ["id", "region"]  # the served columns of the rows written
+    # REQ-1366 (fix 19): the list asked for, of the served columns of the rows written.
+    assert result.column_names == ["id", "region"]
 
 
 async def test_a_compiled_write_to_a_code_table_is_planned_on_its_governed_tree(monkeypatch):

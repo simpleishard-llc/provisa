@@ -37,8 +37,8 @@ from tests.role_state import with_surfaces
 from tests.unit.pgwire.test_extended_protocol_portals import _engine_plan
 from tests.unit.pgwire.test_type_conversions import ROLE, conn, pgwire  # noqa: F401
 
-#: The word that is both a schema's name and a credential's value.
-WORD = "conformance"
+#: Both a schema's name and a credential's value, of the class replaced wherever it stands whole.
+WORD = "conf7rmance"
 VARIABLE = "J1425_SOURCE_PASSWORD"
 MARKER = f"[REDACTED:auto:env:{VARIABLE}]"
 

@@ -198,6 +198,7 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "mail_sync_state",
         # REQ-2054: when this environment's triggers last ran, and how.
         "trigger_runs",
+        "trigger_run_log",  # REQ-2054: each of those runs, for the load view
         # REQ-2282: where this environment's text embeddings stand, in its own store.
         "text_embedding_runs",
         "preserved_snapshots",
@@ -205,6 +206,11 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         # REQ-2266: the access reviews of this environment's grants, and their decisions.
         "access_reviews",
         "access_review_rows",
+        # REQ-2411: this environment's shared channels: members, invitations and posts.
+        "channels",
+        "channel_members",
+        "channel_invitations",
+        "channel_posts",
         # REQ-2098: the image builds made in this environment.
         "code_source_builds",
         # REQ-2105: what this environment's code sources spent on the LLM service.
@@ -216,6 +222,7 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "code_source_vectors",
         # REQ-2185: its own reference library; a document is added to the environment whose
         # assistants draw on it.
+        "reference_collections",  # REQ-2389: its folders and repositories, as its documents
         "reference_documents",
         "reference_document_domains",
         "reference_passages",

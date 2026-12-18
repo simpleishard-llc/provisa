@@ -180,7 +180,7 @@ describe("a system command's grant", () => {
     );
     // the definition is not offered for editing
     expect(within(held).queryByRole("button", { name: "Edit provisa.list_metrics" })).toBeNull();
-    const field = within(held).getByRole("textbox", { name: "Visible To" });
+    const field = within(held).getByRole("combobox", { name: "Visible To" });
     await userEvent.click(field);
     const list = await vi.waitFor(() => {
       const id = field.getAttribute("aria-controls");

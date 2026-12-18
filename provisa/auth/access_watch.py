@@ -141,6 +141,19 @@ class AccessWatch:
             )
         return planes
 
+    def env_planes(self, org_id: str, env: str) -> Planes:
+        """The schemas what a caller served ``env`` of ``org_id``, an environment other than prod,
+        rests on besides :meth:`planes`: in the ``org`` place, the environment's own schema, where
+        its members' assignments are held and a grant there advances the access stamp (REQ-1602).
+        The ``home`` place is the org's production schema, already among :meth:`planes`."""
+        if env == PROD:
+            raise ValueError(f"prod of org {org_id!r} is among its planes, not an environment's")
+        return Planes(
+            platform=self._platform_schema,
+            home=org_schema(org_id, PROD),
+            org=org_schema(org_id, env),
+        )
+
     def reading(self, planes: Planes) -> Reading:
         """The stamps of ``planes``, read within the bound: from memory, else by this request.
         :class:`Unconfirmed` when they can be neither."""

@@ -138,6 +138,8 @@ Tre tipi di ruolo lavorano insieme nel modello di accesso di Provisa. La pagina 
 
 Un ruolo concesso viene assegnato direttamente a un utente. Detiene capacità, accesso ai domini e filtri di riga. Quando un ruolo figlio ha ruoli padre, il figlio detiene ciò che gli viene dato, ristretto a ciò che detengono i ruoli padre. Un ruolo padre che detiene un diritto non lo passa automaticamente a un ruolo figlio. Al figlio il diritto deve essere dato esplicitamente, e al figlio si possono dare solo diritti che almeno un padre detiene. Gli elenchi di ruoli funzionano in modo diverso. Una restrizione di colonna, una metrica, una funzione o un webhook che nomina un ruolo padre ammette anche ogni ruolo figlio. Non serve alcuna azione esplicita. Un ruolo senza capacità non può fare nulla con i dati. Può portare un nome o valori di sessione, essere nominato da un comando, o fare da padre che solo gli elenchi di ruoli nominano.
 
+Per come le voci di maschera si risolvono lungo la catena dei ruoli, vedere [Mascheramento delle colonne](#column-level-masking).
+
 ### Assegnazioni in scadenza e inutilizzate {: #expiring-and-unused-grants }
 
 Un'assegnazione che Provisa detiene può terminare. Un'assegnazione concessa con una scadenza non è più detenuta da quell'istante, a ogni richiesta. Un ruolo può indicare `inactivity_days`: un'assegnazione di quel ruolo da cui nessuna richiesta è dipesa per più tempo, contato dal più recente tra l'ultimo uso e la creazione, viene rimossa. I ruoli che provengono dai claim o dalle mappature dei ruoli di un provider di identità sono limitati nel tempo dal provider; impostatene lì la scadenza. I ruoli derivati e i meta-ruoli non scadono mai.
@@ -452,12 +454,35 @@ Ciò che Provisa registra del proprio lavoro, e ogni testo di errore che invia a
 
 La lista ha quattro parti:
 
-- **Pattern integrati.** Numeri di carta che superano il controllo di Luhn, numeri di previdenza sociale statunitensi, token bearer, token di accesso di Provisa, chiavi AWS, GCP, Azure, GitHub e Slack, e chiavi private. Sono un insieme di partenza, non una garanzia.
+- **Pattern integrati.** Numeri di carta che superano il controllo di Luhn, numeri di previdenza sociale statunitensi, token bearer, token di accesso di Provisa, chiavi AWS, GCP, Azure, GitHub e Slack, token web firmati, indirizzi di storage firmati, chiavi private, e qualunque cosa stia dove sta una credenziale (vedi sotto). Sono un insieme di partenza, non una garanzia.
 - **Le regole del deployment**, che valgono in ogni organizzazione. Modificarle richiede il diritto `platform_settings`.
 - **Le regole proprie dell'organizzazione.** Modificarle richiede il diritto `org_settings`.
 - **La regola automatica** sui segreti dell'organizzazione: ogni valore che l'archivio di Provisa conserva per l'organizzazione, ogni `${secret:NAME}` citato dal modello e dalle impostazioni dell'organizzazione (su qualsiasi backend di segreti), e ogni valore `${secret:…}` o `${user:…}` dal momento in cui viene risolto la prima volta. Nessuna regola deve nominarli.
 
 Una regola è un'espressione regolare con nome oppure un riferimento `${secret:NAME}` / `${env:NAME}` con nome, che riconosce il valore a cui il riferimento si risolve. Un riferimento che non si risolve viene registrato a livello `ERROR` per nome e mostrato come non risolto; le altre regole continuano a valere. I valori più corti di quattro caratteri non vengono riconosciuti.
+
+Il modo in cui una credenziale viene sostituita dipende da che cosa è. Provisa lo decide una volta, quando detiene il valore per la prima volta:
+
+- **Un valore casuale lungo** viene sostituito ovunque il suo testo compaia come parola intera, anche tra virgolette e in forma codificata.
+- **Un valore indovinabile** viene sostituito solo dove sta una credenziale. Un valore è indovinabile quando ha meno di otto caratteri, è fatto solo di parole comuni (`harvest`, `postgres`, `correct-horse-battery`), è fatto solo di cifre, o è uguale al proprio nome utente. Altrove quella parola resta come è stata digitata, così una password `postgres` non cancella ogni menzione dell'utente o del database `postgres`.
+
+Un valore di cui Provisa non può essere sicuro che sia indovinabile, come una parola seguita da un numero, è trattato come casuale.
+
+Una credenziale sta dopo il nome di un campo password o segreto (`password=`, `"client_secret": "…"`, `PASSWORD '…'`), nella parte utente di un indirizzo (`postgresql://user:…@host`) e in un valore di autorizzazione Basic. Qualunque cosa ci sia viene sostituita sotto il nome di regola `credential_field`, che Provisa detenga o no quel valore. Un messaggio di errore quindi non può servire a verificare un tentativo: `password=harvest` si legge `password=[REDACTED]` in ogni caso. Un riferimento come `${env:NAME}` lì resta leggibile.
+
+Usate password casuali lunghe. Una password indovinabile che l'errore di una sorgente ripete fuori da quelle posizioni viene mostrata.
+
+Una vostra regola che nomina un segreto (`${secret:NAME}`) sostituisce il valore di quel segreto ovunque compaia, anche se indovinabile.
+
+Il log di audit mantiene leggibile ogni istruzione. In un'istruzione SQL viene sostituito solo un valore che sta dove sta una credenziale: un letterale stringa, o un valore tra virgolette doppie dopo il campo di una credenziale e un operatore di collegamento (`password = "x"`), che MySQL legge come stringa. I valori casuali detenuti e i pattern integrati vengono sostituiti anche dentro i letterali. Nessun commento o virgoletta in un'istruzione può nascondere le tabelle e le colonne che ha letto. Righe di log, messaggi di errore e attributi di span che portano SQL sono letti dallo stesso lettore, quindi ciascuno nasconde ciò che nasconde la riga di audit; un'istruzione con una virgoletta o un commento che non si chiude mai viene letta anche prendendo ogni virgoletta come viene, e il valore tra virgolette di una credenziale è nascosto in ogni lettura.
+
+La credenziale di un'istruzione SQL è nascosta dove l'istruzione ne nomina la posizione: dopo una parola chiave o una chiave di opzione (`PASSWORD`, `IDENTIFIED BY`, `SECRET`, un'impostazione puntata come `fs.azure.account.key.<account>.dfs.core.windows.net` con una parola di credenziale in qualsiasi parte), dopo una chiave di stringa di connessione o di indirizzo, in una proprietà di catalogo Trino il cui nome contiene una parola di credenziale (`bigquery.credentials-key`), e in un argomento di funzione di tabella che la firma documentata della funzione rende la credenziale (ClickHouse `s3` e `remote`, `postgresql`, `mysql` e `mongodb`). Un'istruzione dentro un corpo `DO` o una stringa `EXECUTE` viene letta allo stesso modo, qualunque sia la quotatura del corpo.
+
+Un valore che è una credenziale solo per la sua posizione in un elenco di argomenti o in una riga `VALUES` non è nascosto. È un limite dichiarato. Esempi sono la chiave passata a `crypt` o `pgp_sym_encrypt`, una password inserita con `INSERT ... VALUES`, e gli argomenti di `sp_addlinkedsrvlogin` e `sp_password`. Tenete questi valori fuori dal testo delle istruzioni: associateli come parametri, o fate riferimento a un segreto.
+
+Un'istruzione che è PostgreSQL valido, con ogni virgoletta e ogni commento chiusi, viene conservata come la legge PostgreSQL. Il testo che PostgreSQL legge come interno a una stringa o a un commento non è una posizione di credenziale nella riga di audit, anche dove il lettore di testo semplice di una riga di log lo nasconderebbe. È un limite dichiarato. Ha un'eccezione: un valore tra virgolette doppie confrontato con il campo di una credenziale è nascosto in ogni forma di confronto, come uno tra virgolette singole, anche se PostgreSQL lo legge come un nome. Questo copre `password = "x"`, ogni valore di `password IN ("a", "x")`, entrambi i limiti di `password BETWEEN "a" AND "x"`, e una stringa scritta accanto al valore, come in `password = 'a' "x"`.
+
+Una credenziale con cui l'archivio o una sorgente della vostra organizzazione accede viene riconosciuta solo nel testo della vostra organizzazione. Solo i login con cui Provisa apre i propri control plane vengono riconosciuti nel testo di ogni organizzazione. Un chiamante che non ha effettuato l'accesso a nessuna organizzazione ha i propri errori oscurati solo con i valori del deployment, e una richiesta che non supera la validazione (HTTP 422) riceve risposta senza l'input che ha inviato.
 
 Provisa non ha il compito di conoscere ogni formato sensibile. I pattern integrati coprono forme comuni; un'organizzazione aggiunge pattern per i propri formati, come matricole, identificativi di conto o nomi host interni. L'oscuramento è svolto al meglio delle possibilità: un valore scritto in una forma che nessuna regola descrive passa invariato.
 
@@ -477,7 +502,7 @@ La lista si applica a ogni uscita che Provisa scrive:
 - i messaggi di errore che un client riceve tramite HTTP, pgwire, gRPC, Arrow Flight, MCP e Bolt. Un errore dentro una risposta riuscita, come una lista `errors` di GraphQL in una risposta 200 o l'ultimo frame di una sottoscrizione, viene oscurato come uno in una risposta 400;
 - il testo che Provisa invia a un modello, come un prompt o un input di embedding, che porta il marcatore semplice.
 
-Le regole della vostra organizzazione si applicano solo al testo che la vostra organizzazione ha prodotto: i suoi span, record di log, voci di audit e traccia amministrativa, e ciò che le sue richieste inviano a client e modelli. Alcuni record non vengono da alcuna organizzazione, come una riga scritta all'avvio. Quelli ricevono i pattern integrati, le regole del deployment e ogni valore segreto che Provisa detiene, così nessun segreto viene scritto per mancanza di un'organizzazione. Due errori passano senza oscuramento: un corpo di errore HTTP più grande di 1 MiB e l'errore di uno stream Arrow Flight che fallisce dopo aver iniziato a inviare.
+Le regole della vostra organizzazione si applicano solo al testo che la vostra organizzazione ha prodotto: i suoi span, record di log, voci di audit e traccia amministrativa, e ciò che le sue richieste inviano a client e modelli. Alcuni record non vengono da alcuna organizzazione, come una riga scritta all'avvio. Quelli ricevono i pattern integrati, le regole del deployment e ogni valore segreto che Provisa detiene, così nessun segreto viene scritto per mancanza di un'organizzazione. I segreti di un'altra organizzazione non vengono mai riconosciuti nel testo della vostra organizzazione, nemmeno mentre le vostre regole sono ancora in caricamento. Due errori passano senza oscuramento: un corpo di errore HTTP più grande di 1 MiB e l'errore di uno stream Arrow Flight che fallisce dopo aver iniziato a inviare.
 
 Una sorgente federata tiene i propri log, che Provisa non scrive e non può raggiungere. I record che una sorgente conserva delle istruzioni che Provisa le invia spetta a quella sorgente proteggerli.
 
@@ -805,7 +830,7 @@ Un flag salvato ha effetto subito, come una configurazione applicata, e viene re
 
 Una tabella coperta attiva l'hook su ogni protocollo, per letture e scritture, e quando viene letta tramite una vista. Per le righe inviate a `POST /data/ingest/{source}/{table}` si chiede prima che ne venga scritta alcuna. Per un'istruzione che non legge alcuna tabella registrata, come `SELECT 1`, non si chiede.
 
-Finché un hook è impostato, nulla di ciò che Provisa conserva riceve risposta senza chiedere. La ripetizione di un'istruzione preparata viene richiesta di nuovo, e così una richiesta la cui risposta è nella cache delle risposte. In un ambiente le cui mutazioni sono Reversible, per una mutazione si chiede una volta, come `mutation`. La lettura delle righe che modificherebbe ne fa parte, porta lo stesso filtro aggiunto e non viene richiesta di nuovo.
+Finché un hook è impostato, nulla di ciò che Provisa conserva riceve risposta senza chiedere, a meno che non attiviate le [approvazioni ricordate](#remembered-approvals). La ripetizione di un'istruzione preparata viene richiesta di nuovo, e così una richiesta la cui risposta è nella cache delle risposte. In un ambiente le cui mutazioni sono Reversible, per una mutazione si chiede una volta, come `mutation`. La lettura delle righe che modificherebbe ne fa parte, porta lo stesso filtro aggiunto e non viene richiesta di nuovo.
 
 La costruzione di una vista materializzata su una tabella coperta viene richiesta come `build`. La vostra policy deve consentire `build`. Se nega le operazioni che non conosce, quelle viste smettono di essere aggiornate e vengono lette tramite le loro definizioni.
 
@@ -877,7 +902,7 @@ Tutti e tre i trasporti portano lo stesso payload:
 | ------- | ------ | ------------- |
 | `user` | string | L'utente autenticato; `anonymous` dove non è configurato alcun accesso (pgwire e Bolt danno il nome inviato dal client), o un lettore di sistema con nome per il lavoro del server stesso. Mai vuoto. Vedere [A nome di chi si chiede](#who-is-asked-as) |
 | `roles` | string[] | Il ruolo Provisa con cui agisce la richiesta |
-| `tables` | string[] | ID delle tabelle che la query legge o scrive, incluse le tabelle dietro una vista |
+| `tables` | string[] | ID delle tabelle che la query legge o scrive, incluse le tabelle dietro una vista e le tabelle da cui la tabella hub, dei valori, dei collegamenti o degli archi di un'entità prende i suoi valori |
 | `columns` | string[] | Nomi registrati delle colonne che la query legge o scrive, incluse quelle usate solo in un filtro o in un ordinamento |
 | `operation` | string | `"query"`, `"mutation"`, `"build"` per la costruzione di una vista materializzata, o `"command"` per una chiamata di comando |
 | `command` | string | Il nome del comando per una chiamata di comando; vuoto per una query |
@@ -927,6 +952,7 @@ La richiesta viene rifiutata quando il filtro non può valere:
 - A una tabella coperta nell'istruzione manca una colonna che il filtro legge, e il filtro non nomina la sua tabella. Con `scope: all` anche una vista è una tabella coperta.
 - Il filtro nomina una tabella che l'istruzione non legge.
 - Una tabella coperta viene letta tramite una vista servita dalle sue righe memorizzate: una vista bitemporale, una vista di una trasformazione di colonna o di un comando di codice, o una copia che un'altra regione conserva. Vale anche se l'istruzione legge la tabella anche direttamente.
+- I valori di una tabella coperta vengono letti dalla tabella hub, dei valori, dei collegamenti o degli archi di un'entità, o nelle pagine delle entità di uno steward (coppie respinte, blocchi troppo grandi, conflitti di alias, suggerimenti di alias, spiegazioni dei nomi).
 - Il filtro non è una condizione: un'istruzione, più istruzioni, un valore, un aggregato, o una condizione con un parametro come `$1`.
 - Una sottoquery nel filtro legge un nome che nessuna tabella registrata ha, o che ne ha più di una.
 - Una sottoquery nel filtro legge la riga esterna. `id IN (SELECT order_id FROM sales.payments)` funziona; `EXISTS (SELECT 1 FROM sales.payments p WHERE p.order_id = orders.id)` no.
@@ -952,6 +978,31 @@ Due rifiuti, entrambi 403:
 
 - `functions.approval_unavailable`: nessun hook è configurato. A differenza di una query, un comando che richiede approvazione non passa mai senza di esso.
 - `functions.approval_denied`: l'hook non ha approvato, oppure ha aggiunto un filtro, che un comando non può portare. Il motivo è nel messaggio.
+
+### Approvazioni ricordate {: #remembered-approvals }
+
+Potete fare in modo che Provisa ricordi le risposte del servizio per un breve tempo, così che per la stessa query della stessa persona non si chieda di nuovo entro quel tempo. È disattivato per impostazione predefinita. Attivatelo in **Admin > Security > Approval Hook**, oppure impostate `remember_s` nel blocco dell'hook. Attivato dalla pagina, parte da 5 secondi; si può impostare da 1 a 60. L'impostazione ha effetto dopo un riavvio.
+
+```yaml
+auth:
+  approval_hook:
+    type: webhook
+    url: "http://opa.internal:8181/v1/data/provisa/allow"
+    remember_s: 5       # 0 (the default) asks the service for every query
+```
+
+Con questa opzione attiva, il vostro servizio di approvazione non vede più ogni query, e una modifica apportata al servizio impiega fino a `remember_s` secondi per avere effetto. La pagina lo indica accanto all'impostazione.
+
+Che cosa viene ricordato, e per cosa:
+
+- Una risposta viene riutilizzata solo per una domanda che coincide in tutto ciò che viene inviato al servizio: `user`, `roles`, `tables`, `columns`, `operation` e i valori di sessione. Per un'altra colonna o un'altra persona si chiede.
+- Vengono ricordate solo le query. Per una mutazione, un `build` e una chiamata a un comando si chiede ogni volta.
+- Un diniego viene ricordato per lo stesso tempo di un'approvazione.
+- Il `additional_filter` di un'approvazione viene ricordato con essa e applicato ogni volta che l'approvazione viene usata.
+- Una risposta che il servizio non ha dato non viene mai ricordata: la risposta di `fallback` per un servizio non raggiungibile, troppo lento o dietro un circuit breaker aperto vale solo per quella richiesta.
+- Le risposte sono tenute nella memoria di ogni processo Provisa. Una modifica alla configurazione dell'hook riparte senza risposte ricordate.
+
+Il log di audit delle query indica quando un'istruzione è stata lasciata passare, o rifiutata, in base a una risposta ricordata: la sua colonna `enforced` contiene `"approval": "remembered"`.
 
 ### Timeout e fallback {: #timeout-and-fallback }
 

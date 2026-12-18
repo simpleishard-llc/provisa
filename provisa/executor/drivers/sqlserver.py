@@ -21,14 +21,16 @@ is cancelled at the request deadline via ``cursor.cancel()``.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 import pyodbc
 
 from provisa.core import request_deadline
-from provisa.core.sync_pool import SOURCE_POOL_MAX, BlockingPool
+from provisa.core.sync_pool import SOURCE_POOL_MAX, BlockingPool, PoolTimeout
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.cursor_stream import PooledCursorStream, fetch_chunked
+from provisa.executor.drivers.row_load import BatchLimits, RowLoad
 from provisa.executor.drivers.zoned import mssql_connection
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import QMARK, BoundStatement
@@ -38,11 +40,35 @@ def _is_broken(exc: BaseException) -> bool:
     return isinstance(exc, (pyodbc.OperationalError, pyodbc.InterfaceError))
 
 
+def load_on_odbc(conn: Any, statements: Iterable[BoundStatement]) -> None:  # noqa: ANN401
+    """Run ``statements`` on ``conn``, an autocommit pyodbc connection, in one transaction: all
+    commit or, on any failure, none does."""
+    conn.autocommit = False
+    cur = conn.cursor()
+    try:
+        with request_deadline.cancel_on_deadline(cur.cancel):
+            for statement in statements:
+                cur.execute(*statement.args(QMARK))
+        conn.commit()
+    except BaseException as failure:
+        # A connection that is lost, or was cut mid-statement, is closed by the pool, and the
+        # server rolls back.
+        if not _is_broken(failure) and not request_deadline.interrupted(failure):
+            conn.rollback()
+            conn.autocommit = True
+        raise
+    finally:
+        cur.close()
+    conn.autocommit = True
+
+
 class SQLServerDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
     # Bounded wait for a pooled connection when all are checked out (request deadline permitting).
     _ACQUIRE_TIMEOUT = 10.0
     #: REQ-913: pyodbc's ``?`` by occurrence.
     bind_style = QMARK
+    #: REQ-586: SQL Server takes 1,000 rows in one VALUES and 2,100 parameters in one statement.
+    load_limits = BatchLimits(rows=1000, values=2000)
 
     def __init__(self) -> None:
         self._pool: BlockingPool[Any] | None = None
@@ -83,6 +109,22 @@ class SQLServerDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
             raise RuntimeError("SQLServerDriver is not connected")
         return self._pool
 
+    @property
+    def pool_name(self) -> str:
+        """The name the source's pool is opened under (REQ-2404: what a kept read names it by)."""
+        return str(self._require_pool().counts()["name"])
+
+    @property
+    def pool_max(self) -> int:
+        """The most connections the source's pool opens in this worker (REQ-2404: the threads
+        that run its kept reads' statements)."""
+        return self._require_pool().maxsize
+
+    def no_connection(self, wait_s: float) -> PoolTimeout:
+        """What the source's pool tells a borrower that waited ``wait_s`` for a connection none
+        returned (REQ-2404: a kept read that waited as long to be run)."""
+        return self._require_pool().timed_out(wait_s)
+
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
     async def execute(self, statement: BoundStatement) -> QueryResult:
         args = statement.args(self.bind_style)
@@ -96,6 +138,12 @@ class SQLServerDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
             finally:
                 cur.close()
         return QueryResult(rows=rows, column_names=columns)
+
+    # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
+    async def load(self, load: RowLoad) -> None:  # REQ-586
+        """The rows in INSERTs of many, in one transaction."""
+        with self._require_pool().connection(is_broken=_is_broken) as conn:
+            load_on_odbc(conn, load.statements(self.load_limits))
 
     @property
     def supports_streaming(self) -> bool:  # REQ-1190

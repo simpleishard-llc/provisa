@@ -61,6 +61,17 @@ class _Engine(RendersTrees):
         verify_execution_authorization(authorization, bound)
         return self.rt.run_arrow_stream(bound)
 
+    def execute_engine_read(self, statement, *, kept, authorization=None):
+        # The engine's own read, as EngineRuntime's terminal gives it on DuckDB (run_sync): what
+        # the refresh hands the broker (refresh._write_via_broker).
+        del kept
+        bound = engine_statement(statement, self.dialect)
+        from provisa.federation.execution_auth import verify_execution_authorization
+
+        assert authorization is not None  # the refresh read carries its SystemAuth (REQ-1760)
+        verify_execution_authorization(authorization, bound)
+        return self.rt.run_sync(bound)
+
     def mv_store_broker(self):
         return self.rt.mv_store_broker()
 

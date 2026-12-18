@@ -18,8 +18,6 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-// prettier-ignore
-// @ts-expect-error plain ESM outside the UI's tsconfig
 import { onRequestPost as contact } from "../../../site/functions/api/contact.js";
 
 import { siteDb, d1, formPost, siteverify, type Db, type SiteverifyCall } from "../test-utils/siteD1";

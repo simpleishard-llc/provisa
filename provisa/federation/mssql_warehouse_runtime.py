@@ -43,6 +43,7 @@ from provisa.federation.land_guard import LandGuard
 from provisa.core.ir_types import to_ir
 from provisa.executor.result import QueryResult, ResultStream
 from provisa.federation.replica_decimals import Size, declared_size, resized, sizes_checked
+from provisa.security.redaction import note_live_credential
 from provisa.federation.runtime_support import (
     close_cursor,
     open_cursor,
@@ -168,7 +169,12 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
         import pyodbc
         from azure.identity import DefaultAzureCredential
 
-        token = DefaultAzureCredential().get_token(_AAD_SCOPE).token
+        token = note_live_credential(
+            "cloud_token",
+            DefaultAzureCredential().get_token(_AAD_SCOPE).token,
+            holder=_AAD_SCOPE,
+            platform=True,
+        )
         raw = token.encode("utf-16-le")
         token_struct = struct.pack(f"<I{len(raw)}s", len(raw), raw)
         driver = os.environ.get("PROVISA_MSSQL_ODBC_DRIVER", "ODBC Driver 18 for SQL Server")

@@ -55,7 +55,7 @@ from provisa.cache.middleware import build_cache_headers
 from provisa.federation.replica_state import ReplicaBuilding
 from provisa.compiler.hints import extract_graphql_hints
 from provisa.compiler.parser import GraphQLValidationError, coerce_variable_defaults, parse_query
-from provisa.compiler.sql_gen import compile_query
+from provisa.compiler.sql_gen import SampleRefused, compile_query
 from provisa.executor import stats as _qs_mod
 from provisa.observability.request_facts import DocumentResponse
 from provisa.observability.request_facts import TimedJSONResponse as JSONResponse  # REQ-1910
@@ -381,7 +381,7 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
 
     # The request is governed, planned and recorded on the model that surface was built for, to
     # its end: every statement it lowers to takes its surface in here.
-    with governed_on(state, surface, role_id):
+    with governed_on(state, surface, role_id, request.query or ""):
         return await _answer_graphql(
             raw_request,
             request,
@@ -465,6 +465,19 @@ async def _answer_graphql(
     # result. A normalized read needs the document itself, so it is not offered the plan path.
     from provisa.api.data.graphql_plan import PlanRequest
 
+    def _compile_text(text: str, variables: dict) -> tuple[Any, list]:
+        # REQ-1877: the same request with other values, as the stages below compile it. Its own
+        # text's document is already kept; another's is read for the proof alone.
+        of_text = (
+            plan_request.document(schema, text, ctx, parse_query)
+            if text == request.query
+            else parse_query(schema, text, ctx=ctx)
+        )
+        return (
+            _build_directives_with_legacy(text, of_text, extract_graphql_hints(text)),
+            compile_query(of_text, ctx, coerce_variable_defaults(of_text, variables)),
+        )
+
     plan_request = PlanRequest(
         state,
         role_id=role_id,
@@ -474,6 +487,7 @@ async def _answer_graphql(
         variables=request.variables,
         exact_decimals=ctx.exact_decimals,
         eligible=(x_provisa_normalized or "").lower() != "true",
+        compile_text=_compile_text,
     )
     plan = plan_request.cached()
 
@@ -1179,7 +1193,13 @@ async def _answer_of_parts(  # REQ-2399
 ) -> Response:
     """:func:`_streamed_answer`'s answer, each root field added to ``fields`` once governed."""
     from provisa.audit.provenance import read_from
-    from provisa.cache.parts import ListRoot, Unanswered, answer_keep, answer_parts
+    from provisa.cache.parts import (
+        HELD_ANSWER_BYTES,
+        ListRoot,
+        Unanswered,
+        answer_keep,
+        answer_parts,
+    )
     from provisa.pgwire._pipeline import (
         _response_cache_org_id,
         finalize_audit,
@@ -1243,7 +1263,9 @@ async def _answer_of_parts(  # REQ-2399
         else:
             roots.append(ListRoot(f.compiled.root_field, f.rows()))
     try:
-        landing = await parts.land(roots)
+        # An answer the cache will not keep is held in the process while it fits in one batch's
+        # room, and lands in Redis past it (REQ-2399: flat memory, status known before the body).
+        landing = await parts.land(roots, held_bytes=HELD_ANSWER_BYTES if keep is None else 0)
     except Unanswered as exc:
         raise exc.error from exc.__cause__  # the request's answer, as a buffered answer's
     landing.rows = sum(f.rows_written for f in fields)
@@ -1503,19 +1525,26 @@ async def _handle_query(
                 )
             return JSONResponse(content={"data": data}, headers=build_cache_headers(None))
 
-        if command_sels:
-            prepared = compile_query(_without_root_fields(document, command_sels), ctx, variables)
-            # Not recorded as a kept plan (REQ-1877): a plan holds compiled table fields only, so
-            # a kept plan of this document would answer it without its command fields.
-        else:
-            if plan_request is None:
-                prepared = compile_query(document, ctx, variables)
-            else:
-                prepared = plan_request.compiled(
-                    directives, lambda: compile_query(document, ctx, variables)
+        # REQ-478: a sample the compiler cannot apply is the argument's fault, answered as a
+        # GraphQL error naming it, never a server error.
+        try:
+            if command_sels:
+                prepared = compile_query(
+                    _without_root_fields(document, command_sels), ctx, variables
                 )
-            if not prepared:
-                raise ApiError(400, "data.no_query_fields", "No query fields found")
+                # Not recorded as a kept plan (REQ-1877): a plan holds compiled table fields
+                # only, so a kept plan of this document would answer it without its command fields.
+            else:
+                if plan_request is None:
+                    prepared = compile_query(document, ctx, variables)
+                else:
+                    prepared = plan_request.compiled(
+                        directives, lambda: compile_query(document, ctx, variables)
+                    )
+        except SampleRefused as exc:
+            raise GraphQLDocumentError([str(exc)]) from exc
+        if not command_sels and not prepared:
+            raise ApiError(400, "data.no_query_fields", "No query fields found")
 
     # REQ-1194/REQ-137: the X-Provisa-Redirect* headers and @redirect name a delivery, handled by
     # the pipeline like every transport's: forced, or, when they name a threshold, landed only

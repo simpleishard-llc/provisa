@@ -135,6 +135,12 @@ class RendersTrees:
         """The text an engine terminal runs for ``statement`` (:func:`ran`)."""
         return ran(statement, self.dialect)
 
+    def lends(self, statement) -> bool:
+        """``EngineRuntime.lends`` (REQ-2404): a stand-in is no PostgreSQL engine, and reads no
+        statement on a connection lent as a direct PostgreSQL read is."""
+        del statement
+        return False
+
 
 def ran(statement, dialect: str) -> str:
     """The text an engine of ``dialect`` runs for ``statement`` (``EngineRuntime._statement``): a
@@ -283,10 +289,18 @@ def stand_in_plan(**fields: Any) -> _Plan:
     It is a real ``_Plan``: a field the test does not name holds the plan's own default, so a
     field added to the plan is in every stand-in at once. The four fields a plan has no default
     for are filled here when the test does not name them: no route, no source and no text, in the
-    governed dialect. ``fields`` may also replace a method of the plan (``bound_statement``); a
+    governed dialect. A stand-in whose test names no ``read_table_ids`` reads the tables it names
+    (``table_ids``): a statement with no row rule reading another table, as every pipeline
+    constructor sets it. ``fields`` may also replace a method of the plan (``bound_statement``); a
     name the plan does not have is refused."""
     methods = {n: fields.pop(n) for n in list(fields) if inspect.isfunction(vars(_Plan).get(n))}
-    unnamed = {"route": None, "sql": "", "source_id": None, "dialect": "postgres"}
+    unnamed = {
+        "route": None,
+        "sql": "",
+        "source_id": None,
+        "dialect": "postgres",
+        "read_table_ids": tuple(fields.get("table_ids", ())),
+    }
     plan = _Plan(**{**unnamed, **fields})
     for name, method in methods.items():
         setattr(plan, name, method)
@@ -767,3 +781,15 @@ def served_build(base_url: str, name: str, role: str = "org_admin") -> str:
     )
     assert listed.status_code == 200, listed.text
     return build_of_table([mv["id"] for mv in listed.json()["data"]["mvList"]], name)
+
+
+def org_runtime_with(parts: dict[str, Any], **fields: Any):
+    """An ``OrgRuntime`` built from its fields, then given ``parts``: the parts of its governed
+    model by name (``roles``, ``held_entitlements`` ...). A part is no constructor field
+    (REQ-1914): it is set on the runtime once built, as a build puts it in force."""
+    from provisa.api.org_runtime import OrgRuntime
+
+    runtime = OrgRuntime(**fields)
+    for name, value in parts.items():
+        setattr(runtime, name, value)
+    return runtime

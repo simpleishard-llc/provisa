@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from datetime import date
 from types import SimpleNamespace
 
 import pytest
@@ -446,6 +447,33 @@ async def test_the_bigquery_source_driver_sends_a_null_typed_by_the_statement(ru
 
 
 @pytest.mark.asyncio
+async def test_a_bulk_load_of_the_bigquery_source_is_whole_or_not_at_all(runtime):  # REQ-586
+    from provisa.executor.pool import SourcePool
+
+    await runtime.land_table(
+        schema=_DS,
+        table="bulk",
+        columns=[("id", "text"), ("region", "text")],
+        rows=[{"id": "1", "region": "west"}],
+    )
+    pool = SourcePool()
+    await pool.add("bq", "bigquery", "", 0, _PROJ, "", "")
+    rows = [[str(n), f"r{n}"] for n in range(1500)]
+    try:
+        # A date where the column is text: BigQuery refuses the statement that holds it.
+        refused = [[date(2026, 1, 1), "x"]] * 1000
+        with pytest.raises(Exception) as failed:
+            await pool.load("bq", _DS, "bulk", ["id", "region"], [*rows[:1000], *refused])
+        assert "may remain" not in str(failed.value)
+        counted = pool.bound("bq", f'SELECT COUNT(*) AS n FROM "{_DS}"."bulk"', ())
+        assert [tuple(r) for r in (await pool.execute("bq", counted)).rows] == [(1,)]
+        await pool.load("bq", _DS, "bulk", ["id", "region"], rows)
+        assert [tuple(r) for r in (await pool.execute("bq", counted)).rows] == [(1501,)]
+    finally:
+        await pool.close_all()
+
+
+@pytest.mark.asyncio
 async def test_bigquery_gcs_external_link_is_zero_copy(runtime):
     import io
 
@@ -523,3 +551,39 @@ async def test_whether_a_table_is_landed_is_read_from_the_regions_listing(runtim
             await broken.landed_table_exists(schema=_DS, table="lte_landed")
     finally:
         broken.close()
+
+
+@pytest.mark.parametrize("reader", ["engine", "source"])
+def test_a_request_that_ends_early_cancels_its_bigquery_job(runtime, reader):
+    """REQ-2282, REQ-1905: the job its deadline cut is stopped, as BigQuery's own record of it
+    says. The statement reads no table, so it bills nothing."""
+    import time
+
+    from provisa.core.connection_loop import connection_loop
+    from provisa.executor.drivers.bigquery import BigQueryDriver
+    from tests.bound_statements import authored
+
+    each = "UNNEST(GENERATE_ARRAY(1, 1000000))"
+    sql = f"SELECT COUNT(*) AS held_{reader} FROM {each} AS a, {each} AS b, {each} AS c"
+    driver = BigQueryDriver()
+    driver._client = runtime.connection
+
+    async def read() -> None:
+        if reader == "engine":
+            runtime.run_arrow(sql)
+        else:
+            await driver.execute(authored(sql, "bigquery", driver.bind_style))
+
+    with connection_loop() as loop, pytest.raises(TimeoutError):
+        loop.run(read(), timeout=6)
+    ends = time.monotonic() + 30
+    while True:
+        [job, *_] = [
+            j
+            for j in runtime.connection.list_jobs(max_results=50)
+            if f"held_{reader}" in (getattr(j, "query", None) or "")
+        ]
+        if job.state == "DONE" or time.monotonic() > ends:
+            break
+        time.sleep(0.5)
+    assert job.state == "DONE" and job.error_result["reason"] == "stopped"

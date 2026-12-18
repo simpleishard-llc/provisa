@@ -645,12 +645,55 @@ def _link_ref(ctx: Any, metas: dict[int, Any], domain_id: str) -> Any:
 
 @dataclass(frozen=True)
 class Searched:
-    """A ``natural_language`` column the caller may search: its scan target, its table's
-    metadata as the caller's context holds it, and the column as search_text reads it."""
+    """A column the caller may search -- one tagged ``natural_language``, or a domain's library
+    sections body -- its scan target, its table's metadata as the caller's context holds it, and
+    the column as search_text reads it."""
 
     target: "ScanTarget"
     meta: Any
     column: "SearchColumn"
+
+
+async def library_tables(conn: "Connection") -> dict[str, dict[str, int]]:
+    """Each domain's library tables registered now (``reference_library.domain_tables``): domain
+    id to its documents and sections tables' ids by kind."""
+    from provisa.reference_library.domain_tables import registered
+
+    out: dict[str, dict[str, int]] = {}
+    for (kind, domain_id), table_id in (await registered(conn)).items():
+        out.setdefault(domain_id, {})[kind] = table_id
+    return out
+
+
+def _document_targets(
+    library: dict[str, dict[str, int]], tagged: "Sequence[ScanTarget]"
+) -> list["ScanTarget"]:
+    """The body of each domain's library sections table whose tag is not among ``tagged``: a
+    document the role may read is searched whether or not its body carries the tag (REQ-2282,
+    amended 2026-12-17)."""
+    from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.entities.text.scope import ScanTarget
+    from provisa.reference_library.domain_tables import (
+        SECTION_BODY,
+        SECTIONS,
+        VIEW_SCHEMA,
+        table_name,
+    )
+
+    held = {(t.table_id, t.column_name) for t in tagged}
+    return [
+        ScanTarget(
+            table_id=kinds[SECTIONS],
+            source_id=DERIVED_SOURCE_ID,
+            schema_name=VIEW_SCHEMA,
+            table_name=table_name(SECTIONS, domain_id),
+            domain_id=domain_id,
+            column_name=SECTION_BODY,
+            sections=True,
+        )
+        for domain_id, kinds in sorted(library.items())
+        if SECTIONS in kinds and (kinds[SECTIONS], SECTION_BODY) not in held
+    ]
 
 
 async def searchable(  # REQ-2282
@@ -661,11 +704,27 @@ async def searchable(  # REQ-2282
     tables: frozenset[str] | None = None,
     sections_only: bool = False,
 ) -> tuple[list[Searched], list["NotSearched"]]:
-    """The ``natural_language`` columns ``role`` may search (only those of ``domains`` and
-    ``tables`` when given: a domain by its id or SQL name, a table by its name or
-    ``schema.table``; only the domains' library sections tables when ``sections_only``), and the
-    columns it reads but cannot search, with why. Unless ``tables`` names them, only the columns
-    of the domain filter's selection and the system domains (REQ-2376)."""
+    """The columns ``role`` may search: those tagged ``natural_language`` and each domain's library
+    sections body (only those of ``domains`` and ``tables`` when given: a domain by its id or SQL
+    name, a table by its name or ``schema.table``; only the domains' library sections tables when
+    ``sections_only``), and the columns it reads but cannot search, with why. Unless ``tables``
+    names them, only the columns of the domain filter's selection and the system domains
+    (REQ-2376)."""
+    columns, skipped = await _searchable(
+        state, role, domains=domains, tables=tables, sections_only=sections_only
+    )
+    return columns, [n for _, n in skipped]
+
+
+async def _searchable(
+    state: Any,
+    role: str,
+    *,
+    domains: frozenset[str] | None,
+    tables: frozenset[str] | None,
+    sections_only: bool,
+) -> tuple[list[Searched], list[tuple["ScanTarget", "NotSearched"]]]:
+    """:func:`searchable`, each column not searched with its scan target."""
     from provisa.api.mcp.column_state import column_state
     from provisa.api.catalog_commands import _role_governance
     from provisa.compiler.naming import domain_to_sql_name
@@ -675,13 +734,18 @@ async def searchable(  # REQ-2282
     from provisa.vector.text_search import NotSearched, SearchColumn
 
     async with state.model_db.acquire() as conn:
-        targets = [t for t in await load_targets(conn) if t.sections or not sections_only]
+        tagged = await load_targets(conn)
+        untagged = _document_targets(await library_tables(conn), tagged)
+        targets = sorted(
+            [t for t in tagged if t.sections or not sections_only] + untagged,
+            key=lambda t: (t.table_id, t.column_name),
+        )
         keys = await declared_keys(conn, sorted({t.table_id for t in targets}))
     ctx = state.contexts[role]
     gov = _role_governance(state, role)
     metas = {m.table_id: m for m in ctx.tables.values() if admits(m.domain_id)}
     columns: list[Searched] = []
-    skipped: list[NotSearched] = []
+    skipped: list[tuple[ScanTarget, NotSearched]] = []
     for target in targets:
         meta = metas.get(target.table_id)
         if meta is None:  # a table the caller does not read is never named
@@ -701,17 +765,17 @@ async def searchable(  # REQ-2282
         if state_of == "hidden" or column is None:
             continue
         if target.table_id not in keys:
-            skipped.append(NotSearched(domain, table, column, KEYLESS))
+            skipped.append((target, NotSearched(domain, table, column, KEYLESS)))
             continue
         key_sql = [ctx.physical_to_sql.get((meta.table_id, c)) for c in keys[target.table_id]]
         if any(
             s is None or column_state(gov, meta.table_id, c) != "plain"
             for s, c in zip(key_sql, keys[target.table_id])
         ):
-            skipped.append(NotSearched(domain, table, column, KEY_UNREADABLE))
+            skipped.append((target, NotSearched(domain, table, column, KEY_UNREADABLE)))
             continue
         if state_of == "masked":
-            skipped.append(NotSearched(domain, table, column, MASKED))
+            skipped.append((target, NotSearched(domain, table, column, MASKED)))
             continue
         columns.append(
             Searched(
@@ -725,7 +789,10 @@ async def searchable(  # REQ-2282
                     table_ref=_semantic_table(meta),
                     column_sql=_quoted(column),
                     key_sql=tuple(_quoted(s) for s in key_sql if s is not None),
-                    state="faked" if state_of == "faked" else "plain",
+                    # An untagged sections body has no companion embeddings (only a tagged
+                    # column is embedded): ``faked`` is search()'s keyword-only reading, as with
+                    # no vector model set (REQ-2282, amended 2026-12-17).
+                    state="faked" if state_of == "faked" or target in untagged else "plain",
                     source=None if target.sections else target.source_id,
                     link=_link_ref(ctx, metas, target.domain_id),
                 ),
@@ -810,7 +877,8 @@ async def _names_of(state: Any, columns: Sequence["SearchColumn"]) -> dict[str |
 @dataclass(frozen=True)
 class _Search:
     """One question as ``role`` asks it: the columns it is searched in, those not searched with
-    why, the hits asked for and the vector model set, None for none."""
+    why, the hits asked for, the vector model set (None for none) and the library sections
+    columns among those searched."""
 
     state: Any
     role: str
@@ -819,6 +887,7 @@ class _Search:
     columns: list["SearchColumn"]
     skipped: list["NotSearched"]
     model: Any
+    sections: list[Searched]
 
     async def inputs(self, seconds: float) -> dict[str, Any]:
         """What ``text_search`` searches with, the question embedded within ``seconds``. With no
@@ -855,6 +924,139 @@ class _Search:
         }
 
 
+#: The aliases of a sections table and its domain's documents table in the read naming a hit's
+#: document and section.
+_SECTION_ALIAS = "s"
+_DOCUMENT_ALIAS = "d"
+
+
+@dataclass(frozen=True)
+class _DocumentNames:
+    """A domain's sections table as the caller names a hit's document and section: the caller's
+    names of the sections table's key, document id, heading and page, and of its domain's
+    documents table and that table's id and title (None: one the caller does not read)."""
+
+    sections: exp.Table
+    key: str
+    document_id: str | None
+    heading: str | None
+    page: str | None
+    documents: exp.Table | None
+    documents_id: str | None
+    title: str | None
+
+    def _joined(self) -> bool:
+        return None not in (self.document_id, self.documents, self.documents_id, self.title)
+
+    def read_tree(self, keys: Sequence[str]) -> exp.Select:
+        """The caller's read of the sections of ``keys``: key, the document's title, heading and
+        page, as a tree (REQ-913): each name a quoted identifier, each key a literal node."""
+
+        def named(name: str | None, alias: str) -> exp.Expr:
+            if name is None or (alias == _DOCUMENT_ALIAS and not self._joined()):
+                return exp.Null()
+            return exp.column(exp.to_identifier(name, quoted=True), table=alias)
+
+        key = exp.Cast(this=named(self.key, _SECTION_ALIAS), to=exp.DataType(this=exp.DType.TEXT))
+        select = exp.Select(
+            expressions=[
+                key,
+                named(self.title, _DOCUMENT_ALIAS),
+                named(self.heading, _SECTION_ALIAS),
+                named(self.page, _SECTION_ALIAS),
+            ],
+            from_=exp.From(this=_aliased(self.sections, _SECTION_ALIAS)),
+            where=exp.Where(
+                this=exp.In(this=key.copy(), expressions=[exp.Literal.string(k) for k in keys])
+            ),
+        )
+        if not self._joined():
+            return select
+        assert self.documents is not None  # _joined
+        return select.join(
+            _aliased(self.documents, _DOCUMENT_ALIAS),
+            on=exp.EQ(
+                this=named(self.documents_id, _DOCUMENT_ALIAS),
+                expression=named(self.document_id, _SECTION_ALIAS),
+            ),
+            join_type="left",
+        )
+
+
+def _aliased(table: exp.Table, alias: str) -> exp.Table:
+    found = table.copy()
+    found.set("alias", exp.TableAlias(this=exp.to_identifier(alias)))
+    return found
+
+
+async def _document_names(
+    state: Any, role: str, sections: Sequence[Searched]
+) -> dict[tuple[str, str], _DocumentNames]:
+    """How ``role`` names the document and section of a hit in each of the ``sections`` columns,
+    by the domain and table search_text shows the column by (REQ-2282, amended 2026-12-17: Found
+    in names a document hit's document and section)."""
+    from provisa.api.catalog_commands import _role_governance
+    from provisa.api.mcp.column_state import column_state
+    from provisa.reference_library.domain_tables import DOCUMENTS
+
+    if not sections:
+        return {}
+    async with state.model_db.acquire() as conn:
+        library = await library_tables(conn)
+    ctx, gov = state.contexts[role], _role_governance(state, role)
+    metas = {m.table_id: m for m in ctx.tables.values()}
+
+    def read(table_id: int, name: str) -> str | None:
+        sql = ctx.physical_to_sql.get((table_id, name))
+        return None if sql is None or column_state(gov, table_id, name) == "hidden" else sql
+
+    out: dict[tuple[str, str], _DocumentNames] = {}
+    for c in sections:
+        table_id = c.target.table_id
+        (key,) = c.column.key_sql  # a sections table's key is its id (domain_tables)
+        documents = metas.get(library.get(c.meta.domain_id, {}).get(DOCUMENTS, -1))
+        out[(c.column.domain, c.column.table)] = _DocumentNames(
+            sections=c.column.table_ref,
+            key=key.name,
+            document_id=read(table_id, "document_id"),
+            heading=read(table_id, "heading"),
+            page=read(table_id, "page"),
+            documents=None if documents is None else _semantic_table(documents),
+            documents_id=None if documents is None else read(documents.table_id, "id"),
+            title=None if documents is None else read(documents.table_id, "title"),
+        )
+    return out
+
+
+async def _named(
+    names: dict[tuple[str, str], _DocumentNames], read: Any, rows: list[dict]
+) -> list[dict]:
+    """``rows`` with each document hit's ``document``: its title, heading and page as the caller
+    reads them. A hit whose section the caller no longer reads is left as search_text gives it."""
+    wanted: dict[tuple[str, str], list[str]] = {}
+    for r in rows:
+        place = (r["domain"], r["table"])
+        if r["not_searched"] is None and place in names:
+            wanted.setdefault(place, []).append(str(r["row_key"]))
+    found: dict[tuple[str, str, str], dict] = {}
+    for place, keys in wanted.items():
+        # The caller's read runs its statement through the governed pipeline as text: the tree
+        # rendered once in PostgreSQL, the pipeline's client dialect.
+        sql = names[place].read_tree(keys).sql(dialect="postgres")
+        for key, title, heading, page in await read(sql):
+            found[(*place, str(key))] = {
+                "title": None if title is None else str(title),
+                "heading": None if heading is None else str(heading),
+                "page": None if page is None else int(page),
+            }
+    return [
+        {**r, "document": found[at]}
+        if (at := (r["domain"], r["table"], str(r["row_key"]))) in found
+        else r
+        for r in rows
+    ]
+
+
 async def _asked(
     state: Any,
     role: str,
@@ -865,12 +1067,14 @@ async def _asked(
     k: int,
 ) -> _Search:
     from provisa.api.mcp.tools import enabled_embedding_model
+    from provisa.vector.text_search import read_forms
 
     if not question or not question.strip():
         raise ValueError("search_text needs a question")
     if k <= 0:
         raise ValueError("k must be a positive integer")
     columns, skipped = await searchable(state, role, domains=domains, tables=tables)
+    await read_forms(question)
     return _Search(
         state,
         role,
@@ -879,6 +1083,7 @@ async def _asked(
         [c.column for c in columns],
         skipped,
         await enabled_embedding_model(state),
+        [c for c in columns if c.target.sections],
     )
 
 
@@ -909,15 +1114,20 @@ async def search_as(  # REQ-2282
 
 async def search_scope(state: Any, role: str) -> dict:  # REQ-2282
     """What the Search page says before a question is asked, as ``role``: whether a vector model is
-    set, whether any column it reads is tagged ``natural_language``, and each column
-    :func:`searchable` searches for it -- its table's id, the names search_text shows it by, the
-    key columns its ``row_key`` is made of, and, for a library sections table, the columns that
-    name a section (None where the role does not read the document's id plainly)."""
+    set, whether any column it reads is tagged ``natural_language`` (``tagged``, the library's
+    sections aside), whether it reads any library document (``documents``: a domain's sections
+    table, REQ-2282 amended 2026-12-17), and each column :func:`searchable` searches for it -- its
+    table's id, the names search_text shows it by, the key columns its ``row_key`` is made of,
+    and, for a library sections table, the columns that name a section (None where the role does
+    not read the document's id plainly)."""
     from provisa.api.catalog_commands import _role_governance
     from provisa.api.mcp.column_state import column_state
     from provisa.api.mcp.tools import enabled_embedding_model
 
-    columns, skipped = await searchable(state, role)
+    columns, skipped = await _searchable(
+        state, role, domains=None, tables=None, sections_only=False
+    )
+    read = [c.target for c in columns] + [t for t, _ in skipped]
     ctx, gov = state.contexts[role], _role_governance(state, role)
 
     def plain(table_id: int, name: str) -> str | None:
@@ -938,7 +1148,8 @@ async def search_scope(state: Any, role: str) -> dict:  # REQ-2282
 
     return {
         "vectorModel": await enabled_embedding_model(state) is not None,
-        "tagged": bool(columns or skipped),
+        "tagged": any(not t.sections for t in read),
+        "documents": any(t.sections for t in read),
         "columns": [
             {
                 "tableId": c.target.table_id,
@@ -1049,7 +1260,8 @@ async def search_text_stream(  # REQ-2282
       reference library), without those whose every read the role is refused and those deleted
       since the model was built, and the ``rows`` of the columns not searched;
     * ``source``, once for each, in the order they finish: the ``source``, its ``rows`` (its best
-      hits, then its columns not searched) and the sources ``remaining``;
+      hits, then its columns not searched; a library document's hit also names its ``document``:
+      title, heading and page, REQ-2282 amended 2026-12-17) and the sources ``remaining``;
     * ``done``, the last.
 
     It runs until every source has finished or its request's time is nearly up, and then names what
@@ -1074,6 +1286,8 @@ async def search_text_stream(  # REQ-2282
     )
     columns = await admitted(asked.columns, asked.question, asked.k, caller_admit(state, role_id))
     names = await _names_of(state, columns)
+    documents = await _document_names(state, role_id, asked.sections)
+    read = caller_read(state, role_id)
     asked = replace(asked, columns=[c for c in columns if c.source in names])
     remaining = list(names.values())
     yield {
@@ -1095,15 +1309,16 @@ async def search_text_stream(  # REQ-2282
                 remaining.remove(name)
                 if found.refused:  # since the search began: it is named no more
                     continue
+                answered = await rows(
+                    {
+                        "hits": found.hits,
+                        "not_searched": [n.as_dict() for n in found.not_searched],
+                    }
+                )
                 yield {
                     "type": "source",
                     "source": name,
-                    "rows": await rows(
-                        {
-                            "hits": found.hits,
-                            "not_searched": [n.as_dict() for n in found.not_searched],
-                        }
-                    ),
+                    "rows": await _named(documents, read, answered),
                     "remaining": list(remaining),
                 }
     yield {"type": "done"}

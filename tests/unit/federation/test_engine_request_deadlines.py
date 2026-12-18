@@ -113,6 +113,45 @@ def test_duckdb_run_arrow_interrupts_its_cursor(monkeypatch) -> None:
     assert rt._cursors == set()  # the cut statement's cursor is not held for close
 
 
+def test_duckdb_statement_path_imports_nothing_under_its_deadline(monkeypatch) -> None:
+    """A statement's preparation loads no module: the first statement of a process paid the
+    ClickHouse HTTP-scan import (and the OpenTelemetry and compiler modules it pulls in) inside
+    its request deadline, and on a loaded CI runner that import outran a 0.3s budget before the
+    statement reached its driver call, so the deadline ended it by an in-thread raise instead of
+    the driver's cancel. Evicting the module makes the check independent of what ran first."""
+    import sys
+
+    from provisa.federation import duckdb_runtime as mod
+
+    name = "provisa.federation.clickhouse_http_scan"
+    monkeypatch.delitem(sys.modules, name)
+
+    class _Cur:
+        def execute(self, *_: Any) -> Any:
+            raise RuntimeError("stop at the driver call")
+
+        def interrupt(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    rt = mod.DuckDBFederationRuntime.__new__(mod.DuckDBFederationRuntime)
+    rt._catalog_gate = mod._CatalogGate()  # type: ignore[attr-defined]
+    rt._con = type("_Con", (), {"cursor": lambda self: _Cur()})()  # type: ignore[attr-defined]
+    monkeypatch.setattr(rt, "_stored_reads", lambda tree: False)
+    rt._dbx_relations = {}  # type: ignore[attr-defined]
+    rt._dbx_lock = threading.Lock()  # type: ignore[attr-defined]
+    rt._unreachable = {}  # type: ignore[attr-defined]
+    rt._ch_relations = {}  # type: ignore[attr-defined]
+    rt._ch_lock = threading.Lock()  # type: ignore[attr-defined]
+    rt._cursors = set()  # type: ignore[attr-defined]
+    rt._cursors_lock = threading.Lock()  # type: ignore[attr-defined]
+    with pytest.raises(RuntimeError, match="stop at the driver call"):
+        rt.run_arrow(duck("SELECT 1"))
+    assert name not in sys.modules, "the statement path imported a module under its deadline"
+
+
 # -- ClickHouse --------------------------------------------------------------------------------
 
 
@@ -180,7 +219,11 @@ def test_bigquery_run_arrow_cancels_its_job() -> None:
             b.block()
 
     rt = BigQueryFederationRuntime.__new__(BigQueryFederationRuntime)
-    rt._client = type("_C", (), {"query": lambda self, sql: _Job()})()  # type: ignore[attr-defined]
+    rt._client = type("_C", (), {"query": lambda self, sql, **_: _Job()})()  # type: ignore[attr-defined]
+    # The client's retry policy is read when a statement is sent under a deadline: its first
+    # import is no part of a request's budget.
+    import google.cloud.bigquery.retry  # noqa: F401
+
     _expect_deadline_cancel(lambda: rt.run_arrow("SELECT 1"), b)
 
 
@@ -210,8 +253,47 @@ def test_databricks_run_arrow_cancels_its_cursor() -> None:
 # -- Snowflake ---------------------------------------------------------------------------------
 
 
-def test_snowflake_execute_arms_the_connector_timeout_from_the_budget() -> None:
-    from provisa.federation.snowflake_runtime import _execute_within_deadline
+def test_snowflake_aborts_its_statement_by_query_id() -> None:
+    from provisa.federation.snowflake_runtime import SnowflakeFederationRuntime
+
+    b = _Blocker()
+    aborted: list[str] = []
+
+    class _Cur:
+        def execute_async(self, *_: Any) -> dict[str, str]:
+            return {"queryId": "q-1"}
+
+        def execute(self, *_: Any, **__: Any) -> None:
+            b.block()
+
+        def abort_query(self, query_id: str) -> None:
+            aborted.append(query_id)
+            b.cancel()
+
+        def close(self) -> None:
+            pass
+
+    class _Conn:
+        def cursor(self) -> _Cur:
+            return _Cur()
+
+        def get_query_status(self, query_id: str) -> str:
+            b.deadline = request_deadline.current()
+            b.blocked_on = threading.current_thread()
+            return "RUNNING"
+
+        def is_still_running(self, status: str) -> bool:
+            return status == "RUNNING"
+
+    rt = SnowflakeFederationRuntime.__new__(SnowflakeFederationRuntime)
+    rt._conn = _Conn()  # type: ignore[attr-defined]
+    _expect_deadline_cancel(lambda: rt.run_arrow("SELECT SYSTEM$WAIT(60)"), b)
+    assert aborted == ["q-1"]
+
+
+def test_snowflake_load_insert_arms_the_connector_timeout_from_the_budget() -> None:
+    """A load's INSERTs (SnowflakeDriver.load) run synchronously, held to the budget."""
+    from provisa.executor.drivers.snowflake import execute_within_deadline
 
     calls: list[dict[str, Any]] = []
 
@@ -220,16 +302,16 @@ def test_snowflake_execute_arms_the_connector_timeout_from_the_budget() -> None:
             calls.append(kw)
 
     with request_deadline.within(10.0) as dl:
-        _execute_within_deadline(_Cur(), "SELECT 1", None)
+        execute_within_deadline(_Cur(), "SELECT 1", None)
         left = dl.remaining()
     assert 1 <= calls[0]["timeout"] <= math.ceil(left) + 1
 
-    _execute_within_deadline(_Cur(), "SELECT 1", None)  # outside a request: no timeout armed
+    execute_within_deadline(_Cur(), "SELECT 1", None)  # outside a request: no timeout armed
     assert calls[1] == {}
 
 
 def test_snowflake_execute_after_expiry_raises_without_running(deadline_clock) -> None:
-    from provisa.federation.snowflake_runtime import _execute_within_deadline
+    from provisa.executor.drivers.snowflake import execute_within_deadline
 
     class _Cur:
         def execute(self, *_: Any, **__: Any) -> None:
@@ -237,7 +319,7 @@ def test_snowflake_execute_after_expiry_raises_without_running(deadline_clock) -
 
     with request_deadline.within(0.05), pytest.raises(TimeoutError):
         deadline_clock.advance(0.1)
-        _execute_within_deadline(_Cur(), "SELECT 1", None)
+        execute_within_deadline(_Cur(), "SELECT 1", None)
 
 
 # -- MSSQL warehouse (pyodbc) ------------------------------------------------------------------
@@ -312,23 +394,29 @@ def test_sqlalchemy_run_cancels_via_the_psycopg2_connection() -> None:
 
 
 def test_sqlalchemy_cancel_dispatch_per_driver() -> None:
-    from provisa.federation.sqlalchemy_runtime import _dbapi_cancel
+    from provisa.executor.statement_cancel import dbapi_cancel
 
     def _no_side() -> Any:
         pytest.fail("only the MySQL drivers open a side connection")
 
     b = _Blocker()
-    for module in ("psycopg2.extensions", "psycopg", "oracledb.connection"):
-        assert _dbapi_cancel(_fake_dbapi_conn(module, b), None, _no_side) is not None
+    for module in (
+        "psycopg2.extensions",
+        "psycopg",
+        "oracledb.connection",
+        "hdbcli.dbapi",
+        "vertica_python.vertica.connection",
+    ):
+        assert dbapi_cancel(_fake_dbapi_conn(module, b), None, _no_side) is not None
     cur = type("C", (), {"cancel": lambda self: None})()
-    assert _dbapi_cancel(_fake_dbapi_conn("pyodbc", b), cur, _no_side) == cur.cancel
+    assert dbapi_cancel(_fake_dbapi_conn("pyodbc", b), cur, _no_side) == cur.cancel
     with pytest.raises(RuntimeError, match="create it before execute"):
-        _dbapi_cancel(_fake_dbapi_conn("pyodbc", b), None, _no_side)
-    assert _dbapi_cancel(_fake_dbapi_conn("ibm_db_dbi", b), None, _no_side) is None
+        dbapi_cancel(_fake_dbapi_conn("pyodbc", b), None, _no_side)
+    assert dbapi_cancel(_fake_dbapi_conn("ibm_db_dbi", b), None, _no_side) is None
 
 
 def test_sqlalchemy_exasol_aborts_via_its_pyexasol_connection() -> None:
-    from provisa.federation.sqlalchemy_runtime import _dbapi_cancel
+    from provisa.executor.statement_cancel import dbapi_cancel
 
     b = _Blocker()
 
@@ -340,7 +428,7 @@ def test_sqlalchemy_exasol_aborts_via_its_pyexasol_connection() -> None:
         connection = _PyExa()
 
     Connection.__module__ = "exasol.driver.websocket._connection"
-    cancel = _dbapi_cancel(Connection(), None, lambda: pytest.fail("no side connection"))
+    cancel = dbapi_cancel(Connection(), None, lambda: pytest.fail("no side connection"))
     assert cancel is not None
 
     def _blocking() -> None:
@@ -350,17 +438,31 @@ def test_sqlalchemy_exasol_aborts_via_its_pyexasol_connection() -> None:
     _expect_deadline_cancel(_blocking, b)
 
 
+#: The SingleStore aggregator serving the fake statement's connection and its kill's side connection.
+_AGGREGATOR = 175
+
+
 def _fake_mysql_conn(module: str, thread_id: int, b: _Blocker) -> Any:
+    """A MySQL-protocol connection whose server thread is ``thread_id``. MySQL's handshake carries
+    it; SingleStore's carries an id its KILL does not know, and CONNECTION_ID() answers it, with
+    the aggregator that holds it (``@@aggregator_id``)."""
+    singlestore = module.startswith("singlestoredb")
+
     class Connection:
         def thread_id(self) -> int:
-            return thread_id
+            return 2147483648 + thread_id if singlestore else thread_id
 
         def cursor(self) -> Any:
             class _Cur:
                 description = None
 
-                def execute(self, *_: Any) -> None:
+                def execute(self, sql: str, *_: Any) -> None:
+                    if singlestore and sql == "SELECT CONNECTION_ID(), @@aggregator_id":
+                        return
                     b.block()
+
+                def fetchall(self) -> list[tuple[int, int]]:
+                    return [(thread_id, _AGGREGATOR)]
 
                 def close(self) -> None:
                     pass
@@ -374,21 +476,31 @@ def _fake_mysql_conn(module: str, thread_id: int, b: _Blocker) -> Any:
     return Connection()
 
 
-@pytest.mark.parametrize("module", ["pymysql.connections", "MySQLdb.connections"])
+@pytest.mark.parametrize(
+    "module", ["pymysql.connections", "MySQLdb.connections", "singlestoredb.mysql.connection"]
+)
 def test_sqlalchemy_mysql_kills_the_query_thread_on_a_side_connection(module) -> None:
     from provisa.core.connection_loop import connection_loop
     from provisa.federation.sqlalchemy_runtime import SqlAlchemyFederationRuntime
 
     b = _Blocker()
     killed: list[str] = []
+    probed: list[str] = []
     side_closed: list[bool] = []
 
     class _Side:
         def cursor(self) -> Any:
             class _C:
                 def execute(self, sql: str) -> None:
+                    # A SingleStore kill first asks which aggregator serves its side connection.
+                    if sql == "SELECT @@aggregator_id":
+                        probed.append(sql)
+                        return
                     killed.append(sql)
                     b.cancel()
+
+                def fetchall(self) -> list[tuple[int]]:
+                    return [(_AGGREGATOR,)]
 
                 def close(self) -> None:
                     pass
@@ -418,6 +530,7 @@ def test_sqlalchemy_mysql_kills_the_query_thread_on_a_side_connection(module) ->
     with connection_loop() as cl, pytest.raises(TimeoutError):
         cl.run(rt.run("SELECT SLEEP(10)"), timeout=_BUDGET)
     assert killed == ["KILL QUERY 4242"]
+    assert probed == (["SELECT @@aggregator_id"] if module.startswith("singlestoredb") else [])
     assert side_closed == [True]
     b.assert_cancelled_by_its_deadline()
 

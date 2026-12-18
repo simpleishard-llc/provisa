@@ -158,10 +158,12 @@ def then_pg_and_trino_path_syntax(shared_data):
     # The GraphQL compile names the column and extracts nothing ...
     assert compiled == 'SELECT "id", "order_id" FROM "public"."events"', compiled
     # ... the governed relation extracts it from its JSON column with PG ->> ...
-    assert '"events"."payload" ->> \'order_id\' AS "order_id"' in governed, governed
+    assert '"_provisa_source"."payload" ->> \'order_id\' AS "order_id"' in governed, governed
     # ... which SQLGlot transpiles to Trino's json_extract_scalar.
     trino_sql = _trino(governed)
-    assert """JSON_EXTRACT_SCALAR("events"."payload", '$.order_id')""" in trino_sql, trino_sql
+    assert """JSON_EXTRACT_SCALAR("_provisa_source"."payload", '$.order_id')""" in trino_sql, (
+        trino_sql
+    )
     assert "->>" not in trino_sql, trino_sql
 
 

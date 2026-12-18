@@ -26,12 +26,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 
 from provisa.api.admin import context_views_router
 from provisa.api.errors import ApiError
 from provisa.core import model_change
-from provisa.core.schema_org import glossary_tag_losses
+from provisa.core.schema_org import glossary_tag_losses, registered_tables, sources
 from provisa.core.term_drift import period_cutoff
 from tests.unit.test_pii_term_moves import _model, _move
 
@@ -84,6 +84,18 @@ async def test_a_refused_or_carried_move_records_no_loss(control_plane, monkeypa
         assert await _losses(db) == []
 
 
+async def _on_a_data_source(db, ids: dict[str, int]) -> None:
+    """The shared model's tables (test_pii_term_moves._model, registered as derived views) moved to
+    a data source: REQ-1387 (amended 2026-12-15) leaves derived tables out of Context Health."""
+    async with db.acquire() as conn:
+        await conn.execute_core(insert(sources).values(id="pg", type="postgresql"))
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.id.in_([ids["customers"], ids["accounts"], ids["notes"]]))
+            .values(source_id="pg")
+        )
+
+
 def _request(caller: str = "alice") -> Any:
     return types.SimpleNamespace(
         state=types.SimpleNamespace(
@@ -96,6 +108,7 @@ def _request(caller: str = "alice") -> Any:
 @pytest.mark.asyncio
 async def test_the_count_covers_this_period_only(control_plane, monkeypatch):
     async with _model(control_plane, monkeypatch) as (db, ids):
+        await _on_a_data_source(db, ids)
         cutoff = period_cutoff(datetime.now(UTC))
 
         async def _pool():
@@ -109,7 +122,7 @@ async def test_the_count_covers_this_period_only(control_plane, monkeypatch):
         def loss(table: str, column: str, at: datetime) -> dict:
             return {
                 "table_id": ids[table],
-                "table_ref": f"__derived__.s.{table}",
+                "table_ref": f"pg.s.{table}",
                 "column_name": column,
                 "tag_id": "pii",
                 "term_id": ids["address"],
@@ -133,12 +146,12 @@ async def test_the_count_covers_this_period_only(control_plane, monkeypatch):
     assert found["count"] == 2
     assert found["hidden"] == 0
     assert [(r["tableRef"], r["confirmedAt"]) for r in found["losses"]] == [
-        ("__derived__.s.accounts", (cutoff + timedelta(days=2)).isoformat()),
-        ("__derived__.s.customers", (cutoff + timedelta(days=1)).isoformat()),
+        ("pg.s.accounts", (cutoff + timedelta(days=2)).isoformat()),
+        ("pg.s.customers", (cutoff + timedelta(days=1)).isoformat()),
     ]
     assert found["losses"][0] == {
         "tableId": ids["accounts"],
-        "tableRef": "__derived__.s.accounts",
+        "tableRef": "pg.s.accounts",
         "column": "home_address",
         "tag": "pii",
         "termId": ids["address"],
@@ -154,6 +167,7 @@ async def test_the_count_covers_the_navbar_selection_only(control_plane, monkeyp
     domains; a loss whose table is gone has no domain to select it by, so only an unnarrowed read
     counts it; clearing the selection counts everything the caller reads."""
     async with _model(control_plane, monkeypatch) as (db, ids):
+        await _on_a_data_source(db, ids)
         cutoff = period_cutoff(datetime.now(UTC))
 
         async def _pool():
@@ -180,13 +194,13 @@ async def test_the_count_covers_the_navbar_selection_only(control_plane, monkeyp
         async with db.acquire() as conn:
             await conn.execute_core(
                 insert(glossary_tag_losses).values(
-                    [loss(ids["customers"], "__derived__.s.customers"), loss(gone, "s.public.gone")]
+                    [loss(ids["customers"], "pg.s.customers"), loss(gone, "s.public.gone")]
                 )
             )
         sales = await context_views_router.tags_lost(cast(Any, _request()), domains=["sales"])
         hr = await context_views_router.tags_lost(cast(Any, _request()), domains=["hr"])
         cleared = await context_views_router.tags_lost(cast(Any, _request()), domains=None)
-    assert [r["tableRef"] for r in sales["losses"]] == ["__derived__.s.customers"]
+    assert [r["tableRef"] for r in sales["losses"]] == ["pg.s.customers"]
     assert (sales["count"], sales["hidden"]) == (1, 0)
     assert (hr["count"], hr["losses"]) == (0, [])
     assert cleared["count"] == 2

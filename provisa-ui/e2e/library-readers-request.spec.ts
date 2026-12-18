@@ -53,6 +53,9 @@ async function stubLibrary(page: Page): Promise<string[][]> {
       return route.fulfill(json({ domains: ["sales"], whole_org: false }));
     if (path === "/reviews-due") return route.fulfill(json({ documents: [] }));
     if (path === "/documents") return route.fulfill(json({ documents: [DOC] }));
+    // REQ-2389: no folder or repository here.
+    if (path === "/collections")
+      return route.fulfill(json({ collections: [], defaults: { glob: "**/*", exclude_dirs: [] } }));
     if (path === "/documents/3")
       return route.fulfill(
         json({

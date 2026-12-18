@@ -268,6 +268,7 @@
     "ingest": {
       "engine_unavailable": "No hay motor disponible para el origen de ingesta '{{source_id}}'",
       "invalid_json": "El cuerpo de la solicitud debe ser JSON válido",
+      "item_not_object": "El elemento {{position}} de la solicitud no es un objeto JSON; no se guardó ningún evento",
       "source_not_found": "No se encontró el origen de ingesta '{{source_id}}'",
       "table_not_found": "No se encontró la tabla de ingesta '{{table}}' para el origen '{{source_id}}'"
     },
@@ -611,7 +612,7 @@
       "name_refused": "{{name}} no es un nombre dentro de los secretos de esta organización en {{service}}: un nombre es relativo a la organización y no puede salir de ella",
       "name_too_long": "{{name}} es un nombre demasiado largo: con el prefijo de esta organización tiene {{length}} caracteres y {{service}} admite como máximo {{limit}}",
       "org_not_found": "No se encontró la organización '{{org_id}}'",
-      "still_referenced": "{{secret}} sigue siendo nombrado por {{count}} valor(es) almacenado(s) en esta organización. Cambie o quite cada uno y vuelva a eliminarlo."
+      "still_referenced": "{{name}} sigue siendo nombrado por {{count}} valor(es) almacenado(s) en esta organización. Cambie o quite cada uno y vuelva a eliminarlo."
     },
     "security": {
       "unknown_mode": "modo de seguridad desconocido: '{{mode}}'",
@@ -643,7 +644,9 @@
       "federation_role_unknown": "El rol de federación '{{role}}' no es un rol de esta organización",
       "columns_unknown_key": "No es un ajuste de columnas: {{fields}}",
       "default_read_roles_invalid": "Los roles de lectura predeterminados deben ser una lista de ids de rol",
-      "default_read_roles_unknown": "No es un rol de esta organización: {{roles}}"
+      "default_read_roles_unknown": "No es un rol de esta organización: {{roles}}",
+      "approval_hook_remember": "Las aprobaciones recordadas ({{field}}) admiten 0 (desactivado) o un número de segundos de 1 a 60.",
+      "approval_hook_not_configured": "No hay ningún hook de aprobación configurado (auth.approval_hook), así que no hay aprobaciones que recordar."
     },
     "setup": {
       "admin_credentials_required": "admin_username y admin_password son obligatorios",
@@ -1110,6 +1113,34 @@
       "run_started": "Se inició el embedding de {{column}}",
       "was_paused": "Se pausó el embedding de {{column}}",
       "was_resumed": "Se reanudó el embedding de {{column}}"
+    },
+    "entity": {
+      "library_table_source": "La tabla {{table}} es una tabla de biblioteca, por lo que la columna {{column}} no puede ser fuente de una entidad: no contiene registros del término.",
+      "library_grounding_only": "El término {{term}} solo está anclado en tablas de biblioteca ({{tables}}): no contienen registros de él, por lo que no puede ser una entidad. Primero ánclelo a una tabla que contenga sus registros."
+    },
+    "channel": {
+      "already_invited": "{{invitee}} ya tiene una invitación a #{{channel}}",
+      "already_member": "{{invitee}} ya es miembro de #{{channel}}",
+      "archived": "#{{channel}} está archivado y es de solo lectura",
+      "invitation_not_found": "No tiene ninguna invitación a canal pendiente {{invitation}}",
+      "invitee_not_in_org": "{{invitee}} no pertenece a esta organización: un canal solo invita a personas de su propia organización",
+      "name_invalid": "No es un nombre de canal: {{name}}. Use minúsculas, dígitos, '-' y '_'",
+      "name_taken": "#{{channel}} ya existe",
+      "not_a_member": "{{member}} no es miembro de #{{channel}}",
+      "not_found": "No existe el canal #{{channel}}",
+      "owner_cannot_be_removed": "El propietario de #{{channel}} sale del canal en lugar de eliminarse a sí mismo",
+      "owner_only": "Solo el propietario de #{{channel}} puede hacer esto",
+      "parameter_invalid": "Un parámetro de una publicación es una cadena, un número, un booleano o null",
+      "question_required": "Una publicación indica lo que pregunta",
+      "read_only": "#{{channel}} es de solo lectura: su propietario lo abandonó y un administrador debe asignar un nuevo propietario",
+      "role_required": "Indique el rol con el que leer las publicaciones",
+      "sign_in_required": "Inicie sesión para usar los canales",
+      "statement_required": "Una publicación incluye la sentencia que ejecutó"
+    },
+    "reference_library": {
+      "collection_in_use": "La carpeta o el repositorio {{collection}} lo usa {{names}}",
+      "collection_not_found": "La biblioteca de referencia no tiene ninguna carpeta ni repositorio {{collection}}",
+      "scan_running": "{{title}} se está escaneando ahora; vuelva a escanearlo cuando termine ese escaneo"
     }
   }
 }

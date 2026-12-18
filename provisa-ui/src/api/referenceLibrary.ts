@@ -19,7 +19,8 @@ const BASE = `${API_BASE}/admin/reference-library/documents`;
 const TERMS = `${API_BASE}/admin/reference-library/terms`;
 
 export type DocumentStatus = "proposed" | "kept";
-export type SourceKind = "file" | "url";
+/** REQ-2389: `folder` and `github` are files of a folder or repository (`collection_id`). */
+export type SourceKind = "file" | "url" | "folder" | "github";
 /** Where a document's background job has got to. Citations and assistants use a ready one. */
 export type IndexStatus = "indexing" | "ready" | "failed";
 
@@ -46,6 +47,11 @@ export interface LibraryDocument {
   added_at: string;
   refreshed_at: string | null;
   replaced_at: string | null;
+  /** REQ-2389: the folder or repository the document is a file of, and its path there. */
+  collection_id: number | null;
+  member_path: string | null;
+  /** REQ-2185 (amended 2026-12-18): written in Provisa, so its Markdown is edited here. */
+  authored: boolean;
 }
 
 export interface LibraryPassage {
@@ -63,12 +69,15 @@ export interface LibraryPassage {
 
 export interface LibraryDocumentDetail extends LibraryDocument {
   passage_list: LibraryPassage[];
+  /** A written document's Markdown; null for any other. */
+  markdown: string | null;
 }
 
-/** A document to add: by its URL, or by a file. */
+/** A document to add: by its URL, by a file, or written here in Markdown with its title. */
 export type NewDocument =
   | { url: string; domains: string[]; title?: string }
-  | { file: File; domains: string[]; title?: string };
+  | { file: File; domains: string[]; title?: string }
+  | { markdown: string; domains: string[]; title: string };
 
 async function ok<T>(res: Response, op: string): Promise<T> {
   if (!res.ok) {
@@ -124,7 +133,12 @@ export async function fetchLibraryDocument(id: number): Promise<LibraryDocumentD
 
 export async function addLibraryDocument(doc: NewDocument): Promise<LibraryDocument> {
   const title = doc.title?.trim() ? { title: doc.title.trim() } : {};
-  const source = "url" in doc ? { url: doc.url } : await upload(doc.file);
+  const source =
+    "url" in doc
+      ? { url: doc.url }
+      : "markdown" in doc
+        ? { markdown: doc.markdown }
+        : await upload(doc.file);
   return ok(
     await fetch(BASE, send("POST", { ...source, ...title, domains: doc.domains })),
     "Add document",
@@ -194,6 +208,16 @@ export async function requestLibraryDomains(
     await fetch(`${BASE}/${id}/domain-request`, send("POST", { domains })),
     "Request domains",
   );
+}
+
+/** REQ-2185 (amended 2026-12-18): a written document saved again with its edited Markdown. */
+export async function saveLibraryMarkdown(id: number, markdown: string): Promise<LibraryDocument> {
+  return ok(await fetch(`${BASE}/${id}/markdown`, send("PUT", { markdown })), "Save document");
+}
+
+/** A document's new title. */
+export async function renameLibraryDocument(id: number, title: string): Promise<LibraryDocument> {
+  return ok(await fetch(`${BASE}/${id}`, send("PATCH", { title })), "Rename document");
 }
 
 export async function keepLibraryDocument(id: number): Promise<LibraryDocument> {
@@ -269,6 +293,29 @@ export async function fetchTermCitations(termId: number): Promise<TermDocumentCi
   return body.citations;
 }
 
+/** REQ-2179, REQ-2208 (amended 2026-12-16): a section that defines a term, cited by its Defined
+ * tag. */
+export interface DefiningSection {
+  key: string;
+  document_id: number | null;
+  document_title: string;
+  section_heading: string | null;
+  heading_path: string | null;
+  section_page: number | null;
+  state: "current" | "drifted" | "broken";
+  needs_review: boolean;
+  cited_by: string | null;
+}
+
+/** The library sections that define the term, among the documents the caller may read. */
+export async function fetchTermDefiningSections(termId: number): Promise<DefiningSection[]> {
+  const body = await ok<{ sections: DefiningSection[] }>(
+    await fetch(`${TERMS}/${termId}/defined`),
+    "Defining sections",
+  );
+  return body.sections;
+}
+
 /** The term cites ``place``; citing it again records its text as it reads now. */
 export async function citeForTerm(
   termId: number,
@@ -288,4 +335,105 @@ export async function unciteForTerm(termId: number, c: TermDocumentCitation): Pr
     await fetch(`${TERMS}/${termId}/citations?${params.toString()}`, send("DELETE")),
     "Remove a citation",
   );
+}
+
+// REQ-2389: folders and GitHub repositories, each matching file a library document.
+
+const COLLECTIONS = `${API_BASE}/admin/reference-library/collections`;
+
+/** Where a folder's or repository's background scan has got to. */
+export type ScanStatus = "scanning" | "ready" | "failed";
+
+/** A file a scan could not take, with why. */
+export interface ScanSkip {
+  path: string;
+  reason: string;
+}
+
+export interface ScanReport {
+  added: number;
+  changed: number;
+  unchanged: number;
+  retired: number;
+  skipped: ScanSkip[];
+  to_read: number;
+  read: number;
+}
+
+export interface LibraryCollection {
+  id: number;
+  title: string;
+  source_kind: "folder" | "github";
+  /** A folder's files source, and its path under the source's directory. */
+  source_id: string | null;
+  /** A folder's path under its source; a repository's address. */
+  root: string;
+  ref: string | null;
+  /** A secret reference, never a token. */
+  token: string | null;
+  glob: string;
+  exclude_dirs: string[];
+  domains: string[];
+  last_commit: string | null;
+  added_by: string | null;
+  added_at: string;
+  scan_status: ScanStatus;
+  scan_error: string | null;
+  scanned_at: string | null;
+  scan_report: ScanReport | null;
+  documents: number;
+}
+
+export interface LibraryCollectionDetail extends LibraryCollection {
+  document_list: LibraryDocument[];
+}
+
+/** A folder or repository to add; an empty glob or excluded list takes the server's default. */
+export type NewCollection =
+  | {
+      kind: "folder";
+      source_id: string;
+      root: string;
+      glob?: string;
+      exclude_dirs?: string[];
+      domains: string[];
+    }
+  | {
+      kind: "github";
+      repository: string;
+      ref?: string;
+      token?: string;
+      glob?: string;
+      exclude_dirs?: string[];
+      domains: string[];
+    };
+
+/** What a new folder or repository is read with when its glob and excluded directories are left
+ * as they are. */
+export interface CollectionDefaults {
+  glob: string;
+  exclude_dirs: string[];
+}
+
+export async function fetchCollections(): Promise<{
+  collections: LibraryCollection[];
+  defaults: CollectionDefaults;
+}> {
+  return ok(await fetch(COLLECTIONS), "Folders and repositories");
+}
+
+export async function fetchCollection(id: number): Promise<LibraryCollectionDetail> {
+  return ok(await fetch(`${COLLECTIONS}/${id}`), "Folder or repository");
+}
+
+export async function addLibraryCollection(c: NewCollection): Promise<LibraryCollection> {
+  return ok(await fetch(COLLECTIONS, send("POST", c)), "Add folder or repository");
+}
+
+export async function rescanLibraryCollection(id: number): Promise<LibraryCollection> {
+  return ok(await fetch(`${COLLECTIONS}/${id}/rescan`, send("POST")), "Rescan");
+}
+
+export async function removeLibraryCollection(id: number): Promise<void> {
+  await ok(await fetch(`${COLLECTIONS}/${id}`, send("DELETE")), "Remove folder or repository");
 }

@@ -49,6 +49,7 @@ def _source(source_id: str, pg) -> SimpleNamespace:
         federation_hints={},
         mapping={},
         max_live_concurrency=None,
+        pool_max=10,  # REQ-1909: a source always carries its pool
         schema_name="public",
         table_name="widgets",
     )

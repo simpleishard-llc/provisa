@@ -362,7 +362,7 @@ describe("once a source is saved, its panel opens on registering its tables", ()
     expect(await step.findByTestId("register-table-source-select")).toHaveValue("crm");
     // The same form as the Tables page's: one Tables field, no switch between one and several.
     expect(step.queryByRole("radio")).toBeNull();
-    const tablesField = step.getByRole("textbox", { name: "Tables" });
+    const tablesField = step.getByRole("combobox", { name: "Tables" });
     await waitFor(() =>
       expect(step.getByTestId("register-many-tables-submit")).toHaveTextContent("Register 1 table"),
     );

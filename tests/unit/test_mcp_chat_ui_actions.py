@@ -40,3 +40,17 @@ def test_she_shows_on_the_screen_only_when_asked_to_show_demo_or_teach():
     assert "Any other request to make a change you make through the admin API" in prompt
     # Creating a source on screen, the picker's whole list is seen before one is chosen.
     assert "show source-type-picker-body" in prompt
+
+
+def test_choose_takes_one_option_or_a_list_and_read_screen_reports_pickers():
+    """#434: a picker is chosen in by label, one option or a list on a multi-select, never filled;
+    read_screen reports each picker's options and what it holds."""
+    step = _navigate()["input_schema"]["properties"]["actions"]["items"]
+    assert step["properties"]["option"] == {
+        "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]
+    }
+    actions = _navigate()["input_schema"]["properties"]["actions"]["description"]
+    assert "a picker refuses it, naming its options" in actions
+    [read_screen] = [t for t in chat._CLIENT_TOOLS if t["name"] == "read_screen"]
+    assert "under `pickers`" in read_screen["description"]
+    assert "never fill" in read_screen["description"]

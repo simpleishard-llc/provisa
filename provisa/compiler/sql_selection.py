@@ -74,11 +74,11 @@ from provisa.compiler.sql_where import (
     _VIRTUAL_COLS,
     _order_items,
     _compile_where,
-    _extract_non_negative_int,
     _field_args,
     field_arg,
     _has_lateral_force_args,
     _joins_row_level_to_one,
+    NonNegativeInt,
     RelationshipConditions,
     junction_hop,
     order_names_relationship,
@@ -454,10 +454,10 @@ def _lateral_join(
     limit = None
     limit_value = args.get("limit", join_meta.default_limit)
     if limit_value is not None:
-        limit = param(collector, _extract_non_negative_int(limit_value, "limit"))
+        limit = param(collector, limit_value, NonNegativeInt("limit"))
     offset = None
     if "offset" in args:
-        offset = param(collector, _extract_non_negative_int(args["offset"], "offset"))
+        offset = param(collector, args["offset"], NonNegativeInt("offset"))
     rows = select(
         [star, *carried],
         target,
@@ -749,7 +749,7 @@ def numbered_distinct(
 
 
 #: The longest ordered list whose limit is written in its statement (:func:`_kept_rows`).
-_STATED_LIMIT = 1000
+STATED_LIMIT = 1000
 
 
 def _kept_rows(
@@ -759,17 +759,22 @@ def _kept_rows(
     default), its offset and its distinct_on. A to-one keeps one row. The values of a field that
     chooses its rows by more than a limit are bound, as a paged list's change with each read.
 
-    REQ-2404: but the limit of a list that is only ordered, of at most ``_STATED_LIMIT`` rows, is
+    REQ-2404: but the limit of a list that is only ordered, of at most ``STATED_LIMIT`` rows, is
     written in the statement. PostgreSQL takes a bound limit for a tenth of the rows, so it plans a
     short list again on every read; told the limit, it keeps one plan. A longer list's plan depends
     on its parent, and a filtered one's first plans can be slow ones, which each limit would pay."""
     chosen = {"order_by", "offset", "distinct_on"} & args.keys()
 
     def value(name: str) -> exp.Expr:
-        number = _extract_non_negative_int(args[name], name)
-        short = name == "limit" and number <= _STATED_LIMIT
-        stated = not chosen or (short and chosen == {"order_by"} and "where" not in args)
-        return exp.Literal.number(number) if stated else param(collector, number)
+        whole = NonNegativeInt(name)
+        if not chosen:
+            return exp.Literal.number(whole(args[name]))
+        if name == "limit" and chosen == {"order_by"} and "where" not in args:
+            # Its size decides the form it takes, so it is the statement's own, bound or not.
+            number = whole(args[name])
+            short = number <= STATED_LIMIT
+            return exp.Literal.number(number) if short else param(collector, number)
+        return param(collector, args[name], whole)
 
     kept: list[exp.Expr] = []
     offset = value("offset") if "offset" in args else None

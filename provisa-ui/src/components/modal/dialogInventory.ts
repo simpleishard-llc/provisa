@@ -271,6 +271,14 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
     kind: "form",
     what: "a request to the org admins for a document's new readers",
   },
+  "pages/library/LibraryWriteDialog.tsx::referenceLibrary.writeDialogTitle": {
+    kind: "form",
+    what: "a document written in Markdown, new, copied or edited, with its preview",
+  },
+  "pages/tables/ComputedColumnRows.tsx::computedColumns.editTitle": {
+    kind: "form",
+    what: "a table's computed column, added or edited",
+  },
   "components/NativeParamsModal.tsx::nativeParams.title": {
     kind: "form",
     what: "a native table's parameters",

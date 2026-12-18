@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 
-# Requirements: REQ-336
+# Requirements: REQ-335, REQ-336
 import logging
 from datetime import datetime, timezone
 from typing import AsyncGenerator
@@ -71,8 +71,14 @@ class IngestPollingProvider(NotificationProvider):  # REQ-336
     async def _poll(self, table: str, since: datetime) -> list[dict]:
         from provisa.core.database import bounded_connection, deadline_execute
 
+        # REQ-335: the events of one request are saved in one transaction, so all carry one
+        # _updated_at. The page is the first _BATCH_LIMIT rows and every other row of its last
+        # time: the next poll reads only later times, and would never give them.
         stmt = text(
-            f"SELECT * FROM {table} WHERE _updated_at > :since ORDER BY _updated_at LIMIT :lim"  # noqa: S608
+            f"SELECT * FROM {table} WHERE _updated_at > :since AND _updated_at <= ("  # noqa: S608
+            "SELECT max(page._updated_at) FROM ("
+            f"SELECT _updated_at FROM {table} WHERE _updated_at > :since "  # noqa: S608
+            "ORDER BY _updated_at LIMIT :lim) AS page) ORDER BY _updated_at"
         )
         with bounded_connection(self._engine) as conn:
             result = deadline_execute(conn, stmt, {"since": since, "lim": _BATCH_LIMIT})

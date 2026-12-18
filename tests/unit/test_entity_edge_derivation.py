@@ -335,7 +335,7 @@ def test_one_junction_holding_several_relationships_states_each_from_its_own_row
 def test_a_junctions_domain_governs_its_edges_by_the_columns_they_state():
     from provisa.entities.governance import edge_inputs
 
-    [read] = edge_inputs(stating_rows(_derive([PAID], [PAYS])), ["sales"])
+    [read] = edge_inputs(stating_rows(_derive([PAID], [PAYS])), ["sales"], {})
     assert (read.table_id, read.domain_id, read.columns) == (9, "sales", ("payer", "payee", "id"))
 
 

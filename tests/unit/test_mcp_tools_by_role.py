@@ -23,7 +23,6 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -31,7 +30,9 @@ import pytest
 
 from provisa.api.mcp import server as mcp_server
 from provisa.api.mcp import tool_groups
+from provisa.auth.models import AuthIdentity
 from tests.role_state import RoleState
+from tests.unit.mcp_channel_notices import owing
 from tests.unit.mcp_local_principal import act_for
 from tests.unit.mcp_session_store import keeping_sessions
 
@@ -135,20 +136,24 @@ async def _serving(state: Any) -> AsyncGenerator[tuple[Any, Connect]]:
             yield mcp, connect
 
 
+@pytest.fixture(autouse=True)
+def _nothing_owed(monkeypatch):
+    """No channel notices (REQ-2411): these states keep no model store to read them from."""
+    owing(monkeypatch)
+
+
 @pytest.fixture
 def bearer(monkeypatch):
     """Remote HTTP: a bearer token ``as-<role>`` is a principal holding just that role."""
 
     async def _validate(token: str, _state: Any) -> Any:
         role = token.removeprefix("as-")
-        return SimpleNamespace(
-            user_id=f"user-{role}", roles=[role], raw_claims={}, entitlements_claim=None
-        )
+        return AuthIdentity(user_id=f"user-{role}", email=None, display_name=None, roles=[role])
 
-    async def _roles(identity: Any, _state: Any, _org_id: str) -> tuple[str, list[str]]:
+    async def _roles(identity: Any, _state: Any, _org_id: str, _env: str) -> tuple[str, list[str]]:
         return identity.roles[0], list(identity.roles)
 
-    async def _ready(_org_id: str) -> None:
+    async def _ready(_org_id: str, _env: str) -> None:
         return None
 
     async def _not_suspended(*_args: Any) -> bool:

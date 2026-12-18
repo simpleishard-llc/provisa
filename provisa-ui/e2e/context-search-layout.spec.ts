@@ -11,7 +11,7 @@
 // REQ-2282 (A SEARCH PAGE), REQ-2277: Context > Search at 1280 and 1900 wide: the question, the
 // Tables field and the button on one line, the domains in the navbar's picker, the results under them with no column past the window, the
 // columns not searched below the results, and a result's row open beside the list. The results are
-// the route's answer, in the shape provisa.search_text answers.
+// the search route's streamed answer, in the shape provisa.search_text answers.
 
 import { test, expect } from "./coverage";
 
@@ -31,9 +31,16 @@ const column = (over: Record<string, unknown>) => ({
 const SCOPE = {
   vectorModel: true,
   tagged: true,
+  documents: true,
   columns: [
     column({}),
     column({ tableId: 8, domainId: "sales", domain: "sales", table: "call_notes", column: "body" }),
+    column({
+      tableId: 9,
+      table: "library_sections",
+      column: "body",
+      section: { document: "document_id", heading: "heading", page: "page" },
+    }),
   ],
 };
 const hit = (n: number, over: Record<string, unknown>) => ({
@@ -68,6 +75,19 @@ const ROWS = [
         : {},
     ),
   ),
+  // REQ-2282 (amended 2026-12-17): a library document's result, named by its document and section.
+  hit(50, {
+    table: "library_sections",
+    column: "body",
+    row_key: "41:1",
+    mentions: "[]",
+    ranked_by: "keyword",
+    document: {
+      title: "Customer delivery and returns policy for parcels left at the gate",
+      heading: "Refunds of delivery fees",
+      page: null,
+    },
+  }),
   ...["transcripts", "reviews"].map((table) => ({
     ...hit(0, { table, column: "text" }),
     row_key: null,
@@ -93,17 +113,42 @@ for (const width of [1280, 1900]) {
       (url) => url.pathname === "/admin/context/search",
       (route) => route.fulfill({ json: SCOPE }),
     );
+    // The role's domains: the results' own (the server answers the domains of the columns it
+    // searches, REQ-1327), one with no searchable text, and a system domain, which Search never
+    // shows (REQ-2277).
+    await page.route(
+      (url) => url.pathname === "/data/domains",
+      (route) => route.fulfill({ json: ["support", "sales", "hr", "meta"] }),
+    );
+    // The search streams from its own route (REQ-2282, SEARCH STREAMS BY DATABASE): the columns
+    // not searched first, then one source's results, then the end.
+    await page.route(
+      (url) => url.pathname === "/data/sql/search_text",
+      (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "text/event-stream",
+          body: [
+            { type: "start", sources: ["pg1"], rows: ROWS.filter((r) => r.not_searched !== null) },
+            {
+              type: "source",
+              source: "pg1",
+              rows: ROWS.filter((r) => r.not_searched === null),
+              remaining: [],
+            },
+            { type: "done" },
+          ]
+            .map((message) => `data: ${JSON.stringify(message)}\n\n`)
+            .join(""),
+        }),
+    );
+    // The open row is read by its key through SQL.
     await page.route(
       (url) => url.pathname === "/data/sql",
       (route) => {
         const { sql } = route.request().postDataJSON() as { sql: string };
-        const rows = sql.includes("provisa.search_text(")
-          ? ROWS
-          : sql.includes('"support"."tickets"')
-            ? [ROW]
-            : null;
-        if (rows === null) return route.continue();
-        return route.fulfill({ json: { data: { sql: rows }, columns: Object.keys(rows[0]) } });
+        if (!sql.includes('"support"."tickets"')) return route.continue();
+        return route.fulfill({ json: { data: { sql: [ROW] }, columns: Object.keys(ROW) } });
       },
     );
     await page.setViewportSize({ width, height: 900 });
@@ -119,7 +164,10 @@ for (const width of [1280, 1900]) {
     const boxOf = async (testId: string) => (await page.getByTestId(testId).boundingBox())!;
 
     await page.goto("/context/search?q=late%20delivery");
-    await expect(page.getByTestId("search-hit")).toHaveCount(9, { timeout: 90_000 });
+    await expect(page.getByTestId("search-hit")).toHaveCount(10, { timeout: 90_000 });
+    await expect(page.getByTestId("search-document")).toContainText(
+      "Customer delivery and returns policy for parcels left at the gate · Refunds of delivery fees",
+    );
     await expect(page.getByTestId("search-skipped-row")).toHaveCount(2);
     // REQ-2282 (amended 2026-12-14): the domains are the navbar's to narrow, the form has no field.
     await expect(page.getByTestId("navbar-domain-trigger")).toBeVisible();
@@ -163,10 +211,11 @@ for (const width of [1280, 1900]) {
     await shot("search-row");
     expect(await overflow(), "page wider than the window, a row open").toBeLessThanOrEqual(0);
 
-    // A domain unticked in the navbar narrows the search: the statement names the rest. None of
+    // Domains unticked in the navbar narrow the search: the statement names the rest. None of
     // them is a domain the scope above says has searchable text, and the page says so.
     await page.getByTestId("navbar-domain-trigger").click();
-    await page.locator('input[data-testid^="navbar-domain-item-"]').first().uncheck();
+    for (const id of ["sales", "support"])
+      await page.locator(`input[data-testid="navbar-domain-item-${id}"]`).uncheck();
     await expect(page.getByTestId("search-nothing-in-domains")).toContainText("Domains picker");
     const statement = page.getByTestId("search-sql");
     await expect(statement).not.toContainText("20, '', ''");

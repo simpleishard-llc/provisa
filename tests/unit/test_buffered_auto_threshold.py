@@ -100,6 +100,7 @@ def _plan(auto_deliver):
     from provisa.transpiler.router import Route
 
     return P._Plan(
+        read_table_ids=(),
         route=Route.ENGINE,
         sql="SELECT n FROM t",
         source_id="s",
@@ -415,6 +416,7 @@ async def test_a_direct_read_issues_no_control_plane_statement(buffered, monkeyp
         replicate=None,
         load_protected=False,
         max_live_concurrency=None,  # REQ-1909: no cap on live reads of this source
+        pool_max=10,  # REQ-1909: a source always carries its pool
         region=None,  # REQ-1921: a source and a table each carry their region
         model_dump_json=lambda: "{}",
     )

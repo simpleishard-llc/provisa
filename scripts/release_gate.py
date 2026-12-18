@@ -11,11 +11,16 @@
 """The release gate of a cut (REQ-1989): which runs a release needs on its commit, and what a
 run that is not green does to it.
 
-Run by "Release: cut" (.github/workflows/release-cut.yml). A run counts on this commit of this
-branch, whatever event started it (a push or a dispatch): failed, cancelled, running or never run is
-not green. A workflow with no green run on this commit takes a green run of it at an ancestor commit
-A, when every commit in A..this commit is one of (REQ-1989, amended 2026-11-27: a
-documentation-only change needs no retest, a fix runs only its own targeted tests):
+Run by "Release: cut" (.github/workflows/release-cut.yml) and by the full-set gate of a release
+build (.github/workflows/build-dmg.yml). A GREEN RUN OF THE SAME CODE COUNTS WHEREVER IT RAN
+(REQ-1989, amended 2026-12-17): the latest run of a workflow on this commit, from any ref and
+whatever event started it, decides first; when it is not green (failed, cancelled, running or never
+run), a green run of the workflow on any ref at a commit with this commit's git tree counts, this
+commit's own included, so a later run of unchanged code that the gate itself refused (a publishing
+run) never takes a green one away and unchanged code is never rebuilt to satisfy the gate. A
+workflow with neither takes a green run of it at an ancestor commit A, when every commit in A..this
+commit is one of (REQ-1989, amended 2026-11-27: a documentation-only change needs no retest, a fix
+runs only its own targeted tests):
 
 - documentation only (docs/**, *.md, mkdocs.yml, and the release notes the UI bundles,
   provisa-ui/src/generated/releaseNotes.json, which the cut generates with them), or a change to ``ACCEPTS_PATH`` alone, which
@@ -27,9 +32,10 @@ documentation-only change needs no retest, a fix runs only its own targeted test
 
 Anything else leaves the workflow not green. The run proves the commit, not the branch name
 (REQ-1989, amended 2026-12-09): a release branch started from another release branch's commit
-inherits its proof, so the run is looked for on this branch and on every other ``release/*`` branch
-of the origin, never on any other branch. Of the runs at a proper ancestor, the one at the nearest
-ancestor (fewest commits to this one) is judged. Each accepted run is named in ``--out`` with its
+inherits its proof, so an ancestor's run is looked for on this branch, on every other ``release/*``
+branch of the origin and on the version's tag (amended 2026-12-17: the release build runs there),
+never on any other ref. Of the runs at a proper ancestor, the one at the nearest ancestor (fewest
+commits to this one) is judged. Each accepted run is named in ``--out`` with its
 branch, its commit and why every later commit is covered; the cut appends that file to the
 release's notes.
 
@@ -53,6 +59,11 @@ release's number and publishing nothing. ``--ready --sha <commit>`` is the relea
 (.github/workflows/release-ready.yml): it prints each lane's runs on that one commit and exits 0
 only when every one is green, naming the commit a release may be cut from; anything else exits 1.
 A lane of ``NIGHTLY_REPORTED`` is listed beneath them and decides nothing.
+
+``--published --version <tag>`` says whether a release is published: its GitHub release is out of
+draft and every image of ``VERSION_IMAGES`` is in the registry at that tag (518 was undrafted
+without its engine image, and the cloud shard pinned to that tag hit ImagePullBackOff). It exits 0
+only then and names what is missing otherwise, exiting 1.
 """
 
 # Requirements: REQ-1989
@@ -135,6 +146,16 @@ _DOC_FILES = ("mkdocs.yml", "provisa-ui/src/generated/releaseNotes.json")
 _JQ = '.[0] // {} | "\\(.status // "never run") \\(.conclusion // "") \\(.url // "")"'
 
 
+#: The images a published release's tag must name in the registry: the cloud node pins
+#: PROVISA_ENGINE_IMAGE and PROVISA_ZAYCHIK_IMAGE to it (scripts/cloud-node-lib.sh).
+VERSION_IMAGES = (
+    "ghcr.io/simpleishard-llc/provisa-trino-engine",
+    "ghcr.io/simpleishard-llc/provisa-zaychik",
+)
+#: The one check of whether an image tag is in the registry, the one the release's pushes run.
+_PUBLISHED_IMAGE = ROOT / "scripts" / "ci" / "published_image.sh"
+
+
 class LookupFailed(Exception):
     pass
 
@@ -151,8 +172,14 @@ def gates(version: str) -> tuple[str, ...]:
     return _CORE + _FULL_SUITES + ("requirements-ci.yml",)
 
 
-def run_state(workflow: str, branch: str, sha: str) -> str:
-    """``<status> <conclusion> <url>`` of the workflow's latest run on this commit of the branch."""
+def _on_branch(branch: str | None) -> list[str]:
+    """The ``gh run list`` filter for ``branch``; None is any ref (a branch or a tag)."""
+    return [] if branch is None else ["--branch", branch]
+
+
+def run_state(workflow: str, branch: str | None, sha: str) -> str:
+    """``<status> <conclusion> <url>`` of the workflow's latest run on this commit of the branch,
+    or of any ref when ``branch`` is None."""
     done = subprocess.run(  # nosec B603 B607 - fixed gh argv, no shell
         [
             "gh",
@@ -160,8 +187,7 @@ def run_state(workflow: str, branch: str, sha: str) -> str:
             "list",
             "--workflow",
             workflow,
-            "--branch",
-            branch,
+            *_on_branch(branch),
             "--commit",
             sha,
             "--limit",
@@ -186,8 +212,9 @@ def _gh_json(argv: list[str]) -> object:
     return json.loads(done.stdout)
 
 
-def successful_runs(workflow: str, branch: str) -> list[dict]:
-    """The workflow's successful runs on the branch, newest first."""
+def successful_runs(workflow: str, branch: str | None, commit: str | None = None) -> list[dict]:
+    """The workflow's newest hundred successful runs on the branch (any ref when None), only on
+    ``commit`` when given, newest first."""
     runs = _gh_json(
         [
             "gh",
@@ -195,14 +222,14 @@ def successful_runs(workflow: str, branch: str) -> list[dict]:
             "list",
             "--workflow",
             workflow,
-            "--branch",
-            branch,
+            *_on_branch(branch),
+            *([] if commit is None else ["--commit", commit]),
             "--status",
             "success",
             "--limit",
             "100",
             "--json",
-            "databaseId,headSha,url",
+            "databaseId,headSha,headBranch,url",
         ]
     )
     assert isinstance(runs, list)
@@ -242,6 +269,17 @@ def _is_ancestor(repo: Path, ancestor: str, sha: str) -> bool:
     if done.returncode not in (0, 1):
         raise LookupFailed(f"git merge-base --is-ancestor {ancestor} {sha}: {done.stderr.strip()}")
     return done.returncode == 0
+
+
+def _tree(repo: Path, commit: str) -> str | None:
+    """The git tree of ``commit``; None for a commit this checkout lacks (a run on a commit of a
+    deleted branch, or since rewritten away), whose code cannot be compared."""
+    done = subprocess.run(  # nosec B603 B607 - fixed git argv, no shell
+        ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{commit}^{{tree}}"],
+        capture_output=True,
+        text=True,
+    )
+    return done.stdout.strip() if done.returncode == 0 else None
 
 
 def release_branches(repo: Path) -> list[str]:
@@ -319,30 +357,50 @@ def ancestor_run(
     sha: str,
     accepts: dict[str, dict],
     views: dict[int, dict],
+    tag: str,
 ) -> tuple[dict | None, str]:
-    """The green run of ``workflow`` at the nearest proper ancestor of ``sha``, on ``branch`` or
-    another release branch, whose later commits all need no rerun, with each commit's reason; or
-    None and why not. On a tie the cut branch's own, then the newest, run is taken."""
-    sources = [branch, *(b for b in release_branches(repo) if b != branch)]
+    """A green run of ``workflow`` that proves ``sha``, with each later commit's reason; or None
+    and why not. A run on any ref at a commit with ``sha``'s git tree is the same code and is taken
+    first (REQ-1989, amended 2026-12-17). Otherwise the run at the nearest proper ancestor of
+    ``sha`` on ``branch``, another release branch or the version's ``tag``, whose later commits all
+    need no rerun. On a tie the cut branch's own, then the newest, run is taken."""
+    sources: list[str | None] = [
+        branch,
+        *(b for b in release_branches(repo) if b != branch),
+        tag,
+        None,
+    ]
+    tree = _tree(repo, sha)
     best: tuple[int, dict, str] | None = None
     distances: dict[str, int | None] = {}
     for source in sources:
-        for run in successful_runs(workflow, source):
+        # On any ref, the commit itself is asked for too: the newest hundred runs may not hold it.
+        runs = successful_runs(workflow, source)
+        if source is None:
+            runs = successful_runs(workflow, None, sha) + runs
+        for run in runs:
             base = run["headSha"]
             if base not in distances:
-                distances[base] = (
-                    None
-                    if base == sha or not _is_ancestor(repo, base, sha)
-                    else int(_git(repo, "rev-list", "--count", f"{base}..{sha}"))
-                )
+                if _tree(repo, base) == tree:
+                    distances[base] = 0
+                elif base == sha or not _is_ancestor(repo, base, sha):
+                    distances[base] = None
+                else:
+                    distances[base] = int(_git(repo, "rev-list", "--count", f"{base}..{sha}"))
             distance = distances[base]
-            if distance is not None and (best is None or distance < best[0]):
-                best = (distance, run, source)
+            # Another ref's run proves the same code only: its ancestors are not this release's.
+            if distance is None or (source is None and distance != 0):
+                continue
+            if best is None or distance < best[0]:
+                best = (distance, run, source if source is not None else run["headBranch"])
     if best is None:
-        where = ", ".join(sources)
+        where = ", ".join(s if s is not None else "any ref (the same code)" for s in sources)
         return None, f"no green run on an ancestor of {sha[:10]} on {where}"
-    _, run, source = best
+    distance, run, source = best
     base = run["headSha"]
+    if distance == 0:
+        same = [(base, f"the same code (git tree) as {sha[:10]}")]
+        return {"url": run["url"], "sha": base, "branch": source, "commits": same}, ""
     covered = []
     for commit in _git(repo, "rev-list", "--reverse", f"{base}..{sha}").split():
         ok, why = commit_cover(repo, commit, accepts, views)
@@ -436,9 +494,41 @@ def _accepted_listing(accepted: list[tuple[str, dict]], sha: str) -> str:
         lines += "".join(f"  - `{c[:10]}`: {why}\n" for c, why in found["commits"])
     return (
         "\n## Runs accepted from an earlier commit\n\n"
-        f"These last ran green on an earlier commit than {sha}; every commit since is covered:"
+        f"These last ran green on an earlier commit than {sha}, or on the same code from another"
+        " run or ref; every commit since is covered:"
         f"\n\n{lines}"
     )
+
+
+def image_present(ref: str) -> bool:
+    """Whether ``ref`` (image:tag) is in the registry. Any answer but present or absent fails."""
+    done = subprocess.run(  # nosec B603 B607 - fixed bash argv, no shell
+        ["bash", str(_PUBLISHED_IMAGE), ref], capture_output=True, text=True
+    )
+    if done.returncode != 0:
+        raise LookupFailed(f"{ref}: {done.stderr.strip() or done.stdout.strip()}")
+    return done.stdout.startswith("present")
+
+
+def published(version: str) -> int:
+    """0 when ``version``'s release is out of draft and every image of VERSION_IMAGES has its tag."""
+    try:
+        release = _gh_json(["gh", "release", "view", version, "--json", "isDraft"])
+        missing = [f"{image}:{version}" for image in VERSION_IMAGES]
+        missing = [ref for ref in missing if not image_present(ref)]
+    except LookupFailed as failed:
+        print(f"::error::{failed}")
+        return 1
+    assert isinstance(release, dict)
+    problems = [f"the image {ref} is not in the registry" for ref in missing]
+    if release["isDraft"]:
+        problems.insert(0, f"the release {version} is still a draft")
+    for problem in problems:
+        print(f"::error::{version} is not published: {problem}")
+    if problems:
+        return 1
+    print(f"{version} is published, with {', '.join(VERSION_IMAGES)} at that tag")
+    return 0
 
 
 def _judge(
@@ -450,12 +540,12 @@ def _judge(
     accepts: dict[str, dict] | None = None
     views: dict[int, dict] = {}
     for workflow in gates(version):
-        state = run_state(workflow, branch, sha)
+        state = run_state(workflow, None, sha)
         if state.startswith(_GREEN):
             continue
         if accepts is None:
             accepts = load_accepts(ROOT)
-        found, why = ancestor_run(ROOT, workflow, branch, sha, accepts, views)
+        found, why = ancestor_run(ROOT, workflow, branch, sha, accepts, views, version)
         if found is None:
             failures.append((workflow, f"{state}; {why}"))
         else:
@@ -477,6 +567,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--ready", action="store_true", help="every nightly lane green on --sha")
     parser.add_argument(
+        "--published",
+        action="store_true",
+        help="the release is out of draft and its engine and zaychik images are in the registry",
+    )
+    parser.add_argument(
         "--strict", action="store_true", help="an alpha too needs every run green (a publish)"
     )
     args = parser.parse_args(argv)
@@ -486,6 +581,8 @@ def main(argv: list[str] | None = None) -> int:
         return ready(args.sha)
     if not args.version:
         parser.error("--version is required unless --ready is given")
+    if args.published:
+        return published(args.version)
     if args.nightly_dispatch:
         return dispatch_nightly(args.version)
     if args.list:

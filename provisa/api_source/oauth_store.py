@@ -44,6 +44,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import text
 
 from provisa.core import request_deadline
+from provisa.security.redaction import note_live_credential
 
 if TYPE_CHECKING:
     from provisa.core.database import Database
@@ -219,7 +220,11 @@ async def kept_refresh_token(
             f"source {source_id!r}: {account} is not connected; its owner signs in again from "
             "the source's form"
         )
-    return stored
+    return note_live_credential("oauth_refresh_token", stored, holder=_holder(source_id, account))
+
+
+def _holder(source_id: str, account: str) -> str:
+    return f"{source_id} {account.lower()}"
 
 
 async def stored_access_token(
@@ -268,6 +273,12 @@ async def stored_access_token(
                 f"source {source_id!r}: the issuer did not answer a refresh of its credential "
                 f"in {exchange_seconds:g}s"
             ) from None
+        holder = _holder(source_id, account)
+        note_live_credential(
+            "oauth_access_token", grant.access_token, holder=holder, expires_in=grant.expires_in
+        )
+        if grant.refresh_token:
+            note_live_credential("oauth_refresh_token", grant.refresh_token, holder=holder)
         if replaces and not grant.refresh_token:
             raise ReplacementMissing(
                 f"source {source_id!r}: the issuer answered a refresh without a new refresh "
@@ -297,6 +308,7 @@ async def store_refresh_token(
     a refresh takes, and drop the access token this process held under the one it replaces."""
     from provisa.federation import mail_sync_state
 
+    note_live_credential("oauth_refresh_token", refresh_token, holder=_holder(source_id, account))
     async with _Locked(platform_url, org_id, source_id, lock_wait_seconds):
         async with state_db.acquire() as conn:
             await mail_sync_state.keep_grant(conn, source_id, account, refresh_token)

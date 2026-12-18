@@ -95,6 +95,7 @@ from provisa.api.app_schema_build import (
 )
 from provisa.api.app_startup import (
     _auto_register_graphql_demo,
+    _fill_demo_context,
     _capture_config_boot_snapshot,
     _seed_sandbox_org,
     _start_background_tasks,
@@ -1408,6 +1409,14 @@ class AppState:
         self._active_runtime().entity_link_inputs = value
 
     @property
+    def entity_value_inputs(self) -> dict[int, frozenset[int]]:  # REQ-203
+        return self._active_runtime().entity_value_inputs
+
+    @entity_value_inputs.setter
+    def entity_value_inputs(self, value: dict[int, frozenset[int]]) -> None:
+        self._active_runtime().entity_value_inputs = value
+
+    @property
     def masked_columns(self) -> list[tuple[int, str, list[dict], str]]:
         return self._active_runtime().masked_columns
 
@@ -2346,13 +2355,16 @@ async def _read_org_flags(org_id: str) -> OrgLane:
     # REQ-1048: the BYO materialization-store DSN gets exactly the same treatment — encrypted at
     # rest, decrypted once here, carried on the runtime so no write path decrypts per landing.
     from provisa.encryption.runtime import encryption_service
+    from provisa.security.redaction import note_credential_parts
 
     engine_url = None
     if row[5] is not None:
         engine_url = encryption_service().decrypt(bytes(row[5])).decode("utf-8")
+        note_credential_parts("engine_url", engine_url)
     storage_url = None
     if row[7] is not None:
         storage_url = encryption_service().decrypt(bytes(row[7])).decode("utf-8")
+        note_credential_parts("storage_url", storage_url)
     return OrgLane(bool(row[0]), bool(row[1]), external, row[4], engine_url, row[6], storage_url)
 
 
@@ -2372,10 +2384,14 @@ async def ensure_org_encryption(org_id: str) -> None:  # REQ-1574
     set_org_encryption(org_id, await load_org_ring(state.admin_db, org_id))
 
 
-async def ensure_serving_runtime(org_id: str, env: str | None = None) -> None:  # REQ-1266
+async def ensure_serving_runtime(org_id: str, env: str) -> None:  # REQ-1266, REQ-1503
     """Make the runtime an entrypoint is about to bind ready: the deployment org's prod runtime is
-    the one the boot built, every other is built here on first use (``ensure_org_runtime``)."""
-    if org_id == state.org_id and (env is None or env == PROD):
+    the one the boot built, every other is built here on first use (``ensure_org_runtime``).
+
+    ``env`` has no default: every entrypoint names the environment it serves, decided by the one
+    rule (:func:`provisa.api.env_routing.resolve_selected_env`), so none can be served production
+    by leaving it out (REQ-1503, REQ-1596)."""
+    if org_id == state.org_id and env == PROD:
         return
     await ensure_org_runtime(org_id, env)
 
@@ -3616,6 +3632,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.masked_columns = model.masked_columns
     _rt.ruled_columns = model.ruled_columns  # REQ-2278
     _rt.entity_link_inputs = model.entity_link_inputs  # REQ-2281
+    _rt.entity_value_inputs = model.entity_value_inputs  # REQ-203
     if _rt.data_mode == TEST_FAKE:
         async with state.model_db.acquire() as conn:
             await _load_masking_rules(
@@ -4367,9 +4384,7 @@ async def _rebuild_schemas_impl(
         # REQ-2281 GOVERNANCE: each entity link table's read rules, derived from its inputs'.
         from provisa.entities.governance import with_link_rules
 
-        rls_rules = with_link_rules(
-            rls_rules, tables, state.entity_link_inputs, [r["id"] for r in roles]
-        )
+        rls_rules = with_link_rules(rls_rules, tables, state.entity_link_inputs, roles)
         # REQ-2282 GOVERNANCE: a schema mention in a link table only for a role that sees the
         # table or column it names.
         from provisa.entities.served import link_table_id
@@ -4972,6 +4987,7 @@ async def _deployment_boot(log: logging.Logger) -> None:  # REQ-1900, REQ-2006
         await _seed_idp_accounts(_idp, state.admin_db)
 
     await _auto_register_graphql_demo(log)
+    _fill_demo_context(log)
 
 
 #: What :func:`_boot` did with the once-per-launch work: did it, found another worker of the
@@ -6417,6 +6433,11 @@ def create_app() -> FastAPI:
     from provisa.api.admin.security_router import router as security_router
 
     app.include_router(security_router)
+    from provisa.api.admin.approval_hook_router import (  # REQ-203
+        router as approval_hook_router,
+    )
+
+    app.include_router(approval_hook_router)
     from provisa.api.admin.ai_models_router import router as ai_models_router
 
     app.include_router(ai_models_router)
@@ -6659,6 +6680,9 @@ def create_app() -> FastAPI:
     from provisa.api.admin.access_requests_router import router as access_requests_router
 
     app.include_router(access_requests_router)  # REQ-2340
+    from provisa.api.admin.channels_router import router as channels_router
+
+    app.include_router(channels_router)  # REQ-2411
     from provisa.api.auth_router import router as auth_router
 
     app.include_router(auth_router)

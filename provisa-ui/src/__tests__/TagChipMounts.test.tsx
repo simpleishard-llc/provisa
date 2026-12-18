@@ -61,9 +61,13 @@ const DOC: LibraryDocument = {
   added_at: "2026-11-01T09:00:00+00:00",
   refreshed_at: null,
   replaced_at: null,
+  collection_id: null,
+  member_path: null,
+  authored: false,
 };
 const DETAIL: LibraryDocumentDetail = {
   ...DOC,
+  markdown: null,
   passage_list: [
     {
       ordinal: 0,
@@ -108,6 +112,10 @@ vi.mock("../api/referenceLibrary", async (importOriginal) => ({
   fetchLibrary: vi.fn(async () => [DOC]),
   fetchLibraryDocument: vi.fn(async () => DETAIL),
   fetchCitedBy: vi.fn(async () => ({ terms: [], drifted: 0 })),
+  fetchCollections: vi.fn(async () => ({
+    collections: [],
+    defaults: { glob: "**/*", exclude_dirs: [".git"] },
+  })),
 }));
 
 const target = (el: HTMLElement) => JSON.parse(el.dataset.target as string);

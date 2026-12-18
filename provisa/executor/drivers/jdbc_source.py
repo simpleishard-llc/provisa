@@ -22,11 +22,13 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from collections.abc import Callable
 from typing import Any
 
 from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.executor.drivers.base import DirectResultStream
+from provisa.executor.drivers.row_load import RowLoad, RowsMayRemain
 from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
 from provisa.executor.result import QueryResult
 from provisa.jdbc_source.settings import JdbcSourceSettings, parse
@@ -106,14 +108,16 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
         with self._jdbc_lock:
             cursor = self._jdbc.cursor()
             try:
-                cursor.execute(*args)
-                if cursor.description is None:
-                    rowcount = cursor.rowcount
-                    return QueryResult(
-                        rows=[], column_names=[], rowcount=rowcount if rowcount >= 0 else None
-                    )
-                columns = [d[0] for d in cursor.description]
-                return QueryResult(rows=[tuple(r) for r in cursor.fetchall()], column_names=columns)
+                with request_deadline.cancel_on_deadline(_statement_cancel(cursor)):
+                    cursor.execute(*args)
+                    if cursor.description is None:
+                        rowcount = cursor.rowcount
+                        return QueryResult(
+                            rows=[], column_names=[], rowcount=rowcount if rowcount >= 0 else None
+                        )
+                    columns = [d[0] for d in cursor.description]
+                    rows = [tuple(r) for r in cursor.fetchall()]
+                return QueryResult(rows=rows, column_names=columns)
             finally:
                 cursor.close()
 
@@ -122,6 +126,45 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
             loop = asyncio.get_running_loop()
             return await loop.run_in_executor(None, self._jdbc_run, statement)
         return await super().execute(statement)
+
+    def _load(self, load: RowLoad) -> None:  # REQ-586
+        if self._jdbc is None:
+            super()._load(load)
+            return
+        # A JDBC batch, one statement and many rows to a call, in one transaction where the
+        # database has them (its driver's own metadata says so).
+        text = load.one_row().text
+        shield = request_deadline.shielded()
+        with self._jdbc_lock:
+            conn = self._jdbc._jcx
+            transacts = bool(conn.getMetaData().supportsTransactions())
+            whole = False
+            try:
+                if transacts:
+                    conn.setAutoCommit(False)
+                cursor = self._jdbc.cursor()
+                try:
+                    with request_deadline.cancel_on_deadline(_statement_cancel(cursor)):
+                        for batch in load.batches(self.load_limits):
+                            cursor.executemany(text, [list(row) for row in batch])
+                finally:
+                    cursor.close()
+                if transacts:
+                    conn.commit()
+                whole = True
+            except Exception as failure:
+                if transacts:
+                    raise
+                raise RowsMayRemain(load, failure) from failure
+            finally:
+                # Not interrupted: JDBC commits an open transaction as autocommit is set, so one
+                # whose rollback was cut short would leave its rows.
+                with shield.lock:
+                    shield.settle()
+                    if transacts:
+                        if not whole:
+                            conn.rollback()
+                        conn.setAutoCommit(True)
 
     async def open_stream(self, statement: BoundStatement) -> DirectResultStream:
         if self._jdbc is not None:
@@ -198,6 +241,18 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
                 (c["name"], str(c["type"])) for c in inspector.get_columns(table, schema=schema)
             ]
         )
+
+
+def _statement_cancel(cursor: Any) -> Callable[[], None]:
+    """JDBC's own cancel (``java.sql.Statement.cancel``, made to be called from another thread) of
+    the statement ``cursor`` is running. JPype's DB-API has none, and keeps the statement, once it
+    is prepared, on the cursor. A driver that cannot cancel raises, and that is logged."""
+
+    def cancel() -> None:
+        if cursor._statement is not None:
+            cursor._statement.cancel()
+
+    return cancel
 
 
 def _jdbc_schema(schema: str) -> str | None:
@@ -286,7 +341,8 @@ class JdbcResultStream(DirectResultStream):  # REQ-2191, REQ-1190
                     )
                 self._lock = lock
             self._cursor = conn.cursor()
-            self._cursor.execute(*args)
+            with request_deadline.cancel_on_deadline(_statement_cancel(self._cursor)):
+                self._cursor.execute(*args)
             description = self._cursor.description
             self.column_names = [d[0] for d in description] if description else []
             if description is None:
@@ -316,7 +372,8 @@ class JdbcResultStream(DirectResultStream):  # REQ-2191, REQ-1190
         if self._cursor is None:
             return []
         try:
-            rows = [tuple(r) for r in self._cursor.fetchmany(size)]
+            with request_deadline.cancel_on_deadline(_statement_cancel(self._cursor)):
+                rows = [tuple(r) for r in self._cursor.fetchmany(size)]
         except BaseException:
             self._release()
             raise

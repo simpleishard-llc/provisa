@@ -17,17 +17,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { siteDb, d1, formPost, siteverify, type Db, type SiteverifyCall } from "../test-utils/siteD1";
 
-// prettier-ignore
-// @ts-expect-error plain ESM outside the UI's tsconfig
 import { onRequestPost as subscribe } from "../../../site/functions/api/subscribe.js";
-// prettier-ignore
-// @ts-expect-error plain ESM outside the UI's tsconfig
 import { onRequestPost as register } from "../../../site/functions/api/register.js";
-// prettier-ignore
-// @ts-expect-error plain ESM outside the UI's tsconfig
 import { onRequestPost as contact } from "../../../site/functions/api/contact.js";
-// prettier-ignore
-// @ts-expect-error plain ESM outside the UI's tsconfig
 import { PER_IP_PER_HOUR, PER_ADDRESS_PER_DAY } from "../../../site/functions/_lib/send_limit.js";
 
 let db: Db;
@@ -35,7 +27,7 @@ let env: Record<string, unknown>;
 let mailed: string[];
 let verified: SiteverifyCall[];
 
-type Handler = (c: unknown) => Promise<Response>;
+type Handler = typeof register;
 
 function send(handler: Handler, body: unknown, ip?: string) {
   return handler({ request: formPost("https://provisa.dev/api/x", body, ip), env });

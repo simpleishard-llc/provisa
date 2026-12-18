@@ -23,10 +23,12 @@ import asyncio
 from collections.abc import Iterator
 from typing import Any
 
+from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import BIGQUERY, BoundStatement
 from provisa.executor.drivers.arrow_result import arrow_table_rows, source_arrow_result
 from provisa.executor.drivers.base import DirectDriver
+from provisa.executor.drivers.row_load import RowLoad
 from provisa.executor.result import QueryResult
 
 
@@ -107,7 +109,7 @@ def _statement_types(client: Any, sql: str, names: list[str]) -> dict[str, Any]:
 
     config = bigquery.QueryJobConfig(dry_run=True)
     try:
-        job = client.query(sql, job_config=config)
+        job = client.query(sql, job_config=config, **_within_budget())
     except BadRequest as exc:
         raise BadRequest(
             f"BigQuery read no type for parameter {', '.join(names)}, whose value names "
@@ -116,16 +118,46 @@ def _statement_types(client: Any, sql: str, names: list[str]) -> dict[str, Any]:
     return {p.name: p for p in job.undeclared_query_parameters}
 
 
-def query_job(client: Any, sql: str, params: dict[str, Any] | None) -> Any:
+def _within_budget() -> dict[str, Any]:
+    """The client's own limits on sending a statement, held to what is left of the request's
+    budget: by default it sends again for ten minutes while BigQuery is unavailable."""
+    left = request_deadline.remaining()
+    if left is None:
+        return {}
+    from google.cloud.bigquery.retry import DEFAULT_RETRY
+
+    return {"retry": DEFAULT_RETRY.with_timeout(left), "timeout": left}
+
+
+def running_job(client: Any, sql: str, params: dict[str, Any] | None) -> Any:
+    """The query job of ``sql`` (:func:`query_job`) for the enclosed wait on its result, cancelled
+    by the request's deadline (``job.cancel()``, REQ-1905)."""
+    return request_deadline.submitted(
+        lambda: query_job(client, sql, params), lambda job: job.cancel()
+    )
+
+
+def query_job(
+    client: Any, sql: str, params: dict[str, Any] | None, *, session: str | None = None
+) -> Any:
     """The query job of ``sql`` on ``client``, the source's or the engine's (REQ-913), ``params``
     (``BIGQUERY``'s ``{"pN": value}``) sent beside it as named query parameters, each typed by its
     value as the client's DB-API types it. A value that does not say its type is sent with the
     statement's own for it (:func:`_statement_types`); one of a kind the client has no type for is
-    refused, the parameter named, as BigQuery refuses a statement."""
-    if params is None:
-        return client.query(sql)
+    refused, the parameter named, as BigQuery refuses a statement. ``session`` is the BigQuery
+    session to run it in, when it is one of a transaction's statements."""
+    if params is None and session is None:
+        return client.query(sql, **_within_budget())
     from google.api_core.exceptions import BadRequest
     from google.cloud import bigquery
+
+    within = [] if session is None else [bigquery.ConnectionProperty("session_id", session)]
+    if params is None:
+        return client.query(
+            sql,
+            job_config=bigquery.QueryJobConfig(connection_properties=within),
+            **_within_budget(),
+        )
     from google.cloud.bigquery.dbapi import ProgrammingError
 
     untyped = {name: value for name, value in params.items() if _untyped(value)}
@@ -141,7 +173,10 @@ def query_job(client: Any, sql: str, params: dict[str, Any] | None) -> Any:
         types = _statement_types(client, sql, list(untyped))
         sent |= {n: _typed_parameter(n, v, types.get(n)) for n, v in untyped.items()}
     ordered = [sent[name] for name in params if name in sent]
-    return client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=ordered))
+    config = bigquery.QueryJobConfig(query_parameters=ordered)
+    if within:
+        config.connection_properties = within
+    return client.query(sql, job_config=config, **_within_budget())
 
 
 def _named_values(statement: BoundStatement) -> dict[str, Any] | None:
@@ -211,10 +246,50 @@ class BigQueryDriver(DirectDriver):
         def _run() -> QueryResult:
             # REQ-2194: the job's result through the client's Arrow interface (the Storage Read
             # API where the result spans more than its first page), never its rows.
-            job = query_job(self._client, statement.text, params)
-            return source_arrow_result(job.to_arrow())
+            with running_job(self._client, statement.text, params) as job:
+                return source_arrow_result(job.to_arrow())
 
         return await asyncio.to_thread(_run)
+
+    async def load(self, load: RowLoad) -> None:  # REQ-586
+        """The rows in INSERTs of many, in one transaction, which BigQuery keeps in a session of
+        the load's own. Ending the session rolls back what was not committed. The job running when
+        the request's deadline passes is cancelled; the session's end is not interrupted."""
+        from provisa.core import request_deadline
+
+        def _finish(job: Any) -> None:  # noqa: ANN401 -- a QueryJob
+            with request_deadline.cancel_on_deadline(job.cancel):
+                job.result()
+
+        def _run() -> None:
+            from google.cloud import bigquery
+
+            shield = request_deadline.shielded()
+            begun = self._client.query(
+                "BEGIN TRANSACTION", job_config=bigquery.QueryJobConfig(create_session=True)
+            )
+            _finish(begun)
+            session = begun.session_info.session_id
+            try:
+                for statement in load.statements(self.load_limits):
+                    values = _named_values(statement)
+                    _finish(query_job(self._client, statement.text, values, session=session))
+                _finish(query_job(self._client, "COMMIT TRANSACTION", None, session=session))
+            finally:
+                with shield.lock:
+                    shield.settle()
+                    # Sent outside the request's budget (not query_job): the session ends
+                    # after the deadline too.
+                    self._client.query(
+                        "CALL BQ.ABORT_SESSION()",
+                        job_config=bigquery.QueryJobConfig(
+                            connection_properties=[
+                                bigquery.ConnectionProperty("session_id", session)
+                            ]
+                        ),
+                    ).result()
+
+        await asyncio.to_thread(_run)
 
     @property
     def supports_streaming(self) -> bool:  # REQ-1190
@@ -262,8 +337,9 @@ class _JobCursor:
     def execute(self, sql: str, params: dict[str, Any] | None) -> None:
         from google.cloud.bigquery._pandas_helpers import bq_to_arrow_field
 
-        self._job = query_job(self._client, sql, params)
-        result = self._job.result()
+        with running_job(self._client, sql, params) as job:
+            self._job = job
+            result = job.result()
         if not result.schema:
             return
         # The client's own BigQuery-to-Arrow typing, the one its pages are built with: a field

@@ -29,7 +29,9 @@ from typing import Any
 
 from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.executor.drivers.pooled import SingleStatementConnectionDriver, run_dbapi
+from provisa.executor.drivers.row_load import BatchLimits, RowLoad
 from provisa.executor.result import QueryResult
+from provisa.security.redaction import note_live_credential
 from provisa.transpiler.bind_style import QMARK, BoundStatement
 
 _SQL_COPT_SS_ACCESS_TOKEN = 1256
@@ -42,6 +44,8 @@ class MssqlWarehouseDriver(SingleStatementConnectionDriver):
 
     #: REQ-913: pyodbc's ``?`` by occurrence.
     bind_style = QMARK
+    #: REQ-586: 2,100 parameters in one statement.
+    load_limits = BatchLimits(rows=200, values=2000)
 
     def __init__(self) -> None:
         self._extra: dict[str, str] = {}
@@ -61,7 +65,9 @@ class MssqlWarehouseDriver(SingleStatementConnectionDriver):
             from azure.identity import DefaultAzureCredential
 
             cred = DefaultAzureCredential()
-        return cred.get_token(_AAD_SCOPE).token
+        return note_live_credential(
+            "cloud_token", cred.get_token(_AAD_SCOPE).token, holder=e.get("client_id", "ambient")
+        )
 
     # Async only for the DirectDriver awaitable contract; connects synchronously in-thread.
     async def connect(  # pyright: ignore[reportIncompatibleMethodOverride]
@@ -115,6 +121,17 @@ class MssqlWarehouseDriver(SingleStatementConnectionDriver):
 
     def _run(self, conn: Any, statement: BoundStatement) -> QueryResult:
         return run_dbapi(conn, statement, self.bind_style, lambda cur: cur.cancel)
+
+    # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
+    async def load(self, load: RowLoad) -> None:  # REQ-586
+        """The rows in INSERTs of many, in one transaction, each written as SELECTs under UNION
+        ALL: a Synapse dedicated pool takes one row in a VALUES."""
+        from provisa.executor.drivers.sqlserver import load_on_odbc
+
+        if self._pool is None:
+            raise RuntimeError(f"{type(self).__name__} is not connected")
+        with self._pool.connection(is_broken=self._is_broken) as conn:
+            load_on_odbc(conn, load.statements(self.load_limits, selects=True))
 
     def _is_broken(self, exc: BaseException) -> bool:
         import pyodbc

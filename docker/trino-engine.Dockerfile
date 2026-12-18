@@ -12,6 +12,7 @@
 #
 #   docker build -f docker/trino-engine.Dockerfile \
 #     --build-arg PROVISA_VERSION=v0.1.0 \
+#     --build-context plugins=<folder holding provisa-trino-plugins-v0.1.0.tar.gz> \
 #     -t us-central1-docker.pkg.dev/$PROJECT/provisa/trino-engine:v0.1.0 .
 
 ARG TRINO_VERSION=481
@@ -23,7 +24,6 @@ ARG TRINO_VERSION=481
 FROM alpine:3.21 AS fetch
 
 ARG PROVISA_VERSION
-ARG GITHUB_REPO=simpleishard-llc/provisa
 ARG OTEL_AGENT_VERSION=v2.11.0
 
 RUN apk add --no-cache curl tar
@@ -31,12 +31,13 @@ RUN apk add --no-cache curl tar
 # The connectors Provisa adds to Trino. They ship as a release asset rather than
 # living in the tree, which is the same source packaging/linux/first-launch.sh
 # pulls from — the image and the desktop install therefore carry identical
-# plugin builds instead of two independently-assembled sets.
+# plugin builds instead of two independently-assembled sets. The tarball comes in
+# as the named build context "plugins", not from the release's public download URL:
+# the release publishes only after this image is pushed (REQ-1989), so the tarball
+# is still on the draft, which that URL does not serve.
+COPY --from=plugins provisa-trino-plugins-${PROVISA_VERSION}.tar.gz /tmp/plugins.tar.gz
 RUN set -eux; \
     mkdir -p /out/plugin; \
-    curl -fSL --retry 5 --retry-all-errors \
-      "https://github.com/${GITHUB_REPO}/releases/download/${PROVISA_VERSION}/provisa-trino-plugins-${PROVISA_VERSION}.tar.gz" \
-      -o /tmp/plugins.tar.gz; \
     tar -xzf /tmp/plugins.tar.gz -C /out/plugin; \
     rm /tmp/plugins.tar.gz
 

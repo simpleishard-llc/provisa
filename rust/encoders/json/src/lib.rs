@@ -12,6 +12,7 @@ mod field;
 mod fmt;
 mod json;
 pub mod kept;
+mod myraw;
 mod nest;
 mod odata;
 mod pgraw;
@@ -144,6 +145,9 @@ enum Source {
     /// released, its cells as the row reader gives them, so prepared as rows are. It borrows the
     /// PgBatches argument, which the call holds until it returns.
     Pg(pgraw::PgRead),
+    /// REQ-2415: a MySQL result as the Rust driver holds it, its cells as the row reader gives
+    /// them, so prepared as rows are. It borrows the MyBatches argument, which the call holds.
+    My(myraw::MyRead),
 }
 
 impl<'py> FromPyObject<'py> for Source {
@@ -152,6 +156,9 @@ impl<'py> FromPyObject<'py> for Source {
             // REQ-2194: a PostgreSQL result read from libpq's buffer, cells as the row reader
             // gives them, so it is prepared as rows are.
             return Ok(Source::Pg(pg.get().read(ob.py())?));
+        }
+        if let Ok(my) = ob.downcast::<myraw::MyBatches>() {
+            return Ok(Source::My(my.get().read()));
         }
         let Ok(rows) = ob.downcast::<RowBatches>() else {
             let batches: Vec<PyArrowType<RecordBatch>> = ob.extract()?;
@@ -188,6 +195,7 @@ impl Source {
                 }
                 Ok(kept)
             }
+            Source::My(read) => Source::Rows(read.columns()?).prepare(spec),
             Source::Rows(batches) => {
                 let mut kept = Vec::with_capacity(batches.len());
                 for mut columns in batches {
@@ -525,6 +533,7 @@ pub fn module<'py>(py: Python<'py>, qualified: &str) -> PyResult<Bound<'py, PyMo
     m.add_function(wrap_pyfunction!(holds_list_of, &m)?)?;
     m.add_function(wrap_pyfunction!(pyrows::prepare, &m)?)?;
     m.add_class::<pgraw::PgBatches>()?;
+    m.add_class::<myraw::MyBatches>()?;
     m.add_function(wrap_pyfunction!(pgraw::prepare_pg, &m)?)?;
     m.add_class::<rows::RowsShape>()?;
     m.add("PG_RAW_OIDS", pgraw::RAW_OIDS.to_vec())?;

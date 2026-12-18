@@ -17,15 +17,22 @@
 // REQ-2259 (amended 2026-12-04): no domain filter of its own -- the navbar Domains filter narrows
 // the list to the documents related to a selected domain (its document domains, REQ-2282), a
 // whole-org (*) document under every domain; clearing it shows every document the role reads.
+// REQ-2389: above the list, the folders and repositories it reads, each file a document of the list;
+// one is opened in the panel by ?collection=<id>, and the page reads both again while one scans.
+// REQ-2185 (amended 2026-12-18): Write document opens the Markdown editor (LibraryWriteDialog); a
+// written document's panel opens it again to edit it.
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Button, Checkbox, Group, Table, Text } from "@mantine/core";
 import { useSearchParams } from "react-router-dom";
 import { Library, TriangleAlert } from "lucide-react";
 import {
+  fetchCollections,
   fetchLibrary,
   fetchReviewsDue,
+  type CollectionDefaults,
+  type LibraryCollection,
   type LibraryDocument,
 } from "../../api/referenceLibrary";
 import { FilterInput } from "../../components/admin/FilterInput";
@@ -57,8 +64,16 @@ import { useCapability } from "../../hooks/useCapability";
 import { documentMark } from "../../lib/documentMark";
 import { IndexBadge, ReaderBadges, StatusBadge } from "./LibraryBadges";
 import { LibraryAddForm } from "./LibraryAddForm";
+import { LibraryCollectionList, LibraryCollectionPanel } from "./LibraryCollections";
 import { LibraryDetail } from "./LibraryDetail";
-import { addedOrRefreshed, libraryRowTexts, REVIEWS_DUE_PARAM, when } from "./libraryParts";
+import { LibraryWriteDialog } from "./LibraryWriteDialog";
+import {
+  addedOrRefreshed,
+  COLLECTION_PARAM,
+  libraryRowTexts,
+  REVIEWS_DUE_PARAM,
+  when,
+} from "./libraryParts";
 import { PageActions } from "../../components/PageActions";
 import { PageCommand } from "../../components/PageCommand";
 
@@ -69,11 +84,26 @@ export function LibraryPage() {
   const { t, i18n } = useTranslation();
   const canEdit = useCapability("glossary_rw");
   const [documents, setDocuments] = useState<LibraryDocument[] | null>(null);
+  const [collections, setCollections] = useState<LibraryCollection[]>([]);
+  const [defaults, setDefaults] = useState<CollectionDefaults | null>(null);
   const [error, setError] = useState("");
   // REQ-2277: the list's filter, in the URL.
   const [search, setSearch] = useUrlFilter();
   const [searchParams, setSearchParams] = useSearchParams();
   const reviewsDueOnly = searchParams.get(REVIEWS_DUE_PARAM) === "1";
+  // REQ-2389: `?collection=<id>` is the open folder's or repository's panel.
+  const collectionParam = searchParams.get(COLLECTION_PARAM);
+  const openCollection = collectionParam === null ? null : Number(collectionParam);
+  const setOpenCollection = (id: number | null) =>
+    setSearchParams(
+      (p) => {
+        const n = new URLSearchParams(p);
+        if (id === null) n.delete(COLLECTION_PARAM);
+        else n.set(COLLECTION_PARAM, String(id));
+        return n;
+      },
+      { replace: true },
+    );
   // The documents with reviews due, read while the list is narrowed to them.
   const [due, setDue] = useState<ReadonlySet<number> | null>(null);
   const setReviewsDueOnly = (on: boolean) =>
@@ -127,12 +157,29 @@ export function LibraryPage() {
   const setSelected = (id: number | null) =>
     id === null ? detail.close() : detail.open(String(id));
   const [adding, setAdding] = useState(false);
+  // The document open in the Markdown editor: "new" writes one; null, the editor is closed.
+  // The editor's document: a written one to edit, a new one, or a new one copied from a written one.
+  const [writing, setWriting] = useState<
+    LibraryDocument | "new" | { copyOf: LibraryDocument } | null
+  >(null);
+
+  const readCollections = useCallback(
+    () =>
+      fetchCollections()
+        .then((r) => {
+          setCollections(r.collections);
+          setDefaults(r.defaults);
+        })
+        .catch((e) => setError(e instanceof Error ? e.message : String(e))),
+    [],
+  );
 
   useEffect(() => {
     fetchLibrary()
       .then(setDocuments)
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
-  }, []);
+    void readCollections();
+  }, [readCollections]);
 
   useEffect(() => {
     if (!reviewsDueOnly) return;
@@ -146,16 +193,19 @@ export function LibraryPage() {
     };
   }, [reviewsDueOnly]);
 
-  const indexing = (documents ?? []).some((d) => d.index_status === "indexing");
+  const indexing =
+    (documents ?? []).some((d) => d.index_status === "indexing") ||
+    collections.some((c) => c.scan_status === "scanning");
   useEffect(() => {
     if (!indexing) return;
     const timer = window.setInterval(() => {
       fetchLibrary()
         .then(setDocuments)
         .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+      void readCollections();
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [indexing]);
+  }, [indexing, readCollections]);
 
   const filtered = shownBy(documents ?? [], listNarrowings);
 
@@ -197,13 +247,37 @@ export function LibraryPage() {
   const replace = (d: LibraryDocument) =>
     setDocuments((prev) => (prev ?? []).map((x) => (x.id === d.id ? d : x)));
 
+  const collection =
+    openCollection === null ? null : (collections.find((c) => c.id === openCollection) ?? null);
+  const replaceCollection = (c: LibraryCollection) =>
+    setCollections((prev) => prev.map((x) => (x.id === c.id ? c : x)));
+
   const panel = adding ? (
     <LibraryAddForm
+      defaults={defaults}
       onCancel={() => setAdding(false)}
       onAdded={(d) => {
         setDocuments((prev) => [d, ...(prev ?? [])]);
         setAdding(false);
         setSelected(d.id);
+      }}
+      onAddedCollection={(c) => {
+        setCollections((prev) => [c, ...prev]);
+        setAdding(false);
+        setSelected(null);
+        setOpenCollection(c.id);
+      }}
+    />
+  ) : collection ? (
+    <LibraryCollectionPanel
+      key={`collection-${collection.id}`}
+      c={collection}
+      canEdit={canEdit}
+      onChanged={replaceCollection}
+      onRemoved={(id) => {
+        setCollections((prev) => prev.filter((x) => x.id !== id));
+        setDocuments((prev) => (prev ?? []).filter((x) => x.collection_id !== id));
+        setOpenCollection(null);
       }}
     />
   ) : doc ? (
@@ -214,12 +288,25 @@ export function LibraryPage() {
       tab={detail.tab ?? "overview"}
       onTab={detail.setTab}
       onChanged={replace}
+      onEdit={canEdit ? setWriting : undefined}
+      onDuplicate={canEdit ? (d) => setWriting({ copyOf: d }) : undefined}
       onRemoved={(id) => {
         setDocuments((prev) => (prev ?? []).filter((x) => x.id !== id));
         setSelected(null);
       }}
     />
   ) : null;
+
+  const written = (d: LibraryDocument) => {
+    setDocuments((prev) =>
+      (prev ?? []).some((x) => x.id === d.id)
+        ? (prev ?? []).map((x) => (x.id === d.id ? d : x))
+        : [d, ...(prev ?? [])],
+    );
+    setAdding(false);
+    setOpenCollection(null);
+    setSelected(d.id);
+  };
 
   return (
     <div className="page page-sticky-head" data-tour="reference-library">
@@ -261,6 +348,20 @@ export function LibraryPage() {
               </Button>
             </PageCommand>
           )}
+          {canEdit && (
+            <PageCommand
+              description={t("pageCommands.writeDocument")}
+              docs="ontology/#finding-terms-in-documents-and-tables"
+            >
+              <Button
+                variant="default"
+                data-testid="reflib-write"
+                onClick={() => setWriting("new")}
+              >
+                {t("referenceLibrary.write")}
+              </Button>
+            </PageCommand>
+          )}
         </PageActions>
       </div>
       <Text c="dimmed" size="sm" mb="sm" data-testid="reflib-why">
@@ -275,10 +376,11 @@ export function LibraryPage() {
         outOfList={detail.outOfList}
         testId="reflib-split"
         storageKey="provisa.referenceLibrary.detailWidth"
-        title={adding ? t("referenceLibrary.addTitle") : (doc?.title ?? "")}
+        title={adding ? t("referenceLibrary.addTitle") : (collection?.title ?? doc?.title ?? "")}
         onClose={() => {
           setAdding(false);
           setSelected(null);
+          setOpenCollection(null);
         }}
         closeOnEscape={!adding}
         labels={{
@@ -291,6 +393,15 @@ export function LibraryPage() {
         }}
         list={
           <>
+            <LibraryCollectionList
+              collections={collections}
+              selected={adding ? null : openCollection}
+              onSelect={(id) => {
+                setAdding(false);
+                setSelected(null);
+                setOpenCollection(openCollection === id ? null : id);
+              }}
+            />
             <ListTable testId="reflib-table">
               <ListHead
                 sortGroup={sortGroup}
@@ -324,6 +435,7 @@ export function LibraryPage() {
                         selected={selected === d.id && !adding}
                         onClick={() => {
                           setAdding(false);
+                          setOpenCollection(null);
                           setSelected(selected === d.id ? null : d.id);
                         }}
                       >
@@ -363,6 +475,14 @@ export function LibraryPage() {
       >
         {panel}
       </SplitPane>
+      {writing !== null && (
+        <LibraryWriteDialog
+          doc={writing === "new" || "copyOf" in writing ? null : writing}
+          copyOf={writing !== "new" && "copyOf" in writing ? writing.copyOf : null}
+          onSaved={written}
+          onClose={() => setWriting(null)}
+        />
+      )}
     </div>
   );
 }
