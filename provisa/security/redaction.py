@@ -1210,13 +1210,17 @@ class _Statements:
         return found
 
     def _line_of(self, at: int) -> tuple[int, int]:
-        """The physical line holding ``at``: where it begins, and where the line break that ends
-        it stands (the end of the text for the last line). The breaks are found once."""
+        """The physical line holding ``at``, within what this reading reads (from ``begin`` to
+        ``stop``): where it begins, and where the line break that ends it stands. The breaks are
+        found once for the reading, in its part of the text only, so readings begun one after
+        another each read their own part."""
         if self._breaks is None:
-            self._breaks = [m.start() for m in _LINE_BREAK.finditer(self.text)]
+            self._breaks = [
+                m.start() for m in _LINE_BREAK.finditer(self.text, self.begin, self.stop)
+            ]
         i = bisect_left(self._breaks, at)
-        start = self._breaks[i - 1] + 1 if i > 0 else 0
-        return start, self._breaks[i] if i < len(self._breaks) else len(self.text)
+        start = self._breaks[i - 1] + 1 if i > 0 else self.begin
+        return start, self._breaks[i] if i < len(self._breaks) else self.stop
 
     def _window(self, begin: int, end: int) -> tuple[int, int]:
         """What is read for the first SQL word of the statement from ``begin`` to ``end``: the
@@ -1821,13 +1825,15 @@ def _credential_word_statements(
             else:
                 start, at = region[0], max(at, region[1])
             call = _call_name(sql, start, at, quoted=region is not None) if identifier else None
-            if call is not None and sql.head(call) not in called:
-                called.add(sql.head(call))
+            if call is not None and sql.scope(call)[0] not in called:
+                called.add(sql.scope(call)[0])
                 # A call named for a credential is a statement wherever it stands, its literals
                 # hidden from its name on as its numbers are (REQ-2087, amended after review 20).
-                # It is a statement its line begins, so in a record too it is hidden to its end,
-                # its arguments on later lines included (amended 2026-12-17).
-                call_end = sql.end(call)
+                # In a record its arguments may begin on a later line (``sp_password\n NULL,
+                # 7``): it is hidden to the end of the line its first argument is written on
+                # (amended 2026-12-17).
+                argument = sql.past_space(at)
+                call_end = end if argument >= sql.stop else max(end, sql.scope(argument)[1])
                 found.extend(sql.numbers(call, call_end, identifier=True, call=True))
                 found.extend(
                     span for span in sql.hide_literals(call, call_end) if span[0] not in keys
