@@ -101,9 +101,9 @@ async def test_a_bulk_load_with_no_strict_mode_refuses_what_a_row_alone_is_refus
     """REQ-586: with no strict mode MySQL takes a NULL for a NOT NULL column in the second row of
     a statement, as an empty string, and refuses it in a statement of its own."""
     await _seed(["ALTER TABLE widgets MODIFY name VARCHAR(64) NOT NULL"])
-    with pool.get(_SID)._require_pool().connection(is_broken=lambda _exc: False) as conn:
-        with conn.cursor() as cur:
-            cur.execute("SET SESSION sql_mode = ''")
+    # The pool's idle connections are a stack: the load is lent the one given back here.
+    with pool.get(_SID)._borrow() as lent:
+        lent.query(b"SET SESSION sql_mode = ''")
     with pytest.raises(Exception, match="cannot be null"):
         await pool.load(_SID, "provisa", "widgets", ("id", "name"), [["7", "a"], ["8", None]])
     result = await pool.execute(_SID, pool.bound(_SID, "SELECT COUNT(*) FROM widgets", ()))

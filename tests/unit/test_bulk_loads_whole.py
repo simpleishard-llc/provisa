@@ -293,6 +293,104 @@ def test_the_client_is_told_that_rows_may_remain():
     assert "may remain" in said
 
 
+# -- MySQL and MariaDB through the Rust driver (REQ-586, REQ-2415) ---------------------------------
+
+
+class _Lent:
+    """A lent connection of the Rust MySQL driver, to a table that refuses ``not a number``:
+    ``kept``, a table whose engine cannot roll back, says so in a warning on ROLLBACK."""
+
+    no_backslash_escapes = False
+    thread_id = 7
+
+    def __init__(self, mode: str, kept: bool) -> None:
+        self.mode = mode
+        self.kept = kept
+        self.sent: list[bytes] = []
+
+    def query(self, sql: bytes) -> Any:  # noqa: ANN401 — a RawResult's stand-in, or None
+        from provisa._encoders import mysqlexec
+
+        self.sent.append(sql)
+        if sql == b"SELECT @@SESSION.sql_mode":
+            return SimpleNamespace(rows=lambda: [(self.mode,)])
+        if sql == b"SHOW WARNINGS":
+            said = [
+                ("Warning", 1196, "Some non-transactional changed tables couldn't be rolled back")
+            ]
+            return SimpleNamespace(rows=lambda: said if self.kept else [])
+        if sql.startswith(b"INSERT") and b"not a number" in sql:
+            raise mysqlexec.MySQLError(
+                "server", 1366, "Incorrect integer value: 'not a number' for column `id`", "22007"
+            )
+        return None
+
+    def kill(self) -> None:
+        raise AssertionError("no deadline was set")
+
+    def give_back(self) -> None:
+        self.given_back = True
+
+    def discard(self) -> None:
+        raise AssertionError("a refused statement leaves the connection fit for use")
+
+
+def _rust_load(mode: str, *, kept: bool = False) -> tuple[_Lent, BaseException]:
+    from provisa.executor.drivers.mysql_rust import MySQLRustDriver
+
+    lent = _Lent(mode, kept)
+    driver = MySQLRustDriver()
+    driver._pool = SimpleNamespace(lend=lambda _wait_s: lent)
+
+    async def _run() -> None:
+        pools = SourcePool()
+        await pools.add_driver("my", driver, "mysql")
+        await pools.load("my", "provisa", "bulk_load", _COLUMNS, _BAD)
+
+    with pytest.raises(Exception) as failed:
+        asyncio.run(_run())
+    return lent, failed.value
+
+
+def _inserts(lent: _Lent) -> list[bytes]:
+    return [sql for sql in lent.sent if sql.startswith(b"INSERT")]
+
+
+def test_a_rust_mysql_load_is_one_transaction_rolled_back_on_the_sources_refusal():
+    import pymysql.err
+
+    from provisa.executor.drivers.row_load import RowsMayRemain
+
+    lent, failed = _rust_load("STRICT_TRANS_TABLES")
+    assert type(failed) is pymysql.err.DataError and not isinstance(failed, RowsMayRemain)
+    assert failed.args == (1366, "Incorrect integer value: 'not a number' for column `id`")
+    rest = [sql for sql in lent.sent if not sql.startswith(b"INSERT")]
+    assert rest == [
+        b"SELECT @@SESSION.sql_mode",
+        b"SET SESSION sql_mode = 'STRICT_TRANS_TABLES,STRICT_ALL_TABLES'",
+        b"START TRANSACTION",
+        b"ROLLBACK",
+        b"SHOW WARNINGS",
+        b"SET SESSION sql_mode = 'STRICT_TRANS_TABLES'",
+    ]
+    assert len(_inserts(lent)) < len(_BAD)  # many rows to a statement
+    assert lent.given_back
+
+
+def test_a_rust_mysql_load_into_a_table_that_cannot_roll_back_says_rows_may_remain():
+    from provisa.executor.drivers.row_load import RowsMayRemain
+
+    _, failed = _rust_load("STRICT_TRANS_TABLES", kept=True)
+    assert isinstance(failed, RowsMayRemain)
+    assert "Incorrect integer value" in str(failed) and "may remain" in str(failed)
+
+
+def test_a_rust_mysql_load_in_a_session_with_no_strict_mode_writes_a_row_to_a_statement():
+    lent, _ = _rust_load("")
+    assert len(_inserts(lent)) == len(_BAD)
+    assert b"SET SESSION sql_mode = ''" == lent.sent[-1]
+
+
 # -- what one statement holds ----------------------------------------------------------------------
 
 
