@@ -1,0 +1,1255 @@
+{
+ "title": "Provisa's added time by route: the source, Trino and Provisa on the same data",
+ "unit": "ms",
+ "scale": 1.0,
+ "clients": [
+  1,
+  8
+ ],
+ "rounds": 3,
+ "arms": {
+  "source": "client to the source database directly",
+  "trino": "client to Trino directly, the sources as Trino catalogs",
+  "provisa": "client to Provisa on the Trino engine, hot tables off",
+  "provisa_hot": "client to Provisa on the Trino engine, nation and region hot",
+  "source_hot": "client to supply directly, the statement Provisa sends it with hot tables on"
+ },
+ "queries": [
+  {
+   "query": "S1",
+   "group": "single-source",
+   "sources": [
+    "sales"
+   ],
+   "sql": "select o_orderkey, o_custkey, o_orderstatus, o_totalprice, o_orderdate from orders where o_orderkey = 1",
+   "arms": {
+    "source": {
+     "1": {
+      "p50_ms": 0.178,
+      "p95_ms": 0.278,
+      "rps": 5109.9
+     },
+     "8": {
+      "p50_ms": 0.46,
+      "p95_ms": 0.67,
+      "rps": 16517.8
+     }
+    },
+    "trino": {
+     "1": {
+      "p50_ms": 35.844,
+      "p95_ms": 58.962,
+      "rps": 25.3
+     },
+     "8": {
+      "p50_ms": 98.044,
+      "p95_ms": 138.46,
+      "rps": 79.0
+     }
+    },
+    "provisa": {
+     "1": {
+      "p50_ms": 5.038,
+      "p95_ms": 7.223,
+      "rps": 184.9
+     },
+     "8": {
+      "p50_ms": 38.073,
+      "p95_ms": 66.747,
+      "rps": 193.5
+     }
+    }
+   },
+   "route": {
+    "provisa": "DIRECT"
+   }
+  },
+  {
+   "query": "S2",
+   "group": "single-source",
+   "sources": [
+    "supply"
+   ],
+   "sql": "select p_partkey, p_name, p_brand, p_type, p_size, p_retailprice from part where p_partkey = 1000",
+   "arms": {
+    "source": {
+     "1": {
+      "p50_ms": 0.172,
+      "p95_ms": 0.27,
+      "rps": 5365.9
+     },
+     "8": {
+      "p50_ms": 0.452,
+      "p95_ms": 0.662,
+      "rps": 16961.0
+     }
+    },
+    "trino": {
+     "1": {
+      "p50_ms": 36.699,
+      "p95_ms": 50.485,
+      "rps": 25.9
+     },
+     "8": {
+      "p50_ms": 112.23,
+      "p95_ms": 164.344,
+      "rps": 68.4
+     }
+    },
+    "provisa": {
+     "1": {
+      "p50_ms": 4.451,
+      "p95_ms": 6.454,
+      "rps": 208.4
+     },
+     "8": {
+      "p50_ms": 35.604,
+      "p95_ms": 63.563,
+      "rps": 208.7
+     }
+    }
+   },
+   "route": {
+    "provisa": "DIRECT"
+   }
+  },
+  {
+   "query": "S3",
+   "group": "single-source",
+   "sources": [
+    "supply"
+   ],
+   "sql": "select l_linenumber, l_partkey, l_quantity, l_extendedprice, l_shipdate from lineitem where l_orderkey = 7 order by l_linenumber",
+   "arms": {
+    "source": {
+     "1": {
+      "p50_ms": 0.239,
+      "p95_ms": 0.377,
+      "rps": 4208.6
+     },
+     "8": {
+      "p50_ms": 0.511,
+      "p95_ms": 0.794,
+      "rps": 14805.8
+     }
+    },
+    "trino": {
+     "1": {
+      "p50_ms": 49.273,
+      "p95_ms": 79.791,
+      "rps": 18.6
+     },
+     "8": {
+      "p50_ms": 210.841,
+      "p95_ms": 283.187,
+      "rps": 37.7
+     }
+    },
+    "provisa": {
+     "1": {
+      "p50_ms": 5.081,
+      "p95_ms": 6.963,
+      "rps": 183.1
+     },
+     "8": {
+      "p50_ms": 45.077,
+      "p95_ms": 85.498,
+      "rps": 161.0
+     }
+    }
+   },
+   "route": {
+    "provisa": "DIRECT"
+   }
+  },
+  {
+   "query": "S4",
+   "group": "single-source",
+   "sources": [
+    "sales"
+   ],
+   "sql": "select c_custkey, c_name, c_acctbal from customer where c_nationkey = 7 and c_acctbal > 9900 order by c_custkey",
+   "arms": {
+    "source": {
+     "1": {
+      "p50_ms": 30.972,
+      "p95_ms": 32.515,
+      "rps": 32.0
+     },
+     "8": {
+      "p50_ms": 196.04,
+      "p95_ms": 309.426,
+      "rps": 37.5
+     }
+    },
+    "trino": {
+     "1": {
+      "p50_ms": 72.272,
+      "p95_ms": 101.79,
+      "rps": 12.8
+     },
+     "8": {
+      "p50_ms": 270.739,
+      "p95_ms": 402.262,
+      "rps": 29.7
+     }
+    },
+    "provisa": {
+     "1": {
+      "p50_ms": 35.567,
+      "p95_ms": 43.726,
+      "rps": 27.6
+     },
+     "8": {
+      "p50_ms": 188.261,
+      "p95_ms": 288.847,
+      "rps": 39.1
+     }
+    }
+   },
+   "route": {
+    "provisa": "DIRECT"
+   }
+  },
+  {
+   "query": "S5",
+   "group": "single-source",
+   "sources": [
+    "supply"
+   ],
+   "sql": "select s_nationkey, count(*) as suppliers, sum(s_acctbal) as balance from supplier group by s_nationkey order by s_nationkey",
+   "arms": {
+    "source": {
+     "1": {
+      "p50_ms": 3.303,
+      "p95_ms": 3.645,
+      "rps": 299.2
+     },
+     "8": {
+      "p50_ms": 19.258,
+      "p95_ms": 26.881,
+      "rps": 404.8
+     }
+    },
+    "trino": {
+     "1": {
+      "p50_ms": 54.077,
+      "p95_ms": 77.319,
+      "rps": 17.5
+     },
+     "8": {
+      "p50_ms": 232.863,
+      "p95_ms": 313.734,
+      "rps": 33.3
+     }
+    },
+    "provisa": {
+     "1": {
+      "p50_ms": 8.12,
+      "p95_ms": 9.993,
+      "rps": 117.5
+     },
+     "8": {
+      "p50_ms": 44.968,
+      "p95_ms": 77.624,
+      "rps": 165.6
+     }
+    }
+   },
+   "route": {
+    "provisa": "DIRECT"
+   }
+  },
+  {
+   "query": "S6",
+   "group": "single-source",
+   "sources": [
+    "sales"
+   ],
+   "sql": "select c_mktsegment, count(*) as customers, avg(c_acctbal) as balance from customer where c_nationkey = 7 group by c_mktsegment order by c_mktsegment",
+   "arms": {
+    "source": {
+     "1": {
+      "p50_ms": 24.055,
+      "p95_ms": 26.064,
+      "rps": 40.8
+     },
+     "8": {
+      "p50_ms": 155.012,
+      "p95_ms": 209.835,
+      "rps": 50.3
+     }
+    },
+    "trino": {
+     "1": {
+      "p50_ms": 79.991,
+      "p95_ms": 128.536,
+      "rps": 11.6
+     },
+     "8": {
+      "p50_ms": 272.073,
+      "p95_ms": 449.219,
+      "rps": 28.2
+     }
+    },
+    "provisa": {
+     "1": {
+      "p50_ms": 29.137,
+      "p95_ms": 31.027,
+      "rps": 33.8
+     },
+     "8": {
+      "p50_ms": 144.418,
+      "p95_ms": 204.24,
+      "rps": 51.3
+     }
+    }
+   },
+   "route": {
+    "provisa": "DIRECT"
+   }
+  },
+  {
+   "query": "X1",
+   "group": "cross-source",
+   "sources": [
+    "sales",
+    "supply"
+   ],
+   "sql": "select o_orderkey, o_orderdate, l_linenumber, l_quantity, l_extendedprice from orders, lineitem where o_orderkey = l_orderkey and o_orderkey = 7 order by l_linenumber",
+   "arms": {
+    "trino": {
+     "1": {
+      "p50_ms": 72.424,
+      "p95_ms": 103.83,
+      "rps": 12.7
+     },
+     "8": {
+      "p50_ms": 290.39,
+      "p95_ms": 353.468,
+      "rps": 27.7
+     }
+    },
+    "provisa": {
+     "1": {
+      "p50_ms": 96.803,
+      "p95_ms": 139.642,
+      "rps": 9.8
+     },
+     "8": {
+      "p50_ms": 397.688,
+      "p95_ms": 486.045,
+      "rps": 20.4
+     }
+    }
+   },
+   "route": {
+    "provisa": "ENGINE"
+   }
+  },
+  {
+   "query": "X2",
+   "group": "cross-source",
+   "sources": [
+    "sales",
+    "supply"
+   ],
+   "sql": "select o_orderkey, sum(l_extendedprice * (1 - l_discount)) as revenue from orders, lineitem where o_orderkey = l_orderkey and o_custkey = 1000 group by o_orderkey order by o_orderkey",
+   "arms": {
+    "trino": {
+     "1": {
+      "p50_ms": 5904.256,
+      "p95_ms": 6004.589,
+      "rps": 0.2
+     },
+     "8": {
+      "p50_ms": 22156.631,
+      "p95_ms": 22783.36,
+      "rps": 0.4
+     }
+    },
+    "provisa": {
+     "1": {
+      "p50_ms": 5518.857,
+      "p95_ms": 5789.227,
+      "rps": 0.2
+     },
+     "8": {
+      "p50_ms": 22673.606,
+      "p95_ms": 23963.155,
+      "rps": 0.3
+     }
+    }
+   },
+   "route": {
+    "provisa": "ENGINE"
+   }
+  },
+  {
+   "query": "X3",
+   "group": "cross-source",
+   "sources": [
+    "sales",
+    "supply"
+   ],
+   "sql": "select c_name, count(distinct o_orderkey) as orders, sum(l_quantity) as quantity from customer, orders, lineitem where c_custkey = o_custkey and o_orderkey = l_orderkey and c_custkey = 1000 group by c_name",
+   "arms": {
+    "trino": {
+     "1": {
+      "p50_ms": 4176.892,
+      "p95_ms": 4727.725,
+      "rps": 0.2
+     },
+     "8": {
+      "p50_ms": 17065.672,
+      "p95_ms": 17886.395,
+      "rps": 0.5
+     }
+    },
+    "provisa": {
+     "1": {
+      "p50_ms": 4222.656,
+      "p95_ms": 4396.589,
+      "rps": 0.2
+     },
+     "8": {
+      "p50_ms": 17372.561,
+      "p95_ms": 17559.817,
+      "rps": 0.5
+     }
+    }
+   },
+   "route": {
+    "provisa": "ENGINE"
+   }
+  },
+  {
+   "query": "X4",
+   "group": "cross-source",
+   "sources": [
+    "sales",
+    "supply"
+   ],
+   "sql": "select l_partkey, sum(l_extendedprice) as revenue from orders, lineitem where o_orderkey = l_orderkey and o_orderdate >= date '1995-03-01' and o_orderdate < date '1995-03-03' group by l_partkey order by revenue desc, l_partkey limit 10",
+   "arms": {
+    "trino": {
+     "1": {
+      "p50_ms": 5476.034,
+      "p95_ms": 5581.277,
+      "rps": 0.2
+     },
+     "8": {
+      "p50_ms": 21622.667,
+      "p95_ms": 22019.059,
+      "rps": 0.4
+     }
+    },
+    "provisa": {
+     "1": {
+      "p50_ms": 5434.024,
+      "p95_ms": 5744.402,
+      "rps": 0.2
+     },
+     "8": {
+      "p50_ms": 21370.765,
+      "p95_ms": 22288.716,
+      "rps": 0.4
+     }
+    }
+   },
+   "route": {
+    "provisa": "ENGINE"
+   }
+  },
+  {
+   "query": "H1",
+   "group": "hot-tables",
+   "sources": [
+    "sales",
+    "supply"
+   ],
+   "sql": "select n_name, count(*) as suppliers, sum(s_acctbal) as balance from supplier, nation where s_nationkey = n_nationkey group by n_name order by n_name",
+   "arms": {
+    "trino": {
+     "1": {
+      "p50_ms": 93.596,
+      "p95_ms": 146.793,
+      "rps": 9.4
+     },
+     "8": {
+      "p50_ms": 375.759,
+      "p95_ms": 553.766,
+      "rps": 21.5
+     }
+    },
+    "provisa": {
+     "1": {
+      "p50_ms": 124.089,
+      "p95_ms": 218.899,
+      "rps": 7.1
+     },
+     "8": {
+      "p50_ms": 402.212,
+      "p95_ms": 517.739,
+      "rps": 20.2
+     }
+    },
+    "provisa_hot": {
+     "1": {
+      "p50_ms": 50.923,
+      "p95_ms": 71.263,
+      "rps": 18.8
+     },
+     "8": {
+      "p50_ms": 390.106,
+      "p95_ms": 654.952,
+      "rps": 19.9
+     }
+    },
+    "source_hot": {
+     "1": {
+      "p50_ms": 4.765,
+      "p95_ms": 5.08,
+      "rps": 207.4
+     },
+     "8": {
+      "p50_ms": 34.48,
+      "p95_ms": 40.427,
+      "rps": 236.6
+     }
+    }
+   },
+   "route": {
+    "provisa": "ENGINE",
+    "provisa_hot": "DIRECT"
+   }
+  },
+  {
+   "query": "H2",
+   "group": "hot-tables",
+   "sources": [
+    "sales",
+    "supply"
+   ],
+   "sql": "select l_linenumber, s_name, n_name from lineitem, supplier, nation where l_suppkey = s_suppkey and s_nationkey = n_nationkey and l_orderkey = 7 order by l_linenumber",
+   "arms": {
+    "trino": {
+     "1": {
+      "p50_ms": 168.53,
+      "p95_ms": 226.324,
+      "rps": 5.8
+     },
+     "8": {
+      "p50_ms": 608.969,
+      "p95_ms": 709.016,
+      "rps": 13.1
+     }
+    },
+    "provisa": {
+     "1": {
+      "p50_ms": 174.192,
+      "p95_ms": 236.317,
+      "rps": 5.6
+     },
+     "8": {
+      "p50_ms": 684.619,
+      "p95_ms": 768.116,
+      "rps": 11.8
+     }
+    },
+    "provisa_hot": {
+     "1": {
+      "p50_ms": 50.467,
+      "p95_ms": 72.403,
+      "rps": 19.1
+     },
+     "8": {
+      "p50_ms": 407.607,
+      "p95_ms": 673.026,
+      "rps": 19.3
+     }
+    },
+    "source_hot": {
+     "1": {
+      "p50_ms": 0.576,
+      "p95_ms": 0.681,
+      "rps": 1726.1
+     },
+     "8": {
+      "p50_ms": 2.553,
+      "p95_ms": 4.76,
+      "rps": 3007.4
+     }
+    }
+   },
+   "route": {
+    "provisa": "ENGINE",
+    "provisa_hot": "DIRECT"
+   }
+  },
+  {
+   "query": "H3",
+   "group": "hot-tables",
+   "sources": [
+    "sales",
+    "supply"
+   ],
+   "sql": "select r_name, count(*) as suppliers from supplier, nation, region where s_nationkey = n_nationkey and n_regionkey = r_regionkey and s_acctbal > 9000 group by r_name order by r_name",
+   "arms": {
+    "trino": {
+     "1": {
+      "p50_ms": 121.254,
+      "p95_ms": 217.633,
+      "rps": 7.4
+     },
+     "8": {
+      "p50_ms": 503.88,
+      "p95_ms": 645.09,
+      "rps": 16.1
+     }
+    },
+    "provisa": {
+     "1": {
+      "p50_ms": 156.408,
+      "p95_ms": 227.942,
+      "rps": 6.4
+     },
+     "8": {
+      "p50_ms": 541.088,
+      "p95_ms": 675.395,
+      "rps": 14.6
+     }
+    },
+    "provisa_hot": {
+     "1": {
+      "p50_ms": 57.489,
+      "p95_ms": 75.956,
+      "rps": 16.9
+     },
+     "8": {
+      "p50_ms": 457.293,
+      "p95_ms": 773.034,
+      "rps": 16.9
+     }
+    },
+    "source_hot": {
+     "1": {
+      "p50_ms": 2.208,
+      "p95_ms": 2.527,
+      "rps": 442.8
+     },
+     "8": {
+      "p50_ms": 15.026,
+      "p95_ms": 22.538,
+      "rps": 531.4
+     }
+    }
+   },
+   "route": {
+    "provisa": "ENGINE",
+    "provisa_hot": "DIRECT"
+   }
+  },
+  {
+   "query": "H4",
+   "group": "hot-tables",
+   "sources": [
+    "sales",
+    "supply"
+   ],
+   "sql": "select s_suppkey, s_name, n_name, r_name from supplier, nation, region where s_nationkey = n_nationkey and n_regionkey = r_regionkey and s_suppkey = 42",
+   "arms": {
+    "trino": {
+     "1": {
+      "p50_ms": 98.86,
+      "p95_ms": 164.894,
+      "rps": 9.2
+     },
+     "8": {
+      "p50_ms": 368.692,
+      "p95_ms": 648.903,
+      "rps": 20.5
+     }
+    },
+    "provisa": {
+     "1": {
+      "p50_ms": 116.157,
+      "p95_ms": 157.574,
+      "rps": 8.1
+     },
+     "8": {
+      "p50_ms": 453.671,
+      "p95_ms": 600.096,
+      "rps": 17.5
+     }
+    },
+    "provisa_hot": {
+     "1": {
+      "p50_ms": 56.221,
+      "p95_ms": 76.501,
+      "rps": 17.2
+     },
+     "8": {
+      "p50_ms": 447.249,
+      "p95_ms": 714.617,
+      "rps": 16.8
+     }
+    },
+    "source_hot": {
+     "1": {
+      "p50_ms": 0.509,
+      "p95_ms": 0.637,
+      "rps": 1895.8
+     },
+     "8": {
+      "p50_ms": 2.396,
+      "p95_ms": 4.183,
+      "rps": 3290.3
+     }
+    }
+   },
+   "route": {
+    "provisa": "ENGINE",
+    "provisa_hot": "DIRECT"
+   }
+  }
+ ],
+ "added": [
+  {
+   "name": "single-source, Provisa less the source",
+   "group": "single-source",
+   "mine": "provisa",
+   "other": "source",
+   "clients": 1,
+   "median_p50_ms": 4.829545499774213,
+   "median_share": 0.7730569122132263,
+   "max_p50_ms": 5.082134000076621,
+   "queries": {
+    "S1": {
+     "p50_ms": 4.860169000039605,
+     "low_ms": 4.0407720003940995,
+     "high_ms": 4.996724000193353,
+     "verdict": "behind",
+     "share": 0.9647606622705808
+    },
+    "S2": {
+     "p50_ms": 4.279326999949262,
+     "low_ms": 4.130375000158892,
+     "high_ms": 4.449313999998594,
+     "verdict": "behind",
+     "share": 0.9614492577457877
+    },
+    "S3": {
+     "p50_ms": 4.84175299970957,
+     "low_ms": 4.3430570001419255,
+     "high_ms": 6.913048000001254,
+     "verdict": "behind",
+     "share": 0.9528753328272502
+    },
+    "S4": {
+     "p50_ms": 4.5943679999709275,
+     "low_ms": 2.110070999947311,
+     "high_ms": 9.825023999951554,
+     "verdict": "behind",
+     "share": 0.12917570095367398
+    },
+    "S5": {
+     "p50_ms": 4.8173379998388555,
+     "low_ms": 2.0348140001260617,
+     "high_ms": 8.529939999903036,
+     "verdict": "behind",
+     "share": 0.5932384915992022
+    },
+    "S6": {
+     "p50_ms": 5.082134000076621,
+     "low_ms": -0.9187269998847114,
+     "high_ms": 12.473727000156032,
+     "verdict": "undecided",
+     "share": 0.1744229881395907
+    }
+   }
+  },
+  {
+   "name": "single-source, Provisa less the source",
+   "group": "single-source",
+   "mine": "provisa",
+   "other": "source",
+   "clients": 8,
+   "median_p50_ms": 30.431249000116622,
+   "median_share": 0.7795272666827564,
+   "max_p50_ms": 44.56638900001053,
+   "queries": {
+    "S1": {
+     "p50_ms": 37.61223300034544,
+     "low_ms": 33.50120400000378,
+     "high_ms": 57.39936299994497,
+     "verdict": "behind",
+     "share": 0.9879054561592753
+    },
+    "S2": {
+     "p50_ms": 35.152862000359164,
+     "low_ms": 32.55447700030345,
+     "high_ms": 51.65615400005663,
+     "verdict": "behind",
+     "share": 0.9873179435029301
+    },
+    "S3": {
+     "p50_ms": 44.56638900001053,
+     "low_ms": 36.74354200029484,
+     "high_ms": 51.61223199979759,
+     "verdict": "behind",
+     "share": 0.9886653214535165
+    },
+    "S4": {
+     "p50_ms": -7.778565999615239,
+     "low_ms": -23.09870299995964,
+     "high_ms": 5.1015709998409875,
+     "verdict": "undecided",
+     "share": -0.04131789698751632
+    },
+    "S5": {
+     "p50_ms": 25.70963599987408,
+     "low_ms": 12.551504999919416,
+     "high_ms": 32.20571099973313,
+     "verdict": "behind",
+     "share": 0.5717365898625826
+    },
+    "S6": {
+     "p50_ms": -10.593964000236156,
+     "low_ms": -20.133815999770377,
+     "high_ms": 9.480122000240954,
+     "verdict": "undecided",
+     "share": -0.07335613105404339
+    }
+   }
+  },
+  {
+   "name": "single-source, Trino less the source",
+   "group": "single-source",
+   "mine": "trino",
+   "other": "source",
+   "clients": 1,
+   "median_p50_ms": 45.16645799981234,
+   "median_share": 0.9669830929812309,
+   "max_p50_ms": 55.93584300004295,
+   "queries": {
+    "S1": {
+     "p50_ms": 35.66676599962193,
+     "low_ms": 32.133112999645164,
+     "high_ms": 57.76624299994637,
+     "verdict": "behind",
+     "share": 0.9950473284503124
+    },
+    "S2": {
+     "p50_ms": 36.52705900003639,
+     "low_ms": 32.316253000317374,
+     "high_ms": 48.459946999855674,
+     "verdict": "behind",
+     "share": 0.9953244595310874
+    },
+    "S3": {
+     "p50_ms": 49.03343899968604,
+     "low_ms": 46.53696199989099,
+     "high_ms": 81.70145600001888,
+     "verdict": "behind",
+     "share": 0.9951403295997354
+    },
+    "S4": {
+     "p50_ms": 41.29947699993863,
+     "low_ms": 32.29243799989945,
+     "high_ms": 80.68461100015156,
+     "verdict": "behind",
+     "share": 0.5714456715281918
+    },
+    "S5": {
+     "p50_ms": 50.77366999989863,
+     "low_ms": 38.75324100033595,
+     "high_ms": 90.96763700017618,
+     "verdict": "behind",
+     "share": 0.9389188575121492
+    },
+    "S6": {
+     "p50_ms": 55.93584300004295,
+     "low_ms": 41.84653699996943,
+     "high_ms": 132.7392379999992,
+     "verdict": "behind",
+     "share": 0.6992806837354665
+    }
+   }
+  },
+  {
+   "name": "single-source, Trino less the source",
+   "group": "single-source",
+   "mine": "trino",
+   "other": "source",
+   "clients": 8,
+   "median_p50_ms": 114.41974800004573,
+   "median_share": 0.9563012076693347,
+   "max_p50_ms": 213.60479199984184,
+   "queries": {
+    "S1": {
+     "p50_ms": 97.5838290005413,
+     "low_ms": 95.72866600001362,
+     "high_ms": 153.33289699992747,
+     "verdict": "behind",
+     "share": 0.9953034292145412
+    },
+    "S2": {
+     "p50_ms": 111.77890099997967,
+     "low_ms": 91.2033359995803,
+     "high_ms": 151.43597200017211,
+     "verdict": "behind",
+     "share": 0.995976697518868
+    },
+    "S3": {
+     "p50_ms": 210.33001599971612,
+     "low_ms": 156.9699850001598,
+     "high_ms": 242.44550599996728,
+     "verdict": "behind",
+     "share": 0.9975766709803036
+    },
+    "S4": {
+     "p50_ms": 74.69910899999377,
+     "low_ms": 43.608409999706055,
+     "high_ms": 104.72021700002188,
+     "verdict": "behind",
+     "share": 0.27590809788331977
+    },
+    "S5": {
+     "p50_ms": 213.60479199984184,
+     "low_ms": 133.2780069999444,
+     "high_ms": 228.80513999984942,
+     "verdict": "behind",
+     "share": 0.9172989861241281
+    },
+    "S6": {
+     "p50_ms": 117.06059500011179,
+     "low_ms": 54.17643400005545,
+     "high_ms": 201.19128299984368,
+     "verdict": "behind",
+     "share": 0.4302546655084382
+    }
+   }
+  },
+  {
+   "name": "cross-source, Provisa less Trino",
+   "group": "cross-source",
+   "mine": "provisa",
+   "other": "trino",
+   "clients": 1,
+   "median_p50_ms": -8.815593499889474,
+   "median_share": 0.0015535038101294643,
+   "max_p50_ms": 45.7645090002643,
+   "queries": {
+    "X1": {
+     "p50_ms": 24.37838700006978,
+     "low_ms": -52.273844999831454,
+     "high_ms": 110.10493700007373,
+     "verdict": "undecided",
+     "share": 0.2518356188470127
+    },
+    "X2": {
+     "p50_ms": -385.3989009999168,
+     "low_ms": -863.4622419999687,
+     "high_ms": 1288.8404980000132,
+     "verdict": "undecided",
+     "share": -0.06983310627487177
+    },
+    "X3": {
+     "p50_ms": 45.7645090002643,
+     "low_ms": -836.7236540002523,
+     "high_ms": 994.0730959998518,
+     "verdict": "undecided",
+     "share": 0.010837848269613391
+    },
+    "X4": {
+     "p50_ms": -42.009573999848726,
+     "low_ms": -1270.0670640000453,
+     "high_ms": 1174.8213739998619,
+     "verdict": "undecided",
+     "share": -0.007730840649354463
+    }
+   }
+  },
+  {
+   "name": "cross-source, Provisa less Trino",
+   "group": "cross-source",
+   "mine": "provisa",
+   "other": "trino",
+   "clients": 8,
+   "median_p50_ms": 207.0940360001714,
+   "median_share": 0.020232962966039846,
+   "max_p50_ms": 516.9752589999916,
+   "queries": {
+    "X1": {
+     "p50_ms": 107.29874500020742,
+     "low_ms": -66.9232190002731,
+     "high_ms": 199.15913700015153,
+     "verdict": "undecided",
+     "share": 0.26980611927979636
+    },
+    "X2": {
+     "p50_ms": 516.9752589999916,
+     "low_ms": -1934.5714700002645,
+     "high_ms": 1582.3358220004593,
+     "verdict": "undecided",
+     "share": 0.022800751383269476
+    },
+    "X3": {
+     "p50_ms": 306.8893270001354,
+     "low_ms": -1628.8706299997102,
+     "high_ms": 1464.636199999859,
+     "verdict": "undecided",
+     "share": 0.017665174548810218
+    },
+    "X4": {
+     "p50_ms": -251.90208000003622,
+     "low_ms": -707.5810010001078,
+     "high_ms": 876.2015059996884,
+     "verdict": "tie",
+     "share": -0.011787227800245176
+    }
+   }
+  },
+  {
+   "name": "hot tables off, Provisa less Trino",
+   "group": "hot-tables",
+   "mine": "provisa",
+   "other": "trino",
+   "clients": 1,
+   "median_p50_ms": 23.894975999837698,
+   "median_share": 0.18683614848075752,
+   "max_p50_ms": 35.1545100002113,
+   "queries": {
+    "H1": {
+     "p50_ms": 30.492898999909812,
+     "low_ms": -74.83405100003893,
+     "high_ms": 107.85698699976365,
+     "verdict": "undecided",
+     "share": 0.2457336902328612
+    },
+    "H2": {
+     "p50_ms": 5.661755000346602,
+     "low_ms": -121.23203900023327,
+     "high_ms": 123.07736099967315,
+     "verdict": "undecided",
+     "share": 0.032502991775787006
+    },
+    "H3": {
+     "p50_ms": 35.1545100002113,
+     "low_ms": -81.28044099964882,
+     "high_ms": 97.49566000004961,
+     "verdict": "undecided",
+     "share": 0.2247608823852628
+    },
+    "H4": {
+     "p50_ms": 17.297052999765583,
+     "low_ms": -44.543193000095016,
+     "high_ms": 102.05814699975235,
+     "verdict": "undecided",
+     "share": 0.14891141457625223
+    }
+   }
+  },
+  {
+   "name": "hot tables off, Provisa less Trino",
+   "group": "hot-tables",
+   "mine": "provisa",
+   "other": "trino",
+   "clients": 8,
+   "median_p50_ms": 56.42891100023917,
+   "median_share": 0.0896321994571248,
+   "max_p50_ms": 84.97871999998097,
+   "queries": {
+    "H1": {
+     "p50_ms": 26.45300199992562,
+     "low_ms": -76.77459000001363,
+     "high_ms": 151.8861059998926,
+     "verdict": "undecided",
+     "share": 0.06576887987926547
+    },
+    "H2": {
+     "p50_ms": 75.64974600018104,
+     "low_ms": -41.687302000354975,
+     "high_ms": 168.89217300013115,
+     "verdict": "undecided",
+     "share": 0.11049908080182223
+    },
+    "H3": {
+     "p50_ms": 37.2080760002973,
+     "low_ms": -73.01817900020069,
+     "high_ms": 129.927324999926,
+     "verdict": "undecided",
+     "share": 0.06876531811242738
+    },
+    "H4": {
+     "p50_ms": 84.97871999998097,
+     "low_ms": -38.23922699962168,
+     "high_ms": 123.79006600031062,
+     "verdict": "undecided",
+     "share": 0.18731357081461808
+    }
+   }
+  },
+  {
+   "name": "hot tables on, Provisa less the source",
+   "group": "hot-tables",
+   "mine": "provisa_hot",
+   "other": "source_hot",
+   "clients": 1,
+   "median_p50_ms": 52.58617150002465,
+   "median_share": 0.9750895854077404,
+   "max_p50_ms": 55.71183599931828,
+   "queries": {
+    "H1": {
+     "p50_ms": 46.157843000401044,
+     "low_ms": 43.80175399910513,
+     "high_ms": 47.661356999924465,
+     "verdict": "behind",
+     "share": 0.9064300708157003
+    },
+    "H2": {
+     "p50_ms": 49.890702000084275,
+     "low_ms": 46.60218300068664,
+     "high_ms": 50.3306420005174,
+     "verdict": "behind",
+     "share": 0.9885834974805783
+    },
+    "H3": {
+     "p50_ms": 55.28164099996502,
+     "low_ms": 52.36630700073874,
+     "high_ms": 56.687166999836336,
+     "verdict": "behind",
+     "share": 0.9615956733349025
+    },
+    "H4": {
+     "p50_ms": 55.71183599931828,
+     "low_ms": 51.54569599926617,
+     "high_ms": 56.92149100104871,
+     "verdict": "behind",
+     "share": 0.9909400893966048
+    }
+   }
+  },
+  {
+   "name": "hot tables on, Provisa less the source",
+   "group": "hot-tables",
+   "mine": "provisa_hot",
+   "other": "source_hot",
+   "clients": 8,
+   "median_p50_ms": 423.6606965005194,
+   "median_share": 0.9804398120792985,
+   "max_p50_ms": 444.8530710005798,
+   "queries": {
+    "H1": {
+     "p50_ms": 355.6262340007379,
+     "low_ms": 310.47223699988535,
+     "high_ms": 406.1870240002463,
+     "verdict": "behind",
+     "share": 0.9116148173622898
+    },
+    "H2": {
+     "p50_ms": 405.05452800061903,
+     "low_ms": 370.28785399979824,
+     "high_ms": 429.5047429995975,
+     "verdict": "behind",
+     "share": 0.9937374851026112
+    },
+    "H3": {
+     "p50_ms": 442.2668650004198,
+     "low_ms": 411.1441280010695,
+     "high_ms": 481.64496600020357,
+     "verdict": "behind",
+     "share": 0.967142139055986
+    },
+    "H4": {
+     "p50_ms": 444.8530710005798,
+     "low_ms": 414.5974060002118,
+     "high_ms": 499.08744000003935,
+     "verdict": "behind",
+     "share": 0.9946426748785587
+    }
+   }
+  },
+  {
+   "name": "hot tables on less off, Provisa",
+   "group": "hot-tables",
+   "mine": "provisa_hot",
+   "other": "provisa",
+   "clients": 1,
+   "median_p50_ms": -86.04276849973758,
+   "median_share": -1.5787307638064376,
+   "max_p50_ms": -59.93546799982141,
+   "queries": {
+    "H1": {
+     "p50_ms": -73.16653399948336,
+     "low_ms": -172.89801200001875,
+     "high_ms": -50.423345000126574,
+     "verdict": "ahead",
+     "share": -1.4368164169611397
+    },
+    "H2": {
+     "p50_ms": -123.72495399995387,
+     "low_ms": -249.56639100025768,
+     "high_ms": -96.7453100001876,
+     "verdict": "ahead",
+     "share": -2.451608072195325
+    },
+    "H3": {
+     "p50_ms": -98.91900299999179,
+     "low_ms": -158.92909499939378,
+     "high_ms": -65.39631799978451,
+     "verdict": "ahead",
+     "share": -1.7206451106517355
+    },
+    "H4": {
+     "p50_ms": -59.93546799982141,
+     "low_ms": -146.76584999995157,
+     "high_ms": -49.7046729997237,
+     "verdict": "ahead",
+     "share": -1.0660653513285245
+    }
+   }
+  },
+  {
+   "name": "hot tables on less off, Provisa",
+   "group": "hot-tables",
+   "mine": "provisa_hot",
+   "other": "provisa",
+   "clients": 8,
+   "median_p50_ms": -47.95051299947772,
+   "median_share": -0.1071370660272671,
+   "max_p50_ms": -6.421789999876637,
+   "queries": {
+    "H1": {
+     "p50_ms": -12.105725999390415,
+     "low_ms": -150.22760300007576,
+     "high_ms": 42.55502300020453,
+     "verdict": "undecided",
+     "share": -0.031031904119731838
+    },
+    "H2": {
+     "p50_ms": -277.01160700007676,
+     "low_ms": -316.17918799975087,
+     "high_ms": -150.06991500058575,
+     "verdict": "ahead",
+     "share": -0.6796043462179702
+    },
+    "H3": {
+     "p50_ms": -83.79529999956503,
+     "low_ms": -168.4730299994044,
+     "high_ms": -47.884326000257715,
+     "verdict": "ahead",
+     "share": -0.18324222793480235
+    },
+    "H4": {
+     "p50_ms": -6.421789999876637,
+     "low_ms": -42.43926300068779,
+     "high_ms": 94.3400359997213,
+     "verdict": "undecided",
+     "share": -0.01435841809211058
+    }
+   }
+  }
+ ]
+}
