@@ -36,6 +36,7 @@ from provisa.compiler.sql_gen import compile_query
 from provisa.pgwire import governed_plan
 from tests.unit.test_jsonapi import _build_test_schema
 from tests.role_state import RoleState
+from tests.unit.role_removed import outcomes
 
 _ROLE = "admin"
 _FIELDS = "{ id customerId amount region createdAt }"
@@ -252,13 +253,20 @@ def test_a_rejected_value_is_rejected_every_time_and_keeps_nothing(env):
 _WHERE_TEXT = "query($where: OrdersWhere) { orders(limit: 25, where: $where) { id } }"
 
 
-def test_variable_values_are_taken_out_of_the_skeleton_in_sorted_order():
-    skeleton, values = variables_shape(
-        {"where": {"region": {"eq": 'a "quoted" value'}, "id": {"in": [3, 4]}}}
-    )
-    assert values == [3, 4, 'a "quoted" value']
-    # The same filter, its keys in another order, has the same skeleton.
-    assert variables_shape({"where": {"id": {"in": [8, 9]}, "region": {"eq": "x"}}})[0] == skeleton
+def test_variable_values_are_taken_out_of_the_skeleton_in_its_order():
+    """The variables by name, whichever came first; an object's keys as the request wrote them."""
+    where = {"region": {"eq": 'a "quoted" value'}, "id": {"in": [3, 4]}}
+    skeleton, values = variables_shape({"where": where, "n": 5})
+    assert values == [5, 'a "quoted" value', 3, 4]
+    assert list(skeleton["where"]) == ["region", "id"]
+    assert variables_shape({"n": 6, "where": {**where, "id": {"in": [8, 9]}}})[0] == skeleton
+
+
+def test_an_object_s_key_order_is_its_shape_s(env):
+    """An ``order_by`` object orders by its keys as they come."""
+    text = "query($o: [OrdersOrderBy!]) { orders(order_by: $o) { id } }"
+    for keys in ({"region": "asc", "id": "desc"}, {"id": "desc", "region": "asc"}) * 2:
+        assert env.run(text, {"o": keys}) == env.fresh(text, {"o": keys}), keys
 
 
 def test_requests_that_differ_only_in_a_variable_value_are_compiled_once(env):
@@ -275,6 +283,220 @@ def test_a_variable_filter_of_another_skeleton_is_its_own_shape(env):
     env.run(_WHERE_TEXT, {"where": {"region": {"eq": "US"}}})
     other = env.run(_WHERE_TEXT, {"where": {"id": {"eq": 7}}})
     assert other == env.fresh(_WHERE_TEXT, {"where": {"id": {"eq": 7}}})
+
+
+# -- the values of a shape that decide its plan are its key, and the others are bound ---------------
+
+
+def test_a_value_that_decides_the_plan_is_keyed_and_the_others_are_bound(env):
+    """``_domain_`` is read while the query is compiled; the id beside it is not."""
+    text = '{{ orders(where: {{_domain_: {{eq: "{}"}}, id: {{eq: {}}}}}) {{ id }} }}'
+    for domain in ("sales", "finance"):
+        env.run(text.format(domain, 1))
+    parses = len(env.parses)
+    for domain in ("sales", "finance", "sales"):
+        for value in (2, 3, 4):
+            asked = text.format(domain, value)
+            assert env.run(asked) == env.fresh(asked)
+    assert len(env.parses) == parses, "a new value of a proven shape was compiled"
+
+
+def test_what_is_read_off_the_text_beside_the_statement_is_the_proof_s_too(env):
+    """A value a directive carries decides the request's hints, not its statement: it is keyed."""
+    from provisa.api.generated_plan import GraphQLShape, Planned
+    from provisa.compiler.directives import extract_directives
+
+    schema, ctx = env.state.schemas[_ROLE], env.state.contexts[_ROLE]
+    compiled = []
+
+    def compile_text(text, variables):
+        compiled.append(text)
+        document = parse_query(schema, text, ctx=ctx)
+        return Planned(extract_directives(document), tuple(compile_query(document, ctx, variables)))
+
+    def ask(text):
+        def slot(*body):
+            return governed_plan.PlanSlot(env.state, "graphql", _ROLE, *body, held=(schema, ctx))
+
+        shape = GraphQLShape(slot, text, {})
+        return shape.cached() or shape.planned(lambda: compile_text(text, {}), compile_text)
+
+    query = "query @cached(ttl: {}) {{ orders(where: {{id: {{eq: {}}}}}) {{ id }} }}"
+    for ttl in (60, 70):
+        ask(query.format(ttl, 1))
+    known = len(compiled)
+    for ttl in (60, 70):
+        for value in (5, 6, 7):
+            made = ask(query.format(ttl, value))
+            assert made.beside.cache_ttl == ttl and made.compiled[0].params[0] == value
+    assert len(compiled) == known
+
+
+def test_flight_s_row_statement_is_not_the_document_s(env):
+    """REQ-2405: Arrow Flight compiles without the ids a document is put together by."""
+    text = "{ orders(where: {id: {eq: 5}}) { id } }"
+    schema, ctx = env.state.schemas[_ROLE], env.state.contexts[_ROLE]
+    env.run(text)
+    rows = compile_generated_graphql(env.state, _ROLE, schema, ctx, text, row_ids=False)
+    assert rows == compile_query(parse_query(schema, text, ctx=ctx), ctx, {}, row_ids=False)
+
+
+def test_a_block_string_keeps_its_query_per_text(env):
+    """A block string drops the space around its lines: what it says is not what it is quoted as."""
+    text = '{{ orders(where: {{region: {{eq: """  a{}  """}}}}) {{ id }} }}'
+    for value in (1, 2, 1):
+        assert env.run(text.format(value)) == env.fresh(text.format(value))
+
+
+def test_a_flight_ticket_s_query_is_compiled_once_for_n_values(env, monkeypatch):
+    """GraphQL over Arrow Flight: a variable's value and one written in the text, each bound."""
+    import json
+
+    from provisa.api.flight.server import ProvisaFlightServer
+
+    compiles = []
+
+    def _counted(*args, **kwargs):
+        compiles.append(1)
+        return compile_query(*args, **kwargs)
+
+    monkeypatch.setattr(generated_plan, "compile_query", _counted)
+    srv = ProvisaFlightServer.__new__(ProvisaFlightServer)
+    srv._state = env.state  # pyright: ignore[reportAttributeAccessIssue]
+
+    def asked(text, **variables):
+        ticket = {"query": text, "role": _ROLE, "variables": variables}
+        return srv._compile_query(json.dumps(ticket).encode()).params
+
+    by_variable = "query Q($id: Int) { orders(where: {id: {eq: $id}}) { id } }"
+    assert [asked(by_variable, id=n) for n in (1, 2, 3, 4)] == [[1], [2], [3], [4]]
+    assert len(compiles) == 2, "more than one compile and its proof"
+    in_text = "{{ orders(where: {{id: {{eq: {}}}}}) {{ id }} }}"
+    assert [asked(in_text.format(n)) for n in (1, 2, 3, 4)] == [[1], [2], [3], [4]]
+    assert len(compiles) == 4
+
+
+# -- a value is bound by the step its own compile binds it by ---------------------------------------
+
+
+def _outcome(compiled):
+    try:
+        return [(cq.sql, cq.params) for cq in compiled()]
+    except Exception as refused:  # noqa: BLE001 -- compared: a refusal is the text's own too
+        return f"{type(refused).__name__}: {refused}"
+
+
+_CREATED = '{{ orders(where: {{createdAt: {{gt: "{0}"}}}}) {{ id }} }}'
+
+
+@pytest.mark.parametrize(
+    "text, first, then",
+    [
+        (_CREATED, "2026-01-01 10:00:00+05", "2026-01-01T10:00:00+05"),
+        (_CREATED, "yesterday", "2026-01-01T10"),
+        (_CREATED.replace("{{gt: ", "{{in: [").replace("}}}}) {{ id", "]}}}}) {{ id"), "a", "b"),
+        ("{{ orders(limit: {0}) {{ id }} }}", 5, -1),
+        ("{{ orders(limit: {0}) {{ id }} }}", 5, 0),
+        ("{{ orders(offset: {0}) {{ id }} }}", 5, -1),
+        ("{{ orders(limit: {0}) {{ id customer {{ id }} }} }}", 5, 100000),
+        ("{{ orders {{ id customer(limit: {0}) {{ id }} }} }}", 5, -1),
+        ("{{ orders(where: {{id: {{eq: {0}}}}}) {{ id }} }}", 5, "007"),
+        ("{{ orders(where: {{id: {{eq: {0}}}}}) {{ id }} }}", 5, "-0"),
+        ("{{ orders(where: {{amount: {{eq: {0}}}}}) {{ id }} }}", '"1.5"', '"1e3"'),
+        ("{{ orders(where: {{amount: {{eq: {0}}}}}) {{ id }} }}", '"1.5"', '" 2 "'),
+        ("{{ orders(where: {{amount: {{eq: {0}}}}}) {{ id }} }}", '"1.5"', '"abc"'),
+        ("{{ orders(where: {{amount: {{in: [{0}]}}}}) {{ id }} }}", '"1.5"', '"abc"'),
+        ("{{ orders(where: {{region: {{eq: {0}}}}}) {{ id }} }}", '"1.5"', '"x"'),
+        ("{{ orders(where: {{region: {{eq: {0}}}}}) {{ id }} }}", '"x"', '"a\rb"'),
+        ("{{ orders(where: {{region: {{like: {0}}}}}) {{ id }} }}", '"a%"', '"1.5"'),
+        ("{{ orders(where: {{region: {{regex: {0}}}}}) {{ id }} }}", '"a"', '"b"'),
+        ("{{ orders(where: {{region: {{similar: {0}}}}}) {{ id }} }}", '"a"', '"b"'),
+    ],
+)
+def test_a_later_value_is_answered_or_refused_as_its_own_compile(env, text, first, then):
+    _outcome(lambda: env.run(text.format(first)))
+    later = text.format(then)
+    assert _outcome(lambda: env.run(later)) == _outcome(lambda: env.fresh(later))
+
+
+@pytest.fixture
+def nested(monkeypatch):
+    """``env``'s schema with each customer's orders."""
+    from tests.unit import test_jsonapi
+
+    real = test_jsonapi.SchemaInput
+
+    def with_orders(**given):
+        orders = {
+            "id": "cust-ord",
+            "source_table_id": 2,
+            "target_table_id": 1,
+            "source_column": "id",
+            "target_column": "customer_id",
+            "cardinality": "one-to-many",
+        }
+        return real(**{**given, "relationships": [*given["relationships"], orders]})
+
+    monkeypatch.setattr(test_jsonapi, "SchemaInput", with_orders)
+    schema, ctx = _build_test_schema()
+    monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: False)
+    state = RoleState(
+        schemas={_ROLE: schema},
+        contexts={_ROLE: ctx},
+        rls_contexts={_ROLE: RLSContext.empty()},
+        roles={_ROLE: {"id": _ROLE}},
+        masking_rules={},
+        tables=[],
+    )
+    return SimpleNamespace(
+        run=lambda text: compile_generated_graphql(state, _ROLE, schema, ctx, text),
+        fresh=lambda text: compile_query(parse_query(schema, text, ctx=ctx), ctx, None),
+    )
+
+
+@pytest.mark.parametrize("argument", ["limit", "offset"])
+@pytest.mark.parametrize("then", [-1, 0, 7])
+def test_a_nested_bound_is_held_to_the_compiler_s_own_rule(nested, argument, then):
+    text = f"{{{{ customers {{{{ id orders({argument}: {{}}) {{{{ id }}}} }}}} }}}}"
+    first = _outcome(lambda: nested.run(text.format(5)))
+    assert not isinstance(first, str), first
+    later = text.format(then)
+    assert _outcome(lambda: nested.run(later)) == _outcome(lambda: nested.fresh(later))
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "{{ customers(limit: {0}) {{ id orders(order_by: {{amount: desc}}) {{ id }} }} }}",
+        "{{ customers {{ id orders(order_by: {{amount: desc}}, limit: {0}) {{ id }} }} }}",
+        "{{ customers(where: {{id: {{gt: {0}}}}}, order_by: {{name: asc}}) "
+        "{{ id orders(order_by: [{{region: asc}}, {{id: desc}}], offset: {1}) {{ id }} }} }}",
+    ],
+)
+def test_an_ordered_nested_list_s_kept_plan_is_its_fresh_compile(nested, template):
+    """#406: the list's own terms order its rows, and a kept plan holds no other request's value."""
+    for n in (5, 1, 40, 7):
+        text = template.format(n, n + 3)
+        assert _outcome(lambda: nested.run(text)) == _outcome(lambda: nested.fresh(text))
+    made = nested.run(template.format(9, 12))[0]
+    # An ordered list's own limit is written in the statement; every other value is bound.
+    assert 9 in made.params or '"_row" <= 9' in made.sql
+    assert 'PARTITION BY "t1"."customer_id" ORDER BY "t1".' in made.sql
+
+
+def test_a_plan_of_a_replaced_context_answers_no_later_request(env):
+    """The caller's schema and context are read before the plan's slot is made: one compiled with
+    a context a rebuild has replaced since is not found under the new one."""
+    import copy
+
+    text = "{ orders(where: {id: {eq: 5}}) { id } }"
+    schema, old = env.state.schemas[_ROLE], env.state.contexts[_ROLE]
+    env.state.contexts[_ROLE] = new = copy.copy(old)
+    env.state.schema_version += 1
+    compile_generated_graphql(env.state, _ROLE, schema, old, text)
+    parses = len(env.parses)
+    compile_generated_graphql(env.state, _ROLE, schema, new, text)
+    assert len(env.parses) > parses
 
 
 # -- the proof's other values: the search for them ends, for every kind of value -------------------
@@ -376,3 +598,16 @@ def test_a_large_float_written_in_the_text_is_compiled(alarm, env, literal):
     text = f"{{ orders(where: {{amount: {{gt: {literal}}}}}) {{ id }} }}"
     assert env.run(text) == env.fresh(text)
     assert env.run(text) == env.fresh(text)
+
+
+@pytest.mark.asyncio
+async def test_a_role_removed_while_its_request_is_planned_is_refused(env, monkeypatch):
+    """REST, JSON:API, gRPC and GraphQL over Flight read the role again for the query's plan."""
+    env.state.model_stamp = 1
+    text = "{ orders(limit: 5) { id } }"
+
+    async def _ask():
+        env.run(text)
+
+    came_to = await outcomes(monkeypatch, env.state, _ROLE, _ask, text)
+    assert came_to[0] == "refused"

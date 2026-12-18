@@ -135,7 +135,12 @@ export function GlossaryTab() {
   // so the option is offered only to a holder — the server refuses it to anyone else.
   const isOrgGlossaryOwner = useCapability("org_glossary_rw");
   const { activeOrgId } = useAuth();
-  const { domains: filterDomains, domainsEnabled, ensureDomainChecked } = useDomainFilter();
+  const {
+    domains: filterDomains,
+    domainsEnabled,
+    domainsPending,
+    ensureDomainChecked,
+  } = useDomainFilter();
   // REQ-1591: the navbar selection is a VIEW preference, so it narrows the list and nothing else —
   // the server intersects it with role authority and can never widen (useViewDomains, the rule the
   // Ontology View follows too).
@@ -344,6 +349,9 @@ export function GlossaryTab() {
   });
 
   const refreshList = useCallback(async () => {
+    // REQ-2277 (amended 2026-12-16): until the role's domains are answered the domains in view are
+    // not known (a page hiding the system domains would read them all), so the list waits for them.
+    if (domainsPending) return;
     setListLoading(true);
     try {
       // Every status is fetched: the Status filter narrows the list in the browser.
@@ -353,7 +361,7 @@ export function GlossaryTab() {
     } finally {
       setListLoading(false);
     }
-  }, [query, viewDomains, readTerms]);
+  }, [query, viewDomains, readTerms, domainsPending]);
 
   useEffect(() => {
     // Deferred so the loading flag is never set synchronously inside the effect body

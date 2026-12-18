@@ -647,6 +647,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
     return compiled_statement(
         statement,
         params=collector.params,
+        value_reads=collector.value_reads,
         root_field=root_name,
         canonical_field=field_node.name.value,
         columns=columns,
@@ -829,6 +830,7 @@ def _compile_connection_field(  # REQ-218
     return compiled_statement(
         statement,
         params=collector.params,
+        value_reads=collector.value_reads,
         root_field=root_name,
         canonical_field=field_node.name.value,
         columns=columns,

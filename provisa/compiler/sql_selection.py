@@ -74,11 +74,11 @@ from provisa.compiler.sql_where import (
     _VIRTUAL_COLS,
     _order_items,
     _compile_where,
-    _extract_non_negative_int,
     _field_args,
     field_arg,
     _has_lateral_force_args,
     _joins_row_level_to_one,
+    NonNegativeInt,
     RelationshipConditions,
     junction_hop,
     order_names_relationship,
@@ -454,10 +454,10 @@ def _lateral_join(
     limit = None
     limit_value = args.get("limit", join_meta.default_limit)
     if limit_value is not None:
-        limit = param(collector, _extract_non_negative_int(limit_value, "limit"))
+        limit = param(collector, limit_value, NonNegativeInt("limit"))
     offset = None
     if "offset" in args:
-        offset = param(collector, _extract_non_negative_int(args["offset"], "offset"))
+        offset = param(collector, args["offset"], NonNegativeInt("offset"))
     rows = select(
         [star, *carried],
         target,
@@ -766,10 +766,15 @@ def _kept_rows(
     chosen = {"order_by", "offset", "distinct_on"} & args.keys()
 
     def value(name: str) -> exp.Expr:
-        number = _extract_non_negative_int(args[name], name)
-        short = name == "limit" and number <= STATED_LIMIT
-        stated = not chosen or (short and chosen == {"order_by"} and "where" not in args)
-        return exp.Literal.number(number) if stated else param(collector, number)
+        whole = NonNegativeInt(name)
+        if not chosen:
+            return exp.Literal.number(whole(args[name]))
+        if name == "limit" and chosen == {"order_by"} and "where" not in args:
+            # Its size decides the form it takes, so it is the statement's own, bound or not.
+            number = whole(args[name])
+            short = number <= STATED_LIMIT
+            return exp.Literal.number(number) if short else param(collector, number)
+        return param(collector, args[name], whole)
 
     kept: list[exp.Expr] = []
     offset = value("offset") if "offset" in args else None

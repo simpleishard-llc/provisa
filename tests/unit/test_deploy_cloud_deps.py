@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -733,3 +734,85 @@ def test_restart_recreates_a_node_whose_image_was_rebuilt(recreate, expected):
     assert result.returncode == 0, result.stderr
     assert f"ssh: sudo {expected}" in result.stdout
     assert "after=\n" in result.stdout
+
+
+def _layer_into(app: Path, pushed: Path) -> None:
+    """Runs the layer's steps that write /app/provisa against ``app``: each RUN before the package's
+    COPY, then the COPY, which (like docker's) merges ``pushed`` into what is there."""
+    layer = deploy_deps.layer_dockerfile()
+    lines = layer.splitlines()
+    copy = lines.index("COPY provisa /app/provisa")
+    for line in lines[:copy]:
+        if line.startswith("RUN "):
+            cmd = line.removeprefix("RUN ").replace("/app/", f"{app}/")
+            subprocess.run(["sh", "-c", cmd], check=True)
+    shutil.copytree(pushed, app / "provisa", dirs_exist_ok=True)
+
+
+def test_a_module_the_release_deleted_does_not_reach_the_layer(tmp_path):
+    """2026-12-18: the 518 deploy's layer copied the pushed package over the image's /app/provisa,
+    the previous release's code, so 518's deleted provisa/codesource/source_descriptor.py stayed and
+    the build stopped on "source type 'spark' is declared twice". The layer clears the image's package
+    first; _graph_render, built into the image and never shipped, stays."""
+    app = tmp_path / "app"
+    (app / "provisa" / "codesource").mkdir(parents=True)
+    (app / "provisa" / "codesource" / "source_descriptor.py").write_text("old")
+    (app / "provisa" / "stale.py").write_text("old")
+    (app / "provisa" / "_graph_render" / "dist").mkdir(parents=True)
+    (app / "provisa" / "_graph_render" / "dist" / "index.js").write_text("built")
+    pushed = tmp_path / "pushed"
+    (pushed / "codesource").mkdir(parents=True)
+    (pushed / "codesource" / "__init__.py").write_text("new")
+    (pushed / "app.py").write_text("new")
+
+    _layer_into(app, pushed)
+
+    assert not (app / "provisa" / "codesource" / "source_descriptor.py").exists()
+    assert not (app / "provisa" / "stale.py").exists()
+    assert (app / "provisa" / "codesource" / "__init__.py").read_text() == "new"
+    assert (app / "provisa" / "app.py").read_text() == "new"
+    assert (app / "provisa" / "_graph_render" / "dist" / "index.js").read_text() == "built"
+
+
+def test_the_layer_refuses_an_image_without_a_package_to_clear(tmp_path):
+    """No fallback: an image with no /app/provisa is not the node image the layer is built on."""
+    pushed = tmp_path / "pushed"
+    pushed.mkdir()
+    (pushed / "app.py").write_text("new")
+    with pytest.raises(subprocess.CalledProcessError):
+        _layer_into(tmp_path / "app", pushed)
+
+
+def _push_package_to_deps(tmp_path: Path) -> Path:
+    """Runs push_deps' copy of the pushed package into DEPS_DIR for real, over a DEPS_DIR/provisa an
+    earlier run left."""
+    deps = tmp_path / "deps"
+    (deps / "provisa" / "codesource").mkdir(parents=True)
+    (deps / "provisa" / "codesource" / "source_descriptor.py").write_text("old")
+    nxt = tmp_path / "overlay.next"
+    (nxt / "provisa").mkdir(parents=True)
+    (nxt / "provisa" / "app.py").write_text("new")
+    line = next(
+        line.strip()
+        for line in _function("push_deps").splitlines()
+        if "$OVERLAY_NEXT/provisa" in line and "$DEPS_DIR/provisa" in line
+    )
+    script = "\n".join(
+        [
+            "set -euo pipefail",
+            f"DEPS_DIR={deps}",
+            f"OVERLAY_NEXT={nxt}",
+            'sudo() { "$@"; }',
+            'ssh_node() { eval "$1"; }',
+            line,
+        ]
+    )
+    subprocess.run(["bash", "-c", script], check=True)
+    return deps
+
+
+def test_push_deps_replaces_the_package_an_earlier_run_left(tmp_path):
+    """cp -r into an existing DEPS_DIR/provisa nests the pushed package in it and keeps every module
+    the release deleted; push_deps replaces the directory whole."""
+    deps = _push_package_to_deps(tmp_path)
+    assert sorted(p.name for p in (deps / "provisa").iterdir()) == ["app.py"]

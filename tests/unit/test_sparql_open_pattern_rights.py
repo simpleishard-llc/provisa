@@ -321,12 +321,9 @@ def test_a_repeated_refusal_is_said_once_and_its_detail_kept(monkeypatch):
     monkeypatch.setattr(
         "provisa.pgwire._pipeline.relationship_guard_bypassed", lambda *a, **k: False
     )
-    monkeypatch.setattr(
-        "provisa.security.rights.effective_domain_access_role", lambda *a, **k: ROLE
-    )
     surface = SimpleNamespace(rls=None, context=None)
-    state = SimpleNamespace(masking_rules={}, roles={})
-    refusal = access_violations("SELECT 1", surface, "analyst", state)
+    view = SimpleNamespace(role_id="analyst", role=ROLE, state=SimpleNamespace(), statement="")
+    refusal = access_violations("SELECT 1", surface, view)
     assert refusal is not None
     body = json.loads(bytes(refusal.body))
     # The message, each once...

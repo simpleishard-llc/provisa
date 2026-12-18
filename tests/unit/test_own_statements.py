@@ -30,6 +30,7 @@ from provisa.compiler.nf_extractor import bind_parameters
 from provisa.compiler.sql_rewrite import lowered_to_physical
 from provisa.compiler.sql_validator import GovernanceRefused
 from provisa.pgwire import _pipeline
+from provisa.pgwire.governed_plan import ModelView
 from provisa.pgwire.kept_mutations import _reads
 from provisa.pgwire.own_statement import govern_own_statement, own_tree
 from provisa.security.masking import MaskingRule, MaskType
@@ -153,7 +154,6 @@ async def test_a_kept_mutation_reads_through_a_views_own_rule(monkeypatch, route
 @pytest.mark.asyncio
 async def test_a_code_tables_key_read_passes_through_a_views_own_rule(monkeypatch):
     """A compiled write's key read is cut from its tree, whose marks it keeps."""
-    from provisa.api.role_surface import role_surface
     from provisa.codesource.mutations import key_select
     from provisa.compiler.params import entry_statement
 
@@ -163,9 +163,8 @@ async def test_a_code_tables_key_read_passes_through_a_views_own_rule(monkeypatc
 
     async def governed(tree):
         return await _pipeline._govern_compiled(
-            entry_statement(tree, []), "analyst", state, role_surface(state, "analyst"), {},
-            sdl_joins=True,
-        )  # fmt: skip
+            entry_statement(tree, []), ModelView(state, "analyst"), {}, sdl_joins=True
+        )
 
     write = await governed(sqlglot.parse_one(_DELETE, read="postgres"))
     read, _columns = key_select(write.parsed, ["id"])
