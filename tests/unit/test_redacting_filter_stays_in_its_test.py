@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 8f2fb3a7-6e91-4444-ac6b-f21f6ac27dc7
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """The redacting log filter a test installs does not reach the tests after it (REQ-2087).
 
 ``install_on_every_handler`` puts the filter on every handler that exists when it runs, among
