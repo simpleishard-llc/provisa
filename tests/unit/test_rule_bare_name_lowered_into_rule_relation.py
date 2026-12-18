@@ -176,15 +176,16 @@ _REFUSED_IN_SUBQUERY = {
     ),
     "no column": (None, "id IN (SELECT d.id FROM s.cells d WHERE d.id = trips.fare)"),
 }
-#: Those the save's own checks admit, so that the reason the save gives is the application's.
-_SAVE_ADMITS = {"published alias", "sql convention", "case variant", "published, qualified"}
+#: Those whose refusal names cells' stored column.
+_NAMES_STORED = {"published alias", "sql convention", "case variant", "published, qualified"}
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case", list(_REFUSED_IN_SUBQUERY))
 async def test_the_save_refuses_what_the_application_refuses(monkeypatch, case):
-    """A rule the application refuses is refused at its save (REQ-1676): where the save's own
-    checks admit it, for the application's reason, which names the stored column."""
+    """A rule the application refuses is refused at its save, for the application's reason, which
+    names the stored column (REQ-1676, REQ-263; lead's decision, fix 7: the save gives exactly the
+    apply's refusal)."""
     from provisa.compiler.rls_validate import validate_rls_predicate
 
     alias, rule = _REFUSED_IN_SUBQUERY[case]
@@ -194,9 +195,8 @@ async def test_the_save_refuses_what_the_application_refuses(monkeypatch, case):
     problem = validate_rls_predicate(rule, [rows["trips"]], list(rows.values()))
     with pytest.raises(RuleNameUnanswered) as refused:
         await source._physical(monkeypatch, _QUERY, rule)
-    assert problem is not None
-    if case in _SAVE_ADMITS:
-        assert problem == str(refused.value)
+    assert problem == str(refused.value)
+    if case in _NAMES_STORED:
         assert '"FareAmt"' in problem, problem
 
 

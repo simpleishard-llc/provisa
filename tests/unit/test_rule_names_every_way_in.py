@@ -196,9 +196,13 @@ def _saved(rule: str, targets: int = 1) -> str | None:
 
 @pytest.mark.parametrize("rule", _OPEN)
 def test_a_cte_an_alias_list_or_a_derived_table_hides_no_missing_column(rule):
+    # REQ-263, REQ-1676 (lead's decision, fix 7): the save gives exactly the apply's refusal.
     problem = _saved(rule)
-    assert problem is not None and "'name' is not a column of 'trips'" in problem
-    assert "qualify it with the alias of the relation" in problem
+    assert (
+        problem is not None
+        and "'name' names no column of the row and no relation the rule reads holds it" in problem
+    )
+    assert "Qualify it with the alias of the relation" in problem
 
 
 @pytest.mark.parametrize("rule", [*_NESTED, _LISTED])
@@ -211,10 +215,12 @@ def test_a_name_is_looked_up_through_every_select_around_it(rule):
     [
         ("ID > 1", "'ID' is not a column of 'trips'"),
         ("EXISTS (SELECT 1 FROM s.zones Z WHERE z.id = 1)", "qualifier 'z' names no table"),
-        ("EXISTS (SELECT 1 FROM s.zones z WHERE z.ID = 1)", "'ID' is not a column of 'zones'"),
-        ("id IN (SELECT ID FROM s.zones)", "'ID' is not a column of 'trips'"),
+        # REQ-263, REQ-1676 (lead's decision, fix 7): the save gives exactly the apply's
+        # refusal, which names the stored column.
+        ("EXISTS (SELECT 1 FROM s.zones z WHERE z.ID = 1)", "its column is 'id'. Write it as z.\"id\""),
+        ("id IN (SELECT ID FROM s.zones)", "Write zones.\"id\" for 'zones''s column"),
     ],
-)
+)  # fmt: skip
 def test_letter_case_is_read_as_written(rule, why):
     problem = _saved(rule)
     assert problem is not None and why in problem
@@ -238,10 +244,11 @@ def _under_a_parent(rule: dict[str, Any]) -> Any:
     ("text", "why"),
     [
         ("fare > 15", "'fare' is not a column of 'zones'"),
-        ("id IN (SELECT idd FROM s.zones)", "'idd' is not a column of 'trips'"),
-        ("id IN (SELECT id FROM s.zones WHERE nme = 'b')", "'nme' is not a column of 'trips'"),
+        # REQ-263, REQ-1676 (lead's decision, fix 7): the save gives exactly the apply's refusal.
+        ("id IN (SELECT idd FROM s.zones)", "'idd' names no column of the row and no relation the rule reads holds it"),
+        ("id IN (SELECT id FROM s.zones WHERE nme = 'b')", "'nme' names no column of the row and no relation the rule reads holds it"),
     ],
-)
+)  # fmt: skip
 async def test_a_domains_rule_is_held_to_the_tables_of_every_domain_below_it(
     control_plane, monkeypatch, text, why
 ):
@@ -536,4 +543,7 @@ async def test_an_import_meeting_a_refused_rule_answers_with_the_reason(control_
     with pytest.raises(ApiError) as refused:
         await import_router.apply_import(body, request)
     assert (refused.value.status_code, refused.value.code) == (400, "import.refused")
-    assert "'idd' is not a column of 'trips'" in str(refused.value.detail)
+    # REQ-263, REQ-1676 (lead's decision, fix 7): the save gives exactly the apply's refusal.
+    assert "'idd' names no column of the row and no relation the rule reads holds it" in str(
+        refused.value.detail
+    )

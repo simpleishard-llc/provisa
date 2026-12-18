@@ -345,6 +345,13 @@ def validate_rls_predicate(  # REQ-1676
     target_tables = [_table_from_row(r) for r in targets]
     registry_tables = [_table_from_row(r) for r in registry]
 
+    # REQ-1676, REQ-263 (lead's decision, fix 7): the save gives exactly the apply's refusal, so
+    # the guard the rule meets where it is applied runs first, and a rule it refuses is refused
+    # for its reason, which names the stored column to write.
+    refused = _refused_where_applied(tree, target_tables, registry_tables)
+    if refused is not None:
+        return refused
+
     if not _is_boolean(tree, target_tables):
         shown = _unwrap(tree).sql(dialect="postgres", normalize_functions=False)
         return (
@@ -372,8 +379,7 @@ def validate_rls_predicate(  # REQ-1676
     problem = unanswered(tree, own, columns_of)
     if problem is not None:
         return f"RLS predicate: {problem}"
-    # REQ-1676: what the rule's application refuses, the save refuses, for the same reason.
-    return _refused_where_applied(tree, target_tables, registry_tables)
+    return None
 
 
 def _refused_where_applied(

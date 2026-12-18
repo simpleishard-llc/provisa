@@ -56,14 +56,16 @@ _SHIPPED = sorted(
 #: What a rule names, and why the load is refused for it.
 _REFUSED = {
     # A relation of the rule's own that is a registered table without the column.
-    "EXISTS (SELECT 1 FROM s.zones AS trips WHERE trips.fare > 15)": "'fare' is not a column of 'zones'",
-    "EXISTS (SELECT 1 FROM s.zones z WHERE z.fare > 15)": "'fare' is not a column of 'zones'",
+    # REQ-263, REQ-1676 (lead's decision, fix 7): the save gives exactly the apply's refusal.
+    "EXISTS (SELECT 1 FROM s.zones AS trips WHERE trips.fare > 15)": "'trips.fare' names a relation the rule reads that has no such column",
+    "EXISTS (SELECT 1 FROM s.zones z WHERE z.fare > 15)": "'z.fare' names a relation the rule reads that has no such column",
     "EXISTS (SELECT 1 FROM (SELECT * FROM s.zones) trips WHERE trips.fare > 15)": "'trips.fare' names",
     # A misspelled column, outside a subquery and inside one.
     "fair > 15": "'fair' is not a column of 'trips'",
-    "id IN (SELECT id FROM s.zones WHERE nme = 'b')": "'nme' is not a column of 'trips'",
-    "id IN (SELECT idd FROM s.zones)": "'idd' is not a column of 'trips'",
-    "EXISTS (SELECT 1 FROM s.zones z WHERE z.id = idd)": "'idd' is not a column of 'trips'",
+    # REQ-263, REQ-1676 (lead's decision, fix 7): the save gives exactly the apply's refusal.
+    "id IN (SELECT id FROM s.zones WHERE nme = 'b')": "'nme' names no column of the row and no relation the rule reads holds it",
+    "id IN (SELECT idd FROM s.zones)": "'idd' names no column of the row and no relation the rule reads holds it",
+    "EXISTS (SELECT 1 FROM s.zones z WHERE z.id = idd)": "'idd' names no column of the row and no relation the rule reads holds it",
     # A table the model does not hold, and what is no predicate.
     "id IN (SELECT id FROM s.zone)": "'s.zone', which the model does not register",
     "fare + 1": "must be a boolean expression",
@@ -160,7 +162,11 @@ async def test_every_load_holds_a_rule_to_it(control_plane, monkeypatch, load):
     given = (None, AsyncMock()) if load is dry_run_config else ()
     config = parse_config_dict(_raw(_rule(_ON_TRIPS, "id IN (SELECT idd FROM s.zones)")))
     async with _store(control_plane, monkeypatch) as conn:
-        with pytest.raises(ValueError, match="'idd' is not a column of 'trips'"):
+        # REQ-263, REQ-1676 (lead's decision, fix 7): the save gives exactly the apply's refusal.
+        with pytest.raises(
+            ValueError,
+            match="'idd' names no column of the row and no relation the rule reads holds it",
+        ):
             await load(config, conn, *given)
         assert await rls_repo.list_all(conn) == []
 
