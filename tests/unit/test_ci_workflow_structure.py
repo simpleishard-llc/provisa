@@ -1943,12 +1943,19 @@ def test_every_job_that_leaves_a_release_run_needs_the_full_set_gate():
     gate to pass first. 518 (run 50158666820): the demo image was pushed though the full set was
     red. Legs attach only to the draft, which nobody sees until the undraft."""
     jobs = yaml.safe_load(_RELEASE.read_text())["jobs"]
+
+    def steps_of(body: dict) -> list[dict]:
+        """A job's steps, or those of the attach workflow it calls (a leg attaches only)."""
+        if body.get("uses") == "./.github/workflows/release-attach-from-run.yml":
+            return [s for job in _attach_workflow()["jobs"].values() for s in job["steps"]]
+        return body.get("steps") or []
+
     leaving = {
         job
         for job, body in jobs.items()
         if any(
             _LEAVES_THE_RUN.search(f"{s.get('uses', '')}\n{s.get('run', '')}")
-            for s in body.get("steps") or []
+            for s in steps_of(body)
         )
     } | {"publish"}
     assert leaving >= {*_RELEASE_PYPI, *_RELEASE_IMAGE_PUSHES, _RELEASE_ATTACH, "publish"}

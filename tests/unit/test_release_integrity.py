@@ -78,6 +78,9 @@ _LEG_INPUTS = "leg-inputs"
 #: REQ-1989 (amended 2026-12-17): a release publishing earlier runs' builds creates the draft and
 #: attaches their assets here, before any publication; every publication needs it.
 _ATTACH_FROM_RUN = "attach-from-run"
+#: The workflow it calls, which is also dispatched by hand for a release whose tag holds a
+#: build-dmg.yml that attaches nothing (518, REQ-1989 amended 2026-12-17).
+_ATTACH_WORKFLOW = {_ATTACH_FROM_RUN: "release-attach-from-run.yml"}
 #: PyPI allows one pending trusted publisher per repo+workflow+environment; `pypi` is
 #: provisa-pyspark's, so provisa-python-runtime's and provisa-spacy-en-core-web-sm's jobs have their own.
 _PYPI_ENV = {
@@ -128,7 +131,8 @@ def test_build_dmg_publish_job_exists():
     """The release has a publish-release job, in the leg the orchestrator calls `publish`."""
     orchestrator = _load("build-dmg.yml")["jobs"]
     assert {job: body["uses"] for job, body in orchestrator.items() if "uses" in body} == {
-        job: f"./.github/workflows/{leg}" for job, leg in {**_LEGS, **_INSTALL_TEST}.items()
+        job: f"./.github/workflows/{leg}"
+        for job, leg in {**_LEGS, **_INSTALL_TEST, **_ATTACH_WORKFLOW}.items()
     }
     assert set(orchestrator) == (
         {_VERSION_CHECK, _SOURCE, _LEG_INPUTS, _ATTACH_FROM_RUN}
@@ -576,7 +580,11 @@ def _release_jobs() -> dict[tuple[str, str], set[tuple[str, str]]]:
         needs = body.get("needs") or []
         return [needs] if isinstance(needs, str) else list(needs)
 
-    called = {leg: name for leg, name in {**_LEGS, **_INSTALL_TEST}.items() if leg in orchestrator}
+    called = {
+        leg: name
+        for leg, name in {**_LEGS, **_INSTALL_TEST, **_ATTACH_WORKFLOW}.items()
+        if leg in orchestrator
+    }
     jobs = {leg: _load(name)["jobs"] for leg, name in called.items()}
     jobs["orchestrator"] = {j: b for j, b in orchestrator.items() if "uses" not in b}
     before: dict[tuple[str, str], set[tuple[str, str]]] = {}
@@ -614,7 +622,8 @@ def test_every_artifact_a_release_job_takes_is_built_before_it():
     release published to PyPI only after every leg; the block asked PyPI and found nothing."""
     before = _release_jobs()
     loaded = {"orchestrator": _load("build-dmg.yml")["jobs"]} | {
-        leg: _load(name)["jobs"] for leg, name in {**_LEGS, **_INSTALL_TEST}.items()
+        leg: _load(name)["jobs"]
+        for leg, name in {**_LEGS, **_INSTALL_TEST, **_ATTACH_WORKFLOW}.items()
     }
     uploads: dict[str, set[tuple[str, str]]] = {}
     for leg, job in before:
