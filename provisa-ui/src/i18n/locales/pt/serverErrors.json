@@ -612,7 +612,7 @@
       "name_refused": "{{name}} não é um nome dentro dos segredos desta organização em {{service}}: um nome é relativo à organização e não pode sair dela",
       "name_too_long": "{{name}} é um nome longo demais: com o prefixo desta organização tem {{length}} caracteres, e {{service}} aceita no máximo {{limit}}",
       "org_not_found": "Organização '{{org_id}}' não encontrada",
-      "still_referenced": "{{secret}} ainda é nomeado por {{count}} valor(es) armazenado(s) nesta organização. Altere ou remova cada um e exclua novamente."
+      "still_referenced": "{{name}} ainda é nomeado por {{count}} valor(es) armazenado(s) nesta organização. Altere ou remova cada um e exclua novamente."
     },
     "security": {
       "unknown_mode": "modo de segurança desconhecido '{{mode}}'",
@@ -1136,6 +1136,11 @@
       "role_required": "Informe a função com a qual ler as publicações",
       "sign_in_required": "Entre para usar os canais",
       "statement_required": "Uma publicação contém a instrução que executou"
+    },
+    "reference_library": {
+      "collection_in_use": "A pasta ou repositório {{collection}} é usado por {{names}}",
+      "collection_not_found": "A biblioteca de referência não tem nenhuma pasta ou repositório {{collection}}",
+      "scan_running": "{{title}} está sendo verificado agora; verifique-o novamente quando essa verificação terminar"
     }
   }
 }

@@ -36,6 +36,7 @@ import httpx
 from fastapi import APIRouter, Request
 
 from provisa.api.errors import ApiError
+from provisa.security.redaction import note_live_credential
 
 #: The sandbox's own process finishes its open here.
 OPEN_PATH = "/internal/sandbox-process/open"
@@ -176,10 +177,17 @@ async def stop(org_id: str) -> None:
         raise _refusal(f"the sandbox supervisor, stopping {org_id}'s process,", answer)
 
 
+def _open_key() -> str:
+    """The key the supervisor made and gave this process: what its calls are known by."""
+    from provisa.sandbox_supervisor import OPEN_KEY_ENV
+
+    return note_live_credential("sandbox_key", os.environ[OPEN_KEY_ENV], platform=True)
+
+
 async def call(port: int, path: str, body: dict[str, Any]) -> dict[str, Any]:
     """``POST`` ``body`` to ``path`` of the sandbox process on ``port``, with the supervisor's key;
     its answer."""
-    from provisa.sandbox_supervisor import OPEN_KEY_ENV, child_url, child_verify
+    from provisa.sandbox_supervisor import child_url, child_verify
 
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(CALL_TIMEOUT_S, connect=_CONNECT_TIMEOUT_S), verify=child_verify()
@@ -187,7 +195,7 @@ async def call(port: int, path: str, body: dict[str, Any]) -> dict[str, Any]:
         answer = await client.post(
             f"{child_url(port)}{path}",
             json=body,
-            headers={KEY_HEADER: os.environ[OPEN_KEY_ENV]},
+            headers={KEY_HEADER: _open_key()},
         )
     if answer.status_code != 200:
         raise _refusal(f"the sandbox process on port {port}, at {path},", answer)
@@ -196,10 +204,8 @@ async def call(port: int, path: str, body: dict[str, Any]) -> dict[str, Any]:
 
 def _require_key(request: Request) -> None:
     """Refuse a request that does not carry the supervisor's key, as an unknown route is."""
-    from provisa.sandbox_supervisor import OPEN_KEY_ENV
-
     given = request.headers.get(KEY_HEADER)
-    if given is None or not hmac.compare_digest(given, os.environ[OPEN_KEY_ENV]):
+    if given is None or not hmac.compare_digest(given, _open_key()):
         raise ApiError(404, "sandbox.not_found", "Not found")
 
 

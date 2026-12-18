@@ -77,6 +77,7 @@ def _plan(*, surface: str | None = "http"):
             surface=surface,
             role_id="analyst",
             query_text="SELECT 1",
+            language="sql",
             table_ids=[],
             started=time.time(),
             model_stamp=1,

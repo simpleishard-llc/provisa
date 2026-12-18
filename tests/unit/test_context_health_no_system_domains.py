@@ -30,6 +30,7 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any, cast
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import insert
@@ -339,8 +340,16 @@ async def test_identifier_conflicts_and_blocks_read_no_system_or_derived_domain(
     plane, monkeypatch, route, reader
 ):
     """An entity fed only by a meta table or a derived table is read in no domain; one fed by a
-    data table is read in its domain alone."""
+    data table is read in its domain alone. The caller reads every kept value as it is: which
+    values a role reads is REQ-203's, asserted in test_entity_reads_governed.py."""
     from provisa.api import _entity_tables
+
+    async def kept_reads(_conn, _role):
+        return types.SimpleNamespace(
+            table=lambda *_place: True,
+            entity=lambda *_place: True,
+            approved=AsyncMock(),
+        )
 
     async def entity_sources(conn):
         return [
@@ -354,13 +363,15 @@ async def test_identifier_conflicts_and_blocks_read_no_system_or_derived_domain(
 
     async def read_rows(name, fed):
         asked.append((name, fed))
-        return [{"entity": name, "domain_id": d} for d in fed]
+        # A vetoed pair carries the two rows it holds.
+        return [{"entity": name, "domain_id": d, "rows": [{"source_table": "orders"}]} for d in fed]
 
     monkeypatch.setattr(entities_router.groundings, "entity_sources", entity_sources)
     monkeypatch.setattr(_entity_tables, reader, read_rows)
+    monkeypatch.setattr("provisa.api._entity_admission.kept_reads", kept_reads)
     read = await getattr(entities_router, route)(_REQUEST, domains=None)
     assert asked == [("party", ["sales"])]
-    assert read[reader] == [{"entity": "party", "domain_id": "sales"}]
+    assert [(r["entity"], r["domain_id"]) for r in read[reader]] == [("party", "sales")]
 
 
 @pytest.mark.asyncio

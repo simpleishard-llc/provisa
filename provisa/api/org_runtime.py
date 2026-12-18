@@ -405,6 +405,7 @@ class OrgRuntime:
     masked_columns = ModelPart[list[tuple[int, str, list[dict], str]]]()
     ruled_columns = ModelPart[dict[Any, Any]]()
     entity_link_inputs = ModelPart[list[Any]]()
+    entity_value_inputs = ModelPart[dict[int, frozenset[int]]]()
     data_refusal = ModelPart[str | None]()
     kept = ModelPart[dict[int, tuple[tuple[str, ...], list[str]]]]()
     tables = ModelPart[list[dict]]()

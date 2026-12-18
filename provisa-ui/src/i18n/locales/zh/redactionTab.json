@@ -10,6 +10,7 @@
     "automaticTitle": "自动涂黑的密钥",
     "automaticHelp": "本组织保管库中的密钥及其模型引用的每个密钥，仅显示名称。为个别用户解析的值会在使用时加入（目前 {{count}} 个）。",
     "builtinTitle": "内置模式",
+    "credentialField": "位于凭据位置的内容：密码或密钥字段名称之后、地址的用户部分，或 Basic 授权值中。",
     "none": "无",
     "name": "名称",
     "value": "模式或引用",

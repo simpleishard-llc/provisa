@@ -206,15 +206,15 @@ class TestSQLParseError:
 class TestSQLForbiddenTable:
     async def test_sql_forbidden_table_returns_403(self, sql_client):
         """SQL referencing a table not in the role's schema scope returns HTTP 403."""
-        # "secret_table" is not in state.tables or ctx.tables
-        payload = {"sql": "SELECT id FROM secret_table", "role": "org_admin"}
+        # "restricted_table" is not in state.tables or ctx.tables
+        payload = {"sql": "SELECT id FROM restricted_table", "role": "org_admin"}
         resp = await sql_client.post("/data/sql", json=payload)
 
         assert resp.status_code == 403
         detail = resp.json()["detail"]
         # detail may be a string or {"violations": [...]}
         detail_str = detail if isinstance(detail, str) else str(detail)
-        assert "secret_table" in detail_str
+        assert "restricted_table" in detail_str
         # REQ-074/REQ-1386: the refusal is the policy_denials fact — it has to be recorded
         from provisa.audit.writer import audit_writer_status, flush_audit
 

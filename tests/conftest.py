@@ -358,9 +358,9 @@ def _missing_splunk_cim_models() -> list[str]:
 
 def _vendor_splunk_cim() -> None:
     """Vendor the CIM add-on before splunk starts, when it is not already on disk: only a test that
-    starts splunk needs it, so one that cannot get it (no Splunkbase credentials, say) fails here,
-    by name, and nothing else in the run is held up. The script reads its credentials and version
-    from the environment or .env, and reuses a cached tarball without credentials."""
+    starts splunk needs it, so one that cannot get it (no ghcr.io login that can read the private
+    image, say) fails here, by name, and nothing else in the run is held up. The script pulls the
+    image it pins by digest, and reuses a cached tarball without a login."""
     if not _missing_splunk_cim_models():
         return
     fetched = subprocess.run(
@@ -1166,6 +1166,45 @@ def _otlp_log_handlers_end_with_their_module():
     root = logging.getLogger()
     for handler in [h for h in root.handlers if isinstance(h, LoggingHandler)]:
         root.removeHandler(handler)
+
+
+def _redacting_filters_on_handlers() -> list[tuple[logging.Handler, logging.Filter]]:
+    """Every (handler, RedactingFilter) pair alive now, ``logging.lastResort`` and pytest's own
+    capture handlers included: pytest keeps one caplog handler for the whole session."""
+    from provisa.observability.redaction_otel import RedactingFilter
+
+    loggers = [logging.getLogger(), *logging.Logger.manager.loggerDict.values()]
+    handlers = [h for lg in loggers for h in getattr(lg, "handlers", ()) or ()]
+    if logging.lastResort is not None:
+        handlers.append(logging.lastResort)
+    return [(h, f) for h in handlers for f in h.filters if isinstance(f, RedactingFilter)]
+
+
+def _remove_redacting_filters(keep: list[tuple[logging.Handler, logging.Filter]]) -> None:
+    for handler, installed in _redacting_filters_on_handlers():
+        if not any(handler is h and installed is f for h, f in keep):
+            handler.removeFilter(installed)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _redacting_filter_ends_with_its_module():
+    """REQ-2087: a booted application (or a test) calls ``install_on_every_handler``, which puts
+    the redacting filter on every handler alive at the time -- the ``provisa`` logger's
+    server-log handler and ``logging.lastResort`` live as long as the process. The filter rewrites
+    a record's message in place, so every later test's ``caplog`` saw redacted text or not by test
+    order. What a module installed is removed when the module is done."""
+    before = _redacting_filters_on_handlers()
+    yield
+    _remove_redacting_filters(before)
+
+
+@pytest.fixture(autouse=True)
+def _redacting_filter_ends_with_its_test():
+    """The per-test half of the fixture above: a filter a test installed is removed in its
+    teardown; one a module-scoped fixture installed before the test stays for the module."""
+    before = _redacting_filters_on_handlers()
+    yield
+    _remove_redacting_filters(before)
 
 
 @pytest.fixture(scope="module", autouse=True)

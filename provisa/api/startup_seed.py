@@ -872,6 +872,11 @@ async def _init_control_planes(
     # (app._bind_region_stores, which starts the listening there); without, it is bound here.
     if state.tenant_db is not None:
         graph_session_cache.listen(state.tenant_db)
+    # REQ-2087: every logging handler configured so far (stdout, uvicorn's) redacts what it writes,
+    # from before the first connection to the platform control plane.
+    from provisa.observability.redaction_otel import install_on_every_handler
+
+    install_on_every_handler()
     state.admin_db = await bring_up_platform(
         _plane_engine(
             "platform",
@@ -894,13 +899,10 @@ async def _init_control_planes(
     from provisa.core import deployment_settings
 
     deployment_settings.bind(state.admin_db)
-    # REQ-2087: the deployment's redaction rules, from the plane just bound; and every logging
-    # handler configured so far (stdout, uvicorn's) redacts what it writes.
+    # REQ-2087: the deployment's redaction rules, from the plane just bound.
     from provisa.api.redaction_load import load_deployment_rules
-    from provisa.observability.redaction_otel import install_on_every_handler
 
     await load_deployment_rules()
-    install_on_every_handler()
     # REQ-1524: every environment's position and drift are rows of the platform plane, so from
     # here a model change is committed to its environment's branch.
     from provisa.core import model_change

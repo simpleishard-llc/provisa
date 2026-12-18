@@ -160,6 +160,7 @@ JUDGEMENTS: dict[str, Judgement] = {
     "domain": _deletion,
     "glossary_term": _deletion,
     "metric": _deletion,
+    "reference_collection": _deletion,  # REQ-2389: its documents go with it
     "region": _deletion,
     "relationship": _deletion,
     "role": _deletion,

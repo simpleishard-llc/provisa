@@ -1410,6 +1410,14 @@ class AppState:
         self._active_runtime().entity_link_inputs = value
 
     @property
+    def entity_value_inputs(self) -> dict[int, frozenset[int]]:  # REQ-203
+        return self._active_runtime().entity_value_inputs
+
+    @entity_value_inputs.setter
+    def entity_value_inputs(self, value: dict[int, frozenset[int]]) -> None:
+        self._active_runtime().entity_value_inputs = value
+
+    @property
     def masked_columns(self) -> list[tuple[int, str, list[dict], str]]:
         return self._active_runtime().masked_columns
 
@@ -2357,13 +2365,16 @@ async def _read_org_flags(org_id: str) -> OrgLane:
     # REQ-1048: the BYO materialization-store DSN gets exactly the same treatment — encrypted at
     # rest, decrypted once here, carried on the runtime so no write path decrypts per landing.
     from provisa.encryption.runtime import encryption_service
+    from provisa.security.redaction import note_credential_parts
 
     engine_url = None
     if row[5] is not None:
         engine_url = encryption_service().decrypt(bytes(row[5])).decode("utf-8")
+        note_credential_parts("engine_url", engine_url)
     storage_url = None
     if row[7] is not None:
         storage_url = encryption_service().decrypt(bytes(row[7])).decode("utf-8")
+        note_credential_parts("storage_url", storage_url)
     return OrgLane(bool(row[0]), bool(row[1]), external, row[4], engine_url, row[6], storage_url)
 
 
@@ -3656,6 +3667,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.masked_columns = model.masked_columns
     _rt.ruled_columns = model.ruled_columns  # REQ-2278
     _rt.entity_link_inputs = model.entity_link_inputs  # REQ-2281
+    _rt.entity_value_inputs = model.entity_value_inputs  # REQ-203
     if _rt.data_mode == TEST_FAKE:
         async with state.model_db.acquire() as conn:
             await _load_masking_rules(
@@ -4419,9 +4431,7 @@ async def _rebuild_schemas_impl(
         # REQ-2281 GOVERNANCE: each entity link table's read rules, derived from its inputs'.
         from provisa.entities.governance import with_link_rules
 
-        rls_rules = with_link_rules(
-            rls_rules, tables, state.entity_link_inputs, [r["id"] for r in roles]
-        )
+        rls_rules = with_link_rules(rls_rules, tables, state.entity_link_inputs, roles)
         # REQ-2282 GOVERNANCE: a schema mention in a link table only for a role that sees the
         # table or column it names.
         from provisa.entities.served import link_table_id

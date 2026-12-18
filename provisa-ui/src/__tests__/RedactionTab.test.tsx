@@ -63,6 +63,18 @@ describe("RedactionTab (REQ-2087)", () => {
     expect(screen.getByTestId("redaction-best-effort")).toHaveTextContent(/starter set/i);
   });
 
+  it("says in words what the rule with no one pattern replaces", async () => {
+    mockFetch.mockResolvedValue(
+      state({
+        builtins: [{ name: "credential_field", pattern: null, reference: null, source: "builtin" }],
+      }),
+    );
+    render(<RedactionTab />);
+    const listed = await screen.findByTestId("redaction-builtins");
+    expect(listed).toHaveTextContent("credential_field");
+    expect(listed).toHaveTextContent(/after a password or secret field's name/i);
+  });
+
   it("shows the deployment's rules read-only without platform_settings", async () => {
     render(<RedactionTab />);
     expect(await screen.findByTestId("redaction-deployment-table")).toHaveTextContent(

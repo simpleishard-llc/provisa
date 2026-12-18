@@ -50,7 +50,7 @@ from provisa.core.schema_org import (
     tracked_functions as _tracked_functions_t,
 )
 from provisa.core import source_version
-from provisa.core.secrets import resolve_secrets
+from provisa.core.secrets import resolve_secret_fields, resolve_secrets
 from provisa.api._meta_views import _OPS_LOG_TABLE_ALIAS  # REQ-884
 from provisa.api._ontology_views import ONTOLOGY_TABLE_ALIAS  # REQ-2163
 from provisa.api_source.models import ApiEndpoint as ApiEndpoint, ApiSource as ApiSource
@@ -512,7 +512,7 @@ async def _build_source_pools_and_enums(
                         src.database,
                         src.username,
                         resolved_pw,
-                        {k: resolve_secrets(v) for k, v in src.federation_hints.items()},
+                        resolve_secret_fields(src.federation_hints),
                     )
                 )
                 # Best-effort: an unreachable/misconfigured source must not abort startup —
@@ -534,7 +534,7 @@ async def _build_source_pools_and_enums(
                         pgbouncer_port=src.pgbouncer_port,
                         # Warehouse connection extras (Databricks http_path, Snowflake account/
                         # warehouse, ClickHouse scheme) the standard args can't carry (REQ-986/987/988).
-                        extra={k: resolve_secrets(v) for k, v in src.federation_hints.items()},
+                        extra=resolve_secret_fields(src.federation_hints),
                         made_at=made_at,
                     )
 

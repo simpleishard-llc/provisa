@@ -51,6 +51,7 @@ from provisa.compiler.naming import POSTGRAPHILE_OPERATORS
 from provisa._encoders import bind, http_graphql, redis
 from provisa._encoders.plans import Epochs
 from provisa.core import handed_failure, model_epochs, request_deadline
+from provisa.security.redaction import note_live_credential
 from provisa.transpiler.router import Route
 
 if TYPE_CHECKING:
@@ -137,7 +138,9 @@ class _Serving:
 
     def __init__(self, facts: _ServerFacts) -> None:
         self.facts = facts
-        self.adapter = http_graphql.Adapter(secrets.token_urlsafe(24))
+        self.adapter = http_graphql.Adapter(
+            note_live_credential("http_listener", secrets.token_urlsafe(24), platform=True)
+        )
         # Leaf lock: held only for calls into the adapter, which take no Python lock.
         self._lock = threading.Lock()
         self._orgs: dict[str, http_graphql.Org] = {}

@@ -129,13 +129,10 @@ def connection_mark(source: Any) -> str:
     """What an engine object made for ``source`` carries of its resolved connection: a slow
     digest salted with the catalog name, as the engine's other users can read it and the
     connection holds a password."""
-    from provisa.core.secrets import resolve_secrets
+    from provisa.core.secrets import resolve_secret_fields
 
     # A replica build hands its source over with the hints as written; the walk resolves them.
-    hints = {
-        k: resolve_secrets(v) if isinstance(v, str) else v
-        for k, v in (getattr(source, "federation_hints", None) or {}).items()
-    }
+    hints = resolve_secret_fields(getattr(source, "federation_hints", None) or {})
     fields = {name: getattr(source, name, None) or None for name in _FIELDS}
     fields["federation_hints"] = hints or None
     return _digest(json.dumps(fields, sort_keys=True, default=str), source.catalog)

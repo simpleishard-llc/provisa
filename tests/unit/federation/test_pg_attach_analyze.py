@@ -39,6 +39,8 @@ class _Cur:
             return (1,)  # the schema is there: creating one takes a server (its lock's session)
         if "to_regclass" in self._log[-1]:
             return (None,)  # nothing imported yet
+        if "pg_foreign_data_wrapper" in self._log[-1]:
+            return ("postgres_fdw", None)  # REQ-2404: the server just made, with no fetch size
         return None
 
 

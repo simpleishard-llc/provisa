@@ -363,7 +363,16 @@ def test_requests_at_once_each_get_the_answer_to_their_own_question(service):
 @pytest.mark.parametrize("remembered", [True, False])
 def test_the_audit_row_says_an_approval_was_remembered(captured, remembered):  # noqa: F811
     pending = PendingAudit(
-        "alice", "pgwire", "analyst", "SELECT 1", [7], 0.0, 1, {}, approval_remembered=remembered
+        "alice",
+        "pgwire",
+        "analyst",
+        "SELECT 1",
+        [7],
+        0.0,
+        1,
+        {},
+        language="sql",
+        approval_remembered=remembered,
     )
     with audit_identity_scope("alice", "pgwire"):
         _audited(write_audit(pending, 200, _CapturingState()))
@@ -375,7 +384,16 @@ def test_the_audit_row_says_an_approval_was_remembered(captured, remembered):  #
 
 def test_a_graphql_request_row_says_its_approval_was_remembered(captured):  # noqa: F811
     pending = PendingAudit(
-        "alice", "graphql", "analyst", "{ a }", [7], 0.0, 1, {}, approval_remembered=True
+        "alice",
+        "graphql",
+        "analyst",
+        "{ a }",
+        [7],
+        0.0,
+        1,
+        {},
+        language="graphql",
+        approval_remembered=True,
     )
     with audit_identity_scope("alice", "graphql"):
         _audited(write_audit(pending, 200, _CapturingState()))

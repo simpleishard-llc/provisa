@@ -11,6 +11,13 @@
 #   python-runtime (the provisa-python-runtime wheels) ─ windows, publish-python-runtime-pypi
 #   prebuilt + packages ── install-host (install-host.sh, then the smoke checks) ─┤
 #   full-set (a release: every run of its full set green on its commit) ──────────┘
+#   publish_from_run: publish-source + full-set ── attach-from-run (release-attach-from-run.yml) ── every publish job above
+#
+# REQ-1989 (amended 2026-12-17): every job that publishes anything (PyPI, an image push, the
+# undraft) needs full-set green first. A release publishing earlier runs' builds skips every build
+# leg, and each leg is what attaches its assets to the draft, so attach-from-run creates the draft,
+# attaches those runs' assets and checks the draft holds every asset the undraft requires before
+# any of them runs (518, run 50188087405: PyPI and the images went out, then "release not found").
 #
 # REQ-1989 (amended 2026-12-08, PUBLISH ONLY WHAT PASSED): PyPI versions cannot be replaced, so
 # every PyPI job needs full-set and install-host green, and uploads the very files the run built
@@ -366,9 +373,14 @@ jobs:
     runs-on: ubuntu-latest
     # The run each publish job downloads a leg's artifacts from (empty: this run's): the prebuilt
     # inputs and packages the install test installed, and the Python runtime wheels.
+    # The runs of the other legs whose assets attach-from-run puts on the draft.
     outputs:
       installed: ${{ steps.source.outputs.prebuilt }}
       python_runtime: ${{ steps.source.outputs.python_runtime }}
+      packages: ${{ steps.source.outputs.packages }}
+      macos: ${{ steps.source.outputs.macos }}
+      windows: ${{ steps.source.outputs.windows }}
+      linux: ${{ steps.source.outputs.linux }}
     steps:
       # The whole history: the check asks whether the tag contains the run's commit.
       - name: Checkout
@@ -426,6 +438,31 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+
+  # REQ-1989 (amended 2026-12-17): a release publishing earlier runs' builds skips every build leg,
+  # and each leg is what attaches its assets to the draft. release-attach-from-run.yml creates the
+  # draft, attaches those runs' assets -- each leg's from the run publish-source chose for it (the
+  # prebuilt inputs and packages from the run the install test installed) -- and checks the draft
+  # holds every asset the undraft requires, before any upload to PyPI or any image push. It
+  # undrafts nothing here (publish false): the publish leg does, after PyPI and the images.
+  attach-from-run:
+    name: Attach the earlier runs' builds to the draft release
+    needs: [full-set, publish-source]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && inputs.publish_from_run != '' && needs.full-set.result == 'success' && needs.publish-source.result == 'success' }}
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/release-attach-from-run.yml
+    with:
+      version: ${{ inputs.version }}
+      run_id: |
+        prebuilt=${{ needs.publish-source.outputs.installed }}
+        packages=${{ needs.publish-source.outputs.packages }}
+        macos=${{ needs.publish-source.outputs.macos }}
+        windows=${{ needs.publish-source.outputs.windows }}
+        linux=${{ needs.publish-source.outputs.linux }}
+      publish: false
+
   # PyPI: the orchestrator's own jobs, never a reusable workflow's -- PyPI trusted publishing does
   # not accept a token issued to a reusable workflow (pypa/gh-action-pypi-publish#166; alpha.483's
   # invalid-publisher, run 38588660256). Each project's trusted publisher names build-dmg.yml. Only
@@ -436,8 +473,8 @@ jobs:
   publish-pypi:
     name: Publish client, notebook, SDK, PySpark and DuckDB extensions to PyPI
     # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || (needs.install-host.result == 'success' && success())) }}
-    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && ((inputs.publish_from_run != '' && needs.attach-from-run.result == 'success') || (inputs.publish_from_run == '' && needs.install-host.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled'))) }}
+    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, attach-from-run]
     runs-on: ubuntu-latest
     # PyPI allows one pending trusted publisher per repo+workflow+environment; env `pypi` satisfies
     # provisa-sdk's (any env) and provisa-pyspark's (env pypi) and every active publisher (any env).
@@ -481,8 +518,8 @@ jobs:
   publish-python-runtime-pypi:
     name: Publish Python runtime to PyPI
     # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || (needs.install-host.result == 'success' && success())) }}
-    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && ((inputs.publish_from_run != '' && needs.attach-from-run.result == 'success') || (inputs.publish_from_run == '' && needs.install-host.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled'))) }}
+    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, attach-from-run]
     runs-on: ubuntu-latest
     environment: pypi-python-runtime
     # actions: read -- publish_from_run downloads another run's artifacts.
@@ -526,8 +563,8 @@ jobs:
   publish-spacy-model-pypi:
     name: Publish spaCy model to PyPI
     # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || (needs.install-host.result == 'success' && success())) }}
-    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && ((inputs.publish_from_run != '' && needs.attach-from-run.result == 'success') || (inputs.publish_from_run == '' && needs.install-host.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled'))) }}
+    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, attach-from-run]
     runs-on: ubuntu-latest
     environment: pypi-spacy-model
     # actions: read -- publish_from_run downloads another run's artifacts.
@@ -567,8 +604,8 @@ jobs:
   publish-provisa-pypi:
     name: Publish provisa to PyPI
     # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-pypi.result == 'success' && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || (needs.install-host.result == 'success' && success())) }}
-    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, publish-pypi]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-pypi.result == 'success' && needs.publish-source.result == 'success' && ((inputs.publish_from_run != '' && needs.attach-from-run.result == 'success') || (inputs.publish_from_run == '' && needs.install-host.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled'))) }}
+    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, attach-from-run, publish-pypi]
     runs-on: ubuntu-latest
     # PyPI allows one pending trusted publisher per repo+workflow+environment; env `pypi` satisfies
     # provisa-sdk's (any env) and provisa-pyspark's (env pypi) and every active publisher (any env).
@@ -613,8 +650,8 @@ jobs:
   publish-demo-image:
     name: Publish demo image
     # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.publish-source.result == 'success' && (inputs.publish_from_run != '' || success()) }}
-    needs: [python-runtime, prebuilt, packages, macos, windows, linux, publish-source]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && ((inputs.publish_from_run != '' && needs.attach-from-run.result == 'success') || (inputs.publish_from_run == '' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled'))) }}
+    needs: [python-runtime, prebuilt, packages, macos, windows, linux, full-set, publish-source, attach-from-run]
     runs-on: ubuntu-latest
     # actions: read -- publish_from_run downloads another run's artifacts.
     permissions:
@@ -669,9 +706,10 @@ jobs:
   # skipped for a red gate leaves the release a draft.
   publish:
     name: Attach and publish
-    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, publish-pypi, publish-python-runtime-pypi, publish-spacy-model-pypi, publish-provisa-pypi, publish-demo-image]
-    # Not on a run building some legs (publish-source skipped there).
-    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.publish-source.result == 'success' }}
+    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, attach-from-run, publish-pypi, publish-python-runtime-pypi, publish-spacy-model-pypi, publish-provisa-pypi, publish-demo-image]
+    # Not on a run building some legs (publish-source skipped there), and on a release only with
+    # the full set green (a dry run skips full-set and publishes nothing).
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.publish-source.result == 'success' && (needs.full-set.result == 'success' || !(inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version)) }}
     # The union of what the leg's jobs ask for: undraft the release (contents), the Pages
     # deployment's token (id-token), the image pushes (packages), the wheel index's deployment
     # (pages).

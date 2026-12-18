@@ -10,6 +10,7 @@
 #   nested: the nested reads against Hasura; nested-detail: over the tables of that stage, the
 #   slower cases taken apart, 1 to 8 CPUs, the check and the report
 #   raw: Provisa against the statement it sent, run straight against PostgreSQL by pgbench
+#   engines: TPC-H at SCALE through Provisa on PostgreSQL as the engine and on Trino
 #   raw-sources: the same on MySQL, SQL Server and Oracle as direct sources and on PostgreSQL as
 #   the engine, a step a target (Microsoft's ODBC driver installed first, for SQL Server)
 #   cores: every product proven to use every CPU of its cpuset (cores.py), in the flat timing's
@@ -82,6 +83,14 @@ bench() {
   # shellcheck disable=SC2086
   PYTHONPATH=.:demo/named/perf/bench .venv/bin/python "demo/named/perf/bench/$script" run \
     --out ~/out/"$name" --mem-limit "$MEM_LIMIT" --months $MONTHS $PRODUCTS "$@"
+}
+
+engine() {
+  # engine NAME ARGS: engine_bench.py, its results in ~/out/NAME
+  cd "$SRC"
+  local name=$1; shift
+  PYTHONPATH=.:demo/named/perf/bench .venv/bin/python demo/named/perf/bench/engine_bench.py run \
+    --out ~/out/"$name" "$@"
 }
 
 # The cores of the nested run's scaling table: 8 CPUs for the product under test.
@@ -186,6 +195,13 @@ for stage in $STAGES; do
     scaled scaling-3
     # The VM ends at 230 minutes; a round without the indexes takes about 45.
     if up_for 180; then no_index no-index-2 --parts lean --gate-draws 1; fi;;
+  engines)
+    step smoke-engines engine smoke-engines --scale 0.1 --rounds 1 --clients 1 2 --timeout-s 60
+    # The VM ends at 230 minutes: the timed rounds stop starting at 200 minutes of uptime. Read
+    # after the smoke, which the budget's clock (the run's own start) does not see.
+    BUDGET=$(( 200 * 60 - $(cut -d. -f1 /proc/uptime) ))
+    # the step is named as its results directory: the sync fetches out/STEP
+    step "engines-sf$SCALE" engine "engines-sf$SCALE" --scale "$SCALE" --budget-s "$BUDGET";;
   cores)
     step cores-timing bench competitor_timing.py cores-timing --configuration lean \
       --sizes 1 10 --concurrency 1 4 --restarts 1 --warmup-s 0.5 --window-s 1 --compile-shapes 20

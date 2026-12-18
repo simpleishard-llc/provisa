@@ -56,6 +56,7 @@ async def _capture_insert(enc) -> dict:
         user_id="u1",
         role_id="analyst",
         query_text=_QUERY,
+        language="sql",
         table_ids=["1"],
         table_names=["src.public.1"],
         source="graphql",

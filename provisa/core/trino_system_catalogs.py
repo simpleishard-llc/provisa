@@ -38,6 +38,7 @@ from sqlalchemy.engine import URL
 # The results catalog name is owned by the CTAS-redirect writer; import rather than restate it.
 from provisa.executor.trino_write import RESULTS_CATALOG
 from provisa.federation.trino_types import TrinoConnection, TrinoQueryError
+from provisa.security.redaction import note_live_credential
 
 if TYPE_CHECKING:
     from provisa.core.platform_state.catalogs import CatalogRecord
@@ -146,7 +147,11 @@ def otel_object_store() -> dict[str, str]:
         "bucket": os.environ.get("PROVISA_OTEL_BUCKET", "provisa-otel"),
         # Set by the deployment (its launcher, its chart): no account is assumed.
         "access_key": os.environ["PROVISA_OTEL_S3_ACCESS_KEY"],
-        "secret_key": os.environ["PROVISA_OTEL_S3_SECRET_KEY"],
+        "secret_key": note_live_credential(
+            "env:PROVISA_OTEL_S3_SECRET_KEY",
+            os.environ["PROVISA_OTEL_S3_SECRET_KEY"],
+            platform=True,
+        ),
         "region": os.environ.get("PROVISA_OTEL_S3_REGION", "us-east-1"),
     }
 

@@ -305,6 +305,7 @@ async def _audit(
         surface=identity.surface,
         role_id=role_id,
         query_text=sql,
+        language="sql",
         table_ids=[],
         started=started,
         model_stamp=state.model_stamp,

@@ -94,6 +94,9 @@ class GovernedModel:
     # REQ-2281 GOVERNANCE: the tagged columns each served entity link table draws on
     # (provisa.entities.governance.LinkInput): its row rules and masks are derived from theirs.
     entity_link_inputs: list[Any] = field(default_factory=list)
+    # REQ-203: the further tables each served entity table's values come from, by its id
+    # (provisa.entities.governance.value_inputs): what the approval hook is asked for with it.
+    entity_value_inputs: dict[int, frozenset[int]] = field(default_factory=dict)
     # REQ-1942: why every request into this environment is refused, while it stands -- a Test
     # (fake) environment whose model holds a sensitive column with no fake. None when the
     # environment serves.
