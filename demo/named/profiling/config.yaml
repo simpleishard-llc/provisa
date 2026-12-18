@@ -422,3 +422,37 @@ glossary_terms:
   edges:
   - to: data profile
     rel_type: RELATED_TO
+# The demo's context (REQ-1858): the customer entity, the metrics and the tags its documents
+# (documents/documents.yaml) cite.
+- name: customer
+  approve: true
+  definition: A person or business that has bought from Harbor or signed up to, as Harbor's CRM recorded them.
+  domains:
+  - harbor
+  entity:
+    groundings:
+    - {table: customers, column: full_name, role: name}
+    canonical:
+    - {table: customers, column: full_name}
+metrics:
+- name: average_null_share
+  description: The average share of a column's rows with no value, over the profiled columns
+  expression: AVG(customer_profile.null_share)
+  datatype: double
+  term: null share
+  visible_to: [data_steward, harbor_analyst]
+- name: duplicate_rows
+  description: The rows a profile run found repeating another in every profiled column
+  expression: SUM(customer_profile_runs.duplicate_rows)
+  datatype: bigint
+  term: duplicate row
+  visible_to: [data_steward, harbor_analyst]
+- name: order_amount
+  description: The amount ordered, in each order's currency
+  expression: SUM(orders.amount)
+  datatype: decimal
+  visible_to: [data_steward, harbor_analyst]
+tag_assignments:
+# A customer's email address and phone number identify them in practice, though neither is a key.
+- {tag_id: identifier, object_type: column, table_ref: crm.public.customers, column_name: email}
+- {tag_id: identifier, object_type: column, table_ref: crm.public.customers, column_name: phone}

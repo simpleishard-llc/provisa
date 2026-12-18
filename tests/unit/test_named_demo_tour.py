@@ -371,11 +371,17 @@ def _kinds_of(config: dict) -> dict[str, set[str]]:
 
 
 def _term_ids(config: dict) -> dict[str, int]:
-    """Each glossary term of the demo, by its name as stored (lower case), with a distinct id."""
-    return {
-        t["name"].strip().lower(): i
-        for i, t in enumerate(config.get("glossary_terms") or [], start=1)
-    }
+    """Each glossary term of the demo, by its name as stored (lower case), with a distinct id: the
+    terms it declares, then those its tables name as their class terms and its term edges reach,
+    which a load holds by the time it states the edges (provisa.core.config_loader)."""
+    terms = config.get("glossary_terms") or []
+    names = [t["name"] for t in terms]
+    names += [t["class_term"] for t in config.get("tables") or [] if t.get("class_term")]
+    names += [e["to"] for t in terms for e in t.get("edges") or []]
+    ids: dict[str, int] = {}
+    for name in names:
+        ids.setdefault(name.strip().lower(), len(ids) + 1)
+    return ids
 
 
 def entity_edge_declarations(
