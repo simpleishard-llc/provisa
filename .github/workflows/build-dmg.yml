@@ -449,9 +449,12 @@ jobs:
     name: Attach the earlier runs' builds to the draft release
     needs: [full-set, publish-source]
     if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && inputs.publish_from_run != '' && needs.full-set.result == 'success' && needs.publish-source.result == 'success' }}
+    # packages: write -- the attach workflow's publish job (release-publish.yml) may push images;
+    # it is skipped here (publish false), but a caller grants what its callee's jobs ask for.
     permissions:
       contents: write
       actions: read
+      packages: write
     uses: ./.github/workflows/release-attach-from-run.yml
     with:
       version: ${{ inputs.version }}
@@ -462,6 +465,8 @@ jobs:
         windows=${{ needs.publish-source.outputs.windows }}
         linux=${{ needs.publish-source.outputs.linux }}
       publish: false
+    secrets:
+      GHCR: ${{ secrets.GHCR }}
 
   # PyPI: the orchestrator's own jobs, never a reusable workflow's -- PyPI trusted publishing does
   # not accept a token issued to a reusable workflow (pypa/gh-action-pypi-publish#166; alpha.483's
