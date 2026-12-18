@@ -41,6 +41,8 @@ wheels from the pushed checkout, as every CI and release image build does
                       version with a recorded file under site-packages or bin gone, one per line
   check REQUIREMENTS  run inside the node's image: exit 1 naming every requirement the interpreter
                       does not satisfy at its locked version, and every one that is incomplete
+  replace-package DIR run inside the node's image: replace the package of DIR's name in the
+                      interpreter's site-packages whole with DIR (the pushed vendored buenavista)
 
 An image can hold a package at its locked version with files of it gone: images built before
 99d73b7c39 deleted the uv wheel's executable (/usr/local/bin/uv). pip counts such a package as
@@ -58,6 +60,7 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 from collections.abc import Callable, Mapping
 from importlib.metadata import Distribution
 from pathlib import Path
@@ -85,6 +88,8 @@ EXT_BUILD_SOURCES = (
 )
 #: Where the layer inputs put them (EXT_SRC) and the wheels the layer builds (EXT_WHEELS).
 _DEPS = "/tmp/provisa-deps"
+#: The pushed vendored buenavista (vendor/buenavista/buenavista), copied beside the inputs by push_deps.
+PUSHED_BUENAVISTA = f"{_DEPS}/buenavista"
 EXT_SRC = f"{_DEPS}/ext-src"
 EXT_WHEELS = f"{_DEPS}/ext-wheels"
 _REQUIREMENT = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)(?:\s*;\s*(.+))?$")
@@ -159,11 +164,18 @@ def layer_dockerfile() -> str:
     The image's /app/provisa is the previous release's code, and COPY merges into a directory, so
     every entry but _graph_render (built into the image, never shipped) is removed before the pushed
     package is copied: a module the release deleted would otherwise stay (2026-12-18, 518: "source
-    type 'spark' is declared twice")."""
+    type 'spark' is declared twice").
+
+    The image's site-packages buenavista (from the provisa wheel) is the previous release's too, and
+    a process that does not run from /app imports it rather than the pushed /app/buenavista: the
+    codehost pgwire sidecar imported one whose postgres.py named a module 518 deleted, and cloud-dev
+    failed at startup (2026-12-18). The layer replaces it whole with the pushed package
+    (:func:`replace_package`), after the set's install."""
     return (
         "ARG BASE\n"
         "FROM ${BASE}\n"
         f"COPY requirements.txt torch.txt fingerprint deploy_deps.py {_DEPS}/\n"
+        f"COPY buenavista {PUSHED_BUENAVISTA}\n"
         f"COPY ext-src {EXT_SRC}\n"
         "RUN find /app/provisa -mindepth 1 -maxdepth 1 ! -name _graph_render -exec rm -rf {} +\n"
         "COPY provisa /app/provisa\n"
@@ -173,6 +185,7 @@ def layer_dockerfile() -> str:
         f' && reinstall="$(python {_DEPS}/deploy_deps.py incomplete {_DEPS}/requirements.txt)" \\\n'
         ' && if [ -n "$reinstall" ]; then pip install --no-cache-dir --no-deps --force-reinstall'
         " $reinstall; fi \\\n"
+        f" && python {_DEPS}/deploy_deps.py replace-package {PUSHED_BUENAVISTA} \\\n"
         f" && python {_DEPS}/deploy_deps.py check {_DEPS}/requirements.txt \\\n"
         " && \"$(python -c 'from uv import find_uv_bin; print(find_uv_bin())')\" --version \\\n"
         f' && label="$(python {_DEPS}/deploy_deps.py ext-label {EXT_SRC})" \\\n'
@@ -187,6 +200,16 @@ def layer_dockerfile() -> str:
         f" && cp {_DEPS}/fingerprint {RECORD_PATH} \\\n"
         f" && rm -rf {_DEPS}\n"
     )
+
+
+def replace_package(source: Path, site: Path) -> None:
+    """Replace ``site``'s package of ``source``'s name whole with ``source``: copied over, a module
+    the release deleted would stay. An image without that package there is not the node image."""
+    target = site / source.name
+    if not target.is_dir():
+        raise SystemExit(f"{target}: the image holds no {source.name} package to replace")
+    shutil.rmtree(target)
+    shutil.copytree(source, target)
 
 
 def _canonical(name: str) -> str:
@@ -389,6 +412,9 @@ def main(argv: list[str]) -> int:
         for item in problems:
             print(item, file=sys.stderr)
         return 1 if problems else 0
+    if len(argv) == 2 and argv[0] == "replace-package":
+        replace_package(Path(argv[1]), Path(sysconfig.get_paths()["purelib"]))
+        return 0
     print(__doc__, file=sys.stderr)
     return 2
 
