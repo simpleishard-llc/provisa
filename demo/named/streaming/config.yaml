@@ -67,6 +67,7 @@ tables:
   domain_id: shop
   schema: public
   table: products
+  class_term: product
   description: What the shop sells, and for how much
   columns:
   - {name: product_id, data_type: integer, is_primary_key: true, description: The product's id, visible_to: [data_steward, shop_analyst]}
@@ -77,6 +78,7 @@ tables:
   domain_id: shop
   schema: public
   table: regions
+  class_term: region
   description: The regions the shop sells in
   columns:
   - {name: region_id, data_type: varchar, is_primary_key: true, description: 'The region''s code, such as eu-west', visible_to: [data_steward, shop_analyst]}
@@ -85,6 +87,7 @@ tables:
   domain_id: shop
   schema: default
   table: orders
+  class_term: order
   description: Every order as it arrives on the topic, landed here a few seconds later
   # Landed from the topic as the orders arrive, a batch at most every two seconds; each batch
   # refreshes the views that read it.
@@ -129,3 +132,46 @@ views:
 relationships:
 - {id: order-to-product, relation_kind: related, alias: ORDERED, cardinality: many-to-one, source_table_id: orders, source_column: product_id, target_table_id: products, target_column: product_id}
 - {id: order-to-region, relation_kind: lookup, alias: PLACED_IN, cardinality: many-to-one, source_table_id: orders, source_column: region_id, target_table_id: regions, target_column: region_id}
+
+# REQ-1858: the demo's context, small examples of each feature for a live demo. Each table's Class,
+# the region entity on the regions' names, the measure a metric names, and the order event schema
+# (documents/order-event-schema.md) that defines them.
+metrics:
+- name: order_count
+  expression: COUNT(orders.order_id)
+  datatype: bigint
+  description: How many orders were placed
+  term: order volume
+  visible_to: [data_steward, shop_analyst]
+- name: items_ordered
+  expression: SUM(orders.quantity)
+  datatype: bigint
+  description: How many items the orders came to
+  visible_to: [data_steward, shop_analyst]
+glossary_terms:
+- name: region
+  approve: true
+  definition: An area the shop sells in, known by its code and its name.
+  domains: [shop]
+  entity:
+    groundings:
+    - {table: regions, column: name, role: name}
+    canonical:
+    - {table: regions, column: name}
+- name: product
+  approve: true
+  definition: Something the shop sells, at the catalog's price.
+  domains: [shop]
+- name: order
+  approve: true
+  definition: One order placed at a till or online, published to the orders topic as it is placed.
+  domains: [shop]
+- name: order volume
+  approve: true
+  definition: The number of orders placed in a period.
+  calculation_method: Count the orders placed in the period, each order id once.
+  domains: [shop]
+tag_assignments:
+- {tag_id: defined, object_type: term, term: region}
+- {tag_id: defined, object_type: term, term: order}
+- {tag_id: defined, object_type: term, term: order volume}

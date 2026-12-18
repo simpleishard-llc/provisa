@@ -112,6 +112,7 @@ tables:
   domain_id: cloudpolicy
   schema: inventory
   table: compute_resources
+  class_term: compute resource
   description: Every virtual machine across the three clouds
   columns:
   - {name: cloud_provider, data_type: varchar, description: 'The cloud it is in: Azure, AWS or GCP', visible_to: [data_steward, auditor, app_payments]}
@@ -141,6 +142,7 @@ tables:
   domain_id: cloudpolicy
   schema: inventory
   table: storage_resources
+  class_term: storage resource
   description: Every disk across the three clouds, its encryption key and the machine it is attached to
   columns:
   - {name: cloud_provider, data_type: varchar, description: 'The cloud it is in: Azure, AWS or GCP', visible_to: [data_steward, auditor, app_payments]}
@@ -176,6 +178,7 @@ tables:
   domain_id: cloudpolicy
   schema: itsm
   table: incident
+  class_term: incident
   description: The security team's incidents, each naming a disk and the policy section it cites
   columns:
   - {name: sys_id, data_type: varchar, is_primary_key: true, description: 'The incident''s record id', visible_to: [data_steward, auditor, app_payments]}
@@ -197,6 +200,7 @@ tables:
   domain_id: cloudpolicy
   schema: default
   table: policy_sections
+  class_term: policy section
   description: The cloud security policy, a row a control, read from its published HTML
   columns:
   - {name: section, data_type: text, is_primary_key: true, description: The section number, visible_to: [data_steward, auditor, app_payments]}
@@ -208,6 +212,7 @@ tables:
   domain_id: cloudpolicy
   schema: public
   table: control_checks
+  class_term: control check
   description: Each check the security team runs, and the policy section it enforces
   columns:
   - {name: section, data_type: varchar, description: The policy section it enforces, visible_to: [data_steward, auditor, app_payments]}
@@ -217,6 +222,7 @@ tables:
   domain_id: cloudpolicy
   schema: public
   table: review_history
+  class_term: review history
   description: The daily review as the daily trigger keeps it, a row an attached disk a day
   columns:
   - {name: review_date, data_type: date, is_primary_key: true, description: The day of the review, visible_to: [data_steward, auditor, app_payments]}
@@ -233,6 +239,7 @@ tables:
   domain_id: cloudpolicy
   schema: public
   table: clause_vectors
+  class_term: clause vector
   description: Each policy clause's embedding, for searching the policy by meaning; written by embed_clauses
   columns:
   - {name: section, data_type: varchar, is_primary_key: true, description: The policy section, visible_to: [data_steward, auditor, app_payments]}
@@ -400,3 +407,48 @@ scheduled_triggers:
     (review_date, resource_id, resource_name, cloud_provider, account_id, application, status, incident_number)
     SELECT CAST('{{YYYY-MM-DD}}' AS DATE), resource_id, resource_name, cloud_provider, account_id, application, status, incident_number
     FROM "cloudpolicy"."view_daily_review"
+# The demo's context (REQ-1858): its terms, the compute resource entity (the class of
+# compute_resources), its metrics and the tags its
+# documents (documents/documents.yaml) cite.
+glossary_terms:
+- name: compute resource
+  approve: true
+  definition: A virtual machine an application team runs in Azure, AWS or Google Cloud, known by its name.
+  domains:
+  - cloudpolicy
+  entity:
+    groundings:
+    - {table: compute_resources, column: instance_name, role: name}
+    canonical:
+    - {table: compute_resources, column: instance_name}
+- name: customer-managed key
+  approve: true
+  definition: An encryption key the company creates and rotates in its own key vault, rather than one the cloud manages.
+  domains:
+  - cloudpolicy
+- name: cmek coverage
+  approve: true
+  definition: The share of disks encrypted with a customer-managed key.
+  calculation_method: Disks with a customer-managed key, divided by every disk in the inventory.
+  domains:
+  - cloudpolicy
+  edges:
+  - to: customer-managed key
+    rel_type: DERIVED_FROM
+metrics:
+- name: cmek_coverage
+  description: The share of disks encrypted with a customer-managed key
+  expression: CAST(COUNT(storage_resources.key_id) AS DOUBLE) / COUNT(storage_resources.resource_id)
+  datatype: double
+  term: cmek coverage
+  visible_to: [data_steward, auditor, app_payments]
+- name: open_incidents
+  description: The incidents not yet resolved
+  expression: SUM(CASE WHEN incident.resolved_at IS NULL THEN 1 ELSE 0 END)
+  datatype: bigint
+  visible_to: [data_steward, auditor, app_payments]
+tag_assignments:
+# A disk is named in every ticket, though its name is not its key.
+- {tag_id: identifier, object_type: column, table_ref: inventory.inventory.storage_resources, column_name: resource_name}
+# An incident's short description is prose, searched for the disks and terms it names.
+- {tag_id: natural_language, object_type: column, table_ref: itsm.itsm.incident, column_name: short_description}

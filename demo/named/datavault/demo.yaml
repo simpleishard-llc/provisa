@@ -15,8 +15,10 @@ description: >-
 screenshot: card.png
 published: true
 group: provision
-# The oldest Provisa this demo's bundle runs on (REQ-2049).
-requires_provisa: 0.1.0a497
+# The oldest Provisa this demo's bundle runs on (REQ-2049): the first release carrying document
+# files shipped with a documents manifest (REQ-1858, documents/documents.yaml), which
+# check_demo.py's _FEATURES names.
+requires_provisa: 0.1.0a520
 # The demo's video: its tagline names what the demo shows Provisa being.
 video:
   tagline: "Data Vault Sounds Hard. It's Not."

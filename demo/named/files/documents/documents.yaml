@@ -1,0 +1,13 @@
+# The files demo's reference library (REQ-1858): the city's 311 complaint handling procedure,
+# loaded when the demo starts and when its template is prepared (provisa/api/demo_context.py).
+# `terms` are the glossary terms that cite it, and `tags` the tag assignments that do, each with
+# the section cited.
+documents:
+- file: complaint-handling-procedure.md
+  domains: [city]
+  terms:
+    neighborhood: Neighborhoods
+    open complaint: Open Complaints
+  tags:
+  - {tag: identifier, table: complaints, column: address, section: Recording a Complaint}
+  - {tag: identifier, table: permits, column: address, section: Construction Permits}

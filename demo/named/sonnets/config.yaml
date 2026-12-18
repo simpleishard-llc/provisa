@@ -74,6 +74,7 @@ tables:
   domain_id: sonnets
   schema: sonnets
   table: sonnet
+  class_term: sonnet
   description: One row a sonnet
   columns:
   - {name: number, data_type: integer, is_primary_key: true, description: 'The sonnet''s number, 1 to 154', visible_to: [data_steward]}
@@ -83,6 +84,7 @@ tables:
   domain_id: sonnets
   schema: sonnets
   table: line
+  class_term: line
   description: One row a line of a sonnet
   columns:
   - {name: id, data_type: integer, is_primary_key: true, description: 'The line''s id: its sonnet''s number times 100 plus its line number, so 3613 is sonnet 36, line 13', visible_to: [data_steward]}
@@ -93,6 +95,7 @@ tables:
   domain_id: sonnets
   schema: sonnets
   table: theme
+  class_term: theme
   description: A theme the lines are searched for, by a phrase of its own
   columns:
   - {name: id, data_type: varchar, is_primary_key: true, description: The theme's id, visible_to: [data_steward]}
@@ -102,6 +105,7 @@ tables:
   domain_id: sonnets
   schema: sonnets
   table: echo
+  class_term: echo
   description: Each line's three nearest lines in other sonnets, by meaning, with their similarity;
     written by link_echoes
   columns:
@@ -117,6 +121,7 @@ tables:
   schema: default
   # The collection, by its name where it is loaded; queried by the name the demo gives it.
   table: sonnet_lines${env:SONNETS_QDRANT_NS}
+  class_term: sonnet line
   alias: sonnet_lines
   description: One point a line, its vector the embedding of the line's words; written by embed_lines
   columns:
@@ -329,3 +334,39 @@ relationships:
 - {id: line-searches, relation_kind: related, alias: SEARCHED, cardinality: one-to-many, source_table_id: line, source_column: text, target_table_id: lines_like, target_column: _nf_query, parameters: {query: text, sonnet: sonnet_number}}
 - {id: search-to-line, relation_kind: related, alias: FOUND, cardinality: many-to-one, source_table_id: lines_like, source_column: id, target_table_id: line, target_column: id}
 - {id: lines-self, relation_kind: identity, alias: VECTOR_OF, cardinality: one-to-one, source_table_id: sonnet_lines, source_column: id, target_table_id: line, target_column: id}
+# The demo's context (REQ-1858): its terms, the theme entity, its metrics and the tags its documents
+# (documents/documents.yaml) cite.
+glossary_terms:
+- name: theme
+  approve: true
+  definition: A subject the sonnets return to, such as time or beauty, known by its name and searched for by a phrase of its own.
+  domains:
+  - sonnets
+  entity:
+    groundings:
+    - {table: theme, column: name, role: name}
+    canonical:
+    - {table: theme, column: name}
+- name: echo
+  approve: true
+  definition: Two lines in different sonnets whose meanings are close; its score, from 0 to 1, is how close.
+  calculation_method: The pairs of lines in different sonnets whose meanings score above 0.8.
+  domains:
+  - sonnets
+metrics:
+- name: echo_count
+  description: The pairs of lines that echo each other
+  expression: COUNT(echo.line_id)
+  datatype: bigint
+  term: echo
+  visible_to: [data_steward]
+- name: lines_per_sonnet
+  description: The lines a sonnet has, on average
+  expression: CAST(COUNT(line.id) AS DOUBLE) / COUNT(DISTINCT line.sonnet_number)
+  datatype: double
+  visible_to: [data_steward]
+tag_assignments:
+# A sonnet is known by its first line, though its number is its key.
+- {tag_id: identifier, object_type: column, table_ref: sonnets.sonnets.sonnet, column_name: first_line}
+# A line's words are prose, searched for the themes and terms they name.
+- {tag_id: natural_language, object_type: column, table_ref: sonnets.sonnets.line, column_name: text}

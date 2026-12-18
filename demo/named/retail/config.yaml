@@ -130,6 +130,7 @@ tables:
   domain_id: retail
   schema: public
   table: customers
+  class_term: eu customer
   alias: eu_customers
   region: eu
   description: The EU subsidiary's loyalty-programme customers, with their marketing consent
@@ -145,6 +146,7 @@ tables:
   domain_id: retail
   schema: public
   table: orders
+  class_term: eu order
   alias: eu_orders
   region: eu
   description: The EU subsidiary's orders
@@ -159,6 +161,7 @@ tables:
   domain_id: retail
   schema: public
   table: staff
+  class_term: eu staff
   alias: eu_staff
   region: eu
   description: The EU subsidiary's staff, and whether each may read customer records
@@ -173,6 +176,7 @@ tables:
   domain_id: retail
   schema: public
   table: outbound_mail
+  class_term: eu outbound mail
   alias: eu_outbound_mail
   region: eu
   description: Mail the EU subsidiary's staff sent outside the group -- scored in the EU, never read
@@ -192,6 +196,8 @@ tables:
   table: customers
   alias: us_customers
   region: us
+  # REQ-1858: its Class is the customer term, whose entity it grounds.
+  class_term: customer
   description: The US subsidiary's loyalty-programme customers, with their marketing consent
   columns:
   - {name: customer_id, data_type: integer, is_primary_key: true, description: The customer's id, visible_to: [data_steward, group_analyst, dpo]}
@@ -205,6 +211,7 @@ tables:
   domain_id: retail
   schema: public
   table: orders
+  class_term: us order
   alias: us_orders
   region: us
   description: The US subsidiary's orders
@@ -220,6 +227,7 @@ tables:
   domain_id: retail
   schema: public
   table: products
+  class_term: product
   description: What the group sells
   columns:
   - {name: product_id, data_type: integer, is_primary_key: true, description: The product's id, visible_to: [data_steward, group_analyst, marketing_eu, dpo]}
@@ -230,6 +238,7 @@ tables:
   domain_id: retail
   schema: public
   table: stores
+  class_term: store
   description: The group's stores, and the region each one's subsidiary keeps its data in
   columns:
   - {name: store_id, data_type: integer, is_primary_key: true, description: The store's id, visible_to: [data_steward, group_analyst, marketing_eu, dpo]}
@@ -241,6 +250,7 @@ tables:
   domain_id: retail
   schema: public
   table: subject_requests
+  class_term: subject request
   description: The group's register of data subject requests -- who asked, for access or erasure,
     and when
   columns:
@@ -411,3 +421,51 @@ relationships:
 - {id: us-order-store, relation_kind: related, alias: PLACED_IN, graphql_alias: store, cardinality: many-to-one, source_table_id: us_orders, source_column: store_id, target_table_id: stores, target_column: store_id}
 - {id: eu-order-product, relation_kind: related, alias: OF, graphql_alias: product, cardinality: many-to-one, source_table_id: eu_orders, source_column: product_id, target_table_id: products, target_column: product_id}
 - {id: us-order-product, relation_kind: related, alias: OF, graphql_alias: product, cardinality: many-to-one, source_table_id: us_orders, source_column: product_id, target_table_id: products, target_column: product_id}
+# REQ-1858 (amended 2026-12-18): a small example of each Context page for a live demo. The terms
+# the subject request procedure (documents/) defines; the customer is an entity, grounded on the US
+# subsidiary's loyalty customers -- an EU name never leaves the EU, so no entity reads one.
+glossary_terms:
+- name: customer
+  approve: true
+  definition: A person in one of the group's loyalty programmes, known by name and by the email
+    address they joined with.
+  domains: [retail]
+  entity:
+    groundings:
+    - {table: us_customers, column: full_name, role: name}
+    canonical:
+    - {table: us_customers, column: full_name}
+- name: data subject request
+  approve: true
+  definition: A person's request, under the GDPR, to see or to erase what the group holds about
+    them, received at the address they write from.
+  domains: [retail]
+- name: order revenue
+  approve: true
+  definition: What a subsidiary's customers paid for their orders, in its own currency.
+  calculation_method: The sum of the order totals, cancelled orders included, as the shop records
+    them.
+  domains: [retail]
+# Two metrics: the data protection officer's workload, and US order revenue.
+metrics:
+- name: subject_request_count
+  expression: COUNT(subject_requests.request_id)
+  datatype: bigint
+  description: How many data subject requests the group received
+  term: data subject request
+  visible_to: [data_steward, dpo]
+- name: us_order_revenue
+  expression: SUM(us_orders.amount)
+  datatype: decimal
+  description: What the US subsidiary's orders came to, in USD
+  term: order revenue
+  visible_to: [data_steward, group_analyst, dpo]
+# The tags the subject request procedure cites (documents/documents.yaml).
+tag_assignments:
+- tag_id: pii
+  object_type: column
+  table_ref: us-shop.public.customers
+  column_name: email
+  reason: A customer's email address names the person and is how a data subject request finds them.
+- {tag_id: defined, object_type: term, term: customer}
+- {tag_id: defined, object_type: term, term: data subject request}
