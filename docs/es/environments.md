@@ -195,6 +195,16 @@ Cuatro derechos rigen los entornos en sí.
 
 La comprobación ocurre donde se elige el entorno, antes de llegar a ninguna ruta. Como el entorno se fija en el middleware, una sola comprobación cubre HTTP, GraphQL, SQL y los protocolos de red a la vez. Un inicio de sesión que no tiene ningún rol en el entorno que nombra se rechaza allí, así que los entornos a los que puede cambiar son aquellos en los que tiene asignación.
 
+### Qué entorno atiende una sesión {: #which-environment-a-session-is-served-by }
+
+Una solicitud HTTP nombra su entorno en la cabecera `x-provisa-env`. pgwire, Bolt, Flight SQL, gRPC y MCP no llevan esa cabecera. Para una sesión en cualquiera de ellos, Provisa elige el entorno exactamente como lo hace para una solicitud HTTP sin la cabecera.
+
+1. Provisa atiende un token de acceso personal desde el entorno en el que se emitió el token.
+2. Sin ese token, Provisa atiende a un miembro fijado a un entorno (un visitante de un sandbox) desde ese entorno.
+3. Todos los demás reciben `prod`.
+
+Provisa construye el runtime de ese entorno para la sesión, y cada sentencia que ejecuta la sesión lee el modelo de ese entorno. Cuando el entorno ya no existe o ha caducado, Provisa rechaza el inicio de sesión. Nunca recurre a `prod`.
+
 ### Autoridad del propietario del entorno {: #environment-owner-authority }
 
 Dentro de un entorno que creó, usted tiene las capacidades del rol Developer sean cuales sean los roles que se le asignen allí, menos `usage`. Eso le permite construir el modelo en su propia rama. Consultar, escribir y los resultados completos vienen solo de los roles que se le asignan en ese entorno.

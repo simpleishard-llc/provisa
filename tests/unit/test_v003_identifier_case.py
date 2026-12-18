@@ -13,8 +13,9 @@
 Identifiers are compared as PostgreSQL folds them: an unquoted name in lower case, a quoted one
 exactly. ``SELECT C.ssn FROM bank.customer c`` reads ``c.ssn`` on the engine, so it is refused as
 ``c.ssn`` is. A column qualified by a name that matches no relation in scope is refused. Stage 2
-matches names as written, so a statement is served only when governance holds both as written
-and as PostgreSQL reads it: no spelling names a column one reading governs and the other misses.
+matches qualifiers as written, so a statement is served only when governance holds both as
+written and as PostgreSQL reads it: no spelling names a column one reading governs and the other
+misses. A table name is compared without case, as a rule's is (REQ-1366, amended 2026-12-15).
 """
 
 # Requirements: REQ-039
@@ -139,12 +140,19 @@ def test_a_hidden_column_is_refused_in_every_spelling(sql):
         "SELECT C.email FROM bank.customer c",
         "SELECT CUSTOMER.email FROM bank.customer",
         "SELECT c.email FROM bank.customer AS C",
-        # an unregistered spelling of the table: stage 2 would apply none of its rules
-        "SELECT id FROM BANK.CUSTOMER",
     ],
 )
 def test_a_name_that_resolves_only_when_folded_is_refused(sql):
     assert _codes(sql), "refused: stage 2 would not govern the relation the engine reads"
+
+
+def test_a_table_named_in_other_letters_is_the_registered_table_and_governed():
+    """REQ-1366 (amended 2026-12-15): a statement compares a table name without case, as a rule
+    does, so ``BANK.CUSTOMER`` is bank.customer, served under its rules: its hidden column
+    refused, its masked one masked."""
+    assert _codes("SELECT id, email FROM BANK.CUSTOMER") == []
+    assert "V003" in _codes("SELECT ssn FROM BANK.CUSTOMER")
+    assert "'***'" in apply_governance("SELECT id, email FROM BANK.CUSTOMER", _gov())
 
 
 def test_no_served_spelling_reads_a_masked_column_in_clear():
@@ -179,9 +187,12 @@ def test_a_quoted_mixed_case_table_still_hides_its_columns():
     assert "V003" in _codes('SELECT M.secret FROM bank."MixedCase" m')
 
 
-def test_an_unquoted_mixed_case_table_is_not_the_mixed_case_one():
-    # PostgreSQL reads bank.MixedCase as bank.mixedcase, which is not registered
-    assert "V006" in _codes("SELECT id FROM bank.MixedCase")
+def test_an_unquoted_mixed_case_table_is_the_mixed_case_one_under_its_rules():
+    # REQ-1366 (amended 2026-12-15): names compare without case in a statement as in a rule, so
+    # bank.MixedCase is the one registered table of that name, whatever its letters, and its
+    # hidden column stays refused.
+    assert _codes("SELECT id FROM bank.MixedCase") == []
+    assert "V003" in _codes("SELECT secret FROM bank.MixedCase")
 
 
 # -- what PostgreSQL resolves, and stage 2 governs, is still served ---------------------------------

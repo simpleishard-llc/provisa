@@ -268,6 +268,7 @@
     "ingest": {
       "engine_unavailable": "擷取數據來源「{{source_id}}」沒有可用的引擎",
       "invalid_json": "請求主體必須是有效的 JSON",
+      "item_not_object": "請求中的第 {{position}} 項不是 JSON 物件；未儲存任何事件",
       "source_not_found": "找不到擷取數據來源「{{source_id}}」",
       "table_not_found": "找不到數據來源「{{source_id}}」的擷取資料表「{{table}}」"
     },
@@ -611,7 +612,7 @@
       "name_refused": "{{name}} 並非 {{service}} 中本組織密鑰範圍內的名稱：名稱相對於組織，不能超出組織範圍",
       "name_too_long": "{{name}} 名稱過長：加上本組織的前綴後為 {{length}} 個字元，而 {{service}} 最多接受 {{limit}} 個",
       "org_not_found": "找不到組織「{{org_id}}」",
-      "still_referenced": "本機構中仍有 {{count}} 個已儲存的值引用 {{secret}}。請更改或移除每一個，然後再次刪除。"
+      "still_referenced": "本機構中仍有 {{count}} 個已儲存的值引用 {{name}}。請更改或移除每一個，然後再次刪除。"
     },
     "security": {
       "unknown_mode": "未知的安全模式「{{mode}}」",
@@ -643,7 +644,9 @@
       "federation_role_unknown": "聯邦角色「{{role}}」不是此組織的角色",
       "columns_unknown_key": "不是欄設定：{{fields}}",
       "default_read_roles_invalid": "預設讀取角色必須是角色 ID 清單",
-      "default_read_roles_unknown": "不是此組織的角色：{{roles}}"
+      "default_read_roles_unknown": "不是此組織的角色：{{roles}}",
+      "approval_hook_remember": "記住審批（{{field}}）取 0（關閉）或 1 至 60 之間的秒數。",
+      "approval_hook_not_configured": "未配置審批鈎子（auth.approval_hook），因此沒有可記住的審批。"
     },
     "setup": {
       "admin_credentials_required": "必須提供 admin_username 及 admin_password",
@@ -1133,6 +1136,11 @@
       "role_required": "請指定用於讀取帖子的角色",
       "sign_in_required": "登入後才能使用頻道",
       "statement_required": "帖子需包含其執行的陳述式"
+    },
+    "reference_library": {
+      "collection_in_use": "資料夾或存放庫 {{collection}} 正被 {{names}} 使用",
+      "collection_not_found": "參考庫中沒有資料夾或存放庫 {{collection}}",
+      "scan_running": "{{title}} 正在掃描；請在該掃描結束後重新掃描"
     }
   }
 }

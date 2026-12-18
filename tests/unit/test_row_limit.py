@@ -145,6 +145,7 @@ def test_the_warning_names_the_limit_and_whose_it_is():
 
 def _plan(route=Route.ENGINE, limit: RowLimit | None = RowLimit(3, ROLE)) -> _pipeline._Plan:
     plan = _pipeline._Plan(
+        read_table_ids=(),
         route=route,
         sql="SELECT id FROM t LIMIT 3",
         source_id="pg",

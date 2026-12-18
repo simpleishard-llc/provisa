@@ -27,7 +27,7 @@ from dataclasses import dataclass
 
 import sqlglot.expressions as exp
 
-from provisa.compiler.params import ParamCollector
+from provisa.compiler.params import ParamCollector, ValueRead
 from provisa.compiler.sql_rewrite import _common_cast_type, _types_compatible
 from provisa.compiler.sql_types import CompilationContext, JoinMeta, TableMeta, fill_alias
 
@@ -60,9 +60,13 @@ def str_value(value: str) -> exp.Expr:
     return exp.Cast(this=exp.Literal.string(value), to=exp.DataType.build("VARCHAR"))
 
 
-def param(collector: ParamCollector, value: object) -> exp.Parameter:  # object-ok: any bound value
-    """``value`` bound as the collector's next positional parameter ($N)."""
-    placeholder = collector.add(value)
+def param(
+    collector: ParamCollector,
+    value: object,  # object-ok: any bound value
+    read: ValueRead | None = None,
+) -> exp.Parameter:
+    """``value``, as ``read`` makes it, bound as the collector's next positional parameter ($N)."""
+    placeholder = collector.add(value, read)
     return exp.Parameter(this=exp.Literal.number(int(placeholder.removeprefix("$"))))
 
 

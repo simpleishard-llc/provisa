@@ -823,6 +823,7 @@ def when_the_query_is_executed(shared_data, audit_pool):
             user_id=shared_data["user_id"],
             role_id=shared_data["role_id"],
             query_text=shared_data["query_text"],
+            language="sql",
             table_ids=shared_data["table_ids"],
             table_names=[f"src.public.{t}" for t in shared_data["table_ids"]],
             source=shared_data["source"],

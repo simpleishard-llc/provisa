@@ -96,6 +96,7 @@ function table(
     columns: [],
     writeGrants: [],
     uniqueConstraints: [],
+    computedColumns: [],
     graphqlFieldName: null,
     timeTravel: null,
     dqDataset: null,

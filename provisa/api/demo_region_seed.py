@@ -515,6 +515,27 @@ def land_refreshes(demo_directory: Path, org_id: str) -> int:
     )
 
 
+def builds_without_completion(builds: list[dict]) -> list[str]:
+    """The views a region seed's record (``builds``) holds as built whose record names no time
+    their build completed (REQ-1920): written by a bundle build from before the record held it.
+    A read of such a view from another region is refused (``query_residency.ViewAgeUnknown``)."""
+    return sorted(
+        b["mv_id"] for b in builds if b["last_refresh_at"] is not None and b.get("built_at") is None
+    )
+
+
+def require_build_times(demo: str, region: str, builds: list[dict]) -> None:
+    """Refuse by name a bundle whose seed of ``region`` records a view's build with no completion
+    time (:func:`builds_without_completion`): landed as it is, every read of that view from another
+    region is refused (release 519's demo image: retail's bundle 202612171410-43df6de53)."""
+    untimed = builds_without_completion(builds)
+    if untimed:
+        raise RuntimeError(
+            f"the {demo} demo's bundle records builds of these views kept in region {region} with "
+            f"no completion time: {', '.join(untimed)}; the bundle must be built again"
+        )
+
+
 async def adopt_seed(template_org: str, demo_directory: Path) -> bool:
     """Land the template from its bundle's region seeds, each into its region's stores, and record
     each region's builds: this node's as built for its own store, another's as it wrote them.
@@ -536,6 +557,7 @@ async def adopt_seed(template_org: str, demo_directory: Path) -> bool:
             replicas_read_from(template_seed(template_org), region, here()),
             record["replicas"],
         )
+        require_build_times(demo_of_template(template_org).name, region, record["builds"])
         dsn = f"duckdb:///{directory / _STORE}"
         await asyncio.to_thread(
             copy_tables, dsn, _REPLICAS, store.replicas_url, replicas_schema(template_org, region)

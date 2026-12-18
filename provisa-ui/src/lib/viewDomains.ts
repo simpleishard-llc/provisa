@@ -12,8 +12,11 @@
 // a VIEW preference: it narrows what is shown and nothing else. Every domain checked, or none, is
 // no narrowing.
 
+import { useRef } from "react";
 import { useDomainFilter } from "../context/DomainFilterContext";
 import { WHOLE_ORG } from "../components/admin/referenceScope";
+import { useSystemDomainsHidden } from "../components/systemDomainsHidden";
+import { isInternalDomain } from "./internalDomains";
 
 /** The domains a view is narrowed to: ``checked`` when domains are on and some but not all of
  * ``all`` are checked, else null (no narrowing). ``checked`` itself is returned, so its identity
@@ -31,7 +34,42 @@ export function viewDomainsOf(
  * it needs the narrowing rather than while rendering. */
 export function useViewDomainsRead(): () => ReadonlySet<string> | null {
   const filter = useDomainFilter();
-  return () => viewDomainsOf(filter.domains, filter.checkedDomains, filter.domainsEnabled);
+  const systemHidden = useSystemDomainsHidden();
+  // The set made without the system domains is kept while its inputs are the same, so it is as
+  // stable a refresh dependency as ``checked`` itself.
+  const kept = useRef<{ inputs: readonly unknown[]; value: ReadonlySet<string> | null } | null>(
+    null,
+  );
+  return () => {
+    const { domains, checkedDomains, domainsEnabled } = filter;
+    if (!systemHidden) return viewDomainsOf(domains, checkedDomains, domainsEnabled);
+    const inputs = [domains, checkedDomains, domainsEnabled];
+    if (kept.current === null || kept.current.inputs.some((v, i) => v !== inputs[i]))
+      kept.current = {
+        inputs,
+        value: viewDomainsWithoutSystem(domains, checkedDomains, domainsEnabled),
+      };
+    return kept.current.value;
+  };
+}
+
+/** REQ-2277 (amended 2026-12-16): the domains in view on a page that hides the system domains
+ * (systemDomainsHidden): the narrowing of ``viewDomainsOf`` over the other domains, and when that
+ * is no narrowing, every other domain, so a system domain is never in view there. Where ``all``
+ * holds no system domain it is ``viewDomainsOf``. */
+export function viewDomainsWithoutSystem(
+  all: readonly string[],
+  checked: ReadonlySet<string>,
+  enabled: boolean,
+): ReadonlySet<string> | null {
+  const shown = all.filter((d) => !isInternalDomain(d));
+  if (shown.length === all.length) return viewDomainsOf(all, checked, enabled);
+  const narrowed = viewDomainsOf(
+    shown,
+    new Set([...checked].filter((d) => !isInternalDomain(d))),
+    enabled,
+  );
+  return narrowed ?? new Set(shown);
 }
 
 /** The navbar's narrowing (viewDomainsOf), or null. */

@@ -15,6 +15,7 @@ import {
   type DomainSelectionKeys,
 } from "../lib/domainFilterKeys";
 import { getStoredJson, setStored } from "../lib/browserStorage";
+import { isInternalDomain } from "../lib/internalDomains";
 
 interface DomainFilterContextValue {
   domains: string[];
@@ -53,45 +54,50 @@ interface DomainFilterContextValue {
   setDomainMenuOpen: (open: boolean) => void;
 }
 
-// Pure merge of the persisted domain-filter state against the currently-available domains. A domain
-// that has appeared since the last visit (in `available`, absent from `known`) defaults to CHECKED —
-// so a just-created view's domain is visible without a reload. A domain the user explicitly unchecked
-// is in `known` but not `checked`, so it stays unchecked. Returns null when there is no persisted
-// state to merge (caller then checks everything).
+// Pure merge of the persisted domain-filter state against the currently-available domains.
+// A business domain that has appeared since the last visit (in `available`, absent from `known`)
+// defaults to CHECKED -- so a just-created view's domain is visible without a reload. A business
+// domain the user explicitly unchecked is in `known` but not `checked`, so it stays unchecked. With
+// no persisted state (a first visit) every business domain is checked.
+// REQ-2277 (amended 2026-12-18): a system domain (isInternalDomain) is never checked by default --
+// not on a first visit, not when first seen, not when the stored selection is restored. It is
+// checked only while it is one the user selected (`chosenSystem`).
 export function mergeCheckedDomains(
   available: string[],
   savedChecked: string[] | null,
   savedKnown: string[] | null,
-): Set<string> | null {
-  if (!savedChecked || !savedKnown) return null;
-  const restored = new Set(savedChecked.filter((d) => available.includes(d)));
-  for (const d of available) if (!savedKnown.includes(d)) restored.add(d);
+  chosenSystem: readonly string[],
+): Set<string> {
+  const business = available.filter((d) => !isInternalDomain(d));
+  const chosen = available.filter((d) => isInternalDomain(d) && chosenSystem.includes(d));
+  if (!savedChecked || !savedKnown) return new Set([...business, ...chosen]);
+  const restored = new Set(savedChecked.filter((d) => business.includes(d)));
+  for (const d of business) if (!savedKnown.includes(d)) restored.add(d);
+  for (const d of chosen) restored.add(d);
   return restored;
 }
 
-// Restore the persisted checked set, but default any domain that has appeared since the last visit
-// (e.g. a just-created view's domain, or the domain of a demo started since) to CHECKED -- otherwise
-// a new domain, absent from the saved whitelist, would stay invisible forever. A domain the user
-// explicitly unchecked is in the known set but not the checked set, so it stays unchecked. Both sets
+// Restore the persisted checked set against the available domains (mergeCheckedDomains). Both sets
 // are saved as restored: saving only the known set made a new domain "known but not checked" on the
 // next load, so it read as unchecked by the user and its tables vanished from every list.
 export function restoreCheckedDomains(available: string[], keys: DomainSelectionKeys): Set<string> {
-  try {
-    const merged = mergeCheckedDomains(
-      available,
-      getStoredJson(keys.checked),
-      getStoredJson(keys.known),
-    );
-    if (merged) {
-      setStored(keys.known, JSON.stringify(available));
-      setStored(keys.checked, JSON.stringify([...merged]));
-      return merged;
-    }
-  } catch {
-    // ignore
-  }
+  const merged = mergeCheckedDomains(
+    available,
+    getStoredJson(keys.checked),
+    getStoredJson(keys.known),
+    getStoredJson<string[]>(keys.chosenSystem) ?? [],
+  );
   setStored(keys.known, JSON.stringify(available));
-  return new Set(available);
+  setStored(keys.checked, JSON.stringify([...merged]));
+  return merged;
+}
+
+/** Record whether the user selected the system domain ``id`` (REQ-2277, amended 2026-12-18). */
+function rememberSystemChoice(keys: DomainSelectionKeys, id: string, chosen: boolean) {
+  if (!isInternalDomain(id)) return;
+  const held = getStoredJson<string[]>(keys.chosenSystem) ?? [];
+  const next = chosen ? [...new Set([...held, id])] : held.filter((d) => d !== id);
+  setStored(keys.chosenSystem, JSON.stringify(next));
 }
 
 const DomainFilterContext = createContext<DomainFilterContextValue>({
@@ -130,6 +136,7 @@ function selectionActions(
       if (next.has(id)) next.delete(id);
       else next.add(id);
       setStored(keys.checked, JSON.stringify([...next]));
+      rememberSystemChoice(keys, id, next.has(id));
       return next;
     });
   }
@@ -138,6 +145,7 @@ function selectionActions(
   // sets too.
   function ensure(id: string) {
     if (!id) return;
+    rememberSystemChoice(keys, id, true);
     setDomains((prev) => (prev.includes(id) ? prev : [...prev, id]));
     setChecked((prev) => {
       if (prev.has(id)) return prev;

@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from collections.abc import Awaitable, Callable
@@ -75,12 +76,14 @@ def _in_deployment_org(job: Callable[..., Awaitable[None]]) -> Callable[..., Awa
 
 async def _execute_sql(  # REQ-1003, REQ-1004
     sql: str, trigger_id: str, role: str, org_id: str
-) -> None:
+) -> tuple[int, float]:
     """Run a scheduled SQL trigger: one insert, update or delete of registered tables, its date
     tokens rendered as values for this run (scheduler/trigger_sql.py), through the shared
     pipeline and its write admission as the trigger's role -- in ``org_id``, the org whose model
     holds the trigger, bound for the run (a scheduled job fires with nothing bound). Failures are
-    logged and re-raised — never silently swallowed.
+    logged and re-raised — never silently swallowed. Returns the rows the statement wrote (its
+    driver's count, or the rows it returned) and the milliseconds its execution took, the engine
+    time of the run (REQ-2054 TRIGGER LOAD).
     """
     import sqlglot
 
@@ -104,6 +107,7 @@ async def _execute_sql(  # REQ-1003, REQ-1004
 
             # The node's own work: the trigger's role with the node's region derived role.
             role = service_acting_role(state, role)
+            executing = time.perf_counter()
             if call is not None:
                 from provisa.pgwire.client_statement import ClientStatement
                 from provisa.pgwire.function_call import maybe_invoke_registered_function
@@ -120,13 +124,17 @@ async def _execute_sql(  # REQ-1003, REQ-1004
                     )
             else:
                 plan = await _govern_and_route(rendered, role)
+                executing = time.perf_counter()
                 result = await _execute_plan(plan)
+            engine_ms = (time.perf_counter() - executing) * 1000.0
     except Exception:
         logger.exception("Trigger %s: scheduled SQL failed: %s", trigger_id, rendered)
         raise
     finally:
         reset_current_org(token)
-    logger.info("Trigger %s: scheduled SQL executed (%d rows)", trigger_id, len(result.rows))
+    rows = result.rowcount if result.rowcount is not None else len(result.rows)
+    logger.info("Trigger %s: scheduled SQL executed (%d rows)", trigger_id, rows)
+    return rows, engine_ms
 
 
 @_in_deployment_org
@@ -172,6 +180,9 @@ async def compact_otel_signals() -> None:  # REQ-302, REQ-303
             "compact_otel: no S3 credentials configured — skipping (native tier has no object store)."
         )
         return
+    from provisa.security.redaction import note_live_credential
+
+    note_live_credential("env:PROVISA_OTEL_S3_SECRET_KEY", secret_key, platform=True)
 
     s3_endpoint = state.otel_s3_endpoint  # REQ-1913: the resolved setting `otel.s3_endpoint`
     otel_bucket = os.environ.get("PROVISA_OTEL_BUCKET", "provisa-otel")
@@ -1116,6 +1127,7 @@ def _add_trigger_jobs(scheduler: Any, triggers: list[ScheduledTrigger], org_id: 
     """One job per scheduled trigger, each run through ``trigger_runs.run_trigger`` and recorded.
     A trigger on a table has no job: its table's change or event fires it (REQ-2054)."""
     from provisa.core.repositories.scheduled_trigger import _values
+    from provisa.scheduler.executor import TRIGGER_JOB_PREFIX
 
     for trigger in triggers:
         if trigger.cron is None:
@@ -1127,7 +1139,7 @@ def _add_trigger_jobs(scheduler: Any, triggers: list[ScheduledTrigger], org_id: 
             trigger=cron,
             args=[_values(trigger), org_id],
             id=job_id,
-            name=f"trigger:{trigger.id}",
+            name=f"{TRIGGER_JOB_PREFIX}{trigger.id}",
             replace_existing=True,
         )
         logger.info("Scheduled trigger %s: %s", job_id, trigger.cron)
@@ -1135,9 +1147,10 @@ def _add_trigger_jobs(scheduler: Any, triggers: list[ScheduledTrigger], org_id: 
 
 async def _run_scheduled(trigger: dict, org_id: str) -> None:  # REQ-1003, REQ-2054
     """A scheduled trigger's run: given its declared arguments, recorded."""
+    from provisa.scheduler.executor import due_at
     from provisa.scheduler.trigger_runs import run_trigger
 
-    await run_trigger(trigger, org_id, given=dict(trigger["args"]), fired_by=None)
+    await run_trigger(trigger, org_id, given=dict(trigger["args"]), fired_by=None, due_at=due_at())
 
 
 #: REQ-2282 states no cycle cadence and the org's text scan settings hold none (only placement and

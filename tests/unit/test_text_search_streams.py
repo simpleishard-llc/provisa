@@ -162,6 +162,11 @@ def databases(monkeypatch) -> Databases:
 
     monkeypatch.setattr(scope, "load_targets", load_targets)
     monkeypatch.setattr(text_runtime, "declared_keys", declared_keys)
+
+    async def no_library(_conn: Any) -> dict[str, dict[str, int]]:
+        return {}
+
+    monkeypatch.setattr(text_runtime, "library_tables", no_library)
     monkeypatch.setattr(text_runtime, "companion_store", lambda state: None)
     monkeypatch.setattr(column_state, "column_state", lambda gov, tid, col: "plain")
     monkeypatch.setattr(catalog_commands, "_role_governance", lambda state, role: None)

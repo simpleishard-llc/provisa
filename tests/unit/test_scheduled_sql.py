@@ -135,6 +135,7 @@ async def test_execute_sql_substitutes_and_routes(monkeypatch):
 
     class _Result:
         rows = [(1,)]
+        rowcount = None
 
     async def _fake_govern(sql, role_id):
         captured["sql"] = sql
@@ -175,7 +176,7 @@ async def test_a_command_call_runs_through_the_command_executor_as_the_role_audi
 
     async def _invoke(statement, role_id, state):
         seen.update(sql=statement.text, role=role_id, identity=current_audit_identity())
-        return SimpleNamespace(rows=[{"rows_affected": 2}])
+        return SimpleNamespace(rows=[{"rows_affected": 2}], rowcount=None)  # a QueryResult
 
     async def _never(*_a, **_k):
         raise AssertionError("a command call is not governed as a statement")
@@ -209,6 +210,7 @@ async def test_a_scheduled_row_write_is_audited_as_the_trigger(monkeypatch):
 
     class _Result:
         rows: list = []
+        rowcount = None
 
     async def _execute(plan):
         return _Result()

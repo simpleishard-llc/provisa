@@ -338,8 +338,19 @@ async def test_a_worker_that_loses_the_channel_drops_its_copies_and_reads_rows_u
     lost = [r for r in caplog.records if "graph-session channel lost" in r.getMessage()]
     assert len(lost) == 1 and lost[0].levelno == logging.WARNING
 
+    joined = sessions._joined
+    logged_when_joined: list[bool] = []
+
+    def joining() -> None:
+        # Whoever sees ``connected`` turn true must already find the reconnection logged: the
+        # log line is written before the worker counts itself connected, not after.
+        logged_when_joined.append(any("heard again" in r.getMessage() for r in caplog.records))
+        joined()
+
+    monkeypatch.setattr(sessions, "_joined", joining)
     monkeypatch.delattr(sessions, "_connect")
     _until(lambda: sessions.connected)
+    assert logged_when_joined == [True]
     assert any("heard again" in r.getMessage() for r in caplog.records)
     assert (await _read(one))[0] == {"t1", "t8"}
     assert _copy(one) is not None, "copies are kept again once it reconnects"

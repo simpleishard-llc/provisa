@@ -48,6 +48,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     MetaData,
@@ -1557,6 +1558,9 @@ lineage_edges = Table(
     Column("source_column_name", Text),
     Column("target_table_id", Integer),
     Column("target_column_name", Text),
+    # REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): the target is the source passed through
+    # unchanged (provisa.lineage.edges.fold).
+    Column("passthrough", Boolean, nullable=False, server_default=false()),
     CheckConstraint("via_kind IN ('view', 'command')", name="lineage_edges_via_kind_check"),
 )
 
@@ -2885,6 +2889,34 @@ trigger_runs = Table(
     Column("fired_by", Text),
 )
 
+# REQ-2054 (amended 2026-12-16, TRIGGER LOAD): one row per trigger run, read by the admin load view
+# (provisa/scheduler/trigger_load.py) from any worker: when it was due and started (so how long it
+# waited), how long it ran, the CPU of the worker thread it ran on, the rows it wrote and the time
+# the engine spent on it (None for a run with no engine statement: a webhook, a skipped run), how
+# it ended (succeeded | refused | failed | skipped), and the trigger's owner. A run is also sent as
+# a span and metrics through the telemetry pipeline (trigger_runs.run_trigger). Rows older than
+# trigger_load.RETENTION are pruned on each write. V1: schema-defined, no migration.
+trigger_run_log = Table(
+    "trigger_run_log",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("trigger_id", Text, nullable=False),
+    Column("owner_kind", Text, nullable=False),  # hand | mv | bot
+    Column("owner_id", Text),  # the owning MV's or bot's id; None for a trigger made by hand
+    Column("fired_by", Text),
+    Column("due_at", DateTime(timezone=True), nullable=False),
+    Column("started_at", DateTime(timezone=True), nullable=False),
+    Column("wait_ms", Float, nullable=False),
+    Column("duration_ms", Float, nullable=False),
+    Column("cpu_ms", Float, nullable=False),
+    Column("rows", BigInteger),
+    Column("engine_ms", Float),
+    Column("outcome", Text, nullable=False),
+    Column("error", Text),
+    Index("trigger_run_log_started", "started_at"),
+    Index("trigger_run_log_trigger_started", "trigger_id", "started_at"),
+)
+
 # REQ-2282: the embedding of each natural_language column as a job: whether it is paused, a refresh
 # asked for and not started, when its last refresh finished and what it added, changed and removed,
 # and why its last one stopped short. Its counts and model are the materialization store's record
@@ -3170,12 +3202,44 @@ code_source_vectors = Table(
 # (proposed or kept) and domains (a list, or "*" for the whole org, as a glossary term's). A
 # document's content is held as its passages; each domain's sections table made from them is
 # searched by its natural_language companion embeddings (REQ-2282).
+# REQ-2389: a folder or a GitHub repository the library reads, each matching file one library
+# document (reference_documents.collection_id). A folder is a root under a files source's directory,
+# read with that source's sign-in; a repository is its address, the branch or tag read (null: its
+# default branch) and a secret reference to its token. A rescan adds new files, re-indexes changed
+# ones and retires missing ones; a repository's rereads only the files changed since last_commit.
+reference_collections = Table(
+    "reference_collections",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("title", Text, nullable=False),
+    Column("source_kind", Text, nullable=False),  # folder | github
+    Column("source_id", Text, nullable=True),  # a folder's files source
+    Column("root", Text, nullable=False),  # a folder's path under its source; a repository's URL
+    Column("ref", Text, nullable=True),  # a repository's branch or tag
+    Column("token", Text, nullable=True),  # a repository's token, a secret reference
+    Column("glob", Text, nullable=False),
+    Column("exclude_dirs", JSON, nullable=False, default=list, server_default="[]"),
+    Column("domains", JSON, nullable=False, default=list, server_default="[]"),
+    Column("last_commit", Text, nullable=True),
+    Column("added_by", Text, nullable=True),
+    Column("added_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("scan_status", Text, nullable=False, server_default="scanning"),  # scanning|ready|failed
+    Column("scan_error", Text, nullable=True),
+    Column("scan_launch", Text, nullable=True),
+    Column("scan_progress_at", DateTime(timezone=True), nullable=True),
+    Column("scanned_at", DateTime(timezone=True), nullable=True),
+    # none_as_null: a collection not yet scanned (None) is SQL NULL, never the JSON value null.
+    Column("scan_report", JSON(none_as_null=True), nullable=True),
+    Column("tenant_id", Uuid),
+    CheckConstraint("source_kind IN ('folder', 'github')", name="reference_collections_kind_check"),
+)
+
 reference_documents = Table(
     "reference_documents",
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
     Column("title", Text, nullable=False),
-    Column("source_kind", Text, nullable=False),  # file | url
+    Column("source_kind", Text, nullable=False),  # file | url | folder | github
     Column("source", Text, nullable=False),  # the file's name, or the URL
     Column("media_type", Text, nullable=False),
     Column("content_sha256", Text, nullable=False),
@@ -3199,8 +3263,26 @@ reference_documents = Table(
     Column("pending_content", LargeBinary, nullable=True),
     # Why terms were not looked for once it was ready (no term-finding model), else null.
     Column("terms_note", Text, nullable=True),
+    # REQ-2185 (amended 2026-12-18): a document written in Provisa, its Markdown as written, the
+    # text its editor opens; null for one uploaded, fetched or read from a folder or repository,
+    # which is not edited in place. It is read and indexed as an uploaded <title>.md file.
+    Column("markdown", Text, nullable=True),
+    # REQ-2389: a file of a folder or repository (reference_collections): the collection, the
+    # file's path in it, and the stamp it was read at (a repository's blob sha; a folder's file
+    # version), so a rescan reads again only a file whose stamp moved.
+    Column(
+        "collection_id",
+        Integer,
+        ForeignKey("reference_collections.id", ondelete="CASCADE"),
+        nullable=True,
+    ),
+    Column("member_path", Text, nullable=True),
+    Column("member_stamp", Text, nullable=True),
     Column("tenant_id", Uuid),
-    CheckConstraint("source_kind IN ('file', 'url')", name="reference_documents_kind_check"),
+    CheckConstraint(
+        "source_kind IN ('file', 'url', 'folder', 'github')", name="reference_documents_kind_check"
+    ),
+    UniqueConstraint("collection_id", "member_path"),
     CheckConstraint("status IN ('proposed', 'kept')", name="reference_documents_status_check"),
 )
 

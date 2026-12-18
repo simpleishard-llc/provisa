@@ -65,7 +65,10 @@ def _checks(monkeypatch):
     async def _check(_state, _role, query):
         checked.append(query)
         if query == _BAD:
-            return cypher_check.GraphRead("Unexpected token ',' at pos 21", {})
+            # The Cypher parser's own wording (provisa/cypher/parser.py): an invented "Unexpected
+            # token ','" puts a value after the credential word "token", which redaction hides
+            # (REQ-2087) from the text sent to the model.
+            return cypher_check.GraphRead("Invalid input ',' at pos 21", {})
         return cypher_check.GraphRead(None, {"o": "node", "c": "node", "r": "edge"})
 
     monkeypatch.setattr(cypher_check, "check_graph_read", _check)
@@ -87,7 +90,7 @@ async def test_a_statement_that_does_not_run_never_reaches_the_page(monkeypatch,
     second_call = holder["client"].messages.calls[1]
     refused = second_call["messages"][-1]["content"][0]
     assert refused["tool_use_id"] == "t1" and refused["is_error"] is True
-    assert "Unexpected token ','" in refused["content"]
+    assert "Invalid input ',' at pos 21" in refused["content"]
     # The corrected one is what the browser is asked to run.
     paused = next(e for e in events if e["type"] == "awaiting_client_tools")
     assert [c["input"]["state"]["query"] for c in paused["pending"]] == [_GOOD]

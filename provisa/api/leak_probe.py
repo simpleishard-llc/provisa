@@ -113,7 +113,7 @@ def _link(holder: Any, held: Any) -> str:
 
 def holders(target: Any, depth: int = 16, ignore: tuple[Any, ...] = ()) -> list[str]:
     """The shortest chain of objects keeping ``target`` alive, nearest first: up to a module, a
-    frame, or the last one found, then what is held from where the collector does not see.
+    running frame, or the last one found, then what is held from where the collector does not see.
     ``ignore``: the caller's own containers of it."""
     walked, held_by, rooted = _walk(target, depth, ignore)
     chain, place = [], len(walked) - 1
@@ -133,7 +133,10 @@ def _walk(
     target: Any, depth: int, ignore: tuple[Any, ...]
 ) -> tuple[list[Any], dict[int, int], bool]:
     """What refers to ``target``, nearest first, each with the place of what it holds; and whether
-    the last of them is a module or a frame, where the walk ends."""
+    the last of them is a module or a running frame, where the walk ends. A frame whose function
+    has returned is held by something else, a traceback kept with its exception for one, and the
+    walk goes on to that: ended there, it told a returned request's frame as the holder."""
+    running = _running_frames()
     walked: list[Any] = [target]  # kept alive, so no id below is reused during the walk
     held_by: dict[int, int] = {}
     place = {id(target): 0}
@@ -153,14 +156,22 @@ def _walk(
             place[id(holder)] = len(walked)
             held_by[len(walked)] = of
             walked.append(holder)
-            if isinstance(holder, types.FrameType) or (
-                isinstance(holder, dict) and "__spec__" in holder
-            ):
+            if id(holder) in running or (isinstance(holder, dict) and "__spec__" in holder):
                 return walked, held_by, True
         front = walked[begun:]
         if not front:
             break
     return walked, held_by, False
+
+
+def _running_frames() -> set[int]:
+    """The ids of the frames some thread is running now, each thread's callers included."""
+    running: set[int] = set()
+    for frame in sys._current_frames().values():  # noqa: SLF001 - the interpreter's own frames
+        while frame is not None:
+            running.add(id(frame))
+            frame = frame.f_back
+    return running
 
 
 def _held_unseen(walked: list[Any], most: int = 12) -> list[str]:
@@ -201,30 +212,54 @@ def _mark(marked: set[int]) -> dict[str, Any]:
     return {"marked": len(marked)}
 
 
-def _grown(marked: set[int]) -> dict[str, Any]:
+def _named_type(o: Any) -> str:
+    return f"{type(o).__module__}.{type(o).__qualname__}"
+
+
+def _grown(marked: set[int], of_type: str | None = None) -> dict[str, Any]:
     """The objects there are now and were not when they were ``marked``: how many of each type, and
-    what holds an even sample of them. One at the address of a marked object freed since is not told
-    from it, so the counts are a little low. Before any :func:`_mark` nothing is grown: counted, every
-    object of the process was, and a sample of the whole heap walked to its holders took minutes of
-    a long process (run 49416069028)."""
+    what holds an even sample of them, of ``of_type`` only when it is given (``builtins.list``), each
+    chain then told whole, nearest first. One at the address of a marked object freed since is not
+    told from it, so the counts are a little low. Before any :func:`_mark` nothing is grown:
+    counted, every object of the process was, and a sample of the whole heap walked to its holders
+    took minutes of a long process (run 49416069028)."""
     if not marked:
         return {"types": {}, "held_by": {}}
     gc.collect()
     every = gc.get_objects()
     new = [o for o in every if id(o) not in marked]
-    by_type = collections.Counter(f"{type(o).__module__}.{type(o).__qualname__}" for o in new)
-    sample = new[:: max(1, len(new) // _TRACED)][:_TRACED]
+    by_type = collections.Counter(map(_named_type, new))
+    traced = new if of_type is None else [o for o in new if _named_type(o) == of_type]
+    sample = traced[:: max(1, len(traced) // _TRACED)][:_TRACED]
     ends = collections.Counter(
-        " < ".join(holders(o, ignore=(every, new, sample))[-5:]) for o in sample
+        " < ".join(chain if of_type else chain[-5:])
+        for chain in (holders(o, ignore=(every, new, traced, sample)) for o in sample)
     )
     return {"types": dict(by_type.most_common(12)), "held_by": dict(ends.most_common())}
 
 
+#: How many types :func:`_counted` answers, the most numerous first.
+_COUNTED = 60
+
+
+def _counted(_marked: set[int]) -> dict[str, Any]:
+    """How many objects of each type there are now, the most numerous :data:`_COUNTED`: two counts
+    taken apart say what grew between them, with no walk to the holders, which a long process
+    takes minutes over (:func:`_grown`)."""
+    gc.collect()
+    by_type = collections.Counter(map(_named_type, gc.get_objects()))
+    return {"types": dict(by_type.most_common(_COUNTED))}
+
+
 def _runtimes() -> dict[str, Any]:
     """The org runtimes this process serves, and the ones it keeps though it serves them no more,
-    each with the objects that keep it (:func:`holders`); and what a full collection costs, which
-    stops every thread: its seconds, and how many objects it walks."""
+    each with the objects that keep it (:func:`holders`); how many governed models it keeps that
+    are in force on none of them, and what keeps the oldest; and what a full collection costs,
+    which stops every thread: its seconds, and how many objects it walks; and how many builds'
+    after-answer passes have not ended, whose work is the model's in force and not yet made."""
+    from provisa.api import build_after_answer
     from provisa.api.app import state
+    from provisa.api.governed_model import GovernedModel
     from provisa.api.org_runtime import OrgRuntime
 
     # What the process froze once it was ready (app_startup) is walked too: it may be what holds.
@@ -236,14 +271,20 @@ def _runtimes() -> dict[str, Any]:
     served = {id(rt) for rt in state.org_registry.every_runtime()}
     every = [o for o in gc.get_objects() if type(o) is OrgRuntime]
     kept = [rt for rt in every if id(rt) not in served]
+    in_force = {id(rt.served_model) for rt in every}
+    models = [o for o in gc.get_objects() if type(o) is GovernedModel]
+    old = sorted((m for m in models if id(m) not in in_force), key=lambda m: m.serial)
     return {
         "served": sorted(f"{rt.org_id}/{rt.env}" for rt in every if id(rt) in served),
         "kept": [
             {"org": f"{rt.org_id}/{rt.env}", "held_by": holders(rt, ignore=(every, kept))}
             for rt in kept
         ],
+        "old_models": len(old),
+        "oldest_model_held_by": holders(old[0], ignore=(every, kept, models, old)) if old else [],
         "collection_s": took,
         "objects": len(gc.get_objects()),
+        "after_answer_passes": build_after_answer.pending(),
     }
 
 
@@ -270,14 +311,19 @@ def mount(app: Any) -> None:
         stacks: bool = False,
         hold: bool = False,
         runtimes: bool = False,
-        objects: Literal["mark", "grown"] | None = None,
+        objects: Literal["mark", "grown", "count"] | None = None,
+        of_type: str | None = None,
     ) -> dict[str, Any]:
         if stacks:
             # What each thread is doing, without a snapshot: the next growth reading still
             # compares against the last one.
             return {"stacks": _thread_stacks()}
         if objects is not None:
-            read = _mark if objects == "mark" else _grown
+            if objects == "grown":
+                return await asyncio.get_running_loop().run_in_executor(
+                    worker, _grown, marked, of_type
+                )
+            read = _mark if objects == "mark" else _counted
             return await asyncio.get_running_loop().run_in_executor(worker, read, marked)
         if runtimes:
             return await asyncio.get_running_loop().run_in_executor(worker, _runtimes)

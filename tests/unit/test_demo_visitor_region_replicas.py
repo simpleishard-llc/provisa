@@ -14,7 +14,7 @@ table, and only the table's home region builds it; the tier runs no node of a he
 on cloud.provisa.dev retail's access and erasure steps waited for a build nobody ran (2026-12-13).
 The headless region's seeding node builds them, and a bundle without them is refused by name."""
 
-# Requirements: REQ-2006, REQ-2068, REQ-1921
+# Requirements: REQ-2006, REQ-2068, REQ-1921, REQ-1920
 
 from __future__ import annotations
 
@@ -170,3 +170,54 @@ def test_only_a_tables_own_replica_counts_as_its_landing():
     reads must not stand for the table's own."""
     rows = [_row("customers", ""), _row("customers", "us"), _row("orders", None)]
     assert demo_region_seed._tables_own(rows) == [rows[0], rows[2]]
+
+
+def _build(mv_id: str, **times: str) -> dict:
+    return {"mv_id": mv_id, "region": "eu", "status": "fresh", **times}
+
+
+async def test_a_seed_whose_view_builds_have_no_completion_time_is_refused_by_name(
+    tmp_path, monkeypatch
+):
+    """REQ-1920: a read of a view another region keeps names when its build completed, by that
+    region's record. Retail's bundle 202612171410-43df6de53 was built before the record held that
+    time: its eu builds carried none, were landed as they were, and every read of
+    view_eu_customers_pseudonymised from us was refused (release 519's demo image dry run)."""
+    config = _config("retail", monkeypatch)
+    store = demo_region_seed.RegionStore("eu", "duckdb:///r", "duckdb:///v", "duckdb:///s")
+
+    async def _stores(_org):
+        return [store]
+
+    monkeypatch.setattr(demo_region_seed, "org_region_stores", _stores)
+    monkeypatch.setattr(demo_region_seed, "here", lambda: "us")
+    monkeypatch.setattr("provisa.api.demo_templates.template_seed", lambda _org: config)
+    monkeypatch.setattr(
+        "provisa.api.demo_templates.demo_of_template",
+        lambda _org: type("Demo", (), {"name": "retail"})(),
+    )
+    copied: list = []
+    monkeypatch.setattr(demo_region_seed, "copy_tables", lambda *a: copied.append(a))
+    seed = demo_region_seed.seed_dir(tmp_path, "eu")
+    seed.mkdir(parents=True)
+    replicas = [
+        _row(t, r) for t in ("customers", "orders", "staff", "outbound_mail") for r in ("", "us")
+    ]
+    at = "2026-12-17 14:12:05.221831+00:00"
+    builds = [_build("view-views.view_eu_customers_pseudonymised", last_refresh_at=at)]
+    (seed / "record.json").write_text(json.dumps({"replicas": replicas, "builds": builds}))
+    with pytest.raises(
+        RuntimeError, match=r"view-views\.view_eu_customers_pseudonymised.*built again"
+    ):
+        await demo_region_seed.adopt_seed("sbxtplretail", tmp_path)
+    assert copied == []
+
+
+def test_a_build_recorded_with_its_completion_time_or_never_built_is_taken():
+    at = "2026-12-17 14:12:05+00:00"
+    builds = [
+        _build("view-views.a", last_refresh_at=at, built_at=at),
+        _build("view-views.b", last_refresh_at=None, built_at=None),
+    ]
+    assert demo_region_seed.builds_without_completion(builds) == []
+    demo_region_seed.require_build_times("retail", "eu", builds)

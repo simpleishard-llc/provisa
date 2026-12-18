@@ -192,6 +192,16 @@ Vier Rechte regeln die Umgebungen selbst.
 
 Die Prüfung findet dort statt, wo die Umgebung gewählt wird, bevor irgendeine Route erreicht ist. Weil die Umgebung in der Middleware gebunden wird, deckt eine Prüfung HTTP, GraphQL, SQL und die Wire-Protokolle zugleich ab. Eine Anmeldung, die in der genannten Umgebung keine Rolle hält, wird dort abgewiesen, sodass Sie in die Umgebungen wechseln können, in denen Sie zugewiesen sind.
 
+### Welche Umgebung eine Sitzung bedient {: #which-environment-a-session-is-served-by }
+
+Eine HTTP-Anfrage benennt ihre Umgebung im Header `x-provisa-env`. pgwire, Bolt, Flight SQL, gRPC und MCP tragen keinen solchen Header. Für eine Sitzung auf einem von ihnen wählt Provisa die Umgebung genau so wie für eine HTTP-Anfrage ohne den Header.
+
+1. Provisa bedient ein persönliches Zugriffstoken aus der Umgebung, in der das Token ausgestellt wurde.
+2. Ohne ein solches Token bedient Provisa ein Mitglied, das an eine Umgebung gebunden ist (einen Sandbox-Besucher), aus dieser Umgebung.
+3. Alle anderen erhalten `prod`.
+
+Provisa baut die Laufzeit dieser Umgebung für die Sitzung auf, und jede Anweisung, die die Sitzung ausführt, liest das Modell dieser Umgebung. Existiert die Umgebung nicht mehr oder ist sie abgelaufen, lehnt Provisa die Anmeldung ab. Es weicht nie auf `prod` aus.
+
 ### Die Autorität der Umgebungseigentümerin {: #environment-owner-authority }
 
 In einer Umgebung, die Sie selbst angelegt haben, halten Sie die Fähigkeiten der Rolle Developer, unabhängig davon, welche Rollen Ihnen dort zugewiesen sind, abzüglich `usage`. So können Sie das Modell in Ihrem eigenen Branch bauen. Abfragen, Schreiben und vollständige Ergebnisse ergeben sich nur aus den Rollen, die Ihnen in dieser Umgebung zugewiesen sind.

@@ -268,6 +268,7 @@
     "ingest": {
       "engine_unavailable": "Keine Engine für Ingest-Quelle '{{source_id}}' verfügbar",
       "invalid_json": "Anfragetext muss gültiges JSON sein",
+      "item_not_object": "Element {{position}} der Anfrage ist kein JSON-Objekt; es wurde kein Ereignis gespeichert",
       "source_not_found": "Ingest-Quelle '{{source_id}}' nicht gefunden",
       "table_not_found": "Ingest-Tabelle '{{table}}' für Quelle '{{source_id}}' nicht gefunden"
     },
@@ -611,7 +612,7 @@
       "name_refused": "{{name}} ist kein Name innerhalb der Secrets dieser Organisation in {{service}}: Ein Name ist relativ zur Organisation und kann sie nicht verlassen",
       "name_too_long": "{{name}} ist als Name zu lang: Mit dem Präfix dieser Organisation sind es {{length}} Zeichen, und {{service}} lässt höchstens {{limit}} zu",
       "org_not_found": "Organisation '{{org_id}}' nicht gefunden",
-      "still_referenced": "{{secret}} wird noch von {{count}} gespeicherten Wert(en) in dieser Organisation genannt. Ändern oder entfernen Sie jeden davon und löschen Sie es dann erneut."
+      "still_referenced": "{{name}} wird noch von {{count}} gespeicherten Wert(en) in dieser Organisation genannt. Ändern oder entfernen Sie jeden davon und löschen Sie es dann erneut."
     },
     "security": {
       "unknown_mode": "unbekannter Sicherheitsmodus '{{mode}}'",
@@ -643,7 +644,9 @@
       "federation_role_unknown": "Die Federation-Rolle „{{role}}“ ist keine Rolle dieser Organisation",
       "columns_unknown_key": "Keine Spalteneinstellung: {{fields}}",
       "default_read_roles_invalid": "Standard-Leserollen müssen eine Liste von Rollen-IDs sein",
-      "default_read_roles_unknown": "Keine Rolle dieser Organisation: {{roles}}"
+      "default_read_roles_unknown": "Keine Rolle dieser Organisation: {{roles}}",
+      "approval_hook_remember": "Gemerkte Genehmigungen ({{field}}) nehmen 0 (aus) oder eine Anzahl Sekunden von 1 bis 60.",
+      "approval_hook_not_configured": "Es ist kein Genehmigungs-Hook konfiguriert (auth.approval_hook), daher gibt es keine Genehmigungen zu merken."
     },
     "setup": {
       "admin_credentials_required": "admin_username und admin_password erforderlich",
@@ -1133,6 +1136,11 @@
       "role_required": "Nennen Sie die Rolle, mit der die Beiträge gelesen werden",
       "sign_in_required": "Melden Sie sich an, um Kanäle zu nutzen",
       "statement_required": "Ein Beitrag enthält die ausgeführte Anweisung"
+    },
+    "reference_library": {
+      "collection_in_use": "Ordner oder Repository {{collection}} wird von {{names}} verwendet",
+      "collection_not_found": "Die Referenzbibliothek enthält keinen Ordner und kein Repository {{collection}}",
+      "scan_running": "{{title}} wird gerade gescannt; scannen Sie es erneut, sobald dieser Scan beendet ist"
     }
   }
 }

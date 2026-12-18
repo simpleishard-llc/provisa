@@ -81,6 +81,7 @@ PORTS = {
     "otlp": 24318,
     "trino": 28080,
     "clickhouse": 28623,
+    "clickhouse_native": 9000,  # config.yaml's native_port (issue #432)
     "mongodb": 27317,
     "neo4j_http": 27974,
 }
@@ -152,6 +153,7 @@ def server_env(
         "PROVISA_BENCH_POSTGRESQL_PORT": str(PORTS["postgresql"]),
         "PROVISA_BENCH_CLICKHOUSE_HOST": h,
         "PROVISA_BENCH_CLICKHOUSE_PORT": str(PORTS["clickhouse"]),
+        "PROVISA_BENCH_CLICKHOUSE_NATIVE_PORT": str(PORTS["clickhouse_native"]),
         "PROVISA_BENCH_MONGO_HOST": h,
         "PROVISA_BENCH_MONGO_PORT": str(PORTS["mongodb"]),
         "PROVISA_BENCH_NEO4J_HOST": h,

@@ -16,7 +16,7 @@ Domain-scoped, per-role column filtering (REQ-008, REQ-021).
 
 # Requirements: REQ-007, REQ-008, REQ-010, REQ-021, REQ-032, REQ-033, REQ-034, REQ-036, REQ-037, REQ-039, REQ-133, REQ-134, REQ-154, REQ-155, REQ-156, REQ-157, REQ-194, REQ-196, REQ-197, REQ-200, REQ-201, REQ-202, REQ-205, REQ-206, REQ-207, REQ-209, REQ-210, REQ-212, REQ-213, REQ-218, REQ-219, REQ-221, REQ-253, REQ-258, REQ-259, REQ-260, REQ-363, REQ-1614
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any, cast
 
@@ -49,6 +49,7 @@ from provisa.compiler.naming import (
     hasura_convention_of,
     hasura_pk_constraint,
     custom_root_field,
+    HasuraTableNames,
     hasura_served_names,
     postgraphile_served,
     root_field_variant,
@@ -232,9 +233,7 @@ def _build_visible_tables(  # REQ-008, REQ-039, REQ-363
                 for name in col_meta
             ]
 
-        table_conv = table.get("gql_naming_convention")
-        source_conv = table.get("source_gql_naming_convention")
-        resolved_conv = table_conv or source_conv or None
+        resolved_conv = table_convention(table)
 
         # Resolve relay_pagination: table → source → global (None = inherit)
         table_relay = table.get("relay_pagination")
@@ -369,6 +368,73 @@ def _served_as_text(
             )
 
 
+@dataclass(frozen=True)
+class ServedTable:  # REQ-194, REQ-471
+    """What a table's served field name is made from: its row's domain, stored name, alias,
+    schema and Hasura custom root fields, and its GraphQL convention (the table's, else its
+    source's, else None for the active one: :func:`table_convention`)."""
+
+    domain_id: str
+    table_name: str
+    alias: str | None
+    schema_name: str
+    root_fields: Mapping[str, str]
+    convention: str | None
+
+
+@dataclass(frozen=True)
+class ServedName:  # REQ-194, REQ-471
+    """A table's GraphQL field name, the same without its domain's prefix, and, for a
+    Hasura-preset table, every name Hasura gives it."""
+
+    field: str
+    unprefixed: str
+    hasura: HasuraTableNames | None
+
+
+def table_convention(row: Mapping[str, Any]) -> str | None:  # REQ-195, REQ-416
+    """The GraphQL convention a registered table's row is served in: its own, else its
+    source's (``source_gql_naming_convention``), else None for the org's active one."""
+    return row.get("gql_naming_convention") or row.get("source_gql_naming_convention") or None
+
+
+def served_field_name(  # REQ-154, REQ-155, REQ-194, REQ-471, REQ-2163
+    table: ServedTable,
+    naming_rules: list[dict],
+    domain_prefix: bool,
+    domain_alias_map: Mapping[str, str],
+) -> ServedName:
+    """The field name the schema build serves ``table`` under, the one rule every reader of a
+    table's served name follows (_assign_names, compiler.context._field_names): its alias, else
+    its name under the org's naming rules without its domain's prefix, in its convention; a
+    Hasura-preset table as Hasura names it, never domain-prefixed (REQ-194, amended 2026-11-29);
+    a system schema's under its own prefix (REQ-2163); any other under its domain's alias or SQL
+    name where domains are prefixed."""
+    domain_snake = domain_to_sql_name(table.domain_id)
+    dp = f"{domain_snake}__"
+    base = table.table_name
+    if not table.alias and domain_prefix and base.lower().startswith(dp):
+        base = base[len(dp) :]
+    convention = table.convention or active_gql_convention()
+    name = generate_name(base, naming_rules, alias=table.alias, convention=convention)
+    system = table.domain_id in SYSTEM_SCHEMA_GQL_PREFIX
+    if not system and hasura_convention_of(convention) is not None:
+        # An imported app's queries run unchanged: its custom root fields as Hasura set them.
+        hasura = hasura_served_names(
+            convention,
+            base,
+            naming_rules,
+            table.alias,
+            schema=table.schema_name,
+            root_fields=table.root_fields,
+        )
+        return ServedName(hasura.select, hasura.select, hasura)
+    if system:
+        return ServedName(system_schema_names(table.domain_id, name)[0], name, None)
+    prefix = (domain_alias_map.get(table.domain_id) or domain_snake) if domain_prefix else ""
+    return ServedName(f"{prefix}__{name}" if prefix else name, name, None)
+
+
 def _assign_names(  # REQ-154, REQ-155, REQ-194, REQ-195, REQ-411, REQ-412, REQ-416
     tables: list[_TableInfo],
     naming_rules: list[dict],
@@ -405,41 +471,27 @@ def _assign_names(  # REQ-154, REQ-155, REQ-194, REQ-195, REQ-411, REQ-412, REQ-
             naming_rules,
         )
         for t in group:
-            base_table_name = _strip(t.table_name) if not t.alias else t.table_name
             convention = t.gql_convention_override or active_gql_convention()
-            t.field_name = generate_name(
-                base_table_name, naming_rules, alias=t.alias, convention=convention
+            served = served_field_name(
+                ServedTable(
+                    domain_id, t.table_name, t.alias, t.schema_name, t.root_fields, convention
+                ),
+                naming_rules,
+                domain_prefix,
+                domain_alias_map or {},
             )
+            t.field_name = served.field
             if domain_id not in SYSTEM_SCHEMA_GQL_PREFIX:
                 t.hasura = hasura_convention_of(convention)
             t.postgraphile = postgraphile_served(convention, domain_id)  # REQ-2398
-            if t.hasura is not None:
-                # REQ-194 (amended 2026-11-29): a Hasura-preset table is named as Hasura names it,
-                # its custom root fields as Hasura set them, and takes no domain prefix whatever
-                # domain_prefix says: an imported app's queries run unchanged.
-                served = hasura_served_names(
-                    convention,
-                    base_table_name,
-                    naming_rules,
-                    t.alias,
-                    schema=t.schema_name,
-                    root_fields=t.root_fields,
-                )
-                t.field_name, t.type_name = served.select, served.type
-                t.hasura_constraint = served.constraint
+            if served.hasura is not None:
+                t.type_name = served.hasura.type
+                t.hasura_constraint = served.hasura.constraint
             elif domain_id in SYSTEM_SCHEMA_GQL_PREFIX:
-                # REQ-2163: a system schema's names carry its own prefix, domains prefixed or not.
-                t.field_name, t.type_name = system_schema_names(domain_id, t.field_name)
-            elif domain_prefix:
-                alias = (domain_alias_map or {}).get(domain_id)
-                if alias:
-                    t.field_name = f"{alias}__{t.field_name}"
-                    t.type_name = f"{alias.upper()}__{to_type_name(t.field_name.split('__', 1)[1])}"
-                elif domain_snake:
-                    t.field_name = f"{domain_snake}__{t.field_name}"
-                    t.type_name = to_type_name(t.field_name)
-                else:
-                    t.type_name = to_type_name(t.field_name)
+                t.type_name = system_schema_names(domain_id, served.unprefixed)[1]
+            elif domain_prefix and (domain_alias_map or {}).get(domain_id):
+                alias = (domain_alias_map or {})[domain_id]
+                t.type_name = f"{alias.upper()}__{to_type_name(t.field_name.split('__', 1)[1])}"
             else:
                 t.type_name = to_type_name(t.field_name)
     _refuse_system_schema_names(tables)

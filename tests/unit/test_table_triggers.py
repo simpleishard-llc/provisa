@@ -19,6 +19,8 @@ when its command takes an argument it does not give. Each run is recorded with i
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -27,6 +29,16 @@ import pytest
 from provisa.core.models import ScheduledTrigger, trigger_arguments, trigger_refusal
 
 _BRONZE = "pg.public.bronze"
+_DUE = datetime(2026, 12, 16, 2, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _runs_kept(monkeypatch):
+    """REQ-2054 (TRIGGER LOAD): a run's measure is kept and sent (trigger_load.keep); these tests
+    are about the run itself, so where it is kept is a stand-in they read back."""
+    kept = AsyncMock()
+    monkeypatch.setattr("provisa.scheduler.trigger_load.keep", kept)
+    return kept
 
 
 def _on(event: str = "change", **kw) -> ScheduledTrigger:
@@ -145,7 +157,7 @@ async def test_a_command_is_given_the_arguments_it_declares_in_its_order_as_the_
         tracked_functions={"c": {"arguments": [{"name": "reason"}, {"name": "table"}]}}
     )
     monkeypatch.setattr("provisa.api.app.state", state)
-    invoked = AsyncMock()
+    invoked = AsyncMock(return_value=([], None))
     recorded = AsyncMock()
     with (
         patch("provisa.api.data.action_exec.invoke_command", invoked),
@@ -156,6 +168,7 @@ async def test_a_command_is_given_the_arguments_it_declares_in_its_order_as_the_
             "default",
             given={"table": _BRONZE, "event": "error", "reason": "held", "error": None},
             fired_by="error:" + _BRONZE,
+            due_at=_DUE,
         )
     assert outcome == "succeeded"
     name, args, _state, role = invoked.await_args.args
@@ -188,7 +201,10 @@ async def test_a_refused_or_failed_run_is_recorded_with_its_cause(monkeypatch, r
         patch("provisa.api.data.action_exec.invoke_command", AsyncMock(side_effect=error)),
         patch.object(trigger_runs, "record", recorded),
     ):
-        assert await trigger_runs.run_trigger(_row(), "default", given={}, fired_by=None) == outcome
+        assert (
+            await trigger_runs.run_trigger(_row(), "default", given={}, fired_by=None, due_at=_DUE)
+            == outcome
+        )
     _state, trigger_id, said, cause, _fired = recorded.await_args.args
     assert (trigger_id, said) == ("t", outcome) and cause
 
@@ -248,7 +264,7 @@ async def test_only_prod_fires(monkeypatch):
     state = SimpleNamespace(_active_runtime=lambda: SimpleNamespace(env="dev"))
     run = AsyncMock()
     monkeypatch.setattr("provisa.scheduler.trigger_runs.run_trigger", run)
-    await table_triggers._fire(state, _BRONZE, "change", {})
+    await table_triggers._fire(state, _BRONZE, "change", {}, _DUE)
     run.assert_not_awaited()
 
 

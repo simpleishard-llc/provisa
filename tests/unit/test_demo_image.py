@@ -17,7 +17,7 @@ docker/demo.Dockerfile verifies every staged bundle inside the image
 (provisa.core.demo_image verify): a bundle the image's code cannot serve fails the image build,
 never a running server. CI builds the image from the app image on every push to main."""
 
-# Requirements: REQ-2006
+# Requirements: REQ-2006, REQ-1920
 
 from __future__ import annotations
 
@@ -296,10 +296,18 @@ _EU_VIEWS = ("eu_customers_pseudonymised", "eu_mail_review", "eu_marketing_audie
         ),
         (
             "retail",
-            {"regions/eu/record.json": {"views": [f"mv_view_{v}" for v in _EU_VIEWS]}},
             {
-                "regions/eu/record.json": {"views": [f"mv_views__view_{v}" for v in _EU_VIEWS]},
-                "regions/us/record.json": {"views": []},
+                "regions/eu/record.json": {
+                    "views": [f"mv_view_{v}" for v in _EU_VIEWS],
+                    "builds": [],
+                }
+            },
+            {
+                "regions/eu/record.json": {
+                    "views": [f"mv_views__view_{v}" for v in _EU_VIEWS],
+                    "builds": [],
+                },
+                "regions/us/record.json": {"views": [], "builds": []},
             },
         ),
     ],
@@ -316,6 +324,37 @@ def test_a_bundle_whose_views_are_stored_under_other_names_is_not_staged(
         stager.stage([name], c1, tmp_path / "old", _CarryingRegistry(published, old))
     staged = stager.stage([name], c1, tmp_path / "now", _CarryingRegistry(published, now))
     assert staged.demos == {name: _v("10000", c1)}
+
+
+def test_a_bundle_whose_region_builds_have_no_completion_time_is_not_staged(history, tmp_path):
+    """REQ-1920: each region seed's view builds name when they completed, which a read of the view
+    from another region names. Retail's bundle 202612171410-43df6de53, built before the record held
+    that time, was staged and every demo image read of its eu views refused (release 519)."""
+    (_c0, c1, _c2), _side = history
+    views = [f"mv_views__view_{v}" for v in _EU_VIEWS]
+    at = "2026-12-17 14:12:05+00:00"
+
+    def seed(**times: str) -> dict:
+        builds = [{"mv_id": f"view-views.view_{v}", "region": "eu", **times} for v in _EU_VIEWS]
+        return {
+            "regions/eu/record.json": {"views": views, "builds": builds},
+            "regions/us/record.json": {"views": [], "builds": []},
+        }
+
+    published = {"retail": [_v("10000", c1)]}
+    with pytest.raises(
+        stager.StageError, match=r"retail .*no completion time: .*view_eu_mail_review"
+    ):
+        stager.stage(
+            ["retail"], c1, tmp_path / "old", _CarryingRegistry(published, seed(last_refresh_at=at))
+        )
+    staged = stager.stage(
+        ["retail"],
+        c1,
+        tmp_path / "now",
+        _CarryingRegistry(published, seed(last_refresh_at=at, built_at=at)),
+    )
+    assert staged.demos == {"retail": _v("10000", c1)}
 
 
 def test_a_shallow_clone_cannot_stage(tmp_path, monkeypatch):

@@ -78,8 +78,19 @@ def test_the_physical_rewrite_lowers_a_field_name_to_its_table() -> None:
     assert '"public"."customers" AS "c"' in lowered
 
 
-def test_a_table_named_so_keeps_its_name() -> None:
-    # A table whose own name is another's field name is the one that name reads.
+def test_a_name_reads_the_table_governance_reads_it_as() -> None:
+    # REQ-1366: a table whose physical name is another's field name does not take that name.
+    # Governance reads the bare field name as the field's table, so the lowering reads that same
+    # table; the other is reached by its qualified physical name, never as governance's table.
     ctx = _context()
     ctx.tables["sa__orders_t"] = _meta(3, "sa__orders_t", "sa__orders")
-    assert '"public"."sa__orders"' in normalize_table_refs("SELECT id FROM sa__orders", ctx)
+    tables = [*_tables(), {**_tables()[0], "id": 3, "table_name": "sa__orders"}]
+    role = {"id": "analyst", "domain_access": ["*"], "capabilities": ["query_development"]}
+    gov = build_governance_context("analyst", RLSContext.empty(), {}, ctx, tables, role)
+    assert gov.table_map["sa__orders"] == _ORDERS
+    bare = normalize_table_refs("SELECT id FROM sa__orders", ctx)
+    assert '"public"."orders" AS "sa__orders"' in bare
+    assert bare.count('"sa__orders"') == 1
+    assert gov.table_map["public.sa__orders"] == 3
+    qualified = normalize_table_refs("SELECT id FROM public.sa__orders", ctx)
+    assert '"public"."sa__orders"' in qualified

@@ -34,6 +34,8 @@
     "overCapDomains": "Domeinen selecteren",
     "overCapFilter": "Filteren",
     "includeParameterized": "Geparametriseerde tabellen opnemen",
-    "parameterizedHidden": "Verborgen geparametriseerde tabellen: {{n}}"
+    "parameterizedHidden": "Verborgen geparametriseerde tabellen: {{n}}",
+    "includeViews": "Views opnemen",
+    "viewsHidden": "Verborgen views: {{n}}"
   }
 }

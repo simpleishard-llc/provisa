@@ -10,7 +10,11 @@
 
 import { clearPersistedAdminCache } from "../apolloClient";
 import { controlPlaneOrigin, isOrgSubdomainHost } from "./authHost";
-import { CHECKED_DOMAINS_KEY, KNOWN_DOMAINS_KEY } from "./domainFilterKeys";
+import {
+  CHECKED_DOMAINS_KEY,
+  CHOSEN_SYSTEM_DOMAINS_KEY,
+  KNOWN_DOMAINS_KEY,
+} from "./domainFilterKeys";
 import { SUPERUSER_TOKEN_KEY } from "./sessionToken";
 import { clearOrgSelectionRequired } from "./orgSelection";
 import {
@@ -50,6 +54,7 @@ export const SESSION_SCOPED_KEYS = [
   // meta/ops domains.
   CHECKED_DOMAINS_KEY,
   KNOWN_DOMAINS_KEY,
+  CHOSEN_SYSTEM_DOMAINS_KEY,
 ] as const;
 
 /**

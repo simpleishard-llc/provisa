@@ -99,6 +99,8 @@ def admit_rows(state: Any, table: Any, data: "pa.Table") -> "pa.Table":
     from provisa.compiler.stage2 import GovernanceContext, govern
     from provisa.pgwire._pipeline import resolve_settings
 
+    from provisa.compiler.rls import RuleReadsRowsFunction, RuleTableUnresolved
+
     names = list(data.column_names)
     gov = GovernanceContext(role_id=region_admin.ROLE)
     gov.table_map[_RELATION] = table.id
@@ -109,7 +111,14 @@ def admit_rows(state: Any, table: Any, data: "pa.Table") -> "pa.Table":
     read = exp.select(*(exp.column(n, quoted=True) for n in names)).from_(
         exp.table_(_RELATION, quoted=True)
     )
-    governed = resolve_settings(govern(read, gov), region_admin.session_vars(state))
+    try:
+        governed = resolve_settings(govern(read, gov), region_admin.session_vars(state))
+    except RuleReadsRowsFunction:
+        raise  # REQ-1366: refused by name wherever the rule is applied
+    except RuleTableUnresolved as exc:
+        # Another table the rule reads is no relation of the fetched rows: the rule is named
+        # against them alone (stage2._own_rule), and cannot be judged over them.
+        raise RowRuleNotEvaluable(table.table_name, str(exc)) from exc
     from provisa.federation.duckdb_backend import LocalEvaluationFailed, evaluate_over_arrow
 
     local = governed.sql(dialect="duckdb")

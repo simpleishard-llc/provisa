@@ -6,7 +6,8 @@
       "authentication": "身份验证",
       "localUsers": "本地用户",
       "secrets": "密钥",
-      "secretsService": "密钥服务"
+      "secretsService": "密钥服务",
+      "approvalHook": "审批钩子"
     }
   }
 }

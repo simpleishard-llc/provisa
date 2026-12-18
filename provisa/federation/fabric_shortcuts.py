@@ -28,6 +28,8 @@ from __future__ import annotations
 from http import HTTPStatus
 from typing import Any
 
+from provisa.security.redaction import note_live_credential
+
 _FABRIC_SCOPE = "https://api.fabric.microsoft.com/.default"
 _API = "https://api.fabric.microsoft.com/v1"
 
@@ -59,7 +61,12 @@ class _Fabric:
     def __init__(self) -> None:
         from azure.identity import DefaultAzureCredential
 
-        self._token = DefaultAzureCredential().get_token(_FABRIC_SCOPE).token
+        self._token = note_live_credential(
+            "cloud_token",
+            DefaultAzureCredential().get_token(_FABRIC_SCOPE).token,
+            holder=_FABRIC_SCOPE,
+            platform=True,
+        )
 
     def _req(self, method: str, path: str, body: dict | None = None) -> tuple[int, Any]:
         import requests

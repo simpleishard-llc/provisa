@@ -185,6 +185,7 @@ def _bolt(state: Any) -> str:
             raise _Refused("bolt refused the sign-in")
         session._sign_in.user_id, session._sign_in.roles = resolved
         session._sign_in.org_id = _ORG
+        session._sign_in.env = "prod"
         home = session._resolve_db(None)
         assert home is not None
         role_id = home[0]
@@ -198,7 +199,7 @@ def _mcp(state: Any) -> str:
     from provisa.auth.bearer import validate_bearer_credential
 
     identity = asyncio.run(validate_bearer_credential(state, _SESSION, "mcp"))
-    return asyncio.run(_roles_for_identity(identity, state, _ORG))[0]
+    return asyncio.run(_roles_for_identity(identity, state, _ORG, "prod"))[0]
 
 
 _TRANSPORTS = {

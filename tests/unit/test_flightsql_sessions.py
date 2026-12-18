@@ -141,7 +141,7 @@ def test_a_session_cookie_presented_by_another_caller_is_refused(served):
 
 def test_the_store_is_bounded_and_forgets_its_oldest_session():
     store = SessionStore(limit=2)
-    owner = ("u", None)
+    owner = ("u", None, "prod")
     for session_id, schema in (("first", "a"), ("second", "b"), ("third", "c")):
         store.update(session_id, owner, {"schema": schema})
     assert store.options("first", owner) is None  # forgotten: the client is served the defaults
@@ -151,10 +151,26 @@ def test_the_store_is_bounded_and_forgets_its_oldest_session():
 
 def test_the_store_refuses_a_session_to_another_owner():
     store = SessionStore()
-    store.update("s", ("alice", "acme"), {"schema": "sales"})
-    for other in (("mallory", "acme"), ("alice", "globex")):
+    store.update("s", ("alice", "acme", "prod"), {"schema": "sales"})
+    for other in (("mallory", "acme", "prod"), ("alice", "globex", "prod")):
         with pytest.raises(PermissionError, match="another caller"):
             store.options("s", other)
         with pytest.raises(PermissionError, match="another caller"):
             store.update("s", other, {"schema": "public"})
-    assert store.options("s", ("alice", "acme")) == {"schema": "sales"}
+    assert store.options("s", ("alice", "acme", "prod")) == {"schema": "sales"}
+
+
+def test_a_session_presented_in_another_environment_ends():
+    """REQ-1596: a session belongs to the environment that served it. Its own caller presenting
+    it while served another ends it -- the store tells ``ended`` of it, so its temporary tables are
+    dropped -- and the call is refused by name; the client's next handshake begins a new one."""
+    from provisa.auth.standing import EnvironmentEnded
+
+    ended: list = []
+    store = SessionStore(ended=ended.append)
+    store.update("s", ("alice", "acme", "dev"), {"schema": "sales"})
+    with pytest.raises(EnvironmentEnded, match="'dev'"):
+        store.options("s", ("alice", "acme", "sbx"))
+    assert [e.owner for e in ended] == [("alice", "acme", "dev")]
+    assert store.options("s", ("alice", "acme", "dev")) is None  # ended: no longer held
+    assert store.begin("s", ("alice", "acme", "sbx")).owner == ("alice", "acme", "sbx")

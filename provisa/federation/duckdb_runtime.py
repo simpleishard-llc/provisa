@@ -83,6 +83,17 @@ from provisa.federation.runtime_support import (
 )
 
 from provisa.transpiler.transpile import written
+
+# At module level, not in the statement path: imported there, the first statement of a process
+# loaded these modules inside its request deadline (REQ-1882).
+from provisa.executor.drivers.clickhouse_condition_cache import to_send
+from provisa.federation.clickhouse_http_scan import (
+    ClickHouseRelation,
+    columns_query,
+    read_url,
+    reads_relation,
+    rewrite,
+)
 from provisa.core.url_redaction import shown_address  # REQ-1575
 
 if TYPE_CHECKING:
@@ -921,8 +932,6 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         types = self._source_type_catalogs(tree)
         with self._ch_lock:
             relations = dict(self._ch_relations)
-        from provisa.federation.clickhouse_http_scan import reads_relation, rewrite
-
         live_http = reads_relation(tree, relations)
         if not (stored or types or live_http or describe):
             return statement.text, params, False
@@ -973,13 +982,6 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         the table's (name, type) list from ClickHouse's system.columns over the same interface; a
         table ClickHouse does not have raises here, at attach. The same read says what turns the
         server's condition cache off (clickhouse_condition_cache); its every later read carries it."""
-        from provisa.executor.drivers.clickhouse_condition_cache import to_send
-        from provisa.federation.clickhouse_http_scan import (
-            ClickHouseRelation,
-            columns_query,
-            read_url,
-        )
-
         if not self._httpfs_loaded:
             self._load_extension("httpfs")
             self._httpfs_loaded = True
@@ -1948,8 +1950,6 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         the engine's metadata view (attach the source, DESCRIBE the physical relation).
         Returns {column_name: duckdb_type_name}. This is the DuckDB implementation of
         the engine-introspection seam (REQ-825/840); callers reach it via EngineRuntime."""
-        from provisa.federation.clickhouse_http_scan import rewrite
-
         self.attach_source(source)
         self._phys_name(source)  # the catalog and schema the physical table is named in
         # REQ-899: a ClickHouse table has no view at its physical name — DESCRIBE its HTTP read.

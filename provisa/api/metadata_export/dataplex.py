@@ -66,6 +66,7 @@ from provisa.api.metadata_export.provider import (
 )
 from provisa.api.metadata_export.registry import register_provider
 from provisa.security import sandbox_egress  # REQ-2006: held to public destinations
+from provisa.security.redaction import note_live_credential
 
 if TYPE_CHECKING:
     from provisa.api.metadata_export.model import (
@@ -240,7 +241,9 @@ class DataplexExport(MetadataExport):  # REQ-2118
         # address the check resolved (CheckedTokenRequest), never resolved again.
         request = CheckedTokenRequest(sandbox_egress.endpoint_sync_event_hooks())
         await asyncio.to_thread(credentials.refresh, request)
-        return credentials.token
+        return note_live_credential(
+            "cloud_token", credentials.token, holder=f"export {self._config.id}"
+        )
 
     async def _done(self, client: httpx.AsyncClient, response: httpx.Response) -> dict:
         """The finished long-running operation ``response`` started; an error it ended in, or an

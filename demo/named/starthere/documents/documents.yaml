@@ -1,0 +1,18 @@
+# The Start here demo's reference library (REQ-1858, REQ-2282): the default demo's data
+# requirements (documents/ links demo/files/documents), loaded when the demo starts and when its
+# template is prepared (provisa/api/demo_context.py). `terms` are the glossary terms that cite it,
+# and `tags` the tag assignments that do (a column's, a table's, a term's or an entity's), each
+# with the section cited.
+documents:
+- file: data-requirements.md
+  domains: [pet-store]
+  terms:
+    customer: Customer Records
+    referral: Referral Records
+    clinic: Referral Records
+    specialty: Referral Records
+  tags:
+  - {tag: identifier, table: pets, column: name, section: Pet Records}
+  - {tag: pii, table: users, column: email, section: Customer Records}
+  - {tag: pii, table: users, column: phone, section: Customer Records}
+  - {tag: natural_language, table: inquiries, column: message, section: Inquiry Records}

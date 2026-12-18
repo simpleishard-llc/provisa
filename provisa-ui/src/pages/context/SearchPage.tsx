@@ -42,6 +42,7 @@ import { useDomainFilter } from "../../context/DomainFilterContext";
 import { useTechnicalScope } from "../../hooks/useTagQueries";
 import { entityLink, sectionMark } from "../../lib/entityHref";
 import { useViewDomains } from "../../lib/viewDomains";
+import { isInternalDomain } from "../../lib/internalDomains";
 import { domainToSqlName } from "../../naming";
 import { SearchProgress, SearchResults, SkippedColumns } from "./SearchResults";
 import { useStreamedSearch } from "./useStreamedSearch";
@@ -83,7 +84,8 @@ function useSearchDomains(tables: string[]) {
   const within = useViewDomains();
   const { domains: all, ensureDomainChecked } = useDomainFilter();
   const { technicalScope, loaded, error } = useTechnicalScope(within !== null);
-  const offered = (id: string) => !technicalScope.domains.includes(id);
+  // REQ-2277 (amended 2026-12-16): nor any system domain, so none is offered to bring into view.
+  const offered = (id: string) => !technicalScope.domains.includes(id) && !isInternalDomain(id);
   const inView =
     within === null ? null : [...within].filter(offered).map(domainToSqlName).filter(Boolean);
   const shows = (name: string) => inView === null || inView.includes(name);
@@ -252,7 +254,9 @@ export function SearchPage() {
           {view.error.message}
         </Alert>
       )}
-      {scope?.value?.tagged === false && (
+      {/* REQ-2282 (amended 2026-12-17): nothing to search only when the reader reads neither a
+          tagged column nor a library document. */}
+      {scope?.value !== undefined && !scope.value.tagged && !scope.value.documents && (
         <Alert color="blue" mb="sm" data-testid="search-nothing-tagged">
           {t("searchPage.nothingTagged")}{" "}
           <EntityPageLink href="/tables" inherit testId="search-open-tables">
@@ -260,11 +264,14 @@ export function SearchPage() {
           </EntityPageLink>
         </Alert>
       )}
-      {scope?.value?.tagged === true && view.narrowed && !settling && inView.length === 0 && (
-        <Alert color="blue" mb="sm" data-testid="search-nothing-in-domains">
-          {t("searchPage.nothingInDomains")}
-        </Alert>
-      )}
+      {(scope?.value?.tagged === true || scope?.value?.documents === true) &&
+        view.narrowed &&
+        !settling &&
+        inView.length === 0 && (
+          <Alert color="blue" mb="sm" data-testid="search-nothing-in-domains">
+            {t("searchPage.nothingInDomains")}
+          </Alert>
+        )}
       {scope?.value?.vectorModel === false && (
         <Alert color="blue" mb="sm" data-testid="search-no-model">
           {t("searchPage.noVectorModel")}{" "}

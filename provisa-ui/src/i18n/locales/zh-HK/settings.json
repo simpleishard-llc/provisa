@@ -82,6 +82,10 @@
         "label": "DuckDB 引擎記憶體上限",
         "help": "此部署中任一 DuckDB 引擎可使用的最大記憶體。超出後，查詢會溢出到磁碟或被拒絕。未設定：使用 DuckDB 本身的上限，即主機的大部分記憶體。"
       },
+      "pg_fdw_fetch_size": {
+        "label": "PostgreSQL 引擎擷取大小",
+        "help": "PostgreSQL 引擎每次往返從 PostgreSQL 來源讀取的列數（postgres_fdw 的 fetch_size）。較大的值以較少的往返讀取大表，並在讀取時在記憶體中保留更多列。在 Provisa 重新啟動後生效。"
+      },
       "ready_timeout": {
         "label": "引擎就緒逾時",
         "help": "啟動時等待聯邦引擎就緒多久，逾時即告失敗。"

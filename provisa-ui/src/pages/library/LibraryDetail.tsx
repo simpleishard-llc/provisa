@@ -29,7 +29,7 @@ import {
   Text,
 } from "@mantine/core";
 import { DataMultiSelect as MultiSelect } from "../../components/Select";
-import { Check, RefreshCw, RotateCw, Send, TriangleAlert, Upload, X } from "lucide-react";
+import { Check, Pencil, RefreshCw, RotateCw, Send, TriangleAlert, Upload, X } from "lucide-react";
 import {
   fetchCitedBy,
   fetchLibraryDocument,
@@ -493,6 +493,7 @@ export function LibraryDetail({
   tab,
   onTab,
   onChanged,
+  onEdit,
   onRemoved,
 }: {
   doc: LibraryDocument;
@@ -501,6 +502,8 @@ export function LibraryDetail({
   tab: string;
   onTab: (tab: string) => void;
   onChanged: (d: LibraryDocument) => void;
+  /** REQ-2185 (amended 2026-12-18): open a written document in the Markdown editor. */
+  onEdit?: (d: LibraryDocument) => void;
   onRemoved: (id: number) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -576,7 +579,23 @@ export function LibraryDetail({
                   </ActionIcon>
                 </Tip>
               )}
+              {/* REQ-2185 (amended 2026-12-18): a written document is edited in the Markdown
+                  editor, and takes no uploaded version. */}
+              {ready && doc.authored && onEdit && (
+                <Tip text={t("referenceLibrary.edit")} named>
+                  <ActionIcon
+                    aria-label={t("referenceLibrary.edit")}
+                    data-testid="reflib-edit"
+                    onClick={() => onEdit(doc)}
+                  >
+                    <Pencil size={14} />
+                  </ActionIcon>
+                </Tip>
+              )}
+              {/* REQ-2389: a folder's or repository's file is read again by a rescan of it. */}
               {ready &&
+                doc.collection_id === null &&
+                !doc.authored &&
                 (doc.source_kind === "url" ? (
                   <Tip text={t("referenceLibrary.refresh")} named>
                     <ActionIcon

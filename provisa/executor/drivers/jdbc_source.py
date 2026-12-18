@@ -28,6 +28,7 @@ from typing import Any
 from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.executor.drivers.base import DirectResultStream
+from provisa.executor.drivers.row_load import RowLoad, RowsMayRemain
 from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
 from provisa.executor.result import QueryResult
 from provisa.jdbc_source.settings import JdbcSourceSettings, parse
@@ -125,6 +126,45 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
             loop = asyncio.get_running_loop()
             return await loop.run_in_executor(None, self._jdbc_run, statement)
         return await super().execute(statement)
+
+    def _load(self, load: RowLoad) -> None:  # REQ-586
+        if self._jdbc is None:
+            super()._load(load)
+            return
+        # A JDBC batch, one statement and many rows to a call, in one transaction where the
+        # database has them (its driver's own metadata says so).
+        text = load.one_row().text
+        shield = request_deadline.shielded()
+        with self._jdbc_lock:
+            conn = self._jdbc._jcx
+            transacts = bool(conn.getMetaData().supportsTransactions())
+            whole = False
+            try:
+                if transacts:
+                    conn.setAutoCommit(False)
+                cursor = self._jdbc.cursor()
+                try:
+                    with request_deadline.cancel_on_deadline(_statement_cancel(cursor)):
+                        for batch in load.batches(self.load_limits):
+                            cursor.executemany(text, [list(row) for row in batch])
+                finally:
+                    cursor.close()
+                if transacts:
+                    conn.commit()
+                whole = True
+            except Exception as failure:
+                if transacts:
+                    raise
+                raise RowsMayRemain(load, failure) from failure
+            finally:
+                # Not interrupted: JDBC commits an open transaction as autocommit is set, so one
+                # whose rollback was cut short would leave its rows.
+                with shield.lock:
+                    shield.settle()
+                    if transacts:
+                        if not whole:
+                            conn.rollback()
+                        conn.setAutoCommit(True)
 
     async def open_stream(self, statement: BoundStatement) -> DirectResultStream:
         if self._jdbc is not None:

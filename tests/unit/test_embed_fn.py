@@ -317,12 +317,15 @@ async def test_the_audit_row_names_the_models_without_a_row_limit(monkeypatch):
 
     monkeypatch.setattr("provisa.audit.pipeline.write_audit", write_audit)
     monkeypatch.setattr("provisa.observability.request_facts.observe_plan", lambda *_a, **_k: None)
-    plan = _pipeline._Plan(route=Route.DIRECT, sql="SELECT 1", source_id="pg", dialect="postgres")
+    plan = _pipeline._Plan(
+        read_table_ids=(), route=Route.DIRECT, sql="SELECT 1", source_id="pg", dialect="postgres"
+    )
     plan.audit = PendingAudit(
         user_id="u",
         surface="sql",
         role_id="analyst",
         query_text="SELECT 1",
+        language="sql",
         table_ids=[],
         started=0.0,
         model_stamp=1,

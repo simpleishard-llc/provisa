@@ -121,6 +121,7 @@ def when_query_completes(shared_data: dict, audit_pool):
             user_id=shared_data["user_id"],
             role_id=shared_data["role_id"],
             query_text=shared_data["query_text"],
+            language="sql",
             table_ids=shared_data["table_ids"],
             table_names=shared_data["table_names"],
             source=shared_data["source"],

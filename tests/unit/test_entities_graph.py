@@ -44,6 +44,7 @@ from provisa.entities.graph import (
     typings,
 )
 from provisa.entities.governance import EdgeInput, edge_inputs, with_link_masks, with_link_rules
+from tests.unit.test_entities_governance import _roles
 from provisa.entities.model import Entity, EntityRefused
 from provisa.entities.plans import DeclaredEdges, EdgePlan, EntityPlan, GroundedColumn
 from provisa.entities.runner import ScanBook, refresh_edges, refresh_plan
@@ -497,7 +498,7 @@ _DECL = {
     "stated_columns": ("parent", "kind"),
     "kind_column": "kind",
 }
-_INPUT = edge_inputs([_DECL], ["gleif"])[0]
+_INPUT = edge_inputs([_DECL], ["gleif"], {})[0]
 
 
 def _tables(readers: list[str], hidden: str | None = None) -> list[dict]:
@@ -526,14 +527,14 @@ def _rule_sql(resolved: list[dict], role: str) -> str | None:
 
 
 def test_a_role_not_served_an_input_column_reads_none_of_its_edges():
-    out = with_link_rules([], _tables(["r"], hidden="kind"), [_INPUT], ["r"])
+    out = with_link_rules([], _tables(["r"], hidden="kind"), [_INPUT], _roles("r"))
     assert _rule_sql(out, "r") == "source_ref <> 'level2#4'"
 
 
 def test_a_row_rule_on_the_input_table_is_a_semi_join_on_the_source_row():
     rule = sqlglot.parse_one("parent <> 'C3'")
     resolved = [{"role_id": "r", "table_id": 21, "filter_expr": rule, "right": "R"}]
-    out = with_link_rules(resolved, _tables(["r"]), [_INPUT], ["r"])
+    out = with_link_rules(resolved, _tables(["r"]), [_INPUT], _roles("r"))
     sql = _rule_sql(out, "r")
     assert sql is not None and "source_row IN (SELECT" in sql and "parent <> 'C3'" in sql
     assert '"parent"' in sql and '"kind"' in sql

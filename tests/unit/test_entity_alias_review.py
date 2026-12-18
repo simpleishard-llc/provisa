@@ -27,7 +27,8 @@ from provisa.entities.alias_review import Evidence
 from provisa.entities.build import transpiled
 from provisa.entities.model import Entity
 from tests.unit.test_entities_build import _refresh, blocked, con  # noqa: F401  (fixtures)
-from tests.unit.test_entities_router import _create, _request, plane  # noqa: F401
+from provisa.entities.served import hub_table_id
+from tests.unit.test_entities_router import _create, _request, ground_name, plane, serve_as  # noqa: F401
 
 PARTY = Entity(name="party", fuzzy_threshold=0.8)
 
@@ -211,8 +212,12 @@ async def _aliases() -> dict[str, tuple[bool, str | None, str | None]]:
     }
 
 
-async def test_a_steward_reads_the_review_of_the_domains_it_reaches(plane, evidence):  # noqa: F811
-    await _create(plane[0])
+async def test_a_steward_reads_the_review_of_the_domains_it_reaches(plane, evidence, monkeypatch):  # noqa: F811
+    term_id, ids = plane
+    await _create(term_id)
+    await ground_name(ids["customers"])
+    hub = hub_table_id(term_id)
+    serve_as(monkeypatch, ids, all_columns={hub: []}, visible_columns={hub: None})
     out = await router.review(_request("entity_steward"))  # type: ignore[arg-type]
     assert [s["alias"] for s in out["suggestions"]] == ["Acm", "Acme Inc UK"]
     assert out["hidden_count"] == 1  # Acmee: seen in billing alone, which it does not reach

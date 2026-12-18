@@ -1,0 +1,15 @@
+{
+  "computedColumns": {
+    "title": "計算列",
+    "badge": "計算",
+    "add": "計算列を追加",
+    "addTitle": "計算列を追加",
+    "editTitle": "計算列を編集",
+    "edit": "{{name}} を編集",
+    "remove": "{{name}} を削除",
+    "nameLabel": "名前",
+    "expressionLabel": "式",
+    "help": "このテーブル自身の列に対する SQL (PostgreSQL) 式。例: first_name || ' ' || last_name。スカラー関数のみ使用でき、テーブルの別の計算列を参照できます。テーブルの保存時に検証されます。",
+    "apply": "適用"
+  }
+}

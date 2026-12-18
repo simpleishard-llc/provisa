@@ -27,6 +27,7 @@ import pytest
 import sqlglot
 
 from provisa.api.role_surface import RoleSurface
+from provisa.compiler.stage2 import GovernanceContext
 from provisa.executor.result import QueryResult
 from provisa.mv.time_travel import Travel
 from provisa.pgwire import _pipeline
@@ -49,18 +50,19 @@ _SAME_SOURCE = (
 
 def _governed(sql: str = _MERGE, table_ids=(1, 2)):
     ctx = SimpleNamespace(
+        registry=(),  # CompilationContext.registry: no table beyond the role's
         tables={
             "bridge": SimpleNamespace(table_id=1, source_id="er-pg"),
             "matches": SimpleNamespace(table_id=2, source_id="er-code"),
             "staged": SimpleNamespace(table_id=3, source_id="er-pg"),
-        }
+        },
     )
     return _pipeline._Governed(
         sql=sql,
         role_id="steward",
         role=None,
         ctx=ctx,
-        gov_ctx=SimpleNamespace(),
+        gov_ctx=GovernanceContext(),
         comment_params=None,
         parsed=sqlglot.parse_one(sql, read="postgres"),
         metric_semantic_sql=None,

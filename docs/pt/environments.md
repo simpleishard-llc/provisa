@@ -192,6 +192,16 @@ Quatro direitos governam os próprios ambientes.
 
 A verificação acontece onde o ambiente é escolhido, antes de chegar a qualquer rota. Como o ambiente é fixado no middleware, uma única verificação cobre HTTP, GraphQL, SQL e os protocolos de rede de uma vez. Um login que não tem função no ambiente que nomeia é recusado ali, então os ambientes em que você pode entrar são aqueles em que você está atribuído.
 
+### Qual ambiente atende uma sessão {: #which-environment-a-session-is-served-by }
+
+Uma requisição HTTP nomeia seu ambiente no cabeçalho `x-provisa-env`. pgwire, Bolt, Flight SQL, gRPC e MCP não carregam esse cabeçalho. Para uma sessão em qualquer um deles, o Provisa escolhe o ambiente exatamente como faz para uma requisição HTTP sem o cabeçalho.
+
+1. O Provisa atende um token de acesso pessoal a partir do ambiente em que o token foi emitido.
+2. Sem esse token, o Provisa atende um membro fixado a um ambiente (um visitante de um sandbox) a partir desse ambiente.
+3. Todos os demais recebem `prod`.
+
+O Provisa constrói o runtime desse ambiente para a sessão, e cada instrução que a sessão executa lê o modelo desse ambiente. Quando o ambiente não existe mais ou expirou, o Provisa recusa o login. Ele nunca recorre a `prod`.
+
 ### Autoridade do dono do ambiente {: #environment-owner-authority }
 
 Dentro de um ambiente que você criou, você tem as capacidades da função Developer, sejam quais forem as funções atribuídas a você ali, menos `usage`. Isso permite construir o modelo no seu próprio branch. Consultar, gravar e obter resultados completos vêm apenas das funções atribuídas a você nesse ambiente.
