@@ -17,9 +17,17 @@ const API_BASE = import.meta.env.VITE_API_BASE || "";
 export interface LineageTransformOp {
   name: string;
   // REQ-2001: command_write names the statement command that writes the target; REQ-2116: rename
-  // says how a source's raw field became the registered column (path, alias, naming).
+  // says how a source's raw field became the registered column (path, alias, naming); REQ-2378:
+  // computed names the expression of a computed column, the hop from the columns it reads.
   kind:
-    "sql_function" | "operator" | "command" | "identity" | "constant" | "command_write" | "rename";
+    | "sql_function"
+    | "operator"
+    | "command"
+    | "identity"
+    | "constant"
+    | "command_write"
+    | "rename"
+    | "computed";
   args?: string[]; // REQ-1160: literal arguments, so an edge reads as a formula — substring(1, 3)
 }
 
