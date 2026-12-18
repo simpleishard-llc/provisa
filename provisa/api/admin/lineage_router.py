@@ -24,6 +24,12 @@ from pydantic import BaseModel
 from sqlglot.errors import SqlglotError
 
 from provisa.api.admin.capabilities import has_capability_request, require_capability_request
+from provisa.lineage.computed import (
+    ComputedTable,
+    readable_computed,
+    with_computed_columns,
+    with_computed_hops,
+)
 from provisa.lineage.graph import LineageGraph, build_column_graph
 from provisa.lineage.merge import MergedGraph
 from provisa.lineage.native import NativeTable, natives_payload, sql_column_name, with_native_hop
@@ -69,6 +75,7 @@ def lineage_graph_for(
     materialized: set[str] | None = None,
     natives: list[NativeTable] | None = None,
     relations: list[str] | None = None,
+    computed: list[ComputedTable] | None = None,
 ) -> dict:
     """The render-ready lineage graph JSON for ``sql``: :func:`statement_graph`'s graph with every
     native box it draws."""
@@ -80,6 +87,7 @@ def lineage_graph_for(
         materialized=materialized,
         natives=natives,
         relations=relations,
+        computed=computed,
     )
     return _payload(graph, natives_payload(graph, natives or []))
 
@@ -93,6 +101,7 @@ def statement_graph(
     materialized: set[str] | None = None,
     natives: list[NativeTable] | None = None,
     relations: list[str] | None = None,
+    computed: list[ComputedTable] | None = None,
 ) -> LineageGraph:
     """Build the lineage graph for ``sql`` (REQ-1160/REQ-1161). Pure core, testable
     without the app: ``commands`` maps command name → its registry dict so inline command nodes splice
@@ -102,6 +111,8 @@ def statement_graph(
     ``natives`` are the base tables' native hops (REQ-2116), drawn beneath their source columns.
     ``relations`` are the registered base tables, by which a bare table reference is named in full
     (as the federation graph names it) so it is the registry's own node.
+    ``computed`` are the registered tables' computed columns (REQ-2378): each one the statement
+    reads is a hop of its own, traced to the columns its expression reads.
     Raises ValueError on unparseable SQL (surfaced as 422 by the endpoint)."""
     from provisa.lineage.graph import requalify_relations
     from provisa.lineage.merge import _bare_to_full, build_federation_graph, merge_graphs
@@ -120,6 +131,7 @@ def statement_graph(
     # node. Requalify those refs to the full relation first, so the stitch lands.
     requalify_relations(stmt, _bare_to_full([rel for rel, _ in closure], relations or []))
     if not closure:
+        stmt = with_computed_hops(stmt, computed or [])
         with_native_hop(stmt, natives or [])
         return stmt
     # Expand each view to its own lineage (down to base sources), then stitch the statement on top: a
@@ -132,7 +144,7 @@ def statement_graph(
         materialized_relations=materialized or set(),
         extra_relations=relations or [],
     )
-    graph = merge_graphs([fed.graph, stmt]).graph
+    graph = with_computed_hops(merge_graphs([fed.graph, stmt]).graph, computed or [])
     with_native_hop(graph, natives or [])
     return graph
 
@@ -153,29 +165,44 @@ def _natives_for(request: Request, graph: LineageGraph, natives: list[NativeTabl
 
 
 def caller_lineage(
-    request: Request, state, graph: LineageGraph, column_rows: list[dict]
+    request: Request,
+    state,
+    graph: LineageGraph,
+    column_rows: list[dict],
+    computed: list[ComputedTable],
 ) -> LineageGraph:
     """``graph`` cut to what the caller reads: the registered columns the role the request acts
     as is served (its compiled context, the narrowing every schema surface reads), the native
     fields beneath them, and nothing else (REQ-1161). Every lineage read answers through this."""
-    return role_lineage(state, getattr(request.state, "role", None), graph, column_rows)
+    return role_lineage(state, getattr(request.state, "role", None), graph, column_rows, computed)
 
 
 def role_lineage(
-    state, role_id: str | None, graph: LineageGraph, column_rows: list[dict]
+    state,
+    role_id: str | None,
+    graph: LineageGraph,
+    column_rows: list[dict],
+    computed: list[ComputedTable],
 ) -> LineageGraph:
     """:func:`caller_lineage` for a named role, where there is no request (a preflight's build
     role, a scheduled publish's target role)."""
-    registered, readable = _role_reads(state, role_id, column_rows)
+    registered, readable = _role_reads(state, role_id, column_rows, computed)
     return readable_graph(graph, registered=registered, readable=readable)
 
 
-def _caller_reads(request: Request, state, column_rows: list[dict]) -> tuple[set[str], set[str]]:
+def _caller_reads(
+    request: Request, state, column_rows: list[dict], computed: list[ComputedTable]
+) -> tuple[set[str], set[str]]:
     """(the registered relations, the node ids of their columns the caller is served)."""
-    return _role_reads(state, getattr(request.state, "role", None), column_rows)
+    return _role_reads(state, getattr(request.state, "role", None), column_rows, computed)
 
 
-def _role_reads(state, role_id: str | None, column_rows: list[dict]) -> tuple[set[str], set[str]]:
+def _role_reads(
+    state, role_id: str | None, column_rows: list[dict], computed: list[ComputedTable]
+) -> tuple[set[str], set[str]]:
+    """(the registered relations, the node ids of their columns ``role_id`` is served): each
+    physical column it is served, and each computed column (REQ-2378) every input of which it is
+    served, as the compiler serves one."""
     from provisa.api.admin.served import served_columns_for
 
     served = served_columns_for(state, role_id)
@@ -186,7 +213,7 @@ def _role_reads(state, role_id: str | None, column_rows: list[dict]) -> tuple[se
         registered.add(relation)
         if row["column_name"] in served.get(row["table_id"], ()):
             readable.add(f"{relation}.{sql_column_name(row)}")
-    return registered, readable
+    return registered, readable | readable_computed(computed, readable)
 
 
 def _referenced_view_closure(
@@ -226,6 +253,7 @@ async def lineage_graph(request: Request, body: LineageGraphRequest) -> dict:
     views, mats = _registry_views(view_rows, getattr(state, "mv_registry", None))
     natives = await _native_tables(state)
     column_rows = await _fetch_registry_columns(state)
+    computed = await _fetch_computed_tables(state, column_rows)
     relations = sorted({_relation_of(r["domain_id"], r["table_name"]) for r in column_rows})
     try:
         graph = statement_graph(
@@ -236,10 +264,11 @@ async def lineage_graph(request: Request, body: LineageGraphRequest) -> dict:
             materialized=mats,
             natives=natives,
             relations=relations,
+            computed=computed,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    graph = caller_lineage(request, state, graph, column_rows)
+    graph = caller_lineage(request, state, graph, column_rows, computed)
     return _payload(graph, _natives_for(request, graph, natives))
 
 
@@ -342,6 +371,38 @@ async def _registry_columns(conn) -> list[dict]:
         )
     )
     return [dict(r._mapping) for r in res.fetchall()]
+
+
+async def _fetch_computed_tables(state, column_rows: list[dict]) -> list[ComputedTable]:
+    """Every registered table's computed columns (REQ-2378), each input named by the node its
+    column is (``column_rows``, :func:`_fetch_registry_columns`)."""
+    if getattr(state, "model_db", None) is None:
+        return []
+    async with state.model_db.acquire() as conn:
+        return await _computed_tables(conn, column_rows)
+
+
+async def _computed_tables(conn, column_rows: list[dict]) -> list[ComputedTable]:
+    """:func:`_fetch_computed_tables`, read on ``conn``."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import registered_tables as rt
+
+    res = await conn.execute_core(
+        select(rt.c.id, rt.c.domain_id, rt.c.table_name, rt.c.computed_columns)
+    )
+    columns: dict[int, dict[str, str]] = {}
+    for row in column_rows:
+        columns.setdefault(row["table_id"], {})[row["column_name"]] = sql_column_name(row)
+    return [
+        ComputedTable(
+            relation=_relation_of(r.domain_id, r.table_name),
+            columns=columns.get(r.id, {}),
+            computed=tuple((c["name"], c["expression"]) for c in r.computed_columns),
+        )
+        for r in res.fetchall()
+        if r.computed_columns
+    ]
 
 
 async def _reported_lineage(
@@ -579,13 +640,16 @@ async def federation_graph(
     }
     view_rows = await _fetch_view_rows(state)
     column_rows = await _fetch_registry_columns(state)
+    computed = await _fetch_computed_tables(state, column_rows)
     domain_filter = {d for d in (domains or "").split(",") if d}
     role_filter = {r for r in (roles or "").split(",") if r}
     seeds, seed_relations = _role_seeds(column_rows, _lens(state, role_filter), domain_filter)
+    # REQ-2378: a computed column seeds where every column it reads does.
+    seeds |= readable_computed([t for t in computed if t.relation in seed_relations], seeds)
     # Views are parsed WHOLE, unfiltered: the domain/role cut selects the seeds, and an upstream view in
     # a domain outside the filter is still a legitimate ancestor of one inside it. Filtering the parse
     # set instead would sever those chains and understate provenance.
-    merged = _model_graph(state, commands, view_rows, column_rows, seed_relations)
+    merged = _model_graph(state, commands, view_rows, column_rows, seed_relations, computed)
     registry_relations = {_relation_of(r["domain_id"], r["table_name"]) for r in column_rows}
     # A relation the registry has no column rows for cannot be seeded by visibility, and dropping it
     # would silently shrink the graph below what it shows today. Seed it: the perspective can only be
@@ -598,7 +662,7 @@ async def federation_graph(
     }
     # The lens narrows within what the caller reads, never past it: a registered seed the caller is
     # not served is no seed.
-    registered, readable = _caller_reads(request, state, column_rows)
+    registered, readable = _caller_reads(request, state, column_rows, computed)
     seeds = {
         s
         for s in seeds
@@ -618,7 +682,7 @@ async def federation_graph(
     # The caller's read rights cap the lens: the graph is what the lens reaches, of what the caller
     # reads. A cycle survives only if the whole loop is shown — a partially-cut cycle is not a cycle
     # in what is being shown, and reporting it would point at nodes that are not there.
-    graph = caller_lineage(request, state, graph, column_rows)
+    graph = caller_lineage(request, state, graph, column_rows, computed)
     merged = MergedGraph(
         graph=graph, cycles=[c for c in merged.cycles if all(n in graph.nodes for n in c.nodes)]
     )
@@ -638,11 +702,17 @@ async def federation_graph(
 
 
 def _model_graph(
-    state, commands: dict, view_rows: list[dict], column_rows: list[dict], relations: set[str]
+    state,
+    commands: dict,
+    view_rows: list[dict],
+    column_rows: list[dict],
+    relations: set[str],
+    computed: list[ComputedTable],
 ) -> MergedGraph:
     """The model's merged column lineage (REQ-1161): every registered view, each statement
-    command's write (REQ-2001), and every column of ``relations`` the views never mention
-    (REQ-1626). Views are parsed WHOLE, unfiltered, so a chain through any domain stays whole."""
+    command's write (REQ-2001), each computed column's hop (REQ-2378), and every column of
+    ``relations`` the views never mention (REQ-1626). Views are parsed WHOLE, unfiltered, so a
+    chain through any domain stays whole."""
     from provisa.lineage.commands import with_command_writes
     from provisa.lineage.merge import build_federation_graph_incremental
 
@@ -655,7 +725,7 @@ def _model_graph(
     merged = build_federation_graph_incremental(
         views, commands=commands, materialized_relations=mats, extra_relations=registry_relations
     )
-    merged = with_command_writes(merged, commands)
+    merged = with_computed_columns(with_command_writes(merged, commands), computed)
     return _with_registry_columns(merged, column_rows, relations)
 
 
@@ -713,11 +783,12 @@ async def _product_lineage(
         **(getattr(state, "column_transforms", None) or {}),
     }
     column_rows = await _fetch_registry_columns(state)
+    computed = await _fetch_computed_tables(state, column_rows)
     members = [t for t in tables if product_id in t["product_ids"] and t["dq_contract"] is None]
     member_ids = {t["id"] for t in members}
     member_relations = {_relation_of(t["domain_id"], t["table_name"]) for t in members}
     merged = _model_graph(
-        state, commands, await _fetch_view_rows(state), column_rows, member_relations
+        state, commands, await _fetch_view_rows(state), column_rows, member_relations, computed
     )
     natives = await _native_tables(state)
     with_native_hop(merged.graph, natives)
@@ -734,7 +805,7 @@ async def _product_lineage(
             if t["dq_contract"] is not None
         },
     )
-    graph = role_lineage(state, role_id, graph, column_rows)
+    graph = role_lineage(state, role_id, graph, column_rows, computed)
     shown = {n.relation for n in graph.nodes.values()}
     by_relation = {_relation_of(t["domain_id"], t["table_name"]): t for t in tables}
     base = {rel for rel, t in by_relation.items() if t["source_id"] != DERIVED_SOURCE_ID}
