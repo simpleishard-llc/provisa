@@ -151,3 +151,31 @@ glossary_terms:
     rel_type: KIND_OF
   - to: complaint status
     rel_type: DERIVED_FROM
+# The demo's context (REQ-1858): the neighborhood entity, the metrics and the tags its documents
+# (documents/documents.yaml) cite.
+- name: neighborhood
+  approve: true
+  definition: A named part of the city that every complaint, permit and budget line is filed under.
+  domains:
+  - city
+  entity:
+    groundings:
+    - {table: permits, column: neighborhood, role: name}
+    canonical:
+    - {table: permits, column: neighborhood}
+metrics:
+- name: open_complaints
+  description: The complaints the city has not yet closed
+  expression: SUM(CASE WHEN complaints.status = 'open' THEN 1 ELSE 0 END)
+  datatype: bigint
+  term: open complaint
+  visible_to: [data_steward]
+- name: budget_total
+  description: The money budgeted, in US dollars
+  expression: SUM(budget.amount)
+  datatype: bigint
+  visible_to: [data_steward]
+tag_assignments:
+# A complaint and a permit are each about one street address, which is not their key.
+- {tag_id: identifier, object_type: column, table_ref: drop.drop.complaints, column_name: address}
+- {tag_id: identifier, object_type: column, table_ref: drop.drop.building_permits, column_name: address}

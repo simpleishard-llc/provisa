@@ -1,0 +1,14 @@
+# The cloudpolicy demo's reference library (REQ-1858): its disk-encryption operating procedure,
+# loaded when the demo starts and when its template is prepared (provisa/api/demo_context.py).
+# `terms` are the glossary terms that cite it, and `tags` the tag assignments that do, each with
+# the section cited.
+documents:
+- file: disk-encryption-procedure.md
+  domains: [cloudpolicy]
+  terms:
+    compute resource: Virtual Machines
+    customer-managed key: Customer-Managed Keys
+    cmek coverage: Measuring Coverage
+  tags:
+  - {tag: identifier, table: storage_resources, column: resource_name, section: Customer-Managed Keys}
+  - {tag: natural_language, table: incident, column: short_description, section: Incident Handling}

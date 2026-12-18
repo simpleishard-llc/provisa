@@ -84,6 +84,7 @@ tables:
   domain_id: churn
   schema: public
   table: customers
+  class_term: customer
   description: Every customer, their plan and region, and the date they cancelled if they have
   columns:
   - {name: id, data_type: integer, is_primary_key: true, description: The customer's id, visible_to: [data_steward, churn_analyst, analyst_eu]}
@@ -96,6 +97,7 @@ tables:
   domain_id: churn
   schema: public
   table: customer_features
+  class_term: current customer
   description: One row a current customer -- the features the churn model scores
   columns:
   - {name: customer_id, data_type: varchar, is_primary_key: true, description: The customer's id, visible_to: [data_steward, churn_analyst, analyst_eu]}
@@ -111,6 +113,7 @@ tables:
   domain_id: churn
   schema: default
   table: churn_risk
+  class_term: churn risk
   description: How likely a customer is to cancel, scored by the churn model, and what raises it most
   columns:
   - {name: customer_id, data_type: text, description: The customer scored, visible_to: [data_steward, churn_analyst, analyst_eu]}
@@ -128,6 +131,7 @@ tables:
   domain_id: churn
   schema: default
   table: churn_risk_js
+  class_term: node churn risk
   description: The same score from the model's Node twin
   columns:
   - {name: customer_id, data_type: text, description: The customer scored, visible_to: [data_steward, churn_analyst, analyst_eu]}
@@ -183,3 +187,59 @@ relationships:
   target_table_id: churn_risk_js
   target_column: customer_id
   parameters: {customer_id: customer_id, plan: plan, region: region, tenure_months: tenure_months, logins_per_month: logins_per_month, tickets: tickets}
+
+# REQ-1858: the demo's context, small examples of each feature for a live demo. Each keyed table's
+# Class, the customer entity on the customers' email addresses, the measures the metrics name, and
+# the model card (documents/model-card.md) that defines them. The metrics read the customer tables:
+# the model's churn_risk takes each customer's features as parameters, so a metric over it alone
+# has none to give it.
+metrics:
+- name: churn_rate
+  expression: COUNT(customers.cancelled_on) * 1.0 / COUNT(customers.id)
+  datatype: double
+  description: The share of customers who have cancelled
+  term: churn rate
+  visible_to: [data_steward, churn_analyst]
+- name: average_support_tickets
+  expression: AVG(customer_features.tickets)
+  datatype: double
+  description: The support tickets a current customer opened in the year, on average
+  visible_to: [data_steward, churn_analyst]
+glossary_terms:
+- name: customer
+  approve: true
+  definition: An account that has paid for at least one month of the basic, pro or team plan.
+  domains: [churn]
+  entity:
+    groundings:
+    - {table: customers, column: email, role: identifier, key_space: email_address, term: customer email}
+    canonical:
+    - {table: customers, column: email}
+# REQ-2141: the customer term grounds the customers table, so it is a Class and owns no column
+# ref; the email address identifying a customer is a Property of the customer, its own term.
+- name: customer email
+  approve: true
+  definition: The email address on a customer's account; one address, one customer.
+  domains: [churn]
+- name: current customer
+  approve: true
+  definition: A customer who has not cancelled, with the features the churn model scores.
+  domains: [churn]
+- name: churn risk
+  approve: true
+  definition: The churn model's estimate, from 0 to 1, of the chance a current customer cancels in the next three months; 0.7 or above is high risk.
+  domains: [churn]
+- name: node churn risk
+  approve: true
+  definition: The churn risk as the model's Node twin scores it, from the same fitted coefficients.
+  domains: [churn]
+- name: churn rate
+  approve: true
+  definition: The share of customers who have cancelled.
+  calculation_method: The number of customers who have cancelled divided by the number of customers.
+  domains: [churn]
+tag_assignments:
+- {tag_id: defined, object_type: term, term: customer}
+- {tag_id: defined, object_type: term, term: current customer}
+- {tag_id: defined, object_type: term, term: churn risk}
+- {tag_id: defined, object_type: term, term: churn rate}

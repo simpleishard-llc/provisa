@@ -60,6 +60,7 @@ tables:
   domain_id: churn
   schema: public
   table: customers
+  class_term: customer
   description: Every customer, their plan and region, and the date they cancelled if they have
   columns:
   - {name: id, data_type: integer, is_primary_key: true, description: The customer's id, visible_to: [data_steward, churn_analyst]}
@@ -72,6 +73,7 @@ tables:
   domain_id: churn
   schema: public
   table: usage
+  class_term: usage month
   description: Each customer's use of the product, month by month, for the last twelve months
   columns:
   - {name: customer_id, data_type: integer, is_primary_key: true, description: The customer, visible_to: [data_steward, churn_analyst]}
@@ -104,3 +106,48 @@ views:
   - {name: churned, data_type: integer, description: '1 if they have cancelled, 0 if not', visible_to: [data_steward, churn_analyst]}
 relationships:
 - {id: usage-to-customer, relation_kind: related, alias: USED_BY, cardinality: many-to-one, source_table_id: usage, source_column: customer_id, target_table_id: customers, target_column: id}
+
+# REQ-1858: the demo's context, small examples of each feature for a live demo. Each table's Class,
+# the customer entity on the customers' email addresses, the measures the metrics name, and the
+# churn definition (documents/churn-definition.md) that defines them.
+metrics:
+- name: churn_rate
+  expression: COUNT(customers.cancelled_on) * 1.0 / COUNT(customers.id)
+  datatype: double
+  description: The share of customers who have cancelled
+  term: churn rate
+  visible_to: [data_steward, churn_analyst]
+- name: average_monthly_logins
+  expression: AVG(usage.logins)
+  datatype: double
+  description: How many times a customer signs in a month, on average
+  visible_to: [data_steward, churn_analyst]
+glossary_terms:
+- name: customer
+  approve: true
+  definition: An account that has paid for at least one month of the basic, pro or team plan.
+  domains: [churn]
+  entity:
+    groundings:
+    - {table: customers, column: email, role: identifier, key_space: email_address, term: customer email}
+    canonical:
+    - {table: customers, column: email}
+# REQ-2141: the customer term grounds the customers table, so it is a Class and owns no column
+# ref; the email address identifying a customer is a Property of the customer, its own term.
+- name: customer email
+  approve: true
+  definition: The email address on a customer's account; one address, one customer.
+  domains: [churn]
+- name: usage month
+  approve: true
+  definition: One customer's sign-ins and support tickets in one month.
+  domains: [churn]
+- name: churn rate
+  approve: true
+  definition: The share of customers who have cancelled.
+  calculation_method: The number of customers who have cancelled divided by the number of customers, over everyone who was ever a customer.
+  domains: [churn]
+tag_assignments:
+- {tag_id: defined, object_type: term, term: customer}
+- {tag_id: defined, object_type: term, term: usage month}
+- {tag_id: defined, object_type: term, term: churn rate}

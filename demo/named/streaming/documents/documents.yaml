@@ -1,0 +1,16 @@
+# The streaming demo's reference library (REQ-1858): its documents, loaded when the demo starts and when
+# its template is prepared (provisa/api/demo_context.py). `terms` are the glossary terms that cite
+# each, and `tags` the tag assignments that do (a column's, a table's, a term's or an entity's), each
+# with the section cited.
+documents:
+- file: order-event-schema.md
+  domains: [shop]
+  terms:
+    order: Order Events
+    region: Regions
+    product: Products
+    order volume: Order Volume
+  tags:
+  - {tag: defined, entity: region, section: Regions}
+  - {tag: defined, term: order, section: Order Events}
+  - {tag: defined, term: order volume, section: Order Volume}

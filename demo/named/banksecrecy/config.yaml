@@ -247,6 +247,12 @@ glossary_terms:
   edges:
   - to: person
     rel_type: KIND_OF
+  # The customer entity (REQ-2281, REQ-1858): each customer recognized by name.
+  entity:
+    groundings:
+    - {table: customers, column: name, role: name}
+    canonical:
+    - {table: customers, column: name}
 - name: financial institution
   approve: true
   definition: 'Each agent, agency, branch, or office within the United States of any person doing business, whether or not on a regular basis or as an organized business concern, as a bank or in another capacity the regulation lists (31 CFR 1010.100(t)).'
@@ -307,3 +313,22 @@ glossary_terms:
   edges:
   - to: structuring
     rel_type: RELATED_TO
+# The tax id and the account number are personal data; the bank's cash procedure
+# (documents/cash-procedure.md) cites each.
+tag_assignments:
+- {tag_id: pii, object_type: column, table_ref: banksecrecy-db.public.customers, column_name: tax_id}
+- {tag_id: pii, object_type: column, table_ref: banksecrecy-db.public.accounts, column_name: account_number}
+# The cash at the windows, measured (REQ-1317): its total, by any attribute of the transaction,
+# and how many transactions were over $10,000 on their own.
+metrics:
+- name: cash_total
+  description: The cash in US dollars, by any attribute of the transaction
+  expression: SUM(cash_transactions.amount)
+  datatype: decimal
+  term: cash transaction
+  visible_to: [data_steward, teller, compliance_officer]
+- name: cash_transactions_over_10000
+  description: How many cash transactions were over $10,000 on their own
+  expression: COUNT(CASE WHEN cash_transactions.amount > 10000 THEN cash_transactions.id END)
+  datatype: bigint
+  visible_to: [data_steward, teller, compliance_officer]

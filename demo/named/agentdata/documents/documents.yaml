@@ -1,0 +1,17 @@
+# The agentdata demo's reference library (REQ-1858): its documents, loaded when the demo starts and when
+# its template is prepared (provisa/api/demo_context.py). `terms` are the glossary terms that cite
+# each, and `tags` the tag assignments that do (a column's, a table's, a term's or an entity's), each
+# with the section cited.
+documents:
+- file: customer-data-policy.md
+  domains: [shop]
+  terms:
+    customer: Customer Records
+    order: Orders
+    order line: Orders
+    order count: Order Value
+    average order value: Order Value
+  tags:
+  - {tag: defined, entity: customer, section: Customer Records}
+  - {tag: defined, term: order, section: Orders}
+  - {tag: defined, term: average order value, section: Order Value}

@@ -1,0 +1,16 @@
+# The datavault demo's reference library (REQ-1858, amended 2026-12-18): the team's standard for
+# loading the vault, loaded when the demo starts and when its template is prepared
+# (provisa/api/demo_context.py). `terms` are the glossary terms that cite it, and `tags` the tag
+# assignments that do (a column's, a term's or an entity's), each with the section cited.
+documents:
+- file: vault-loading-standard.md
+  domains: [vault, orders, crm]
+  terms:
+    customer: Customers
+    order: Orders
+    line revenue: Line Revenue
+  tags:
+  - {tag: pii, table: account, column: contact_email, section: Contacts}
+  - {tag: defined, entity: customer, section: Customers}
+  - {tag: defined, term: order, section: Orders}
+  - {tag: defined, term: line revenue, section: Line Revenue}
