@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -25,6 +26,8 @@ from tests.region_launch import launch_state, restore_launch
 from provisa.scheduler import executor
 from provisa.scheduler.executor import PER_WORKER_JOB_IDS, BackgroundJobExecutor
 from provisa.scheduler.holder import Holders, SchedulerHolder
+
+_DUE = datetime(2026, 12, 16, 2, 0, tzinfo=UTC)
 
 
 class _Holder:
@@ -54,7 +57,7 @@ def _submit(holder, job_id: str) -> tuple[list[str], list]:
         patch.object(executor, "spawn_background", _run_now),
         patch.object(executor, "run_job", lambda job, *_a: (job.func(), ["event"])[1]),
     ):
-        ex._do_submit_job(job, [])
+        ex._do_submit_job(job, [_DUE])  # the scheduler submits a firing with its run time
     return ran, reported
 
 
@@ -218,7 +221,7 @@ def test_a_region_job_asks_the_regions_claim_not_the_deployments(job_id):
         patch.object(executor, "spawn_background", _run_now),
         patch.object(executor, "run_job", lambda job, *_a: (job.func(), [])[1]),
     ):
-        ex._do_submit_job(job, [])
+        ex._do_submit_job(job, [_DUE])  # the scheduler submits a firing with its run time
     assert ran == [job_id]
     assert (deployment.asked, region.asked) == (0, 1)
 

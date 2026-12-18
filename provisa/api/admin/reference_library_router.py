@@ -34,7 +34,8 @@ from __future__ import annotations
 
 import base64
 import binascii
-from collections.abc import Collection, Coroutine
+from collections.abc import AsyncIterator, Collection, Coroutine
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Annotated, Any
 
@@ -50,7 +51,8 @@ from provisa.api.admin.capabilities import (
 )
 from provisa.api.errors import ApiError
 from provisa.core.connection_loop import spawn_background
-from provisa.reference_library import citations, domain_tables, library, store, terms
+from provisa.reference_library import citations, domain_tables, folders, library, readers, store
+from provisa.reference_library import terms
 from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
@@ -110,6 +112,13 @@ def _refused(exc: library.LibraryRefused) -> ApiError:
     params: dict[str, Any] = {}
     if isinstance(exc, library.AlreadyInLibrary):
         params["document_id"] = exc.document_id
+    elif isinstance(exc, folders.CollectionNotFound):
+        params["collection"] = exc.collection_id
+    elif isinstance(exc, folders.ScanRunning):
+        params["title"] = exc.title
+    elif isinstance(exc, folders.CollectionInUse):
+        params["collection"] = exc.collection_id
+        params["names"] = exc.names
     return ApiError(exc.status, exc.code, str(exc), **params)
 
 
@@ -157,6 +166,9 @@ def _document(d: store.DocumentRow) -> dict[str, Any]:
         "added_at": _iso(d.added_at),
         "refreshed_at": _iso(d.refreshed_at),
         "replaced_at": _iso(d.replaced_at),
+        "collection_id": d.collection_id,
+        "member_path": d.member_path,
+        "authored": d.authored,
     }
 
 
@@ -306,8 +318,11 @@ async def get_document(document_id: int, request: Request) -> dict:
     async with _pool().acquire() as conn:
         found = await _read_document(conn, document_id, scope)
         passages = await store.passages(conn, document_id)
+        # REQ-2185 (amended 2026-12-18): a written document's Markdown, for its editor.
+        markdown = await store.markdown(conn, document_id) if found.authored else None
     return {
         **_document(found),
+        "markdown": markdown,
         "passage_list": [
             {
                 "ordinal": p.ordinal,
@@ -646,18 +661,29 @@ def _launch_id() -> str:
 
 @router.post("/documents")
 async def add_document(body: dict, request: Request) -> dict:
-    """Add a document by ``url``, or by ``file_name`` with ``content_b64``; an admin's document
-    is kept. It exists at once, indexing; a background job reads it and looks for its terms."""
+    """Add a document by ``url``, by ``file_name`` with ``content_b64``, or written here as
+    ``markdown`` with its ``title`` (REQ-2185, amended 2026-12-18: kept as its text and read as
+    the file ``<title>.md``); an admin's document is kept. It exists at once, indexing; a
+    background job reads it and looks for its terms."""
     org_id = _guard(request)
     pool = _pool()
     try:
-        if body.get("url") is not None and body.get("content_b64") is not None:
-            raise library.LibraryRefused("a document is added by a URL or a file, not both")
+        given = [k for k in ("url", "content_b64", "markdown") if body.get(k) is not None]
+        if len(given) > 1:
+            raise library.LibraryRefused(
+                "a document is added by a URL, a file or its Markdown, one of them"
+            )
+        markdown = body.get("markdown")
         async with pool.acquire() as conn:
             domains = await _domains(conn, body.get("domains"))
             _require_writes(request, domains)
             if body.get("url") is not None:
                 kind, source, content = store.URL, library.check_url(body["url"]), None
+            elif markdown is not None:
+                content = library.written_content(
+                    library.written_title(body.get("title")), markdown
+                )
+                kind, source = store.FILE, content.name
             else:
                 content = _file(body)
                 kind, source = store.FILE, content.name
@@ -671,12 +697,44 @@ async def add_document(body: dict, request: Request) -> dict:
                 added_by=_user_id(request),
                 launch=_launch_id(),
                 title=body.get("title"),
+                markdown=markdown,
             )
             found = await store.document(conn, document_id)
     except library.LibraryRefused as exc:
         raise _refused(exc) from None
     assert found is not None
     _launch(run_index(pool, document_id, org_id, _acting_role(request), _user_id(request)))
+    return _document(found)
+
+
+async def run_find_terms(
+    pool: Database, document: store.DocumentRow, role: str, started_by: str | None
+) -> None:
+    """A written document saved again: look for its terms in its new text, in the background, as
+    once an uploaded one is indexed (REQ-2185, amended 2026-12-18)."""
+    from provisa.api.admin import term_finding_router as finding
+
+    await finding.find_terms_in(pool, document, role, started_by)
+
+
+@router.put("/documents/{document_id}/markdown")
+async def edit_markdown(document_id: int, body: dict, request: Request) -> dict:
+    """Save a document written in Provisa again with its edited ``markdown``: it is indexed again
+    at once, and its terms are looked for in the background. An uploaded or fetched document is
+    not edited in place (REQ-2185, amended 2026-12-18)."""
+    _guard(request)
+    pool = _pool()
+    try:
+        async with pool.acquire() as conn:
+            held = await _held_domains(conn, document_id)
+            _require_writes(request, held)
+            await library.rewrite(conn, document_id, body.get("markdown"))
+            found = await store.document(conn, document_id)
+    except library.LibraryRefused as exc:
+        raise _refused(exc) from None
+    assert found is not None
+    await domain_tables.refresh_document(document_id, held)  # REQ-2282
+    _launch(run_find_terms(pool, found, _acting_role(request), _user_id(request)))
     return _document(found)
 
 
@@ -811,3 +869,253 @@ async def _embed_terms(pool: Database) -> None:
     embedder = await _embedder()
     async with pool.acquire() as conn:
         await terms.refresh(conn, await terms.in_service(conn), embedder)
+
+
+# -- folders and GitHub repositories (REQ-2389) -------------------------------------------------
+
+
+def _collection(c: folders.CollectionRow) -> dict[str, Any]:
+    return {
+        "id": c.id,
+        "title": c.title,
+        "source_kind": c.source_kind,
+        "source_id": c.source_id,
+        "root": c.root,
+        "ref": c.ref,
+        "token": c.token,
+        "glob": c.glob,
+        "exclude_dirs": list(c.exclude_dirs),
+        "domains": list(c.domains),
+        "last_commit": c.last_commit,
+        "added_by": c.added_by,
+        "added_at": _iso(c.added_at),
+        "scan_status": c.scan_status,
+        "scan_error": c.scan_error,
+        "scanned_at": _iso(c.scanned_at),
+        "scan_report": c.scan_report,
+        "documents": c.documents,
+    }
+
+
+async def _folder(conn: Connection, held: folders.CollectionRow) -> readers.Folder:
+    """A folder as its files source reaches it: the source's path, its secrets resolved and an
+    org token placed in the org's folder, held to the org's egress rule, and opened with the
+    source's own sign-in (the files source crawler's opener, REQ-2280, REQ-2006)."""
+    from provisa.core import org_files
+    from provisa.core.repositories import source as source_repo
+    from provisa.core.secrets import resolve_secrets
+    from provisa.file_source.cloud_drive import drive_storage_options
+    from provisa.security import sandbox_egress
+
+    assert held.source_id is not None, "a folder names its files source"
+    source = await source_repo.get(conn, held.source_id)
+    if source is None or source["type"] not in ("files", "csv", "parquet"):
+        raise library.LibraryRefused(
+            f"a folder is read through a files source; the org has no files source "
+            f"{held.source_id!r}"
+        )
+    sandbox_egress.require_source_allowed(source)
+    path = org_files.resolve_path(resolve_secrets(source["path"] or ""))
+    return readers.Folder(
+        readers.folder_root(path, held.root),
+        drive_storage_options(source),
+        readers.Selection(held.glob, held.exclude_dirs),
+    )
+
+
+@asynccontextmanager
+async def _reader(
+    pool: Database, held: folders.CollectionRow, org_id: str | None
+) -> AsyncIterator[readers.Reader]:
+    """The folder or repository ``held`` names, open for a scan."""
+    if held.source_kind == folders.FOLDER:
+        async with pool.acquire() as conn:
+            folder = await _folder(conn, held)
+        yield folder
+        return
+    from provisa.core.secrets import resolve_secrets
+
+    token = None if held.token is None else resolve_secrets(held.token)
+    async with readers.github_client(token, org_id) as client:
+        yield readers.Repository(
+            readers.repository_address(held.root),
+            held.ref,
+            client,
+            readers.Selection(held.glob, held.exclude_dirs),
+        )
+
+
+async def run_scan(
+    pool: Database, collection_id: int, org_id: str, role: str, started_by: str | None
+) -> None:
+    """A folder's or repository's background scan; then its changed documents' rows in their
+    domains' tables (REQ-2282) and the terms of each document it added, as an added document's."""
+    from provisa.api.admin import term_finding_router as finding
+
+    async with pool.acquire() as conn:
+        held = await folders.collection(conn, collection_id)
+    try:
+        async with _reader(pool, held, org_id) as reader:
+            done = await folders.scan(pool, collection_id, reader)
+    except (library.LibraryRefused, readers.ReadRefused, PermissionError, ValueError) as exc:
+        # The folder could not be opened: its source is gone or refused. Written on it, for a
+        # rescan once that is put right.
+        async with pool.acquire() as conn:
+            await folders.fail(conn, collection_id, str(exc))
+        return
+    if done is None:
+        return
+    for document_id in [*done.added, *done.changed]:
+        async with pool.acquire() as conn:
+            held_domains = await domain_tables.document_domains(conn, document_id)
+        await domain_tables.refresh_document(document_id, held_domains)
+    for document_id, before in done.retired:
+        await domain_tables.refresh_document(document_id, before)
+    for document_id in done.added:
+        async with pool.acquire() as conn:
+            document = await store.document(conn, document_id)
+        if document is not None:
+            await finding.find_terms_in(pool, document, role, started_by)
+
+
+@router.get("/collections")
+async def list_collections(request: Request) -> dict:
+    """The folders and repositories the caller may read, and what a new one is read with when
+    its glob and excluded directories are left as they are."""
+    scope = _read_scope(request)
+    async with _pool().acquire() as conn:
+        return {
+            "collections": [
+                _collection(c)
+                for c in await folders.collections(conn)
+                if _may_read(scope, c.domains)
+            ],
+            "defaults": {
+                "glob": readers.DEFAULT_GLOB,
+                "exclude_dirs": list(readers.DEFAULT_EXCLUDED_DIRS),
+            },
+        }
+
+
+async def _read_collection(
+    conn: Connection, collection_id: int, scope: frozenset[str] | None
+) -> folders.CollectionRow:
+    """The collection, if this caller may read it: one they may not is one that is not there."""
+    try:
+        found = await folders.collection(conn, collection_id)
+    except folders.CollectionNotFound as exc:
+        raise _refused(exc) from None
+    if not _may_read(scope, found.domains):
+        raise _refused(folders.CollectionNotFound(collection_id))
+    return found
+
+
+@router.get("/collections/{collection_id}")
+async def get_collection(collection_id: int, request: Request) -> dict:
+    """A folder or repository with its documents the caller may read."""
+    scope = _read_scope(request)
+    async with _pool().acquire() as conn:
+        found = await _read_collection(conn, collection_id, scope)
+        documents = await store.documents(conn, collection_id=collection_id)
+    return {
+        **_collection(found),
+        "document_list": [_document(d) for d in documents if _may_read(scope, d.domains)],
+    }
+
+
+#: What every folder and repository is added with.
+_COMMON_FIELDS = frozenset({"kind", "title", "glob", "exclude_dirs", "domains"})
+
+
+async def _new_collection(conn: Connection, body: dict) -> dict[str, Any]:
+    """The checked fields of a folder or repository to add."""
+    kind = body.get("kind")
+    common = {
+        "glob": folders.check_glob(body.get("glob")),
+        "exclude_dirs": folders.check_exclude_dirs(body.get("exclude_dirs")),
+        "domains": await _domains(conn, body.get("domains")),
+    }
+    given = body.get("title")
+    if given is not None and (not isinstance(given, str) or not given.strip()):
+        raise library.LibraryRefused("a folder's title is text")
+    if kind == folders.FOLDER:
+        unknown = sorted(set(body) - _COMMON_FIELDS - {"source_id", "root"})
+        source_id = body.get("source_id")
+        if not isinstance(source_id, str) or not source_id:
+            raise library.LibraryRefused("a folder names the files source it is read through")
+        root = folders.check_root(body.get("root"))
+        title = given or f"{source_id}/{root}".rstrip("/")
+        fields = {"source_id": source_id, "root": root, "ref": None, "token": None}
+    elif kind == folders.GITHUB:
+        unknown = sorted(set(body) - _COMMON_FIELDS - {"repository", "ref", "token"})
+        address = folders.check_repository(body.get("repository"))
+        title = given or f"{address.owner}/{address.name}"
+        fields = {
+            "source_id": None,
+            "root": address.web,
+            "ref": folders.check_ref(body.get("ref")),
+            "token": folders.check_token(body.get("token")),
+        }
+    else:
+        raise library.LibraryRefused("a collection's kind is folder or github")
+    if unknown:
+        raise library.LibraryRefused(f"a {kind}'s {unknown[0]!r} is not set here")
+    return {"title": title.strip(), "source_kind": kind, **fields, **common}
+
+
+@router.post("/collections")
+async def add_collection(body: dict, request: Request) -> dict:
+    """Add a folder (``kind: folder``, ``source_id``, ``root``) or a GitHub repository (``kind:
+    github``, ``repository``, ``ref``, ``token``), each with a ``glob``, ``exclude_dirs`` and
+    ``domains``. It exists at once, scanning; each file it holds becomes a document."""
+    org_id = _guard(request)
+    pool = _pool()
+    try:
+        async with pool.acquire() as conn:
+            fields = await _new_collection(conn, body)
+            _require_writes(request, fields["domains"])
+            collection_id = await folders.add(
+                conn, **fields, added_by=_user_id(request), launch=_launch_id()
+            )
+            found = await folders.collection(conn, collection_id)
+    except library.LibraryRefused as exc:
+        raise _refused(exc) from None
+    _launch(run_scan(pool, collection_id, org_id, _acting_role(request), _user_id(request)))
+    return _collection(found)
+
+
+@router.post("/collections/{collection_id}/rescan")
+async def rescan_collection(collection_id: int, request: Request) -> dict:
+    """Scan the folder or repository again: new files added, changed ones re-indexed, missing
+    ones retired; a repository reads only the files changed since the last commit read."""
+    org_id = _guard(request)
+    pool = _pool()
+    try:
+        async with pool.acquire() as conn:
+            held = await folders.collection(conn, collection_id)
+            _require_writes(request, held.domains)
+            await folders.begin_rescan(conn, collection_id, _launch_id())
+            found = await folders.collection(conn, collection_id)
+    except library.LibraryRefused as exc:
+        raise _refused(exc) from None
+    _launch(run_scan(pool, collection_id, org_id, _acting_role(request), _user_id(request)))
+    return _collection(found)
+
+
+@router.delete("/collections/{collection_id}")
+async def remove_collection(collection_id: int, request: Request) -> dict:
+    """Remove the folder or repository and every document of it."""
+    _guard(request)
+    try:
+        async with _pool().acquire() as conn:
+            held = await folders.collection(conn, collection_id)
+            _require_writes(request, held.domains)
+            before = {
+                d.id: d.domains for d in await store.documents(conn, collection_id=collection_id)
+            }
+            await folders.remove(conn, collection_id)
+    except library.LibraryRefused as exc:
+        raise _refused(exc) from None
+    for document_id, domains in before.items():
+        await domain_tables.refresh_document(document_id, domains)  # REQ-2282
+    return {"removed": collection_id, "documents": sorted(before)}

@@ -28,15 +28,18 @@ import { javascript } from "@codemirror/legacy-modes/mode/javascript";
 import { go } from "@codemirror/legacy-modes/mode/go";
 import { rust } from "@codemirror/legacy-modes/mode/rust";
 import { codeFieldMark, type CodeFieldName } from "../mcp/codeFields";
+import { markdownMode } from "./markdownMode";
 
 const turtleLanguage = StreamLanguage.define(turtle);
 const javascriptLanguage = StreamLanguage.define(javascript);
 const goLanguage = StreamLanguage.define(go);
 const rustLanguage = StreamLanguage.define(rust);
+const markdownLanguage = StreamLanguage.define(markdownMode);
 
 /** The languages a code field highlights: a connector's script (Python), a code host's Compose
  * file and an OpenAPI spec (YAML or JSON), a command's SQL, a reasoner's axioms (Turtle), and
- * REQ-1993's code entered in a code source's form (Python, JavaScript, Go or Rust). */
+ * REQ-1993's code entered in a code source's form (Python, JavaScript, Go or Rust), and REQ-2185's
+ * document written in the Library (Markdown). */
 const LANGUAGES = {
   python,
   yaml,
@@ -46,6 +49,7 @@ const LANGUAGES = {
   javascript: () => javascriptLanguage,
   go: () => goLanguage,
   rust: () => rustLanguage,
+  markdown: () => markdownLanguage,
 } as const;
 export type CodeLanguage = keyof typeof LANGUAGES;
 

@@ -173,6 +173,7 @@ KINDS: dict[str, Kind] = {
     "region": Kind("org_regions", "id"),  # REQ-1921
     "synthetic_dataset": Kind("synthetic_datasets", "id"),  # REQ-1939
     "reference_document": Kind("reference_documents", "id"),  # REQ-2185
+    "reference_collection": Kind("reference_collections", "id"),  # REQ-2389
     "term_scan": Kind("glossary_term_scans", "id"),  # REQ-2179
     "discovery_run": Kind("discovery_runs", "id"),  # REQ-413
     "ontology_import": Kind("glossary_ontology_imports", "id"),  # REQ-2237
@@ -435,6 +436,8 @@ REFERENCES: tuple[Reference, ...] = (
     # REQ-2185: a document's domains and its embedded passages go with the document.
     _part("reference_document_domains", "document_id", "reference_document"),
     _part("reference_passages", "document_id", "reference_document"),
+    # REQ-2389: a folder's or a repository's files are documents that go with it.
+    _part("reference_documents", "collection_id", "reference_collection"),
     # REQ-2208: the tags on the document and its sections go with it.
     _part("reference_document_tags", "document_id", "reference_document"),
     # REQ-2179: a scan keeps the document's title and source, so it outlives the document.

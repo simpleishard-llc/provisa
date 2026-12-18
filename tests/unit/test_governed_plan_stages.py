@@ -19,6 +19,7 @@ object changes, never shared across roles, persons or stages."""
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -211,6 +212,23 @@ def test_nothing_is_kept_during_or_across_a_rebuild(monkeypatch):
     state.schema_version += 1  # a rebuild ran while this request governed
     slot.keep("plan")
     assert len(state.compiled_query_cache) == 0
+
+
+@pytest.mark.parametrize("seen_by", ["the view", "the lookup"])
+def test_a_plan_s_session_form_is_not_kept_when_the_plan_is_not(monkeypatch, seen_by):
+    """Looked up after the rebuild ended, the form is still of a plan built during it."""
+    state = _slot_state()
+    rebuilding = [seen_by == "the view"]
+    monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: rebuilding[0])
+    slot = _slot(state, "sql", "analyst", _SQL)
+    rebuilding[0] = seen_by == "the lookup"
+    assert slot.cached() is None
+    rebuilding[0] = False
+    beside = slot.beside([("region", "EU")])
+    assert beside.cached() is None
+    for of in (slot, beside):
+        of.keep("plan")
+        assert of.cached() is None
 
 
 # -- the two pipeline stages ----------------------------------------------------------------------
@@ -1056,3 +1074,102 @@ async def test_two_users_of_one_role_differing_in_one_attribute_never_share_a_ca
     red, blue, red_again = keys
     assert red is not None and blue is not None
     assert red != blue and red == red_again
+
+
+# -- a role removed while its statement is being planned ------------------------------------------
+
+
+async def _raw(p, role="analyst"):
+    return await p.mod.govern_statement(_SQL, role)
+
+
+@pytest.mark.parametrize("stage", [_raw, _compiled], ids=["sql", "compiled"])
+@pytest.mark.parametrize("kept", [False, True], ids=["first request", "kept plan"])
+async def test_a_role_removed_before_its_view_is_taken_is_refused(
+    pipeline, monkeypatch, stage, kept
+):
+    """Another thread removes the role after the stage found it and before the stage reads its
+    surface: the request is the refusal a role with no surface gets, recorded as a denial
+    (REQ-1386), never the lookup's KeyError."""
+    from provisa.api.role_surface import install_surface
+    from provisa.audit import pipeline as audit
+
+    with audit_identity_scope("alice", "test"):
+        if kept:
+            await stage(pipeline)
+        audit.write_audit.reset_mock()  # pyright: ignore[reportFunctionMemberAccess]
+
+        def _removed() -> bool:
+            # ModelView asks whether a rebuild runs just before it reads the role's surface.
+            install_surface(pipeline.state, "analyst", None)
+            return False
+
+        assert "analyst" in pipeline.state.surfaces
+        monkeypatch.setattr(governed_plan, "_rebuild_in_progress", _removed)
+        with pytest.raises(PermissionError, match="No schema for role 'analyst'"):
+            await stage(pipeline)
+        refused = audit.write_audit.await_args_list  # pyright: ignore[reportFunctionMemberAccess]
+    assert [(call.args[0].role_id, call.args[1]) for call in refused] == [("analyst", 403)]
+
+
+@pytest.mark.parametrize("stage", [_raw, _compiled], ids=["sql", "compiled"])
+async def test_a_lookup_that_fails_for_another_reason_is_not_a_refusal(
+    pipeline, monkeypatch, stage
+):
+    def _broken(*_args):
+        raise KeyError("another key")
+
+    monkeypatch.setattr(governed_plan, "_anchors", _broken)
+    with pytest.raises(KeyError, match="another key"):
+        await stage(pipeline)
+
+
+@pytest.mark.parametrize("gone", ["record", "surface"])
+@pytest.mark.parametrize("make", ["view", "slot", "graph model"])
+async def test_every_reading_of_the_model_refuses_a_role_that_is_gone(gone, make, monkeypatch):
+    """A removal drops the role's record before its surface: without either, it is refused, and
+    the refusal is recorded under the request's own text."""
+    from provisa.api.rest.cypher_plan import GraphModel
+    from provisa.api.role_surface import install_surface
+    from provisa.audit import pipeline as audit
+    from provisa.pgwire.governed_plan import ModelView
+
+    written = AsyncMock(return_value=None)
+    monkeypatch.setattr(audit, "write_audit", written)
+    state = _slot_state()
+    state.model_stamp = 1
+    if gone == "record":
+        del state.roles["analyst"]
+    else:
+        install_surface(state, "analyst", None)
+    read = {
+        "view": lambda: ModelView(state, "analyst", _SQL),
+        "slot": lambda: PlanSlot(state, "sql", "analyst", _SQL, held=(object(),), statement=_SQL),
+        "graph model": lambda: GraphModel(state, "analyst", object(), _SQL),
+    }[make]
+    with (
+        audit_identity_scope("alice", "test"),
+        pytest.raises(PermissionError, match="No schema for role 'analyst'"),
+    ):
+        read()
+    ((pending, status, _state),) = [call.args for call in written.await_args_list]
+    assert (pending.role_id, status) == ("analyst", 403)
+    assert pending.query_text == _SQL
+
+
+async def test_a_write_by_a_role_removed_as_it_ran_still_finishes():
+    """The after-write step reads the written table off the context the write was governed on."""
+    from provisa.api.role_surface import install_surface
+    from provisa.pgwire import _pipeline
+    from tests.write_governance import run_after_write
+
+    real = _pipeline._after_write
+
+    async def _role_gone(plan, state, *args, **kwargs):
+        install_surface(state, "writer", None)
+        del state.roles["writer"]
+        return await real(plan, state, *args, **kwargs)
+
+    with patch.object(_pipeline, "_after_write", _role_gone):
+        calls = await asyncio.to_thread(run_after_write, 7, "orders", "pg")
+    assert calls["invalidated"] == [7] and calls["stale"] == ["orders"]

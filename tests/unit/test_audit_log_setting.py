@@ -82,6 +82,7 @@ def _record(status_code: int, *, query_log: bool, meter_pool: object | None) -> 
         user_id="alice",
         role_id="analyst",
         query_text="SELECT 1",
+        language="sql",
         table_ids=(),
         source="pgwire",
         status_code=status_code,
@@ -211,7 +212,7 @@ def _audited(coro) -> None:
 
 
 def _pending() -> PendingAudit:
-    return PendingAudit("alice", "pgwire", "analyst", "SELECT 1", [], 0.0, 1, {})
+    return PendingAudit("alice", "pgwire", "analyst", "SELECT 1", [], 0.0, 1, {}, language="sql")
 
 
 def test_off_a_governed_200_writes_no_row(captured, audit_off):

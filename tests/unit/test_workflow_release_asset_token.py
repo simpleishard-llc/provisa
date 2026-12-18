@@ -149,10 +149,16 @@ def test_every_job_running_a_stager_reads_contents():
         if not _reads_contents(jbody.get("permissions"), body.get("permissions"))
     ]
     for where, _step, callee, cbody, body, jbody in _reusable_stager_steps():
-        # The callee's token is the caller's, capped by the callee's own declaration.
+        # The callee's token is the caller's, capped by the callee's own declaration; a callee
+        # that declares none runs with the caller's as it is.
         if not _reads_contents(jbody.get("permissions"), body.get("permissions")):
             refused.append(f"{where} (caller)")
-        if not _reads_contents(cbody.get("permissions"), callee.get("permissions")):
+        if not _reads_contents(
+            cbody.get("permissions"),
+            callee.get("permissions"),
+            jbody.get("permissions"),
+            body.get("permissions"),
+        ):
             refused.append(f"{where} (callee)")
     assert refused == []
 

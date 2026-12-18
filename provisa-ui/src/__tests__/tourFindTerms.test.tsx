@@ -40,6 +40,11 @@ const library = vi.hoisted(() => ({
   refreshLibraryDocument: vi.fn(),
   uploadLibraryVersion: vi.fn(),
   removeLibraryDocument: vi.fn(),
+  // REQ-2389: the folders and repositories above the list; none here.
+  fetchCollections: vi.fn(async () => ({
+    collections: [],
+    defaults: { glob: "**/*", exclude_dirs: [".git"] },
+  })),
 }));
 vi.mock("../api/referenceLibrary", () => library);
 vi.mock("../hooks/useCapability", async (importOriginal) => ({

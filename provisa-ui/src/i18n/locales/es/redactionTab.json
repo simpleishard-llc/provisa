@@ -10,6 +10,7 @@
     "automaticTitle": "Secretos redactados automáticamente",
     "automaticHelp": "Los secretos de la bóveda de esta organización y cada secreto que nombra su modelo, solo por su nombre. Los valores resueltos para usuarios concretos se añaden a medida que se usan ({{count}} hasta ahora).",
     "builtinTitle": "Patrones integrados",
+    "credentialField": "Lo que ocupa el lugar de una credencial: tras el nombre de un campo de contraseña o secreto, en la parte de usuario de una dirección o en un valor de autorización Basic.",
     "none": "Ninguna",
     "name": "Nombre",
     "value": "Patrón o referencia",

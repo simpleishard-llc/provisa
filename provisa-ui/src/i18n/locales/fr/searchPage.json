@@ -7,7 +7,7 @@
     "tables": "Tables",
     "all": "Tous",
     "helpFound": "Un résultat est trouvé par le sens, par mot-clé ou par les deux. Les résultats et leur ordre sont ceux de provisa.search_text, que Polly, les clients MCP et SQL utilisent aussi.",
-    "helpTag": "Seules les colonnes portant l'étiquette natural_language sont recherchées, et seulement telles que votre rôle les lit.",
+    "helpTag": "Les colonnes portant l'étiquette natural_language et les documents de la bibliothèque que vous pouvez lire sont recherchés, et seulement tels que votre rôle les lit.",
     "prompt": "Saisissez une question et appuyez sur Entrée.",
     "searching": "Recherche en cours…",
     "running": "Recherche en cours. Encore actives : {{sources}}",
@@ -16,15 +16,15 @@
     "library": "Bibliothèque de documents",
     "newResults_one": "{{count}} nouveau résultat",
     "newResults_other": "{{count}} nouveaux résultats",
-    "newResults_many": "{{count}} nouveaux résultats",
     "nothingFound": "Rien de ce que vous pouvez lire ne correspond à cette question.",
     "columnPlace": "Trouvé dans",
+    "page": "Page {{page}}",
     "columnText": "Texte",
     "columnFoundBy": "Trouvé par",
     "columnEntities": "Mentions",
     "meaning": "Sens",
     "keyword": "Mot-clé",
-    "nothingTagged": "Aucune colonne que vous pouvez lire ne porte encore l'étiquette natural_language : il n'y a rien à rechercher. Étiquetez une colonne de texte dans les colonnes de sa table.",
+    "nothingTagged": "Aucune colonne que vous pouvez lire ne porte l'étiquette natural_language et vous ne pouvez lire aucun document de la bibliothèque : il n'y a rien à rechercher. Étiquetez une colonne de texte dans les colonnes de sa table.",
     "openTables": "Ouvrir Tables",
     "nothingInDomains": "Les domaines cochés dans le sélecteur Domaines de la barre de navigation ne contiennent aucun texte que vous pouvez rechercher.",
     "noVectorModel": "Aucun modèle vectoriel n'est défini : la recherche se fait par mot-clé uniquement.",
@@ -48,6 +48,7 @@
     },
     "panelLabel": "Résultat",
     "rowLoading": "Lecture de la ligne…",
-    "rowGone": "Vous ne lisez plus cette ligne : elle a été supprimée, ou votre rôle ne peut pas la lire."
+    "rowGone": "Vous ne lisez plus cette ligne : elle a été supprimée, ou votre rôle ne peut pas la lire.",
+    "newResults_many": "{{count}} nouveaux résultats"
   }
 }

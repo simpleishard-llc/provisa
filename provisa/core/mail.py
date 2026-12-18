@@ -88,7 +88,11 @@ class EmailSender(Protocol):  # REQ-1330
 
 def _secret(value) -> str:
     """The plaintext of a config field held as ``SecretStr``."""
-    return value.get_secret_value() if hasattr(value, "get_secret_value") else str(value)
+    from provisa.security.redaction import note_secret_value
+
+    secret = value.get_secret_value() if hasattr(value, "get_secret_value") else str(value)
+    note_secret_value("mail", secret)
+    return secret
 
 
 def _unconfigured(setting: str) -> MailNotConfiguredError:
@@ -346,7 +350,11 @@ class Microsoft365EmailSender:  # REQ-1576
         )
         if response.status_code >= 400:
             raise _refused("Microsoft 365", response.status_code, response.text)
-        return response.json()["access_token"]
+        from provisa.security.redaction import note_token_answer
+
+        answered = response.json()
+        note_token_answer(answered, f"mail {cfg.tenant_id} {cfg.client_id}")
+        return answered["access_token"]
 
     def send(self, message: MailMessage) -> None:
         import httpx

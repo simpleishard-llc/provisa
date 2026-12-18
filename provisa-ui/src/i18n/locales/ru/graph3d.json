@@ -70,6 +70,7 @@
     "loadError": "Не удалось прочитать граф: {{error}}",
     "zoomTo": "Приблизить",
     "openInErd": "Открыть в ERD",
+    "lineage": "Происхождение",
     "edge_column_lineage": "питает столбец",
     "preset_taxonomy": "Таксономия",
     "layer_domains": "Домены",

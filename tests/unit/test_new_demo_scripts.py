@@ -82,6 +82,15 @@ def test_a_scaffold_with_no_requires_passes_check_demo_and_names_the_first_relea
     assert check_demo.check_bundle(home) == []
 
 
+def test_a_scaffold_carries_a_stub_of_each_context_a_published_demo_needs(scaffolded):
+    """REQ-1858 (amended 2026-12-18): a stub entity, a documents manifest cited by its terms and
+    two metrics, so the context check passes once the demo is published."""
+    home, _ = scaffolded
+    assert check_demo.context_missing(home) == []
+    assert (home / "documents" / "documents.yaml").is_file()
+    assert (home / "documents" / "notes.md").is_file()
+
+
 def test_the_scaffold_writes_no_template_stamp_and_no_token(scaffolded):
     home, _ = scaffolded
     for path in (p for p in home.rglob("*") if p.is_file()):

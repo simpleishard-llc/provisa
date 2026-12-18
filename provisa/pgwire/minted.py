@@ -89,6 +89,9 @@ class MintedCall:
     qualifiers: tuple[str, ...]
     user_id: str
     org_id: str | None
+    # REQ-1503, REQ-1596: the environment of that org the caller is served by; the call's tables
+    # are read there, never from another environment of it.
+    env: str
     tables: tuple[str, ...]
     session_vars: dict[str, str]
     entitlements: dict | None
@@ -130,6 +133,7 @@ class MintedTokenStore:
                     qualifiers=list(call.qualifiers),
                     user_id=call.user_id,
                     org_id=call.org_id,
+                    env=call.env,
                     tables=list(call.tables),
                     session_vars=call.session_vars,
                     entitlements=call.entitlements,
@@ -153,6 +157,7 @@ class MintedTokenStore:
             qualifiers=tuple(row["qualifiers"]),
             user_id=row["user_id"],
             org_id=row["org_id"],
+            env=row["env"],
             tables=tuple(row["tables"]),
             session_vars=dict(row["session_vars"]),
             entitlements=row["entitlements"],

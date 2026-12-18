@@ -19,9 +19,10 @@ published: true
 order: 1
 # Its tour is the product's core tour, with the Deep Dives after it: it has no tour.yaml of its own.
 tour: core
-# The oldest Provisa this demo's bundle runs on (REQ-2049): the first release carrying entities
-# declared on their terms in config.yaml (REQ-2281), which check_demo.py's _FEATURES names.
-requires_provisa: 0.1.0a517
+# The oldest Provisa this demo's bundle runs on (REQ-2049): the first release carrying document
+# files shipped with a documents manifest (REQ-1858, documents/documents.yaml), which
+# check_demo.py's _FEATURES names.
+requires_provisa: 0.1.0a520
 # The demo's video: its tagline names what the demo shows Provisa being.
 video:
   tagline: "It Really Is That Easy"

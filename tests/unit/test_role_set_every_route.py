@@ -139,6 +139,7 @@ class TestBolt:
         _user, roles = await session._resolve_user("basic", SET, "unused")  # type: ignore[misc]
         session._sign_in.roles = roles
         session._sign_in.org_id = "default"
+        session._sign_in.env = "prod"
         role_id, _ops = session._resolve_db(None)
         assert role_id == SET
         assert session._meta_role(state, role_id) == META
@@ -242,6 +243,7 @@ class TestBoltDatabase:
         session = BoltSession(SimpleNamespace(), (5, 4))  # type: ignore[arg-type]
         session._sign_in.roles = ["org_admin", "analyst"]
         session._sign_in.org_id = "default"
+        session._sign_in.env = "prod"
         return state, session
 
     def test_a_database_naming_a_held_derived_role_set_acts_as_its_meta_role(

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -733,3 +734,164 @@ def test_restart_recreates_a_node_whose_image_was_rebuilt(recreate, expected):
     assert result.returncode == 0, result.stderr
     assert f"ssh: sudo {expected}" in result.stdout
     assert "after=\n" in result.stdout
+
+
+def _layer_into(app: Path, pushed: Path) -> None:
+    """Runs the layer's steps that write /app/provisa against ``app``: each RUN before the package's
+    COPY, then the COPY, which (like docker's) merges ``pushed`` into what is there."""
+    layer = deploy_deps.layer_dockerfile()
+    lines = layer.splitlines()
+    copy = lines.index("COPY provisa /app/provisa")
+    for line in lines[:copy]:
+        if line.startswith("RUN "):
+            cmd = line.removeprefix("RUN ").replace("/app/", f"{app}/")
+            subprocess.run(["sh", "-c", cmd], check=True)
+    shutil.copytree(pushed, app / "provisa", dirs_exist_ok=True)
+
+
+def test_a_module_the_release_deleted_does_not_reach_the_layer(tmp_path):
+    """2026-12-18: the 518 deploy's layer copied the pushed package over the image's /app/provisa,
+    the previous release's code, so 518's deleted provisa/codesource/source_descriptor.py stayed and
+    the build stopped on "source type 'spark' is declared twice". The layer clears the image's package
+    first; _graph_render, built into the image and never shipped, stays."""
+    app = tmp_path / "app"
+    (app / "provisa" / "codesource").mkdir(parents=True)
+    (app / "provisa" / "codesource" / "source_descriptor.py").write_text("old")
+    (app / "provisa" / "stale.py").write_text("old")
+    (app / "provisa" / "_graph_render" / "dist").mkdir(parents=True)
+    (app / "provisa" / "_graph_render" / "dist" / "index.js").write_text("built")
+    pushed = tmp_path / "pushed"
+    (pushed / "codesource").mkdir(parents=True)
+    (pushed / "codesource" / "__init__.py").write_text("new")
+    (pushed / "app.py").write_text("new")
+
+    _layer_into(app, pushed)
+
+    assert not (app / "provisa" / "codesource" / "source_descriptor.py").exists()
+    assert not (app / "provisa" / "stale.py").exists()
+    assert (app / "provisa" / "codesource" / "__init__.py").read_text() == "new"
+    assert (app / "provisa" / "app.py").read_text() == "new"
+    assert (app / "provisa" / "_graph_render" / "dist" / "index.js").read_text() == "built"
+
+
+def test_the_layer_refuses_an_image_without_a_package_to_clear(tmp_path):
+    """No fallback: an image with no /app/provisa is not the node image the layer is built on."""
+    pushed = tmp_path / "pushed"
+    pushed.mkdir()
+    (pushed / "app.py").write_text("new")
+    with pytest.raises(subprocess.CalledProcessError):
+        _layer_into(tmp_path / "app", pushed)
+
+
+def _push_package_to_deps(tmp_path: Path) -> Path:
+    """Runs push_deps' copy of the pushed package into DEPS_DIR for real, over a DEPS_DIR/provisa an
+    earlier run left."""
+    deps = tmp_path / "deps"
+    (deps / "provisa" / "codesource").mkdir(parents=True)
+    (deps / "provisa" / "codesource" / "source_descriptor.py").write_text("old")
+    nxt = tmp_path / "overlay.next"
+    (nxt / "provisa").mkdir(parents=True)
+    (nxt / "provisa" / "app.py").write_text("new")
+    line = next(
+        line.strip()
+        for line in _function("push_deps").splitlines()
+        if "$OVERLAY_NEXT/provisa" in line and "$DEPS_DIR/provisa" in line
+    )
+    script = "\n".join(
+        [
+            "set -euo pipefail",
+            f"DEPS_DIR={deps}",
+            f"OVERLAY_NEXT={nxt}",
+            'sudo() { "$@"; }',
+            'ssh_node() { eval "$1"; }',
+            line,
+        ]
+    )
+    subprocess.run(["bash", "-c", script], check=True)
+    return deps
+
+
+def test_push_deps_replaces_the_package_an_earlier_run_left(tmp_path):
+    """cp -r into an existing DEPS_DIR/provisa nests the pushed package in it and keeps every module
+    the release deleted; push_deps replaces the directory whole."""
+    deps = _push_package_to_deps(tmp_path)
+    assert sorted(p.name for p in (deps / "provisa").iterdir()) == ["app.py"]
+
+
+# --- the vendored buenavista in the image's site-packages ----------------------------------------
+
+
+def _site_with_stale_buenavista(tmp_path: Path) -> tuple[Path, Path]:
+    site = tmp_path / "site-packages"
+    (site / "buenavista").mkdir(parents=True)
+    (site / "buenavista" / "postgres.py").write_text(
+        "from provisa.pgwire.catalog_pg17 import TYPES"
+    )
+    (site / "buenavista" / "stale.py").write_text("old")
+    pushed = tmp_path / "pushed" / "buenavista"
+    pushed.mkdir(parents=True)
+    (pushed / "postgres.py").write_text("new")
+    return site, pushed
+
+
+def test_the_layer_replaces_the_images_buenavista_whole_with_the_pushed_one(tmp_path):
+    """2026-12-18, cloud-dev on 518: the codehost pgwire sidecar imported the image's site-packages
+    buenavista, the previous release's, whose postgres.py imported provisa.pgwire.catalog_pg17,
+    which 518 deleted; the pushed /app/buenavista was never seen by it. The layer replaces the
+    site-packages copy whole, so a module the release deleted is gone there too."""
+    site, pushed = _site_with_stale_buenavista(tmp_path)
+    deploy_deps.replace_package(pushed, site)
+    assert sorted(p.name for p in (site / "buenavista").iterdir()) == ["postgres.py"]
+    assert (site / "buenavista" / "postgres.py").read_text() == "new"
+
+
+def test_replacing_a_package_the_image_does_not_hold_is_refused(tmp_path):
+    """No fallback: an image without buenavista in site-packages is not the node image."""
+    pushed = tmp_path / "pushed" / "buenavista"
+    pushed.mkdir(parents=True)
+    with pytest.raises(SystemExit, match="buenavista"):
+        deploy_deps.replace_package(pushed, tmp_path / "site-packages")
+
+
+def test_the_layer_replaces_buenavista_after_installing_the_set_from_the_pushed_copy():
+    layer = deploy_deps.layer_dockerfile()
+    copy = f"COPY buenavista {deploy_deps.PUSHED_BUENAVISTA}\n"
+    replace = f"deploy_deps.py replace-package {deploy_deps.PUSHED_BUENAVISTA}"
+    assert copy in layer
+    assert replace in layer
+    # After the set's install: a reinstall of the provisa wheel would otherwise put an old copy back.
+    assert layer.index(replace) > layer.index("-r /tmp/provisa-deps/requirements.txt")
+    assert layer.index(replace) < layer.index("rm -rf /tmp/provisa-deps")
+
+
+def test_replace_package_command_uses_this_interpreters_site_packages(tmp_path, monkeypatch):
+    site, pushed = _site_with_stale_buenavista(tmp_path)
+    monkeypatch.setattr(deploy_deps.sysconfig, "get_paths", lambda: {"purelib": str(site)})
+    assert deploy_deps.main(["replace-package", str(pushed)]) == 0
+    assert (site / "buenavista" / "postgres.py").read_text() == "new"
+
+
+def test_push_deps_gives_the_layer_the_pushed_buenavista_replacing_an_earlier_runs(tmp_path):
+    deps = tmp_path / "deps"
+    (deps / "buenavista").mkdir(parents=True)
+    (deps / "buenavista" / "stale.py").write_text("old")
+    nxt = tmp_path / "overlay.next"
+    (nxt / "buenavista").mkdir(parents=True)
+    (nxt / "buenavista" / "postgres.py").write_text("new")
+    line = next(
+        line.strip()
+        for line in _function("push_deps").splitlines()
+        if "$OVERLAY_NEXT/buenavista" in line and "$DEPS_DIR/buenavista" in line
+    )
+    script = "\n".join(
+        [
+            "set -euo pipefail",
+            f"DEPS_DIR={deps}",
+            f"OVERLAY_NEXT={nxt}",
+            'sudo() { "$@"; }',
+            'ssh_node() { eval "$1"; }',
+            line,
+        ]
+    )
+    subprocess.run(["bash", "-c", script], check=True)
+    assert sorted(p.name for p in (deps / "buenavista").iterdir()) == ["postgres.py"]

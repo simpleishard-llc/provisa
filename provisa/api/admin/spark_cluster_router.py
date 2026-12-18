@@ -133,7 +133,7 @@ async def _address_to_test(org_id: str, body: ClusterBody | None) -> str:
         return address
     async with secrets_store.bound(_admin_pool(), org_id):
         try:
-            token = resolve_secrets(credential)
+            token = resolve_secrets(credential, credential=True)
         except (KeyError, ValueError) as unresolved:
             reason = unresolved.args[0] if unresolved.args else type(unresolved).__name__
             raise SparkClusterRefused(

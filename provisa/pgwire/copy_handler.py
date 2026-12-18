@@ -14,10 +14,10 @@ COPY TO: runs governance pipeline, executes via Flight SQL (the engine) or direc
          serialises result to PG COPY text/csv wire format.
 COPY FROM: a bulk INSERT into an existing registered table, admitted like one (the write
            right and the role's insert grant and its columns before any data is asked for, the
-           grant's check over every row before any row is written), then written at the source.
+           grant's check over every row before any row is written), then written at the source in bulk.
 """
 
-# Requirements: REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
+# Requirements: REQ-038, REQ-040, REQ-129, REQ-266, REQ-272, REQ-586
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ import io
 import logging
 import re
 import struct
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import sqlglot.expressions as exp
 
@@ -50,6 +50,7 @@ if TYPE_CHECKING:
 
     from provisa.executor.result import QueryResult
     from provisa.compiler.sql_gen import TableMeta
+    from provisa.pgwire.server import ProvisaSession
     from provisa.pgwire._pipeline import _Plan
 
 
@@ -306,13 +307,15 @@ def _find_table_meta(schema: str | None, table: str, role_id: str) -> tuple[Tabl
 async def _insert_rows(
     source_id: str, schema: str, table: str, col_names: list[str], rows: list[list]
 ) -> int:
-    """Bulk-insert *rows* into a writable source, one parameterised INSERT per row."""
+    """Write *rows* into a table of a writable source in bulk (REQ-586): by the source's own COPY
+    where it has one, by INSERTs of many rows elsewhere, whole or not at all where the source can
+    roll back."""
     import provisa.pgwire.copy_handler as _m
 
     _state = _m.state
     if _state is None:
         from provisa.api.app import state as _state  # type: ignore[assignment]
-    from provisa.executor.direct import execute_direct
+    from provisa.executor.direct import load_direct
 
     if not rows:
         return 0
@@ -321,29 +324,18 @@ async def _insert_rows(
 
     await ensure_write_pool(_state, source_id)
 
-    # Positional placeholders in the form every direct driver takes ($1 … $n).
-    placeholders = exp.Tuple(
-        expressions=[
-            exp.Parameter(this=exp.Literal.number(i)) for i in range(1, len(col_names) + 1)
-        ]
+    width = len(col_names)
+    # A short CSV row: NULL columns.
+    whole = [[*row[:width], *[None] * (width - len(row))] for row in rows]
+    await load_direct(
+        _state.source_pools,  # type: ignore[union-attr]
+        source_id,
+        schema,
+        table,
+        col_names,
+        whole,
     )
-    insert = exp.insert(
-        exp.Values(expressions=[placeholders]),
-        exp.table_(table, db=schema, quoted=True),
-        columns=[exp.to_identifier(c, quoted=True) for c in col_names],
-    )
-    # REQ-913: lowered once for the source; each row's values bound at its own render.
-    pools = _state.source_pools  # type: ignore[union-attr]
-    lowered = pools.lowered(source_id, insert)
-    style = pools.bind_style(source_id)
-
-    inserted = 0
-    for row in rows:
-        values = list(row[: len(col_names)])
-        values.extend([None] * (len(col_names) - len(values)))  # a short CSV row: NULL columns
-        await execute_direct(pools, source_id, lowered.bound(style, values))
-        inserted += 1
-    return inserted
+    return len(whole)
 
 
 class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
@@ -418,13 +410,13 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         user_id = _ctx.session.user_id  # type: ignore[attr-defined]
         if not user_id:
             raise RuntimeError("Not authenticated")
-        org_id = _ctx.session.org_id  # type: ignore[attr-defined]
+        session = cast("ProvisaSession", _ctx.session)
         # REQ-074/REQ-1386: bind the principal inside the coroutine so the governor's audit write
         # attributes this COPY; REQ-1266 binds the session's org there too — the row lands in its
         # tenant schema. Runs on this connection's own loop, on this thread (REQ-1882).
         plan = run_on_connection_loop(
             _srv._run_with_org(
-                org_id,
+                session,
                 with_audit_identity(
                     user_id,
                     "pgwire",
@@ -441,17 +433,17 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
             else:
                 messages, nrows = self._exec_direct_plan(plan, fmt)
         except Exception:
-            self._finalize_audit(plan, 500, org_id)
+            self._finalize_audit(plan, 500, session)
             raise
         plan.row_count = nrows
-        self._finalize_audit(plan, 200, org_id)
+        self._finalize_audit(plan, 200, session)
 
         self._send_copy_out_response(fmt)
         self._send_copy_data(messages)
         self._send_copy_done()
         return nrows
 
-    def _finalize_audit(self, plan: _Plan, status_code: int, org_id: str | None) -> None:
+    def _finalize_audit(self, plan: _Plan, status_code: int, session: "ProvisaSession") -> None:
         """Write the governed plan's audit row on this connection's loop (REQ-074/REQ-1386).
 
         COPY drains the engine/source terminal here, so the plan never reaches ``_execute_plan`` on
@@ -461,7 +453,7 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         from provisa.pgwire._pipeline import finalize_audit
 
         run_on_connection_loop(
-            _srv._run_with_org(org_id, finalize_audit(plan, status_code)), timeout=30
+            _srv._run_with_org(session, finalize_audit(plan, status_code)), timeout=30
         )
 
     def _exec_engine_flight(self, plan: _Plan, fmt: str) -> tuple[list[bytes], int]:
@@ -612,7 +604,7 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         session: Any = ctx.session
         rule = run_on_connection_loop(
             _srv._run_with_org(
-                session.org_id,
+                session,
                 with_audit_identity(
                     session.user_id,
                     "pgwire",

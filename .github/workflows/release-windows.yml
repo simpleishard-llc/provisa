@@ -24,6 +24,20 @@ on:
         description: Leave the run (draft release, attachments, PyPI, image pushes). False on a dry run.
         type: boolean
         required: true
+      prebuilt_run:
+        description: >-
+          The run whose prebuilt inputs this leg reads: empty for this run's, else the id of an
+          earlier run of build-dmg.yml for this version on this commit (build-dmg.yml legs).
+        type: string
+        required: false
+        default: ""
+      python_runtime_run:
+        description: >-
+          The run whose provisa-python-runtime wheels this leg reads: empty for this run's, else
+          the id of an earlier run of build-dmg.yml for this version on this commit.
+        type: string
+        required: false
+        default: ""
     secrets:
       # Passed by name: the code-signing certificate and its timestamp service. Absent, the installer is built unsigned.
       WINDOWS_CERT_PFX_BASE64:
@@ -56,6 +70,7 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write   # attaches what it builds to the draft release
+      actions: read     # reads a leg not built in this run from another run
     needs: [metadata]
     steps:
       - name: Checkout
@@ -66,6 +81,8 @@ jobs:
         with:
           name: provisa-ui-dist
           path: provisa-ui/dist/
+          run-id: ${{ inputs.prebuilt_run || github.run_id }}
+          github-token: ${{ inputs.prebuilt_run != '' && github.token || '' }}
 
       # The pinned python-build-standalone the installer bundles, in the provisa-python-runtime
       # wheels this run built (release-python-runtime.yml package-python-runtime).
@@ -74,6 +91,8 @@ jobs:
         with:
           name: provisa-python-runtime-wheels
           path: packaging/python-runtime/dist/
+          run-id: ${{ inputs.python_runtime_run || github.run_id }}
+          github-token: ${{ inputs.python_runtime_run != '' && github.token || '' }}
 
       # REQ-2194: installing provisa compiles provisa._encoders, with the toolchain every recipe names.
       - name: Install the Rust toolchain

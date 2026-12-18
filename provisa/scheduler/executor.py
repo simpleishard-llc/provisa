@@ -23,9 +23,16 @@ wakeup timer stays on the process loop: it only computes due times and submits, 
 from __future__ import annotations
 
 import sys
+from contextvars import ContextVar
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from apscheduler.executors.base import BaseExecutor, run_coroutine_job, run_job
+from apscheduler.executors.base import (
+    BaseExecutor,
+    MaxInstancesReachedError,
+    run_coroutine_job,
+    run_job,
+)
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.util import iscoroutinefunction_partial
 
@@ -55,6 +62,23 @@ LIVE_POLL_PREFIX = "live_"
 # view builds and source polls, and the row caches' refresh and reap. Every region runs its own, so
 # their holder is the region's (``Holders.region``); every other job's is the deployment's.
 REGION_JOB_PREFIXES = ("events:", "poll:", "row_materialize:")
+
+
+#: REQ-2054 (TRIGGER LOAD): when the firing a job runs for was due -- the latest of its run times
+#: -- bound for the job's run, so a trigger's run records how long it waited to start.
+_due_at: ContextVar[datetime | None] = ContextVar("provisa_job_due_at", default=None)
+
+#: The name prefix of a scheduled trigger's job (``jobs._add_trigger_jobs``).
+TRIGGER_JOB_PREFIX = "trigger:"
+
+
+def due_at() -> datetime:
+    """When the firing the running job serves was due. Bound by the executor for every job it
+    runs; asked outside one is a defect."""
+    due = _due_at.get()
+    if due is None:
+        raise RuntimeError("due_at() asked outside a job the scheduler's executor runs")
+    return due
 
 
 def runs_in_every_worker(job_id: str) -> bool:
@@ -91,6 +115,35 @@ class BackgroundJobExecutor(BaseExecutor):
         super().__init__()
         self._holders = holders
 
+    def _holder_of(self, job_id: str) -> Any:
+        """The lock that decides which worker runs ``job_id``; None when every worker runs it."""
+        holders = self._holders
+        if holders is None or runs_in_every_worker(job_id):
+            return None
+        return holders.region if runs_in_each_region(job_id) else holders.deployment
+
+    def submit_job(self, job: Any, run_times: list[Any]) -> None:
+        """REQ-2054 (TRIGGER LOAD): a trigger never runs on top of itself. A firing while its last
+        run is still going is refused by the instance limit (one, APScheduler's default) and the
+        skip is recorded, by the worker that runs the trigger's jobs."""
+        try:
+            super().submit_job(job, run_times)
+        except MaxInstancesReachedError:
+            if job.name.startswith(TRIGGER_JOB_PREFIX):
+                spawn_background(
+                    self._record_skip(job, run_times[-1]), name=f"trigger-skipped:{job.id}"
+                )
+            raise
+
+    async def _record_skip(self, job: Any, due: datetime) -> None:
+        from provisa.scheduler.trigger_runs import record_skipped
+
+        holder = self._holder_of(job.id)
+        if holder is not None and not holder.holds():
+            return  # another worker runs this trigger, and records its skips
+        trigger, org_id = job.args
+        await record_skipped(trigger, org_id, due_at=due)
+
     def _do_submit_job(self, job: Any, run_times: list[Any]) -> None:
         logger_name = self._logger.name
 
@@ -102,13 +155,10 @@ class BackgroundJobExecutor(BaseExecutor):
             # the chain). Each firing starts with no org bound; a job that needs one binds it.
             current_org.set(None)  # this task's own context: nothing to reset
             current_env.set(None)
+            _due_at.set(run_times[-1])
             # Asked here, on the background worker: the question is a control-plane statement,
             # and the process loop that submitted this job must not wait on one.
-            holders = self._holders
-            if holders is not None and not runs_in_every_worker(job.id):
-                holder = holders.region if runs_in_each_region(job.id) else holders.deployment
-            else:
-                holder = None
+            holder = self._holder_of(job.id)
             if holder is not None and not holder.holds():
                 # Another worker holds the lock and runs this firing. Reported as a run with no
                 # events so the scheduler releases the job's instance slot.

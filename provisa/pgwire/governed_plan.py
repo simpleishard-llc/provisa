@@ -28,7 +28,8 @@ bounded by size with least-recently-used eviction, no time expiry):
 - the role's governance context (:func:`role_governance`), which a statement not seen before reads:
   a graph statement carries its values in its text, so each new value is a new statement.
 
-One :class:`PlanSlot` per request holds the rules they share:
+One :class:`PlanSlot` per request holds the rules they share, and a request that keeps more than
+one plan takes every slot from one :class:`ModelView`:
 
 - the key carries the stage, the role and a digest of the stage's own inputs (statement text,
   as-of time, ...), plus the set of roles the caller is acting as when there is more than one
@@ -51,6 +52,8 @@ One :class:`PlanSlot` per request holds the rules they share:
   the default row limit and the security mode. Neither moves the schema generation when it
   changes, so a plan built under the old value would otherwise answer until evicted.
 - there is no time expiry: the rules above are the invalidation.
+- a rebuild lets go of the plans of the model it replaces, each of which holds that model, and a
+  statement still running on that model keeps none after it (REQ-2149).
 - nothing is kept while a schema rebuild is in progress, or when the generation moved between the
   lookup and the keep: the state the plan read was changing.
 - requests that miss on one key at the same time, under the same versions and objects, build it
@@ -59,7 +62,7 @@ One :class:`PlanSlot` per request holds the rules they share:
 What a stage must not keep (a write, a statement that runs a registered command, an approval-hook
 deployment) is that stage's own rule, applied before it calls :meth:`PlanSlot.keep`."""
 
-# Requirements: REQ-1877, REQ-2403, REQ-2404
+# Requirements: REQ-1877, REQ-2149, REQ-2403, REQ-2404
 
 from __future__ import annotations
 
@@ -69,6 +72,7 @@ import copy
 import dataclasses
 import threading
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from contextlib import AbstractContextManager
 from types import MappingProxyType
 from typing import Any, Protocol, TypeVar
 
@@ -82,7 +86,7 @@ def _rebuild_in_progress() -> bool:
     return rebuild_in_progress()
 
 
-def _acting_runtime(state: Any) -> Any:
+def acting_runtime(state: Any) -> Any:
     """Where the bound org's own objects are, resolved once for everything a slot reads of them
     (REQ-2403): each of ``AppState``'s org-routed properties resolves the runtime again. A state
     that routes nothing (a state made for one org) holds them itself."""
@@ -95,14 +99,21 @@ def _generation(state: Any, runtime: Any) -> tuple[Any, Any]:
     return (boot, state.schema_version)
 
 
-def governance_anchors(state: Any, role_id: str) -> tuple[Any, ...]:
-    """The objects governance reads for a role beside its surface — compared by identity."""
-    return _anchors(state, _acting_runtime(state), role_id)
+def refused_role(state: Any, role_id: str, statement: str) -> PermissionError:
+    """The refusal of a request whose role is served no surface, or is no longer a role, recorded
+    as the denial it is (REQ-1386: policy_denials reports on it)."""
+    from provisa.audit.pipeline import write_denial
+    from provisa.pgwire.statement_shape import now
+
+    # The record is handed to the audit writer: nothing in it waits, on a loop or off one.
+    now(write_denial(statement, role_id, None, None, state))
+    return PermissionError(f"No schema for role {role_id!r}")
 
 
-def _anchors(state: Any, runtime: Any, role_id: str) -> tuple[Any, ...]:
+def _anchors(state: Any, runtime: Any, role: Any) -> tuple[Any, ...]:
+    """The objects governance reads for a role beside its surface -- compared by identity."""
     return (
-        runtime.roles.get(role_id),
+        role,
         runtime.masking_rules,
         runtime.tables,
         # Read by the govern stages beside the role's own objects (_pipeline.govern_statement,
@@ -187,11 +198,87 @@ class Slot:
         """This request has kept what it built, if it was to be kept."""
 
 
-class PlanSlot(Slot):
-    """A slot in the plan store of the bound org.
+class ModelView:
+    """The model as one request found it: the role's surface, and the generation, the objects and
+    the settings beside it, all of the model that surface was built for (``RoleSurface.model``),
+    taken once, before the request reads any of them for a plan.
 
-    ``held``: what the plan is made from, as the request holds it -- the role's surface it took,
-    or that surface's context, schema or what was derived from them. Passed by every caller and
+    A request that makes several slots takes them all from one view and builds every plan from its
+    ``surface``, in work bound to that surface's model (:meth:`reading`). A slot made later than
+    the surface its plan is built from would carry the versions a rebuild has moved to since, and
+    keep the old surface's row filters under them.
+
+    A role that is not there -- never, or removed since the request's route found it -- is refused
+    here, so every read of the model refuses it alike. ``statement``: the request's text, for the
+    record of that refusal; empty where its maker reads the model for no one statement.
+    ``surface``: the one the request took already; None: it is taken now."""
+
+    def __init__(self, state: Any, role_id: str, statement: str = "", surface: Any = None) -> None:
+        from provisa.api.governed_model import governed_on
+        from provisa.api.role_surface import built_surface
+
+        # Whether a rebuild runs: what is built from a view taken meanwhile is never kept.
+        self.rebuilding = _rebuild_in_progress()
+        runtime = acting_runtime(state)
+        self.state = state
+        self.role_id = role_id
+        self.statement = statement
+        if surface is None:
+            held = runtime.surfaces.get(role_id)
+            if held is None:
+                raise refused_role(state, role_id, statement)
+            surface = built_surface(held)
+        self.surface = surface
+        # The org's store of kept plans, its objects the ones the plans are anchored to.
+        self.store = runtime.compiled_query_cache
+        with governed_on(state, surface, role_id, statement, runtime):
+            self.generation = _generation(state, runtime)
+            role = runtime.roles.get(role_id)
+            if role is None:
+                raise refused_role(state, role_id, statement)
+            self.role: dict = role
+            self.anchors = (surface.context, surface.rls, *_anchors(state, runtime, role))
+            self.settings = governance_settings(state)
+
+    def reading(self) -> AbstractContextManager[None]:
+        """Work on this view's model, whatever is in force by then. A role the model in force no
+        longer has is refused (``governed_model.governed_on``)."""
+        from provisa.api.governed_model import governed_on
+
+        return governed_on(self.state, self.surface, self.role_id, self.statement)
+
+    def slot(self, stage: str, *body: Any, held: tuple[Any, ...] = ()) -> "PlanSlot":
+        """The slot of one plan built from this view, and from what ``held`` names beside it."""
+        return PlanSlot(
+            self.state, stage, self.role_id, *body, view=self, held=(self.surface, *held)
+        )
+
+    def may_keep(self) -> bool:
+        """Whether what is built from this view is what a later request would build."""
+        runtime = acting_runtime(self.state)
+        return (
+            not self.store.closed
+            and not self.rebuilding
+            and not _rebuild_in_progress()
+            and self.in_force()
+            # REQ-2149: a statement a rebuild overtook keeps nothing: its plan would answer no
+            # later request and hold the replaced model whole.
+            and (runtime is self.state or runtime.reads_in_force)
+        )
+
+    def in_force(self) -> bool:
+        """Whether the model this work reads and the settings are still this view's."""
+        state = self.state
+        return _generation(state, acting_runtime(state)) == self.generation and (
+            governance_settings(state) == self.settings
+        )
+
+
+class PlanSlot(Slot):
+    """A slot in the plan store of the bound org. ``view``: what the plan is built from, where the
+    request took it before this slot (:class:`ModelView`); None: it is taken now, for
+    ``statement``, and ``held`` is what the plan is made from, as the request holds it -- the
+    role's surface it took, or that surface's context, schema or what was derived from them. It is
     never read here: what is in force by now may be another model's. ``extra_anchors``: the
     registry's own objects the stage reads beside them."""
 
@@ -203,21 +290,24 @@ class PlanSlot(Slot):
         *body: Any,
         held: tuple[Any, ...],
         extra_anchors: tuple[Any, ...] = (),
+        view: ModelView | None = None,
+        statement: str = "",
     ) -> None:
-        if not held or held[0] is None:
-            raise ValueError(f"a kept {stage!r} plan names the surface or context it is made from")
-        runtime = _acting_runtime(state)
-        self._state = state
+        if view is None:
+            if not held or held[0] is None:
+                raise ValueError(
+                    f"a kept {stage!r} plan names the surface or context it is made from"
+                )
+            view = ModelView(state, role_id, statement)
+        self._view = view
         # The store of the org whose objects the plan is anchored to.
-        self._store = runtime.compiled_query_cache
+        self._store = view.store
         self._plans = self._store.plans
         self._key = plans.Key(
             stage, role_id, *reader_scoped_body(state, stage, role_id, list(body))
         )
-        self._generation = _generation(state, runtime)
         self._under = plans.Under(
-            (*held, *_anchors(state, runtime, role_id), *extra_anchors),
-            (*self._generation, *governance_settings(state)),
+            (*held, *view.anchors, *extra_anchors), (*view.generation, *view.settings)
         )
         self._rebuilding_at_miss = False
 
@@ -225,17 +315,11 @@ class PlanSlot(Slot):
         plan = super().cached()
         if plan is None:
             # What this request builds it reads from here on.
-            self._rebuilding_at_miss = _rebuild_in_progress()
+            self._rebuilding_at_miss = self._rebuilding_at_miss or _rebuild_in_progress()
         return plan
 
     def may_keep(self) -> bool:
-        state = self._state
-        return (
-            not self._store.closed
-            and not self._rebuilding_at_miss
-            and not _rebuild_in_progress()
-            and _generation(state, _acting_runtime(state)) == self._generation
-        )
+        return not self._rebuilding_at_miss and self._view.may_keep()
 
     def ended(self) -> None:
         # Kept as the runtime was retired (CompiledQueryCache.close): after may_keep was asked,
@@ -244,7 +328,8 @@ class PlanSlot(Slot):
             self._plans.clear()
 
     def beside(self, values: Iterable[tuple[str, str | None]]) -> "PlanSlot":
-        """The slot of the same plan in its form for ``values``, kept under the same rules."""
+        """The slot of the same plan in its form for ``values``, kept under the same rules: not
+        when the plan itself was governed during a rebuild, though the rebuild has ended since."""
         own = copy.copy(self)
         own._key = self._key.beside(list(values))
         return own
@@ -426,7 +511,9 @@ def _shared(governance: Any) -> Any:
     return governance
 
 
-def governance_reader(state: Any, surface: Any, role_id: str) -> Callable[[], Any]:
+def governance_reader(
+    state: Any, surface: Any, role_id: str, statement: str = ""
+) -> Callable[[], Any]:
     """What reads ``role_id``'s governance context on ``surface``, every input taken now on the
     calling thread, for a caller that reads it later (provenance.enforced_for_request). The context
     is built once per role and model version under the rules above. The governance objects are the
@@ -437,21 +524,18 @@ def governance_reader(state: Any, surface: Any, role_id: str) -> Callable[[], An
     it would otherwise change the rights of every later request.
 
     What governs a surface is the model it was built for (``RoleSurface.model``), so a request a
-    rebuild overtakes reads no part of the model that replaced it."""
+    rebuild overtakes reads no part of the model that replaced it. A role removed by now is
+    refused, as by :class:`ModelView`, and the refusal recorded for ``statement``."""
     from provisa.compiler.stage2 import build_governance_context
-    from provisa.security.rights import effective_domain_access_role, withdrawn_reach
+    from provisa.security.rights import withdrawn_reach
 
     model = state if surface.model is None else surface.model
     masking_rules = model.masking_rules
     tables = getattr(model, "tables", [])
+    view = ModelView(state, role_id, statement, surface)
+    slot = view.slot("governance", held=(masking_rules, tables))
     roles = model.roles
-    slot = PlanSlot(
-        state,
-        "governance",
-        role_id,
-        held=(surface.context, surface.rls, masking_rules, tables, roles[role_id]),
-    )
-    role = effective_domain_access_role(role_id, roles)
+    role = view.role
     relationships = getattr(model, "relationships", None)
     source_types = state.source_types
     source_hints = getattr(state, "source_federation_hints", {})
@@ -491,10 +575,10 @@ def governance_reader(state: Any, surface: Any, role_id: str) -> Callable[[], An
     return read
 
 
-def role_governance(state: Any, surface: Any, role_id: str) -> Any:
+def role_governance(state: Any, surface: Any, role_id: str, statement: str = "") -> Any:
     """``role_id``'s governance context on ``surface``: the one way every surface reads it. A
-    role removed by now is refused."""
+    role removed by now is refused. ``statement``: as on :func:`governance_reader`."""
     from provisa.api.governed_model import governed_on
 
-    with governed_on(state, surface, role_id):
-        return governance_reader(state, surface, role_id)()
+    with governed_on(state, surface, role_id, statement):
+        return governance_reader(state, surface, role_id, statement)()

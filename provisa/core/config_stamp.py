@@ -38,14 +38,16 @@ Kinds, and where their row lives:
   (REQ-2015, REQ-2404), what the PostgreSQL engine's nested reads are stated by. No trigger, as
   ``replica``: the code that changes a copy's index record advances it.
 * ``access`` — both planes: who may do what (REQ-2404). On the platform plane memberships,
-  accounts, access tokens and the administrator slot; on the tenant plane role grants, and the
+  accounts, access tokens, the administrator slot, and the environments a session is served by
+  (REQ-1523: an expiry set or moved earlier, an environment deleted, its owner); on the tenant
+  plane role grants, and the
   tables of the model that say what a role or a person may do (:data:`ALSO_ACCESS`). A process
   that keeps what a credential was resolved to reads it on every request
   (``provisa/auth/kept_principals.py``), so a write of :data:`BOOKKEEPING` columns alone, which
   every request makes, does not advance it.
 """
 
-# Requirements: REQ-1914, REQ-826, REQ-1920, REQ-2404
+# Requirements: REQ-1914, REQ-826, REQ-1920, REQ-2404, REQ-1523
 
 from __future__ import annotations
 
@@ -144,6 +146,9 @@ PLATFORM_TABLES: dict[str, str] = {
     "simple_user_ids": ACCESS,
     "superadmin_bootstrap": ACCESS,
     "personal_access_tokens": ACCESS,
+    # REQ-1523: a session signed in once is held to the environment it is served by; a write
+    # ending or narrowing that environment re-checks every session at once.
+    "environments": ACCESS,
 }
 
 # REQ-2404: the ``model`` tables whose every write advances ``access`` too: what a role may do,
@@ -158,7 +163,32 @@ BOOKKEEPING: dict[str, tuple[str, ...]] = {
     "user_org_memberships": ("acknowledged_at",),
     "user_profiles": ("last_seen",),
     "personal_access_tokens": ("last_used_at",),
+    # What an environment holds and where it stands in its history: none decides who is served
+    # it, until when, or what owning it confers (org_id, name, created_by, expires_at,
+    # idle_ttl_seconds).
+    "environments": (
+        "created_at",
+        "protected",
+        "drifted",
+        "deployed_sha",
+        "deployed_stamp",
+        "origin_sha",
+        "redo_sha",
+        "parent",
+        "data_mode",
+        "mutation_handling",
+        "data_status",
+        "data_error",
+        "synthetic_dataset",
+        "stage",
+    ),
 }
+
+# The ``access`` columns an update may move LATER, or clear, without deciding anything: an
+# environment's expiry renewed by its idle TTL (REQ-1600) on every half-TTL of use ends nothing,
+# and a session reads the environment's row at each statement anyway. Moved earlier, or set where
+# there was none, it advances the stamp.
+LATER_ONLY: dict[str, str] = {"environments": "expires_at"}
 
 # The columns of a ``model`` table that nothing a schema build makes depends on: an update of these
 # alone advances ``model`` and not ``build``. A column is named here only once every reader of it
@@ -242,13 +272,25 @@ def trigger_function_body() -> str:
             for table, columns in sorted(columns_of.items())
         )
 
+    later_only = " ".join(
+        f"WHEN '{table}' THEN '{column}'" for table, column in sorted(LATER_ONLY.items())
+    )
     return (
-        "DECLARE kinds text[] := ARRAY[TG_ARGV[0]]; ignored text[]; "
+        "DECLARE kinds text[] := ARRAY[TG_ARGV[0]]; ignored text[]; later text; "
         f"{object_version.TRIGGER_DECLARATIONS}"
         "BEGIN "
         f"IF TG_ARGV[0] = '{ACCESS}' AND TG_OP = 'UPDATE' THEN "
         f"ignored := CASE TG_TABLE_NAME {ignored(BOOKKEEPING)} ELSE ARRAY[]::text[] END; "
         "IF (to_jsonb(OLD) - ignored) IS NOT DISTINCT FROM (to_jsonb(NEW) - ignored) THEN "
+        "RETURN NULL; "
+        "END IF; "
+        f"later := CASE TG_TABLE_NAME {later_only} END; "
+        "IF later IS NOT NULL "
+        "AND (to_jsonb(OLD) - ignored - later) "
+        "IS NOT DISTINCT FROM (to_jsonb(NEW) - ignored - later) "
+        "AND (to_jsonb(NEW) ->> later IS NULL OR (to_jsonb(OLD) ->> later IS NOT NULL "
+        "AND (to_jsonb(NEW) ->> later)::timestamptz "
+        "> (to_jsonb(OLD) ->> later)::timestamptz)) THEN "
         "RETURN NULL; "
         "END IF; "
         "END IF; "

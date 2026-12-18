@@ -32,6 +32,7 @@ import httpx
 from provisa.api_source.oauth_grants import CredentialRefused
 from provisa.microsoft365.graph import Graph
 from provisa.microsoft365.settings import EVERYONE, GROUP, ORGANISATION_SCOPE, Mailboxes
+from provisa.security.redaction import note_token_answer
 
 _TIMEOUT = 10.0
 _REFUSED = (400, 401, 403)
@@ -171,6 +172,7 @@ class ClientToken:
                 raise CredentialRefused(
                     CLIENT, f"{reason}: {described}" if described else str(reason)
                 )
+            note_token_answer(answer, f"{self._url} {self._form['client_id']}")
             # Microsoft states the token's life; a token whose life is not stated is not one
             # this reader can pace its renewal by.
             token = str(answer["access_token"])

@@ -682,6 +682,7 @@ def _admin_plan(sql: str, settings: dict[str, str] | None):
     from provisa.transpiler.router import Route
 
     return _Plan(
+        read_table_ids=(),
         route=Route.DIRECT,
         sql=sql,
         source_id="provisa-admin",

@@ -22,6 +22,8 @@ import ssl
 import threading
 from typing import Any, cast
 
+from provisa.auth.standing import EnvironmentEnded, Standing
+from provisa.core.environments import PROD
 from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.minted import CallScope, CallTokenRefused, MintedTokenStore, hash_token
 from provisa.pgwire.server import ProvisaConnection, ProvisaHandler, ProvisaServer, log
@@ -48,12 +50,37 @@ class MintedTokenHandler(ProvisaHandler):
             # One answer for a wrong, an expired and another call's token.
             self._send_pg_error("FATAL", "28P01", f'minted token refused for user "{call_id}"')
             return
+        if call.org_id is not None:
+            # REQ-1523: only while its caller's environment still serves -- not deleted, not
+            # expired -- as the Flight SQL minted path and HTTP admit a request served it; being
+            # used, its idle expiry is renewed (REQ-1600).
+            from provisa.api.env_routing import EnvironmentRefused, admit_served_env
+
+            try:
+                run_on_connection_loop(
+                    admit_served_env(state.admin_db, call.org_id, call.env), timeout=60
+                )
+            except EnvironmentRefused as gone:
+                self._send_pg_error("FATAL", EnvironmentEnded.sqlstate, str(gone))
+                return
         session = ctx.session
         session.call_scope = CallScope(call, hash_token(token), store, state)
         session.act_as(call.role_id, call.members, call.qualifiers)
         session.user_id = call.user_id
         session.org_id = call.org_id
+        # REQ-1503, REQ-1596: served the environment its caller is served by, its runtime built on
+        # whichever worker the connection reached (REQ-1900).
+        session.env = call.env
+        if call.org_id is not None and (getattr(state, "multitenancy", False) or call.env != PROD):
+            from provisa.api.app import ensure_serving_runtime
+
+            run_on_connection_loop(ensure_serving_runtime(call.org_id, call.env), timeout=60)
         session.system_user = f"minted:{call.call_id}"
+        # REQ-1523: and held to it before each statement (_admit_in_env), ended once it is deleted
+        # or expires. The token names no account, membership or grant for the access stamps to
+        # watch -- its own liveness is the call scope's (CallScope.check) -- so its standing is the
+        # unwatched one: what it holds never moves, and the environment is read each statement.
+        session.standing = Standing()
         self._meter.bind_org(call.org_id)
         self.send_authentication_ok()
         self.handle_post_auth(ctx)

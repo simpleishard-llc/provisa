@@ -68,6 +68,7 @@ from buenavista.postgres import (
 from provisa._encoders.token import role_names
 from provisa.core import request_deadline
 from provisa.core.egress import CountingWriter
+from provisa.core.environments import PROD
 from provisa.core.pg_error import (
     MARK,
     PostgresError,
@@ -396,42 +397,52 @@ def startup_redirect_settings(params: dict) -> dict[str, bool | str | None]:
     return settings
 
 
-async def _run_with_org(org_id: str | None, coro):  # REQ-1266
-    """Await ``coro`` with ``current_org`` bound to ``org_id``.
+async def _run_with_org(session: "ProvisaSession", coro):  # REQ-1266, REQ-1503
+    """Await ``coro`` with the org and environment ``session`` is served by bound.
 
     The connection loop's task copies this thread's context when it starts, so an org bound on the
     thread is already visible; binding it here makes the coroutine's org explicit where the caller
-    holds a session org rather than a thread binding (COPY, CTAS, audit finalization). ``None``
-    (a session not yet admitted) awaits unbound, where every per-org read is refused."""
-    if org_id is None:
+    holds a session org rather than a thread binding (COPY, CTAS, audit finalization). A session not
+    yet admitted (no org) awaits unbound, where every per-org read is refused."""
+    serving = session.serving()
+    if serving is None:
         return await coro
-    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.core.request_context import reset_serving, set_serving
 
-    token = set_current_org(org_id)
+    tokens = set_serving(*serving)
     try:
         return await coro
     finally:
-        reset_current_org(token)
+        reset_serving(tokens)
 
 
 async def _resolve_and_build_org(
-    state_, identity, requested_org: str | None, database: str | None = None
-) -> str | None:
-    """Resolve the org for an authenticated pgwire identity and materialize its runtime (REQ-1266).
+    state_,
+    identity,
+    requested_org: str | None,
+    database: str | None = None,
+    standing: "Standing | None" = None,
+) -> tuple[str, str]:
+    """Resolve the org and environment for an authenticated pgwire identity and materialize its
+    runtime (REQ-1266, REQ-1503, REQ-1596).
 
-    Runs on the connection's own loop (REQ-1882). Returns the org id to bind on the session, or
-    None for a single-org deployment / default-org principal.
+    Runs on the connection's own loop (REQ-1882). Returns the org and the environment to bind on
+    the session: the environment by HTTP's rule for a request naming none
+    (:func:`provisa.api.env_routing.serve_session_env`), so a credential issued for a
+    non-production environment, or a member pinned to one, is served that environment.
 
     REQ-1234: ``requested_org`` is the org the TLS SNI hostname named, when the client dialed one.
     It is a request and nothing more — ``resolve_session_org`` refuses an org the principal is not
-    a member of, so dialing acme.provisa.dev does not put anyone inside acme."""
-    from provisa.api.app import ensure_serving_runtime
+    a member of, so dialing acme.provisa.dev does not put anyone inside acme.
+
+    REQ-1523: ``standing``, the session's, is given the environment's expiry, which no write
+    announces: past it, the session's next statement resolves the environment again."""
     from provisa.api.org_resolve import org_named_by_host_or_database, resolve_session_org
 
     if not getattr(state_, "multitenancy", False):
         # A single-tenant deployment has one org, and nothing names it: neither the hostname nor
         # the database name is read (REQ-1235).
-        return state_.org_id
+        return await _serve_env(state_, state_.org_id, identity, standing)
     # REQ-1235: the database name (psql -d acme, a BI tool's database field) names the org too.
     requested_org = org_named_by_host_or_database(requested_org, database)
 
@@ -450,8 +461,17 @@ async def _resolve_and_build_org(
             "org's own hostname (<org>.<domain>)"
         ),
     )
-    await ensure_serving_runtime(org_id)
-    return org_id
+    return await _serve_env(state_, org_id, identity, standing)
+
+
+async def _serve_env(state_, org_id: str, identity, standing: "Standing | None") -> tuple[str, str]:
+    """``org_id`` and the environment of it the session is served by (REQ-1503, REQ-1523)."""
+    from provisa.api.env_routing import env_expiry, serve_session_env
+
+    env = await serve_session_env(state_, org_id, identity)
+    if standing is not None:
+        standing.serves(await env_expiry(state_.admin_db, org_id, env))
+    return org_id, env
 
 
 #: PostgreSQL's cannot_connect_now: what a worker that cannot confirm a session's access answers.
@@ -476,7 +496,7 @@ class _SignedOut(Exception):
 
 
 def _acting(
-    state_, org_id: str | None, identity, holds: "SignIn", named: str | None
+    state_, serving: tuple[str, str] | None, identity, holds: "SignIn", named: str | None
 ) -> tuple[str, tuple[str, ...], tuple[str, ...]]:  # REQ-1620, REQ-2155
     """What a session whose startup named ``named`` acts as, holding ``holds``: the role, the held
     roles it stands for and the derived roles it is qualified by (``ProvisaSession.act_as``). The
@@ -484,12 +504,13 @@ def _acting(
     meta-role, built in the session's org."""
     from provisa.auth.derived_roles import principal_of
     from provisa.auth.held_assignments import default_request
-    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.core.request_context import reset_serving, set_serving
     from provisa.security.meta_role import acting_roles, resolve_requested_role
 
-    # REQ-2155: naming no role acts as the union of the roles held.
+    # REQ-2155: naming no role acts as the union of the roles held. A set's meta-role is built in
+    # the runtime the session is served by, its environment's (REQ-1503), as HTTP builds it.
     requested = named or default_request(state_, identity, holds.acts_as, holds.may_name)
-    org_token = set_current_org(org_id) if org_id is not None else None
+    org_token = set_serving(*serving) if serving is not None else None
     try:
         # REQ-2057: a derived role the identity holds is named like any role.
         role = resolve_requested_role(
@@ -498,7 +519,7 @@ def _acting(
         return role, acting_roles(state_, role), tuple(state_.meta_qualifiers.get(role, ()))
     finally:
         if org_token is not None:
-            reset_current_org(org_token)
+            reset_serving(org_token)
 
 
 _TXN_TAG_RE = re.compile(
@@ -2260,6 +2281,14 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         # REQ-1266: the org this session is bound to, set when it is admitted. None until then: a
         # session not yet admitted is served no org's runtime.
         self.org_id: str | None = None
+        # REQ-1503, REQ-1596: the environment of that org the session is served by, set with it:
+        # the credential's own, the membership's pin, else prod -- HTTP's rule for a request that
+        # names none (provisa.api.env_routing.serve_session_env).
+        self.env: str | None = None
+        # REQ-2167: the roles the signed-in principal holds in that org, read at sign-in and again
+        # with its standing (provisa.auth.held_assignments.sign_in): what its rights are judged by.
+        # Empty for a session with no principal (trust mode, a minted call), which holds no right.
+        self.held_roles: tuple[str, ...] = ()
         # REQ-1862: named SQL cursors DECLAREd on this connection, keyed by normalized name.
         self.cursors: dict[str, _CursorState] = {}
         # REQ-2404: the portals bound, described or fetched from in the protocol cycle in flight,
@@ -2382,7 +2411,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             from provisa.pgwire.temp_exec import end
 
             current_connection_loop().run(
-                _run_with_org(self.org_id, end(self.temp_tables, state)),
+                _run_with_org(self, end(self.temp_tables, state)),
                 timeout=request_timeout_for("pgwire"),
             )
 
@@ -2521,7 +2550,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             # REQ-074/REQ-1386: a refusal at Describe is audited under the acting principal.
             described = current_connection_loop().run(
                 _run_with_org(
-                    self.org_id,
+                    self,
                     with_audit_identity(
                         self.user_id,
                         "pgwire",
@@ -2701,6 +2730,16 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             target.connection.shutdown(socket.SHUT_RDWR)
         return QueryResult(rows=[(True,)], column_names=[column], column_types=["BOOLEAN"])
 
+    def serving(self) -> tuple[str, str] | None:
+        """The org and environment this session is served by; None until it is admitted."""
+        if self.org_id is None:
+            return None
+        if self.env is None:
+            raise RuntimeError(
+                f"pgwire session in org {self.org_id!r} was admitted with no environment"
+            )
+        return self.org_id, self.env
+
     def _may_end(self, peer: "ProvisaSession") -> bool:
         """Whether this session may cancel or end ``peer``'s statement: its own user's in its org,
         or any of its org's for a caller with the user_management right. Another org's session is
@@ -2712,8 +2751,11 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         from provisa.api.app import state
         from provisa.security.rights import Capability
 
-        claims = getattr(self.identity, "roles", []) or []
-        return Capability.USER_MANAGEMENT in capabilities_for_claims(claims, state.roles)
+        # The roles the principal holds in the org, never the role claims its credential carries:
+        # a claim the org never granted, or one it has since taken away, is no right here.
+        return Capability.USER_MANAGEMENT in capabilities_for_claims(
+            list(self.held_roles), state.roles
+        )
 
     def _with_org(self, fn: Callable[[], Any]) -> Any:
         # REQ-1266: bind this session's org on the connection thread so the sync state.X reads
@@ -2728,14 +2770,11 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             if self.org_id is None:
                 self._ensure_acting_role()
                 return self._as_principal(fn)
-            from provisa.core.request_context import reset_current_org, set_current_org
+            from provisa.core.request_context import serving
 
-            token = set_current_org(self.org_id)
-            try:
+            with serving(*cast("tuple[str, str]", self.serving())):
                 self._ensure_acting_role()
                 return self._as_principal(fn)
-            finally:
-                reset_current_org(token)
         finally:
             temp_tables.unbind(temp_token)
 
@@ -2798,7 +2837,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         from provisa.core.connection_loop import current_connection_loop
 
         return current_connection_loop().run(
-            _run_with_org(self.org_id, with_audit_identity(self.user_id, "pgwire", read)),
+            _run_with_org(self, with_audit_identity(self.user_id, "pgwire", read)),
             timeout=request_timeout_for("pgwire"),
         )
 
@@ -2971,7 +3010,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
 
                 governed = cl.run(
                     _run_with_org(
-                        self.org_id,
+                        self,
                         with_audit_identity(self.user_id, "pgwire", to_plan, statement=said),
                     ),
                     timeout=request_timeout_for("pgwire"),
@@ -2996,7 +3035,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         from provisa.pgwire._pipeline import serve_stream_through_cache
 
         def cache_run(coro):  # REQ-1897: cache reads/writes on this connection's loop and org
-            return cl.run(_run_with_org(self.org_id, coro), timeout=30)
+            return cl.run(_run_with_org(self, coro), timeout=30)
 
         with _stage(_tracer, "pgwire.execute", name="execute"):  # REQ-1910
             try:
@@ -3006,7 +3045,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                     # REQ-1194: the result is landed in the results store by the one materialize
                     # terminal; the statement answers one row naming where.
                     delivered = cl.run(
-                        _run_with_org(self.org_id, _execute_plan(governed)),
+                        _run_with_org(self, _execute_plan(governed)),
                         timeout=request_timeout_for("pgwire"),
                     )
                     result = _redirect_row(delivered.redirect, governed.materialize)
@@ -3022,7 +3061,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                     # streams: a server-side cursor cannot be declared over a write. A statement
                     # that writes a temporary table of the session (REQ-615) is done there too.
                     result = cl.run(
-                        _run_with_org(self.org_id, _execute_plan(governed)),
+                        _run_with_org(self, _execute_plan(governed)),
                         timeout=request_timeout_for("pgwire"),
                     )
                     if getattr(result, "generated_key", None) is not None:
@@ -3181,7 +3220,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                     )
                 elif isinstance(governed, _Plan):
                     result = cl.run(
-                        _run_with_org(self.org_id, _execute_plan(governed)),
+                        _run_with_org(self, _execute_plan(governed)),
                         timeout=request_timeout_for("pgwire"),
                     )
                 else:
@@ -3232,7 +3271,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             return  # a registered-function call carries no plan
         run_on_connection_loop(
             _run_with_org(
-                self.org_id, finalize_audit(governed, status_code, defer_to_drain=defer_to_drain)
+                self, finalize_audit(governed, status_code, defer_to_drain=defer_to_drain)
             ),
             timeout=30,
         )
@@ -3446,6 +3485,7 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         try:
             if not session.standing.holds():
                 self._sign_in_again(ctx, session)
+            self._admit_in_env(session)
         except (Unconfirmed, TimeoutError) as exc:
             # REQ-1905: a control plane slower than the request's timeout refuses it as one that
             # cannot be read does: the connection stays.
@@ -3461,6 +3501,25 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             raise _SignedOut from exc
         return True
 
+    def _admit_in_env(self, session: "ProvisaSession") -> None:
+        """Admit the statement in the environment the session is served by, as HTTP admits a
+        request (REQ-1523, REQ-1600): refused once it is deleted or has expired, its idle expiry
+        renewed. prod is neither deleted nor expires, so a session served it reads nothing."""
+        from provisa.auth import standing
+        from provisa.core.connection_loop import run_on_connection_loop
+        from provisa.core.environments import PROD
+
+        serving = session.serving()
+        if serving is None or serving[1] == PROD:
+            return
+        assert session.standing is not None  # checked by _admitted
+        run_on_connection_loop(
+            _run_with_org(
+                session,
+                standing.admit_statement(self._app_state(), session.standing, *serving),
+            )
+        )
+
     def _sign_in_again(self, ctx: BVContext, session: "ProvisaSession") -> None:
         """Resolve what the session signed in with as it stands now. One that acts as other roles
         than it did lets go of what it described and opened as those: a portal or cursor with rows
@@ -3470,20 +3529,28 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         from provisa.core.connection_loop import run_on_connection_loop
 
         _state = self._app_state()
+        # Read where the session is served: its org, in its environment (REQ-1602).
         now = run_on_connection_loop(
-            standing.again(
-                _state,
-                session.identity,
-                org_id=session.org_id,
-                roles_in=session.org_id,
-                transport="pgwire",
+            _run_with_org(
+                session,
+                standing.again(
+                    _state,
+                    session.identity,
+                    org_id=session.org_id,
+                    roles_in=session.org_id,
+                    transport="pgwire",
+                    env=session.env,
+                ),
             )
         )
         assert now.sign_in is not None  # a pgwire session has its org from the start
         try:
-            acting = _acting(_state, session.org_id, now.identity, now.sign_in, session.named_roles)
+            acting = _acting(
+                _state, session.serving(), now.identity, now.sign_in, session.named_roles
+            )
         except PermissionError as gone:  # a role it named is not held, or is no more
             raise standing.SignInEnded from gone
+        session.held_roles = tuple(now.sign_in.may_name)
         if acting != session.acting:
             session.ended_portals.update(ctx.result_cache)
             session.ended_cursors.update(session.cursors)
@@ -3540,6 +3607,7 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         if isinstance(exception, _SignedOut):
             return  # the client was told as the sign-in ended (_admitted)
         from provisa.compiler.definitions import definition_refusal
+        from provisa.executor.drivers.row_load import RowsMayRemain
 
         deadline = self._deadline
         if deadline is not None and deadline.fired and not deadline.ended_early:
@@ -3566,6 +3634,8 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             org_id = cast(ProvisaSession, ctx.session).org_id if ctx is not None else None
             driver = postgres_error(exception)
             text = str(exception) if driver is None else str(driver)
+            if driver is not None and isinstance(exception, RowsMayRemain):  # REQ-586
+                text = f"{text} -- {exception.remains}"
             said = str(_Said(text, org_id))
             self._send_pg_error("ERROR", _sqlstate_of(exception), said, _coded(exception))
         else:
@@ -3901,6 +3971,8 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         ctx.session.user_id = username  # type: ignore[attr-defined]
         # REQ-1266: an unsecured deployment serves its own org, as the unsecured HTTP path does.
         ctx.session.org_id = _state.org_id  # type: ignore[attr-defined]
+        # No principal, so no credential's environment and no pin: prod, as unsecured HTTP serves.
+        ctx.session.env = PROD  # type: ignore[attr-defined]
         self.send_authentication_ok()
         self.handle_post_auth(ctx)
         return True
@@ -4231,23 +4303,31 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         _state = _m.state
         if _state is None:
             from provisa.api.app import state as _state  # type: ignore[assignment]
-        if getattr(_state, "multitenancy", False):
-            from provisa.api.org_resolve import OrgResolutionError
+        from provisa.api.env_routing import EnvironmentRefused
+        from provisa.api.org_resolve import OrgResolutionError
 
-            from provisa.core.connection_loop import run_on_connection_loop
+        from provisa.core.connection_loop import run_on_connection_loop
 
-            try:
-                ctx.session.org_id = run_on_connection_loop(  # type: ignore[attr-defined]
-                    _resolve_and_build_org(
-                        _state, identity, self._requested_org(), ctx.params.get("database")
-                    ),
-                    timeout=60,
-                )
-            except OrgResolutionError as exc:
-                self._send_pg_error("FATAL", "28000", f"org selection failed: {exc}")
-                return
-        else:
-            ctx.session.org_id = _state.org_id  # type: ignore[attr-defined]
+        # REQ-1503, REQ-1596: the environment too, by the rule HTTP serves a request naming none.
+        # A single-tenant deployment reads no org request: nothing names its one org (REQ-1235).
+        multitenant = getattr(_state, "multitenancy", False)
+        try:
+            ctx.session.org_id, ctx.session.env = run_on_connection_loop(  # type: ignore[attr-defined]
+                _resolve_and_build_org(
+                    _state,
+                    identity,
+                    self._requested_org() if multitenant else None,
+                    ctx.params.get("database"),
+                    cast(ProvisaSession, ctx.session).standing,
+                ),
+                timeout=60,
+            )
+        except OrgResolutionError as exc:
+            self._send_pg_error("FATAL", "28000", f"org selection failed: {exc}")
+            return
+        except EnvironmentRefused as exc:
+            self._send_pg_error("FATAL", "28000", f"environment selection failed: {exc}")
+            return
         # REQ-1452: attribute this connection's writes from here on.
         self._meter.bind_org(getattr(ctx.session, "org_id", None))
         from provisa.core.connection_loop import run_on_connection_loop
@@ -4270,12 +4350,16 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
 
         session = cast(ProvisaSession, ctx.session)
         try:
-            if session.standing is not None and session.org_id is not None:
-                session.standing.in_org(session.org_id)
+            serving = session.serving()
+            if session.standing is not None and serving is not None:
+                session.standing.in_org(*serving)
             # The role the sign-in acts as and the roles it may name, as every transport reads
-            # them, in the session's org. REQ-1263: a personal access token's are its scopes its
-            # owner still holds; with none it is refused.
-            holds = run_on_connection_loop(sign_in(_state, identity, session.org_id))
+            # them, in the session's org and the environment it is served by (REQ-1602).
+            # REQ-1263: a personal access token's are its scopes its owner still holds; with none
+            # it is refused.
+            holds = run_on_connection_loop(
+                _run_with_org(session, sign_in(_state, identity, session.org_id))
+            )
         except Unconfirmed as exc:
             self._send_pg_error("FATAL", _CANNOT_CONNECT_NOW, str(exc))
             return
@@ -4286,8 +4370,9 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             session.standing.presented(identity)
             session.standing.until(holds)
         session.named_roles = requested
+        session.held_roles = tuple(holds.may_name)
         try:
-            acting = _acting(_state, session.org_id, identity, holds, requested)
+            acting = _acting(_state, session.serving(), identity, holds, requested)
         except RoleNotHeld as refused:
             # REQ-2076: a security event; the connection ends with nothing said of the role.
             peer = getattr(self, "client_address", None)
@@ -4503,12 +4588,12 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
 
         # REQ-1266: bind the session's org on this worker thread so the DDL/COPY handlers' sync
         # state.X reads route to its runtime (SELECT re-binds inside execute_sql; nesting is safe).
-        _org_id = ctx.session.org_id  # type: ignore[attr-defined]
+        _serving = cast(ProvisaSession, ctx.session).serving()
         _org_token = None
-        if _org_id is not None:
-            from provisa.core.request_context import set_current_org
+        if _serving is not None:
+            from provisa.core.request_context import set_serving
 
-            _org_token = set_current_org(_org_id)
+            _org_token = set_serving(*_serving)
         try:
             self._process_query_stmts(ctx, stmts)
         except TimeoutError as exc:
@@ -4527,9 +4612,9 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             self.send_ready_for_query(ctx)
         finally:
             if _org_token is not None:
-                from provisa.core.request_context import reset_current_org
+                from provisa.core.request_context import reset_serving
 
-                reset_current_org(_org_token)
+                reset_serving(_org_token)
 
     def _handle_declare_cursor(self, ctx: BVContext, stmt: str) -> None:  # REQ-1862
         """DECLARE name [...] CURSOR [...] FOR <select> — runs the SELECT through the normal

@@ -31,6 +31,7 @@
     "termStewardship": "Close the open term and show the stewardship summary: what agents see and what waits on an approval.",
     "ontologyView": "Draw the terms and their relationships as a graph in place of the list.",
     "ontologyImports": "Import an ontology file and review the terms and alignments it brings in.",
-    "ontologyGenerate": "Draft terms from a document, or relationships and definitions for your terms, with AI."
+    "ontologyGenerate": "Draft terms from a document, or relationships and definitions for your terms, with AI.",
+    "writeDocument": "Write a document in Markdown. It is kept in the library and edited here."
   }
 }

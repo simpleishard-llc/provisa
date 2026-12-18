@@ -1,0 +1,15 @@
+{
+  "computedColumns": {
+    "title": "计算列",
+    "badge": "计算",
+    "add": "添加计算列",
+    "addTitle": "添加计算列",
+    "editTitle": "编辑计算列",
+    "edit": "编辑 {{name}}",
+    "remove": "移除 {{name}}",
+    "nameLabel": "名称",
+    "expressionLabel": "表达式",
+    "help": "基于此表自身列的 SQL (PostgreSQL) 表达式，例如 first_name || ' ' || last_name。仅限标量函数；可以引用该表的另一个计算列。保存表时会进行检查。",
+    "apply": "应用"
+  }
+}

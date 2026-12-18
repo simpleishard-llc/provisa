@@ -167,6 +167,7 @@ class _Model:
         from provisa.gql.graph_rewriter import apply_graph_rewrites
         from provisa.gql.translator import cypher_to_sql
         from provisa.pgwire._pipeline import _govern_and_route_compiled
+        from provisa.pgwire.governed_plan import ModelView
 
         surface = role_surface(self.state, role)
         labels = cypher_router._build_label_map(surface.context, role, self.state)
@@ -181,7 +182,8 @@ class _Model:
         semantic = make_semantic_sql(
             apply_graph_rewrites(tree, graph_vars, labels), surface.context
         )
-        refused = cypher_router.access_violations(semantic, surface, role, self.state)
+        view = ModelView(self.state, role, surface=surface)
+        refused = cypher_router.access_violations(semantic, surface, view)
         assert refused is None, refused.body
         plan = await _govern_and_route_compiled(
             entry_statement(semantic, []), role, cache_hint=NO_CACHE_HINT, sdl_joins=False

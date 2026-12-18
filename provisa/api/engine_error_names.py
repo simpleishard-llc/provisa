@@ -66,7 +66,7 @@ def client_text(text: str, org_id: str | None = None) -> str:
     from provisa.security.redaction import client_redact
 
     org = org_id if org_id is not None else current_org.get()
-    return client_redact(no_internal_schema(model_named(no_internal_address(text), org), org))
+    return client_redact(no_internal_schema(model_named(no_internal_address(text), org), org), org)
 
 
 def client_value(value: Any, org_id: str | None = None) -> Any:
@@ -80,7 +80,9 @@ def client_value(value: Any, org_id: str | None = None) -> Any:
     if isinstance(value, tuple):
         return tuple(client_value(v, org_id) for v in value)
     if isinstance(value, dict):
-        return {k: client_value(v, org_id) for k, v in value.items()}
+        from provisa.security.redaction import client_fields
+
+        return client_fields({k: client_value(v, org_id) for k, v in value.items()})
     return value
 
 

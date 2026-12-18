@@ -15,6 +15,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from provisa.executor.drivers.row_load import BatchLimits, RowLoad, RowsMayRemain
 from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import BindStyle, BoundStatement
@@ -24,7 +25,7 @@ if TYPE_CHECKING:
 
     import pyarrow as pa
 
-# Requirements: REQ-027, REQ-052
+# Requirements: REQ-027, REQ-052, REQ-586
 
 
 class DirectResultStream(ABC):  # REQ-1190
@@ -114,6 +115,11 @@ class DirectDriver(ABC):  # REQ-027, REQ-052
     #: (:meth:`execute_reporting_generated`) -- or None: the source has no way to.
     generated_keys: str | None = None
 
+    #: REQ-586: what one INSERT of a bulk load holds at most (:meth:`load`).
+    load_limits = BatchLimits()
+    #: REQ-586: the style a bulk load's values are bound in, where it is not :attr:`bind_style`.
+    load_style: BindStyle | None = None
+
     async def generated_columns(
         self, schema: str | None, table: str
     ) -> tuple[GeneratedColumn, ...]:  # REQ-2167
@@ -184,6 +190,17 @@ class DirectDriver(ABC):  # REQ-027, REQ-052
     @abstractmethod
     async def close(self) -> None:
         """Close connection/pool."""
+
+    async def load(self, load: RowLoad) -> None:  # REQ-586
+        """Write every row of a bulk load, many to a statement. A driver whose source can roll
+        back overrides this to write them in one transaction, so a load that fails leaves none.
+        This one is for a source that commits each statement as it runs: a load that fails says
+        that rows may remain."""
+        try:
+            for statement in load.statements(self.load_limits, style=self.load_style):
+                await self.execute(statement)
+        except Exception as failure:
+            raise RowsMayRemain(load, failure) from failure
 
     async def execute_ddl(self, statement: BoundStatement) -> None:
         """Execute a DDL statement (CREATE/DROP/ALTER) written for this driver. No return value."""

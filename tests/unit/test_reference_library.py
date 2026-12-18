@@ -725,7 +725,8 @@ async def test_the_admin_api_refuses_by_name(api):
     unknown = await refused(_upload("policy.html", POLICY, domains=["marketing"]))
     assert unknown.status_code == 400 and "marketing" in str(unknown.detail)
     both = await refused({**_upload("a.txt", b"x"), "url": "https://x/a", "domains": ["*"]})
-    assert "not both" in str(both.detail)
+    # REQ-2185 (amended 2026-12-18): a URL, a file or written Markdown, one of them.
+    assert "a URL, a file or its Markdown, one of them" in str(both.detail)
     unreadable = await refused(_upload("deck.pptx", b"x", domains=["*"]))
     assert "'deck.pptx' is not a document" in str(unreadable.detail)
     added = await _added(_upload("policy.html", POLICY, domains=["*"]))
