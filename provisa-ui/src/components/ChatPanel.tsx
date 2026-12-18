@@ -224,7 +224,8 @@ export function ChatPanel() {
   const presentChoice = (req: PresentChoiceRequest): Promise<ChoiceAnswer> =>
     new Promise((resolve) => {
       pendingChoiceResolveRef.current = resolve;
-      setChoiceDraft([]);
+      // REQ-1816: the options Polly recommends arrive selected; clientTools checked each is an option.
+      setChoiceDraft(req.recommended ?? []);
       setOtherText("");
       setYesNoOther(false);
       setChoiceDragOffset(null);

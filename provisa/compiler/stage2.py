@@ -2450,19 +2450,42 @@ def _project_kept(
         base,
         log,
         [apply_sql_name(k) for k in key],
-        [apply_sql_name(name) for name, _ in gov_ctx.all_columns[tid]],
-        None if rls is None else _own_rule(gov_ctx, tid, rls, LOG_ROW),
+        # Each column by the name the row is read by, and by its stored name, which the log
+        # keeps it under (kept_mutations.keep).
+        [(apply_sql_name(name), name) for name, _ in gov_ctx.all_columns[tid]],
+        None if rls is None else _stored_names(_own_rule(gov_ctx, tid, rls, LOG_ROW), tid, gov_ctx),
         # REQ-1620: the same flags and real values over a written row's version.
         None
         if members is None
         else {
-            n: log_expr
+            n: _stored_names(log_expr, tid, gov_ctx)
             for n, (_, log_expr) in _member_carried(tid, members, gov_ctx, alias).items()
         },
     )
     subquery = _derived(applied, alias)
     (faked if faked is not None else tbl).replace(subquery)
     return subquery
+
+
+def _stored_names(expr: exp.Expr, tid: int, gov_ctx: GovernanceContext) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-1942
+    """``expr``, over a change log's version (``env_changes.LOG_ROW``), with each column of the
+    version read by its stored name, which the log keeps it under (kept_mutations.keep): a name
+    the column is published under or its SQL convention's name (REQ-1676) is renamed to it, as a
+    read of the table itself is lowered to it."""
+    from provisa.compiler.naming import apply_sql_name
+    from provisa.core.env_changes import LOG_ROW
+
+    stored = {name.lower(): name for name, _ in gov_ctx.all_columns[tid]}
+    renamed = {
+        **{apply_sql_name(name).lower(): name for name in stored.values()},
+        **gov_ctx.published.get(tid, {}),
+        **stored,
+    }
+    expr = expr.copy()
+    for column in expr.find_all(exp.Column):
+        if column.table == LOG_ROW and column.name.lower() in renamed:
+            column.set("this", exp.to_identifier(renamed[column.name.lower()], quoted=True))
+    return expr
 
 
 def _differing_members(tid: int, gov_ctx: GovernanceContext) -> list[str] | None:  # REQ-1620
