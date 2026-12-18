@@ -1,0 +1,17 @@
+# The churnprod demo's reference library (REQ-1858): its documents, loaded when the demo starts and when
+# its template is prepared (provisa/api/demo_context.py). `terms` are the glossary terms that cite
+# each, and `tags` the tag assignments that do (a column's, a table's, a term's or an entity's), each
+# with the section cited.
+documents:
+- file: model-card.md
+  domains: [churn]
+  terms:
+    customer: Intended Use
+    current customer: Inputs
+    churn risk: Score
+    churn rate: Churn Rate
+  tags:
+  - {tag: defined, entity: customer, section: Intended Use}
+  - {tag: defined, term: current customer, section: Inputs}
+  - {tag: defined, term: churn risk, section: Score}
+  - {tag: defined, term: churn rate, section: Churn Rate}

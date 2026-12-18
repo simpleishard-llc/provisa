@@ -1,0 +1,19 @@
+# The storefront demo's reference library (REQ-1858): its documents, loaded when the demo starts and when
+# its template is prepared (provisa/api/demo_context.py). `terms` are the glossary terms that cite
+# each, and `tags` the tag assignments that do (a column's, a table's, a term's or an entity's), each
+# with the section cited.
+documents:
+- file: shipping-policy.md
+  domains: [shop]
+  terms:
+    customer: Customers and Orders
+    order: Customers and Orders
+    shipment: Shipments
+    on-time shipment rate: On-Time Delivery
+    order revenue: Order Revenue
+  tags:
+  - {tag: defined, entity: customer, section: Customers and Orders}
+  - {tag: defined, term: shipment, section: Shipments}
+  - {tag: defined, term: on-time shipment rate, section: On-Time Delivery}
+  - {tag: defined, term: order revenue, section: Order Revenue}
+  - {tag: identifier, table: shipments, column: tracking, section: Shipments}

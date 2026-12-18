@@ -71,6 +71,7 @@ tables:
   domain_id: shop
   schema: public
   table: customers
+  class_term: customer
   description: The retailer's customers
   columns:
   - {name: id, data_type: integer, is_primary_key: true, description: The customer's id, visible_to: [data_steward, support_west, shop_analyst]}
@@ -81,6 +82,7 @@ tables:
   domain_id: shop
   schema: public
   table: orders
+  class_term: order
   description: Each order a customer placed
   columns:
   - {name: id, data_type: integer, is_primary_key: true, description: The order's id, visible_to: [data_steward, support_west, shop_analyst]}
@@ -91,6 +93,7 @@ tables:
   domain_id: shop
   schema: public
   table: order_items
+  class_term: order line
   description: Each line of an order -- a product, how many and the price of one
   columns:
   - {name: order_id, data_type: integer, is_primary_key: true, description: The order the line is on, visible_to: [data_steward, shop_analyst]}
@@ -127,3 +130,52 @@ views:
 relationships:
 - {id: order-to-customer, relation_kind: related, alias: PLACED_BY, cardinality: many-to-one, source_table_id: orders, source_column: customer_id, target_table_id: customers, target_column: id}
 - {id: item-to-order, relation_kind: hierarchical, alias: LINE_OF, cardinality: many-to-one, source_table_id: order_items, source_column: order_id, target_table_id: orders, target_column: id}
+
+# REQ-1858: the demo's context, small examples of each feature for a live demo. Each table's Class,
+# the customer entity on the customers' names, the measures the metrics name, and the policy
+# (documents/customer-data-policy.md) that defines them.
+metrics:
+- name: order_count
+  expression: COUNT(orders.id)
+  datatype: bigint
+  description: How many orders customers placed, cancelled ones included
+  term: order count
+  visible_to: [data_steward, shop_analyst]
+- name: average_order_value
+  expression: SUM(order_items.quantity * order_items.unit_price) / COUNT(DISTINCT order_items.order_id)
+  datatype: decimal
+  description: What an order's lines came to on average, in USD
+  term: average order value
+  visible_to: [data_steward, shop_analyst]
+glossary_terms:
+- name: customer
+  approve: true
+  definition: A person or business that has placed at least one order with the retailer.
+  domains: [shop]
+  entity:
+    groundings:
+    - {table: customers, column: name, role: name}
+    canonical:
+    - {table: customers, column: name}
+- name: order
+  approve: true
+  definition: A purchase one customer placed; processing, shipped or cancelled.
+  domains: [shop]
+- name: order line
+  approve: true
+  definition: One product on an order, with how many were ordered and the price of one.
+  domains: [shop]
+- name: order count
+  approve: true
+  definition: The number of orders placed.
+  calculation_method: Count every order, cancelled ones included.
+  domains: [shop]
+- name: average order value
+  approve: true
+  definition: What an order came to on average.
+  calculation_method: Sum quantity times the price of one over the order lines, divided by the number of orders those lines belong to.
+  domains: [shop]
+tag_assignments:
+- {tag_id: defined, object_type: term, term: customer}
+- {tag_id: defined, object_type: term, term: order}
+- {tag_id: defined, object_type: term, term: average order value}

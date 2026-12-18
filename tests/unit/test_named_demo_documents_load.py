@@ -8,12 +8,11 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-1858 (amended 2026-12-18): each named demo carrying its context loads it as its template
-does. Its configuration is applied to a real control plane (embedded PostgreSQL) -- its entities
-and their groundings, its metrics and the terms they name, the tag assignments its documents cite
--- and then its documents manifest, every term and tag in it citing its section of the document.
-scripts/check_demo.py's context check reads the files alone; this is what a template's prepare
-refuses by name when a manifest cites a term, a table or a tag assignment the demo does not hold."""
+"""REQ-1858 (amended 2026-12-18): every named demo shipping a documents manifest loads its
+documents into the library, each cited by every term and tag assignment the manifest names, against
+a real control plane (embedded PostgreSQL) holding the demo's own configuration. check_demo.py's
+context check reads the manifest as text; this loads it as a start does, so a section, a term or a
+tag assignment the demo does not hold fails here rather than at the demo's start."""
 
 # Requirements: REQ-1858
 
@@ -28,19 +27,31 @@ from provisa.core.config_loader import apply_config, parse_config_dict, read_con
 from tests.unit.test_demo_class_grounding import _REPO, launched, plane  # noqa: F401 - fixtures
 
 _NAMED = _REPO / "demo" / "named"
+#: Every named demo shipping a documents manifest.
+_SHIPPING = sorted(
+    p.name
+    for p in _NAMED.iterdir()
+    if (p / "config.yaml").is_file() and demo_context.manifest_directory(p) is not None
+)
 
-#: The demos whose context this job added (lead/reports/demo-context-review.md, J2).
-_DEMOS = ("affirmation", "banksecrecy", "groupexposure", "insider", "dataroom")
+
+def test_the_demos_shipping_documents_are_found():
+    assert {"agentdata", "churn", "churnprod", "quality", "starthere", "storefront"} <= set(
+        _SHIPPING
+    )
 
 
-@pytest.mark.parametrize("name", _DEMOS)
-async def test_the_demo_s_context_loads_its_documents_cited(plane, monkeypatch, name):  # noqa: F811
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", _SHIPPING)
+async def test_a_named_demo_s_documents_load_cited_by_all_its_manifest_names(
+    plane,  # noqa: F811
+    monkeypatch,
+    name,
+):
     from provisa.core.demo_bundles import store_namespaces
     from provisa.reference_library import citations, domain_tables, store
 
     home = _NAMED / name
-    directory = demo_context.manifest_directory(home)
-    assert directory is not None, f"{name} ships no documents/documents.yaml"
     for variable, value in store_namespaces(home).items():
         monkeypatch.setenv(variable, value)
     monkeypatch.setenv("PROVISA_NAMED_DEMO_DIR", str(home))
@@ -50,13 +61,18 @@ async def test_the_demo_s_context_loads_its_documents_cited(plane, monkeypatch, 
     async def refresh(document_id, before):
         return None
 
+    # The domain tables are an engine's to build (tests/integration/test_demo_context_pages_e2e.py).
     monkeypatch.setattr(domain_tables, "refresh_document", refresh)
     state = SimpleNamespace(model_db=plane)
+    directory = demo_context.manifest_directory(home)
+    assert directory is not None
     entries = demo_context.read_manifest(directory)
     assert await demo_context.load_documents(state, directory) == len(entries)
     async with plane.acquire() as conn:
         documents = {d.source: d.id for d in await store.documents(conn)}
         for entry in entries:
             cited = await citations.citing(conn, documents[entry["file"]])
-            assert len(cited) == len(entry["terms"]) + len(entry.get("tags", [])), entry["file"]
-            assert {c.state for c in cited} == {citations.CURRENT}
+            assert len(cited) == len(entry.get("terms") or {}) + len(entry.get("tags") or []), (
+                entry["file"]
+            )
+            assert {c.state for c in cited} == {citations.CURRENT}, entry["file"]
