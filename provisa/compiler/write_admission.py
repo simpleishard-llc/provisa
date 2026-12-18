@@ -649,13 +649,11 @@ def _narrow_merge_deletes(
     statement's WHERE is (REQ-2001, REQ-2188, REQ-039): the delete grant's rows, the role's read
     row rule and its D rule join the clause's condition over the target row. A rule that reads
     another table cannot stand in a WHEN condition and is refused by name."""
-    from provisa.compiler.rls import qualified_filter  # noqa: PLC0415
-    from provisa.compiler.stage2 import _alias_for  # noqa: PLC0415
+    from provisa.compiler.stage2 import _alias_for, _own_rule  # noqa: PLC0415
 
     grant = _grant(gov, table_id, name, "delete")
     rows = _predicate(gov, table_id, grant.get("rows"))
     rule = _rule(gov, table_id, "delete")
-    column_types = dict(gov.all_columns.get(table_id, []))
     narrowing = []
     for predicate in dict.fromkeys((rows, gov.rls_rules.get(table_id), rule)):
         if _every_row(predicate):
@@ -668,7 +666,8 @@ def _narrow_merge_deletes(
                 f"({predicate.sql(dialect='postgres')}) reads another table, which a MERGE's "
                 "WHEN condition cannot. Use DELETE, which applies it."
             )
-        touched = qualified_filter(predicate, _alias_for(table), column_types)
+        # REQ-039: judged against the model, as a read's rule is (_own_rule).
+        touched = _own_rule(gov, table_id, predicate, _alias_for(table))
         for column in touched.find_all(exp.Column):
             column.meta[ADMITTED] = True
         narrowing.append(exp.paren(touched))
@@ -832,8 +831,7 @@ def admit_write(
             )
         return tree
 
-    from provisa.compiler.rls import qualified_filter  # noqa: PLC0415
-    from provisa.compiler.stage2 import _alias_for, rule_in_full  # noqa: PLC0415
+    from provisa.compiler.stage2 import _alias_for, _own_rule  # noqa: PLC0415
 
     assert isinstance(tree, (exp.Update, exp.Delete))
     operation = "update" if isinstance(tree, exp.Update) else "delete"
@@ -850,7 +848,6 @@ def admit_write(
                 tree, gov, table_id, name, check, session_vars, params, _label(grant, "check")
             )
     rows = _predicate(gov, table_id, grant.get("rows"))
-    column_types = dict(gov.all_columns.get(table_id, []))
     # REQ-039: a write reaches only rows the role may both read and write -- the role's read row
     # rule beside the grant's rows (the same rule when the grant states none) and its U or D rule,
     # so nothing is changed blind and the affected-row count reveals no row outside the read rule.
@@ -859,6 +856,8 @@ def admit_write(
         if _every_row(predicate):
             continue
         assert predicate is not None
-        touched = qualified_filter(rule_in_full(predicate, gov), _alias_for(table), column_types)
+        # REQ-039: judged against the model (_own_rule): an UPDATE ... FROM puts the client's
+        # relations beside the rule, so a name none of the rule's answers is refused.
+        touched = _own_rule(gov, table_id, predicate, _alias_for(table))
         tree = tree.where(exp.paren(touched), append=True)
     return tree

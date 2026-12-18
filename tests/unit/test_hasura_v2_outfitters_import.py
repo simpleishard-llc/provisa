@@ -126,7 +126,9 @@ def test_a_row_rule_through_a_relationship_becomes_an_exists_on_its_table(conver
     (rule,) = [
         r for r in config.rls_rules if r.table_id == "order_items" and r.role_id == "customer"
     ]
-    assert rule.filter.startswith("EXISTS (SELECT 1 FROM orders AS _r1 WHERE _r1.id = order_id")
+    assert rule.filter.startswith(
+        "EXISTS (SELECT 1 FROM orders AS _r1 WHERE _r1.id = order_items.order_id"
+    )
     assert "current_setting('provisa.hasura_user_id')" in rule.filter
     assert "unsupported" not in rule.filter
     assert not _redo(collector, "rls")

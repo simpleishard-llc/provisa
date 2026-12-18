@@ -1850,8 +1850,8 @@ async def _row_rule_targets(  # REQ-1676, REQ-1384, REQ-1679
     conn: "Connection", rule: RLSRule, registry: list[dict]
 ) -> list[dict]:
     """The registered rows (with ``columns``) the row rule ``rule`` is applied to: its table, every
-    table of its domain or carrying its tag, or its action's rows as its output contract declares
-    them."""
+    table of its domain and of the domains below it (REQ-1363) or carrying its tag, or its action's
+    rows as its output contract declares them."""
     if rule.action_name:
         from provisa.api.data.action_governance import contract_columns
 
@@ -1882,7 +1882,11 @@ async def _row_rule_targets(  # REQ-1676, REQ-1384, REQ-1679
         carrying = tagged_table_ids(await tag_repo.list_assignments(conn)).get(rule.tag_id, set())
         return [t for t in registry if t["id"] in carrying]
     if rule.domain_id:
-        return [t for t in registry if t["domain_id"] == rule.domain_id]
+        from provisa.compiler.rls_validate import domain_rule_targets
+        from provisa.security.domain_tree import parent_map
+
+        parents = parent_map(await domain_repo.list_all(conn))
+        return domain_rule_targets(rule.domain_id, registry, parents)
     assert rule.table_id is not None  # rls_repo.upsert has refused a rule with no target
     named = await table_repo.find_by_table_name(conn, rule.table_id)
     assert named is not None  # rls_repo.upsert has refused a table that is not registered
@@ -1898,7 +1902,7 @@ async def _check_row_predicates(  # REQ-1676, REQ-2074
     the admin surface holds one to when it is saved (:func:`validate_rls_predicate`): every name in
     it is one of the model's. Run once the tables, tags and commands are in place, in the apply's
     transaction, so a refusal leaves nothing of the configuration behind."""
-    from provisa.compiler.rls_validate import validate_rls_predicate
+    from provisa.compiler.rls_validate import RowRuleRefused, validate_rls_predicate
 
     granted = [t for t in config.tables if any(g.rows or g.check for g in t.write_grants)]
     if not config.rls_rules and not granted:
@@ -1911,7 +1915,7 @@ async def _check_row_predicates(  # REQ-1676, REQ-2074
         problem = validate_rls_predicate(rule.filter, targets, readable)
         if problem is not None:
             on = rule.table_id or rule.domain_id or rule.action_name or rule.tag_id
-            raise ValueError(f"row rule of role {rule.role_id!r} on {on!r}: {problem}")
+            raise RowRuleRefused(f"row rule of role {rule.role_id!r} on {on!r}: {problem}")
     for tbl in granted:
         held = await table_repo.get_by_name(conn, tbl.source_id, tbl.schema_name, tbl.table_name)
         assert held is not None  # _upsert_tables has registered it
@@ -1921,7 +1925,7 @@ async def _check_row_predicates(  # REQ-1676, REQ-2074
                     continue
                 problem = validate_rls_predicate(stated, [held], registry)
                 if problem is not None:
-                    raise ValueError(
+                    raise RowRuleRefused(
                         f"{grant.operation} grant for {grant.role!r} on "
                         f"{tbl.alias or tbl.table_name!r}: {problem}"
                     )
@@ -1937,11 +1941,20 @@ async def _load_after_tables(  # REQ-1919
     # by a relationship (REQ-2141, amended 2026-12-07: a tag the config sets is kept over the
     # derived key). System tags are code-defined intrinsics (models.SYSTEM_TAGS) and never
     # stored, so a config naming one upserts nothing.
-    from provisa.core.models import SYSTEM_TAG_IDS, base_tag_id
+    from provisa.core.models import SYSTEM_TAG_IDS, TAG_PARAM_SEPARATOR, base_tag_id
 
     for tg in config.tags:
-        # base id: a config naming "entity:customer" still names the code-defined `entity`
-        # tag, and storing it would shadow the intrinsic with a user row (REQ-1467).
+        # REQ-1467: a registry id is a base id, refused here as the admin save refuses it: one
+        # with the separator parses as a tag carrying a value, so nothing would ever match it.
+        if TAG_PARAM_SEPARATOR in tg.id:
+            base, _, value = tg.id.partition(TAG_PARAM_SEPARATOR)
+            raise ValueError(
+                f"Tag id {tg.id!r} may not contain {TAG_PARAM_SEPARATOR!r} — the separator "
+                f"introduces a parameter value on an assignment; declare the tag as {base!r} "
+                f"and assign it as {tg.id!r} to carry the value {value!r}"
+            )
+        # A config naming a system tag (`entity`) names the code-defined one, and storing it
+        # would shadow the intrinsic with a user row (REQ-1467).
         if base_tag_id(tg.id) in SYSTEM_TAG_IDS:
             continue
         await tag_repo.upsert(conn, tg)
@@ -1962,7 +1975,17 @@ async def _load_after_tables(  # REQ-1919
         await tag_repo.assign(conn, await _resolve_tag_assignment_table(conn, ta))
 
     # 7. RLS rules (tables + roles must exist first)
+    from provisa.compiler.rls_validate import RowRuleRefused
+
     for rule in config.rls_rules:
+        if rule.tag_id and TAG_PARAM_SEPARATOR in rule.tag_id:
+            # REQ-1467: a rule is on a tag's base id, as tags are matched; on a value it would
+            # never be applied.
+            raise RowRuleRefused(
+                f"row rule of role {rule.role_id!r} on tag {rule.tag_id!r}: a row rule is on a "
+                "tag, not on one of its values; write tag_id: "
+                f"{rule.tag_id.partition(TAG_PARAM_SEPARATOR)[0]!r}"
+            )
         await rls_repo.upsert(conn, rule)
 
     # 7.1 Tags on row rules (REQ-2208), once every rule is in place.

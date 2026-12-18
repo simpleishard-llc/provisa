@@ -18,7 +18,7 @@ pipeline (compiler/stage2) ANDs each table's filter into every SELECT that reads
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -71,27 +71,45 @@ def unanswered(
     return None
 
 
+def _folded_name(column: exp.Column) -> str:
+    """The name ``column`` reads, as PostgreSQL folds it: as written when quoted, else lower."""
+    said = column.this
+    return said.name if isinstance(said, exp.Identifier) and said.quoted else said.name.lower()
+
+
 def _refuse_open_names(
-    rule: Rule, alias: str, whole_row: frozenset[str], columns_of: ColumnsOf
-) -> None:  # REQ-039
-    """The last guard of a rule about to stand in a statement: refused
+    rule: Rule, alias: str, row: Container[str] | None, columns_of: ColumnsOf
+) -> None:  # REQ-039, REQ-1676
+    """The last guard of a rule about to stand in a statement, however the rule got in (a save, a
+    configuration, a deploy, a table that joined its domain later): refused
     (:class:`RuleNameUnanswered`) where it still holds a name the statement's own relations could
-    answer -- a qualifier neither ``alias``, the row's, nor a relation of the rule's, or a name in
-    ``whole_row``, the table's own standing for its row, that no relation of the rule answers."""
+    answer -- a qualifier neither ``alias``, the row's, nor a relation of the rule's; or a bare
+    column, left inside one of the rule's subqueries, that no relation of the rule around it is
+    known (``columns_of`` the model) to have and that is no column of ``row`` (the row's
+    registered columns, in lower case; None where the model registers none). Such a name would be
+    read of whatever relation the statement puts beside the rule."""
     for column in rule.find_all(exp.Column):
         if column.table:
-            answered = column.table == alias or relation_named(column) is not None
-        else:
-            name = column.name.lower()
-            answered = name not in whole_row or any(
-                relation_name(item) == name or relation_gives(item, column, columns_of) is not False
-                for item in relations_around(column)
-            )
-        if not answered:
+            if column.table == alias or relation_named(column) is not None:
+                continue
             raise RuleNameUnanswered(
                 f"Row rule: {_said(column)!r} names no column of the row and no relation the rule "
-                "reads"
+                f"reads. Qualify the column with an alias the rule's FROM gives, or write it bare "
+                "for the row's own column"
             )
+        name = _folded_name(column)
+        if any(
+            relation_name(item) == name or relation_gives(item, column, columns_of) is True
+            for item in relations_around(column)
+        ):
+            continue
+        if row is not None and name in row:
+            continue
+        raise RuleNameUnanswered(
+            f"Row rule: {_said(column)!r} is a column of no relation the rule's subquery reads "
+            "and no column of the row. Qualify it with the alias of the relation it is read of "
+            f"(for example z.{_said(column)} for FROM ... z), or name a column one of them has"
+        )
 
 
 def read_rule(text: str) -> Rule:  # REQ-913, REQ-266
@@ -409,7 +427,7 @@ def qualified_filter(
     column_types: dict[str, str] | None = None,
     names: frozenset[str] = frozenset(),
     columns_of: ColumnsOf = unregistered,
-    whole_row: frozenset[str] = frozenset(),
+    row: Container[str] | None = None,
 ) -> Rule:  # REQ-913
     """A copy of ``rule`` -- an administrator's rule, read once where it entered -- with its bare
     columns qualified by ``alias``, and so each column it qualifies by one of ``names``, the names
@@ -420,13 +438,13 @@ def qualified_filter(
 
     Refused (:class:`RuleNameUnanswered`) where a name in it would be left for the statement it
     stands in to answer (:func:`unanswered`, ``columns_of`` the model; :func:`_refuse_open_names`,
-    ``whole_row`` the names its table goes by that are no column of it).
+    ``row`` the columns the model registers for its table, in lower case).
     """
     problem = unanswered(rule, names, columns_of)
     if problem is not None:
         raise RuleNameUnanswered(f"Row rule: {problem}")
     pred = _qualified_predicate(rule, alias, names)
-    _refuse_open_names(pred, alias, whole_row, columns_of)
+    _refuse_open_names(pred, alias, row, columns_of)
     if column_types:
         cast_session_terms(pred, column_types)
     return pred

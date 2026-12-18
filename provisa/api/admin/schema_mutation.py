@@ -6712,6 +6712,16 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         _unread = await _rule_beyond_reads(info, input, targets)
         if _unread is not None:
             return _unread
+        if input.domain_id:
+            # REQ-1363: a domain's rule is applied to the tables of every domain below it too, so
+            # it is checked against them all.
+            from provisa.compiler.rls_validate import domain_rule_targets
+            from provisa.core.repositories import domain as domain_repo
+            from provisa.security.domain_tree import parent_map
+
+            async with pool.acquire() as _dconn:
+                _parents = parent_map(await domain_repo.list_all(cast("Connection", _dconn)))
+            targets = domain_rule_targets(input.domain_id, registry, _parents)
         problem = validate_rls_predicate(input.filter_expr, targets, registry)
         if problem is not None:
             return MutationResult(

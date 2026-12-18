@@ -234,9 +234,12 @@ def _convert_node(
             and (hop := relations(table, key)) is not None
         ):
             alias = f"_r{depth + 1}"
+            # REQ-1676: the row's own side is qualified -- by the rule's table name at the top,
+            # which a rule may qualify its own column by -- since a bare name inside the EXISTS is
+            # read of the related table first wherever that table has a column of the name.
+            outer = table_alias or table
             joined = " AND ".join(
-                f"{_col_ref(theirs, alias)} = {_col_ref(ours, table_alias)}"
-                for ours, theirs in hop.pairs
+                f"{_col_ref(theirs, alias)} = {_col_ref(ours, outer)}" for ours, theirs in hop.pairs
             )
             where = _convert_node(
                 value, alias, table=hop.target, relations=relations, depth=depth + 1

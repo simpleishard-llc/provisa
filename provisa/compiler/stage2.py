@@ -2042,17 +2042,17 @@ def _plain(tbl: exp.Table, alias: str) -> exp.Table:
 
 def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     """``rule``, a row rule on ``tid``, over the row read under ``alias``: its bare columns, and
-    those it qualifies by a name the table goes by, which REQ-1676 admits, are that row's."""
+    those it qualifies by a name the table goes by, which REQ-1676 admits, are that row's. Every
+    way a rule is applied, a read's or a write's, comes here, so each is judged against the model
+    (:func:`qualified_filter`)."""
     rule = rule_in_full(rule, gov_ctx)
     names = _names_of(gov_ctx, tid, {c.table for c in rule.find_all(exp.Column) if c.table})
-    bare = {c.name.lower() for c in rule.find_all(exp.Column) if not c.table}
-    whole_row = _names_of(gov_ctx, tid, bare - (_registered(gov_ctx, tid) or set()))
     column_types = {name: dtype for name, dtype in gov_ctx.all_columns.get(tid, [])}
 
     def columns_of(table: exp.Table) -> set[str] | None:
         return _registered(gov_ctx, _table_id_for_node(table, gov_ctx))
 
-    return qualified_filter(rule, alias, column_types, names, columns_of, whole_row)
+    return qualified_filter(rule, alias, column_types, names, columns_of, _registered(gov_ctx, tid))
 
 
 def _names_of(gov_ctx: GovernanceContext, tid: int, said: set[str]) -> frozenset[str]:
