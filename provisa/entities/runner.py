@@ -82,7 +82,7 @@ from provisa.entities.plans import (
     ListedTable,
     LookedUpTable,
 )
-from provisa.entities.references import Link, link_of, reference_links
+from provisa.entities.references import UNMATCHED_READ, Link, link_of, reference_links
 from provisa.entities.weights import NameWeight
 from provisa.federation.execution_auth import run_as_system, stream_as_system
 from provisa.entities.served import (
@@ -868,7 +868,8 @@ async def read_links(store: EntityStore, entity_name: str, domains: list[str]) -
 async def read_unmatched(store: EntityStore, entity_name: str, domains: list[str]) -> list[dict]:
     """REQ-2281 (amended 2026-12-01): a closed entity's unmatched rows in the link tables of
     ``domains``, each value with its best candidate hub row and score (None when it has none).
-    Read as the system; the caller names only the domains its reader reaches."""
+    Read as the system: what a reader is shown of them is its own governed read
+    (``api._entity_tables.governed_unmatched``)."""
     out: list[dict] = []
     for domain_id in domains:
         table = link_table(domain_id)
@@ -881,24 +882,28 @@ async def read_unmatched(store: EntityStore, entity_name: str, domains: list[str
             _store_read(
                 store,
                 table,
-                ("source_table", "source_column", "raw_value", "role", "hub_key", "score"),
+                UNMATCHED_READ,
                 and_all([_of_entity(entity_name), eq(col("match"), lit("unmatched"))]),
                 ("source_table", "source_column", "raw_value"),
             )
         )
-        out.extend(
-            {
-                "domain_id": domain_id,
-                "table_name": t,
-                "column_name": c,
-                "raw_value": raw,
-                "role": role,
-                "candidate": key,
-                "score": None if score is None else float(score),
-            }
-            for t, c, raw, role, key, score in rows
-        )
+        out.extend(unmatched_of(domain_id, row) for row in rows)
     return out
+
+
+def unmatched_of(domain_id: str, row: Iterable) -> dict:
+    """The unmatched row one ``references.UNMATCHED_READ`` row of ``domain_id``'s link table
+    holds."""
+    table, column, raw, role, key, score = row
+    return {
+        "domain_id": domain_id,
+        "table_name": table,
+        "column_name": column,
+        "raw_value": raw,
+        "role": role,
+        "candidate": key,
+        "score": None if score is None else float(score),
+    }
 
 
 async def read_vetoes(store: EntityStore, entity_name: str, domains: list[str]) -> list[dict]:
