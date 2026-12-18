@@ -139,6 +139,7 @@ class EntityRows:
     """What the entities add to a schema build: the table and relationship rows, and the served
     tables and declarations they came from (for the routes and the governance inputs)."""
 
+    entities: list[dict]
     tables: list[dict]
     relationships: list[dict]
     served: "list[ServedTable]"
@@ -199,6 +200,7 @@ async def entity_rows(
     )
     edges = served.served_edge_candidates(declarations)
     return EntityRows(
+        entities=entities,
         tables=[*rows, *edge_rows],
         relationships=[*rels, *edge_rels],
         served=[t for t in [*hubs, *links, *edges] if built(t)],
@@ -220,8 +222,9 @@ async def register_entity_tables(
     groundings generate to ``relationships``; publish them for the replica routes."""
     from provisa.api.app import state
     from provisa.entities import served
-    from provisa.entities.governance import edge_inputs, link_inputs
+    from provisa.entities.governance import edge_inputs, link_inputs, value_inputs, views_behind
     from provisa.entities.reading import one_reading
+    from provisa.entities.text.builtin import served_rows
     from provisa.entities.text.scope import link_input_rows, load_targets
 
     # What is built and what is served are both derived from what feeds the entities, which this
@@ -239,13 +242,20 @@ async def register_entity_tables(
     # REQ-2281 GOVERNANCE: the inputs each served link and edge table draws on, which its row
     # rules and masks are derived from once the build's own are resolved. REQ-2282: each scanned
     # text column is an input of its domain's link table, so its mentions are governed by the text.
+    behind = views_behind(tables, state.source_catalogs)
     state.entity_link_inputs = [
         *link_inputs(
             [*found.declared, *link_input_rows(targets)],
             [t.domain_id for t in found.links],
+            behind,
         ),
-        *edge_inputs(found.declarations, [t.domain_id for t in found.edges]),
+        *edge_inputs(found.declarations, [t.domain_id for t in found.edges], behind),
     ]
+    # REQ-203: what the approval hook is asked for with each of them, and with each hub and
+    # values table.
+    state.entity_value_inputs = value_inputs(
+        found.entities, found.declared, served_rows(), [t.table_id for t in targets]
+    )
 
 
 async def _candidates(
@@ -530,7 +540,8 @@ async def entity_links(name: str, domains: list[str]) -> "list[Link]":
 
 
 async def unmatched(name: str, domains: list[str]) -> list[dict]:
-    """A closed entity's unmatched rows in the link tables of ``domains``, read as the system."""
+    """A closed entity's unmatched rows in the link tables of ``domains``, read as the system: to
+    count them; those shown are :func:`governed_unmatched`'s."""
     from provisa.api.app import state
     from provisa.entities.runner import read_unmatched
 
@@ -597,15 +608,31 @@ async def governed_links(name: str, domains: list[str], role_id: str) -> "list[L
     through the governed pipeline as ``role_id``: the rules, masks and column visibility derived
     from each table's inputs apply, as to any query of the role's."""
     from provisa.entities.references import link_of, link_read_sql
+
+    return [
+        link_of(domain_id, row)
+        for domain_id in domains
+        for row in await _governed_rows(link_read_sql(name, domain_id), role_id)
+    ]
+
+
+async def governed_unmatched(name: str, domains: list[str], role_id: str) -> list[dict]:
+    """REQ-2281 GOVERNANCE: a closed entity's unmatched rows in the link tables of ``domains``,
+    read as :func:`governed_links` reads its links."""
+    from provisa.entities.references import unmatched_read_sql
+    from provisa.entities.runner import unmatched_of
+
+    return [
+        unmatched_of(domain_id, row)
+        for domain_id in domains
+        for row in await _governed_rows(unmatched_read_sql(name, domain_id), role_id)
+    ]
+
+
+async def _governed_rows(sql: str, role_id: str) -> list[tuple]:
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route
 
-    out: "list[Link]" = []
-    for domain_id in domains:
-        result = await _execute_plan(
-            await _govern_and_route(link_read_sql(name, domain_id), role_id)
-        )
-        out.extend(link_of(domain_id, row) for row in result.rows)
-    return out
+    return (await _execute_plan(await _govern_and_route(sql, role_id))).rows
 
 
 #: The entity refreshes grounding changes started that have not finished. Each runs on a

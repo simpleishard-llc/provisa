@@ -877,7 +877,7 @@ Tutti e tre i trasporti portano lo stesso payload:
 | ------- | ------ | ------------- |
 | `user` | string | L'utente autenticato; `anonymous` dove non è configurato alcun accesso (pgwire e Bolt danno il nome inviato dal client), o un lettore di sistema con nome per il lavoro del server stesso. Mai vuoto. Vedere [A nome di chi si chiede](#who-is-asked-as) |
 | `roles` | string[] | Il ruolo Provisa con cui agisce la richiesta |
-| `tables` | string[] | ID delle tabelle che la query legge o scrive, incluse le tabelle dietro una vista |
+| `tables` | string[] | ID delle tabelle che la query legge o scrive, incluse le tabelle dietro una vista e le tabelle da cui la tabella hub, dei valori, dei collegamenti o degli archi di un'entità prende i suoi valori |
 | `columns` | string[] | Nomi registrati delle colonne che la query legge o scrive, incluse quelle usate solo in un filtro o in un ordinamento |
 | `operation` | string | `"query"`, `"mutation"`, `"build"` per la costruzione di una vista materializzata, o `"command"` per una chiamata di comando |
 | `command` | string | Il nome del comando per una chiamata di comando; vuoto per una query |
@@ -927,6 +927,7 @@ La richiesta viene rifiutata quando il filtro non può valere:
 - A una tabella coperta nell'istruzione manca una colonna che il filtro legge, e il filtro non nomina la sua tabella. Con `scope: all` anche una vista è una tabella coperta.
 - Il filtro nomina una tabella che l'istruzione non legge.
 - Una tabella coperta viene letta tramite una vista servita dalle sue righe memorizzate: una vista bitemporale, una vista di una trasformazione di colonna o di un comando di codice, o una copia che un'altra regione conserva. Vale anche se l'istruzione legge la tabella anche direttamente.
+- I valori di una tabella coperta vengono letti dalla tabella hub, dei valori, dei collegamenti o degli archi di un'entità, o nelle pagine delle entità di uno steward (coppie respinte, blocchi troppo grandi, conflitti di alias, suggerimenti di alias, spiegazioni dei nomi).
 - Il filtro non è una condizione: un'istruzione, più istruzioni, un valore, un aggregato, o una condizione con un parametro come `$1`.
 - Una sottoquery nel filtro legge un nome che nessuna tabella registrata ha, o che ne ha più di una.
 - Una sottoquery nel filtro legge la riga esterna. `id IN (SELECT order_id FROM sales.payments)` funziona; `EXISTS (SELECT 1 FROM sales.payments p WHERE p.order_id = orders.id)` no.

@@ -873,7 +873,7 @@ Os três transportes levam o mesmo payload:
 | ------- | ------ | ------------- |
 | `user` | string | O usuário autenticado; `anonymous` onde nenhum login está configurado (pgwire e Bolt informam o nome que o cliente enviou), ou um leitor de sistema nomeado para o trabalho do próprio servidor. Nunca vazio. Veja [Em nome de quem se pergunta](#who-is-asked-as) |
 | `roles` | string[] | A função do Provisa com que a solicitação age |
-| `tables` | string[] | IDs das tabelas que a consulta lê ou grava, incluindo tabelas por trás de uma view |
+| `tables` | string[] | IDs das tabelas que a consulta lê ou grava, incluindo tabelas por trás de uma view e as tabelas das quais a tabela hub, de valores, de vínculos ou de arestas de uma entidade obtém seus valores |
 | `columns` | string[] | Nomes registrados das colunas que a consulta lê ou grava, incluindo as usadas apenas em um filtro ou uma ordenação |
 | `operation` | string | `"query"`, `"mutation"`, `"build"` para a construção de uma exibição materializada, ou `"command"` para uma chamada de comando |
 | `command` | string | O nome do comando em uma chamada de comando; vazio em uma consulta |
@@ -923,6 +923,7 @@ A solicitação é recusada quando o filtro não pode valer:
 - Falta a uma tabela coberta na instrução uma coluna que o filtro lê, e o filtro não nomeia sua tabela. Com `scope: all`, uma view também é uma tabela coberta.
 - O filtro nomeia uma tabela que a instrução não lê.
 - Uma tabela coberta é lida por meio de uma view respondida a partir de suas próprias linhas armazenadas: uma view bitemporal, uma view de uma transformação de coluna ou de um comando de código, ou uma cópia mantida por outra região. Isso vale mesmo que a instrução também leia a tabela diretamente.
+- Os valores de uma tabela coberta são lidos da tabela hub, de valores, de vínculos ou de arestas de uma entidade, ou nas páginas de entidades de um steward (pares vetados, blocos grandes demais, conflitos de alias, sugestões de alias, explicações de nomes).
 - O filtro não é uma condição: uma instrução, várias instruções, um valor, um agregado ou uma condição com um parâmetro como `$1`.
 - Uma subconsulta no filtro lê um nome que nenhuma tabela registrada tem, ou que mais de uma tem.
 - Uma subconsulta no filtro lê a linha de fora dela. `id IN (SELECT order_id FROM sales.payments)` funciona; `EXISTS (SELECT 1 FROM sales.payments p WHERE p.order_id = orders.id)` não.
