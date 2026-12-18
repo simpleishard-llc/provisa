@@ -280,6 +280,8 @@ OWN_RELATIONS = frozenset(
         "history",
         "v",
         "parent_keys",  # a nested read's parents' values, matched once (transpiler.nested_reads)
+        "target",  # a write's target while a row rule is bound to it (write_admission)
+        "rule",  # a row rule's own relation in a write, numbered (write_admission)
     )
 )
 

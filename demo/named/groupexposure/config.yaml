@@ -78,7 +78,7 @@ tables:
 - source_id: bank
   domain_id: groupexposure
   schema: public
-  class_term: counterparties
+  class_term: counterparty
   table: counterparties
   description: Each borrower the bank lends to (fictional)
   columns:
@@ -241,6 +241,26 @@ relationships:
 # entity and name are part of it (REQ-1387: a part grounds the whole it is part of), and the view
 # counts the borrowers under one group together.
 glossary_terms:
+# The borrower, an entity recognized by its name (REQ-2281, REQ-1858), the class of the
+# counterparties table; and what the bank has committed to it, the amount the large-exposure limit counts.
+- name: counterparty
+  approve: true
+  definition: 'A borrower the bank lends to, recorded once with the bank''s own id, its name and its sector.'
+  domains:
+  - groupexposure
+  entity:
+    groundings:
+    - {table: counterparties, column: name, role: name}
+    canonical:
+    - {table: counterparties, column: name}
+- name: committed exposure
+  approve: true
+  definition: 'What the bank has committed to a borrower across its facilities, drawn or not: the amount the large-exposure limit counts.'
+  domains:
+  - groupexposure
+  edges:
+  - to: large exposure
+    rel_type: RELATED_TO
 - name: large exposure
   approve: true
   definition: 'What a bank lends to one client or group of connected clients that comes to 10% or more of its Tier 1 capital. Under EU CRR Article 395 no large exposure may pass 25% of Tier 1.'
@@ -291,3 +311,22 @@ glossary_terms:
   edges:
   - to: group of connected clients
     rel_type: PART_OF
+# A borrower's name identifies it without being its key; its relationship manager's name is
+# personal data. The large exposures policy (documents/large-exposures-policy.md) cites each.
+tag_assignments:
+- {tag_id: identifier, object_type: column, table_ref: bank.public.counterparties, column_name: name}
+- {tag_id: pii, object_type: column, table_ref: bank.public.counterparties, column_name: relationship_manager}
+# The facilities, measured (REQ-1317): what the bank has committed and what has been drawn, by any
+# attribute of the facility or its borrower.
+metrics:
+- name: committed_exposure_eur
+  description: What the bank has committed in EUR, drawn or not
+  expression: SUM(facilities.committed_eur)
+  datatype: decimal
+  term: committed exposure
+  visible_to: [data_steward, risk]
+- name: drawn_eur
+  description: What the borrowers have drawn in EUR
+  expression: SUM(facilities.drawn_eur)
+  datatype: decimal
+  visible_to: [data_steward, risk]

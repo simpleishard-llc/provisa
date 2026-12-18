@@ -33,7 +33,7 @@ def overlay_sql(
         sqlglot.parse_one(base, read="postgres"),
         (log,),
         key,
-        columns,
+        [(c, c) for c in columns],
         None if log_filter is None else sqlglot.parse_one(log_filter, read="postgres"),
     )
     return applied.sql(dialect="postgres")

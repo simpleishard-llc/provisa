@@ -1,0 +1,13 @@
+# The sonnets demo's reference library (REQ-1858): notes on how the corpus was entered, split and
+# searched, loaded when the demo starts and when its template is prepared
+# (provisa/api/demo_context.py). `terms` are the glossary terms that cite it, and `tags` the tag
+# assignments that do, each with the section cited.
+documents:
+- file: sonnet-corpus-notes.md
+  domains: [sonnets]
+  terms:
+    theme: Themes
+    echo: Echoes
+  tags:
+  - {tag: identifier, table: sonnet, column: first_line, section: Sonnets}
+  - {tag: natural_language, table: line, column: text, section: Lines}

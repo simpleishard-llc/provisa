@@ -1,0 +1,15 @@
+# The profiling demo's reference library (REQ-1858): the profiling rules the data team checks
+# Harbor's customer records against, loaded when the demo starts and when its template is prepared
+# (provisa/api/demo_context.py). `terms` are the glossary terms that cite it, and `tags` the tag
+# assignments that do, each with the section cited.
+documents:
+- file: customer-data-profiling-rules.md
+  domains: [harbor]
+  terms:
+    customer: Customer Records
+    null share: Null Share
+    duplicate row: Duplicate Rows
+    value shape: Formats
+  tags:
+  - {tag: identifier, table: customers, column: email, section: Customer Records}
+  - {tag: identifier, table: customers, column: phone, section: Customer Records}
