@@ -260,7 +260,7 @@ class TestBoolExprToSQLEmpty:
 class TestBoolExprToSQLSimpleOperators:
     def test_eq_string(self):
         result = bool_expr_to_sql({"status": {"_eq": "active"}})
-        assert result == "status = 'active'"
+        assert result == "\"status\" = 'active'"
 
     def test_eq_integer(self):
         result = bool_expr_to_sql({"age": {"_eq": 30}})
@@ -334,7 +334,7 @@ class TestBoolExprToSQLLogicalOperators:
         }
         result = bool_expr_to_sql(expr)
         assert "AND" in result
-        assert "status = 'active'" in result
+        assert "\"status\" = 'active'" in result
         assert "age >= 18" in result
 
     def test_or_two_conditions(self):
@@ -346,14 +346,14 @@ class TestBoolExprToSQLLogicalOperators:
         }
         result = bool_expr_to_sql(expr)
         assert "OR" in result
-        assert "role = 'admin'" in result
-        assert "role = 'editor'" in result
+        assert "\"role\" = 'admin'" in result
+        assert "\"role\" = 'editor'" in result
 
     def test_not_condition(self):
         expr = {"_not": {"status": {"_eq": "deleted"}}}
         result = bool_expr_to_sql(expr)
         assert "NOT" in result
-        assert "status = 'deleted'" in result
+        assert "\"status\" = 'deleted'" in result
 
     def test_nested_and_or(self):
         expr = {
@@ -374,7 +374,7 @@ class TestBoolExprToSQLLogicalOperators:
     def test_and_single_item(self):
         expr = {"_and": [{"status": {"_eq": "ok"}}]}
         result = bool_expr_to_sql(expr)
-        assert "status = 'ok'" in result
+        assert "\"status\" = 'ok'" in result
 
     def test_or_single_item(self):
         expr = {"_or": [{"flag": {"_eq": True}}]}
@@ -401,7 +401,7 @@ class TestBoolExprToSQLLogicalOperators:
             "verified": {"_eq": True},
         }
         result = bool_expr_to_sql(expr)
-        assert "status = 'active'" in result
+        assert "\"status\" = 'active'" in result
         assert "verified = TRUE" in result
 
 
@@ -465,7 +465,7 @@ class TestBoolExprToSQLExistsSubquery:
         }
         result = bool_expr_to_sql(expr)
         assert "EXISTS" in result
-        assert "public.users" in result
+        assert 'public."users"' in result
 
     def test_exists_with_where_condition(self):
         expr = {
@@ -728,7 +728,7 @@ class TestBoolExprEdgeCases:
     def test_string_with_single_quote_formatted(self):
         """A single quote in a value is escaped inside the literal, not ending it."""
         result = bool_expr_to_sql({"name": {"_eq": "O'Brien"}})
-        assert result == "name = 'O''Brien'"
+        assert result == "\"name\" = 'O''Brien'"
 
     def test_large_in_list(self):
         values = list(range(20))
