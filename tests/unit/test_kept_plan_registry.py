@@ -38,7 +38,7 @@ from provisa.compiler.directives import NO_CACHE_HINT, QueryDirectives
 from provisa.compiler.sql_types import ColumnRef, CompiledQuery
 from provisa.core import request_deadline
 from provisa.pgwire import governed_plan
-from provisa.pgwire.governed_plan import DecisionSlot, PlanSlot, planned, planned_now
+from provisa.pgwire.governed_plan import DecisionSlot, ModelView, PlanSlot, planned, planned_now
 from tests.role_state import RoleState
 from tests.sql_text import entry_statement
 from tests.unit.test_governed_sql_engine_internals import _state as gov_state
@@ -567,6 +567,7 @@ def _served():
     from provisa.api.org_runtime import OrgRuntime
 
     runtime = OrgRuntime(org_id="acme")
+    runtime.roles = {"analyst": {"id": "analyst"}}
 
     class Routed(SimpleNamespace):
         def _active_runtime(self):
@@ -579,9 +580,10 @@ def _served():
 
 
 def _of(state, model, *body) -> PlanSlot:
-    """The slot of a request served through a surface of ``model``."""
-    held = (RoleSurface(context=object(), model=model),)
-    return PlanSlot(state, "sql", "analyst", *(body or (_SQL,)), held=held)
+    """The slot of a request served through a surface of ``model``, the view it took of it."""
+    surface = RoleSurface(context=object(), model=model)
+    view = ModelView(state, "analyst", surface=surface)
+    return PlanSlot(state, "sql", "analyst", *(body or (_SQL,)), held=(surface,), view=view)
 
 
 def _rebuilt(runtime) -> None:
