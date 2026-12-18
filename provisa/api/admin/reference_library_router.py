@@ -168,6 +168,7 @@ def _document(d: store.DocumentRow) -> dict[str, Any]:
         "replaced_at": _iso(d.replaced_at),
         "collection_id": d.collection_id,
         "member_path": d.member_path,
+        "authored": d.authored,
     }
 
 
@@ -317,8 +318,11 @@ async def get_document(document_id: int, request: Request) -> dict:
     async with _pool().acquire() as conn:
         found = await _read_document(conn, document_id, scope)
         passages = await store.passages(conn, document_id)
+        # REQ-2185 (amended 2026-12-18): a written document's Markdown, for its editor.
+        markdown = await store.markdown(conn, document_id) if found.authored else None
     return {
         **_document(found),
+        "markdown": markdown,
         "passage_list": [
             {
                 "ordinal": p.ordinal,
@@ -657,18 +661,29 @@ def _launch_id() -> str:
 
 @router.post("/documents")
 async def add_document(body: dict, request: Request) -> dict:
-    """Add a document by ``url``, or by ``file_name`` with ``content_b64``; an admin's document
-    is kept. It exists at once, indexing; a background job reads it and looks for its terms."""
+    """Add a document by ``url``, by ``file_name`` with ``content_b64``, or written here as
+    ``markdown`` with its ``title`` (REQ-2185, amended 2026-12-18: kept as its text and read as
+    the file ``<title>.md``); an admin's document is kept. It exists at once, indexing; a
+    background job reads it and looks for its terms."""
     org_id = _guard(request)
     pool = _pool()
     try:
-        if body.get("url") is not None and body.get("content_b64") is not None:
-            raise library.LibraryRefused("a document is added by a URL or a file, not both")
+        given = [k for k in ("url", "content_b64", "markdown") if body.get(k) is not None]
+        if len(given) > 1:
+            raise library.LibraryRefused(
+                "a document is added by a URL, a file or its Markdown, one of them"
+            )
+        markdown = body.get("markdown")
         async with pool.acquire() as conn:
             domains = await _domains(conn, body.get("domains"))
             _require_writes(request, domains)
             if body.get("url") is not None:
                 kind, source, content = store.URL, library.check_url(body["url"]), None
+            elif markdown is not None:
+                content = library.written_content(
+                    library.written_title(body.get("title")), markdown
+                )
+                kind, source = store.FILE, content.name
             else:
                 content = _file(body)
                 kind, source = store.FILE, content.name
@@ -682,12 +697,44 @@ async def add_document(body: dict, request: Request) -> dict:
                 added_by=_user_id(request),
                 launch=_launch_id(),
                 title=body.get("title"),
+                markdown=markdown,
             )
             found = await store.document(conn, document_id)
     except library.LibraryRefused as exc:
         raise _refused(exc) from None
     assert found is not None
     _launch(run_index(pool, document_id, org_id, _acting_role(request), _user_id(request)))
+    return _document(found)
+
+
+async def run_find_terms(
+    pool: Database, document: store.DocumentRow, role: str, started_by: str | None
+) -> None:
+    """A written document saved again: look for its terms in its new text, in the background, as
+    once an uploaded one is indexed (REQ-2185, amended 2026-12-18)."""
+    from provisa.api.admin import term_finding_router as finding
+
+    await finding.find_terms_in(pool, document, role, started_by)
+
+
+@router.put("/documents/{document_id}/markdown")
+async def edit_markdown(document_id: int, body: dict, request: Request) -> dict:
+    """Save a document written in Provisa again with its edited ``markdown``: it is indexed again
+    at once, and its terms are looked for in the background. An uploaded or fetched document is
+    not edited in place (REQ-2185, amended 2026-12-18)."""
+    _guard(request)
+    pool = _pool()
+    try:
+        async with pool.acquire() as conn:
+            held = await _held_domains(conn, document_id)
+            _require_writes(request, held)
+            await library.rewrite(conn, document_id, body.get("markdown"))
+            found = await store.document(conn, document_id)
+    except library.LibraryRefused as exc:
+        raise _refused(exc) from None
+    assert found is not None
+    await domain_tables.refresh_document(document_id, held)  # REQ-2282
+    _launch(run_find_terms(pool, found, _acting_role(request), _user_id(request)))
     return _document(found)
 
 

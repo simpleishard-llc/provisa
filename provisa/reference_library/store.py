@@ -102,6 +102,8 @@ class DocumentRow:
     #: REQ-2389: the folder or repository the document is a file of, and its path there.
     collection_id: int | None
     member_path: str | None
+    #: REQ-2185 (amended 2026-12-18): written in Provisa, so its Markdown is kept and edited.
+    authored: bool
     domains: tuple[str, ...]
     passages: int
 
@@ -160,6 +162,7 @@ _DOCUMENT_COLUMNS = (
     documents_t.c.terms_note,
     documents_t.c.collection_id,
     documents_t.c.member_path,
+    documents_t.c.markdown.isnot(None).label("authored"),
 )
 
 
@@ -212,13 +215,28 @@ async def documents(
     scopes = await _domains(conn, found)
     counts = await _passage_counts(conn, found)
     return [
-        DocumentRow(*r, domains=scopes.get(r[0], ()), passages=counts.get(r[0], 0)) for r in rows
+        DocumentRow(
+            *r[:-1],
+            authored=bool(r[-1]),
+            domains=scopes.get(r[0], ()),
+            passages=counts.get(r[0], 0),
+        )
+        for r in rows
     ]
 
 
 async def document(conn: Connection, document_id: int) -> DocumentRow | None:
     found = await documents(conn, ids=[document_id])
     return found[0] if found else None
+
+
+async def markdown(conn: Connection, document_id: int) -> str | None:
+    """The Markdown a document written in Provisa holds; None for any other document."""
+    result = await conn.execute_core(
+        select(documents_t.c.markdown).where(documents_t.c.id == document_id)
+    )
+    row = result.fetchone()
+    return None if row is None else row[0]
 
 
 async def find_url(conn: Connection, url: str) -> int | None:
@@ -290,9 +308,11 @@ async def insert_pending(
     added_by: str | None,
     domains: Collection[str],
     launch: str,
+    markdown: str | None = None,
 ) -> int:
     """A document that exists from now on, with no passages yet: its background job reads and
-    indexes it. A URL document's digest and media type are empty until the job has fetched it."""
+    indexes it. A URL document's digest and media type are empty until the job has fetched it.
+    ``markdown``: a document written in Provisa, its text (REQ-2185, amended 2026-12-18)."""
     result = await conn.execute_core(
         insert(documents_t)
         .values(
@@ -307,6 +327,7 @@ async def insert_pending(
             index_launch=launch,
             index_progress_at=func.now(),
             pending_content=pending,
+            markdown=markdown,
         )
         .returning(documents_t.c.id)
     )
@@ -493,10 +514,12 @@ async def replace_content(
     source: str | None,
     refreshed: bool,
     stamp: str | None = None,
+    markdown: str | None = None,
 ) -> None:
     """The document's content replaced by ``passages``; earlier content is not kept. Its place,
     status and domains stay. ``refreshed``: fetched again from its URL or read again from its
-    folder or repository, then at ``stamp`` (else a new version was uploaded, named ``source``)."""
+    folder or repository, then at ``stamp`` (else a new version was uploaded, named ``source``).
+    ``markdown``: a written document's edited text, kept as it was written (REQ-2185)."""
     now = func.now()
     values: dict[str, Any] = {
         "media_type": media_type,
@@ -504,6 +527,8 @@ async def replace_content(
     }
     if stamp is not None:
         values["member_stamp"] = stamp
+    if markdown is not None:
+        values["markdown"] = markdown
     if refreshed:
         values["refreshed_at"] = now
     else:
