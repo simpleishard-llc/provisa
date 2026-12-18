@@ -86,18 +86,24 @@ PRODUCT_MARKERS = (
 # --------------------------------------------------------------------------------------------
 
 
-def probe_steps(start: int, bytes_per_row: float) -> list[int]:
+def probe_steps(start: int, bytes_per_row: float, until_rows: int | None = None) -> list[int]:
     """The row counts after ``start``: doubling while the estimated answer is under the last mark,
-    the row counts estimated to reach each mark, and one count estimated past ``PAST_BYTES``."""
+    the row counts estimated to reach each mark, and one count estimated past ``PAST_BYTES``.
+
+    With ``until_rows`` (the rows the table holds) the doubling goes on past the last mark while it
+    is under the table, and the whole table is the last count: a product that streams its answer is
+    asked for every row (REQ-2399)."""
     if bytes_per_row <= 0:
         raise ValueError(f"bytes a row must be positive, got {bytes_per_row}")
     steps = set()
     size = start * 2
-    while size * bytes_per_row < MARKS_BYTES[-1]:
+    while size * bytes_per_row < MARKS_BYTES[-1] or (until_rows is not None and size < until_rows):
         steps.add(size)
         size *= 2
     steps.update(math.ceil(mark / bytes_per_row) for mark in MARKS_BYTES)
     steps.add(math.ceil(PAST_BYTES / bytes_per_row))
+    if until_rows is not None:
+        steps = {s for s in steps if s < until_rows} | {until_rows}
     return sorted(s for s in steps if s > start)
 
 
@@ -417,7 +423,7 @@ def bound_by(
 @dataclass
 class ProbeRun:
     product: str
-    outcome: str  # failed | not_reached | ceiling | served_every_step
+    outcome: str  # failed | not_reached | ceiling | served_every_step | whole_table
     bytes_per_row: float | None
     steps: list[dict[str, Any]]
     largest_served: int | None = None
@@ -467,8 +473,10 @@ def run_probe(
     product_log: Callable[[float], str] | None = None,
     transport: httpx.BaseTransport | None = None,
     interval: float = SAMPLE_S,
+    to_table: bool = False,
 ) -> ProbeRun:
-    """Ask ``product`` for ``start`` rows, then each size of ``probe_steps``, until it fails."""
+    """Ask ``product`` for ``start`` rows, then each size of ``probe_steps``, until it fails. With
+    ``to_table`` the sizes go on doubling past 2 GiB to the whole table (``available_rows``)."""
     run = ProbeRun(product, "failed", None, [])
     with httpx.Client(timeout=CLIENT_TIMEOUT, transport=transport) as client:
         prefix = discover_prefix(client, url, product)
@@ -492,7 +500,12 @@ def run_probe(
                 run.largest_served, run.largest_served_bytes = size, step["bytes"]
                 if run.bytes_per_row is None:
                     run.bytes_per_row = step["bytes"] / size
-                    sizes += probe_steps(size, run.bytes_per_row)
+                    sizes += probe_steps(
+                        size, run.bytes_per_row, available_rows if to_table else None
+                    )
+                if to_table and size == available_rows:
+                    run.outcome = "whole_table"
+                    return run
                 continue
             run.container_state = container_state() if container_state else None
             # a product that answers a bare 500 names the cause only in its own log
@@ -795,7 +808,7 @@ def run_all(args: argparse.Namespace) -> int:
         t0 = time.perf_counter()
         loaded = tlc.load(dsn, Path(args.cache_dir).expanduser(), months=args.months)
         (out / "load.json").write_text(json.dumps(loaded | {"seconds": time.perf_counter() - t0}))
-        competitors = [p for p in cc.PRODUCTS if p != "provisa"]
+        competitors = [p for p in args.product or cc.PRODUCTS if p != "provisa"]
         lp.run([*compose, "up", "-d", "--build", "--wait", *competitors])
         urls = {p: f"http://127.0.0.1:{ports[p]}" for p in competitors}
         if "hasura" in urls:
@@ -851,6 +864,7 @@ def run_all(args: argparse.Namespace) -> int:
                 ceiling=args.ceiling,
                 container_state=state,
                 product_log=logs,
+                to_table=product in (args.to_table or ()),
             )
             results.append(asdict(got))
             (out / f"probe-{product}.json").write_text(json.dumps(asdict(got), indent=2))
@@ -965,6 +979,26 @@ def step_rows(probe: Mapping[str, Any]) -> list[str]:
     return lines
 
 
+def memory_rows(probe: Mapping[str, Any], product: str) -> list[str]:
+    """One product's steps: the answer's size, the product's peak memory (memory.current and anon)
+    and its peak anonymous memory per answer byte, the time to the first byte and the total."""
+    lines = [
+        "| Rows | Bytes | Peak memory (anon) | Peak anon per answer byte | First byte | Total "
+        "| Failure |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    (run,) = [r for r in probe["results"] if r["product"] == product]
+    for s in run["steps"]:
+        anon = _anon(s, product)
+        per_byte = "-" if anon is None or not s["bytes"] else f"{anon / s['bytes']:,.2f}"
+        failure = (s["failure"] or "").replace("|", "/").replace("\n", " ")[:120]
+        lines.append(
+            f"| {s['size']:,} | {s['bytes']:,} | {_mib(_peak(s, product))} ({_mib(anon)}) "
+            f"| {per_byte} | {_s(s['first_byte_s'])} | {_s(s['total_s'])} | {failure} |"
+        )
+    return lines
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -980,12 +1014,23 @@ def main(argv: list[str] | None = None) -> int:
         choices=cc.PRODUCTS,
         help="only these products (default: every product)",
     )
+    run.add_argument(
+        "--to-table",
+        action="append",
+        choices=cc.PRODUCTS,
+        help="probe this product past 2 GiB, doubling, to the whole table (a streaming product)",
+    )
     tables = sub.add_parser("tables", help="the markdown tables of a probe.json")
     tables.add_argument("probe_json")
     args = parser.parse_args(argv)
     if args.command == "tables":
         probe = json.loads(Path(args.probe_json).read_text())
-        print("\n".join([*summary_rows(probe), "", *step_rows(probe)]))
+        memory = [
+            line
+            for r in probe["results"]
+            for line in ["", f"{r['product']}:", *memory_rows(probe, r["product"])]
+        ]
+        print("\n".join([*summary_rows(probe), "", *step_rows(probe), *memory]))
         return 0
     return run_all(args)
 

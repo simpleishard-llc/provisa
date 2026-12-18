@@ -19,6 +19,7 @@ import json
 import math
 import sys
 from pathlib import Path
+from dataclasses import asdict
 from typing import Any
 
 import httpx
@@ -67,6 +68,24 @@ def test_the_steps_double_and_hit_512_mib_1_gib_2_gib_and_pass_2_gib() -> None:
         assert math.ceil(mark / bpr) in steps
     assert max(steps) == math.ceil(cl.PAST_BYTES / bpr)
     assert max(steps) * bpr > 2 * GiB
+
+
+def test_the_steps_to_the_table_double_past_2_gib_and_end_at_the_whole_table() -> None:
+    bpr, table = 152.33, 23_408_996
+    steps = cl.probe_steps(100_000, bpr, until_rows=table)
+    assert steps == sorted(set(steps))
+    assert max(steps) == table
+    past_2_gib = [s for s in steps if s > math.ceil(2 * GiB / bpr)]
+    # doubling goes on past 2 GiB: 25,600,000 is over the table, so the table itself is the last
+    assert 100_000 * 2**7 in steps and 100_000 * 2**8 not in steps
+    assert past_2_gib == [math.ceil(cl.PAST_BYTES / bpr), table]
+    for mark in (512 << 20, 1 << 30, 2 << 30):
+        assert math.ceil(mark / bpr) in steps
+
+
+def test_the_steps_to_a_small_table_stop_at_the_table() -> None:
+    steps = cl.probe_steps(10, 130.0, until_rows=70)
+    assert steps == [20, 40, 70]
 
 
 def test_the_steps_refuse_a_row_of_no_bytes() -> None:
@@ -386,6 +405,58 @@ def test_the_probe_stops_where_the_table_ends_or_at_the_ceiling(tmp_path: Path) 
     assert capped.outcome == "ceiling" and capped.largest_served == 40
 
 
+def test_a_probe_to_the_table_asks_for_every_row_and_records_memory_per_answer_byte(
+    tmp_path: Path,
+) -> None:
+    class Grows:
+        name = "provisa"
+
+        def read(self) -> cl.Reading:
+            return cl.Reading(4 << 20, 0.0, 0, 3 << 20)
+
+    got = cl.run_probe(
+        "provisa",
+        "http://p.test/data/graphql",
+        available_rows=100,
+        work_dir=tmp_path,
+        components=lambda: [Grows(), Quiet()],
+        temp_bytes=lambda: 0,
+        host_total_bytes=1 << 40,
+        start=10,
+        to_table=True,
+        transport=mock_product("provisa", fails_at=10**9),
+        interval=0.01,
+    )
+    assert [s["size"] for s in got.steps] == [10, 20, 40, 80, 100]
+    assert got.outcome == "whole_table"
+    assert got.largest_served == 100
+    rows = cl.memory_rows({"results": [asdict(got)]}, "provisa")
+    assert rows[0].startswith("| Rows | Bytes |")
+    assert len(rows) == 2 + 5
+    last = got.steps[-1]
+    per_byte = (3 << 20) / last["bytes"]
+    assert f"{per_byte:,.2f}" in rows[-1]
+    assert f"{last['first_byte_s']:,.1f} s" in rows[-1]
+
+
+def test_a_product_not_probed_to_the_table_still_stops_where_the_table_ends(
+    tmp_path: Path,
+) -> None:
+    got = cl.run_probe(
+        "hasura",
+        "http://h.test/v1/graphql",
+        available_rows=100,
+        work_dir=tmp_path,
+        components=lambda: [Quiet()],
+        temp_bytes=lambda: 0,
+        host_total_bytes=1 << 40,
+        start=10,
+        transport=mock_product("hasura", fails_at=10**9),
+        interval=0.01,
+    )
+    assert got.outcome == "not_reached" and got.largest_served == 80
+
+
 def test_an_oom_killed_container_is_the_failure_mode(tmp_path: Path) -> None:
     got = cl.run_probe(
         "hasura",
@@ -405,8 +476,6 @@ def test_an_oom_killed_container_is_the_failure_mode(tmp_path: Path) -> None:
 
 
 def test_the_report_has_a_row_a_product_and_a_row_a_step(tmp_path: Path) -> None:
-    from dataclasses import asdict
-
     results = [
         asdict(
             cl.run_probe(
