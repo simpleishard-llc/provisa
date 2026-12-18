@@ -213,6 +213,9 @@ def _step(query: str, arm: str, clients: int, round_: int, base: float) -> dict[
         "round": round_,
         "took_ms": took,
         "errors": 0,
+        "warm": 10,
+        # sent straight to supply, sales runs nothing; through Trino, both sources run statements
+        "source_calls": {tq.SALES: 0 if arm == rb.PROVISA_HOT else 3, tq.SUPPLY: 210},
         **rb.step_figures(took, 5.0),
     }
 
@@ -342,3 +345,23 @@ def test_the_routing_stack_runs_trino_as_its_only_engine(tmp_path: Path) -> None
     assert "engine-pg" not in services
     assert {"trino", "zaychik", tq.SALES, tq.SUPPLY} <= set(services)
     assert "engine-pg" not in stack.PLACED
+
+
+def test_the_statements_each_source_ran_are_summed_over_provisas_steps() -> None:
+    rows = {(r["query"], r["arm"]): r for r in rb.source_statements(_result())}
+    assert set(rows) == {
+        (q, arm)
+        for q, query in rb.QUERIES.items()
+        for arm in (*rb.ARMS_OFF[query.group], *rb.ARMS_ON.get(query.group, ()))
+        if arm in (rb.PROVISA, rb.PROVISA_HOT)
+    }
+    hot = rows[("H1", rb.PROVISA_HOT)]
+    assert hot == {
+        "query": "H1",
+        "arm": rb.PROVISA_HOT,
+        "requests": 6 * 210,
+        tq.SALES: 0,
+        tq.SUPPLY: 6 * 210,
+    }
+    assert rows[("H1", rb.PROVISA)][tq.SALES] == 6 * 3
+    assert "### Statements the sources ran" in "\n".join(rb.tables(_result()))

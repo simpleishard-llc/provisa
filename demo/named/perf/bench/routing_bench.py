@@ -118,6 +118,8 @@ ROUNDS = 3
 WARM_S = 2.0
 WINDOW_S = 5.0
 TIMEOUT_S = 120.0
+#: How long the hot-tables server is given to load its hot tables before its routes are read.
+HOT_READY_S = 180.0
 #: The X-Trino-Source of the bench's own statements to Trino, told apart from Provisa's.
 BENCH_SOURCE = "provisa-bench-routing"
 ROUTE_DIRECT, ROUTE_ENGINE = "DIRECT", "ENGINE"
@@ -564,6 +566,27 @@ def _share(v: float | None) -> str:
     return "-" if v is None else f"{v:.0%}"
 
 
+def source_statements(result: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """For each query on each of Provisa's arms, over every timed step: the requests sent (warm-up,
+    timed and failed) and the statements each source ran. Sent straight to supply, sales runs
+    none; through Trino, both run statements."""
+    out = []
+    for q in QUERIES:
+        for arm in (PROVISA, PROVISA_HOT):
+            steps = [s for s in result["steps"] if s["query"] == q and s["arm"] == arm]
+            if not steps:
+                continue
+            out.append(
+                {
+                    "query": q,
+                    "arm": arm,
+                    "requests": sum(s["requests"] + s["warm"] + s["errors"] for s in steps),
+                    **{src: sum(s["source_calls"][src] for s in steps) for src in tq.SOURCES},
+                }
+            )
+    return out
+
+
 def tables(result: Mapping[str, Any]) -> list[str]:
     """The run as Markdown tables: each query's figures on each arm, its route, then each added
     time per query and over its group."""
@@ -597,6 +620,21 @@ def tables(result: Mapping[str, Any]) -> list[str]:
                     )
                 out.append(f"| {q} | {n} | " + " | ".join(figures) + f" | {route} |")
         out.append("")
+    out += [
+        "### Statements the sources ran during Provisa's timed steps",
+        "",
+        "| Query | Arm | Requests | "
+        + " | ".join(f"{src} statements" for src in tq.SOURCES)
+        + " |",
+        "|---|---|---|" + "---|" * len(tq.SOURCES),
+    ]
+    for row in source_statements(result):
+        out.append(
+            f"| {row['query']} | {row['arm']} | {row['requests']:,} | "
+            + " | ".join(f"{row[src]:,}" for src in tq.SOURCES)
+            + " |"
+        )
+    out.append("")
     out += [
         "### Added time",
         "",
@@ -845,6 +883,25 @@ def explain(stack: Any, sql: str) -> dict[str, Any]:
     return explained(r.json())
 
 
+def wait_hot(stack: Any, limit_s: float) -> dict[str, Any]:
+    """Until Provisa explains the first hot-table query as sent straight to supply (its hot tables
+    loaded; a deferred boot loads them once it serves), or ``limit_s``: the seconds it took and the
+    route it last explained. A server whose tables never load is reported, and its queries are
+    read and timed as they route."""
+    sql = provisa_text(group_queries(HOT)[0])
+    began = time.monotonic()
+    while True:
+        said = explain(stack, sql)
+        waited = time.monotonic() - began
+        if said["route"] == ROUTE_DIRECT or waited > limit_s:
+            return {
+                "seconds": waited,
+                "route": said["route"],
+                "optimizations": said["optimizations"],
+            }
+        time.sleep(2.0)
+
+
 def route_of(stack: Any, sql: str) -> dict[str, Any]:
     """Provisa's route for ``sql``, explained and observed: the statements Trino and each source
     ran while Provisa answered it once."""
@@ -922,6 +979,8 @@ def phase(
     stack.hot = hot
     result["staging"]["server_start_s"][name] = stack.start_server("trino")
     stack.settle("trino")
+    if hot:
+        result["staging"]["hot_ready"] = wait_hot(stack, HOT_READY_S)
     catalogs = trino_catalogs(stack)
     result["catalogs"][name] = catalogs
     where = targets(stack, catalogs)
