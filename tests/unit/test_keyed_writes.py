@@ -110,6 +110,7 @@ def _governed(sql: str, *, two_steps: bool):
         role_id="writer",
         table_ids=(1,),
         gov_ctx=gov,
+        ctx=_CTX,
     )
 
 

@@ -175,8 +175,9 @@ async def holder_emails(conn: Any) -> dict[str, tuple[str, ...]]:
 def used_roles(role_id: str, table_ids: Iterable[int], state: Any) -> tuple[str, ...]:
     """The roles a served statement depended on. A single acting role served it. A meta-role's
     members are those granted a table the statement read: acting as several roles (or all of
-    them) is not a use of each."""
-    from provisa.security.meta_role import is_meta_role_id
+    them) is not a use of each. They are read off its id, which says them when the model holds the
+    meta-role no longer."""
+    from provisa.security.meta_role import is_meta_role_id, members_of
 
     if not is_meta_role_id(role_id):
         return (role_id,)
@@ -186,7 +187,7 @@ def used_roles(role_id: str, table_ids: Iterable[int], state: Any) -> tuple[str,
     surfaces = state.surfaces
     return tuple(
         m
-        for m in state.meta_roles[role_id]
+        for m in members_of(role_id)
         if m in surfaces
         and any(tm.table_id in touched for tm in built_surface(surfaces[m]).context.tables.values())
     )
@@ -203,7 +204,7 @@ def used_roles_of(
 
     if not is_meta_role_id(role_id):
         return lambda: (role_id,)
-    at = SimpleNamespace(surfaces=state.surfaces, meta_roles=state.meta_roles)
+    at = SimpleNamespace(surfaces=state.surfaces)
 
     def resolve() -> tuple[str, ...]:
         return used_roles(role_id, table_ids() if callable(table_ids) else table_ids, at)

@@ -381,7 +381,7 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
 
     # The request is governed, planned and recorded on the model that surface was built for, to
     # its end: every statement it lowers to takes its surface in here.
-    with governed_on(state, surface, role_id):
+    with governed_on(state, surface, role_id, request.query or ""):
         return await _answer_graphql(
             raw_request,
             request,
@@ -465,6 +465,19 @@ async def _answer_graphql(
     # result. A normalized read needs the document itself, so it is not offered the plan path.
     from provisa.api.data.graphql_plan import PlanRequest
 
+    def _compile_text(text: str, variables: dict) -> tuple[Any, list]:
+        # REQ-1877: the same request with other values, as the stages below compile it. Its own
+        # text's document is already kept; another's is read for the proof alone.
+        of_text = (
+            plan_request.document(schema, text, ctx, parse_query)
+            if text == request.query
+            else parse_query(schema, text, ctx=ctx)
+        )
+        return (
+            _build_directives_with_legacy(text, of_text, extract_graphql_hints(text)),
+            compile_query(of_text, ctx, coerce_variable_defaults(of_text, variables)),
+        )
+
     plan_request = PlanRequest(
         state,
         role_id=role_id,
@@ -474,6 +487,7 @@ async def _answer_graphql(
         variables=request.variables,
         exact_decimals=ctx.exact_decimals,
         eligible=(x_provisa_normalized or "").lower() != "true",
+        compile_text=_compile_text,
     )
     plan = plan_request.cached()
 
