@@ -111,47 +111,91 @@ def test_a_literal_on_the_same_line_is_no_continuation():
     ), out
 
 
+def _cpu_seconds(texts: list[str]) -> list[float]:
+    """The fewest CPU seconds of :data:`REPEATS` redactions of each text, taken in turn.
+
+    A ratio of wall times measures the runner as much as the redaction: a loaded CI shard stalled
+    one size and not the other (0.30 s against 0.93 s, unit run 50228651284). The process's own CPU
+    time leaves out the time it waits for a core, and the least of several runs taken in turn leaves
+    out what a busy core added to one of them, so the ratio is the redaction's own (REQ-2087: each
+    part of the statement is read a bounded number of times). Each run starts from a fresh state,
+    so none is answered from the statement memo."""
+    import gc
+
+    best = [float("inf")] * len(texts)
+    gc.collect()
+    gc.freeze()
+    try:
+        for _ in range(REPEATS):
+            for i, text in enumerate(texts):
+                redaction.reset()
+                redaction.set_org("acme", [], {}, lambda reference: reference)
+                start = time.process_time()
+                redaction.redact_statement(text, "acme", "sql")
+                best[i] = min(best[i], time.process_time() - start)
+    finally:
+        gc.unfreeze()
+    return best
+
+
+REPEATS = 3
+
+
+def _lexes(text: str) -> bool:
+    return redaction._sql_parts(text).open_from is None
+
+
 def test_password_positions_cost_time_in_proportion():
     """Many PASSWORD keywords after long white space, and long white space between a keyword and its
     literal: each part of the statement is read a bounded number of times."""
-    import gc
-
     size = 100_000
-    took = []
-    gc.collect()
-    gc.freeze()
-    try:
-        for n in (size, 2 * size):
-            head = "ALTER ROLE app" + " " * (n // 2)
-            unit = "PASSWORD pw_value_x "
-            text = head + unit * (n // (2 * len(unit))) + "PASSWORD" + " " * (n // 4) + "'tail_pw'"
-            start = time.perf_counter()
-            redaction.redact_statement(text, "acme", "sql")
-            took.append(time.perf_counter() - start)
-    finally:
-        gc.unfreeze()
+    texts = []
+    for n in (size, 2 * size):
+        head = "ALTER ROLE app" + " " * (n // 2)
+        unit = "PASSWORD pw_value_x "
+        texts.append(
+            head + unit * (n // (2 * len(unit))) + "PASSWORD" + " " * (n // 4) + "'tail_pw'"
+        )
+    took = _cpu_seconds(texts)
     assert not (took[1] > 3 * took[0] and took[1] > 0.3), took
 
 
-@pytest.mark.parametrize(
-    "unit", ["password=", "password={", "password+", "PASSWORD $$", "password\n"]
-)
-@pytest.mark.parametrize("head", ["", "ALTER ROLE app "])
+_RUN_TOGETHER_UNITS = ["password=", "password={", "password+", "PASSWORD $$", "password\n"]
+_RUN_TOGETHER_HEADS = ["", "ALTER ROLE app "]
+
+
+def _run_together(head: str, unit: str, size: int) -> list[str]:
+    """The statement at ``size`` and at twice ``size``: the second is the first's keywords written
+    twice over, so both end alike. Cut at a character count, one size can end inside a dollar quote
+    the other closes ("PASSWORD $$": 9,090 quotes at 100,000 characters, 18,181 at 200,000), and a
+    statement that does not lex is redacted by another reader at another cost per character: the
+    ratio compared two readers, not two sizes."""
+    count = size // len(unit)
+    return [head + unit * count, head + unit * (2 * count)]
+
+
+@pytest.mark.parametrize("unit", _RUN_TOGETHER_UNITS)
+@pytest.mark.parametrize("head", _RUN_TOGETHER_HEADS)
+def test_the_sizes_compared_are_read_alike(head, unit):
+    """Both sizes of a timing comparison lex alike, so one reader's cost is compared with itself."""
+    small, large = _run_together(head, unit, 100_000)
+    assert _lexes(small) == _lexes(large), (head, unit)
+
+
+@pytest.mark.parametrize("unit", _RUN_TOGETHER_UNITS)
+@pytest.mark.parametrize("head", _RUN_TOGETHER_HEADS)
 def test_password_keywords_run_together_cost_time_in_proportion(head, unit):
     """Keywords written inside one long bare value, or one after another with nothing between:
     the value is read once, not once for each keyword in it."""
-    import gc
+    took = _cpu_seconds(_run_together(head, unit, 100_000))
+    assert not (took[1] > 3 * took[0] and took[1] > 0.3), took
 
-    size = 100_000
-    took = []
-    gc.collect()
-    gc.freeze()
-    try:
-        for n in (size, 2 * size):
-            text = head + (unit * (n // len(unit) + 1))[:n]
-            start = time.perf_counter()
-            redaction.redact_statement(text, "acme", "sql")
-            took.append(time.perf_counter() - start)
-    finally:
-        gc.unfreeze()
+
+@pytest.mark.parametrize("head", _RUN_TOGETHER_HEADS)
+def test_keywords_in_a_dollar_quote_never_closed_cost_time_in_proportion(head):
+    """A statement whose last dollar quote never closes is redacted as its log line reads it
+    (REQ-2087, amended 2026-12-16): that reader too reads each keyword once."""
+    small, large = (text + "$$" for text in _run_together(head, "PASSWORD $$", 100_000))
+    assert not _lexes(small) and not _lexes(large)
+    took = _cpu_seconds([small, large])
     assert not (took[1] > 3 * took[0] and took[1] > 0.3), took
