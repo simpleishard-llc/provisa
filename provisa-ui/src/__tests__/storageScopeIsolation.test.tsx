@@ -39,19 +39,19 @@ afterEach(() => localStorage.clear());
 describe("state saved per control plane and org", () => {
   it("keeps each demo's domain filter, and restores it on coming back", () => {
     bindStorageScope(PET_DEMO);
-    restoreCheckedDomains(["pets", "ops"], ROLE_DOMAIN_KEYS);
-    setStored(CHECKED_DOMAINS_KEY, JSON.stringify(["pets"])); // the user unchecks ops
+    restoreCheckedDomains(["pets", "shared"], ROLE_DOMAIN_KEYS);
+    setStored(CHECKED_DOMAINS_KEY, JSON.stringify(["pets"])); // the user unchecks shared
 
     bindStorageScope(WEBLOGS_DEMO);
-    // A demo never visited starts with every domain checked: nothing of the pet store's carries.
-    expect([...restoreCheckedDomains(["shop", "ops"], ROLE_DOMAIN_KEYS)].sort()).toEqual([
-      "ops",
+    // A demo never visited starts with every business domain checked: nothing of the pet store's carries.
+    expect([...restoreCheckedDomains(["shop", "shared"], ROLE_DOMAIN_KEYS)].sort()).toEqual([
+      "shared",
       "shop",
     ]);
 
     bindStorageScope(PET_DEMO);
-    // Back in the pet store, ops is still unchecked; a domain new since then is checked.
-    expect([...restoreCheckedDomains(["pets", "ops", "vet"], ROLE_DOMAIN_KEYS)].sort()).toEqual([
+    // Back in the pet store, shared is still unchecked; a domain new since then is checked.
+    expect([...restoreCheckedDomains(["pets", "shared", "vet"], ROLE_DOMAIN_KEYS)].sort()).toEqual([
       "pets",
       "vet",
     ]);

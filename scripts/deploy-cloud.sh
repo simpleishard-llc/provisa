@@ -354,6 +354,10 @@ push_deps() {
     # image's: deploy_deps.layer_dockerfile. The copy replaces DEPS_DIR/provisa whole: cp -r into
     # an existing one nests the package in it and keeps every module the release deleted.
     ssh_node "sudo rm -rf $DEPS_DIR/provisa && sudo cp -r $OVERLAY_NEXT/provisa $DEPS_DIR/provisa"
+    # The pushed buenavista too, which the layer puts in place of the image's site-packages copy:
+    # a process not run from /app (the codehost pgwire sidecar) imported the previous release's
+    # there and failed on a module 518 deleted (2026-12-18).
+    ssh_node "sudo rm -rf $DEPS_DIR/buenavista && sudo cp -r $OVERLAY_NEXT/buenavista $DEPS_DIR/buenavista"
     # The build's whole output goes to a log on the node, and its tail is printed when the build
     # fails: a --quiet build failed on 2026-11-30 naming only its RUN line, not the command in it
     # that exited.
