@@ -83,3 +83,41 @@ def test_mysql_duplicate_entry_in_double_quotes_hides_the_value(line: str) -> No
 def test_unwrapped_duplicate_entry_stays_hidden() -> None:
     line = f"Duplicate entry '{VALUE}' for key 'users.password'"
     assert VALUE not in redaction.redact(line)
+
+
+# SQL Server's duplicate-key error repeats the value after the constraint or index it names.
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Violation of UNIQUE KEY constraint 'UQ_users_password'. Cannot insert duplicate key in"
+        f" object 'dbo.users'. The duplicate key value is ({VALUE}).",
+        "Cannot insert duplicate key row in object 'dbo.sessions' with unique index"
+        f" 'IX_sessions_token'. The duplicate key value is ({VALUE}).",
+    ],
+)
+def test_sql_server_duplicate_key_value_hides_a_credential_keys_value(line: str) -> None:
+    assert VALUE not in redaction.redact(line)
+    assert VALUE not in redaction.client_redact(line)
+
+
+# A key that names no credential keeps the value the engine repeats: the error stays readable.
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"DETAIL:  Key (email)=({VALUE}) already exists.",
+        f"(1062, \"Duplicate entry '{VALUE}' for key 'users.email'\")",
+        "Violation of UNIQUE KEY constraint 'UQ_users_email'. Cannot insert duplicate key in"
+        f" object 'dbo.users'. The duplicate key value is ({VALUE}).",
+    ],
+)
+def test_a_key_naming_no_credential_keeps_its_value(line: str) -> None:
+    assert VALUE in redaction.redact(line)
+
+
+def test_a_credential_columns_value_beside_another_column_is_the_one_hidden() -> None:
+    out = redaction.redact(f"Key (region, api_key)=(north, {VALUE}) already exists.")
+    assert out.startswith("Key (region, api_key)=(north, [REDACTED"), out
