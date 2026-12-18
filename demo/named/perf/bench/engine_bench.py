@@ -1901,6 +1901,19 @@ def skip_why(last_s: float | None, left_s: float) -> str | None:
     return None
 
 
+def checkpoint(result_file: Path, rc_file: Path, label: str) -> None:
+    """Copy the result as it stands to a directory of its own beside the run's, named
+    ``<run>-<label>``, and write that name to the VM's rc file as a finished step (remote/step.sh's
+    line), so sync.sh fetches it at once and a preemption loses only the step in progress."""
+    name = f"{result_file.parent.name}-{label}"
+    held = result_file.parent.parent / name
+    held.mkdir(exist_ok=True)
+    shutil.copy2(result_file, held / result_file.name)
+    ended = dt.datetime.now(dt.timezone.utc).strftime("%H:%M:%S")
+    with rc_file.open("a") as rc:
+        rc.write(f"{name} rc=0 end {ended}\n")
+
+
 def run_all(args: argparse.Namespace) -> int:
     out_file = Path(args.out) / f"engines-sf{args.scale:g}.json"
     started = time.monotonic()
@@ -1938,8 +1951,10 @@ def run_all(args: argparse.Namespace) -> int:
             "skipped": [],
         }
 
-        def save() -> None:
+        def save(label: str | None = None) -> None:
             out_file.write_text(json.dumps(result, indent=1, default=str))
+            if label is not None and args.checkpoint_rc is not None:
+                checkpoint(out_file, Path(args.checkpoint_rc), label)
 
         for engine in ENGINES:
             result["staging"]["server_start_s"][engine] = stack.start_server(engine)
@@ -1964,6 +1979,7 @@ def run_all(args: argparse.Namespace) -> int:
             save()
         stack.only("pg")  # the PostgreSQL engine answers only while it runs
         result["read_back_after_plans"] = {"pg_relations": stack.engine_relations()}
+        save("staged")
         timed = timed_queries(result)
         texts = {n: tq.text(n, DOMAIN, args.scale) for n in timed}
         print(f"timed: {', '.join(tq.label(n) for n in timed)}", flush=True)
@@ -2017,7 +2033,7 @@ def run_all(args: argparse.Namespace) -> int:
                         f"{wall:.1f} s, {errors} errors",
                         flush=True,
                     )
-                    save()
+                    save(f"r{round_}-{engine}-x{clients}")
         result["facts"] = stack.facts() | {"provisa_starts": len(stack.servers)}
         save()
     return 0
@@ -2038,6 +2054,11 @@ def main() -> int:
         type=float,
         default=3 * 3600.0,
         help="no step starts that the last of its kind says would end past this",
+    )
+    run.add_argument(
+        "--checkpoint-rc",
+        help="the VM's rc file (remote/step.sh): each timed step's results are written to it as "
+        "a finished step of their own (checkpoint)",
     )
     run.add_argument("--sales-cores", type=int, default=3)
     run.add_argument("--supply-cores", type=int, default=3)

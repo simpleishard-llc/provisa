@@ -197,11 +197,14 @@ for stage in $STAGES; do
     if up_for 180; then no_index no-index-2 --parts lean --gate-draws 1; fi;;
   engines)
     step smoke-engines engine smoke-engines --scale 0.1 --rounds 1 --clients 1 2 --timeout-s 60
-    # The VM ends at 230 minutes: the timed rounds stop starting at 200 minutes of uptime. Read
-    # after the smoke, which the budget's clock (the run's own start) does not see.
-    BUDGET=$(( 200 * 60 - $(cut -d. -f1 /proc/uptime) ))
-    # the step is named as its results directory: the sync fetches out/STEP
-    step "engines-sf$SCALE" engine "engines-sf$SCALE" --scale "$SCALE" --budget-s "$BUDGET";;
+    # The VM ends at HOURS less 10 minutes (spot-bench.sh's guest shutdown): the timed rounds stop
+    # starting 30 minutes before that (200 minutes of uptime at 4 h). Read after the smoke, which
+    # the budget's clock (the run's own start) does not see.
+    BUDGET=$(( (HOURS * 60 - 40) * 60 - $(cut -d. -f1 /proc/uptime) ))
+    # the step is named as its results directory: the sync fetches out/STEP. Each timed step
+    # writes a step of its own to the rc file as it ends (engine_bench.checkpoint), fetched at once.
+    step "engines-sf$SCALE" engine "engines-sf$SCALE" --scale "$SCALE" --budget-s "$BUDGET" \
+      --checkpoint-rc ~/out/rc;;
   cores)
     step cores-timing bench competitor_timing.py cores-timing --configuration lean \
       --sizes 1 10 --concurrency 1 4 --restarts 1 --warmup-s 0.5 --window-s 1 --compile-shapes 20

@@ -42,6 +42,7 @@
 #                                             engines --scale N]
 #                                   [--product-ref SHA] [--parts 'restricted audited']
 #                                   [--targets 'pg-engine oracle'] (raw-sources: some targets)
+#                                   [--hours 4] (the Spot VM's run limit, spot-bench.sh --hours)
 #
 # --product-ref times the product of another commit (provisa/, rust/ and what they depend on) with
 # the bench of --ref: the same run before and after a change. --parts makes only some tables of the
@@ -54,7 +55,11 @@
 #   demo/named/perf/bench/timing.sh --ref SHA --stages nested-index --product postgraphile \
 #     --machine n2-standard-32
 #
-# The VM is created, used and deleted by spot-bench.sh (Spot, 4 h max run, termination DELETE, a
+# --hours is the VM's run limit: 4 by default, longer for a run that does not fit (the scale-factor-10
+# engine comparison, 3 rounds, takes --hours 7; maintainer 2026-12-17). The engine stage's timed
+# rounds stop starting 40 minutes before the VM's end, as at 4 h (200 of 240 minutes).
+#
+# The VM is created, used and deleted by spot-bench.sh (Spot, --hours max run, termination DELETE, a
 # trap that deletes it on any exit and lists instances and disks afterwards). Results land in
 # $OUT/fetched/out/{setup,smoke-STAGE,STAGE}/, the second half of "nested" in $OUT/detail/fetched/out.
 set -euo pipefail
@@ -63,12 +68,13 @@ SPOT_BENCH=${SPOT_BENCH:-$HOME/.provisa-agent/lead/spot-template/spot-bench.sh}
 RAW_TARGETS=""; REF=""; MACHINE=n2-standard-16; MEM_LIMIT=16g; MONTHS="2024-01"; PRODUCTS=""; PRODUCT_REF=""; STAGES="lean observed"
 PARTS="lean restricted audited compile flags statements"
 SCALE=1
+HOURS=4
 SOME=""  # --parts was given
 while [ $# -gt 0 ]; do case $1 in
   --ref) REF=$2; shift 2;; --machine) MACHINE=$2; shift 2;; --mem-limit) MEM_LIMIT=$2; shift 2;;
   --product-ref) PRODUCT_REF=$2; shift 2;;
   --parts) PARTS=$2; SOME=1; shift 2;;
-  --stages) STAGES=$2; shift 2;; --scale) SCALE=$2; shift 2;;
+  --stages) STAGES=$2; shift 2;; --scale) SCALE=$2; shift 2;; --hours) HOURS=$2; shift 2;;
   --targets) RAW_TARGETS=$2; shift 2;;
   --months) MONTHS=$2; shift 2;; --product) PRODUCTS="$PRODUCTS --product $2"; shift 2;;
   *) echo "bad arg $1"; exit 2;; esac; done
@@ -90,11 +96,11 @@ vm() {
   mkdir -p "$out"
   { printf 'PARTS=%q\n' "$PARTS"
     [ -z "$RAW_TARGETS" ] || printf 'RAW_TARGETS=%q\n' "$RAW_TARGETS"
-    printf 'MEM_LIMIT=%q\nMONTHS=%q\nPRODUCTS=%q\nSTAGES=%q\nPRODUCT_REF=%q\nSCALE=%q\n' \
-      "$MEM_LIMIT" "$MONTHS" "$PRODUCTS" "$stages" "$PRODUCT_REF" "$SCALE"
+    printf 'MEM_LIMIT=%q\nMONTHS=%q\nPRODUCTS=%q\nSTAGES=%q\nPRODUCT_REF=%q\nSCALE=%q\nHOURS=%q\n' \
+      "$MEM_LIMIT" "$MONTHS" "$PRODUCTS" "$stages" "$PRODUCT_REF" "$SCALE" "$HOURS"
     cat "$HERE/timing-job.sh"; } > "$out/timing-job.sh"
   BENCH_VM_NAME=provisa-bench-timing-$DATE-$(date +%H%M%S) "$SPOT_BENCH" script \
-    --script "$out/timing-job.sh" --ref "$REF" --machine "$MACHINE" --disk-gb 100 --out "$out" \
+    --script "$out/timing-job.sh" --ref "$REF" --machine "$MACHINE" --disk-gb 100 --hours "$HOURS" --out "$out" \
     ${also:+--also "$also"}
 }
 
