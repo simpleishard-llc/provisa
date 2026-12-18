@@ -242,10 +242,11 @@ def test_build_dmg_publish_job_depends_on_all_builds():
     ]
     for leg in ("python-runtime", "prebuilt", "packages"):
         assert orchestrator[leg]["needs"] == _VERSION_CHECK
-    # Inside the last leg the engine image still follows the release it reads its assets from.
-    assert (
-        "publish-release" in _load("release-publish.yml")["jobs"]["publish-engine-image"]["needs"]
-    )
+    # Inside the last leg the undraft follows the engine and zaychik images (518 was published
+    # without its engine image); the engine image reads its plugins tarball from the draft.
+    leg = _load("release-publish.yml")["jobs"]
+    assert {"publish-engine-image", "publish-zaychik-image"} <= set(leg["publish-release"]["needs"])
+    assert "publish-release" not in leg["publish-engine-image"]["needs"]
 
 
 def test_sibling_workflows_use_gh_release_upload_clobber():
@@ -535,10 +536,11 @@ def test_no_publication_is_reachable_without_every_build():
     # never after one that failed.
     ran = orchestrator["publish"]["if"]
     assert "!cancelled()" in ran and "contains(needs.*.result, 'failure')" in ran
-    # Inside the leg the engine image, whose build downloads the release's public assets, only
-    # after the release; and the release job runs on a dry run, never after a failed need.
+    # Inside the leg the release only after the engine and zaychik images of its version (518 was
+    # published without its engine image); and the release job runs on a dry run, never after a
+    # failed need.
     leg = _load("release-publish.yml")["jobs"]
-    assert "publish-release" in leg["publish-engine-image"]["needs"]
+    assert {"publish-engine-image", "publish-zaychik-image"} <= set(leg["publish-release"]["needs"])
     ran = leg["publish-release"]["if"]
     assert "!cancelled()" in ran and "contains(needs.*.result, 'failure')" in ran
 

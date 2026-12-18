@@ -59,6 +59,11 @@ release's number and publishing nothing. ``--ready --sha <commit>`` is the relea
 (.github/workflows/release-ready.yml): it prints each lane's runs on that one commit and exits 0
 only when every one is green, naming the commit a release may be cut from; anything else exits 1.
 A lane of ``NIGHTLY_REPORTED`` is listed beneath them and decides nothing.
+
+``--published --version <tag>`` says whether a release is published: its GitHub release is out of
+draft and every image of ``VERSION_IMAGES`` is in the registry at that tag (518 was undrafted
+without its engine image, and the cloud shard pinned to that tag hit ImagePullBackOff). It exits 0
+only then and names what is missing otherwise, exiting 1.
 """
 
 # Requirements: REQ-1989
@@ -139,6 +144,16 @@ RELEASE_PREFIX = "release/"
 #: count the previous cut's notes as code (513 re-cut refused on 3fdfbc681b, 2026-11-27).
 _DOC_FILES = ("mkdocs.yml", "provisa-ui/src/generated/releaseNotes.json")
 _JQ = '.[0] // {} | "\\(.status // "never run") \\(.conclusion // "") \\(.url // "")"'
+
+
+#: The images a published release's tag must name in the registry: the cloud node pins
+#: PROVISA_ENGINE_IMAGE and PROVISA_ZAYCHIK_IMAGE to it (scripts/cloud-node-lib.sh).
+VERSION_IMAGES = (
+    "ghcr.io/simpleishard-llc/provisa-trino-engine",
+    "ghcr.io/simpleishard-llc/provisa-zaychik",
+)
+#: The one check of whether an image tag is in the registry, the one the release's pushes run.
+_PUBLISHED_IMAGE = ROOT / "scripts" / "ci" / "published_image.sh"
 
 
 class LookupFailed(Exception):
@@ -485,6 +500,37 @@ def _accepted_listing(accepted: list[tuple[str, dict]], sha: str) -> str:
     )
 
 
+def image_present(ref: str) -> bool:
+    """Whether ``ref`` (image:tag) is in the registry. Any answer but present or absent fails."""
+    done = subprocess.run(  # nosec B603 B607 - fixed bash argv, no shell
+        ["bash", str(_PUBLISHED_IMAGE), ref], capture_output=True, text=True
+    )
+    if done.returncode != 0:
+        raise LookupFailed(f"{ref}: {done.stderr.strip() or done.stdout.strip()}")
+    return done.stdout.startswith("present")
+
+
+def published(version: str) -> int:
+    """0 when ``version``'s release is out of draft and every image of VERSION_IMAGES has its tag."""
+    try:
+        release = _gh_json(["gh", "release", "view", version, "--json", "isDraft"])
+        missing = [f"{image}:{version}" for image in VERSION_IMAGES]
+        missing = [ref for ref in missing if not image_present(ref)]
+    except LookupFailed as failed:
+        print(f"::error::{failed}")
+        return 1
+    assert isinstance(release, dict)
+    problems = [f"the image {ref} is not in the registry" for ref in missing]
+    if release["isDraft"]:
+        problems.insert(0, f"the release {version} is still a draft")
+    for problem in problems:
+        print(f"::error::{version} is not published: {problem}")
+    if problems:
+        return 1
+    print(f"{version} is published, with {', '.join(VERSION_IMAGES)} at that tag")
+    return 0
+
+
 def _judge(
     version: str, branch: str, sha: str
 ) -> tuple[list[tuple[str, dict]], list[tuple[str, str]]]:
@@ -521,6 +567,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--ready", action="store_true", help="every nightly lane green on --sha")
     parser.add_argument(
+        "--published",
+        action="store_true",
+        help="the release is out of draft and its engine and zaychik images are in the registry",
+    )
+    parser.add_argument(
         "--strict", action="store_true", help="an alpha too needs every run green (a publish)"
     )
     args = parser.parse_args(argv)
@@ -530,6 +581,8 @@ def main(argv: list[str] | None = None) -> int:
         return ready(args.sha)
     if not args.version:
         parser.error("--version is required unless --ready is given")
+    if args.published:
+        return published(args.version)
     if args.nightly_dispatch:
         return dispatch_nightly(args.version)
     if args.list:

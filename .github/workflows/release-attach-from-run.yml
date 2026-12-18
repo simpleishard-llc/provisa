@@ -12,11 +12,14 @@
 # Called by build-dmg.yml (attach-from-run, publish false: the orchestrator's own publish jobs and
 # release-publish.yml run after it), with one leg=id line per leg from publish-source. Dispatched by
 # hand for a release whose tag holds a build-dmg.yml that attaches nothing (518): run_id is one
-# build run, every leg's artifacts come from it, and publish true undrafts the release once the
-# draft is complete and marks it latest per the channel rule of release-publish.yml's undraft.
+# build run, every leg's artifacts come from it, and publish true, once the draft is complete,
+# calls release-publish.yml, the only undraft: it pushes the engine and zaychik images of the
+# version and only then undrafts the release, marked per its channel. 518 was undrafted here by a
+# step of its own that pushed no image, and the cloud shard pinned to its engine image hit
+# ImagePullBackOff.
 #
-# The REQUIRED list is release-publish.yml's undraft list, and the channel rule its undraft rule
-# (tests/unit/test_ci_workflow_structure.py keeps them equal).
+# The REQUIRED list is release-publish.yml's undraft list (tests/unit/test_ci_workflow_structure.py
+# keeps them equal).
 name: "Release: attach a run's builds"
 run-name: >-
   Release: attach run ${{ inputs.run_id }} to ${{ inputs.version }}${{ inputs.publish && ' and publish' || '' }}
@@ -38,6 +41,10 @@ on:
         description: Undraft the release, marked per its channel, once the draft holds every asset.
         type: boolean
         default: false
+    secrets:
+      # release-publish.yml's image pushes: a token that can push to ghcr.io/simpleishard-llc.
+      GHCR:
+        required: true
   workflow_dispatch:
     inputs:
       version:
@@ -261,21 +268,18 @@ jobs:
           fi
           echo "the draft of $TAG has every asset the undraft requires"
 
-      # Only once the draft holds every required asset (the step above fails otherwise). The rule
-      # is release-publish.yml's undraft rule: while alpha is the current stage an alpha is the
-      # release users get, so it is marked latest and carries no prerelease flag (GitHub cannot
-      # mark a prerelease latest); a beta or rc is a pre-release of the next version, never latest.
-      - name: Undraft the release, marked per its channel
-        if: inputs.publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ inputs.version }}
-          CHANNEL: ${{ steps.meta.outputs.channel }}
-        run: |
-          set -euo pipefail
-          case "$CHANNEL" in
-            beta|rc) gh release edit "$TAG" --draft=false --prerelease --latest=false ;;
-            *) gh release edit "$TAG" --draft=false --prerelease=false --latest ;;
-          esac
-          echo "Published $TAG."
+  # Only once the draft holds every required asset (the attach job fails otherwise). The images
+  # and the undraft are release-publish.yml's: the undraft needs both images pushed.
+  publish:
+    name: Push the images, then undraft the release
+    needs: [attach]
+    if: inputs.publish
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/release-publish.yml
+    with:
+      version: ${{ inputs.version }}
+      publish: true
+    secrets:
+      GHCR: ${{ secrets.GHCR }}

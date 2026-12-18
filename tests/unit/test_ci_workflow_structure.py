@@ -1634,7 +1634,7 @@ def _attach_workflow() -> dict:
 
 def _attach_job() -> dict:
     jobs = _attach_workflow()["jobs"]
-    assert list(jobs) == ["attach"], list(jobs)
+    assert list(jobs) == ["attach", "publish"], list(jobs)
     return jobs["attach"]
 
 
@@ -1643,8 +1643,15 @@ def _attach_step() -> dict:
     return step
 
 
+_RELEASE_PUBLISH_WORKFLOW = "release-publish.yml"
+
+
 def _undraft_step() -> dict:
-    [step] = [s for s in _attach_job()["steps"] if "CHANNEL" in s.get("env", {})]
+    """The only undraft of any workflow: release-publish.yml's publish-release step."""
+    publish = yaml.safe_load((_RELEASE_WORKFLOWS / _RELEASE_PUBLISH_WORKFLOW).read_text())
+    [step] = [
+        s for s in publish["jobs"]["publish-release"]["steps"] if "CHANNEL" in s.get("env", {})
+    ]
     return step
 
 
@@ -1675,22 +1682,97 @@ def test_the_attach_workflow_is_both_called_and_dispatchable():
     job = _attach_job()
     assert job["permissions"] == {"contents": "write", "actions": "read"}
     assert _attach_step()["env"]["RUNS"] == "${{ inputs.run_id }}"
+    # The publish job's image pushes need the GHCR token, passed by the caller.
+    assert triggers["workflow_call"]["secrets"] == {"GHCR": {"required": True}}
 
 
-def test_the_attach_workflow_undrafts_only_on_publish_by_the_undraft_channel_rule():
-    """publish true undrafts the release once the attach step proved the draft complete, marked
-    latest or not by the very rule release-publish.yml's undraft applies (REQ-1989)."""
-    steps = _attach_job()["steps"]
-    undraft = _undraft_step()
-    assert steps.index(undraft) == steps.index(_attach_step()) + 1 == len(steps) - 1
-    assert undraft["if"] == "inputs.publish"
-    assert undraft["env"]["TAG"] == "${{ inputs.version }}"
-    assert undraft["env"]["CHANNEL"] == "${{ steps.meta.outputs.channel }}"
-    publish = yaml.safe_load((REPO / ".github/workflows/release-publish.yml").read_text())
-    [verify] = [
-        s for s in publish["jobs"]["publish-release"]["steps"] if "CHANNEL" in s.get("env", {})
-    ]
-    assert _channel_rule(undraft["run"]) == _channel_rule(verify["run"])
+def test_the_attach_workflow_publishes_only_through_release_publish():
+    """publish true, once the attach job proved the draft complete, calls release-publish.yml,
+    which pushes the engine and zaychik images and only then undrafts the release by its channel
+    rule. 518 was undrafted by the attach workflow's own step, which pushed no image, and the
+    cloud shard pinned to v0.1.0-alpha.518's engine image hit ImagePullBackOff (REQ-1989)."""
+    attach = _attach_job()
+    assert not any("CHANNEL" in s.get("env", {}) for s in attach["steps"])
+    assert _attach_step() == attach["steps"][-1]
+    publish = _attach_workflow()["jobs"]["publish"]
+    assert publish["needs"] == ["attach"]
+    assert publish["if"] == "inputs.publish"
+    assert publish["uses"] == f"./.github/workflows/{_RELEASE_PUBLISH_WORKFLOW}"
+    assert publish["with"] == {"version": "${{ inputs.version }}", "publish": True}
+    assert publish["secrets"] == {"GHCR": "${{ secrets.GHCR }}"}
+    assert publish["permissions"] == {"contents": "write", "packages": "write"}
+    assert _undraft_step()["if"] == "inputs.publish"
+    assert _undraft_step()["env"]["TAG"] == "${{ inputs.version }}"
+    assert _undraft_step()["env"]["CHANNEL"] == "${{ needs.metadata.outputs.channel }}"
+
+
+#: The images a published release's version must have in the registry: the cloud node pins
+#: PROVISA_ENGINE_IMAGE and PROVISA_ZAYCHIK_IMAGE to the release tag (scripts/cloud-node-lib.sh).
+_RELEASE_VERSION_IMAGES = ("provisa-trino-engine", "provisa-zaychik")
+_UNDRAFTS = re.compile(r"--draft=false|--latest(?!=false)|make_latest|draft: false")
+
+
+def _transitive_needs(jobs: dict, job: str) -> set[str]:
+    seen: set[str] = set()
+    todo = [job]
+    while todo:
+        needs = jobs[todo.pop()].get("needs", [])
+        for need in [needs] if isinstance(needs, str) else needs:
+            if need not in seen:
+                seen.add(need)
+                todo.append(need)
+    return seen
+
+
+def test_no_path_publishes_a_release_without_its_engine_and_zaychik_images():
+    """Every step of any workflow that undrafts a release or marks it latest runs only after a job
+    of its own workflow has pushed (or found already pushed) the engine and zaychik images of that
+    very version. 518 (run 50188087405) was published by release-attach-from-run.yml, which built
+    no engine image, and the cloud shard pinned to its tag hit ImagePullBackOff (REQ-1989)."""
+    undrafting: list[tuple[str, str]] = []
+    for path in sorted(_RELEASE_WORKFLOWS.glob("*.yml")):
+        jobs = yaml.safe_load(path.read_text()).get("jobs") or {}
+        for name, job in jobs.items():
+            for step in job.get("steps") or []:
+                if not _UNDRAFTS.search(f"{step.get('run', '')}\n{step.get('with', '')}"):
+                    continue
+                undrafting.append((path.name, name))
+                before = _transitive_needs(jobs, name)
+                for image in _RELEASE_VERSION_IMAGES:
+                    pushers = [
+                        need
+                        for need in before
+                        if any(
+                            "build-push-action" in str(s.get("uses", ""))
+                            and str(s.get("with", {}).get("tags", ""))
+                            == f"ghcr.io/simpleishard-llc/{image}:${{{{ inputs.version }}}}"
+                            for s in jobs[need].get("steps") or []
+                        )
+                    ]
+                    assert pushers, f"{path.name}:{name} publishes without the {image} image"
+                    # Never skipped while the undraft runs: same condition or none.
+                    for pusher in pushers:
+                        assert jobs[pusher].get("if", step.get("if")) == step.get("if"), pusher
+    # The one undraft: every other publishing path calls it.
+    assert undrafting == [(_RELEASE_PUBLISH_WORKFLOW, "publish-release")], undrafting
+
+
+def test_the_engine_image_reads_the_plugins_tarball_from_the_draft():
+    """The engine image is pushed before the undraft, so its Dockerfile cannot curl the plugins
+    tarball from the public download URL, which serves no draft's assets: the job downloads it from
+    the draft inside the runner and hands it in as the named build context ``plugins``."""
+    jobs = yaml.safe_load((_RELEASE_WORKFLOWS / _RELEASE_PUBLISH_WORKFLOW).read_text())["jobs"]
+    steps = jobs["publish-engine-image"]["steps"]
+    [fetch] = [s for s in steps if "gh release download" in str(s.get("run", ""))]
+    assert fetch["env"]["PLUGINS"] == "${{ needs.metadata.outputs.plugins_name }}"
+    assert '-D "$RUNNER_TEMP/plugins"' in fetch["run"]
+    [build] = [s for s in steps if "build-push-action" in str(s.get("uses", ""))]
+    assert steps.index(fetch) < steps.index(build)
+    assert build["with"]["build-contexts"].strip() == "plugins=${{ runner.temp }}/plugins"
+    assert jobs["publish-engine-image"]["permissions"]["contents"] == "write"
+    dockerfile = (REPO / "docker" / "trino-engine.Dockerfile").read_text()
+    assert "COPY --from=plugins provisa-trino-plugins-${PROVISA_VERSION}.tar.gz" in dockerfile
+    assert "releases/download/${PROVISA_VERSION}" not in dockerfile
 
 
 def test_a_publish_from_run_release_attaches_the_earlier_runs_assets_before_anything_leaves():
@@ -1710,7 +1792,8 @@ def test_a_publish_from_run_release_attaches_the_earlier_runs_assets_before_anyt
         + " }}"
     )
     assert set(caller["needs"]) == {_RELEASE_FULL_SET, _RELEASE_SOURCE}
-    assert caller["permissions"] == {"contents": "write", "actions": "read"}
+    assert caller["permissions"] == {"contents": "write", "actions": "read", "packages": "write"}
+    assert caller["secrets"] == {"GHCR": "${{ secrets.GHCR }}"}
     assert caller["uses"] == "./.github/workflows/release-attach-from-run.yml"
     # The orchestrator undrafts later (release-publish.yml), after PyPI and the images.
     assert set(caller["with"]) == {"version", "run_id", "publish"}
@@ -1928,6 +2011,7 @@ def test_the_attach_step_takes_every_legs_artifacts_from_one_run_id_alone(tmp_pa
 )
 def test_the_undraft_step_marks_the_release_by_its_channel(tmp_path, channel, edit):
     bin_dir = _fake_gh(tmp_path)
+    (tmp_path / "assets").write_text("")
     result = subprocess.run(  # nosec B603 B607 - the step's own script, a fixed bash argv
         ["bash", "-e", "-c", _undraft_step()["run"]],
         env={
@@ -1935,13 +2019,15 @@ def test_the_undraft_step_marks_the_release_by_its_channel(tmp_path, channel, ed
             "GH_REPO": "o/r",
             "TAG": "v9.9.9-alpha.1",
             "CHANNEL": channel,
+            "REQUIRED": "",
         },
         capture_output=True,
         text=True,
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert (tmp_path / "log").read_text().splitlines() == [edit]
+    log = (tmp_path / "log").read_text().splitlines()
+    assert log == ["release view v9.9.9-alpha.1 --json assets --jq .assets[].name", edit]
 
 
 def _published(tmp: Path, order: int, tag: str, *files: str) -> None:
@@ -2039,7 +2125,9 @@ def test_every_job_that_leaves_a_release_run_needs_the_full_set_gate():
     def steps_of(body: dict) -> list[dict]:
         """A job's steps, or those of the attach workflow it calls (a leg attaches only)."""
         if body.get("uses") == "./.github/workflows/release-attach-from-run.yml":
-            return [s for job in _attach_workflow()["jobs"].values() for s in job["steps"]]
+            return [
+                s for job in _attach_workflow()["jobs"].values() for s in job.get("steps") or []
+            ]
         return body.get("steps") or []
 
     leaving = {
