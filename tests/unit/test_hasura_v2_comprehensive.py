@@ -1283,7 +1283,7 @@ class TestBoolExprToSql:
 
     def test_equality_with_string_literal(self):
         result = bool_expr_to_sql({"status": {"_eq": "active"}})
-        assert result == "status = 'active'"
+        assert result == "\"status\" = 'active'"
 
     def test_equality_with_integer(self):
         result = bool_expr_to_sql({"age": {"_gte": 18}})
@@ -1315,7 +1315,7 @@ class TestBoolExprToSql:
         }
         result = bool_expr_to_sql(expr)
         assert "AND" in result
-        assert "status = 'active'" in result
+        assert "\"status\" = 'active'" in result
         assert "deleted_at IS NULL" in result
 
     def test_or_combination(self):
@@ -1401,7 +1401,7 @@ class TestBoolExprToSql:
     def test_not_expression(self):
         result = bool_expr_to_sql({"_not": {"status": {"_eq": "banned"}}})
         assert "NOT" in result
-        assert "status = 'banned'" in result
+        assert "\"status\" = 'banned'" in result
 
     def test_multiple_columns_in_same_filter(self):
         expr = {"status": {"_eq": "active"}, "verified": {"_eq": True}}

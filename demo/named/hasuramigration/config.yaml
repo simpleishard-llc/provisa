@@ -155,8 +155,8 @@ tables:
   - role: support
     operation: update
     columns: [ship_to, status]
-    rows: "status IN ('placed', 'packed')"
-    check: "status IN ('placed', 'packed', 'cancelled')"
+    rows: "\"status\" IN ('placed', 'packed')"
+    check: "\"status\" IN ('placed', 'packed', 'cancelled')"
   - role: org_admin
     operation: insert
     columns: [id, placed_at, ship_to, status, total_cents, customer_id]
@@ -172,8 +172,8 @@ tables:
   - role: support_lead
     operation: update
     columns: [ship_to, status]
-    rows: "status IN ('placed', 'packed')"
-    check: "status IN ('placed', 'packed', 'cancelled')"
+    rows: "\"status\" IN ('placed', 'packed')"
+    check: "\"status\" IN ('placed', 'packed', 'cancelled')"
 - source_id: outfitters
   domain_id: store
   schema: public
@@ -240,7 +240,7 @@ rls_rules:
 - table_id: orders
   role_id: analyst
   description: "Reporting leaves out cancelled orders."
-  filter: "status != 'cancelled'"
+  filter: "\"status\" != 'cancelled'"
 - table_id: catalog
   role_id: customer
   description: "A customer sees only the products on sale."
