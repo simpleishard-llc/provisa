@@ -5,7 +5,8 @@
 // found in the LICENSE file in the root directory of this source tree.
 
 // A freshly-created view's domain must become visible without a reload: mergeCheckedDomains defaults
-// any newly-appeared domain to checked while preserving domains the user explicitly unchecked.
+// any newly-appeared business domain to checked while preserving domains the user explicitly
+// unchecked. REQ-2277 (amended 2026-12-18): a system domain is never checked by default.
 
 import { beforeEach, describe, it, expect } from "vitest";
 import { mergeCheckedDomains, restoreCheckedDomains } from "../DomainFilterContext";
@@ -17,31 +18,67 @@ import {
 import { storageKey as scopedKey } from "../../lib/browserStorage";
 
 describe("mergeCheckedDomains", () => {
-  it("returns null when there is no persisted state (caller checks everything)", () => {
-    expect(mergeCheckedDomains(["a", "b"], null, null)).toBeNull();
-    expect(mergeCheckedDomains(["a", "b"], ["a"], null)).toBeNull();
+  it("checks every business domain when there is no persisted state", () => {
+    expect(mergeCheckedDomains(["a", "b"], null, null, [])).toEqual(new Set(["a", "b"]));
+    expect(mergeCheckedDomains(["a", "b"], ["a"], null, [])).toEqual(new Set(["a", "b"]));
+  });
+
+  it("checks no system domain on a first visit", () => {
+    expect(mergeCheckedDomains(["sales", "meta", "ops"], null, null, [])).toEqual(
+      new Set(["sales"]),
+    );
+  });
+
+  it("leaves a newly-appeared system domain unchecked", () => {
+    expect(mergeCheckedDomains(["sales", "ontology"], ["sales"], ["sales"], [])).toEqual(
+      new Set(["sales"]),
+    );
+  });
+
+  it("does not restore a saved system domain the user never selected", () => {
+    expect(
+      mergeCheckedDomains(["sales", "meta"], ["sales", "meta"], ["sales", "meta"], []),
+    ).toEqual(new Set(["sales"]));
+  });
+
+  it("checks a system domain the user selected, first visit or not", () => {
+    expect(mergeCheckedDomains(["sales", "meta"], null, null, ["meta"])).toEqual(
+      new Set(["sales", "meta"]),
+    );
+    expect(mergeCheckedDomains(["sales", "meta"], ["sales"], ["sales"], ["meta"])).toEqual(
+      new Set(["sales", "meta"]),
+    );
+    // A chosen system domain that is not available is not checked.
+    expect(mergeCheckedDomains(["sales"], ["sales"], ["sales"], ["meta"])).toEqual(
+      new Set(["sales"]),
+    );
   });
 
   it("defaults a newly-appeared domain to checked", () => {
     // sales was known+checked; the just-created view's domain 'marketing' is new → auto-checked.
-    const merged = mergeCheckedDomains(["sales", "marketing"], ["sales"], ["sales"]);
+    const merged = mergeCheckedDomains(["sales", "marketing"], ["sales"], ["sales"], []);
     expect(merged).toEqual(new Set(["sales", "marketing"]));
   });
 
   it("keeps a domain the user explicitly unchecked unchecked", () => {
-    // 'ops' is known but not in the checked set → user turned it off; stays off.
-    const merged = mergeCheckedDomains(["sales", "ops"], ["sales"], ["sales", "ops"]);
+    // 'hr' is known but not in the checked set → user turned it off; stays off.
+    const merged = mergeCheckedDomains(["sales", "hr"], ["sales"], ["sales", "hr"], []);
     expect(merged).toEqual(new Set(["sales"]));
   });
 
   it("drops persisted domains no longer available", () => {
-    const merged = mergeCheckedDomains(["sales"], ["sales", "gone"], ["sales", "gone"]);
+    const merged = mergeCheckedDomains(["sales"], ["sales", "gone"], ["sales", "gone"], []);
     expect(merged).toEqual(new Set(["sales"]));
   });
 
   it("checks a new domain even when others were unchecked", () => {
-    const merged = mergeCheckedDomains(["sales", "ops", "marketing"], ["sales"], ["sales", "ops"]);
-    // ops stays off (known+unchecked); marketing is new → on.
+    const merged = mergeCheckedDomains(
+      ["sales", "hr", "marketing"],
+      ["sales"],
+      ["sales", "hr"],
+      [],
+    );
+    // hr stays off (known+unchecked); marketing is new → on.
     expect(merged).toEqual(new Set(["sales", "marketing"]));
   });
 });
@@ -49,8 +86,8 @@ describe("mergeCheckedDomains", () => {
 // One browser, two demos: the pet store left its domains in localStorage; the weblogs demo
 // declares "shop". Each page load restores the filter from what the last one saved.
 describe("restoreCheckedDomains across page loads", () => {
-  const PET_STORE = ["pet-store", "shelter", "meta", "ops"];
-  const WEBLOGS = ["shop", "meta", "ops", "default"];
+  const PET_STORE = ["pet-store", "shelter", "kennel", "vet"];
+  const WEBLOGS = ["shop", "kennel", "vet", "default"];
 
   beforeEach(() => {
     localStorage.clear();
@@ -66,8 +103,8 @@ describe("restoreCheckedDomains across page loads", () => {
 
   it("still keeps a domain the user unchecked unchecked across loads", () => {
     restoreCheckedDomains(WEBLOGS, ROLE_DOMAIN_KEYS);
-    const unchecked = WEBLOGS.filter((d) => d !== "ops");
-    localStorage.setItem(scopedKey(CHECKED_DOMAINS_KEY), JSON.stringify(unchecked)); // toggleDomain("ops")
+    const unchecked = WEBLOGS.filter((d) => d !== "vet");
+    localStorage.setItem(scopedKey(CHECKED_DOMAINS_KEY), JSON.stringify(unchecked)); // toggleDomain("vet")
     expect(restoreCheckedDomains(WEBLOGS, ROLE_DOMAIN_KEYS)).toEqual(new Set(unchecked));
     expect(restoreCheckedDomains(WEBLOGS, ROLE_DOMAIN_KEYS)).toEqual(new Set(unchecked));
   });
