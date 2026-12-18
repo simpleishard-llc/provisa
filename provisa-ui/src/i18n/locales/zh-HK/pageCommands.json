@@ -31,6 +31,7 @@
     "termStewardship": "關閉已打開的術語並顯示管理摘要：代理能看到的內容以及等待批准的內容。",
     "ontologyView": "以圖的形式繪製詞彙及其關係，取代列表。",
     "ontologyImports": "匯入本體檔案，並審閱其帶來的詞彙和對齊。",
-    "ontologyGenerate": "使用 AI 從文件起草詞彙，或為您的詞彙起草關係和定義。"
+    "ontologyGenerate": "使用 AI 從文件起草詞彙，或為您的詞彙起草關係和定義。",
+    "writeDocument": "用 Markdown 編寫文件。文件保存在文件庫中，並在此處編輯。"
   }
 }

@@ -119,6 +119,21 @@
     "skippedHeading": "קבצים שלא נקראו",
     "rescan": "סריקה מחדש",
     "removeCollectionTitle": "להסיר את התיקייה או המאגר הזה?",
-    "removeCollectionConsequence": "\"{{title}}\" ו-{{n}} המסמכים שלו מוסרים, ואף עוזר אינו נשען עליהם."
+    "removeCollectionConsequence": "\"{{title}}\" ו-{{n}} המסמכים שלו מוסרים, ואף עוזר אינו נשען עליהם.",
+    "write": "כתיבת מסמך",
+    "writeDialogTitle": "כתיבת מסמך",
+    "editDialogTitle": "עריכת {{title}}",
+    "edit": "עריכה",
+    "fieldMarkdown": "Markdown",
+    "writePreview": "תצוגה מקדימה",
+    "writePreviewEmpty": "התצוגה המקדימה מציגה את המסמך כפי שהוא נקרא.",
+    "writeTitleHelp": "כותרת המסמך. היא גם נותנת שם לקובץ של המסמך, <title>.md.",
+    "writeMarkdownHelp": "כתבו ב-Markdown. כל כותרת # פותחת מקטע, כמו בקובץ .md שהועלה.",
+    "writeTagsHelp": "התגיות של הרישום על המסמך, אותן תגיות כמו בחלונית שלו.",
+    "writeTagsAfterSave": "ניתן לשים תגיות על המסמך לאחר שהוא נשמר.",
+    "writeTitleRequired": "הזינו את כותרת המסמך.",
+    "writeMarkdownRequired": "כתבו את הטקסט של המסמך.",
+    "writeLoading": "טוען את המסמך…",
+    "writeSaved": "{{title}} נשמר. מתבצע חיפוש של המונחים שלו."
   }
 }

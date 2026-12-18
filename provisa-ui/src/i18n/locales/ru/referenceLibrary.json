@@ -119,6 +119,21 @@
     "skippedHeading": "Непрочитанные файлы",
     "rescan": "Сканировать снова",
     "removeCollectionTitle": "Удалить эту папку или репозиторий?",
-    "removeCollectionConsequence": "«{{title}}» и его документы ({{n}}) удаляются, и ни один помощник больше на них не опирается."
+    "removeCollectionConsequence": "«{{title}}» и его документы ({{n}}) удаляются, и ни один помощник больше на них не опирается.",
+    "write": "Написать документ",
+    "writeDialogTitle": "Написать документ",
+    "editDialogTitle": "Изменить {{title}}",
+    "edit": "Изменить",
+    "fieldMarkdown": "Markdown",
+    "writePreview": "Предпросмотр",
+    "writePreviewEmpty": "Предпросмотр показывает документ так, как он читается.",
+    "writeTitleHelp": "Название документа. Оно же даёт имя файлу документа, <title>.md.",
+    "writeMarkdownHelp": "Пишите в Markdown. Каждый заголовок # начинает раздел, как в загруженном файле .md.",
+    "writeTagsHelp": "Теги реестра на документе, те же, что на его панели.",
+    "writeTagsAfterSave": "Теги можно поставить на документ после того, как он сохранён.",
+    "writeTitleRequired": "Введите название документа.",
+    "writeMarkdownRequired": "Напишите текст документа.",
+    "writeLoading": "Загрузка документа…",
+    "writeSaved": "{{title}} сохранён. Идёт поиск его терминов."
   }
 }

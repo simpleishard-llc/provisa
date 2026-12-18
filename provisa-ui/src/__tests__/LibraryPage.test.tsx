@@ -37,6 +37,8 @@ const api = vi.hoisted(() => ({
   addLibraryCollection: vi.fn(),
   rescanLibraryCollection: vi.fn(),
   removeLibraryCollection: vi.fn(),
+  saveLibraryMarkdown: vi.fn(),
+  renameLibraryDocument: vi.fn(),
 }));
 vi.mock("../api/referenceLibrary", () => api);
 vi.mock("../hooks/useAdminQueries", () => ({
@@ -68,6 +70,7 @@ import { LibraryPage } from "../pages/library/LibraryPage";
 import { scopeChange } from "../components/admin/referenceScope";
 import { NAV_BAR } from "../components/navGroups";
 import { entityHref, sectionMark } from "../lib/entityHref";
+import { editorOf, languageOf, typeInto } from "../test-utils/codeEditor";
 
 const URL_DOC = {
   id: 3,
@@ -90,6 +93,7 @@ const URL_DOC = {
   replaced_at: null,
   collection_id: null,
   member_path: null,
+  authored: false,
 };
 const DEFAULTS = { glob: "**/*", exclude_dirs: [".git", "node_modules"] };
 const PROPOSED = {
@@ -969,5 +973,119 @@ describe("folders and repositories", () => {
     expect(screen.queryByTestId("reflib-refresh")).toBeNull();
     expect(screen.queryByTestId("reflib-upload-version")).toBeNull();
     expect(screen.getByTestId("reflib-remove")).toBeInTheDocument();
+  });
+});
+
+// REQ-2185 (amended 2026-12-18): a document written in Provisa, in the app's code editor in
+// Markdown mode with its rendered preview beside it, under its title, domains and tags.
+describe("writing a document in Markdown", () => {
+  const WRITTEN = {
+    ...URL_DOC,
+    id: 12,
+    title: "Client rules",
+    source_kind: "file",
+    source: "Client rules.md",
+    media_type: "text/markdown",
+    authored: true,
+  };
+  const TEXT = "# Client policy\n\nA **Client** holds an account.\n";
+
+  const pickDomain = async (testId: string, name: string) => {
+    const field = screen.getByTestId(testId);
+    fireEvent.click(field);
+    const listbox = document.getElementById(field.getAttribute("aria-controls") ?? "");
+    if (!listbox) throw new Error("Readers opened no list");
+    fireEvent.click(await within(listbox).findByRole("option", { name, hidden: true }));
+  };
+
+  it("opens the code editor in Markdown mode with the rendered preview beside it", async () => {
+    render(<LibraryPage />);
+    fireEvent.click(await screen.findByTestId("reflib-write"));
+    const dialog = await screen.findByTestId("reflib-write-dialog");
+    expect(dialog).toHaveTextContent("Write a document");
+    const view = editorOf("reflib-write-markdown");
+    expect(languageOf(view)).toBe("markdown");
+    act(() => typeInto(view, TEXT));
+    const preview = screen.getByTestId("reflib-write-preview");
+    expect(within(preview).getByRole("heading", { level: 1 })).toHaveTextContent("Client policy");
+    expect(preview.querySelector("strong")).toHaveTextContent("Client");
+    expect(screen.getByTestId("reflib-write-panes")).toContainElement(preview);
+    expect(screen.getByTestId("reflib-write-tags-after-save")).toBeInTheDocument();
+  });
+
+  it("saves a new document as its Markdown with its title and domains, and keeps it open for its tags", async () => {
+    api.addLibraryDocument.mockResolvedValue({ ...WRITTEN, index_status: "indexing" });
+    render(<LibraryPage />);
+    fireEvent.click(await screen.findByTestId("reflib-write"));
+    await screen.findByTestId("reflib-write-dialog");
+    fireEvent.change(screen.getByTestId("reflib-write-title"), {
+      target: { value: "Client rules" },
+    });
+    act(() => typeInto(editorOf("reflib-write-markdown"), TEXT));
+    await pickDomain("reflib-write-domains", "sales");
+    fireEvent.click(screen.getByTestId("reflib-write-save"));
+    await waitFor(() =>
+      expect(api.addLibraryDocument).toHaveBeenCalledWith({
+        markdown: TEXT,
+        title: "Client rules",
+        domains: ["sales"],
+      }),
+    );
+    expect(await screen.findByTestId("reflib-write-dialog")).toHaveTextContent("Edit Client rules");
+    expect(screen.queryByTestId("reflib-write-tags-after-save")).toBeNull();
+    expect(screen.getByTestId("reflib-row-12")).toBeInTheDocument();
+  });
+
+  it("asks for the title and the text before saving", async () => {
+    render(<LibraryPage />);
+    fireEvent.click(await screen.findByTestId("reflib-write"));
+    await screen.findByTestId("reflib-write-dialog");
+    fireEvent.click(screen.getByTestId("reflib-write-save"));
+    expect(await screen.findByText("Enter the document's title.")).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("reflib-write-title"), {
+      target: { value: "Client rules" },
+    });
+    fireEvent.click(screen.getByTestId("reflib-write-save"));
+    expect(await screen.findByText("Write the document's text.")).toBeInTheDocument();
+    expect(api.addLibraryDocument).not.toHaveBeenCalled();
+  });
+
+  it("edits a written document and saves only its text again", async () => {
+    api.fetchLibrary.mockResolvedValue([WRITTEN, URL_DOC]);
+    api.fetchLibraryDocument.mockResolvedValue({ ...WRITTEN, passage_list: [], markdown: TEXT });
+    const edited = "# Client policy\n\nA Client settles.\n";
+    api.saveLibraryMarkdown.mockResolvedValue({
+      ...WRITTEN,
+      replaced_at: "2026-12-18T10:00:00Z",
+    });
+    render(<LibraryPage />);
+    fireEvent.click(await screen.findByTestId("reflib-row-12"));
+    await screen.findByTestId("reflib-detail-12");
+    expect(screen.queryByTestId("reflib-upload-version")).toBeNull();
+    fireEvent.click(await screen.findByTestId("reflib-edit"));
+    await screen.findByTestId("reflib-write-title");
+    expect(screen.getByTestId("reflib-write-title")).toHaveValue("Client rules");
+    const view = editorOf("reflib-write-markdown");
+    expect(view.state.doc.toString()).toBe(TEXT);
+    act(() => typeInto(view, edited));
+    fireEvent.click(screen.getByTestId("reflib-write-save"));
+    await waitFor(() => expect(api.saveLibraryMarkdown).toHaveBeenCalledWith(12, edited));
+    expect(api.renameLibraryDocument).not.toHaveBeenCalled();
+    expect(api.setLibraryDomains).not.toHaveBeenCalled();
+  });
+
+  it("offers no editing of an uploaded or fetched document", async () => {
+    render(<LibraryPage />);
+    fireEvent.click(await screen.findByTestId("reflib-row-3"));
+    await screen.findByTestId("reflib-detail-3");
+    expect(await screen.findByTestId("reflib-refresh")).toBeInTheDocument();
+    expect(screen.queryByTestId("reflib-edit")).toBeNull();
+  });
+
+  it("offers Write document only to the library-editing right", async () => {
+    rights.canEdit = false;
+    render(<LibraryPage />);
+    await screen.findByTestId("reflib-row-3");
+    expect(screen.queryByTestId("reflib-write")).toBeNull();
   });
 });
