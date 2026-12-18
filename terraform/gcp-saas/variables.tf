@@ -516,37 +516,15 @@ variable "other_vm_max_hours" {
   default     = 4
 }
 
-# ── Control-plane database (REQ-2421: off the node, so accounts and orgs outlive an instance) ──
-variable "control_db" {
+# ── Control-plane database disk (REQ-2421: off the boot disk, so accounts and orgs outlive an instance) ──
+variable "control_db_disk_gb" {
   description = <<-EOT
-    Where the control-plane database runs. "node": the control-db service on the coordinator,
-    its data on the object-store disk (control_db_setup). "cloudsql": a Cloud SQL for PostgreSQL 16
-    instance on the VPC's private services access range, which a new coordinator reaches before
-    the old one stops, so a blue/green release (REQ-2421) can test the new instances against the
-    live accounts and orgs. Switching is a data move, not an apply: docs/ops/control-db-off-node.md.
+    Size of the control-plane DB's own pd-balanced disk (google_compute_disk.control_db). It costs
+    about $1.00 a month at 10 GB ($0.10 per GB-month, us-central1 list price), billed whether the
+    coordinator runs or sleeps. A blue/green release adds a snapshot ($0.05 per GB-month of data
+    held, regional) and a disk made from it, both deleted at cutover: cents per release. Grown in
+    place (resize2fs on the node); never shrunk.
   EOT
-  type        = string
-  default     = "node"
-  validation {
-    condition     = contains(["node", "cloudsql"], var.control_db)
-    error_message = "control_db is \"node\" or \"cloudsql\"."
-  }
-}
-
-variable "cloudsql_tier" {
-  description = <<-EOT
-    Cloud SQL machine tier, with control_db = "cloudsql". The server takes the control-db
-    template's max_connections (2,000: the sandbox tier's 1,728-connection budget and the
-    coordinator's processes, tests/unit/test_sandbox_supervisor_deploy.py); 2 vCPU and 13 GB
-    is the memory the coordinator's 16 GB gave the database and the app together. A tier change
-    restarts the instance.
-  EOT
-  type        = string
-  default     = "db-custom-2-13312"
-}
-
-variable "cloudsql_disk_gb" {
-  description = "Cloud SQL SSD size in GB, with control_db = \"cloudsql\"; it grows by itself."
   type        = number
-  default     = 20
+  default     = 10
 }

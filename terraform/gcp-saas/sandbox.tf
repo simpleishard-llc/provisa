@@ -2,8 +2,7 @@
 # the demos' stores, whose memory (measured in variables.tf, sandbox_machine_type) once ran the
 # coordinator out of it. The same release and the same control-plane compose as the coordinator,
 # with the "sandbox" profile alone (packaging/linux/first-launch.sh): the tier reaches the
-# control-plane database (control-db on the coordinator, or Cloud SQL: var.control_db), and the
-# coordinator's redis and minio at its internal address, and the
+# coordinator's control-plane database, redis and minio at its internal address, and the
 # coordinator's UI server reaches the tier at this VM's.
 #
 # The VM suspends itself once no sandbox has been used for sandbox_idle_stop_minutes
@@ -138,7 +137,7 @@ resource "google_compute_instance" "sandbox" {
       ${local.sandbox_tier_exports}
       # The sandbox tier alone, against the coordinator's control plane.
       export COMPOSE_PROFILES=sandbox
-      export CONFIG_DB_HOST="${local.control_db_vpc_host}"
+      export CONFIG_DB_HOST="${local.coordinator_ip}"
       export PROVISA_REDIS_HOST="${local.coordinator_ip}"
       export PROVISA_MINIO_HOST="${local.coordinator_ip}"
       # Interpolated by the compose for the control profile's minio, which does not run here.

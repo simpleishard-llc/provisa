@@ -8,11 +8,13 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2421: scripts/move-control-db.sh moves the control DB from control-db to Cloud SQL once.
+"""REQ-2421: scripts/move-control-db.sh moves the control DB onto its own disk once.
 
-The part that runs on the coordinator is executed here against a fake ``docker`` (its psql,
-pg_dump and pg_restore) and a fake ``gsutil``; the part that drives the VMs is executed with its
-gcloud and ssh steps stubbed, and what it ran is read back in order.
+Before the move control-db keeps its data on the coordinator's object-store disk; after it, on
+terraform's google_compute_disk.control_db. The part that runs on the coordinator is executed here
+against a fake ``docker`` (the second server, psql, pg_dump, pg_dumpall and pg_restore) and a fake
+``gsutil``; the part that drives the VMs is executed with its gcloud and ssh steps stubbed, and
+what it ran is read back in order.
 """
 
 # Requirements: REQ-2421
@@ -33,15 +35,27 @@ pytestmark = pytest.mark.unit
 _REPO = Path(__file__).resolve().parents[2]
 _SCRIPT = _REPO / "scripts" / "move-control-db.sh"
 _LIB = _REPO / "scripts" / "cloud-node-lib.sh"
-_SRC = "10.128.0.5"
-_DST = "10.20.0.3"
+_TEMPLATE = _REPO / "terraform" / "gcp-saas" / "control-db.compose.yml.tftpl"
+_SRC = "10.10.0.4:5432"
+_DST = "127.0.0.1:55432"
+_OLD = "/var/lib/provisa-object-store/control-db"
+_NEW = "/var/lib/provisa-control-db/pgdata"
+_TARGET = "provisa-control-db-move-target"
 
 _TABLES = "public.orgs\t3\npublic.user_profiles\t7\norg_root.user_role_assignments\t2\n"
 _INVENTORY = "org_root\tr\t1\npublic\tr\t2\npublic\tv\t4\n"
+_ROLES = "provisa\tt\tt\tt\tt\tt\nrole_root\tf\tt\tf\tf\tf\n"
+_GLOBALS = "CREATE ROLE provisa;\nALTER ROLE provisa WITH SUPERUSER;\nCREATE ROLE role_root;\n"
 
 
 def _function(text: str, name: str) -> str:
     found = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", text, re.S | re.M)
+    assert found is not None, f"no {name}"
+    return found.group(0)
+
+
+def _assignment(text: str, name: str) -> str:
+    found = re.search(rf"^{name}=.*$", text, re.M)
     assert found is not None, f"no {name}"
     return found.group(0)
 
@@ -53,19 +67,46 @@ def _remote_script() -> str:
     return found.group(1)
 
 
-# A fake docker: `docker run ... <image> <program> <args>`, the program one of psql, pg_dump and
-# pg_restore, answered from the JSON state in $FAKE_STATE and logged to $FAKE_LOG.
+# A fake docker. `docker run --rm ... <image> <program> <args>` runs one of psql, pg_dump,
+# pg_dumpall and pg_restore against the side its -h/-p name, answered from the JSON state in
+# $FAKE_STATE; `docker run -d --name <target>` starts the second server, `exec` its pg_isready,
+# `ps`/`rm`/`logs` see and remove it. Every call is logged to $FAKE_LOG.
 _FAKE_DOCKER = r"""#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]
-assert args[0] == "run", args
 state_path = os.environ["FAKE_STATE"]
 state = json.load(open(state_path))
+def save():
+    json.dump(state, open(state_path, "w"))
+def log(entry):
+    with open(os.environ["FAKE_LOG"], "a") as f:
+        f.write(json.dumps(entry) + "\n")
+verb = args[0]
+if verb == "ps":
+    print("cid" if state.get("target_running") or state.get("target_stopped") else "")
+    sys.exit(0)
+if verb == "rm":
+    log(["docker"] + args)
+    state["target_running"] = False
+    state["target_stopped"] = False
+    save()
+    sys.exit(0)
+if verb == "logs":
+    print("FATAL: data directory has wrong ownership", file=sys.stderr)
+    sys.exit(0)
+if verb == "exec":
+    log(["docker"] + args)
+    sys.exit(0 if state.get("target_answers", True) else 2)
+assert verb == "run", args
+if args[1] == "-d":
+    log(["docker"] + args)
+    state["target_running"] = True
+    save()
+    sys.exit(0)
 work = next(a.split(":")[0] for a in args if a.endswith(":/work"))
 image_at = args.index(os.environ["FAKE_IMAGE"])
 program, rest = args[image_at + 1], args[image_at + 2:]
-with open(os.environ["FAKE_LOG"], "a") as log:
-    log.write(json.dumps([program] + rest) + "\n")
+log([program] + rest)
 
 def opt(flag):
     return rest[rest.index(flag) + 1] if flag in rest else None
@@ -73,27 +114,28 @@ def opt(flag):
 def local(path):
     return path.replace("/work", work, 1)
 
-host, db = opt("-h"), opt("-d")
-side = state["sides"].get(host)
+side_key = f"{opt('-h')}:{opt('-p')}"
+db = opt("-d")
+side = state["sides"].get(side_key)
+if program == "pg_dumpall":
+    open(local(opt("-f")), "w").write(_GLOBALS)
+    sys.exit(0)
 if program == "pg_dump":
     open(local(opt("-f")), "w").write("dump")
     sys.exit(0)
 if program == "pg_restore":
-    if "-l" in rest:
-        print("215; 3079 16385 EXTENSION - plpgsql ")
-        print("4012; 0 0 COMMENT - EXTENSION plpgsql ")
-        print("216; 3079 16390 EXTENSION - vector ")
-        print("230; 1259 16400 TABLE public orgs provisa")
-        sys.exit(0)
     if state.get("fail_restore"):
         print("pg_restore: error: could not execute query", file=sys.stderr)
         sys.exit(1)
-    target = state["sides"][host]
-    target["restored"].append(db)
-    target["dbs"] = sorted(set(target["dbs"]) | {db})
-    json.dump(state, open(state_path, "w"))
+    side["restored"].append(db)
+    side["dbs"] = sorted(set(side["dbs"]) | {db})
+    save()
     sys.exit(0)
 assert program == "psql", program
+if "-f" in rest:
+    side["globals"] = open(local(opt("-f"))).read()
+    save()
+    sys.exit(0)
 sql = opt("-c")
 restored = db in side["restored"] or side.get("is_source")
 if sql == "SELECT 1":
@@ -105,12 +147,14 @@ elif "FROM pg_database WHERE datname =" in sql:
     print(1 if name in side["dbs"] else 0)
 elif sql.startswith("CREATE DATABASE"):
     side["dbs"].append(sql.split('"')[1])
-    json.dump(state, open(state_path, "w"))
+    save()
 elif "pg_available_extensions" in sql:
     name = sql.split("name = '")[1].split("'")[0]
     print(1 if name in side["available"] else 0)
 elif "FROM pg_extension" in sql:
     print("\n".join(side["extensions"].get(db, [])))
+elif "FROM pg_roles" in sql:
+    sys.stdout.write(side["roles"] if (side.get("is_source") or side.get("globals")) else "provisa\tt\tt\tt\tt\tt\n")
 elif "pg_stat_activity" in sql:
     print(side.get("clients", 0))
 elif "query_to_xml" in sql:
@@ -122,7 +166,7 @@ elif "SELECT count(*) FROM pg_class" in sql:
 else:
     print("unexpected SQL: " + sql, file=sys.stderr)
     sys.exit(3)
-""".replace("_INV", repr(_INVENTORY))
+""".replace("_INV", repr(_INVENTORY)).replace("_GLOBALS", repr(_GLOBALS))
 
 _FAKE_GSUTIL = """#!/usr/bin/env bash
 echo "gsutil $*" >> "$FAKE_LOG"
@@ -138,6 +182,7 @@ def _state(**overrides) -> dict:
             "available": ["vector"],
             "relations": {"provisa": 3},
             "rows": _TABLES,
+            "roles": _ROLES,
             "restored": [],
         },
         _DST: {
@@ -146,6 +191,7 @@ def _state(**overrides) -> dict:
             "available": ["vector", "pg_trgm"],
             "relations": {},
             "rows": _TABLES,
+            "roles": _ROLES,
             "restored": [],
         },
     }
@@ -158,9 +204,27 @@ def _state(**overrides) -> dict:
     return state
 
 
+class _Node:
+    """The coordinator's files the remote script reads, under tmp_path."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.old = tmp_path / "object-store" / "control-db"
+        self.old.mkdir(parents=True)
+        (self.old / "PG_VERSION").write_text("16\n")
+        self.new = tmp_path / "control-db-disk" / "pgdata"
+        self.new.parent.mkdir()
+        self.compose = tmp_path / "docker-compose.control-db.yml"
+        self.compose.write_text(
+            f"services:\n  control-db:\n    volumes:\n      - {self.old}:/var/lib/postgresql/data\n"
+        )
+        self.device = tmp_path / "google-provisa-control-db"
+        self.device.touch()
+
+
 def _run_remote(
-    tmp_path: Path, phase: str, state: dict
+    tmp_path: Path, phase: str, state: dict, node: _Node | None = None, script_text: str = ""
 ) -> tuple[subprocess.CompletedProcess, list]:
+    node = node or _Node(tmp_path)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for name, body in (("docker", _FAKE_DOCKER), ("gsutil", _FAKE_GSUTIL)):
@@ -176,7 +240,7 @@ def _run_remote(
         "CONFIG_DB_USER=provisa\nCONFIG_DB_NAME=provisa\nCONFIG_DB_PASSWORD=s3cret\n"
     )
     script = tmp_path / "remote.sh"
-    script.write_text(_remote_script())
+    script.write_text(script_text or _remote_script())
     move_dir = tmp_path / "move"
     env = {
         **os.environ,
@@ -193,9 +257,14 @@ def _run_remote(
             _SRC,
             _DST,
             "postgres:16",
+            "pgvector/pgvector:pg16",
             str(move_dir),
             "bkt",
             str(env_file),
+            str(node.old),
+            str(node.new),
+            str(node.compose),
+            str(node.device),
         ],
         capture_output=True,
         text=True,
@@ -208,74 +277,146 @@ def _run_remote(
     return done, calls
 
 
-def test_check_passes_against_an_empty_target_holding_every_extension(tmp_path):
+def _psql(calls: list) -> list[list]:
+    return [c for c in calls if isinstance(c, list) and c[0] == "psql"]
+
+
+# ── The part that runs on the coordinator ────────────────────────────────────────
+
+
+def test_check_passes_on_the_object_store_disk_with_the_new_disk_attached_and_empty(tmp_path):
     done, calls = _run_remote(tmp_path, "check", _state())
     assert done.returncode == 0, done.stderr
-    assert "provisa: ready (3 tables)" in done.stdout
-    # Read-only: nothing dumped, restored or created.
-    assert not [c for c in calls if c[0] in ("pg_dump", "pg_restore")]
-    assert not [c for c in calls if c[0] == "psql" and "CREATE" in c[-1]]
+    assert "control-db: 3 tables in provisa, on " in done.stdout
+    # Read-only: nothing dumped, restored, created or started.
+    assert not [c for c in calls if c[0] in ("pg_dump", "pg_dumpall", "pg_restore", "docker")]
+    assert not [c for c in _psql(calls) if "CREATE" in c[-1]]
 
 
-def test_check_refuses_a_target_that_already_holds_relations(tmp_path):
-    done, _ = _run_remote(tmp_path, "check", _state(dst={"relations": {"provisa": 5}}))
+def test_check_refuses_a_control_db_that_is_not_on_the_object_store_disk(tmp_path):
+    node = _Node(tmp_path)
+    (node.old / "PG_VERSION").unlink()
+    done, _ = _run_remote(tmp_path, "check", _state(), node)
     assert done.returncode != 0
-    assert "is not empty (5 relations)" in done.stderr
+    assert "holds no database: control-db is not on the object-store disk" in done.stderr
 
 
-def test_check_refuses_an_extension_the_target_does_not_have(tmp_path):
-    done, _ = _run_remote(tmp_path, "check", _state(dst={"available": ["pg_trgm"]}))
+def test_check_refuses_an_installed_compose_that_names_another_directory(tmp_path):
+    node = _Node(tmp_path)
+    node.compose.write_text(f"      - {node.new}:/var/lib/postgresql/data\n")
+    done, _ = _run_remote(tmp_path, "check", _state(), node)
     assert done.returncode != 0
-    assert "does not have extension vector" in done.stderr
+    assert "does not keep control-db's data in" in done.stderr
 
 
-def test_check_refuses_a_second_database_the_target_already_has(tmp_path):
-    state = _state(
-        src={"dbs": ["provisa", "us_store"], "relations": {"provisa": 3, "us_store": 1}},
-        dst={"dbs": ["provisa", "us_store"]},
-    )
-    done, _ = _run_remote(tmp_path, "check", state)
+def test_check_refuses_a_disk_that_is_not_attached(tmp_path):
+    node = _Node(tmp_path)
+    node.device.unlink()
+    done, _ = _run_remote(tmp_path, "check", _state(), node)
     assert done.returncode != 0
-    assert "already has database us_store" in done.stderr
+    assert "is not attached: apply terraform first" in done.stderr
+
+
+def test_check_refuses_a_disk_that_already_holds_a_database(tmp_path):
+    node = _Node(tmp_path)
+    node.new.mkdir()
+    (node.new / "PG_VERSION").write_text("16\n")
+    done, _ = _run_remote(tmp_path, "check", _state(), node)
+    assert done.returncode != 0
+    assert "already holds a database: the move fills an empty disk" in done.stderr
+
+
+def test_the_target_is_control_dbs_image_on_the_new_disk_on_loopback(tmp_path):
+    node = _Node(tmp_path)
+    done, calls = _run_remote(tmp_path, "target-up", _state(), node)
+    assert done.returncode == 0, done.stderr
+    started = [c for c in calls if c[:2] == ["docker", "run"]]
+    assert len(started) == 1, calls
+    run = started[0]
+    assert run[run.index("--name") + 1] == _TARGET
+    assert f"{node.new}:/var/lib/postgresql/data" in run
+    image = run.index("pgvector/pgvector:pg16")
+    assert run[image + 1 :] == [
+        "postgres",
+        "-c",
+        "listen_addresses=127.0.0.1",
+        "-c",
+        "port=55432",
+    ]
+    # Its sign-in comes by file, as control-db's own does.
+    assert not [c for c in calls if "s3cret" in json.dumps(c)]
+    assert not (tmp_path / "move" / "target.env").exists()
+    assert f"target: answering on {_DST}" in done.stdout
+
+
+def test_a_target_that_never_answers_fails_with_its_log(tmp_path):
+    # Its 60 tries without the two seconds between them.
+    script = _remote_script().replace("    sleep 2\n", "")
+    assert script != _remote_script()
+    done, _ = _run_remote(tmp_path, "target-up", _state(target_answers=False), script_text=script)
+    assert done.returncode != 0
+    assert f"did not answer on {_DST}" in done.stderr
+    assert "data directory has wrong ownership" in done.stderr
 
 
 def test_the_password_is_handed_over_in_a_file_never_on_a_command_line(tmp_path):
-    done, calls = _run_remote(tmp_path, "check", _state())
+    done, calls = _run_remote(tmp_path, "copy", _state())
     assert done.returncode == 0, done.stderr
     assert not [c for c in calls if "s3cret" in json.dumps(c)]
     # And the file is gone once the phase ends.
     assert not (tmp_path / "move" / "pg.env").exists()
 
 
-def test_copy_dumps_uploads_restores_and_reads_back_equal_counts(tmp_path):
+def test_copy_moves_roles_then_every_database_and_reads_back_equal(tmp_path):
     done, calls = _run_remote(tmp_path, "copy", _state())
     assert done.returncode == 0, done.stderr
-    programs = [c[0] if isinstance(c, list) else c.split()[0] for c in calls]
-    dump, upload = programs.index("pg_dump"), programs.index("gsutil")
-    restore = max(i for i, c in enumerate(calls) if isinstance(c, list) and c[0] == "pg_restore")
-    assert dump < upload < restore
-    dumped = calls[dump]
-    assert dumped[dumped.index("-h") + 1] == _SRC and "--no-owner" in dumped and "-Fc" in dumped
-    assert re.fullmatch(
-        r"gsutil -q cp \S+/provisa\.dump gs://bkt/move/provisa-\d{8}T\d{6}Z\.dump", calls[upload]
-    )
-    restored = calls[restore]
-    assert restored[restored.index("-h") + 1] == _DST
-    assert "--exit-on-error" in restored and "--no-owner" in restored and "--no-acl" in restored
-    # plpgsql's own entries are left out of the restore list; nothing else is.
-    listed = (tmp_path / "move" / "provisa.list").read_text()
-    assert "plpgsql" not in listed
-    assert "EXTENSION - vector" in listed and "TABLE public orgs" in listed
+    lists = [c for c in calls if isinstance(c, list)]
+    programs = [c[0] for c in lists]
+    globals_dump = programs.index("pg_dumpall")
+    globals_restore = next(i for i, c in enumerate(lists) if c[0] == "psql" and "-f" in c)
+    dump = programs.index("pg_dump")
+    restore = programs.index("pg_restore")
+    assert globals_dump < globals_restore < dump < restore
+    assert "--globals-only" in lists[globals_dump]
+    dumped = lists[dump]
+    assert f"{dumped[dumped.index('-h') + 1]}:{dumped[dumped.index('-p') + 1]}" == _SRC
+    assert "-Fc" in dumped
+    restored = lists[restore]
+    assert f"{restored[restored.index('-h') + 1]}:{restored[restored.index('-p') + 1]}" == _DST
+    # Owners and grants kept: the target has every role the source has.
+    assert "--exit-on-error" in restored
+    assert "--no-owner" not in restored and "--no-acl" not in restored
+    uploads = [c for c in calls if isinstance(c, str) and c.startswith("gsutil")]
+    assert [re.sub(r"\d{8}T\d{6}Z", "T", u.split()[-1]) for u in uploads] == [
+        "gs://bkt/move/globals-T.sql",
+        "gs://bkt/move/provisa-T.dump",
+    ]
+    # control-db's own user exists on the target from its initialisation; every other role is made.
+    restored_globals = json.loads((tmp_path / "state.json").read_text())["sides"][_DST]["globals"]
+    assert "CREATE ROLE provisa;" not in restored_globals
+    assert "ALTER ROLE provisa WITH SUPERUSER;" in restored_globals
+    assert "CREATE ROLE role_root;" in restored_globals
     assert "provisa: 3 tables, row counts equal" in done.stdout
+
+
+def test_copy_refuses_a_target_that_already_holds_relations(tmp_path):
+    done, calls = _run_remote(tmp_path, "copy", _state(dst={"relations": {"provisa": 5}}))
+    assert done.returncode != 0
+    assert "is not empty (5 relations)" in done.stderr
+    assert not [c for c in calls if c[0] in ("pg_dump", "pg_dumpall", "pg_restore")]
+
+
+def test_copy_refuses_an_extension_the_target_does_not_have(tmp_path):
+    done, _ = _run_remote(tmp_path, "copy", _state(dst={"available": ["pg_trgm"]}))
+    assert done.returncode != 0
+    assert "does not have extension vector" in done.stderr
 
 
 def test_a_failed_restore_stops_before_the_comparison(tmp_path):
     done, calls = _run_remote(tmp_path, "copy", _state(fail_restore=True))
     assert done.returncode != 0
     assert "row counts equal" not in done.stdout
-    assert not [
-        c for c in calls if isinstance(c, list) and c[0] == "psql" and "query_to_xml" in c[-1]
-    ]
+    assert not [c for c in _psql(calls) if "query_to_xml" in c[-1]]
 
 
 def test_a_row_count_that_differs_after_the_restore_fails_the_move(tmp_path):
@@ -284,6 +425,14 @@ def test_a_row_count_that_differs_after_the_restore_fails_the_move(tmp_path):
     assert done.returncode != 0
     assert "provisa: rows differ" in done.stderr
     assert "-public.orgs\t3" in done.stderr and "+public.orgs\t2" in done.stderr
+
+
+def test_a_role_missing_after_the_restore_fails_the_move(tmp_path):
+    state = _state(dst={"roles": "provisa\tt\tt\tt\tt\tt\n"})
+    done, _ = _run_remote(tmp_path, "copy", state)
+    assert done.returncode != 0
+    assert "provisa: roles differ" in done.stderr
+    assert "-role_root" in done.stderr
 
 
 def test_every_database_beside_the_control_plane_is_created_and_moved(tmp_path):
@@ -296,30 +445,36 @@ def test_every_database_beside_the_control_plane_is_created_and_moved(tmp_path):
     )
     done, calls = _run_remote(tmp_path, "copy", state)
     assert done.returncode == 0, done.stderr
-    created = [
-        c for c in calls if isinstance(c, list) and c[0] == "psql" and "CREATE DATABASE" in c[-1]
-    ]
+    created = [c for c in _psql(calls) if "-c" in c and "CREATE DATABASE" in c[-1]]
     assert [c[-1] for c in created] == ['CREATE DATABASE "us_store"']
-    restored = [
-        c[c.index("-d") + 1]
-        for c in calls
-        if isinstance(c, list) and c[0] == "pg_restore" and "-h" in c
-    ]
+    restored = [c[c.index("-d") + 1] for c in calls if isinstance(c, list) and c[0] == "pg_restore"]
     assert restored == ["provisa", "us_store"]
+
+
+def test_abandon_removes_the_target_and_sets_its_data_aside(tmp_path):
+    node = _Node(tmp_path)
+    node.new.mkdir()
+    (node.new / "PG_VERSION").write_text("16\n")
+    done, calls = _run_remote(tmp_path, "abandon", _state(target_running=True), node)
+    assert done.returncode == 0, done.stderr
+    assert [c for c in calls if c[:3] == ["docker", "rm", "-f"]]
+    assert not node.new.exists()
+    aside = list(node.new.parent.glob("pgdata.failed-*"))
+    assert len(aside) == 1 and (aside[0] / "PG_VERSION").is_file()
+    # The old data is never touched.
+    assert (node.old / "PG_VERSION").is_file()
 
 
 # ── The part that drives the VMs ────────────────────────────────────────────────
 
 _DRIVER_FUNCTIONS = (
     "db_nodes",
+    "stop_stack",
     "start_stack",
     "on_exit",
-    "require_db_host",
-    "require_on_node",
-    "require_moved",
-    "point_at",
-    "signed_in",
-    "verify_signed_in_to",
+    "require_attached",
+    "require_control_db_data",
+    "kept_compose",
     "wake",
     "do_move",
     "do_rollback",
@@ -329,15 +484,14 @@ _DRIVER_FUNCTIONS = (
 def _run_move(
     tmp_path: Path,
     fail_phase: str = "",
-    api_host: str = _DST,
     entry: str = "do_move",
-    coordinator_db: str = "control-db",
-    sandbox_db: str = _SRC,
-    sandbox_api_host: str = _DST,
+    users: str = "https://www.googleapis.com/compute/v1/projects/p/zones/z/instances/provisa-saas-coordinator",
+    kept: str = "no",
+    data_after: str = _NEW,
 ) -> tuple[subprocess.CompletedProcess, list[str]]:
-    """``entry`` run with gcloud and ssh stubbed: the coordinator's provisa.env names
-    ``coordinator_db`` and its API signs in to ``api_host``, the sandbox VM's ``sandbox_db`` and
-    ``sandbox_api_host``."""
+    """``entry`` run with gcloud and ssh stubbed: the disk's users are ``users``, the pre-move
+    compose is kept on the node or not (``kept``), and control-db, once recreated, runs on
+    ``data_after`` (before any recreate, on the object-store disk)."""
     text = _SCRIPT.read_text()
     lib = _LIB.read_text()
     log = tmp_path / "log"
@@ -345,39 +499,50 @@ def _run_move(
     functions = "\n".join(_function(text, name) for name in _DRIVER_FUNCTIONS)
     harness = f"""
 set -Eeuo pipefail
+REPO={_REPO}
 STAGE={tmp_path}/stage; mkdir -p "$STAGE"
 NODE=provisa-saas-coordinator COORDINATOR=provisa-saas-coordinator SANDBOX_NODE=provisa-saas-sandbox
-ENV_FILE=/root/.provisa/provisa.env API_CONTAINER=compose-provisa-1
-{re.search(r"^SANDBOX_CONTAINER=.*$", text, re.M).group(0)}
-{re.search(r"^CONTROL_DB_YML=.*$", lib, re.M).group(0)}
-{re.search(r"^MOVED_EXT_DIR=.*$", text, re.M).group(0)}
-NODE_DB_HOST=control-db STOPPED="" SWITCHED="" CLOUDSQL_INSTANCE=provisa-saas-control-db
+{_assignment(lib, "CONTROL_DB_TEMPLATE")}
+{_assignment(lib, "CONTROL_DB_YML")}
+{_assignment(lib, "CONTROL_DB_DATA")}
+{_assignment(lib, "CONTROL_DB_DISK")}
+{_assignment(text, "OLD_DATA")}
+{_assignment(text, "MOVED_EXT_DIR")}
+{_assignment(text, "KEPT_COMPOSE")}
+{_assignment(text, "MOUNT_SCRIPT")}
+{_assignment(text, "TARGET_PORT")}
+STOPPED="" TARGET="" SWITCHED="" SRC="" DST=""
+if grep -q "{_NEW}" {tmp_path}/installed 2>/dev/null; then DATA={_NEW}; else DATA={_OLD}; fi
 say() {{ echo "$*" >> {log}; }}
-cloudsql_address() {{ echo {_DST}; }}
-node_vpc_address() {{ echo {_SRC}; }}
+node_vpc_address() {{ echo {_SRC.split(":")[0]}; }}
 sandbox_on_own_vm() {{ true; }}
 wake_and_hold() {{ say "wake $*"; }}
 release_awake() {{ :; }}
-recreate_control_db() {{ say "recreate control-db on $NODE"; }}
+recreate_control_db() {{
+  say "recreate control-db on $NODE"
+  if grep -q "{_NEW}" {tmp_path}/installed 2>/dev/null; then DATA={data_after}; else DATA={_OLD}; fi
+}}
 verify() {{ say verify; }}
 verify_api() {{ say verify_api; }}
-set_node_env() {{ say "env $NODE $1=$2"; }}
+gce_zonal() {{ say "gce $*"; echo "{users}"; }}
 on_coordinator() {{
   say "remote $1 $2 $3"
   [ "$1" != "{fail_phase}" ] || {{ echo "remote $1 failed" >&2; return 1; }}
 }}
+scp_node() {{
+  say "scp $NODE: $1 $2"
+  case "$1" in *docker-compose.control-db.yml) cp "$1" {tmp_path}/staged ;; esac
+}}
 ssh_node() {{
   say "ssh $NODE: ${{1//$'\\n'/ }}"
   case "$1" in
-    *CONFIG_DB_HOST*)
-      if [ "$NODE" = provisa-saas-coordinator ]; then echo {coordinator_db}; else echo {sandbox_db}; fi ;;
-    *"docker inspect"*)
-      if [ "$NODE" = provisa-saas-coordinator ]; then host={api_host}; else host={sandbox_api_host}; fi
-      echo "PLATFORM_DATABASE_URL=postgresql+asyncpg://provisa:pw@$host:5432/provisa" ;;
-    *"ls -1d"*) echo "/root/.provisa/control-db-moved/extension-20261218T170000Z" ;;
+    *"docker inspect"*) echo "$DATA" ;;
+    *"test -s $KEPT_COMPOSE"*) echo {kept} ;;
+    *"cp /tmp/docker-compose.control-db.yml"*) cp {tmp_path}/staged {tmp_path}/installed ;;
+    *"cp $KEPT_COMPOSE $CONTROL_DB_YML"*) echo old > {tmp_path}/installed ;;
   esac
 }}
-{_function(lib, "node_control_db_host")}
+{_function(lib, "render_control_db_compose")}
 {functions}
 trap on_exit EXIT
 {entry}
@@ -397,104 +562,123 @@ def test_the_move_checks_stops_copies_switches_then_starts(tmp_path):
     assert done.returncode == 0, done.stderr
     order = [
         _at(lines, "wake provisa-saas-coordinator provisa-saas-sandbox"),
+        _at(lines, "gce disks describe provisa-saas-control-db"),
         _at(lines, f"remote check {_SRC} {_DST}"),
         _at(lines, "ssh provisa-saas-coordinator: sudo systemctl stop provisa"),
         _at(lines, "ssh provisa-saas-sandbox: sudo systemctl stop provisa"),
         _at(lines, "recreate control-db on provisa-saas-coordinator"),
         _at(lines, f"remote quiet {_SRC} {_DST}"),
+        _at(lines, "control-db-mount.sh /tmp/provisa-control-db-mount.sh"),
+        _at(lines, "sudo bash /tmp/provisa-control-db-mount.sh"),
+        _at(lines, f"remote target-up {_SRC} {_DST}"),
         _at(lines, f"remote copy {_SRC} {_DST}"),
-        _at(lines, f"env provisa-saas-coordinator CONFIG_DB_HOST={_DST}"),
-        _at(lines, f"env provisa-saas-sandbox CONFIG_DB_HOST={_DST}"),
-        _at(lines, "/root/.provisa/control-db-moved/extension-"),
+        _at(lines, f"remote target-down {_SRC} {_DST}"),
+        _at(lines, "sudo cp /tmp/docker-compose.control-db.yml"),
         _at(lines, "ssh provisa-saas-coordinator: sudo systemctl start provisa"),
         _at(lines, "ssh provisa-saas-sandbox: sudo systemctl start provisa"),
         _at(lines, "verify"),
     ]
     assert order == sorted(order), lines
-    switch = lines[_at(lines, "/root/.provisa/control-db-moved/extension-")]
-    assert "sudo mv /root/.provisa/extensions/control-db " in switch
-    assert "label=com.docker.compose.service=control-db" in switch
-    assert "systemctl disable --now provisa-control-db-backup.timer" in switch
+    switch = lines[_at(lines, "sudo cp /tmp/docker-compose.control-db.yml")]
+    # The pre-move compose is kept for rollback before the new one is installed.
+    assert switch.index(
+        "sudo cp /root/.provisa/extensions/control-db/docker-compose.control-db.yml "
+        "/root/.provisa/control-db-moved/docker-compose.control-db.yml"
+    ) < switch.index("sudo cp /tmp/docker-compose.control-db.yml")
+    # What is installed is terraform's template: control-db's data on the disk.
+    assert f"- {_NEW}:/var/lib/postgresql/data" in (tmp_path / "installed").read_text()
+    # Recreated on the disk before the stack starts.
+    recreates = [i for i, line in enumerate(lines) if "recreate control-db" in line]
+    assert len(recreates) == 2 and recreates[1] > order[12], lines
 
 
-@pytest.mark.parametrize("phase", ["check", "quiet", "copy"])
-def test_a_failure_before_the_switch_starts_the_stack_again_on_control_db(tmp_path, phase):
+@pytest.mark.parametrize("phase", ["check", "quiet", "target-up", "copy", "target-down"])
+def test_a_failure_before_the_switch_starts_the_stack_again_on_the_object_store_disk(
+    tmp_path, phase
+):
     done, lines = _run_move(tmp_path, fail_phase=phase)
     assert done.returncode != 0
-    assert not [line for line in lines if line.startswith("env ")]
-    assert not [line for line in lines if "control-db-moved" in line]
+    assert not (tmp_path / "installed").exists()
     starts = [line for line in lines if "systemctl start provisa" in line]
+    abandons = [line for line in lines if line.startswith("remote abandon")]
     if phase == "check":
         # Nothing was stopped, so nothing is started.
         assert not starts and not [line for line in lines if "systemctl stop" in line]
+        assert not abandons
     else:
         assert len(starts) == 2, lines
-        assert "starting the stack again on control-db" in done.stderr
+        assert "starting the stack again on" in done.stderr
+        # Once the target was started, it is removed and its data set aside.
+        assert bool(abandons) == (phase not in ("quiet",)), lines
+        if abandons:
+            assert abandons[0] == f"remote abandon {_SRC} {_DST}"
+            assert _at(lines, "remote abandon") < _at(lines, "systemctl start provisa")
 
 
-def test_an_api_that_does_not_sign_in_to_cloud_sql_fails_the_move(tmp_path):
-    done, lines = _run_move(tmp_path, api_host="control-db")
+def test_a_control_db_that_does_not_come_up_on_the_disk_fails_the_move(tmp_path):
+    done, lines = _run_move(tmp_path, data_after=_OLD)
     assert done.returncode != 0
-    assert (
-        f"compose-provisa-1 on provisa-saas-coordinator does not sign in to {_DST}" in done.stderr
-    )
+    assert f"keeps its data in '{_OLD}', not {_NEW}" in done.stderr
     # Past the switch nothing is undone by itself: rollback is its own, explicit step.
-    assert len([line for line in lines if "systemctl start provisa" in line]) == 2
+    assert not [line for line in lines if "systemctl start provisa" in line]
+    assert not [line for line in lines if line.startswith("remote abandon")]
 
 
-def test_a_sandbox_tier_that_does_not_sign_in_to_cloud_sql_fails_the_move(tmp_path):
-    done, _ = _run_move(tmp_path, sandbox_api_host=_SRC)
+def test_a_disk_not_attached_to_the_coordinator_is_refused_before_anything_runs(tmp_path):
+    done, lines = _run_move(tmp_path, users="")
     assert done.returncode != 0
-    assert f"compose-provisa-sandbox-1 on provisa-saas-sandbox does not sign in to {_DST}" in (
-        done.stderr
-    )
-
-
-def test_a_node_already_moved_is_refused_by_the_move(tmp_path):
-    done, lines = _run_move(tmp_path, coordinator_db=_DST, sandbox_db=_DST)
-    assert done.returncode != 0
-    assert f"provisa-saas-coordinator's control DB is {_DST}, not control-db" in done.stderr
+    assert "provisa-saas-control-db is not attached to provisa-saas-coordinator" in done.stderr
     assert not [line for line in lines if line.startswith("remote ") or "systemctl" in line]
 
 
-def test_rollback_puts_both_vms_back_on_control_db(tmp_path):
-    done, lines = _run_move(
-        tmp_path,
-        entry="do_rollback",
-        coordinator_db=_DST,
-        sandbox_db=_DST,
-        api_host="control-db",
-        sandbox_api_host=_SRC,
-    )
+def test_a_move_already_made_is_refused(tmp_path):
+    done, lines = _run_move(tmp_path, kept="yes")
+    assert done.returncode != 0
+    assert "is there from an earlier move" in done.stderr
+    assert not [line for line in lines if line.startswith("remote ") or "systemctl" in line]
+
+
+def test_an_unanswered_kept_compose_check_is_refused(tmp_path):
+    done, lines = _run_move(tmp_path, kept="")
+    assert done.returncode != 0
+    assert "cannot tell whether" in done.stderr
+    assert not [line for line in lines if "systemctl" in line]
+
+
+def _rollback(tmp_path: Path, **kwargs) -> tuple[subprocess.CompletedProcess, list[str]]:
+    # A moved node: control-db runs on the disk until the rollback reinstalls the kept compose.
+    (tmp_path / "installed").write_text(f"- {_NEW}:/var/lib/postgresql/data\n")
+    return _run_move(tmp_path, entry="do_rollback", **kwargs)
+
+
+def test_rollback_puts_control_db_back_on_the_object_store_disk(tmp_path):
+    done, lines = _rollback(tmp_path, kept="yes")
     assert done.returncode == 0, done.stderr
     order = [
         _at(lines, "ssh provisa-saas-coordinator: sudo systemctl stop provisa"),
         _at(lines, "ssh provisa-saas-sandbox: sudo systemctl stop provisa"),
-        _at(
-            lines,
-            "sudo mv /root/.provisa/control-db-moved/extension-20261218T170000Z "
-            "/root/.provisa/extensions/control-db",
-        ),
-        _at(lines, "env provisa-saas-coordinator CONFIG_DB_HOST=control-db"),
-        _at(lines, f"env provisa-saas-sandbox CONFIG_DB_HOST={_SRC}"),
+        _at(lines, "sudo cp /root/.provisa/control-db-moved/docker-compose.control-db.yml"),
+        _at(lines, "recreate control-db on provisa-saas-coordinator"),
         _at(lines, "ssh provisa-saas-coordinator: sudo systemctl start provisa"),
         _at(lines, "ssh provisa-saas-sandbox: sudo systemctl start provisa"),
+        _at(lines, "verify"),
     ]
     assert order == sorted(order), lines
-    assert "systemctl enable --now provisa-control-db-backup.timer" in lines[order[2]]
+    restore = lines[order[2]]
+    # The disk's data is set aside, never deleted, so the next full boot refuses until a new move.
+    assert f"sudo mv {_NEW} {_NEW}.rolled-back-$stamp" in restore
+    assert (
+        "sudo mv /root/.provisa/control-db-moved/docker-compose.control-db.yml "
+        "/root/.provisa/control-db-moved/docker-compose.control-db.yml.rolled-back-$stamp"
+    ) in restore
+    assert "rm " not in restore
 
 
 def test_rollback_refuses_a_node_that_was_never_moved(tmp_path):
-    done, lines = _run_move(tmp_path, entry="do_rollback")
+    done, lines = _rollback(tmp_path, kept="no")
     assert done.returncode != 0
-    assert f"provisa-saas-coordinator's control DB is control-db, not {_DST}" in done.stderr
+    assert "nothing to roll back to" in done.stderr
     assert not [line for line in lines if "systemctl" in line]
-
-
-def test_a_node_already_moved_is_not_moved_again(tmp_path):
-    text = _SCRIPT.read_text()
-    assert "require_on_node" in _function(text, "do_move")
-    assert "require_moved" in _function(text, "do_rollback")
 
 
 @pytest.mark.parametrize("args", [[], ["rollback"], ["rollback", "--yes"], ["moov"]])
@@ -513,3 +697,10 @@ def test_usage_is_refused_before_anything_runs(args):
 def test_the_script_parses_and_is_executable():
     assert subprocess.run(["bash", "-n", str(_SCRIPT)], capture_output=True).returncode == 0
     assert os.access(_SCRIPT, os.X_OK)
+
+
+def test_the_target_runs_control_dbs_own_image():
+    """The second server is the image control-db runs (pgvector), read from terraform's template."""
+    on_coordinator = _function(_SCRIPT.read_text(), "on_coordinator")
+    assert "sed -n 's/^    image: //p' \"$REPO/$CONTROL_DB_TEMPLATE\"" in on_coordinator
+    assert re.search(r"^    image: pgvector/pgvector:pg16", _TEMPLATE.read_text(), re.M)

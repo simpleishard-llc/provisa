@@ -106,19 +106,8 @@ def test_terraform_writes_the_node_file_from_the_template_deploy_cloud_renders()
         '), "\\n")}'
     )
     assert _REPO / _assignment("CONTROL_DB_TEMPLATE") == _TEMPLATE
-    # One source: the compose is in the template only. The Cloud SQL control DB (REQ-2421) takes
-    # the same limit, read out of the template, never a number of its own.
-    main = (_TF / "main.tf").read_text()
-    assert {line.strip() for line in re.findall(r"^.*max_connections.*$", main, re.M)} == {
-        'name  = "max_connections"',
-        "value = local.control_db_max_connections",
-        "control_db_max_connections = regex(",
-        '"\\"max_connections=([0-9]+)\\"", file("${path.module}/control-db.compose.yml.tftpl")',
-    }
-    assert (
-        'regex(\n    "\\"max_connections=([0-9]+)\\"", '
-        'file("${path.module}/control-db.compose.yml.tftpl")\n  )[0]'
-    ) in main
+    # One source: the compose is in the template only.
+    assert "max_connections" not in (_TF / "main.tf").read_text()
     # Its size is test_sandbox_supervisor_deploy.py's to check (the tier's budget fits it).
     assert re.search(r'"max_connections=\d+"', _TEMPLATE.read_text())
 
@@ -196,10 +185,10 @@ def test_control_db_is_synced_after_every_push_and_just_before_the_one_restart(t
 
 
 def _push(
-    tmp_path: Path, node_sha: str, host: str = "control-db", installed: str = "yes"
+    tmp_path: Path, node_sha: str, moved: str = "yes"
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-    """push_control_db against a node whose provisa.env names ``host`` as its control DB, whose
-    file hashes to ``node_sha`` and is there or not (``installed``); what it ran there."""
+    """push_control_db against a node whose file hashes to ``node_sha`` and whose control DB is on
+    its disk or not (``moved``, REQ-2421); what it ran there."""
     log = tmp_path / "ssh.log"
     log.touch()
     stage = tmp_path / "stage"
@@ -212,18 +201,17 @@ NODE=provisa-saas-coordinator
 ENV_FILE=/root/.provisa/provisa.env
 CONTROL_DB_TEMPLATE={_assignment("CONTROL_DB_TEMPLATE")}
 CONTROL_DB_YML={_assignment("CONTROL_DB_YML")}
+CONTROL_DB_DATA={_assignment("CONTROL_DB_DATA")}
 PROVISA_BIN={_assignment("PROVISA_BIN")}
 node_vpc_address() {{ echo {_ADDRESS}; }}
 ssh_node() {{
   printf 'ssh %s\\n' "$1" >> {log}
   case "$1" in
     *shasum*) [ -z "{node_sha}" ] || echo "{node_sha}  file" ;;
-    *CONFIG_DB_HOST*) echo "{host}" ;;
-    *"test -e"*) echo "{installed}" ;;
+    *PG_VERSION*) echo "{moved}" ;;
   esac
 }}
 scp_node() {{ echo "scp $1 $2" >> {log}; }}
-{_function("node_control_db_host")}
 {_function("render_control_db_compose")}
 {_function("recreate_control_db")}
 {_function("push_control_db")}
@@ -286,32 +274,26 @@ def test_an_unreadable_node_file_aborts(tmp_path):
     assert not _recreates(lines)
 
 
-def test_a_node_whose_control_db_is_external_has_nothing_synced(tmp_path):
-    """REQ-2421: moved to Cloud SQL (scripts/move-control-db.sh), the node runs no control-db."""
-    done, lines = _push(tmp_path, "0" * 64, host="10.20.0.3", installed="no")
-    assert done.returncode == 0, done.stderr
-    assert "control-db compose: none; the control DB is external (10.20.0.3)" in done.stdout
+def test_a_node_whose_control_db_is_not_on_its_disk_is_refused(tmp_path):
+    """REQ-2421: the template keeps the data on the control DB's disk; a node not moved there yet
+    is never given a compose that would start control-db empty."""
+    done, lines = _push(tmp_path, "0" * 64, moved="no")
+    assert done.returncode != 0
+    assert "run scripts/move-control-db.sh move first" in done.stderr
+    assert "/var/lib/provisa-control-db/pgdata holds no database" in done.stderr
     assert not [line for line in lines if line.startswith("scp ")]
-    assert not [line for line in lines if "shasum" in line]
     assert not _recreates(lines)
 
 
-def test_an_external_control_db_beside_an_installed_control_db_compose_aborts(tmp_path):
-    done, lines = _push(tmp_path, "0" * 64, host="10.20.0.3", installed="yes")
+def test_an_unanswered_disk_check_aborts(tmp_path):
+    done, lines = _push(tmp_path, "0" * 64, moved="")
     assert done.returncode != 0
-    assert "a move left half done" in done.stderr
+    assert "cannot tell whether /var/lib/provisa-control-db/pgdata" in done.stderr
+    assert not [line for line in lines if line.startswith("scp ")]
     assert not _recreates(lines)
 
 
-def test_an_unanswered_installed_check_aborts(tmp_path):
-    done, lines = _push(tmp_path, "0" * 64, host="10.20.0.3", installed="")
-    assert done.returncode != 0
-    assert "cannot tell whether" in done.stderr
-    assert not _recreates(lines)
-
-
-def test_a_node_that_names_no_control_db_aborts(tmp_path):
-    done, lines = _push(tmp_path, "0" * 64, host="")
-    assert done.returncode != 0
-    assert "names no CONFIG_DB_HOST" in done.stderr
-    assert not _recreates(lines)
+def test_an_unchanged_file_needs_no_disk_check(tmp_path):
+    done, lines = _push(tmp_path, _want_sha(tmp_path), moved="")
+    assert done.returncode == 0, done.stderr
+    assert not [line for line in lines if "PG_VERSION" in line]

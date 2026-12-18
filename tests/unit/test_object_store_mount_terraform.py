@@ -39,11 +39,12 @@ def test_docker_waits_for_the_object_store_disk():
     assert "systemctl daemon-reload" in mount
 
 
-def test_the_warehouse_and_the_catalogs_database_are_on_that_disk():
+def test_the_warehouse_is_on_that_disk_and_the_catalogs_database_on_its_own():
+    """The catalog that names the warehouse's tables outlives the instance too, on the control
+    DB's own disk (REQ-2421, tests/unit/test_control_db_disk_terraform.py)."""
     assert "control-db.compose.yml.tftpl" in _local("control_db_setup")
-    assert (
-        "/var/lib/provisa-object-store/control-db:/var/lib/postgresql/data" in _CONTROL_DB_COMPOSE
-    )
+    assert "/var/lib/provisa-control-db/pgdata:/var/lib/postgresql/data" in _CONTROL_DB_COMPOSE
+    assert "/var/lib/provisa-object-store" not in _CONTROL_DB_COMPOSE
     assert "export PROVISA_OBJECT_STORE_DIR=/var/lib/provisa-object-store" in _local(
         "object_store_mount"
     )
@@ -52,7 +53,5 @@ def test_the_warehouse_and_the_catalogs_database_are_on_that_disk():
 def test_the_disk_is_mounted_before_the_control_db_is_set_up():
     coordinator = _MAIN[_MAIN.index('resource "google_compute_instance" "coordinator"') :]
     assert coordinator.index("${local.object_store_mount}") < coordinator.index(
-        "${local.control_db_node_setup}"
+        "${local.control_db_setup}"
     )
-    # control_db_setup itself, on the coordinator while the control DB is the node's own (REQ-2421).
-    assert 'control_db_node_setup = var.control_db == "node" ? local.control_db_setup : ""' in _MAIN

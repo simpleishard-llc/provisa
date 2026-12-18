@@ -14,7 +14,7 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ActionIcon, Alert, Badge, Group, Stack, Table, Text } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Group, Table, Text } from "@mantine/core";
 import { RefreshCw, TriangleAlert } from "lucide-react";
 import {
   removeLibraryCollection,
@@ -23,6 +23,7 @@ import {
 } from "../../api/referenceLibrary";
 import { CollapsibleItem, Collapsibles } from "../../components/collapsible/Collapsible";
 import { DetailFields } from "../../components/detail/DetailFields";
+import { PanelBody, PanelSection } from "../../components/list/PanelBody";
 import { PanelDelete } from "../../components/list/PanelDelete";
 import { PanelActions } from "../../components/list/SplitPane";
 import { Tip } from "../../components/Tip";
@@ -146,7 +147,7 @@ export function LibraryCollectionPanel({
   };
 
   return (
-    <Stack gap="sm" data-testid={`reflib-collection-detail-${c.id}`}>
+    <PanelBody data-testid={`reflib-collection-detail-${c.id}`}>
       {canEdit && (
         <PanelActions>
           <fieldset className="panel-action-set">
@@ -234,21 +235,23 @@ export function LibraryCollectionPanel({
         ]}
       />
       {report && report.skipped.length > 0 && (
-        <Stack gap={4} data-testid="reflib-collection-skipped">
-          <Text size="sm" fw={600}>
-            {t("referenceLibrary.skippedHeading")}
-          </Text>
-          {report.skipped.map((s) => (
-            <Text key={s.path} size="xs">
-              <Text span ff="monospace" size="xs">
-                {s.path}
+        <PanelSection
+          title={t("referenceLibrary.skippedHeading")}
+          data-testid="reflib-collection-skipped"
+        >
+          <div>
+            {report.skipped.map((s) => (
+              <Text key={s.path} size="xs">
+                <Text span ff="monospace" size="xs">
+                  {s.path}
+                </Text>
+                {": "}
+                {s.reason}
               </Text>
-              {": "}
-              {s.reason}
-            </Text>
-          ))}
-        </Stack>
+            ))}
+          </div>
+        </PanelSection>
       )}
-    </Stack>
+    </PanelBody>
   );
 }

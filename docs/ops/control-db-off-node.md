@@ -1,73 +1,84 @@
-# Moving the cloud control database to Cloud SQL
+# Moving the cloud control database to its own disk
 
-Requirement: REQ-2421. cloud.provisa.dev keeps its accounts, orgs and models in the control-plane database. Until
-this move it runs as the `control-db` container on the coordinator VM (`compose-control-db-1`,
-`pgvector/pgvector:pg16`), with its data on the coordinator's object-store disk. A blue/green
-release creates new coordinator and sandbox instances and tests them before the old ones stop, so
-both generations must reach the same database at the same time. This runbook moves the database to
-a Cloud SQL for PostgreSQL 16 instance once. Nothing in it runs without the maintainer's go.
+Requirement: REQ-2421. cloud.provisa.dev keeps its accounts, orgs and models in the control-plane
+database, the `control-db` container on the coordinator VM (`compose-control-db-1`,
+`pgvector/pgvector:pg16`). Until this move its data is in `/var/lib/provisa-object-store/control-db`,
+on the disk that also holds the MinIO warehouse. A blue/green release swaps the coordinator's
+instance, so the database gets a persistent disk of its own that can move from one instance to the
+next. The database stays a container on the coordinator; only where its files live changes. This
+runbook moves the data onto that disk once. Nothing in it runs without the maintainer's go.
 
-## Choice and cost
+## Cost
 
-Two ways off the node were compared. Prices are us-central1 on-demand list prices for the default
-sizes. Check them against the Cloud SQL and Compute Engine pricing pages before the apply.
+Prices are us-central1 list prices. Check them against the Compute Engine disk and snapshot pricing
+pages before the apply.
 
-| | Cloud SQL (chosen) | Regional persistent disk |
-|---|---|---|
-| What runs | `db-custom-2-13312` (2 vCPU, 13 GB), Enterprise edition, zonal, 20 GB SSD, backups and point-in-time recovery | control-db stays a container on the coordinator; its data moves to a regional pd-balanced disk |
-| Compute | about $127 a month (2 x $0.0413 + 13 x $0.0070 per hour, 730 hours) | none added: the coordinator's own |
-| Storage | about $3.40 a month (20 GB at $0.17) plus backups at $0.08 per GB-month | about $4 a month (20 GB at $0.20) |
-| Total | about $132 a month, billed whether the coordinator sleeps or not | about $4 a month |
-| Blue/green step 2 (test the new instances on live data before cutover) | yes: any number of VMs sign in at once | no: a regional disk attaches read-write to one instance at a time, so the new coordinator gets the data only after the old one has stopped |
-| Extensions | pgvector (`vector`), the one the control plane creates (`provisa/core/pgvector.py`), is available | the same image as today |
+| Item | Size | Price | Monthly |
+|---|---|---|---|
+| `provisa-saas-control-db`, pd-balanced | 10 GB (`control_db_disk_gb`) | $0.10 per GB-month | about $1.00 |
+| Snapshot for a release's test copy | the data on the disk, at most 10 GB | $0.05 per GB-month, regional | at most $0.50 a month while it exists; deleted at cutover |
+| Test copy made from the snapshot, pd-balanced | 10 GB | $0.10 per GB-month | about $0.0014 an hour while it exists; deleted at cutover |
 
-The regional disk is cheaper but cannot serve two coordinators at once, which is the reason the
-database is moving at all. Cloud SQL is the recommendation.
+The disk bills whether the coordinator runs or sleeps. A release holds the snapshot and the test copy
+for its test window only, a few hours, which comes to cents. Nothing else is added: no database
+server, no machine tier.
 
-The tier holds the 2,000 connections control-db is configured for: the sandbox tier's 1,728-connection
-budget plus the coordinator's processes, as `tests/unit/test_sandbox_supervisor_deploy.py` checks. The
-limit is read from `terraform/gcp-saas/control-db.compose.yml.tftpl`, so both sides use one number.
-Watch the instance's memory and connection graphs in the Cloud SQL console during a busy demo hour
-after the move. If the tier is too small, raise `cloudsql_tier`, which restarts the instance.
+pd-balanced gives 3,000 baseline IOPS at any size, which a database's small random reads and writes
+need; a 10 GB pd-standard disk gives tens. Grow the disk with `control_db_disk_gb` and `resize2fs` on
+the node if it fills. A disk is never shrunk.
 
 ## What terraform changes
 
-`terraform/gcp-saas` has a `control_db` variable, `"node"` by default.
-`control_db = "cloudsql"` makes these changes:
+`terraform/gcp-saas/main.tf` makes these changes:
 
-- creates `google_sql_database_instance.control[0]` (`provisa-saas-control-db`), its `provisa`
-  database and its `provisa` user, whose password is the control-db password
-  (`random_password.db`);
-- changes the coordinator's startup script: `CONFIG_DB_HOST` becomes the instance's private address
-  and `control_db_setup` (the control-db compose and its nightly `pg_dump` timer) is no longer
-  written;
-- changes the sandbox VM's startup script: `CONFIG_DB_HOST` becomes the same private address.
+- creates `google_compute_disk.control_db`, named `provisa-saas-control-db`, in the coordinator's
+  zone and protected by `prevent_destroy`;
+- attaches it to the coordinator under device name `provisa-control-db`. The google provider
+  attaches a disk to a running instance in place;
+- adds `control_db_mount` to the coordinator's startup script. It runs
+  `terraform/gcp-saas/control-db-mount.sh`, which formats the device only when it holds no
+  filesystem and mounts it at `/var/lib/provisa-control-db`;
+- changes `control_db_setup` and the control-db compose template so the data is in
+  `/var/lib/provisa-control-db/pgdata`.
 
-A startup script runs only at a VM's next full boot (stop and start). A suspend and resume does not
-run it. The apply restarts nothing, and the running stack keeps using control-db until the move
-switches it. The firewall rule that lets the engine pods reach control-db stays, because the pods
-use it until the switch.
+A startup script runs only at a VM's next full boot (stop and start); a suspend and resume does not
+run it. The apply restarts nothing, and control-db keeps running on the object-store disk until the
+move switches it.
+
+`control_db_setup` refuses a boot whose data is still in `/var/lib/provisa-object-store/control-db`
+while `/var/lib/provisa-control-db/pgdata` holds no database. It exits before it writes anything, so
+the compose already installed still names the old directory and `provisa.service` starts on it as
+before. control-db never starts empty on the new disk. The serial console shows the refusal.
+
+`scripts/deploy-cloud.sh` refuses the same node: `push_control_db` installs the new compose only on a
+node whose `/var/lib/provisa-control-db/pgdata` holds a database, and otherwise says to run the move.
+
+The sandbox VM is unchanged. It reaches control-db at the coordinator's VPC address, as do the
+engine pods.
 
 ## Steps
 
 All commands run from a checkout of the release being deployed, with `gcloud` signed in to the
-project.
+project. Run them in one sitting: the apply, the check and the move.
 
-1. Plan and read the plan. Only the additions and the two metadata changes above may appear:
+1. Plan and read the plan. Only the disk, the attachment and the coordinator's metadata change may
+   appear. The coordinator has to be running when the apply attaches the disk, so start it first if
+   it is suspended.
 
    ```bash
    cd terraform/gcp-saas
-   terraform plan -var control_db=cloudsql -out control-db.plan
+   terraform plan -out control-db.plan
    ```
 
-2. Apply it, and set `control_db = "cloudsql"` in the deployment's tfvars so later applies keep it:
+2. Apply it:
 
    ```bash
    terraform apply control-db.plan
    ```
 
-3. Check, at once. This reads both databases and changes nothing: the Cloud SQL database must be
-   empty and hold every extension control-db uses.
+3. Check. This reads and changes nothing. control-db must answer with its data on the object-store
+   disk, the installed compose must name that directory, the disk must be attached to the
+   coordinator and its device present, and the disk must hold no database yet.
 
    ```bash
    scripts/move-control-db.sh check
@@ -80,19 +91,23 @@ project.
    ```
 
    The script checks again and stops `provisa.service` on the coordinator and the sandbox VM. It
-   starts control-db alone and waits until no client is connected. Every database on it is dumped to
-   the object-store disk, copied to `gs://<project>-control-db-backups/move/` and restored into
-   Cloud SQL. Then every table's row count, every schema's objects and the extension list are read
-   on both sides and compared.
+   starts control-db alone and waits until no client is connected. It mounts the disk with
+   `control-db-mount.sh` and starts a second PostgreSQL, control-db's own image, with its data in
+   `/var/lib/provisa-control-db/pgdata`, listening on the coordinator's loopback (port 55432). The
+   roles (`pg_dumpall --globals-only`) and every database (`pg_dump -Fc`) are dumped to the
+   object-store disk, copied to `gs://<project>-control-db-backups/move/` and restored into the second
+   server with owners and grants. Then every table's row count, every schema's objects, the extension
+   list and the roles are read on both servers and compared.
 
-   When they match, the switch follows. `CONFIG_DB_HOST` names Cloud SQL on both VMs, the control-db
-   compose goes to `/root/.provisa/control-db-moved/`, and the control-db container and its backup
-   timer are removed. Both stacks start, and the script checks that the API signs in to Cloud SQL
-   and that the site and `/health` answer.
+   When they match, the second server is removed and the switch follows. The installed control-db
+   compose is kept at `/root/.provisa/control-db-moved/docker-compose.control-db.yml`, the compose
+   rendered from terraform's template replaces it, and control-db is recreated on the disk. The script
+   checks that control-db's data directory is the disk's, starts both stacks, and checks that the
+   site and `/health` answer.
 
-   A failure before the switch starts the stack again on control-db, unchanged. The Cloud SQL
-   database then holds a partial restore: drop and create it (step 7 of the recovery section) before
-   the next attempt.
+   A failure before the switch removes the second server, renames what it wrote to
+   `/var/lib/provisa-control-db/pgdata.failed-<time>` and starts the stack again on the object-store
+   disk, unchanged. Run `check` and `move` again once the cause is fixed.
 
 5. Verify by hand: sign in with an existing account, open its org, run a query, and walk the demos:
 
@@ -100,53 +115,49 @@ project.
    scripts/deploy-cloud.sh verify-demos
    ```
 
-## Rollback
+## Rollback of the move
 
-Within the rollback window, before anything else is deleted:
+Before the old data is deleted:
 
 ```bash
 scripts/move-control-db.sh rollback --discard-writes-since-move
-cd terraform/gcp-saas
-terraform apply -var control_db=node
 ```
 
-The first command puts control-db back on both VMs with the data it held when the move stopped the
-stack. Accounts, orgs and edits made on Cloud SQL since then are lost, which is what the flag says.
-The apply restores the node-mode startup scripts before any VM's next full boot. Cloud SQL's
-deletion protection keeps the instance.
+This stops both stacks, puts the kept compose back, renames the disk's data to
+`/var/lib/provisa-control-db/pgdata.rolled-back-<time>` and starts control-db on the object-store
+disk, with the data it held when the move stopped the stack. Accounts, orgs and edits made since the
+move are lost, which is what the flag says. Nothing is deleted. The coordinator's next full boot then
+refuses as described above until the move is run again, and so does a deploy's `push_control_db`.
 
-## A full boot between the apply and the move
+## Blue/green: the disk across a release
 
-If a VM was stopped and started after step 2 and before step 4, its startup script wrote Cloud SQL's
-address into `provisa.env`, and its app may have created tables in the empty Cloud SQL database.
-`check` then refuses, naming the VM whose control DB is not control-db, or the database that is not
-empty. To recover:
+A blue/green release handles the disk in three steps, each a shell function in
+`scripts/cloud-node-lib.sh`. Source the library to run one, as `scripts/deploy-cloud.sh` does.
 
-1. Point both VMs back at control-db (the sandbox VM reaches it at the coordinator's VPC address):
+1. `control_db_test_copy <new-coordinator>` snapshots `provisa-saas-control-db` (a regional
+   snapshot), makes a pd-balanced disk from it named `provisa-saas-control-db-test-<time>`, attaches
+   that disk to the new coordinator under device name `provisa-control-db` and prints its name.
+   Attach it before the new coordinator's first start: its startup script mounts the copy exactly as
+   it would mount the real disk. The new coordinator is tested on the rows as of the snapshot, while
+   the old one keeps serving. The snapshot is crash-consistent; PostgreSQL recovers it as it would
+   after a power loss.
+2. `control_db_cutover <old> <new> <copy>` stops the new coordinator and then the old one. It detaches
+   the disk from the old one and the copy from the new one, attaches the disk to the new one under the
+   same device name, and starts it. Then it deletes the copy and its snapshot and reads both back,
+   failing if either remains. The old instance stays, stopped, for the rollback window.
+3. `control_db_swap_back <new> <old>` is the rollback within the window: it stops the new coordinator,
+   moves the disk back to the old one and starts it. The disk goes back with every write the new
+   coordinator made since the cutover, so nothing is lost.
 
-   ```bash
-   . scripts/cloud-node-lib.sh   # in a shell with REPO and STAGE set, as deploy-cloud.sh sets them
-   NODE=provisa-saas-coordinator set_node_env CONFIG_DB_HOST control-db
-   NODE=provisa-saas-sandbox set_node_env CONFIG_DB_HOST "$(NODE=provisa-saas-coordinator node_vpc_address)"
-   ```
+Rows a tester wrote on the test copy never reach the real disk. The copy is deleted at cutover.
 
-2. Restart `provisa.service` on both VMs.
-3. Empty the Cloud SQL database by dropping and creating it:
-
-   ```bash
-   gcloud sql databases delete provisa --instance provisa-saas-control-db
-   gcloud sql databases create provisa --instance provisa-saas-control-db
-   ```
-
-4. Run `check` and `move` again.
-
-## After the rollback window
+## After the move is final
 
 These are follow-up jobs, each its own change:
 
-- delete control-db's data directory (`/var/lib/provisa-object-store/control-db`) and
-  `/root/.provisa/control-db-moved/` on the coordinator;
-- delete the dumps under `move/` in the backups bucket once a Cloud SQL backup has been restored
-  once as a test;
-- remove the `"node"` mode from `terraform/gcp-saas` (`control_db_setup`, the control-db firewall
-  rule, the nightly dump), from `scripts/deploy-cloud.sh` (`push_control_db`) and this script.
+- delete `/var/lib/provisa-object-store/control-db`, `/root/.provisa/control-db-moved/` and any
+  `pgdata.failed-*` directory on the coordinator;
+- delete the dumps under `move/` in the backups bucket once the nightly dump has been restored once as
+  a test;
+- remove the object-store refusal from `control_db_setup` and this script, once no coordinator holds
+  data in the old directory.

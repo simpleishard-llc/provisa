@@ -116,10 +116,7 @@ resource "google_compute_firewall" "minio_from_pods" {
 }
 
 # The engine pods dial the control-plane DB too (its self-catalog and the Iceberg JDBC
-# metastore), at the coordinator's VPC address control-db is published on. Kept with a Cloud SQL
-# control DB (var.control_db) too: the apply that creates the instance comes before the data move
-# (scripts/move-control-db.sh), and the pods dial control-db until the move switches the app; they
-# reach Cloud SQL's private address over the peering, which no tag-scoped rule governs.
+# metastore), at the coordinator's VPC address control-db is published on.
 resource "google_compute_firewall" "control_db_from_pods" {
   name    = "provisa-saas-allow-control-db-from-pods"
   network = google_compute_network.main.name
@@ -170,77 +167,9 @@ resource "google_service_networking_connection" "psa" {
   reserved_peering_ranges = [google_compute_global_address.psa.name]
 }
 
-# ── Control-plane DB on Cloud SQL (var.control_db = "cloudsql", REQ-2421) ────────
-# Off the coordinator, so accounts and orgs outlive its instance: a blue/green release's new
-# coordinator and sandbox VM sign in to this same database on its private address before the old
-# ones stop. PostgreSQL 16 as control-db runs it; the control plane creates the one extension it
-# needs, pgvector (provisa/core/pgvector.py), which Cloud SQL ships. ZONAL, in the coordinator's
-# zone: the coordinator is zonal too, so a regional pair would survive a zone outage the app does
-# not. Backups and point-in-time recovery replace control_db_setup's nightly pg_dump.
-resource "google_sql_database_instance" "control" {
-  count               = var.control_db == "cloudsql" ? 1 : 0
-  name                = "provisa-saas-control-db"
-  region              = var.region
-  database_version    = "POSTGRES_16"
-  deletion_protection = true
-
-  depends_on = [google_service_networking_connection.psa]
-
-  settings {
-    # A new PostgreSQL 16 instance defaults to Enterprise Plus, whose smallest machine bills
-    # several times this tier; the edition is stated, not left to the API's default.
-    edition           = "ENTERPRISE"
-    tier              = var.cloudsql_tier
-    availability_type = "ZONAL"
-    disk_type         = "PD_SSD"
-    disk_size         = var.cloudsql_disk_gb
-    disk_autoresize   = true
-    user_labels       = local.all_labels
-
-    location_preference {
-      zone = var.zone
-    }
-
-    ip_configuration {
-      ipv4_enabled    = false
-      private_network = google_compute_network.main.id
-    }
-
-    backup_configuration {
-      enabled                        = true
-      point_in_time_recovery_enabled = true
-      start_time                     = "08:00"
-      backup_retention_settings {
-        retained_backups = 30
-      }
-    }
-
-    # The limit control-db runs with, read from its template: one number, which
-    # tests/unit/test_sandbox_supervisor_deploy.py holds the sandbox tier's budget under.
-    database_flags {
-      name  = "max_connections"
-      value = local.control_db_max_connections
-    }
-  }
-}
-
-resource "google_sql_database" "control" {
-  count    = var.control_db == "cloudsql" ? 1 : 0
-  name     = local.control_db_name
-  instance = google_sql_database_instance.control[0].name
-}
-
-resource "google_sql_user" "control" {
-  count    = var.control_db == "cloudsql" ? 1 : 0
-  name     = local.control_db_user
-  instance = google_sql_database_instance.control[0].name
-  password = random_password.db.result
-}
-
 # ── Control-plane DB password ───────────────────────────────────────────────────
-# The control-db service's (control_db_setup) or the Cloud SQL user's (var.control_db); it is
-# never printed and lives only in the nodes' provisa.env. One password for both, so the data move
-# (scripts/move-control-db.sh) signs in to either side with the node's own CONFIG_DB_PASSWORD.
+# The control-db service's (control_db_setup); it is never printed and lives only in the
+# node's provisa.env.
 
 resource "random_password" "db" {
   length  = 32
@@ -406,7 +335,7 @@ locals {
 
   external_db_exports = <<-SHELL
     export PROVISA_EXTERNAL_CONTROL_DB=1
-    export CONFIG_DB_HOST="${local.control_db_host}"
+    export CONFIG_DB_HOST=control-db
     export CONFIG_DB_PORT=5432
     export CONFIG_DB_NAME="${local.control_db_name}"
     export CONFIG_DB_USER="${local.control_db_user}"
@@ -416,26 +345,27 @@ locals {
   control_db_name = "provisa"
   control_db_user = "provisa"
 
-  # Where the coordinator's containers reach the control DB: the control-db service by its compose
-  # name, or the Cloud SQL instance at its private address. control_db_vpc_host is where another
-  # VM reaches it (sandbox.tf): the coordinator's VPC address control-db is published on, or the
-  # same private address.
-  control_db_host     = var.control_db == "cloudsql" ? google_sql_database_instance.control[0].private_ip_address : "control-db"
-  control_db_vpc_host = var.control_db == "cloudsql" ? google_sql_database_instance.control[0].private_ip_address : google_compute_address.coordinator_internal.address
-  control_db_max_connections = regex(
-    "\"max_connections=([0-9]+)\"", file("${path.module}/control-db.compose.yml.tftpl")
-  )[0]
-  # control_db_setup on the coordinator only while the control DB is the node's own.
-  control_db_node_setup = var.control_db == "node" ? local.control_db_setup : ""
+  # REQ-2421: the control DB's disk (google_compute_disk.control_db) mounted, from the one script
+  # scripts/move-control-db.sh also runs on the node.
+  control_db_mount = file("${path.module}/control-db-mount.sh")
 
-  # The control-plane Postgres runs on this node, on the object-store disk (which survives an
-  # instance replacement), published only on the node's VPC address, for the engine pods
-  # (control_db_from_pods), which the app names to the engine. It is an
-  # extension compose file, which scripts/provisa layers onto the control-plane base. A nightly
-  # pg_dump goes to the backups bucket; Persistent= runs a night the node slept through at its
-  # next boot. Runs after object_store_mount.
+  # The control-plane Postgres runs on this node, its data on a disk of its own
+  # (google_compute_disk.control_db, REQ-2421) that outlives the instance and moves to the next
+  # one, published only on the node's VPC address, for the engine pods (control_db_from_pods),
+  # which the app names to the engine. It is an extension compose file, which scripts/provisa
+  # layers onto the control-plane base. A nightly pg_dump goes to the backups bucket; Persistent=
+  # runs a night the node slept through at its next boot. Runs after control_db_mount.
+  #
+  # Until scripts/move-control-db.sh has moved it, the data of a coordinator built before the disk
+  # is on the object-store disk (/var/lib/provisa-object-store/control-db). Such a boot is refused
+  # before anything is written: the compose already installed still names the old directory, so
+  # provisa.service starts on it as before, and control-db never starts empty on the new disk.
   control_db_setup = <<-SHELL
-    mkdir -p /var/lib/provisa-object-store/control-db /root/.provisa/extensions/control-db
+    if [ -s /var/lib/provisa-object-store/control-db/PG_VERSION ] && [ ! -s /var/lib/provisa-control-db/pgdata/PG_VERSION ]; then
+      echo "the control DB is still on the object-store disk: run scripts/move-control-db.sh move (docs/ops/control-db-off-node.md)" >&2
+      exit 1
+    fi
+    mkdir -p /var/lib/provisa-control-db/pgdata /root/.provisa/extensions/control-db
     cat > /root/.provisa/extensions/control-db/docker-compose.control-db.yml <<'YAML'
     ${trimsuffix(templatefile("${path.module}/control-db.compose.yml.tftpl", { coordinator_internal_address = google_compute_address.coordinator_internal.address }), "\n")}
     YAML
@@ -551,9 +481,8 @@ locals {
 # Runs the Provisa API, the UI, and the in-process protocol listeners, and NOTHING
 # of the query engine: every coordinator is a pod on the GKE cluster (REQ-1451), so
 # this VM's role is `control-plane` rather than the Trino-bearing `primary`. The
-# control-plane DB is the control-db service on this VM (control_db_setup) or, with
-# control_db = "cloudsql", a Cloud SQL instance; redis/minio ride this VM at low scale (see the
-# plan doc's service-placement table).
+# control-plane DB is the control-db service on this VM (control_db_setup); redis/minio
+# ride this VM at low scale (see the plan doc's service-placement table).
 #
 # The resource keeps its `coordinator` name: it is the same instance, and renaming
 # it would destroy and recreate the live control plane for a label.
@@ -576,7 +505,8 @@ resource "google_compute_address" "coordinator_internal" {
 }
 
 # The object store's data, on a disk with its own lifetime. The Iceberg metastore for the
-# `otel` catalog is a table in the control-plane DB, which this disk also holds. The
+# `otel` catalog is a table in the control-plane DB, whose own disk (control_db) outlives the
+# instance too. The
 # warehouse it points at was once a docker named volume on the boot disk, which did not
 # outlive the instance: after
 # the instance was replaced, every iceberg_tables row named a metadata object that no longer
@@ -597,8 +527,28 @@ resource "google_compute_disk" "coordinator_data" {
   }
 }
 
+# The control-plane DB's data, on a disk of its own (REQ-2421), so accounts and orgs outlive the
+# coordinator's instance. A blue/green release tests its new coordinator on a copy made from a
+# snapshot of this disk (rows as of the snapshot); at cutover the old instance stops and this disk
+# is detached from it and attached to the new one, which starts on it; rollback moves it back
+# (scripts/cloud-node-lib.sh, docs/ops/control-db-off-node.md). Zonal, in the coordinator's zone:
+# a disk attaches only to an instance in its own zone.
+resource "google_compute_disk" "control_db" {
+  name   = "provisa-saas-control-db"
+  zone   = var.zone
+  size   = var.control_db_disk_gb
+  labels = local.all_labels
+  # pd-balanced: a database's small random reads and writes, at 3,000 baseline IOPS for any size,
+  # where pd-standard gives a 10 GB disk tens. Billed whether the coordinator runs or sleeps.
+  type = "pd-balanced"
+  # Every account, org and model is on it.
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 # The control-plane DB's nightly dumps (control_db_setup), kept 30 days. A dump outside
-# nightly/ (the final Cloud SQL dump) is kept until it is removed by hand.
+# nightly/ (the move's, under move/: scripts/move-control-db.sh) is kept until it is removed by hand.
 resource "google_storage_bucket" "control_db_backups" {
   name                        = "${var.project}-control-db-backups"
   location                    = var.region
@@ -653,6 +603,13 @@ resource "google_compute_instance" "coordinator" {
     device_name = "provisa-object-store"
   }
 
+  # The control DB's data (REQ-2421). A blue/green cutover moves this disk to the new coordinator
+  # under the same device name (scripts/cloud-node-lib.sh control_db_cutover).
+  attached_disk {
+    source      = google_compute_disk.control_db.id
+    device_name = "provisa-control-db"
+  }
+
   network_interface {
     subnetwork = google_compute_subnetwork.nodes.id
     network_ip = google_compute_address.coordinator_internal.address
@@ -690,7 +647,8 @@ resource "google_compute_instance" "coordinator" {
       ${local.store_credential_exports}
       ${local.engine_cluster_exports}
       ${local.object_store_mount}
-      ${local.control_db_node_setup}
+      ${local.control_db_mount}
+      ${local.control_db_setup}
       ${local.coordinator_sandbox_exports}
       /opt/Provisa.AppImage \
         --non-interactive \

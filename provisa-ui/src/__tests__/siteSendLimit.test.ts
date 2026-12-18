@@ -15,7 +15,7 @@
 // and a request over a limit saves nothing and sends nothing.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { siteDb, d1, formPost, type Db } from "../test-utils/siteD1";
+import { siteDb, d1, formPost, siteverify, type Db, type SiteverifyCall } from "../test-utils/siteD1";
 
 import { onRequestPost as subscribe } from "../../../site/functions/api/subscribe.js";
 import { onRequestPost as register } from "../../../site/functions/api/register.js";
@@ -25,6 +25,7 @@ import { PER_IP_PER_HOUR, PER_ADDRESS_PER_DAY } from "../../../site/functions/_l
 let db: Db;
 let env: Record<string, unknown>;
 let mailed: string[];
+let verified: SiteverifyCall[];
 
 type Handler = typeof register;
 
@@ -41,8 +42,16 @@ function count(sql: string): number {
 beforeEach(() => {
   db = siteDb();
   mailed = [];
-  env = { DB: d1(db), RESEND_API_KEY: "re_test", SALES_INBOX: "sales@example.test" };
-  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+  verified = [];
+  env = {
+    DB: d1(db),
+    RESEND_API_KEY: "re_test",
+    SALES_INBOX: "sales@example.test",
+    TURNSTILE_SECRET_KEY: "turnstile-secret-test",
+  };
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const check = siteverify(verified, url, init);
+    if (check) return check;
     mailed.push(JSON.parse(String(init.body)).to[0]);
     return new Response(JSON.stringify({ id: "e1" }), { status: 200 });
   });
@@ -97,6 +106,17 @@ describe("form mail limits", () => {
     expect(res.status).toBe(429);
     expect(mailed.length).toBe(before);
     expect(count("SELECT count(*) AS n FROM license_registrations")).toBe(0);
+  });
+
+  it("mails an email address at most one confirmation in 24 hours", async () => {
+    expect((await send(subscribe, signup("ada@example.com"), "203.0.113.1")).status).toBe(200);
+    const again = await send(subscribe, signup("ada@example.com", "Bob"), "203.0.113.2");
+    expect(again.status).toBe(429);
+    expect(mailed).toEqual(["ada@example.com"]);
+    expect(count("SELECT count(*) AS n FROM release_signups WHERE name = 'Bob'")).toBe(0);
+
+    db.prepare("UPDATE form_sends SET at = datetime('now', '-25 hours')").run();
+    expect((await send(subscribe, signup("ada@example.com"), "203.0.113.3")).status).toBe(200);
   });
 
   it("refuses a request that did not come through Cloudflare and sends nothing", async () => {

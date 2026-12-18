@@ -61,7 +61,12 @@ from typing import TYPE_CHECKING
 
 import sqlglot.expressions as exp
 
-from provisa.compiler.cte_utils import folded_identifier, registered_spelling
+from provisa.compiler.cte_utils import (
+    folded_identifier,
+    registered_spelling,
+    relation_named,
+    relations_of,
+)
 from provisa.compiler.definitions import NotAvailableHere
 
 from provisa.compiler.rls import (
@@ -654,6 +659,62 @@ def _supplied(value: exp.Expression, params: list | None) -> exp.Expression | No
     return None
 
 
+#: REQ-039: the name a rule's references to its target are qualified by while it is bound, and
+#: what each relation of the rule's own is read by (numbered). Both begin with the reserved
+#: prefix, which no statement's text and no rule's may carry (REQ-266), so the client can neither
+#: choose nor shadow them.
+TARGET = "_provisa_target"
+RULE_RELATION = "_provisa_rule"
+
+
+def _own_relations_reserved(rule: Rule) -> Rule:  # REQ-039
+    """A copy of ``rule`` with every relation of its own -- each FROM and JOIN item of a query
+    in it -- read under a reserved name of its own, and each column that names one requalified to
+    it. Nothing the rule reads then answers to a name a client's statement may give the target, so
+    the rule's references to its row bind to the row under whatever alias the client chose."""
+    rule = rule.copy()
+    columns = [(column, relation_named(column)) for column in rule.find_all(exp.Column)]
+    reserved: dict[int, str] = {}
+    for query in rule.find_all(exp.Select):
+        for item in relations_of(query):
+            if id(item) in reserved:
+                continue
+            name = f"{RULE_RELATION}_{len(reserved)}"
+            reserved[id(item)] = name
+            alias = item.args.get("alias")
+            if isinstance(alias, exp.TableAlias):
+                alias.set("this", exp.to_identifier(name, quoted=True))
+            else:
+                item.set("alias", exp.TableAlias(this=exp.to_identifier(name, quoted=True)))
+    for column, relation in columns:
+        if relation is not None and id(relation) in reserved:
+            column.set("table", exp.to_identifier(reserved[id(relation)], quoted=True))
+            column.set("db", None)
+            column.set("catalog", None)
+    return rule
+
+
+def over_target(
+    gov: "GovernanceContext", table_id: int, rule: Rule, table: exp.Table
+) -> Rule:  # REQ-039, REQ-1676, REQ-2188
+    """``rule``, a row rule on ``table_id``, bound to the row of the write's target ``table``: its
+    references to its row -- bare, or qualified by a name the table goes by -- read the target
+    under the alias the statement gives it, and every relation of the rule's own is read under a
+    reserved name (:func:`_own_relations_reserved`). The rule is bound as a read's is
+    (``stage2._own_rule``), under :data:`TARGET`, which nothing the client writes can name; a
+    reference the rule makes to the client's own alias is no reference to its row, and is refused
+    by name (``RuleNameUnanswered``). Only then do the row's references take the target's alias."""
+    from provisa.compiler.stage2 import _alias_for, _own_rule  # noqa: PLC0415
+
+    bound = _own_rule(gov, table_id, _own_relations_reserved(rule), TARGET)
+    alias = _alias_for(table)
+    for column in bound.find_all(exp.Column):
+        qualifier = column.args.get("table")
+        if isinstance(qualifier, exp.Identifier) and qualifier.name == TARGET:
+            column.set("table", exp.to_identifier(alias, quoted=True))
+    return bound
+
+
 def _deletes(when: exp.When) -> bool:
     """Whether a MERGE's WHEN is THEN DELETE: SQLGlot holds the action as the word it reads."""
     then = when.args["then"]
@@ -679,13 +740,9 @@ def _narrow_merge_deletes(
     statement's WHERE is (REQ-2001, REQ-2188, REQ-039): the delete grant's rows, the role's read
     row rule and its D rule join the clause's condition over the target row. A rule that reads
     another table cannot stand in a WHEN condition and is refused by name."""
-    from provisa.compiler.rls import qualified_filter  # noqa: PLC0415
-    from provisa.compiler.stage2 import _alias_for  # noqa: PLC0415
-
     grant = _grant(gov, table_id, name, "delete")
     rows = _predicate(gov, table_id, grant.get("rows"))
     rule = _rule(gov, table_id, "delete")
-    column_types = dict(gov.all_columns.get(table_id, []))
     narrowing = []
     for predicate in dict.fromkeys((rows, gov.rls_rules.get(table_id), rule)):
         if _every_row(predicate):
@@ -698,7 +755,7 @@ def _narrow_merge_deletes(
                 f"({predicate.sql(dialect='postgres')}) reads another table, which a MERGE's "
                 "WHEN condition cannot. Use DELETE, which applies it."
             )
-        touched = qualified_filter(predicate, _alias_for(table), column_types)
+        touched = over_target(gov, table_id, predicate, table)
         for column in touched.find_all(exp.Column):
             column.meta[ADMITTED] = True
         narrowing.append(exp.paren(touched))
@@ -902,9 +959,6 @@ def admit_write(
             )
         return tree
 
-    from provisa.compiler.rls import qualified_filter  # noqa: PLC0415
-    from provisa.compiler.stage2 import _alias_for, rule_in_full  # noqa: PLC0415
-
     assert isinstance(tree, (exp.Update, exp.Delete))
     operation = "update" if isinstance(tree, exp.Update) else "delete"
     grant = _grant(gov, table_id, name, operation)
@@ -920,7 +974,6 @@ def admit_write(
                 tree, gov, table_id, name, check, session_vars, params, _label(grant, "check")
             )
     rows = _predicate(gov, table_id, grant.get("rows"))
-    column_types = dict(gov.all_columns.get(table_id, []))
     # REQ-039: a write reaches only rows the role may both read and write -- the role's read row
     # rule beside the grant's rows (the same rule when the grant states none) and its U or D rule,
     # so nothing is changed blind and the affected-row count reveals no row outside the read rule.
@@ -929,6 +982,6 @@ def admit_write(
         if _every_row(predicate):
             continue
         assert predicate is not None
-        touched = qualified_filter(rule_in_full(predicate, gov), _alias_for(table), column_types)
+        touched = over_target(gov, table_id, predicate, table)
         tree = tree.where(exp.paren(touched), append=True)
     return tree

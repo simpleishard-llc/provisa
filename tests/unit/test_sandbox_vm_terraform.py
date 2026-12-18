@@ -24,8 +24,7 @@ def test_the_sandbox_vm_runs_the_tier_alone_against_the_coordinator():
     sandbox = (_TF / "sandbox.tf").read_text()
     for line in (
         "export COMPOSE_PROFILES=sandbox",
-        # control-db at the coordinator's VPC address, or Cloud SQL's private one (REQ-2421).
-        'export CONFIG_DB_HOST="${local.control_db_vpc_host}"',
+        'export CONFIG_DB_HOST="${local.coordinator_ip}"',
         'export PROVISA_REDIS_HOST="${local.coordinator_ip}"',
         'export PROVISA_MINIO_HOST="${local.coordinator_ip}"',
         'export PROVISA_SANDBOX_PUBLISH="${var.sandbox_internal_ip}:8000"',
@@ -40,6 +39,8 @@ def test_the_sandbox_vm_runs_the_tier_alone_against_the_coordinator():
     # The VM's own control plane is not set up there: no database, no object-store disk.
     startup = sandbox[sandbox.index('resource "google_compute_instance" "sandbox"') :]
     assert "control_db_setup" not in startup and "object_store_mount" not in startup
+    # Nor the control DB's disk (REQ-2421): the tier reaches control-db on the coordinator.
+    assert "control_db_mount" not in startup and "google_compute_disk.control_db" not in startup
     assert "desired_status = null" in startup
 
 

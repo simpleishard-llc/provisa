@@ -20,7 +20,7 @@ import path from "node:path";
 
 import { onRequestPost as contact } from "../../../site/functions/api/contact.js";
 
-import { siteDb, d1, formPost, type Db } from "../test-utils/siteD1";
+import { siteDb, d1, formPost, siteverify, type Db, type SiteverifyCall } from "../test-utils/siteD1";
 
 const SITE = path.resolve(__dirname, "../../../site");
 const INBOX = "sales-inbox@example.test";
@@ -38,6 +38,7 @@ let sent: Sent[];
 let failEmail: boolean;
 let env: Record<string, unknown>;
 let db: Db;
+const verified: SiteverifyCall[] = [];
 
 const ENQUIRY = {
   name: "Ada Lovelace",
@@ -54,8 +55,10 @@ beforeEach(() => {
   sent = [];
   failEmail = false;
   db = siteDb();
-  env = { DB: d1(db), RESEND_API_KEY: "re_test", SALES_INBOX: INBOX };
+  env = { DB: d1(db), RESEND_API_KEY: "re_test", SALES_INBOX: INBOX, TURNSTILE_SECRET_KEY: "turnstile-secret-test" };
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const check = siteverify(verified, url, init);
+    if (check) return check;
     expect(new URL(url).pathname).toBe("/emails");
     if (failEmail) return new Response(JSON.stringify({ message: "down" }), { status: 500 });
     sent.push(JSON.parse(String(init.body)));

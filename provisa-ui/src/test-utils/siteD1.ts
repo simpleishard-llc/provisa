@@ -51,11 +51,45 @@ export function d1(db: Db) {
   };
 }
 
-// Cloudflare sets CF-Connecting-IP on every request it forwards to a Pages Function.
+// The Turnstile token the siteverify stub accepts; any other token fails the check.
+export const TURNSTILE_PASS = "turnstile-pass";
+export const SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+
+// Cloudflare sets CF-Connecting-IP on every request it forwards to a Pages Function. A form body
+// carries the visitor's Turnstile token as `turnstile`; one that names no `turnstile` key gets the
+// passing token, as the page's solved widget would give it.
 export function formPost(url: string, body: unknown, ip = "198.51.100.7"): Request {
+  const payload =
+    body !== null && typeof body === "object" && !("turnstile" in body)
+      ? { ...body, turnstile: TURNSTILE_PASS }
+      : body;
   return new Request(url, {
     method: "POST",
     headers: { "CF-Connecting-IP": ip },
-    body: typeof body === "string" ? body : JSON.stringify(body),
+    body: typeof payload === "string" ? payload : JSON.stringify(payload),
   });
+}
+
+export interface SiteverifyCall {
+  secret: string | null;
+  response: string | null;
+  remoteip: string | null;
+}
+
+// Turnstile's siteverify endpoint: answers success for TURNSTILE_PASS. Returns null for any other
+// URL so a test's fetch stub can hand the request on to its mail stub.
+export function siteverify(calls: SiteverifyCall[], url: string, init: RequestInit): Response | null {
+  if (url !== SITEVERIFY_URL) return null;
+  const form = init.body as FormData;
+  const call = {
+    secret: form.get("secret") as string | null,
+    response: form.get("response") as string | null,
+    remoteip: form.get("remoteip") as string | null,
+  };
+  calls.push(call);
+  const success = call.response === TURNSTILE_PASS;
+  return new Response(
+    JSON.stringify(success ? { success } : { success, "error-codes": ["invalid-input-response"] }),
+    { status: 200 },
+  );
 }

@@ -17,16 +17,68 @@ PROJECT="${PROJECT:-provisa-test-473}"
 CONTAINERS="${CONTAINERS:-compose-provisa-1 compose-provisa-ui-1 compose-provisa-sandbox-1}"
 SITE="${SITE:-https://cloud.provisa.dev}"
 # The control plane is the control-db service on the coordinator (terraform/gcp-saas/main.tf,
-# control_db_setup), or an external database at the address CONFIG_DB_HOST names (REQ-2421,
-# terraform's control_db). No app container is a psql client, so SQL runs in a throwaway container
-# joined to the app's own network, which reaches either.
+# control_db_setup). No app container is a psql client, so SQL runs in a throwaway container joined
+# to the app's own network, which is the network control-db answers on.
 SQL_IMAGE="${SQL_IMAGE:-postgres:16}"
 API_CONTAINER="${API_CONTAINER:-compose-provisa-1}"
 
-ssh_node() { gcloud compute ssh "$NODE" --zone "$ZONE" --project "$PROJECT" --ssh-flag="-o ConnectTimeout=20" --ssh-flag="-o ServerAliveInterval=15" --ssh-flag="-o ServerAliveCountMax=3" --command "$1"; }
+ssh_node() { remote_retry "ssh $NODE" gcloud compute ssh "$NODE" --zone "$ZONE" --project "$PROJECT" --ssh-flag="-o ConnectTimeout=20" --ssh-flag="-o ServerAliveInterval=15" --ssh-flag="-o ServerAliveCountMax=3" --command "$1"; }
 # scp's options go by --scp-flag: `gcloud compute scp` hands an --ssh-flag to scp as it is, which
 # refuses it as an illegal option.
-scp_node() { gcloud compute scp --scp-flag="-o ConnectTimeout=20" --scp-flag="-o ServerAliveInterval=15" --scp-flag="-o ServerAliveCountMax=3" "$1" "$NODE:$2" --zone "$ZONE" --project "$PROJECT"; }
+scp_node() { remote_retry "scp to $NODE" gcloud compute scp --scp-flag="-o ConnectTimeout=20" --scp-flag="-o ServerAliveInterval=15" --scp-flag="-o ServerAliveCountMax=3" "$1" "$NODE:$2" --zone "$ZONE" --project "$PROJECT"; }
+
+# A remote call that failed before it reached the node, retried: on a slow network the 518 patch
+# deploy of 2026-12-18 ended on an IAP ssh that never connected (exit 255) and on a gcloud API call
+# that timed out (ReadTimeout), each after ~20 minutes of builds and pushes. Only a failure that
+# says the command never ran is retried: gcloud's ReadTimeout (its API call, before any ssh), and an
+# ssh exit 255 whose error is the connection's own (refused, timed out, closed during the key
+# exchange, IAP 4003/4033). A session that dropped part way (client_loop, "closed by remote host",
+# "server not responding") may have run its command, and is not run again. Each failed attempt is
+# printed with its count, the last one too; nothing is retried silently. REMOTE_STDIN, when set,
+# names the file each attempt reads its standard input from (set_node_env's value).
+REMOTE_ATTEMPTS="${REMOTE_ATTEMPTS:-4}"
+REMOTE_RETRY_WAIT="${REMOTE_RETRY_WAIT:-10}"
+
+# Whether the failure with exit status $1 and the error text in file $2 is one remote_retry retries.
+transient_remote_error() {
+  grep -qE 'ReadTimeout|Read timed out' "$2" && return 0
+  [ "$1" = 255 ] || return 1
+  grep -qE 'client_loop|closed by remote host|server not responding' "$2" && return 1
+  grep -qE "Connection timed out|Operation timed out|Connection refused|Connection closed by|kex_exchange_identification|banner exchange|No route to host|failed to connect to backend|\[4003|\[4033" "$2"
+}
+
+# Runs "$@" (labelled $1 in what it prints) until it succeeds, fails for good, or has failed
+# REMOTE_ATTEMPTS times with a transient_remote_error; returns the last attempt's status. Its error
+# output is passed on after each attempt.
+remote_retry() {
+  local label="$1" attempt=1 status errfile wait
+  shift
+  errfile="$(mktemp)"
+  while :; do
+    status=0
+    if [ -n "${REMOTE_STDIN:-}" ]; then
+      "$@" <"$REMOTE_STDIN" 2>"$errfile" || status=$?
+    else
+      "$@" 2>"$errfile" || status=$?
+    fi
+    cat "$errfile" >&2
+    if [ "$status" = 0 ] || ! transient_remote_error "$status" "$errfile"; then
+      rm -f "$errfile"
+      return "$status"
+    fi
+    if [ "$attempt" -ge "$REMOTE_ATTEMPTS" ]; then
+      # A caller that retries itself (wake_vm's ssh wait, REMOTE_ATTEMPTS=1) prints its own count.
+      [ "$REMOTE_ATTEMPTS" = 1 ] \
+        || echo "remote: $label: attempt $attempt of $REMOTE_ATTEMPTS failed (exit $status); giving up" >&2
+      rm -f "$errfile"
+      return "$status"
+    fi
+    wait=$((REMOTE_RETRY_WAIT * attempt))
+    echo "remote: $label: attempt $attempt of $REMOTE_ATTEMPTS failed (exit $status, the call never reached the node); retrying in ${wait}s" >&2
+    sleep "$wait"
+    attempt=$((attempt + 1))
+  done
+}
 
 # A step that changes what the stack is created from (a compose file, provisa.env, the image) does
 # not recreate the stack itself: it records that $NODE's stack must be recreated, and the arm's one
@@ -269,10 +321,9 @@ push_plugins() {
   REPO="${COMMERCIAL_DIR%/.claude/commercial}" CONTAINERS="$(node_containers)" push_commercial
 }
 
-# Runs SQL against the control plane: the control-db service on the coordinator, or the external
-# database its CONFIG_DB_HOST names. A throwaway psql container is joined to the API container's own
-# network, because that network is what reaches control-db (and, run against the sandbox VM, the
-# coordinator's control-db address) as well as an external one's private address; the DSN is read
+# Runs SQL against the control plane, the control-db service on the coordinator. A throwaway psql
+# container is joined to the API container's own network, because that network is what reaches
+# control-db (and, run against the sandbox VM, the coordinator's control-db address); the DSN is read
 # out of the API container's env inside the remote shell and passed by file, so the password stays
 # out of both the transcript and the node's process list. The +driver part of the SQLAlchemy URL is
 # stripped because libpq rejects it.
@@ -338,9 +389,27 @@ SQL
 
 # Whether this coordinator's sandbox tier runs on a VM of its own. A describe that finds no VM is
 # the answer "no", not a failure.
+# Any other failure is no answer at all and ends the deploy by name: a describe that timed out once
+# read as "no sandbox VM", and the coordinator was given the tier's work.
 sandbox_on_own_vm() {
-  [ "$NODE" != "$SANDBOX_NODE" ] && gcloud compute instances describe "$SANDBOX_NODE" \
-    --zone "$ZONE" --project "$PROJECT" --format='value(name)' >/dev/null 2>&1
+  [ "$NODE" != "$SANDBOX_NODE" ] || return 1
+  local errfile
+  errfile="$(mktemp)"
+  if remote_retry "describe $SANDBOX_NODE" gcloud compute instances describe "$SANDBOX_NODE" \
+    --zone "$ZONE" --project "$PROJECT" --format='value(name)' >/dev/null 2>"$errfile"; then
+    # The attempts it retried, printed: never silently.
+    grep '^remote: ' "$errfile" >&2 || true
+    rm -f "$errfile"
+    return 0
+  fi
+  if grep -q 'was not found' "$errfile"; then
+    rm -f "$errfile"
+    return 1
+  fi
+  echo "cannot tell whether the sandbox VM $SANDBOX_NODE exists:" >&2
+  cat "$errfile" >&2
+  rm -f "$errfile"
+  exit 1
 }
 
 # The app containers on this node. The sandbox tier's container is on its VM when it has one
@@ -364,36 +433,133 @@ OVERLAY_EXT="/root/.provisa/extensions/overlay/docker-compose.overlay.yml"
 # The systemd EnvironmentFile first-launch.sh writes; the containers' environment comes from it.
 ENV_FILE="/root/.provisa/provisa.env"
 
-# The coordinator's control-db, when the control DB is the node's own (terraform/gcp-saas/main.tf
-# control_db_setup writes this extension compose). scripts/provisa layers every extension compose.
+# The control-db extension compose, rendered from terraform's template (render_control_db_compose)
+# and written on the coordinator by control_db_setup (terraform/gcp-saas/main.tf).
+CONTROL_DB_TEMPLATE="terraform/gcp-saas/control-db.compose.yml.tftpl"
 CONTROL_DB_YML="/root/.provisa/extensions/control-db/docker-compose.control-db.yml"
+# REQ-2421: control-db's data directory, on its own disk (terraform/gcp-saas/control-db-mount.sh
+# mounts it); the template names it.
+CONTROL_DB_DATA="/var/lib/provisa-control-db/pgdata"
 # provisa.service's ExecStart (first-launch.sh install_systemd: LOCAL_BIN/provisa, run as root).
 PROVISA_BIN="/root/.local/bin/provisa"
 
 node_vpc_address() {
-  gcloud compute instances describe "$NODE" --zone "$ZONE" --project "$PROJECT" \
+  remote_retry "describe $NODE" gcloud compute instances describe "$NODE" --zone "$ZONE" --project "$PROJECT" \
     --format='value(networkInterfaces[0].networkIP)'
 }
 
-# Where $NODE's containers reach the control DB (REQ-2421): "control-db", the coordinator's own
-# service, or an external database's private address. Read from provisa.env, which first-launch
-# writes from terraform's startup export and scripts/move-control-db.sh rewrites when it moves the
-# data; a node that names none is refused.
-node_control_db_host() {
-  local host
-  host="$(ssh_node "sudo sed -n 's/^CONFIG_DB_HOST=//p' $ENV_FILE" | tr -d '\r' | tail -1)"
-  [ -n "$host" ] || { echo "$NODE's $ENV_FILE names no CONFIG_DB_HOST" >&2; exit 1; }
-  printf '%s\n' "$host"
+# Writes the control-db compose for $NODE to $1, as terraform's templatefile renders it: the one
+# variable is coordinator_internal's address, which terraform makes the coordinator's network_ip,
+# so it is read from the instance.
+render_control_db_compose() {
+  local address
+  address="$(node_vpc_address)"
+  [ -n "$address" ] || { echo "cannot read $NODE's VPC address" >&2; exit 1; }
+  sed -e "s|\${coordinator_internal_address}|$address|g" -e 's|\$\${|${|g' \
+    "$REPO/$CONTROL_DB_TEMPLATE" > "$1"
+  grep -q '^  control-db:' "$1" \
+    || { echo "cannot render the control-db compose from $CONTROL_DB_TEMPLATE" >&2; exit 1; }
 }
 
-# Recreates control-db alone on $NODE and returns once it is healthy (compose --wait), under
-# provisa.service's own environment and compose files (scripts/provisa sourced, as `provisa start`
-# builds them).
+# Recreates control-db alone on $NODE and returns once it is healthy (compose --wait, whose
+# healthcheck is pg_isready), under provisa.service's own environment and compose files
+# (scripts/provisa sourced, as `provisa start` builds them).
 recreate_control_db() {
   echo "== control-db: recreating ($NODE)"
   # shellcheck disable=SC2016  # $(get_compose) and $COMPOSE_FILES expand on the node, from scripts/provisa
   ssh_node "sudo systemd-run --quiet --pipe --wait --collect -p User=root -p EnvironmentFile=-$ENV_FILE -p \"Environment=\$(systemctl show provisa -p Environment --value)\" /bin/bash -c '. $PROVISA_BIN help >/dev/null && \$(get_compose) \$COMPOSE_FILES up -d --no-deps --wait control-db'"
   echo "== control-db: healthy ($NODE)"
+}
+
+# ── The control DB's disk across a blue/green release (REQ-2421) ─────────────────────────────
+# terraform/gcp-saas/main.tf google_compute_disk.control_db, attached to the coordinator under
+# CONTROL_DB_DEVICE, the name control-db-mount.sh mounts by. A blue/green release:
+#   1. control_db_test_copy NEW: a snapshot of the disk, a disk made from it, attached to the new
+#      coordinator NEW under the same device name; NEW is tested on the rows as of the snapshot.
+#   2. control_db_cutover OLD NEW COPY: OLD and NEW stop, the disk moves from OLD to NEW in COPY's
+#      place, NEW starts on it; COPY and its snapshot are deleted and read back.
+#   3. control_db_swap_back NEW OLD, within the rollback window: the disk moves back to OLD, with
+#      every write NEW made since the cutover.
+CONTROL_DB_DISK="${CONTROL_DB_DISK:-provisa-saas-control-db}"
+CONTROL_DB_DEVICE="provisa-control-db"
+# terraform's type for the disk; a copy made from its snapshot is the same kind of disk.
+CONTROL_DB_DISK_TYPE="pd-balanced"
+# Snapshots are kept in the disk's region (a regional snapshot bills less than a multi-region one).
+CONTROL_DB_SNAPSHOT_REGION="${ZONE%-*}"
+
+# gcloud compute $@ in $ZONE, retried only when the call never reached GCE.
+gce_zonal() {
+  remote_retry "gcloud compute $1 $2" gcloud compute "$@" --zone "$ZONE" --project "$PROJECT"
+}
+
+# Fails unless the GCE resource $2 of kind $1 (disks, snapshots; any further arguments go to the
+# describe) is gone ("was not found"); any other failure is no answer and fails too.
+require_gone() {
+  local kind="$1" name="$2" errfile
+  shift 2
+  errfile="$(mktemp)"
+  if remote_retry "describe $kind $name" gcloud compute "$kind" describe "$name" "$@" --project "$PROJECT" \
+    --format='value(name)' >/dev/null 2>"$errfile"; then
+    rm -f "$errfile"
+    echo "$kind $name is still there after its delete" >&2
+    exit 1
+  fi
+  if grep -q 'was not found' "$errfile"; then
+    rm -f "$errfile"
+    return 0
+  fi
+  echo "cannot tell whether $kind $name is gone:" >&2
+  cat "$errfile" >&2
+  rm -f "$errfile"
+  exit 1
+}
+
+# Prints the name of the copy attached to the new coordinator $1. The snapshot is crash-consistent
+# while the old coordinator writes, which PostgreSQL recovers from as from a power loss.
+control_db_test_copy() {
+  local new="$1" stamp snapshot copy
+  stamp="$(date -u +%Y%m%d%H%M%S)"
+  snapshot="$CONTROL_DB_DISK-$stamp"
+  copy="$CONTROL_DB_DISK-test-$stamp"
+  echo "== control DB disk: snapshot $snapshot" >&2
+  gce_zonal disks snapshot "$CONTROL_DB_DISK" --snapshot-names "$snapshot" \
+    --storage-location "$CONTROL_DB_SNAPSHOT_REGION" >&2
+  echo "== control DB disk: test copy $copy, attached to $new" >&2
+  gce_zonal disks create "$copy" --source-snapshot "$snapshot" --type "$CONTROL_DB_DISK_TYPE" \
+    --labels project=provisa,deployment=saas >&2
+  gce_zonal instances attach-disk "$new" --disk "$copy" --device-name "$CONTROL_DB_DEVICE" >&2
+  printf '%s\n' "$copy"
+}
+
+# The disk moves from the old coordinator $1 to the new one $2, in place of its test copy $3.
+control_db_cutover() {
+  local old="$1" new="$2" copy="$3" snapshot
+  case "$copy" in
+    "$CONTROL_DB_DISK"-test-*) snapshot="$CONTROL_DB_DISK-${copy#"$CONTROL_DB_DISK"-test-}" ;;
+    *) echo "$copy is not a test copy of $CONTROL_DB_DISK" >&2; exit 1 ;;
+  esac
+  echo "== control DB disk: cutover $old -> $new"
+  gce_zonal instances stop "$new"
+  gce_zonal instances stop "$old"
+  gce_zonal instances detach-disk "$old" --disk "$CONTROL_DB_DISK"
+  gce_zonal instances detach-disk "$new" --disk "$copy"
+  gce_zonal instances attach-disk "$new" --disk "$CONTROL_DB_DISK" --device-name "$CONTROL_DB_DEVICE"
+  gce_zonal instances start "$new"
+  echo "== control DB disk: deleting the test copy $copy and its snapshot $snapshot"
+  gce_zonal disks delete "$copy" --quiet
+  remote_retry "delete snapshot $snapshot" gcloud compute snapshots delete "$snapshot" --project "$PROJECT" --quiet
+  require_gone disks "$copy" --zone "$ZONE"
+  require_gone snapshots "$snapshot"
+}
+
+# Rollback: the disk moves from the new coordinator $1 back to the old one $2.
+control_db_swap_back() {
+  local new="$1" old="$2"
+  echo "== control DB disk: back $new -> $old"
+  gce_zonal instances stop "$new"
+  gce_zonal instances detach-disk "$new" --disk "$CONTROL_DB_DISK"
+  gce_zonal instances attach-disk "$old" --disk "$CONTROL_DB_DISK" --device-name "$CONTROL_DB_DEVICE"
+  gce_zonal instances start "$old"
 }
 
 # REQ-1330: the origin invite links are built from. It is not a per-node knob an operator sets — it
@@ -413,9 +579,16 @@ recreate_control_db() {
 set_node_env() {
   # first-launch omits the line entirely when the value is empty, so deleting and appending both
   # replaces an existing line and adds a missing one. Value passed on stdin, never in the command
-  # line, so a secret does not land in the node's process table or the ssh log.
-  printf '%s=%s\n' "$1" "$2" \
-    | ssh_node "sudo sed -i '/^$1=/d' $ENV_FILE && sudo tee -a $ENV_FILE >/dev/null"
+  # line, so a secret does not land in the node's process table or the ssh log. From a file of
+  # this user's own (mktemp: mode 0600), which each attempt remote_retry makes reads again, removed
+  # once the write is done or has failed.
+  local value status=0
+  value="$(mktemp)"
+  printf '%s=%s\n' "$1" "$2" > "$value"
+  REMOTE_STDIN="$value" ssh_node "sudo sed -i '/^$1=/d' $ENV_FILE && sudo tee -a $ENV_FILE >/dev/null" \
+    < "$value" || status=$?
+  rm -f "$value"
+  return "$status"
 }
 
 # REQ-2194: the engine image and the Zaychik proxy image must match the release being deployed.
@@ -433,6 +606,17 @@ IMAGE_REGISTRY="ghcr.io/simpleishard-llc"
 # builds on main (docker-image.yml), which deploy-cloud.sh pulls for the commit it deploys.
 DEMO_IMAGE_REPO="$IMAGE_REGISTRY/provisa-demo"
 
+# The checkout's nearest tag, which push_engine_env pins when it is a release tag; fails when there
+# is none.
+checkout_release() {
+  git -C "$REPO" describe --tags --abbrev=0 HEAD 2>/dev/null
+}
+
+# The engine image and the Zaychik image of release $1, one a line: what push_engine_env pins.
+engine_images() {
+  printf '%s\n' "$IMAGE_REGISTRY/provisa-trino-engine:$1" "$IMAGE_REGISTRY/provisa-zaychik:$1"
+}
+
 # $1, when given, is the release to pin (deploy-cloud-release.sh passes the tag it installs);
 # without it the checkout's nearest tag is the release.
 push_engine_env() {
@@ -442,7 +626,7 @@ push_engine_env() {
     ver="$1"
   # --abbrev=0 gives the nearest tag without a commit-count suffix, so a worktree that has
   # a local-only commit on top of a release tag still pins to that release's images.
-  elif ! ver="$(git -C "$REPO" describe --tags --abbrev=0 HEAD 2>/dev/null)"; then
+  elif ! ver="$(checkout_release)"; then
     echo "   no release tag found; engine image pin skipped"
     return 0
   fi
@@ -451,8 +635,7 @@ push_engine_env() {
     v[0-9]*) ;;
     *) echo "   HEAD has no release tag ($ver); engine image pin skipped"; return 0 ;;
   esac
-  engine_img="$IMAGE_REGISTRY/provisa-trino-engine:$ver"
-  zaychik_img="$IMAGE_REGISTRY/provisa-zaychik:$ver"
+  { read -r engine_img; read -r zaychik_img; } <<<"$(engine_images "$ver")"
   env_dump="$(ssh_node "sudo docker inspect $API_CONTAINER --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -E '^PROVISA_(ENGINE_IMAGE|ZAYCHIK_IMAGE)=' || true" | tr -d '\r')"
   running_engine="$(printf '%s\n' "$env_dump" | sed -n 's/^PROVISA_ENGINE_IMAGE=//p')"
   running_zaychik="$(printf '%s\n' "$env_dump" | sed -n 's/^PROVISA_ZAYCHIK_IMAGE=//p')"
@@ -662,20 +845,22 @@ SANDBOX_NODE="${SANDBOX_NODE:-provisa-saas-sandbox}"
 wake_vm() {
   local name="$1" hold_url_arg="${2:-}" status="" now err="" i
   for i in $(seq 1 120); do
-    status="$(gcloud compute instances describe "$name" --zone "$ZONE" --project "$PROJECT" \
-      --format='value(status)')" || { echo "wake: cannot describe $name" >&2; exit 1; }
+    status="$(remote_retry "describe $name" gcloud compute instances describe "$name" \
+      --zone "$ZONE" --project "$PROJECT" --format='value(status)')" \
+      || { echo "wake: cannot describe $name" >&2; exit 1; }
     case "$status" in
       RUNNING) break ;;
       SUSPENDED | TERMINATED | STOPPED)
         local verb=start
         [ "$status" = SUSPENDED ] && verb=resume
         echo "== wake: $name $status; $verb"
-        if ! err="$(gcloud compute instances "$verb" "$name" --zone "$ZONE" --project "$PROJECT" 2>&1 >/dev/null)"; then
+        if ! err="$(remote_retry "$verb $name" gcloud compute instances "$verb" "$name" --zone "$ZONE" --project "$PROJECT" 2>&1 >/dev/null)"; then
           # The front door (or the UI server, for the sandbox VM) may have woken it first: a
           # refusal that found it moved on is that race, asked again; one that did not is the
           # deploy's failure.
-          now="$(gcloud compute instances describe "$name" --zone "$ZONE" --project "$PROJECT" \
-            --format='value(status)')" || { echo "wake: cannot describe $name" >&2; exit 1; }
+          now="$(remote_retry "describe $name" gcloud compute instances describe "$name" \
+            --zone "$ZONE" --project "$PROJECT" --format='value(status)')" \
+            || { echo "wake: cannot describe $name" >&2; exit 1; }
           [ "$now" != "$status" ] || { echo "wake: $verb $name ($status) failed: $err" >&2; exit 1; }
         fi
         ;;
@@ -688,11 +873,14 @@ wake_vm() {
   # and can re-suspend the coordinator (patch 5, 2026-12-05: re-suspended at 21:12 ET after the
   # resume at 20:51 ET because the first IAP ssh probe hung and hold_awake had not yet started).
   [ -z "$hold_url_arg" ] || hold_awake "$hold_url_arg"
+  # This loop is the probe's retry (REMOTE_ATTEMPTS=1: ssh_node's own would multiply it), and
+  # like it prints each failed attempt with its count.
   for i in $(seq 1 60); do
-    if err="$(NODE="$name" ssh_node true 2>&1 >/dev/null)"; then
+    if err="$(NODE="$name" REMOTE_ATTEMPTS=1 ssh_node true 2>&1 >/dev/null)"; then
       echo "== wake: $name RUNNING, ssh answers after $((i * 5 - 5))s"
       return 0
     fi
+    echo "wake: $name ssh attempt $i of 60 failed: $(tail -n 1 <<<"$err")" >&2
     sleep 5
   done
   echo "wake: $name is RUNNING but ssh did not answer in 300s; last error: $(tail -n 3 <<<"$err")" >&2
