@@ -58,8 +58,10 @@ def _gov(
     gov = GovernanceContext()
     gov.role_id = "writer"
     gov.can_write = can_write
-    gov.table_map = {"sales.orders": 1, "public.orders": 1, "orders": 1}
-    gov.all_columns = {1: [("id", "integer"), ("region", "varchar")]}
+    # sales.allowed is registered: a rule reads only registered tables (REQ-1366).
+    gov.table_map = {"sales.orders": 1, "public.orders": 1, "orders": 1, "sales.allowed": 2}
+    gov.domain_names = frozenset({"sales.orders", "sales.allowed"})
+    gov.all_columns = {1: [("id", "integer"), ("region", "varchar")], 2: [("region", "varchar")]}
     gov.write_grants = {1: grants_over("writer", writable)}
     gov.rls_rules = rls or {}
     gov.write_ops = {1: frozenset({"insert", "update", "delete"})}  # a writable source
@@ -611,6 +613,9 @@ def test_two_steps_return_the_served_masked_columns_of_the_rows_written(pg):
         gov,
     )
     written = pg.written(governed, _NOTED, two_steps=True)
+    # REQ-039: a write led by WITH that its source cannot run is split without a key and returns
+    # its target's served, masked columns; only a write carried across sources by its keys
+    # returns its RETURNING as asked (REQ-1366, keyed_writes.split).
     assert sorted(written.returned) == [(1, "east", "***"), (3, "east", "***")]
     assert written.count == 2
 

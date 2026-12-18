@@ -23,6 +23,7 @@ from __future__ import annotations
 import duckdb
 import pytest
 
+from tests.unit.rule_naming_fixture import PLAIN_NAMING
 from provisa.compiler.rls import RuleNameUnanswered
 from tests.governed_pg import governed_database
 from tests.unit import test_governed_relation_source_name as source
@@ -152,7 +153,9 @@ async def test_a_rule_the_save_admits_is_applied(monkeypatch):
     monkeypatch.setattr(source, "_REGISTERED", _REGISTERED)
     monkeypatch.setattr(source, "_served", _with_names(source._served, "price"))
     rows = {t["table_name"]: t for t in source._served(None, None).tables}
-    problem = validate_rls_predicate(_PUBLISHED_QUALIFIED, [rows["trips"]], list(rows.values()))
+    problem = validate_rls_predicate(
+        _PUBLISHED_QUALIFIED, [rows["trips"]], list(rows.values()), naming=PLAIN_NAMING
+    )
     try:
         physical = await source._physical(monkeypatch, _QUERY, _PUBLISHED_QUALIFIED)
     except RuleNameUnanswered as refused:
@@ -192,7 +195,9 @@ async def test_the_save_refuses_what_the_application_refuses(monkeypatch, case):
     monkeypatch.setattr(source, "_REGISTERED", _REGISTERED)
     monkeypatch.setattr(source, "_served", _with_names(source._served, alias))
     rows = {t["table_name"]: t for t in source._served(None, None).tables}
-    problem = validate_rls_predicate(rule, [rows["trips"]], list(rows.values()))
+    problem = validate_rls_predicate(
+        rule, [rows["trips"]], list(rows.values()), naming=PLAIN_NAMING
+    )
     with pytest.raises(RuleNameUnanswered) as refused:
         await source._physical(monkeypatch, _QUERY, rule)
     assert problem == str(refused.value)

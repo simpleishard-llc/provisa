@@ -10,8 +10,9 @@
 
 """A row rule's qualified column is the row's only where no relation the rule's subquery reads
 goes by that name, in every form FROM takes (REQ-039, REQ-1676): a parenthesised group at any
-depth, with an alias and without, a JOIN written on an item, LATERAL, VALUES, a function. Each form
-is run on DuckDB, and those of no group on ClickHouse (chdb) too."""
+depth, with an alias and without, a JOIN written on an item, LATERAL, VALUES. Each form is run on
+DuckDB, and those of no group on ClickHouse (chdb) too. A function that returns rows reads no
+registered table and is refused by name in every form (REQ-1366, amended 2026-12-15)."""
 
 # Requirements: REQ-039, REQ-041, REQ-1676
 
@@ -23,7 +24,7 @@ import sqlglot.expressions as exp
 from chdb import ChdbError
 from chdb.session import Session
 
-from provisa.compiler.rls import qualified_filter, read_rule
+from provisa.compiler.rls import RuleReadsRowsFunction, qualified_filter, read_rule
 from tests.unit.test_governed_relation_source_name import _physical, _written
 
 _TABLES = [
@@ -108,10 +109,13 @@ _FORMS = [
     ("(VALUES (1, 16)) AS trips(id, fare)", "trips.fare", EVERY),
     ("((VALUES (1, 16)) AS trips(id, fare) JOIN s.zones z ON true)", "trips.fare", EVERY),
     ("(s.zones z JOIN (VALUES (1)) AS v(a) ON true)", "trips.fare", ROW),
-    ("generate_series(1, 16) AS trips(fare)", "trips.fare", EVERY),
-    ("(s.zones z CROSS JOIN generate_series(1, 16) AS trips(fare))", "trips.fare", EVERY),
-    ("(s.trips CROSS JOIN unnest(ARRAY[trips.fare]) AS u(x))", "u.x", EVERY),
 ]  # fmt: skip
+#: Rows a function gives, alone, in a group and beside a table: refused by name (REQ-1366).
+_FUNCTION_FORMS = [
+    "generate_series(1, 16) AS trips(fare)",
+    "(s.zones z CROSS JOIN generate_series(1, 16) AS trips(fare))",
+    "(s.trips CROSS JOIN unnest(ARRAY[trips.fare]) AS u(x))",
+]
 _RULES = [
     (f"EXISTS (SELECT 1 FROM {item} WHERE {value} > 15)", kept) for item, value, kept in _FORMS
 ]
@@ -218,6 +222,12 @@ def _on_duckdb(text: str) -> list[int]:
 @pytest.mark.parametrize(("rule", "kept"), _RULES)
 def test_a_rules_qualified_column_is_read_of_the_relation_it_names(rule, kept):
     assert _on_duckdb(_ruled(rule).sql(dialect="duckdb")) == kept
+
+
+@pytest.mark.parametrize("item", _FUNCTION_FORMS)
+def test_rows_a_function_gives_are_refused_by_name(item):
+    with pytest.raises(RuleReadsRowsFunction, match="a function that returns rows"):
+        _ruled(f"EXISTS (SELECT 1 FROM {item} WHERE 1 = 1)")
 
 
 def _of_a_group(rule: str) -> bool:

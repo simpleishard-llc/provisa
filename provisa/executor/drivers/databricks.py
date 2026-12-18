@@ -24,8 +24,9 @@ from typing import Any
 from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.executor.drivers.arrow_result import source_arrow_result
 from provisa.executor.drivers.pooled import SingleStatementConnectionDriver
+from provisa.executor.drivers.row_load import BatchLimits
 from provisa.executor.result import QueryResult
-from provisa.transpiler.bind_style import DATABRICKS, BoundStatement
+from provisa.transpiler.bind_style import DATABRICKS, INLINE, BoundStatement
 
 
 class DatabricksDriver(SingleStatementConnectionDriver):  # REQ-987
@@ -36,6 +37,10 @@ class DatabricksDriver(SingleStatementConnectionDriver):  # REQ-987
     #: values by name, the connector rewrites each ``%(word)s`` of the statement to ``:word``,
     #: inside a string too. A list is written into the statement: sent beside it, it arrives empty.
     bind_style = DATABRICKS
+    #: REQ-586: a statement takes 255 parameters, so a load's values are written into it as
+    #: literals. Each INSERT is committed as it runs: the warehouse rolls back no load.
+    load_style = INLINE
+    load_limits = BatchLimits(values=50_000)
 
     def __init__(self) -> None:
         self._http_path: str | None = None

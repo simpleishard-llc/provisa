@@ -19,17 +19,24 @@
 // indistinguishable from a provisioning failure.
 export const CHECKED_DOMAINS_KEY = "provisa.checkedDomains";
 export const KNOWN_DOMAINS_KEY = "provisa.knownDomains";
+// REQ-2277 (amended 2026-12-18): the system domains the user selected. A system domain is never
+// checked by default, so only one named here is restored as checked; a checked set saved before the
+// amendment held the system domains by default and cannot tell them from a choice.
+export const CHOSEN_SYSTEM_DOMAINS_KEY = "provisa.chosenSystemDomains";
 
-/** The keys one domain selection persists under: the domains checked, and the domains known. */
+/** The keys one domain selection persists under: the domains checked, the domains known, and the
+ * system domains the user selected. */
 export interface DomainSelectionKeys {
   checked: string;
   known: string;
+  chosenSystem: string;
 }
 
 /** The navbar's selection over the domains the active roles reach (every domain-filtered page). */
 export const ROLE_DOMAIN_KEYS: DomainSelectionKeys = {
   checked: CHECKED_DOMAINS_KEY,
   known: KNOWN_DOMAINS_KEY,
+  chosenSystem: CHOSEN_SYSTEM_DOMAINS_KEY,
 };
 
 // REQ-1659 (amended 2026-11-28): on the Data Products page the navbar lists the domains of the
@@ -39,4 +46,5 @@ export const ROLE_DOMAIN_KEYS: DomainSelectionKeys = {
 export const PRODUCT_DOMAIN_KEYS: DomainSelectionKeys = {
   checked: "provisa.checkedProductDomains",
   known: "provisa.knownProductDomains",
+  chosenSystem: "provisa.chosenSystemProductDomains",
 };

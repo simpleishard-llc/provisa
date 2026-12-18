@@ -29,7 +29,7 @@ import {
   Text,
 } from "@mantine/core";
 import { DataMultiSelect as MultiSelect } from "../../components/Select";
-import { Check, RefreshCw, RotateCw, Send, TriangleAlert, Upload, X } from "lucide-react";
+import { Check, Pencil, RefreshCw, RotateCw, Send, TriangleAlert, Upload, X } from "lucide-react";
 import {
   fetchCitedBy,
   fetchLibraryDocument,
@@ -48,6 +48,7 @@ import { scopeChange } from "../../components/admin/referenceScope";
 import { DetailFields } from "../../components/detail/DetailFields";
 import { FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
 import { PanelDelete } from "../../components/list/PanelDelete";
+import { PanelDuplicate } from "../../components/list/PanelDuplicate";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { PanelActions } from "../../components/list/SplitPane";
 import { TagControl } from "../../components/TagControl";
@@ -493,6 +494,8 @@ export function LibraryDetail({
   tab,
   onTab,
   onChanged,
+  onEdit,
+  onDuplicate,
   onRemoved,
 }: {
   doc: LibraryDocument;
@@ -501,6 +504,10 @@ export function LibraryDetail({
   tab: string;
   onTab: (tab: string) => void;
   onChanged: (d: LibraryDocument) => void;
+  /** REQ-2185 (amended 2026-12-18): open a written document in the Markdown editor. */
+  onEdit?: (d: LibraryDocument) => void;
+  /** Open a new written document copied from this written one, in the Markdown editor. */
+  onDuplicate?: (d: LibraryDocument) => void;
   onRemoved: (id: number) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -576,9 +583,30 @@ export function LibraryDetail({
                   </ActionIcon>
                 </Tip>
               )}
+              {/* REQ-2185 (amended 2026-12-18): a written document is edited in the Markdown
+                  editor, and takes no uploaded version. */}
+              {ready && doc.authored && onEdit && (
+                <Tip text={t("referenceLibrary.edit")} named>
+                  <ActionIcon
+                    aria-label={t("referenceLibrary.edit")}
+                    data-testid="reflib-edit"
+                    onClick={() => onEdit(doc)}
+                  >
+                    <Pencil size={14} />
+                  </ActionIcon>
+                </Tip>
+              )}
+              {ready && doc.authored && onDuplicate && (
+                <PanelDuplicate
+                  name={doc.title}
+                  onDuplicate={() => onDuplicate(doc)}
+                  testId="reflib-duplicate"
+                />
+              )}
               {/* REQ-2389: a folder's or repository's file is read again by a rescan of it. */}
               {ready &&
                 doc.collection_id === null &&
+                !doc.authored &&
                 (doc.source_kind === "url" ? (
                   <Tip text={t("referenceLibrary.refresh")} named>
                     <ActionIcon

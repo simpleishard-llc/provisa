@@ -42,6 +42,7 @@ import { useDomainFilter } from "../../context/DomainFilterContext";
 import { useTechnicalScope } from "../../hooks/useTagQueries";
 import { entityLink, sectionMark } from "../../lib/entityHref";
 import { useViewDomains } from "../../lib/viewDomains";
+import { isInternalDomain } from "../../lib/internalDomains";
 import { domainToSqlName } from "../../naming";
 import { SearchProgress, SearchResults, SkippedColumns } from "./SearchResults";
 import { useStreamedSearch } from "./useStreamedSearch";
@@ -83,7 +84,8 @@ function useSearchDomains(tables: string[]) {
   const within = useViewDomains();
   const { domains: all, ensureDomainChecked } = useDomainFilter();
   const { technicalScope, loaded, error } = useTechnicalScope(within !== null);
-  const offered = (id: string) => !technicalScope.domains.includes(id);
+  // REQ-2277 (amended 2026-12-16): nor any system domain, so none is offered to bring into view.
+  const offered = (id: string) => !technicalScope.domains.includes(id) && !isInternalDomain(id);
   const inView =
     within === null ? null : [...within].filter(offered).map(domainToSqlName).filter(Boolean);
   const shows = (name: string) => inView === null || inView.includes(name);

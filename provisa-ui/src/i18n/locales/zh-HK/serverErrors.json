@@ -268,6 +268,7 @@
     "ingest": {
       "engine_unavailable": "擷取數據來源「{{source_id}}」沒有可用的引擎",
       "invalid_json": "請求主體必須是有效的 JSON",
+      "item_not_object": "請求中的第 {{position}} 項不是 JSON 物件；未儲存任何事件",
       "source_not_found": "找不到擷取數據來源「{{source_id}}」",
       "table_not_found": "找不到數據來源「{{source_id}}」的擷取資料表「{{table}}」"
     },

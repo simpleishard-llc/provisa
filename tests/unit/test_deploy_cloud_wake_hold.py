@@ -31,8 +31,8 @@ _LIB = _REPO / "scripts" / "cloud-node-lib.sh"
 _HOTPATCH = _REPO / "scripts" / "deploy-cloud.sh"
 _RELEASE = _REPO / "scripts" / "deploy-cloud-release.sh"
 
-_ARMS = {"ui", "api", "cfg", "all", "reset", "patch", "sandbox-reset", "verify-demos"}
-_SANDBOX_ARMS = {"api", "cfg", "all", "patch", "sandbox-reset"}
+_ARMS = {"ui", "api", "cfg", "all", "reset", "patch", "sandbox", "sandbox-reset", "verify-demos"}
+_SANDBOX_ARMS = {"api", "cfg", "all", "patch", "sandbox", "sandbox-reset"}
 # verify-demos deploys nothing, but walks the demos the sandbox VM serves: it holds that VM too.
 _HOLDS_SANDBOX = _SANDBOX_ARMS | {"verify-demos"}
 

@@ -341,3 +341,45 @@ glossary_terms:
   edges:
   - to: rate per 100,000
     rel_type: RELATED_TO
+# REQ-2281: the table's class term is an entity, grounded on its name column (REQ-1858).
+- name: county
+  approve: true
+  definition: 'An Ohio county the settlement fund pays, keyed by its 5-digit FIPS code.'
+  domains:
+  - opioids
+  entity:
+    groundings:
+    - {table: counties, column: county_name, role: name}
+    canonical:
+    - {table: counties, column: county_name}
+# REQ-1317, REQ-2243: governed metrics on the demo's tables, one naming a term (REQ-1858).
+metrics:
+- name: total_awarded
+  expression: SUM(allocations.awarded)
+  datatype: decimal
+  description: What the fund awarded, in USD; only fund staff read allocations
+  term: awarded
+  visible_to: [data_steward, staff]
+- name: total_spent
+  expression: SUM(allocations.spent)
+  datatype: decimal
+  description: What has been spent of the fund's awards, in USD
+  term: spent
+  visible_to: [data_steward, staff]
+- name: spend_rate
+  expression: SUM(allocations.spent) / NULLIF(SUM(allocations.awarded), 0)
+  datatype: decimal
+  description: The share of the fund's awards spent so far
+  visible_to: [data_steward, staff]
+# REQ-2141: soft identifiers; REQ-2179: terms the demo's document defines (REQ-1858).
+tag_assignments:
+- tag_id: identifier
+  object_type: column
+  table_ref: fund.public.counties
+  column_name: county_name
+- tag_id: defined
+  object_type: term
+  term: spent
+- tag_id: defined
+  object_type: term
+  term: county

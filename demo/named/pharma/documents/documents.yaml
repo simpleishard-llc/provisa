@@ -1,0 +1,18 @@
+# The Drug shortage and recall risk demo's reference library (REQ-1858): documents loaded when the demo starts and
+# when its template is prepared (provisa/api/demo_context.py). `terms` are the glossary terms
+# that cite each, and `tags` the tag assignments that do, each with the section cited.
+documents:
+- file: formulary-supply-policy.md
+  domains: [pharma]
+  terms:
+    manufacturer: Manufacturer Records
+    formulary: Stock and Days of Supply
+    days of supply: Stock and Days of Supply
+    drug shortage: Shortages and Recalls
+    recall class: Shortages and Recalls
+    supply risk: Shortages and Recalls
+  tags:
+  - {tag: identifier, table: manufacturers, column: name, section: Manufacturer Records}
+  - {tag: identifier, table: manufacturers, column: fda_firm_name, section: Manufacturer Records}
+  - {tag: defined, term: days of supply, section: Stock and Days of Supply}
+  - {tag: defined, entity: manufacturer, section: Manufacturer Records}

@@ -61,6 +61,12 @@ from typing import TYPE_CHECKING
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.cte_utils import (
+    folded_identifier,
+    registered_spelling,
+    relation_named,
+    relations_of,
+)
 from provisa.compiler.definitions import NotAvailableHere
 
 from provisa.compiler.rls import (
@@ -371,6 +377,25 @@ def _preset_values(
     return values
 
 
+def _registered_column(gov: "GovernanceContext", table_id: int, column: exp.Column) -> str:
+    """REQ-1366: the registered column of ``table_id`` that ``column`` -- a check's, or a SET
+    target's -- reads, however it is spelled: as PostgreSQL reads the name (unquoted folds to lower
+    case, quoted is exact) or, as the save-time validator does, without case
+    (:func:`cte_utils.registered_spelling`); else its published name resolved to its physical
+    column, as lowering resolves it (:func:`stage2.registered_name`). ``REGION``, ``Region`` and a
+    published ``order_region`` are each the column ``region``, so every check reads the one column
+    its WHERE was qualified by."""
+    from provisa.compiler.stage2 import registered_name
+
+    if not isinstance(column.this, exp.Identifier):
+        return column.name
+    registered = [name for name, _type in gov.all_columns.get(table_id, [])]
+    spelled = registered_spelling(column.this, registered)
+    if spelled is not None:
+        return spelled
+    return registered_name(gov, table_id, folded_identifier(column.this))
+
+
 def _filter_over(
     predicate: Rule,
     gov: "GovernanceContext",
@@ -378,8 +403,9 @@ def _filter_over(
     session_vars: dict[str, str],
     values: dict[str, exp.Expression],
 ) -> Rule:
-    """``predicate`` with every column in ``values`` replaced by the expression the statement
-    supplies for it."""
+    """``predicate`` with every column in ``values`` -- keyed by registered column -- replaced by
+    the expression the statement supplies for it, each column of the predicate found by its
+    registered column however it is spelled (:func:`_registered_column`)."""
     column_types = dict(gov.all_columns.get(table_id, []))
     qualified = _qualified_predicate(predicate, None)
     cast_session_terms(qualified, column_types)
@@ -387,8 +413,9 @@ def _filter_over(
     # when unbound) -- what the pipeline does to a governed read -- on the tree.
     resolved = resolve_session_terms(qualified, session_vars)
     for column in list(resolved.find_all(exp.Column)):
-        if column.name in values:
-            column.replace(exp.paren(values[column.name].copy()))
+        registered = _registered_column(gov, table_id, column)
+        if registered in values:
+            column.replace(exp.paren(values[registered].copy()))
     return resolved
 
 
@@ -536,7 +563,7 @@ def hold_rows(
 ) -> None:
     """Refuse rows given as values, each in the order of ``columns``, unless every one of them
     passes ``check``; nothing is written yet."""
-    read = {c.name for c in check.find_all(exp.Column)}
+    read = {_registered_column(gov, table_id, c) for c in check.find_all(exp.Column)}
     for row in rows:
         supplied: dict[str, exp.Expression] = {
             column: exp.convert(value)  # pyright: ignore[reportAssignmentType]  # sqlglot stub types convert as Expr
@@ -559,12 +586,20 @@ def _admit_new_values(
     """Refuse an UPDATE whose new values would leave a row outside the check, or whose outcome
     cannot be decided before writing. An UPDATE that sets no column the check reads needs
     nothing here when the check is its rows predicate too: the WHERE carries it."""
-    read_by_check = {c.name for c in _qualified_predicate(check, None).find_all(exp.Column)}
+    read_by_check = {
+        _registered_column(gov, table_id, c)
+        for c in _qualified_predicate(check, None).find_all(exp.Column)
+    }
     assignments: dict[str, exp.Expression] = {}
     for assignment in tree.expressions:
         if not isinstance(assignment, exp.EQ):
             continue
-        column = assignment.this.name
+        target = assignment.this
+        column = (
+            _registered_column(gov, table_id, target)
+            if isinstance(target, exp.Column)
+            else target.name
+        )
         if column not in read_by_check:
             continue
         value = assignment.expression
@@ -624,6 +659,62 @@ def _supplied(value: exp.Expression, params: list | None) -> exp.Expression | No
     return None
 
 
+#: REQ-039: the name a rule's references to its target are qualified by while it is bound, and
+#: what each relation of the rule's own is read by (numbered). Both begin with the reserved
+#: prefix, which no statement's text and no rule's may carry (REQ-266), so the client can neither
+#: choose nor shadow them.
+TARGET = "_provisa_target"
+RULE_RELATION = "_provisa_rule"
+
+
+def _own_relations_reserved(rule: Rule) -> Rule:  # REQ-039
+    """A copy of ``rule`` with every relation of its own -- each FROM and JOIN item of a query
+    in it -- read under a reserved name of its own, and each column that names one requalified to
+    it. Nothing the rule reads then answers to a name a client's statement may give the target, so
+    the rule's references to its row bind to the row under whatever alias the client chose."""
+    rule = rule.copy()
+    columns = [(column, relation_named(column)) for column in rule.find_all(exp.Column)]
+    reserved: dict[int, str] = {}
+    for query in rule.find_all(exp.Select):
+        for item in relations_of(query):
+            if id(item) in reserved:
+                continue
+            name = f"{RULE_RELATION}_{len(reserved)}"
+            reserved[id(item)] = name
+            alias = item.args.get("alias")
+            if isinstance(alias, exp.TableAlias):
+                alias.set("this", exp.to_identifier(name, quoted=True))
+            else:
+                item.set("alias", exp.TableAlias(this=exp.to_identifier(name, quoted=True)))
+    for column, relation in columns:
+        if relation is not None and id(relation) in reserved:
+            column.set("table", exp.to_identifier(reserved[id(relation)], quoted=True))
+            column.set("db", None)
+            column.set("catalog", None)
+    return rule
+
+
+def over_target(
+    gov: "GovernanceContext", table_id: int, rule: Rule, table: exp.Table
+) -> Rule:  # REQ-039, REQ-1676, REQ-2188
+    """``rule``, a row rule on ``table_id``, bound to the row of the write's target ``table``: its
+    references to its row -- bare, or qualified by a name the table goes by -- read the target
+    under the alias the statement gives it, and every relation of the rule's own is read under a
+    reserved name (:func:`_own_relations_reserved`). The rule is bound as a read's is
+    (``stage2._own_rule``), under :data:`TARGET`, which nothing the client writes can name; a
+    reference the rule makes to the client's own alias is no reference to its row, and is refused
+    by name (``RuleNameUnanswered``). Only then do the row's references take the target's alias."""
+    from provisa.compiler.stage2 import _alias_for, _own_rule  # noqa: PLC0415
+
+    bound = _own_rule(gov, table_id, _own_relations_reserved(rule), TARGET)
+    alias = _alias_for(table)
+    for column in bound.find_all(exp.Column):
+        qualifier = column.args.get("table")
+        if isinstance(qualifier, exp.Identifier) and qualifier.name == TARGET:
+            column.set("table", exp.to_identifier(alias, quoted=True))
+    return bound
+
+
 def _deletes(when: exp.When) -> bool:
     """Whether a MERGE's WHEN is THEN DELETE: SQLGlot holds the action as the word it reads."""
     then = when.args["then"]
@@ -649,8 +740,6 @@ def _narrow_merge_deletes(
     statement's WHERE is (REQ-2001, REQ-2188, REQ-039): the delete grant's rows, the role's read
     row rule and its D rule join the clause's condition over the target row. A rule that reads
     another table cannot stand in a WHEN condition and is refused by name."""
-    from provisa.compiler.stage2 import _alias_for, _own_rule  # noqa: PLC0415
-
     grant = _grant(gov, table_id, name, "delete")
     rows = _predicate(gov, table_id, grant.get("rows"))
     rule = _rule(gov, table_id, "delete")
@@ -666,8 +755,7 @@ def _narrow_merge_deletes(
                 f"({predicate.sql(dialect='postgres')}) reads another table, which a MERGE's "
                 "WHEN condition cannot. Use DELETE, which applies it."
             )
-        # REQ-039: judged against the model, as a read's rule is (_own_rule).
-        touched = _own_rule(gov, table_id, predicate, _alias_for(table))
+        touched = over_target(gov, table_id, predicate, table)
         for column in touched.find_all(exp.Column):
             column.meta[ADMITTED] = True
         narrowing.append(exp.paren(touched))
@@ -693,6 +781,43 @@ def written_columns(tree: exp.Expression, gov: "GovernanceContext", table_id: in
     return every_column
 
 
+def _fold_insert_columns(tree: exp.Expression) -> None:
+    """REQ-1366: the columns an INSERT lists, each unquoted one as PostgreSQL reads it -- in lower
+    case -- in place, quoted: ``INSERT INTO t (id, REGION)`` writes the column ``region``, which
+    the grant names. A quoted name is exact and stays as written (``"REGION"`` is no column
+    ``region``)."""
+    if not isinstance(tree, exp.Insert) or not isinstance(tree.this, exp.Schema):
+        return
+    for listed in tree.this.expressions:
+        if isinstance(listed, exp.Identifier) and not listed.quoted:
+            listed.replace(exp.to_identifier(folded_identifier(listed), quoted=True))
+
+
+def _fold_target_alias(tree: exp.Expression, table: exp.Table) -> None:
+    """REQ-1366: the write's target alias, written unquoted, as PostgreSQL reads it -- in lower
+    case -- in place, with every unquoted qualifier of ``tree`` that is the same name: ``UPDATE
+    sales.orders AS O ... O.note`` is ``AS o ... o.note``. Every step after names the target by
+    its alias, quoted (the rules it qualifies, the key a write by key matches), and ``"O"`` is no
+    relation of a statement whose alias PostgreSQL folds to ``o``. A quoted alias is exact and
+    stays as written."""
+    alias = table.args.get("alias")
+    said = alias.this if isinstance(alias, exp.TableAlias) else None
+    if not isinstance(said, exp.Identifier) or said.quoted:
+        return
+    folded = folded_identifier(said)
+    if folded == said.name:
+        return
+    said.set("this", folded)
+    for column in tree.find_all(exp.Column):
+        qualifier = column.args.get("table")
+        if (
+            isinstance(qualifier, exp.Identifier)
+            and not qualifier.quoted
+            and folded_identifier(qualifier) == folded
+        ):
+            qualifier.set("this", folded)
+
+
 def written_table_id(tree: exp.Expression, gov: "GovernanceContext") -> int:
     """The registered table a write targets — what the steps after a successful write act on
     (its cached reads dropped, its views marked stale, its change event and sinks)."""
@@ -716,6 +841,9 @@ def admit_write(
     table, listed = _target(tree)
     table_id = _resolve(table, gov)
     name = table.name
+    _fold_target_alias(tree, table)
+    _fold_insert_columns(tree)
+    table, listed = _target(tree)
     if isinstance(tree, (exp.Insert, exp.Update, exp.Delete)) and gov.published.get(table_id):
         # A column the write names by its published name is its physical column, which the
         # grant states (REQ-2074): named so from here on, as lowering names it.
@@ -831,8 +959,6 @@ def admit_write(
             )
         return tree
 
-    from provisa.compiler.stage2 import _alias_for, _own_rule  # noqa: PLC0415
-
     assert isinstance(tree, (exp.Update, exp.Delete))
     operation = "update" if isinstance(tree, exp.Update) else "delete"
     grant = _grant(gov, table_id, name, operation)
@@ -856,8 +982,6 @@ def admit_write(
         if _every_row(predicate):
             continue
         assert predicate is not None
-        # REQ-039: judged against the model (_own_rule): an UPDATE ... FROM puts the client's
-        # relations beside the rule, so a name none of the rule's answers is refused.
-        touched = _own_rule(gov, table_id, predicate, _alias_for(table))
+        touched = over_target(gov, table_id, predicate, table)
         tree = tree.where(exp.paren(touched), append=True)
     return tree

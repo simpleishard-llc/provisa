@@ -304,7 +304,7 @@ async def test_a_prepared_statement_the_rebuild_overtook_is_governed_again(
 
 
 async def test_a_cypher_translation_is_kept_for_the_context_it_was_made_over(state) -> None:
-    from provisa.api.rest.cypher_plan import TranslationRequest, kept_label_map
+    from provisa.api.rest.cypher_plan import GraphModel, TranslationRequest, kept_label_map
 
     before, after = await _between_taking_and_keeping(state, "hidden")
 
@@ -319,15 +319,13 @@ async def test_a_cypher_translation_is_kept_for_the_context_it_was_made_over(sta
             params={},
         )
         label_map = kept_label_map(
-            state,
-            "hidden",
-            context=surface.context,
+            GraphModel(state, "hidden", surface.context, surface=surface),
             domain_access=["sales"],
             cross_domain=True,
             business_view=False,
             build=lambda: made,
         )
-        return asked.planned_now(lambda: (made, True)), label_map
+        return asked.planned_now(lambda _cypher, _params: (made, True)), label_map
 
     assert _made(before, "before") == ("before", "before")
     assert _made(after, "after") == ("after", "after")
@@ -348,6 +346,7 @@ async def test_a_graphql_plan_is_kept_for_the_surface_it_was_made_over(state) ->
             variables=None,
             exact_decimals=False,
             eligible=True,
+            compile_text=lambda _text, _variables: pytest.fail("a document compiles no text"),
         )
         return asked.document(schema, "{ a }", None, lambda *_a, **_k: made)
 

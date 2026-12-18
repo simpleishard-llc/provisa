@@ -151,21 +151,41 @@ describe("the navbar's domain selector", () => {
 
   // REQ-2141 (amended 2026-12-08): no internal domain is part of the ontology, so a Context page's
   // picker offers none, and counts only what it offers; a Data page keeps the System group.
-  it.each(["/context/ontology", "/context/glossary", "/context/health"])(
-    "offers no internal domain on the Context page %s",
-    async (path) => {
-      renderWithProviders(<NavBar />, { initialEntries: [path] });
-      const trigger = screen.getByTestId("navbar-domain-trigger");
-      expect(trigger).toHaveTextContent("Domains (1/4)");
-      await userEvent.click(trigger);
-      expect(await screen.findAllByTestId("navbar-domain-item-hr")).not.toHaveLength(0);
-      for (const id of ["meta", "ontology", "ops"]) {
-        expect(screen.queryByTestId(`navbar-domain-item-${id}`)).toBeNull();
-      }
-      // Entities is part of the ontology: offered, in the System group.
-      expect(screen.getAllByTestId("navbar-domain-item-entities")).not.toHaveLength(0);
-    },
-  );
+  // REQ-2277 (amended 2026-12-16): the Context pages that describe the business show no system
+  // domain, Entities included: no System group at all.
+  it.each([
+    "/context/ontology",
+    "/context/glossary",
+    "/context/health",
+    "/context/metrics",
+    "/context/search",
+    "/context/documents",
+  ])("offers no system domain and no System group on the Context page %s", async (path) => {
+    renderWithProviders(<NavBar />, { initialEntries: [path] });
+    const trigger = screen.getByTestId("navbar-domain-trigger");
+    expect(trigger).toHaveTextContent("Domains (1/3)");
+    await userEvent.click(trigger);
+    expect(await screen.findAllByTestId("navbar-domain-item-hr")).not.toHaveLength(0);
+    for (const id of ["entities", "meta", "ontology", "ops"]) {
+      expect(screen.queryByTestId(`navbar-domain-item-${id}`)).toBeNull();
+    }
+    expect(screen.queryByTestId("navbar-domain-system-label")).toBeNull();
+    expect(screen.queryByTestId("navbar-domain-system-divider")).toBeNull();
+  });
+
+  // REQ-2277 (amended 2026-12-16): the Entities page's data is the Entities domain's, so it keeps
+  // Entities, in the System group; the technical domains stay out (REQ-2141).
+  it("keeps Entities in the System group on the Entities page", async () => {
+    renderWithProviders(<NavBar />, { initialEntries: ["/context/entities"] });
+    const trigger = screen.getByTestId("navbar-domain-trigger");
+    expect(trigger).toHaveTextContent("Domains (1/4)");
+    await userEvent.click(trigger);
+    expect(await screen.findByTestId("navbar-domain-system-label")).toBeInTheDocument();
+    expect(screen.getAllByTestId("navbar-domain-item-entities")).not.toHaveLength(0);
+    for (const id of ["meta", "ontology", "ops"]) {
+      expect(screen.queryByTestId(`navbar-domain-item-${id}`)).toBeNull();
+    }
+  });
 
   // REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a domain a person tagged technical leaves the
   // Context pages' picker as the built-in ones do, and stays on a Data page.
@@ -174,7 +194,7 @@ describe("the navbar's domain selector", () => {
     try {
       renderWithProviders(<NavBar />, { initialEntries: ["/context/glossary"] });
       const trigger = screen.getByTestId("navbar-domain-trigger");
-      expect(trigger).toHaveTextContent("Domains (1/3)");
+      expect(trigger).toHaveTextContent("Domains (1/2)");
       await userEvent.click(trigger);
       expect(await screen.findAllByTestId("navbar-domain-item-hr")).not.toHaveLength(0);
       expect(screen.queryByTestId("navbar-domain-item-finance")).toBeNull();

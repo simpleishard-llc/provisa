@@ -531,6 +531,7 @@ def test_no_lists_and_no_names_table_is_unmasked(monkeypatch):
 
 def _cached_plan(zone):
     return _pipeline._Plan(
+        read_table_ids=(),
         route=None,
         sql="SELECT 1",
         source_id=None,

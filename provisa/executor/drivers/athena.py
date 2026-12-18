@@ -49,6 +49,7 @@ from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
 from provisa.executor.drivers.arrow_result import source_arrow_result
 from provisa.executor.drivers.base import DirectDriver
+from provisa.executor.drivers.row_load import BatchLimits
 from provisa.executor.result import QueryResult
 
 #: The hints a source may set, beside its region.
@@ -180,6 +181,8 @@ class AthenaDriver(DirectDriver):
     #: REQ-913: PyAthena's ``%(pN)s`` by name; it formats the statement, so a literal ``%`` is
     #: doubled.
     bind_style = PYFORMAT
+    #: REQ-586: a statement is at most 262,144 bytes, its values written into it by PyAthena.
+    load_limits = BatchLimits(values=20_000, characters=60_000)
 
     def __init__(self) -> None:
         self._conn: Any = None
@@ -235,8 +238,14 @@ class AthenaDriver(DirectDriver):
 
         def _run() -> QueryResult:
             cursor = self._conn.cursor(_ArrowCursor, converter=_ArrowTypes())
+
+            def _cancel() -> None:
+                if cursor.query_id is not None:  # None: Athena has not taken the statement yet
+                    cursor.cancel()
+
             try:
-                cursor.execute(*args)
+                with request_deadline.cancel_on_deadline(_cancel):
+                    cursor.execute(*args)
                 if not cursor.description:  # no result set (DDL, DML)
                     count = cursor.rowcount
                     return QueryResult(

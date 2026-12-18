@@ -162,6 +162,22 @@ def file_content(name: Any, data: bytes) -> Content:
     return Content(data, _readable(lambda: extract.media_type_of_name(name)), None, name)
 
 
+def written_title(title: Any) -> str:
+    """A written document's title: it names the document and its ``<title>.md`` file."""
+    named = _given_title(title)
+    if named is None:
+        raise LibraryRefused("a document written here is named by its title")
+    return named
+
+
+def written_content(title: str, text: Any) -> Content:
+    """REQ-2185 (amended 2026-12-18): a document written in Provisa, as the uploaded Markdown file
+    ``<title>.md`` it is read and indexed as."""
+    if not isinstance(text, str) or not text.strip():
+        raise LibraryRefused("a document written here has Markdown text")
+    return file_content(f"{title}.md", text.encode("utf-8"))
+
+
 def _readable(read: Callable[[], Any]) -> Any:
     try:
         return read()
@@ -300,10 +316,12 @@ async def add_pending(
     added_by: str | None,
     launch: str,
     title: Any = None,
+    markdown: str | None = None,
 ) -> int:
     """Add a document that exists at once and is read in the background (:func:`index_pending`);
     its id. ``content`` is a file's; a URL is fetched by the job. What can be refused without
-    reading it is refused here: a URL or a file already in the library."""
+    reading it is refused here: a URL or a file already in the library. ``markdown``: a document
+    written in Provisa, whose ``content`` is that text as its ``<title>.md`` file."""
     named = _given_title(title) or name_title(source)
     if source_kind == store.URL:
         existing = await store.find_url(conn, source)
@@ -331,6 +349,7 @@ async def add_pending(
             added_by=added_by,
             domains=domains,
             launch=launch,
+            markdown=markdown,
         )
 
 
@@ -470,6 +489,7 @@ async def _replace(
     source: str | None,
     refreshed: bool,
     stamp: str | None = None,
+    markdown: str | None = None,
 ) -> None:
     """The document's content replaced by ``read``. Content that is what the document already held
     keeps its citations (REQ-2389): its words are the same, however its text is written now, so a
@@ -488,6 +508,7 @@ async def _replace(
             source=source,
             refreshed=refreshed,
             stamp=stamp,
+            markdown=markdown,
         )
         if current:
             await citations.keep_current(conn, current)
@@ -501,11 +522,32 @@ async def new_version(conn: Connection, document_id: int, content: Content) -> N
         raise LibraryRefused(
             f"document {document_id} was added from its URL: refresh it to fetch it again instead"
         )
+    if held.authored:
+        raise LibraryRefused(
+            f"document {document_id} was written in Provisa: edit its Markdown instead"
+        )
     read = await _read(content)
     other = await store.find_content(conn, read.sha256)
     if other is not None and other != document_id:
         raise AlreadyInLibrary(other, f"the content of {content.name!r}")
     await _replace(conn, held, content, read, source=content.name, refreshed=False)
+
+
+async def rewrite(conn: Connection, document_id: int, text: Any) -> None:
+    """REQ-2185 (amended 2026-12-18): a document written in Provisa saved again with its edited
+    Markdown, read and indexed as its ``<title>.md`` file is. An uploaded or fetched document, or
+    a folder's or repository's file, is not edited in place."""
+    held = await _ready(conn, document_id)
+    if not held.authored:
+        raise LibraryRefused(
+            f"document {document_id} was not written in Provisa: it is not edited in place"
+        )
+    content = written_content(held.title, text)
+    read = await _read(content)
+    other = await store.find_content(conn, read.sha256)
+    if other is not None and other != document_id:
+        raise AlreadyInLibrary(other, f"the content of {content.name!r}")
+    await _replace(conn, held, content, read, source=content.name, refreshed=False, markdown=text)
 
 
 async def keep(conn: Connection, document_id: int) -> None:

@@ -119,6 +119,21 @@
     "skippedHeading": "未读取的文件",
     "rescan": "重新扫描",
     "removeCollectionTitle": "移除此文件夹或仓库？",
-    "removeCollectionConsequence": "\"{{title}}\" 及其 {{n}} 个文档将被移除，任何助手都不再依据它们。"
+    "removeCollectionConsequence": "\"{{title}}\" 及其 {{n}} 个文档将被移除，任何助手都不再依据它们。",
+    "write": "编写文档",
+    "writeDialogTitle": "编写文档",
+    "editDialogTitle": "编辑 {{title}}",
+    "edit": "编辑",
+    "fieldMarkdown": "Markdown",
+    "writePreview": "预览",
+    "writePreviewEmpty": "预览按阅读时的样子显示文档。",
+    "writeTitleHelp": "文档的标题，也是文档文件的名称 <title>.md。",
+    "writeMarkdownHelp": "用 Markdown 编写。每个 # 标题开始一个章节，与上传的 .md 文件相同。",
+    "writeTagsHelp": "文档上的注册表标签，与其面板中的相同。",
+    "writeTagsAfterSave": "文档保存后即可添加标签。",
+    "writeTitleRequired": "请输入文档的标题。",
+    "writeMarkdownRequired": "请编写文档的正文。",
+    "writeLoading": "正在加载文档…",
+    "writeSaved": "{{title}} 已保存。正在查找其中的术语。"
   }
 }

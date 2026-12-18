@@ -369,6 +369,7 @@ async def test_run_sql_routes_through_govern_and_route(state, monkeypatch):
     import provisa.pgwire._pipeline as pipeline
 
     plan = pipeline._Plan(
+        read_table_ids=(),
         route=Route.ENGINE,
         sql="SELECT 1",
         source_id="pg",
@@ -428,6 +429,7 @@ async def test_run_sql_composed_command_routes_to_pipeline(state, monkeypatch):
     import provisa.pgwire._pipeline as pipeline
 
     plan = pipeline._Plan(
+        read_table_ids=(),
         route=Route.ENGINE,
         sql="SELECT 1",
         source_id="pg",
@@ -462,7 +464,9 @@ async def test_run_sql_applies_row_cap(state, monkeypatch):
     import provisa.pgwire._pipeline as pipeline
 
     monkeypatch.setenv("PROVISA_MCP_MAX_ROWS", "2")
-    plan = pipeline._Plan(route=Route.DIRECT, sql="SELECT 1", source_id="pg", dialect="postgres")
+    plan = pipeline._Plan(
+        read_table_ids=(), route=Route.DIRECT, sql="SELECT 1", source_id="pg", dialect="postgres"
+    )
     rows = [(i,) for i in range(10)]
     monkeypatch.setattr(pipeline, "_govern_and_route", AsyncMock(return_value=plan))
     monkeypatch.setattr(
@@ -505,6 +509,7 @@ async def test_explain_sql_returns_plan_without_executing(state, monkeypatch):
     import provisa.pgwire._pipeline as pipeline
 
     plan = pipeline._Plan(
+        read_table_ids=(),
         route=Route.ENGINE,
         sql="SELECT 1",
         source_id="pg",
@@ -639,6 +644,47 @@ async def test_stdio_capability_tool_refuses_when_the_pinned_role_lacks_the_capa
 
     with pytest.raises(Exception, match="data_product_read"):
         await mcp.call_tool("list_data_products", {})
+
+
+async def test_a_remote_callers_environment_owner_rights_reach_a_capability_tool(monkeypatch):
+    # REQ-1528: owning the environment a remote MCP session is served by confers rights, settled
+    # on its identity where the environment is bound (env_routing.bind_owner_capabilities). A tool
+    # carrying its own capability gate reads them as an HTTP request's gate does: the role alone
+    # lacks data_product_read, the owner's rights hold it.
+    from unittest.mock import AsyncMock, patch
+
+    from provisa.api.mcp import server
+    from provisa.api.mcp.server import build_mcp_server
+    from provisa.auth.models import AuthIdentity
+
+    fake_state = _make_state()
+    fake_state.contexts["viewer"] = fake_state.contexts["analyst"]
+    fake_state.roles = {"viewer": {"capabilities": []}}
+    fake_state.tenant_db = _FakePool()
+    fake_state.model_db = fake_state.tenant_db
+    monkeypatch.setattr("provisa.api.app.state", fake_state)
+    act_for(monkeypatch, fake_state)
+    mcp = build_mcp_server(fake_state)
+    owner = AuthIdentity(
+        user_id="alice",
+        email=None,
+        display_name=None,
+        roles=["viewer"],
+        env_capabilities=frozenset({"data_product_read"}),
+    )
+    tokens = (
+        (server._request_identity, server._request_identity.set(owner)),
+        (server._request_role, server._request_role.set("viewer")),
+        (server._request_may_name, server._request_may_name.set(["viewer"])),
+        (server._request_org_id, server._request_org_id.set("acme")),
+    )
+    try:
+        with patch("provisa.core.repositories.data_product.list_all", AsyncMock(return_value=[])):
+            _content, structured = await mcp.call_tool("list_data_products", {})
+    finally:
+        for var, token in tokens:
+            var.reset(token)
+    assert structured == {"result": []}
 
 
 async def test_a_decision_through_mcp_applies_with_no_idempotency_key(monkeypatch):
@@ -920,7 +966,12 @@ async def test_run_sql_forces_a_delivery_and_answers_its_handle(state, monkeypat
     import provisa.pgwire._pipeline as pipeline
 
     plan = pipeline._Plan(
-        route=Route.ENGINE, sql="SELECT 1", source_id="pg", dialect="trino", physical_sql="SELECT 1"
+        read_table_ids=(),
+        route=Route.ENGINE,
+        sql="SELECT 1",
+        source_id="pg",
+        dialect="trino",
+        physical_sql="SELECT 1",
     )
     govern = AsyncMock(return_value=plan)
     handle = {"sink": "object-store", "redirect_url": "https://x/r", "row_count": 2}

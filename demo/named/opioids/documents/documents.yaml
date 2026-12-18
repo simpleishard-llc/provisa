@@ -1,0 +1,22 @@
+# The Opioid settlement funds and overdose deaths demo's reference library (REQ-1858): documents loaded when the demo starts and
+# when its template is prepared (provisa/api/demo_context.py). `terms` are the glossary terms
+# that cite each, and `tags` the tag assignments that do, each with the section cited.
+documents:
+- file: settlement-fund-allocation-policy.md
+  domains: [opioids]
+  terms:
+    abatement: Eligible Uses
+    program area: Eligible Uses
+    treatment: Eligible Uses
+    allocation: Awards and Spending
+    awarded: Awards and Spending
+    spent: Awards and Spending
+    expenditure: Awards and Spending
+    fiscal year: Awards and Spending
+    county: County Reporting
+    rate per 100,000: County Reporting
+    suppressed count: County Reporting
+  tags:
+  - {tag: identifier, table: counties, column: county_name, section: County Reporting}
+  - {tag: defined, term: spent, section: Awards and Spending}
+  - {tag: defined, entity: county, section: County Reporting}

@@ -70,6 +70,7 @@ from provisa.core.repositories import (
 )
 
 if TYPE_CHECKING:
+    from provisa.compiler.rls_validate import RuleNaming
     from provisa.core.database import Connection
 
 log = logging.getLogger(__name__)
@@ -1895,6 +1896,45 @@ async def _row_rule_targets(  # REQ-1676, REQ-1384, REQ-1679
     return [table]
 
 
+async def _rule_naming(
+    conn: "Connection",
+) -> "tuple[RuleNaming, dict[str, str]]":  # REQ-1676, REQ-1366
+    """How the model this apply builds names its tables' fields, and each source's catalog, read
+    in the apply's transaction as the schema build reads them (api.apply_dry_run): a row rule the
+    configuration declares names a table by exactly the names its save and its queries do."""
+    from provisa.api.app import _load_build_domains, state
+    from provisa.api.app_loaders import catalog_name_for_source
+    from provisa.api.app_schema_build import org_domain_prefix
+    from provisa.api.model_reload import registered_source_rows
+    from provisa.compiler.rls_validate import RuleNaming
+
+    rules = [
+        dict(r._mapping)
+        for r in (
+            await conn.execute_core(
+                select(naming_rules.c.pattern, naming_rules.c.replacement).order_by(
+                    naming_rules.c.id
+                )
+            )
+        ).fetchall()
+    ]
+    sources = await registered_source_rows(conn)
+    inputs = {
+        "naming_rules": rules,
+        "domain_prefix": org_domain_prefix(),
+        "domains": await _load_build_domains(conn),
+    }
+    catalogs = {
+        **state.source_catalogs,
+        **{
+            sid: catalog_name_for_source(state, row["type"], sid)
+            for sid, row in sources.items()
+            if row.get("type")
+        },
+    }
+    return RuleNaming.of(inputs, sources), catalogs
+
+
 async def _check_row_predicates(  # REQ-1676, REQ-2074
     conn: "Connection", config: ProvisaConfig
 ) -> None:
@@ -1908,11 +1948,19 @@ async def _check_row_predicates(  # REQ-1676, REQ-2074
     if not config.rls_rules and not granted:
         return
     registry = await table_repo.list_all(conn)
+    naming, catalogs = await _rule_naming(conn)
     for rule in config.rls_rules:
         targets = await _row_rule_targets(conn, rule, registry)
-        # An action's rule reads its action's rows alone, as it is saved.
-        readable = targets if rule.action_name else registry
-        problem = validate_rls_predicate(rule.filter, targets, readable)
+        if rule.action_name:
+            # An action's rule reads its action's rows alone, as it is saved (REQ-1366).
+            from provisa.compiler.rls_validate import validate_action_rls_predicate
+
+            (target,) = targets
+            problem = validate_action_rls_predicate(rule.filter, target, catalogs)
+        else:
+            problem = validate_rls_predicate(
+                rule.filter, targets, registry, catalogs, naming=naming
+            )
         if problem is not None:
             on = rule.table_id or rule.domain_id or rule.action_name or rule.tag_id
             raise RowRuleRefused(f"row rule of role {rule.role_id!r} on {on!r}: {problem}")
@@ -1923,7 +1971,7 @@ async def _check_row_predicates(  # REQ-1676, REQ-2074
             for stated in (grant.rows, grant.check):
                 if stated is None:
                     continue
-                problem = validate_rls_predicate(stated, [held], registry)
+                problem = validate_rls_predicate(stated, [held], registry, catalogs, naming=naming)
                 if problem is not None:
                     raise RowRuleRefused(
                         f"{grant.operation} grant for {grant.role!r} on "

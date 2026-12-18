@@ -90,10 +90,11 @@ const SERVED: Record<string, string[]> = {
 };
 
 function Probe() {
-  const { domains, checkedDomains, ensureDomainChecked } = useDomainFilter();
+  const { domains, checkedDomains, ensureDomainChecked, toggleDomain } = useDomainFilter();
   return (
     <>
       <button onClick={() => ensureDomainChecked("archive")}>reveal archive</button>
+      <button onClick={() => toggleDomain("meta")}>toggle meta</button>
       <div data-testid="domains">{[...domains].sort().join(",")}</div>
       <div data-testid="checked">{[...checkedDomains].sort().join(",")}</div>
     </>
@@ -153,11 +154,13 @@ describe("DomainFilterContext domain resolution", () => {
     });
   });
 
-  it("checks a system domain a returning user has not seen, keeping what they unchecked", async () => {
+  // REQ-2277 (amended 2026-12-18): a system domain is never selected by default, a newly seen one
+  // included; what the user unchecked stays unchecked.
+  it("leaves a system domain a returning user has not seen unchecked, keeping what they unchecked", async () => {
     setStored(CHECKED_DOMAINS_KEY, JSON.stringify(["pet-store"]));
     setStored(KNOWN_DOMAINS_KEY, JSON.stringify(["pet-store", "shelter"]));
     renderWith([ANALYST]);
-    expect(await checkedShown()).toEqual(["meta", "ontology", "pet-store"]);
+    expect(await checkedShown()).toEqual(["pet-store"]);
   });
 
   it("a wildcard role anywhere in the set means the whole catalog", async () => {
@@ -266,6 +269,75 @@ describe("DomainFilterContext after a write to the model", () => {
     await write();
     await waitFor(() =>
       expect(screen.getByTestId("checked")).toHaveTextContent("archive,pet-store,shelter,tlc"),
+    );
+  });
+});
+
+// REQ-2277 (amended 2026-12-18): in the navbar domain filter a system domain is never selected by
+// default -- not on a first visit, not when first seen, not when the stored selection is restored.
+// Only the user selects it, and then it stays selected. Business domains keep their default.
+describe("DomainFilterContext system domains unselected by default", () => {
+  it("checks only the business domains on a first visit", async () => {
+    renderWith([ORG_ADMIN]);
+    expect(await domainsShown()).toEqual([...ALL_DOMAINS].sort());
+    expect(await checkedShown()).toEqual(["pet-store", "shelter"]);
+  });
+
+  it("leaves a system domain a new role reveals unchecked, and checks a new business domain", async () => {
+    const { unmount } = renderWith([KENNEL]);
+    expect(await checkedShown()).toEqual(["pet-store"]);
+    unmount();
+    renderWith([KENNEL, OPS]);
+    await waitFor(() =>
+      expect(screen.getByTestId("domains")).toHaveTextContent("ops,pet-store,shelter"),
+    );
+    expect(await checkedShown()).toEqual(["pet-store", "shelter"]);
+  });
+
+  it("does not restore a stored system domain the user never selected", async () => {
+    // A selection saved before the amendment holds every domain, the system ones by default.
+    setStored(CHECKED_DOMAINS_KEY, JSON.stringify(ALL_DOMAINS));
+    setStored(KNOWN_DOMAINS_KEY, JSON.stringify(ALL_DOMAINS));
+    renderWith([ORG_ADMIN]);
+    await domainsShown();
+    await waitFor(() =>
+      expect(screen.getByTestId("checked").textContent).toBe("pet-store,shelter"),
+    );
+  });
+
+  it("keeps a system domain the user checked across reloads, role changes and rereads", async () => {
+    const { unmount } = renderWith([ORG_ADMIN]);
+    expect(await checkedShown()).toEqual(["pet-store", "shelter"]);
+    await act(async () => screen.getByText("toggle meta").click());
+    expect(await checkedShown()).toEqual(["meta", "pet-store", "shelter"]);
+    unmount();
+    const reload = renderWith([ORG_ADMIN]);
+    await domainsShown();
+    await waitFor(() =>
+      expect(screen.getByTestId("checked").textContent).toBe("meta,pet-store,shelter"),
+    );
+    reload.unmount();
+    renderWith([ANALYST]);
+    await waitFor(() =>
+      expect(screen.getByTestId("domains").textContent).toBe("meta,ontology,pet-store,shelter"),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("checked").textContent).toBe("meta,pet-store,shelter"),
+    );
+  });
+
+  it("unchecks a system domain the user cleared, and leaves it unchecked on reload", async () => {
+    const { unmount } = renderWith([ORG_ADMIN]);
+    await checkedShown();
+    await act(async () => screen.getByText("toggle meta").click());
+    expect(await checkedShown()).toEqual(["meta", "pet-store", "shelter"]);
+    await act(async () => screen.getByText("toggle meta").click());
+    expect(await checkedShown()).toEqual(["pet-store", "shelter"]);
+    unmount();
+    renderWith([ORG_ADMIN]);
+    await domainsShown();
+    await waitFor(() =>
+      expect(screen.getByTestId("checked").textContent).toBe("pet-store,shelter"),
     );
   });
 });

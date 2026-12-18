@@ -31,6 +31,7 @@ import yaml
 from chdb.session import Session
 from sqlalchemy import insert
 
+from tests.unit.rule_naming_fixture import PLAIN_NAMING
 from provisa.compiler.rls import RuleNameUnanswered
 from provisa.compiler.rls_validate import RowRuleRefused, validate_rls_predicate
 from provisa.core.config_loader import apply_config, parse_config_dict
@@ -140,7 +141,7 @@ async def test_a_mixed_case_column_of_the_row_read_inside_a_subquery_keeps_its_r
     of the name the rule writes."""
     monkeypatch.setattr(source, "_REGISTERED", _MIXED_CASE)
     tables = source._served(None, None).tables
-    assert validate_rls_predicate(rule, tables[:1], tables) is None
+    assert validate_rls_predicate(rule, tables[:1], tables, naming=PLAIN_NAMING) is None
     physical = await source._physical(monkeypatch, "SELECT part.id FROM s.trips part", rule)
     with duckdb.connect() as con:
         con.execute(source._DUCKDB)
@@ -191,7 +192,7 @@ def test_a_write_reads_a_bare_name_of_the_rules_own_relation(pg):
 
 def _saved(rule: str, targets: int = 1) -> str | None:
     tables = source._served(None, None).tables
-    return validate_rls_predicate(rule, tables[:targets], tables)
+    return validate_rls_predicate(rule, tables[:targets], tables, naming=PLAIN_NAMING)
 
 
 @pytest.mark.parametrize("rule", _OPEN)

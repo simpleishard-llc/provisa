@@ -31,6 +31,7 @@
     "termStewardship": "Chiudi il termine aperto e mostra il riepilogo di stewardship: cosa vedono gli agenti e cosa attende un’approvazione.",
     "ontologyView": "Disegna i termini e le loro relazioni come grafo al posto dell’elenco.",
     "ontologyImports": "Importa un file di ontologia ed esamina i termini e gli allineamenti che porta.",
-    "ontologyGenerate": "Crea con l’IA bozze di termini da un documento, o di relazioni e definizioni per i tuoi termini."
+    "ontologyGenerate": "Crea con l’IA bozze di termini da un documento, o di relazioni e definizioni per i tuoi termini.",
+    "writeDocument": "Scrivi un documento in Markdown. Viene conservato nella libreria e modificato qui."
   }
 }

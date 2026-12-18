@@ -35,9 +35,19 @@
 #   scripts/deploy-cloud.sh all    # all three, one restart at the end
 #   scripts/deploy-cloud.sh reset  # accounts/orgs -> none, demo data re-seeded
 #   scripts/deploy-cloud.sh patch  # the same steps as all
+#   scripts/deploy-cloud.sh sandbox        # the sandbox tier alone, brought to this tree: no build
+#                                          # (the tree's builds from a code arm), no coordinator push,
+#                                          # no reset
 #   scripts/deploy-cloud.sh sandbox-reset  # the sandbox tier alone: its orgs -> none, no build
 #                                          # (the only arm that resets the sandbox tier)
 #   scripts/deploy-cloud.sh verify-demos   # every published demo walked, no build/push/restart
+#
+# A run records each step it completes under ~/.provisa-agent/deploy-cloud (DEPLOY_STATE_ROOT),
+# keyed by its target and the git tree it deploys; run again on the same tree, it starts at the step
+# that stopped it (begin_run, run_step). Its preflight (preflight_release) first runs every check a
+# release deploy failed on, all of them, before anything is built or changed. A remote call that
+# never reached the node (ssh exit 255 connecting, gcloud ReadTimeout) is retried, each attempt
+# printed (cloud-node-lib.sh remote_retry).
 #
 # Run it bare, never under an outer heavy.sh: each local build step takes the machine-wide slot
 # around its own build command and gives it back (in_slot), and the pushes, the restart and the
@@ -77,13 +87,18 @@
 set -Eeuo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-STAGE="$(mktemp -d)"
+# The run's scratch directory, kept with its record until the run completes (begin_run): set once
+# the run is known, after the wake.
+STAGE=""
 # Every step refuses by name, and this names whatever `set -e` stops on that a step did not: the 516
 # deploy ended on 2026-12-11 with no message at all (a read of a missing .env under pipefail). -E
 # carries the trap into functions. Only the script's own shell reports: it fails whenever a subshell's
 # failure ends the deploy, while a probe's handled failure (`have="$(...)" || have=""`) stops nothing.
+# A stop inside a step names the step too (RUN_STEP, run_step): a step's function is redefined
+# under another name to record it, which moves the line bash reports.
 report_stop() {
-  [ "$BASH_SUBSHELL" -gt 0 ] || echo "deploy: stopped at $(basename "$1") line $2, exit $3: $4" >&2
+  [ "$BASH_SUBSHELL" -gt 0 ] \
+    || echo "deploy: stopped at $(basename "$1") line $2, exit $3: $4${RUN_STEP:+ (in step $RUN_STEP)}" >&2
 }
 trap 'report_stop "${BASH_SOURCE[0]}" "$LINENO" "$?" "$BASH_COMMAND"' ERR
 # The node, its ssh, the engine and commerce gates, the reset, the verifies and the wake and hold:
@@ -91,12 +106,12 @@ trap 'report_stop "${BASH_SOURCE[0]}" "$LINENO" "$?" "$BASH_COMMAND"' ERR
 # same node.
 # shellcheck source=cloud-node-lib.sh
 . "$REPO/scripts/cloud-node-lib.sh"
-trap 'release_awake; rm -rf "$STAGE"' EXIT
+trap 'release_awake; end_run' EXIT
 
 TARGET="${1:-}"
 case "$TARGET" in
-  ui|api|cfg|all|reset|patch|sandbox-reset|verify-demos) ;;
-  *) echo "usage: $(basename "$0") {ui|api|cfg|all|reset|patch|sandbox-reset|verify-demos}" >&2; exit 2 ;;
+  ui|api|cfg|all|reset|patch|sandbox|sandbox-reset|verify-demos) ;;
+  *) echo "usage: $(basename "$0") {ui|api|cfg|all|reset|patch|sandbox|sandbox-reset|verify-demos}" >&2; exit 2 ;;
 esac
 
 # Runs one local build command in the machine-wide slot (heavy.sh), which every local build, test and
@@ -329,6 +344,9 @@ DEPS_BUILD_LOG=/tmp/provisa-deps-build.log
 # tarball, or the node's next wake would bring back the image without the set.
 IMAGE_TARBALL=/root/.provisa/images/provisa-local.tar.gz
 
+# The fingerprint of the set build_deps staged, which push_deps plans with: kept with the tree's
+# build (run_step) for a resumed run that does not build it again.
+DEPS_WANT=""
 build_deps() {
   echo "== staging the release's python dependency set"
   # The checkout's venv interpreter, as verify_sandbox_demos runs: heavy.sh refuses a bare python3.
@@ -351,8 +369,13 @@ push_deps() {
   if [ "$action" = install ]; then
     echo "== dependencies on $NODE: installing the set into $image"
     # The layer stages the DuckDB extensions with the pushed code (push_api ran first), not the
-    # image's: deploy_deps.layer_dockerfile.
-    ssh_node "sudo cp -r $OVERLAY_NEXT/provisa $DEPS_DIR/provisa"
+    # image's: deploy_deps.layer_dockerfile. The copy replaces DEPS_DIR/provisa whole: cp -r into
+    # an existing one nests the package in it and keeps every module the release deleted.
+    ssh_node "sudo rm -rf $DEPS_DIR/provisa && sudo cp -r $OVERLAY_NEXT/provisa $DEPS_DIR/provisa"
+    # The pushed buenavista too, which the layer puts in place of the image's site-packages copy:
+    # a process not run from /app (the codehost pgwire sidecar) imported the previous release's
+    # there and failed on a module 518 deleted (2026-12-18).
+    ssh_node "sudo rm -rf $DEPS_DIR/buenavista && sudo cp -r $OVERLAY_NEXT/buenavista $DEPS_DIR/buenavista"
     # The build's whole output goes to a log on the node, and its tail is printed when the build
     # fails: a --quiet build failed on 2026-11-30 naming only its RUN line, not the command in it
     # that exited.
@@ -880,7 +903,7 @@ CONTROL_DB_YML="/root/.provisa/extensions/control-db/docker-compose.control-db.y
 PROVISA_BIN="/root/.local/bin/provisa"
 
 node_vpc_address() {
-  gcloud compute instances describe "$NODE" --zone "$ZONE" --project "$PROJECT" \
+  remote_retry "describe $NODE" gcloud compute instances describe "$NODE" --zone "$ZONE" --project "$PROJECT" \
     --format='value(networkInterfaces[0].networkIP)'
 }
 
@@ -1191,15 +1214,6 @@ preflight_sandbox_tier() {
   # verify_sandbox_demos walks the demos with it, the deploy's last step.
   [ -x "$REPO/.venv/bin/python" ] \
     || { echo "$REPO/.venv/bin/python not found: the demo walk that ends the deploy runs on it" >&2; exit 1; }
-  # The arms that push a package (push_demo_image). Asked on the VM, with the login its pull uses.
-  case "$TARGET" in
-    api | all | patch)
-      local image
-      image="$(demo_image)"
-      (NODE="$SANDBOX_NODE"; ssh_node "sudo docker manifest inspect $image >/dev/null") \
-        || { echo "demo image: $image is not on the registry as $SANDBOX_NODE reads it. The Docker Image workflow publishes the demo image of each commit it builds on main; deploy a commit it built (REQ-2006)." >&2; exit 1; }
-      echo "   $image present" ;;
-  esac
 }
 
 push_mail_env() {
@@ -1386,7 +1400,7 @@ reset_sandbox_state() {
   # A step that fails below ends the script (set -e); the tier is started again on the way out,
   # so a failed reset never leaves it down. Replaced by the stage cleanup alone once it is done.
   # shellcheck disable=SC2064  # the containers are named now, as they are at the stop
-  trap "echo 'sandbox reset failed: starting $containers again' >&2; ssh_node 'sudo docker start $containers >/dev/null'; release_awake; rm -rf \"\$STAGE\"" EXIT
+  trap "echo 'sandbox reset failed: starting $containers again' >&2; ssh_node 'sudo docker start $containers >/dev/null'; release_awake; end_run" EXIT
   ssh_node "sudo docker stop $containers >/dev/null"
   local tier image mounts ddl kept keep
   tier="${containers%% *}"
@@ -1448,7 +1462,7 @@ SQL
   # the demo stores unit's. Expanded as root: the login user cannot list /root, where its own shell
   # would expand nothing.
   ssh_node "sudo sh -c 'for d in /root/.provisa/sandbox-data/orgs/sbx* /root/.provisa/sandbox-regions-data/orgs/sbx* /root/.provisa/sandbox-regions-warehouse-data/orgs/sbx*; do case \" $kept \" in *\" \${d##*/} \"*) ;; *) rm -rf \"\$d\" ;; esac; done'"
-  trap 'release_awake; rm -rf "$STAGE"' EXIT
+  trap 'release_awake; end_run' EXIT
   CONTAINERS="$containers"
 }
 
@@ -1482,7 +1496,7 @@ ensure_coordinator() {
 
 # The sandbox VM's VPC address, from the instance.
 sandbox_vm_ip() {
-  gcloud compute instances describe "$SANDBOX_NODE" --zone "$ZONE" \
+  remote_retry "describe $SANDBOX_NODE" gcloud compute instances describe "$SANDBOX_NODE" --zone "$ZONE" \
     --project "$PROJECT" --format='value(networkInterfaces[0].networkIP)'
 }
 
@@ -1498,17 +1512,54 @@ push_sandbox_route_env() {
 }
 
 # The sandbox VM's images no container runs and its whole build cache, after the deploy's
-# restart: each dependency layer build (push_deps) retags the image and leaves the one it replaced
-# dangling, and its cache stays. Neither was ever removed: 16 GB of dangling images and 12 GB of
-# cache, part of the disk that filled to 92% on 2026-12-05 and jammed Elasticsearch. After the
-# restart, so the image the recreated tier left behind is no container's and goes too.
-# Each deploy of code also pulls its commit's demo image (push_demo_image), several gigabytes
-# that no dangling-image prune removes: every demo image but the one the tier now runs goes too.
+# restart and before the demo stores start: each dependency layer build (push_deps) retags the
+# image and leaves the one it replaced dangling, and its cache stays. Neither was ever removed:
+# 16 GB of dangling images and 12 GB of cache, part of the disk that filled to 92% on 2026-12-05
+# and jammed Elasticsearch. After the restart, so the image the recreated tier left behind is no
+# container's and goes too.
+# Each deploy of code also pulls its commit's demo image (push_demo_image), 12 GB that no
+# dangling-image prune removes: every pulled demo image no container, running or stopped, was
+# created from goes too, but the one the tier runs. One built on the VM (no registry digest) is
+# never removed. Before the stores: on 2026-12-18 the previous and the new demo image held 25 GB,
+# the disk reached 90%, and Elasticsearch refused to allocate the restored reviews index.
 prune_sandbox_images() {
-  echo "== sandbox VM: removing dangling images, demo images not run and the build cache"
+  echo "== sandbox VM: removing dangling images, pulled demo images no container uses and the build cache"
   ssh_node "sudo docker image prune --force"
-  ssh_node "sudo docker images --format '{{.Repository}}:{{.Tag}}' $DEMO_IMAGE_REPO | grep -vxF '$SANDBOX_IMAGE' | xargs -r sudo docker rmi"
+  ssh_node "used=\"\$(sudo docker ps -aq | xargs -r sudo docker inspect -f '{{.Image}}' | tr '\\n' ' ')\";"\
+" sudo docker images --no-trunc --format '{{.ID}} {{.Repository}}:{{.Tag}} {{.Digest}}' $DEMO_IMAGE_REPO"\
+" | while read -r id ref digest; do"\
+" [ \"\$digest\" != '<none>' ] || continue;"\
+" case \"\$ref\" in *:'<none>'|'$SANDBOX_IMAGE') continue ;; esac;"\
+" case \" \$used \" in *\" \$id \"*) continue ;; esac;"\
+" echo \"\$ref\"; done | xargs -r sudo docker rmi"
   ssh_node "sudo docker builder prune --all --force"
+}
+
+# Elasticsearch's low disk watermark (cluster.routing.allocation.disk.watermark.low): at or past
+# it, it allocates no new shard, so a demo store's restored index stays red and
+# provisa-demo-stores.service fails. The demo stores' Elasticsearch
+# (packaging/linux/demo-stores/docker-compose.shared.yml) sets none, so it runs with
+# Elasticsearch's default, 85%.
+SANDBOX_ES_LOW_WATERMARK_PCT=85
+
+# Before the demo stores start on the sandbox VM: the disk holding docker's volumes (Elasticsearch's
+# data among them) under Elasticsearch's low watermark, used as Elasticsearch counts it (total less
+# available). Short, the deploy is refused with the numbers, before a store's restore fails red.
+check_sandbox_disk() {
+  local root total avail used_pct need_kb
+  root="$(ssh_node "sudo docker info -f '{{.DockerRootDir}}'" | tr -d '\r')"
+  [ -n "$root" ] || { echo "sandbox VM: docker names no root directory" >&2; exit 1; }
+  read -r _ total _ avail _ <<<"$(ssh_node "df -Pk $root | tail -n 1" | tr -d '\r')"
+  used_pct=$(( (total - avail) * 100 / total ))
+  if [ "$used_pct" -ge "$SANDBOX_ES_LOW_WATERMARK_PCT" ]; then
+    need_kb=$(( total * (100 - SANDBOX_ES_LOW_WATERMARK_PCT) / 100 - avail ))
+    awk -v node="$SANDBOX_NODE" -v root="$root" -v pct="$used_pct" -v wm="$SANDBOX_ES_LOW_WATERMARK_PCT" \
+      -v avail="$avail" -v total="$total" -v need="$need_kb" 'BEGIN {
+        printf "sandbox VM %s: %s is %d%% used (%.1f GiB free of %.1f GiB), at or past Elasticsearch'"'"'s low watermark (%d%%): the demo stores'"'"' restored indices would not be allocated. Free %.1f GiB more before deploying.\n",
+          node, root, pct, avail / 1048576, total / 1048576, wm, need / 1048576 > "/dev/stderr" }'
+    exit 1
+  fi
+  echo "== sandbox VM: $root is ${used_pct}% used, under Elasticsearch's low watermark (${SANDBOX_ES_LOW_WATERMARK_PCT}%)"
 }
 
 deploy_sandbox_vm() {
@@ -1581,19 +1632,411 @@ deploy_sandbox_vm() {
   else
     restart
   fi
-  start_demo_stores
   prune_sandbox_images
+  check_sandbox_disk
+  start_demo_stores
   verify_sandbox_demos
 }
 
+# ---- The release preflight ----
+# Every check the 518 patch deploy failed on 2026-12-18, one per run, each after ~20 minutes of
+# builds and pushes (nine runs; the sandbox tier, the last step, was reached once): a missing engine
+# image tag, a disk past Elasticsearch's watermark, an org schema's column of an older type with
+# views on it. preflight_release runs every one the arm needs before anything is built or changed,
+# names every failure, and only then refuses. Each check returns its answer rather than exiting,
+# so a failed one does not hide the next.
+
+# Whether image $1 is on its registry, asked with this machine's docker login (docker manifest
+# inspect reads the registry, never the local image store).
+registry_has() {
+  local err
+  if err="$(docker manifest inspect "$1" 2>&1 >/dev/null)"; then
+    echo "   $1 present"
+    return 0
+  fi
+  echo "image $1 is not on the registry: $(tail -n 1 <<<"$err")" >&2
+  return 1
+}
+
+# The engine and Zaychik images push_engine_env is to pin on the node, which the control plane's
+# engine shard pulls once the node restarts: a tag the release workflow never published left the
+# shard unable to start (2026-12-18).
+preflight_engine_images() {
+  local ver image missing=0
+  # No tag at all is push_engine_env's "pin skipped", not a failure.
+  ver="$(checkout_release)" || ver=""
+  case "$ver" in
+    v[0-9]*) ;;
+    *) echo "   engine images: HEAD has no release tag; push_engine_env pins none"; return 0 ;;
+  esac
+  for image in $(engine_images "$ver"); do
+    registry_has "$image" || missing=1
+  done
+  return "$missing"
+}
+
+# The commit's demo image (push_demo_image), asked on the sandbox VM with the login its pull uses.
+preflight_demo_image() {
+  local image
+  image="$(demo_image)" || { echo "demo image: no commit at $REPO" >&2; return 1; }
+  if NODE="$SANDBOX_NODE" ssh_node "sudo docker manifest inspect $image >/dev/null"; then
+    echo "   $image present"
+    return 0
+  fi
+  echo "demo image: $image is not on the registry as $SANDBOX_NODE reads it. The Docker Image workflow publishes the demo image of each commit it builds on main; deploy a commit it built (REQ-2006)." >&2
+  return 1
+}
+
+# Docker's size notation (go-units HumanSize: 1 kB = 1000 B) as KiB.
+human_kb() {
+  awk -v s="$1" 'BEGIN {
+    if (match(s, /^[0-9.]+/) == 0) exit 1
+    n = substr(s, 1, RLENGTH); u = substr(s, RLENGTH + 1)
+    f["B"] = 1; f["kB"] = 1e3; f["KB"] = 1e3; f["MB"] = 1e6; f["GB"] = 1e9; f["TB"] = 1e12
+    if (!(u in f)) exit 1
+    printf "%d\n", n * f[u] / 1024 }'
+}
+
+# What pulling image $1 onto the sandbox VM downloads, in KiB: its layers for the VM's architecture,
+# as the registry sizes them.
+image_download_kb() {
+  local arch manifest
+  arch="$(NODE="$SANDBOX_NODE" ssh_node "uname -m" | tr -d '\r')" \
+    || { echo "sandbox disk: $SANDBOX_NODE did not name its architecture" >&2; return 1; }
+  manifest="$(NODE="$SANDBOX_NODE" ssh_node "sudo docker manifest inspect -v $1")" \
+    || { echo "sandbox disk: $SANDBOX_NODE cannot read the manifest of $1" >&2; return 1; }
+  python3 -c '
+import json, sys
+arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(sys.argv[1])
+if arch is None:
+    sys.exit(f"sandbox disk: no image architecture for machine {sys.argv[1]!r}")
+data = json.load(sys.stdin)
+entries = data if isinstance(data, list) else [data]
+for entry in entries:
+    platform = (entry.get("Descriptor") or {}).get("platform") or {}
+    if len(entries) > 1 and platform.get("architecture") != arch:
+        continue
+    manifest = entry.get("SchemaV2Manifest") or entry.get("OCIManifest")
+    print(sum(layer["size"] for layer in manifest["layers"]) // 1024)
+    break
+else:
+    sys.exit(f"sandbox disk: {sys.argv[2]} has no {arch} manifest")
+' "$arch" "$1" <<<"$manifest"
+}
+
+# Run on the sandbox VM as root: its docker disk (total and available KiB), the bytes of the images
+# prune_sandbox_images will remove ($1 the demo image repository, $2 this deploy's demo image or
+# empty, $3 non-empty when that image replaces the tier's), the build cache as docker sizes it, and
+# "present" when the new image is already there.
+SANDBOX_DISK_PROBE='set -eu
+repo="$1" new="$2" replaces="$3"
+root="$(docker info -f "{{.DockerRootDir}}")"
+set -- $(df -Pk "$root" | tail -n 1)
+total="$2" avail="$4"
+used=" $(docker ps -aq | xargs -r docker inspect -f "{{.Image}}" | tr "\n" " ") "
+tier="$(docker inspect -f "{{.Image}}" compose-provisa-sandbox-1)"
+present=""
+if [ -n "$new" ] && docker image inspect "$new" >/dev/null 2>&1; then
+  present="$(docker image inspect -f "{{.Id}}" "$new")"
+fi
+ids="$(docker images -q --no-trunc -f dangling=true)"
+for line in $(docker images --no-trunc --format "{{.ID}}|{{.Repository}}:{{.Tag}}|{{.Digest}}" "$repo"); do
+  id="${line%%|*}"; rest="${line#*|}"; ref="${rest%%|*}"; digest="${rest#*|}"
+  [ "$digest" != "<none>" ] || continue
+  case "$ref" in *:"<none>") continue ;; esac
+  [ "$id" != "$present" ] || continue
+  if [ "$id" = "$tier" ]; then
+    [ -z "$replaces" ] || ids="$ids $id"
+    continue
+  fi
+  case "$used" in *" $id "*) continue ;; esac
+  ids="$ids $id"
+done
+bytes=0
+for id in $(printf "%s\n" $ids | sort -u); do
+  bytes=$((bytes + $(docker image inspect -f "{{.Size}}" "$id")))
+done
+cache="$(docker system df --format "{{.Type}}={{.Size}}" | sed -n "s/^Build Cache=//p")"
+echo "$total $avail $bytes $cache ${present:+present}"'
+
+# The sandbox VM's disk once the deploy has pulled its demo image and pruned (prune_sandbox_images),
+# under Elasticsearch's low watermark: on 2026-12-18 the disk passed it and the restored reviews
+# index was refused, at the very end of a run. Estimated before anything changes, leaning to let
+# the deploy through: every image the prune removes counted whole (layers it shares included), the
+# whole build cache, and the new image at its download size. check_sandbox_disk still measures the
+# disk itself after the prune.
+preflight_sandbox_disk() {
+  local new="" replaces="" probe out total avail bytes cache present cache_kb incoming_kb=0 after_kb pct
+  case "$TARGET" in
+    api | all | patch | sandbox) new="$(demo_image)"; replaces=1 ;;
+  esac
+  probe="$(base64 <<<"$SANDBOX_DISK_PROBE" | tr -d '\n')"
+  out="$(NODE="$SANDBOX_NODE" ssh_node "echo $probe | base64 -d | sudo bash -s -- $DEMO_IMAGE_REPO '$new' '$replaces'" \
+    | tr -d '\r' | tail -n 1)" || { echo "sandbox disk: $SANDBOX_NODE could not be measured" >&2; return 1; }
+  read -r total avail bytes cache present <<<"$out"
+  if ! [[ "$total" =~ ^[0-9]+$ && "$avail" =~ ^[0-9]+$ && "$bytes" =~ ^[0-9]+$ ]] || [ "$total" = 0 ]; then
+    echo "sandbox disk: $SANDBOX_NODE answered '$out', not its disk" >&2
+    return 1
+  fi
+  cache_kb="$(human_kb "$cache")" || { echo "sandbox disk: build cache size '$cache' is not a size" >&2; return 1; }
+  if [ -n "$new" ] && [ -z "$present" ]; then
+    incoming_kb="$(image_download_kb "$new")" || return 1
+  fi
+  after_kb=$(( total - avail - bytes / 1024 - cache_kb + incoming_kb ))
+  pct=$(( after_kb * 100 / total ))
+  if [ "$pct" -ge "$SANDBOX_ES_LOW_WATERMARK_PCT" ]; then
+    awk -v node="$SANDBOX_NODE" -v pct="$pct" -v wm="$SANDBOX_ES_LOW_WATERMARK_PCT" -v total="$total" \
+      -v used="$((total - avail))" -v images="$((bytes / 1024))" -v cache="$cache_kb" -v incoming="$incoming_kb" 'BEGIN {
+        printf "sandbox disk: %s would be about %d%% used after the deploy (%.1f GiB used of %.1f GiB, less %.1f GiB of images and %.1f GiB of build cache the prune removes, plus %.1f GiB of the new demo image), at or past Elasticsearch'"'"'s low watermark (%d%%): the demo stores'"'"' restored indices would not be allocated. Free %.1f GiB more before deploying.\n",
+          node, pct, used / 1048576, total / 1048576, images / 1048576, cache / 1048576, incoming / 1048576, wm,
+          (used - images - cache + incoming - total * wm / 100) / 1048576 + 0.1 > "/dev/stderr" }'
+    return 1
+  fi
+  echo "   sandbox disk: about ${pct}% used after the deploy's pull and prune, under Elasticsearch's low watermark (${SANDBOX_ES_LOW_WATERMARK_PCT}%)"
+}
+
+# What starts each mismatch scripts/deploy_schema_types.py's query returns (its MISMATCH_PREFIX).
+SCHEMA_MISMATCH_PREFIX="schema mismatch: "
+
+# Every org schema's control-plane columns against the types the pushed schema.sql gives them,
+# read-only (scripts/deploy_schema_types.py): V1 has no migrations, and on 2026-12-18 an org
+# schema's model_names.table_id was still INTEGER (schema.sql: BIGINT) with six views on it. Each
+# mismatch is named with every view on the column; the deploy changes no database itself.
+preflight_schema_types() {
+  "$REPO/.venv/bin/python" "$REPO/scripts/deploy_schema_types.py" sql "$REPO/provisa/core/schema.sql" \
+    > "$STAGE/schema_types.sql" \
+    || { echo "schema types: scripts/deploy_schema_types.py could not read schema.sql" >&2; return 1; }
+  local answer mismatches
+  answer="$(run_sql "$STAGE/schema_types.sql" schema-types | tr -d '\r')" \
+    || { echo "schema types: the control plane on $NODE did not answer the check" >&2; return 1; }
+  mismatches="$(grep "^$SCHEMA_MISMATCH_PREFIX" <<<"$answer")" || {
+    echo "   schema types: every org schema's columns have schema.sql's types"
+    return 0
+  }
+  printf '%s\n' "$mismatches" >&2
+  echo "schema types: $(wc -l <<<"$mismatches" | tr -d ' ') org schema column(s) above are not of schema.sql's type, and the pushed code reads them as it. The deploy alters no database: change each (the views named first), or drop the org, then re-run." >&2
+  return 1
+}
+
+# The one preflight: every check above the arm needs, all of them, then the refusal.
+preflight_release() {
+  echo "== release preflight"
+  local failed=""
+  case "$TARGET" in
+    api | cfg | all | patch | reset) preflight_engine_images || failed="$failed engine-images" ;;
+  esac
+  if sandbox_on_own_vm; then
+    case "$TARGET" in
+      api | all | patch | sandbox) preflight_demo_image || failed="$failed demo-image" ;;
+    esac
+    case "$TARGET" in
+      api | cfg | all | patch | sandbox | sandbox-reset) preflight_sandbox_disk || failed="$failed sandbox-disk" ;;
+    esac
+  fi
+  case "$TARGET" in
+    api | all | patch | sandbox) preflight_schema_types || failed="$failed schema-types" ;;
+  esac
+  if [ -n "$failed" ]; then
+    echo "release preflight: refused before anything was built or changed; failed:$failed (each named above)" >&2
+    exit 1
+  fi
+}
+
+# ---- Resume ----
+# A run records each step it completes, keyed by its target and the tree it deploys, and a rerun of
+# the same target on the same tree starts at the step that failed: on 2026-12-18 every failure of
+# the 518 patch deploy restarted it from its builds, ~20 minutes a run. The checks (RESUME_CHECKS)
+# run on every run: they read the node as it is now and set what the steps read. Every other step
+# of an arm is a RESUME_STEPS step. The builds are kept per tree beyond the run that made them, so
+# another target on the same tree (the sandbox arm) uses them.
+STATE_ROOT="${DEPLOY_STATE_ROOT:-$HOME/.provisa-agent/deploy-cloud}"
+RESUME_CHECKS="sandbox_on_own_vm preflight_sandbox_ai preflight_engine plan_commerce_env \
+stage_commerce_compose preflight_commerce preflight_inputs preflight_plugin preflight_sandbox_tier \
+preflight_release stage_tree_builds"
+RESUME_STEPS="build_ui build_api build_deps build_cfg push_commerce_env push_engine_env seed_overlay \
+push_ui push_api push_plugin_tree push_cfg push_deps clear_dead_engine_files push_store_env push_app \
+push_sandbox_route_env push_cp_compose push_unit_restart push_mail_env push_askamerica_env push_obs \
+push_obs_config push_demo push_demo_stores push_overlay push_control_db reset_state restart \
+start_demo_stores verify verify_api verify_demo verify_engine verify_org_base verify_commerce \
+deploy_sandbox_vm verify_sandbox_demos"
+# What a completed step leaves for the steps after it, carried to a resumed run.
+RESUME_VARS="RECREATE RECREATE_CHECKS TREE_STAGED OVERLAY_STAGED COLLECTOR_RESTART DEPS_WANT SANDBOX_IMAGE"
+TREE="" RUN_DIR="" RUN_KEY="" BUILD_DIR="" RUN_STEP="" DEPLOY_DONE=""
+# Beside the next tree on the node: which run built it (mark_next_tree).
+OVERLAY_NEXT_RUN="$OVERLAY_DIR.next-run"
+
+# The git tree of the checkout as it stands, uncommitted and untracked files included (what the
+# builds read), from a copy of its index so the checkout's own is untouched.
+deploy_tree_id() {
+  local index tree
+  index="$(mktemp)"
+  cp "$(cd "$REPO" && git rev-parse --path-format=absolute --git-path index)" "$index"
+  GIT_INDEX_FILE="$index" git -C "$REPO" add -A
+  tree="$(GIT_INDEX_FILE="$index" git -C "$REPO" write-tree)"
+  rm -f "$index"
+  printf '%s\n' "$tree"
+}
+
+step_done() {
+  [ -f "$RUN_DIR/done" ] && grep -qxF "$1" "$RUN_DIR/done"
+}
+
+# The record without step $1 and every step after it.
+forget_steps_from() {
+  awk -v step="$1" '$0 == step { exit } { print }' "$RUN_DIR/done" > "$RUN_DIR/done.new"
+  mv "$RUN_DIR/done.new" "$RUN_DIR/done"
+}
+
+save_run_vars() {
+  local v
+  for v in $RESUME_VARS; do printf '%s=%q\n' "$v" "${!v}"; done > "$RUN_DIR/vars"
+}
+
+# The files build step $1 leaves in STAGE, kept in BUILD_DIR for the tree.
+build_artifacts() {
+  case "$1" in
+    build_ui) echo ui.tgz ;;
+    build_api) echo api.tgz ;;
+    build_cfg) echo cfg.tgz ;;
+    build_deps) echo "deps.tgz deps.want" ;;
+  esac
+}
+
+# Runs step $1 (function $2, with the rest as its arguments) unless this run's record or the tree's
+# builds hold it already, and records it once it completes. A step run by another step (the sandbox
+# VM's own pushes inside deploy_sandbox_vm, the restart's checks) is part of that step.
+run_step() {
+  local key="$1" fn="$2" artifacts art
+  shift 2
+  if [ -n "$RUN_STEP" ]; then
+    "$fn" "$@"
+    return
+  fi
+  artifacts="$(build_artifacts "$key")"
+  # shellcheck disable=SC2086  # the artifacts are a list of file names, one argument each
+  if [ -n "$artifacts" ] && (cd "$BUILD_DIR" && ls $artifacts >/dev/null 2>&1); then
+    for art in $artifacts; do cp "$BUILD_DIR/$art" "$STAGE/$art"; done
+    [ "$key" != build_deps ] || DEPS_WANT="$(cat "$STAGE/deps.want")"
+    echo "== resume: $key: this tree's build, kept in $BUILD_DIR"
+    return 0
+  fi
+  if step_done "$key"; then
+    echo "== resume: $key completed by this tree's earlier run"
+    return 0
+  fi
+  RUN_STEP="$key"
+  "$fn" "$@"
+  RUN_STEP=""
+  if [ -n "$artifacts" ]; then
+    [ "$key" != build_deps ] || printf '%s\n' "$DEPS_WANT" > "$STAGE/deps.want"
+    for art in $artifacts; do cp "$STAGE/$art" "$BUILD_DIR/$art"; done
+  fi
+  [ "$key" != seed_overlay ] || mark_next_tree
+  echo "$key" >> "$RUN_DIR/done"
+  save_run_vars
+}
+
+# Every RESUME_STEPS function redefined to run through run_step, its body kept under __step_<name>.
+wrap_steps() {
+  local name
+  for name in $RESUME_STEPS; do
+    eval "$(declare -f "$name" | sed "1s/^$name /__step_$name /")"
+    eval "$name() { run_step $name __step_$name \"\$@\"; }"
+  done
+}
+
+mark_next_tree() {
+  ssh_node "echo $RUN_KEY | sudo tee $OVERLAY_NEXT_RUN >/dev/null"
+}
+
+# A resumed run whose pushes landed in the node's next tree, before its restart, goes on with them
+# only if that tree is still there and still this run's: another deploy in between rebuilt or
+# switched it in, and its pushes are then made again from seed_overlay.
+resume_guard_next_tree() {
+  step_done seed_overlay || return 0
+  ! step_done restart || return 0
+  local marker
+  # No next tree (or no answer) reads as "not this run's": the pushes are made again, never skipped.
+  marker="$(ssh_node "sudo test -d $OVERLAY_NEXT && sudo cat $OVERLAY_NEXT_RUN" | tr -d '\r')" || marker=""
+  if [ "$marker" = "$RUN_KEY" ]; then
+    echo "== resume: $NODE's next tree is this run's; its pushes are kept"
+    return 0
+  fi
+  echo "== resume: $NODE's next tree is not this run's (${marker:-none}); its pushes are made again"
+  forget_steps_from seed_overlay
+  TREE_STAGED="" OVERLAY_STAGED=""
+  save_run_vars
+}
+
+# Another tree's record of this target is dead (a run resumes only on its own tree), and only the
+# three newest trees' builds are kept.
+prune_state() {
+  local run
+  for run in "$STATE_ROOT/runs/$TARGET@"*; do
+    if [ -e "$run" ] && [ "$run" != "$RUN_DIR" ]; then rm -rf "$run"; fi
+  done
+  touch "$BUILD_DIR"
+  ls -1t "$STATE_ROOT/builds" | sed 1,3d | while read -r build; do rm -rf "${STATE_ROOT:?}/builds/$build"; done
+}
+
+# The run's record, scratch directory and builds; a record of an earlier run of this target on this
+# tree is resumed.
+begin_run() {
+  TREE="$(deploy_tree_id)"
+  RUN_KEY="$TARGET@$TREE"
+  RUN_DIR="$STATE_ROOT/runs/$RUN_KEY"
+  BUILD_DIR="$STATE_ROOT/builds/$TREE-$(org_base_domain)"
+  STAGE="$RUN_DIR/stage"
+  mkdir -p "$STAGE" "$BUILD_DIR"
+  prune_state
+  if [ -s "$RUN_DIR/done" ]; then
+    # shellcheck source=/dev/null
+    . "$RUN_DIR/vars"
+    echo "== resume: $TARGET on tree $TREE; completed: $(tr '\n' ' ' < "$RUN_DIR/done")"
+    resume_guard_next_tree
+  else
+    echo "== run: $TARGET on tree $TREE ($RUN_DIR)"
+  fi
+  wrap_steps
+}
+
+# On exit: a completed run's record is removed; a stopped one's is kept and named.
+end_run() {
+  [ -n "$RUN_DIR" ] || return 0
+  if [ -n "$DEPLOY_DONE" ]; then
+    rm -rf "$RUN_DIR"
+    return 0
+  fi
+  echo "resume: $TARGET stopped${RUN_STEP:+ in step $RUN_STEP}; what it completed is recorded in $RUN_DIR. Run scripts/deploy-cloud.sh $TARGET again on this tree to go on from there." >&2
+}
+
+# The sandbox arm builds nothing: it deploys this tree's package, configs and dependency set as a
+# code arm built them (kept in BUILD_DIR), so the sandbox tier can be brought to the release alone.
+stage_tree_builds() {
+  local art missing=""
+  for art in api.tgz cfg.tgz deps.tgz; do
+    [ -f "$BUILD_DIR/$art" ] || missing="$missing $art"
+  done
+  if [ -n "$missing" ]; then
+    echo "sandbox: no build of this tree ($TREE) in $BUILD_DIR:$missing. The sandbox arm builds nothing; run scripts/deploy-cloud.sh patch (or api, all) on this tree first: its builds are kept." >&2
+    exit 1
+  fi
+  for art in api.tgz cfg.tgz deps.tgz; do cp "$BUILD_DIR/$art" "$STAGE/$art"; done
+  echo "== sandbox: this tree's builds from $BUILD_DIR"
+}
+
 # Before any arm's first ssh: the coordinator always, and the sandbox VM for the arms that deploy
-# to it (deploy_sandbox_vm: api, cfg, all, patch, sandbox-reset) or walks its demos (verify-demos),
+# to it (deploy_sandbox_vm: api, cfg, all, patch, sandbox, sandbox-reset) or walks its demos (verify-demos),
 # woken and held until exit.
 case "$TARGET" in
   ui | reset) wake_and_hold "$NODE" ;;
-  api | cfg | all | patch | sandbox-reset | verify-demos)
+  api | cfg | all | patch | sandbox | sandbox-reset | verify-demos)
     if sandbox_on_own_vm; then wake_and_hold "$NODE" "$SANDBOX_NODE"; else wake_and_hold "$NODE"; fi ;;
 esac
+
+# The run's record: a stopped run of this target on this tree resumes at the step that stopped it.
+# verify-demos changes nothing, so it has nothing to resume.
+[ "$TARGET" = verify-demos ] || begin_run
 
 # shellcheck disable=SC2119  # push_engine_env without a tag pins the checkout's own release
 case "$TARGET" in
@@ -1602,30 +2045,38 @@ case "$TARGET" in
     { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_plugin; build_ui; seed_overlay; push_ui; push_plugin_tree; push_overlay; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce ;;
   api)
     # Keeps accounts and orgs: only 'reset' wipes them. verify_demo is a statement about a reset.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; plan_commerce_env; stage_commerce_compose rendered; preflight_commerce; preflight_inputs; build_api; build_deps; push_commerce_env; push_engine_env; seed_overlay; push_api; push_plugin_tree; push_deps; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; plan_commerce_env; stage_commerce_compose rendered; preflight_commerce; preflight_inputs; preflight_release; build_api; build_deps; push_commerce_env; push_engine_env; seed_overlay; push_api; push_plugin_tree; push_deps; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   cfg)
     # Restarts: the config is read once at startup, so a pushed file is inert until then.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; plan_commerce_env; stage_commerce_compose rendered; preflight_commerce; preflight_inputs; build_cfg; push_commerce_env; push_engine_env; seed_overlay; push_plugin_tree; push_cfg; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; plan_commerce_env; stage_commerce_compose rendered; preflight_commerce; preflight_inputs; preflight_release; build_cfg; push_commerce_env; push_engine_env; seed_overlay; push_plugin_tree; push_cfg; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   all)
     # Keeps accounts and orgs: only 'reset' wipes them. verify_demo is a statement about a reset.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; plan_commerce_env; stage_commerce_compose rendered; preflight_commerce; preflight_inputs; build_ui; build_api; build_deps; build_cfg; push_commerce_env; push_engine_env; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; plan_commerce_env; stage_commerce_compose rendered; preflight_commerce; preflight_inputs; preflight_release; build_ui; build_api; build_deps; build_cfg; push_commerce_env; push_engine_env; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   sandbox-reset)
     # No build and no push: the sandbox tier's orgs reset and the tier restarted (its VM's
     # overlay, demo stores and settings are synced as on every deploy that reaches it). It needs
     # the VM; with one, the leading node check is the VM's own (preflight_sandbox_tier), as on every arm.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; sandbox_on_own_vm || { echo "no sandbox VM ($SANDBOX_NODE): the tier runs on $NODE, which 'reset' resets" >&2; exit 2; }; preflight_plugin; preflight_sandbox_tier; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; sandbox_on_own_vm || { echo "no sandbox VM ($SANDBOX_NODE): the tier runs on $NODE, which 'reset' resets" >&2; exit 2; }; preflight_plugin; preflight_sandbox_tier; preflight_release; deploy_sandbox_vm ;;
+  sandbox)
+    # The sandbox tier alone, brought to this tree: no build (stage_tree_builds takes the tree's,
+    # kept from the code arm that built them), no push to the coordinator and no reset. The rerun
+    # of a code arm whose sandbox step failed resumes at that step on its own; this arm is for a
+    # tier deployed apart from its coordinator.
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; sandbox_on_own_vm || { echo "no sandbox VM ($SANDBOX_NODE): the tier runs on $NODE, which 'patch' deploys" >&2; exit 2; }; preflight_plugin; preflight_sandbox_tier; stage_tree_builds; preflight_release; deploy_sandbox_vm ;;
   reset)
     # No build and no push.
-    preflight_engine; plan_commerce_env; stage_commerce_compose installed; preflight_commerce; push_commerce_env; push_engine_env; reset_state; restart; verify; verify_api; verify_demo; verify_engine; verify_org_base; verify_commerce ;;
+    preflight_engine; plan_commerce_env; stage_commerce_compose installed; preflight_commerce; preflight_release; push_commerce_env; push_engine_env; reset_state; restart; verify; verify_api; verify_demo; verify_engine; verify_org_base; verify_commerce ;;
   patch)
     # verify_demo is skipped, not weakened: it asserts zero accounts, which is a statement
     # about the reset, and 'patch' exists precisely to keep the accounts that are there.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; plan_commerce_env; stage_commerce_compose rendered; preflight_commerce; preflight_inputs; build_ui; build_api; build_deps; build_cfg; push_commerce_env; push_engine_env; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; plan_commerce_env; stage_commerce_compose rendered; preflight_commerce; preflight_inputs; preflight_release; build_ui; build_api; build_deps; build_cfg; push_commerce_env; push_engine_env; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   verify-demos)
     # No build, push or restart: the cloud as it is now, its demos walked as a deploy's last step
     # walks them (verify_sandbox_demos), each failed demo named.
     verify_sandbox_demos
     echo "== verified every published demo"
+    DEPLOY_DONE=1
     exit 0 ;;
 esac
+DEPLOY_DONE=1
 echo "== deployed $TARGET"

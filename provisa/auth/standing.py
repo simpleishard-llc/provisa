@@ -21,11 +21,19 @@ account, token, membership or role gone, it ends. Once the credential's own end 
 too, naming the expiry (:class:`SignInExpired`), as a transport that checks the credential on each
 request refuses it then.
 
+It is served one environment, picked at sign-in by HTTP's rule for a request naming none
+(``provisa/api/env_routing.py``), and is held to it as HTTP holds a request (REQ-1523): each
+statement served by an environment other than prod reads its row (:func:`admit_statement`), so
+once its expiry passes -- whoever wrote it, and whenever -- or it is deleted, the connection ends
+(:class:`EnvironmentEnded`); a moved stamp finds the member pinned to another and ends it too. And
+as each HTTP request does, each statement renews an idle expiry (REQ-1600): a session in use keeps
+its environment.
+
 A statement already running finishes under the rights it began with. What only an external identity
 provider knows (an account disabled there, a role claim changed there) moves no stamp here and is
 read at the next sign-in."""
 
-# Requirements: REQ-2404, REQ-1263, REQ-2266
+# Requirements: REQ-2404, REQ-1263, REQ-2266, REQ-1523, REQ-1600
 
 from __future__ import annotations
 
@@ -39,10 +47,13 @@ import sqlalchemy.exc as sa_exc
 from provisa.auth import access_watch
 from provisa.core import request_deadline
 from provisa.core.database import PoolBusy
-from provisa.core.request_context import reset_current_org, set_current_org
+from provisa.core.environments import PROD
+from provisa.core.request_context import active_env, reset_current_org, set_current_org
 
 if TYPE_CHECKING:
-    from provisa._encoders.token import Reading
+    from datetime import datetime
+
+    from provisa._encoders.token import Planes, Reading
     from provisa.auth.held_assignments import SignIn
     from provisa.auth.models import AuthIdentity
 
@@ -74,6 +85,13 @@ class SignInExpired(SignInEnded):
         super().__init__("the credential this connection signed in with has expired; sign in again")
 
 
+class EnvironmentEnded(SignInEnded):
+    """The environment a connection is served by serves it no more: expired, deleted, or the member
+    is pinned to another (REQ-1523). The client is told so, as HTTP tells a request."""
+
+    sqlstate = "28000"
+
+
 class Standing:
     """One sign-in's own end. All there is to a sign-in where no control plane is bound: nothing
     then records a grant, membership, account or token, so none can change."""
@@ -85,11 +103,15 @@ class Standing:
         """The credential the connection signed in with: called once it is checked."""
         self._credential_ends = identity.credential_ends
 
-    def in_org(self, org_id: str) -> None:
-        """The roles are read in ``org_id``: called before they are."""
+    def in_org(self, org_id: str, env: str) -> None:
+        """The roles are read in ``env`` of ``org_id``: called before they are."""
 
     def until(self, sign_in: SignIn) -> None:
         """What the roles read came to."""
+
+    def serves(self, ends: datetime | None) -> None:
+        """The instant the environment the connection is served by expires (None: never). With no
+        control plane bound there is no environment but prod, which never does."""
 
     def holds(self) -> bool:
         """Whether nothing it rests on changed. :class:`SignInExpired` once its credential ended;
@@ -118,26 +140,61 @@ class _Watched(Standing):
         reading = self._watch.reading(self._planes)
         self._platform, self._at_home, self._org = reading.platform, reading.home, reading.org
         self._rules: int = state.auth_reconfig_generation
+        self._env_planes: Planes | None = None
+        self._at_env: int | None = None
         self._ends: int | None = None
+        self._env_ends: int | None = None
 
-    def in_org(self, org_id: str) -> None:
+    def in_org(self, org_id: str, env: str) -> None:
+        # REQ-1602: a pinned or sandbox environment holds its members' assignments in its own
+        # schema, so a grant revoked there moves that schema's stamp, not prod's.
         self._planes = self._watch.planes(self._home, org_id)
         self._org = self._watch.reading(self._planes).org
+        self._env_planes = None if env == PROD else self._watch.env_planes(org_id, env)
+        self._at_env = None if self._env_planes is None else self._env(self._env_planes)
+
+    def _env(self, planes: Planes) -> int:
+        """The access stamp of the environment's own schema."""
+        return self._watch.reading(planes).org
 
     def until(self, sign_in: SignIn) -> None:
         # No write announces the end of a grant given for a time.
         self._ends = None if sign_in.ends is None else int(sign_in.ends.timestamp())
+
+    def serves(self, ends: datetime | None) -> None:
+        # No write announces an environment's expiry either (REQ-1523). Passed, the environment is
+        # resolved again (again): an idle expiry being used has moved on, any other ends it.
+        self._env_ends = None if ends is None else int(ends.timestamp())
 
     def holds(self) -> bool:
         super().holds()
         now: Reading = self._watch.reading(self._planes)
         # By whichever clock is later, as a kept principal's end is judged.
         self._unexpired(now.at)
+        at = max(now.at, int(time.time()))
         return (
             (now.platform, now.home, now.org) == (self._platform, self._at_home, self._org)
+            and (self._env_planes is None or self._env(self._env_planes) == self._at_env)
             and self._state.auth_reconfig_generation == self._rules
-            and (self._ends is None or max(now.at, int(time.time())) < self._ends)
+            and (self._ends is None or at < self._ends)
+            and (self._env_ends is None or at < self._env_ends)
         )
+
+
+async def admit_statement(state: Any, standing: Standing, org_id: str, env: str) -> None:
+    """Admit one statement of a connection served ``env`` of ``org_id`` as HTTP admits a request
+    served it (REQ-1523, REQ-1600): :class:`EnvironmentEnded` once the environment is deleted or
+    its expiry has passed; being used, its idle expiry is renewed. ``standing`` is held to the
+    expiry read. :class:`access_watch.Unconfirmed` when the control plane cannot be read: the
+    connection is refused the statement, and stays."""
+    from provisa.api.env_routing import EnvironmentRefused, admit_served_env
+
+    try:
+        standing.serves(await admit_served_env(state.admin_db, org_id, env))
+    except EnvironmentRefused as gone:
+        raise EnvironmentEnded(str(gone)) from gone
+    except (sa_exc.SQLAlchemyError, PoolBusy) as exc:
+        raise access_watch.Unconfirmed from exc
 
 
 def begin(state: Any) -> Standing:
@@ -161,12 +218,13 @@ async def again(
     org_id: str | None,
     roles_in: str | None,
     transport: str,
+    env: str | None = None,
 ) -> Renewed:
     """:func:`_resolved`; :class:`access_watch.Unconfirmed` when the control plane cannot be read:
     the connection is refused the statement, and stays."""
     try:
         return await _resolved(
-            state, identity, org_id=org_id, roles_in=roles_in, transport=transport
+            state, identity, org_id=org_id, roles_in=roles_in, transport=transport, env=env
         )
     except (sa_exc.SQLAlchemyError, PoolBusy) as exc:
         raise access_watch.Unconfirmed from exc
@@ -179,17 +237,21 @@ async def _resolved(
     org_id: str | None,
     roles_in: str | None,
     transport: str,
+    env: str | None,
 ) -> Renewed:
     """Resolve the sign-in ``identity`` came of as it stands now, for a connection bound to
-    ``org_id`` (None: to no org yet) whose roles are read in ``roles_in`` (None: in no org yet, and
-    none is read). :class:`SignInEnded` when it stands no more."""
+    ``org_id`` (None: to no org yet) and served ``env`` of it (None: none yet), whose roles are read
+    in ``roles_in`` (None: in no org yet, and none is read). :class:`SignInEnded` when it stands no
+    more; :class:`EnvironmentEnded` when ``env`` serves it no more."""
+    from provisa.api.env_routing import EnvironmentRefused, still_serves
     from provisa.api.org_resolve import OrgResolutionError, resolve_session_org
     from provisa.auth.held_assignments import may_act_cross_org, sign_in
     from provisa.security import role_probe
 
     standing = _Watched(state)
     if roles_in is not None:
-        standing.in_org(roles_in)
+        # Read in the environment the caller bound for them, where held_assignments reads them.
+        standing.in_org(roles_in, active_env())
     if state.auth_config is None:
         raise SignInEnded  # the deployment no longer signs anyone in
     identity = await _identity_now(state, identity)
@@ -205,6 +267,13 @@ async def _resolved(
             )
         except OrgResolutionError as gone:
             raise SignInEnded from gone
+    if org_id is not None and env is not None:
+        # REQ-1523: served by the rule that picked it, as HTTP serves each request; what owning it
+        # confers is settled on the identity read now.
+        try:
+            standing.serves(await still_serves(state, org_id, env, identity))
+        except EnvironmentRefused as gone:
+            raise EnvironmentEnded(str(gone)) from gone
     if await role_probe.suspended(identity, org_id, transport):  # REQ-2076
         raise SignInEnded
     if roles_in is None:

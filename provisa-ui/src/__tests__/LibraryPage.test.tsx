@@ -37,6 +37,8 @@ const api = vi.hoisted(() => ({
   addLibraryCollection: vi.fn(),
   rescanLibraryCollection: vi.fn(),
   removeLibraryCollection: vi.fn(),
+  saveLibraryMarkdown: vi.fn(),
+  renameLibraryDocument: vi.fn(),
 }));
 vi.mock("../api/referenceLibrary", () => api);
 vi.mock("../hooks/useAdminQueries", () => ({
@@ -90,6 +92,7 @@ const URL_DOC = {
   replaced_at: null,
   collection_id: null,
   member_path: null,
+  authored: false,
 };
 const DEFAULTS = { glob: "**/*", exclude_dirs: [".git", "node_modules"] };
 const PROPOSED = {
@@ -971,3 +974,6 @@ describe("folders and repositories", () => {
     expect(screen.getByTestId("reflib-remove")).toBeInTheDocument();
   });
 });
+
+// REQ-2185 (amended 2026-12-18): a document written in Provisa, in the app's code editor in
+// Markdown mode with its rendered preview beside it, under its title, domains and tags.

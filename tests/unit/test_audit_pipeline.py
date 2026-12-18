@@ -148,7 +148,9 @@ def test_begin_audit_returns_none_without_an_acting_principal():
 def test_begin_audit_records_the_bound_principal_and_surface():
     tree = sqlglot.parse_one("SELECT * FROM sales.orders")
     with audit_identity_scope("alice", "pgwire"):
-        pending = begin_audit("SELECT * FROM sales.orders", "analyst", tree, _gov({"orders": 7}), 4)
+        pending = begin_audit(
+            "SELECT * FROM sales.orders", "analyst", tree, _gov({"sales.orders": 7, "orders": 7}), 4
+        )
     assert pending is not None
     assert (pending.user_id, pending.surface, pending.role_id) == ("alice", "pgwire", "analyst")
     assert pending.table_ids == [7]
@@ -289,6 +291,25 @@ def test_write_denial_without_a_resolved_tree_records_no_tables(captured):
     assert captured[0]["table_ids"] == []
 
 
+def test_the_denial_of_a_removed_set_of_roles_is_recorded_with_its_members(captured):
+    """A set of roles acts as its meta-role, which a rebuild removes: the refusal of a request
+    still acting as it is recorded, naming the roles it acted as."""
+    from provisa.pgwire.governed_plan import ModelView
+    from provisa.security.meta_role import meta_role_id
+    from tests.role_state import RoleState
+
+    acting = meta_role_id(("reader", "checker"))
+    state = RoleState(contexts={}, **vars(_CapturingState()))
+    assert acting not in state.meta_roles
+    with audit_identity_scope("mallory", "http"):
+        with pytest.raises(PermissionError, match="No schema for role"):
+            ModelView(state, acting, "SELECT 1")
+    _audited(asyncio.sleep(0))
+    ((row),) = captured
+    assert (row["role_id"], row["status_code"], row["query_text_enc"]) == (acting, 403, b"SELECT 1")
+    assert row["enforced"] == {"acting_roles": ["checker", "reader"]}
+
+
 def test_write_denial_without_an_identity_writes_nothing(captured):
     tree = sqlglot.parse_one("SELECT * FROM hr.salaries")
     _audited(
@@ -304,7 +325,14 @@ def _plan_with_audit(pending: PendingAudit | None):
     from provisa.pgwire._pipeline import _Plan
     from provisa.transpiler.router import Route
 
-    return _Plan(route=Route.ENGINE, sql="SELECT 1", source_id="s", dialect="duckdb", audit=pending)
+    return _Plan(
+        read_table_ids=(),
+        route=Route.ENGINE,
+        sql="SELECT 1",
+        source_id="s",
+        dialect="duckdb",
+        audit=pending,
+    )
 
 
 def test_finalize_audit_writes_once_per_plan(captured):
@@ -448,7 +476,7 @@ def test_a_kept_plan_derives_its_audited_reads_once(monkeypatch):
 
     monkeypatch.setattr(provenance, "enforced_summary", _counting)
     tree = sqlglot.parse_one("SELECT * FROM sales.orders")
-    gov = _gov({"orders": 7})
+    gov = _gov({"sales.orders": 7, "orders": 7})
     kept: dict = {}
     with audit_identity_scope("alice", "http"):
         first = begin_audit("q", "analyst", tree, gov, 1, kept=kept)
@@ -474,6 +502,6 @@ def test_a_statement_with_no_kept_plan_derives_its_audited_reads_per_call(monkey
     monkeypatch.setattr(provenance, "enforced_summary", _counting)
     tree = sqlglot.parse_one("SELECT * FROM sales.orders")
     with audit_identity_scope("alice", "http"):
-        begin_audit("q", "analyst", tree, _gov({"orders": 7}), 1)
-        begin_audit("q", "analyst", tree, _gov({"orders": 7}), 1)
+        begin_audit("q", "analyst", tree, _gov({"sales.orders": 7, "orders": 7}), 1)
+        begin_audit("q", "analyst", tree, _gov({"sales.orders": 7, "orders": 7}), 1)
     assert derived == [1, 1]

@@ -404,3 +404,49 @@ glossary_terms:
   edges:
   - to: single audit
     rel_type: RELATED_TO
+# REQ-2281: the table's class term is an entity, grounded on its name column (REQ-1858).
+- name: client
+  approve: true
+  definition: 'A nonprofit organisation the firm audits, under its legal name and EIN.'
+  domains:
+  - audit
+  entity:
+    groundings:
+    - {table: clients, column: client_name, role: name}
+    canonical:
+    - {table: clients, column: client_name}
+# REQ-1317, REQ-2243: governed metrics on the demo's tables, one naming a term (REQ-1858).
+metrics:
+- name: amount_expended_total
+  expression: SUM(grant_schedule.amount_expended)
+  datatype: decimal
+  description: What the clients' schedules say they spent of their federal awards, in USD
+  term: amount expended
+  visible_to: [data_steward, partner, vermont_team, new_hampshire_team, maine_team]
+- name: award_line_count
+  expression: COUNT(grant_schedule.line_id)
+  datatype: bigint
+  description: The lines on the clients' schedules of expenditures of federal awards
+  visible_to: [data_steward, partner, vermont_team, new_hampshire_team, maine_team]
+- name: obligated_total
+  expression: SUM(award_notices.obligated_amount)
+  datatype: decimal
+  description: What the clients' federal award records obligate, in USD
+  term: obligated amount
+  visible_to: [data_steward, partner, vermont_team, new_hampshire_team, maine_team]
+# REQ-2141: soft identifiers; REQ-2179: terms the demo's document defines (REQ-1858).
+tag_assignments:
+- tag_id: identifier
+  object_type: column
+  table_ref: firm.public.clients
+  column_name: client_name
+- tag_id: identifier
+  object_type: column
+  table_ref: firm.public.clients
+  column_name: ein
+- tag_id: defined
+  object_type: term
+  term: amount expended
+- tag_id: defined
+  object_type: term
+  term: client

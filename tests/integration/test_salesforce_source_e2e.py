@@ -182,10 +182,14 @@ def _own_account_name() -> str:
     return f"provisa-itest-{uuid.uuid4().hex[:12]}"
 
 
+async def _run(pool, sql: str, values: list[str]):
+    """``sql`` (PostgreSQL, its values ``$1`` ...) run as the write route runs it: written for the
+    source's driver from its tree (REQ-913)."""
+    return await pool.execute(_source_id(), pool.bound(_source_id(), sql, values))
+
+
 async def _industry(pool, name: str) -> list[str]:
-    result = await pool.execute(
-        _source_id(), f'SELECT "Industry" FROM {_table()} WHERE "Name" = $1', [name]
-    )
+    result = await _run(pool, f'SELECT "Industry" FROM {_table()} WHERE "Name" = $1', [name])
     return [r[0] for r in result.rows]
 
 
@@ -195,20 +199,20 @@ async def test_an_account_is_inserted_updated_and_deleted_on_the_write_route(wri
     pool = write_pool
     name = _own_account_name()
     try:
-        await pool.execute(
-            _source_id(),
+        await _run(
+            pool,
             f'INSERT INTO {_table()} ("Name", "Industry") VALUES ($1, $2)',
             [name, "Energy"],
         )
         assert await _industry(pool, name) == ["Energy"]
-        await pool.execute(
-            _source_id(),
+        await _run(
+            pool,
             f'UPDATE {_table()} SET "Industry" = $1 WHERE "Name" = $2',
             ["Banking", name],
         )
         assert await _industry(pool, name) == ["Banking"]
     finally:
-        await pool.execute(_source_id(), f'DELETE FROM {_table()} WHERE "Name" = $1', [name])
+        await _run(pool, f'DELETE FROM {_table()} WHERE "Name" = $1', [name])
     assert await _industry(pool, name) == []
 
 
@@ -219,8 +223,8 @@ async def test_each_write_returns_the_rows_it_wrote(write_pool):
     pool = write_pool
     name = _own_account_name()
     try:
-        inserted = await pool.execute(
-            _source_id(),
+        inserted = await _run(
+            pool,
             f'INSERT INTO {_table()} ("Name", "Industry") VALUES ($1, $2) '
             'RETURNING "Id", "Name", "Industry"',
             [name, "Energy"],
@@ -228,19 +232,19 @@ async def test_each_write_returns_the_rows_it_wrote(write_pool):
         assert [(r[1], r[2]) for r in inserted.rows] == [(name, "Energy")]
         account_id = inserted.rows[0][0]
         assert account_id
-        updated = await pool.execute(
-            _source_id(),
+        updated = await _run(
+            pool,
             f'UPDATE {_table()} SET "Industry" = $1 WHERE "Name" = $2 RETURNING "Id", "Industry"',
             ["Banking", name],
         )
         assert [tuple(r) for r in updated.rows] == [(account_id, "Banking")]
-        deleted = await pool.execute(
-            _source_id(), f'DELETE FROM {_table()} WHERE "Name" = $1 RETURNING "Id"', [name]
+        deleted = await _run(
+            pool, f'DELETE FROM {_table()} WHERE "Name" = $1 RETURNING "Id"', [name]
         )
         assert [r[0] for r in deleted.rows] == [account_id]
     finally:
         # Whatever failed above, the Account this test created does not outlive it.
-        await pool.execute(_source_id(), f'DELETE FROM {_table()} WHERE "Name" = $1', [name])
+        await _run(pool, f'DELETE FROM {_table()} WHERE "Name" = $1', [name])
     assert await _industry(pool, name) == []
 
 

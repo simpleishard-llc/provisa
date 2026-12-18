@@ -20,6 +20,7 @@ from typing import Any, Mapping, NamedTuple
 
 from sqlglot import exp
 
+from provisa.compiler.naming import domain_to_sql_name
 from provisa.import_shared.refused import FilterOperatorRefused, FilterValueRefused
 
 # Requirements: REQ-041, REQ-040
@@ -101,11 +102,6 @@ def sql_identifier(name: str) -> str:
     return exp.to_identifier(name).sql(dialect=_DIALECT)
 
 
-def sql_dotted(name: str) -> str:
-    """A dotted table id (``schema.table``) with each part rendered by :func:`sql_identifier`."""
-    return ".".join(sql_identifier(part) for part in name.split("."))
-
-
 def _format_value(val: Any) -> str:
     """A filter operand as SQL: a session variable read, a list of literals, or one literal."""
     if _is_session_header(val):
@@ -136,10 +132,14 @@ def _convert_session_var(val: Any) -> str:
 
 class Hop(NamedTuple):
     """A relationship a filter follows: the table it reaches, as the model names it, and the
-    column pairs (this table's column, that table's column) it joins on."""
+    column pairs (this table's column, that table's column) it joins on; and the domain that table
+    is registered in. A rule reads the table by its domain-qualified name (REQ-039): bare, the
+    name would be resolved in the statement the rule stands in, where a CTE or temporary table of
+    the caller's could take it."""
 
     target: str
     pairs: list[tuple[str, str]]
+    domain: str
 
 
 #: Resolves (table, relationship name) to the hop it makes, or None when the name is a column.
@@ -251,7 +251,9 @@ def _convert_node(
                 value, alias, table=hop.target, relations=relations, depth=depth + 1
             )
             condition = joined if where == "TRUE" else f"{joined} AND {where}"
-            target = sql_dotted(hop.target)
+            target = (
+                f"{sql_identifier(domain_to_sql_name(hop.domain))}.{sql_identifier(hop.target)}"
+            )
             parts.append(f"EXISTS (SELECT 1 FROM {target} AS {alias} WHERE {condition})")
         else:
             # Column name -> operator dict

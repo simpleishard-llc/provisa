@@ -20,7 +20,11 @@ subquery reads must be one the model registers, and the expression must be boole
 A column is named by its exposed SQL name (its alias when one is set, else the SQL-convention
 form of the physical name) or by its physical name: both are names the pipeline binds today
 (``CompilationContext.physical_to_sql``), and :mod:`provisa.api.admin.column_dependents` scans
-for both. A table is named the same way, bare or qualified by its domain's SQL schema name.
+for both. A table is named exactly as the query path names it: governance's table map and this
+validator's are made by one function (stage2.rule_table_names) from the same names (the served
+SQL name, the stored table name, the field name with and without its domain's prefix, and the
+physical ``schema.table`` and ``catalog.schema.table``, at the same ranks), and a rule's table
+is resolved in both by one function (compiler.rls.rule_table_named), REQ-1366.
 
 Session-variable references (``current_setting('provisa.<var>')``) carry no column and are not
 resolved here; they are resolved per request by the pipeline.
@@ -30,8 +34,9 @@ resolved here; they are resolved per request by the pipeline.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import cast
+from typing import Any, cast
 
 import sqlglot
 from sqlglot import exp
@@ -44,16 +49,23 @@ from provisa.compiler.cte_utils import (
     relations_of,
 )
 from provisa.compiler.governed_relation import SOURCE_NAME
-from provisa.compiler.naming import apply_sql_name, domain_to_sql_name
+from provisa.compiler.naming import apply_sql_name, bare_field_name, lowered_catalog
 from provisa.compiler.rls import (
     AnyCaseNames,
     RuleNameUnanswered,
     answering_names,
     model_only_names,
     qualified_filter,
+    reshaped,
     row_names,
+    rows_functions,
+    server_call_problem,
+    server_calls,
+    rule_table_named,
     unanswered,
+    unnameable,
 )
+from provisa.compiler.stage2 import NamedTable, field_name_forms, rule_table_names
 from provisa.core.domain_policy import ReservedPrefixName, refuse_reserved_names_of
 from provisa.security.domain_tree import descendants
 
@@ -80,8 +92,7 @@ class _Table:
     """A registered table as the validator sees it: its accepted names and its columns."""
 
     label: str  # the name reported in an error message
-    names: frozenset[str]  # bare names this table answers to
-    schemas: frozenset[str]  # qualifiers this table answers to (domain SQL schema, domain id)
+    names: frozenset[str]  # bare names the rule's own table answers to, lower case
     columns: dict[str, str] = field(default_factory=dict)  # accepted column name → data_type
     boolean_columns: frozenset[str] = frozenset()
     # REQ-263: as the rule is applied (stage2 ``_own_rule``): the stored columns, each published
@@ -102,11 +113,84 @@ class _AnyCase(frozenset[str]):
         return isinstance(name, str) and super().__contains__(name.lower())
 
 
-def _table_from_row(row: dict) -> _Table:
-    exposed = row.get("alias") or row["table_name"]
-    names = {exposed, row["table_name"], apply_sql_name(exposed)}
+@dataclass(frozen=True)
+class RuleNaming:  # REQ-1366, REQ-471, REQ-194
+    """How the serving org names its tables' GraphQL fields, as its schema build does: its naming
+    rules, whether its domains prefix a name and each domain's alias prefix (the build inputs,
+    ``state.role_build_inputs``), and each source's convention (a Hasura preset on a source names
+    every table of it). A rule's table is named at save by exactly the field names it is served
+    under at run time."""
+
+    naming_rules: list[dict]
+    domain_prefix: bool
+    domain_aliases: Mapping[str, str]
+    source_conventions: Mapping[str, str | None]
+
+    @classmethod
+    def of(cls, inputs: Mapping[str, Any], sources: Mapping[str, Mapping[str, Any]]) -> RuleNaming:
+        """The naming of the generation built from ``inputs`` (``state.role_build_inputs``) over
+        the registered ``sources`` rows by id (model_reload.registered_source_rows)."""
+        from provisa.compiler.naming import domain_alias_map
+
+        return cls(
+            naming_rules=inputs["naming_rules"],
+            domain_prefix=inputs["domain_prefix"],
+            domain_aliases=domain_alias_map(inputs["domains"]),
+            source_conventions={
+                sid: row.get("gql_naming_convention") for sid, row in sources.items()
+            },
+        )
+
+
+#: An action's rule reads only its own relation (REQ-1366): it names no registered table, so no
+#: table's field name is ever made under it.
+_NO_REGISTRY = RuleNaming(
+    naming_rules=[], domain_prefix=False, domain_aliases={}, source_conventions={}
+)
+
+
+def _field_name(row: Mapping[str, Any], naming: RuleNaming) -> str:  # REQ-471, REQ-1366
+    """The GraphQL field name the schema build serves ``row`` under, prefix and all: named by
+    compiler.context._field_names, the one rule run time names a table's field by, with the
+    convention of its source (``source_gql_naming_convention``, as the schema build reads it)."""
+    from provisa.compiler.context import _field_names
+
+    source_id = row.get("source_id") or ""
+    # As the schema build's rows carry it (api.app's rebuild): a table whose source is not in
+    # service inherits no source convention there either, so none here.
+    convention = naming.source_conventions.get(source_id)
+    served = {**row, "source_gql_naming_convention": convention}
+    return _field_names(naming.naming_rules, naming.domain_prefix, served, naming.domain_aliases)[0]
+
+
+def _named(
+    row: Mapping[str, Any], source_catalogs: Mapping[str, str] | None, naming: RuleNaming
+) -> NamedTable:
+    """``row`` as a statement names it, as governance names the table compiled from it
+    (stage2.named_from_meta): its semantic name is its alias, else its field name without its
+    domain's prefix, in the SQL convention (sql_rewrite.semantic_table_name); its field names
+    are those its served field name gives (stage2.field_name_forms). Its catalog is the one its
+    source is lowered under in the serving org (``source_catalogs``, org- and
+    environment-prefixed; naming.lowered_catalog): the catalog-physical name governance's table
+    map holds for it."""
     domain_id = row.get("domain_id") or ""
-    schemas = {domain_id, domain_to_sql_name(domain_id)} if domain_id else set()
+    field_name = _field_name(row, naming)
+    source_id = row.get("source_id") or ""
+    return NamedTable(
+        table_id=row["id"],
+        domain_id=domain_id,
+        semantic=apply_sql_name(row.get("alias") or bare_field_name(field_name, domain_id)),
+        field_names=field_name_forms(domain_id, field_name),
+        catalog=lowered_catalog(source_catalogs, source_id) if source_id else "",
+        schema=row.get("schema_name") or "",
+        table=row["table_name"],
+    )
+
+
+def _table_from_row(row: Mapping[str, Any]) -> _Table:
+    """``row`` as the validator sees it: the names a rule's own table goes by and its columns."""
+    exposed = row.get("alias") or row["table_name"]
+    names = {name.lower() for name in (exposed, apply_sql_name(exposed), row["table_name"])}
     columns: dict[str, str] = {}
     booleans: set[str] = set()
     for col in row.get("columns") or []:
@@ -121,7 +205,6 @@ def _table_from_row(row: dict) -> _Table:
     return _Table(
         label=exposed,
         names=frozenset(names),
-        schemas=frozenset(schemas),
         columns=columns,
         boolean_columns=frozenset(booleans),
         stored=stored,
@@ -146,7 +229,7 @@ def _published(cols: list[dict]) -> dict[str, str]:
     return out
 
 
-def _computed(row: dict, stored: tuple[str, ...]) -> dict[str, str]:
+def _computed(row: Mapping[str, Any], stored: tuple[str, ...]) -> dict[str, str]:
     """Each computed column of ``row`` (REQ-2378) to its expression over the stored columns, as
     stage2 expands it."""
     computed = row.get("computed_columns")
@@ -160,11 +243,33 @@ def _computed(row: dict, stored: tuple[str, ...]) -> dict[str, str]:
     }
 
 
-def _resolve_table(ref: exp.Table, registry: list[_Table]) -> _Table | None:
-    for t in registry:
-        if ref.name in t.names and (not ref.db or ref.db in t.schemas):
-            return t
-    return None
+@dataclass(frozen=True)
+class _Registry:
+    """Every registered table, named as governance names them at run time
+    (stage2.rule_table_names): a rule's table is resolved here exactly as it is when the rule is
+    applied (compiler.rls.rule_table_named)."""
+
+    table_map: dict[str, int]
+    domain_names: frozenset[str]
+    tables: dict[int, _Table]
+
+    @classmethod
+    def of(
+        cls,
+        registry: list[dict],
+        source_catalogs: Mapping[str, str] | None,
+        naming: RuleNaming,
+    ) -> _Registry:
+        named = [_named(row, source_catalogs, naming) for row in registry]
+        table_map, domain_names = rule_table_names(named, registry)
+        return cls(table_map, domain_names, {row["id"]: _table_from_row(row) for row in registry})
+
+    def named(self, ref: exp.Table) -> tuple[set[int], tuple[str, str] | None]:
+        return rule_table_named(ref, self.table_map, self.domain_names)
+
+    def resolve(self, ref: exp.Table) -> _Table | None:
+        _, full = self.named(ref)
+        return None if full is None else self.tables[self.table_map[".".join(full)]]
 
 
 def _unwrap(node: exp.Expression) -> exp.Expression:
@@ -197,7 +302,7 @@ def _said_name(item: exp.Expr) -> str | None:
 
 
 def _gives(  # allow-cc: one branch per form a relation takes
-    item: exp.Expr, name: str, registry: list[_Table], read: frozenset[int]
+    item: exp.Expr, name: str, registry: _Registry, read: frozenset[int]
 ) -> bool | None:
     """Whether the relation ``item`` has a column called ``name``, as written (letter case kept,
     as a column of a target is matched): a CTE and a derived table by their outputs, a column
@@ -212,7 +317,7 @@ def _gives(  # allow-cc: one branch per form a relation takes
         cte = cte_in_scope(item)
         if cte is not None:
             return None if id(cte) in read else _gives(cte, name, registry, read | {id(cte)})
-        table = _resolve_table(item, registry)
+        table = registry.resolve(item)
         return None if table is None else name in table.columns
     if isinstance(item, (exp.Subquery, exp.CTE, exp.Lateral)) and isinstance(item.this, exp.Query):
         return _query_gives(item.this, name, registry, read)
@@ -220,7 +325,7 @@ def _gives(  # allow-cc: one branch per form a relation takes
 
 
 def _query_gives(
-    query: exp.Expr, name: str, registry: list[_Table], read: frozenset[int]
+    query: exp.Expr, name: str, registry: _Registry, read: frozenset[int]
 ) -> bool | None:
     """Whether an output of ``query`` (a set operation's first branch) is called ``name``; a
     ``*`` gives what the relations it stands for do."""
@@ -250,7 +355,7 @@ def _query_gives(
     return None if unknown else False
 
 
-def _registered_behind(item: exp.Expr, registry: list[_Table]) -> _Table | None:
+def _registered_behind(item: exp.Expr, registry: _Registry) -> _Table | None:
     """The registered table ``item`` is, read by a name or an alias of its own; None for a CTE,
     a derived table, or one with a column alias list."""
     if not isinstance(item, exp.Table) or cte_in_scope(item) is not None:
@@ -258,12 +363,12 @@ def _registered_behind(item: exp.Expr, registry: list[_Table]) -> _Table | None:
     alias = item.args.get("alias")
     if isinstance(alias, exp.TableAlias) and alias.args.get("columns"):
         return None
-    return _resolve_table(item, registry)
+    return registry.resolve(item)
 
 
 def _target_for_qualifier(qualifier: str, targets: list[_Table]) -> _Table | None:
     for t in targets:
-        if qualifier in t.names:
+        if qualifier.lower() in t.names:
             return t
     return None
 
@@ -275,7 +380,7 @@ def _check_column_in_all(col_name: str, targets: list[_Table]) -> str | None:
     return None
 
 
-def _check_column(col: exp.Column, targets: list[_Table], registry: list[_Table]) -> str | None:
+def _check_column(col: exp.Column, targets: list[_Table], registry: _Registry) -> str | None:
     """Why ``col`` is not a column the rule can read, or None. A name is looked up as the
     statement scopes it: through every SELECT around it, nearest first, CTEs, derived tables and
     column alias lists included; then, for a qualifier no relation of the rule gives, the rule's
@@ -313,17 +418,35 @@ def _check_column(col: exp.Column, targets: list[_Table], registry: list[_Table]
     return problem
 
 
+def validate_action_rls_predicate(
+    filter_expr: str, target: dict, source_catalogs: Mapping[str, str] | None = None
+) -> str | None:  # REQ-1679, REQ-1366
+    """Why ``filter_expr`` cannot be saved as a row rule over an action's response contract
+    ``target`` (a registered-table row with ``columns``), or None. An action's rule reads only
+    its own relation (REQ-1366, AN ACTION'S RULE READS ONLY ITS OWN RELATION): it is named
+    against no registry, so any table a subquery in it reads is refused here, at save, as run
+    time refuses it."""
+    return validate_rls_predicate(filter_expr, [target], [], source_catalogs, naming=_NO_REGISTRY)
+
+
 def validate_rls_predicate(  # REQ-1676
     filter_expr: str,
     targets: list[dict],
     registry: list[dict],
+    source_catalogs: Mapping[str, str] | None = None,
+    *,
+    naming: RuleNaming,
 ) -> str | None:
     """Return why ``filter_expr`` cannot be saved as an RLS rule, or None when it can.
 
     ``targets`` are the registered-table rows (with ``columns``) the rule binds to — one for a
     table-level rule, every table of the domain for a domain-level rule. A bare column must exist
     on every target because a domain rule is applied to every table of the domain. ``registry``
-    is every registered table, for the tables a subquery may read.
+    is every registered table, for the tables a subquery may read. ``source_catalogs`` is the
+    serving org's catalog for each source (``state.source_catalogs``), so a catalog-qualified name
+    is accepted exactly where the query path resolves it; None in a model whose sources are read
+    under their base catalogs (naming.lowered_catalog). ``naming`` is how the serving org names
+    its tables' fields (:class:`RuleNaming`), so a table is named by its served field names.
     """
     if not filter_expr or not filter_expr.strip():
         return "RLS predicate is empty"
@@ -342,18 +465,44 @@ def validate_rls_predicate(  # REQ-1676
     if isinstance(tree, (exp.Select, exp.Union, exp.Command, exp.Insert, exp.Update, exp.Delete)):
         return f"RLS predicate must be a boolean expression, not a {type(tree).__name__.upper()}"
 
+    functions = rows_functions(tree)
+    if functions:
+        # REQ-1366: a rule reads only registered tables and literal VALUES lists.
+        return (
+            f"RLS predicate reads {functions[0]!r}, a function that returns rows, "
+            "which is no registered table"
+        )
+    calls = server_calls(tree)
+    if calls:
+        return f"RLS predicate {server_call_problem(calls[0])}"  # REQ-1366, REQ-001
+    pivots = reshaped(tree)
+    if pivots:
+        return f"RLS predicate {pivots[0]}"  # REQ-1366: refused, never dropped
+
     target_tables = [_table_from_row(r) for r in targets]
-    registry_tables = [_table_from_row(r) for r in registry]
+    registry_tables = _Registry.of(registry, source_catalogs, naming)
 
     # REQ-1676, REQ-263 (lead's decision, fix 8): the guard the rule meets where it is applied
     # cannot see which tables the model registers, so a table it does not register is refused
     # first, by name.
     for ref in tree.find_all(exp.Table):
-        if names_a_cte_in_scope(ref):
+        if names_a_cte_in_scope(ref) or isinstance(ref.this, exp.Values):
             continue
-        if _resolve_table(ref, registry_tables) is None:
-            shown = f"{ref.db}.{ref.name}" if ref.db else ref.name
+        # REQ-1366: what the query path refuses by name (compiler.rls.name_tables_as_registered).
+        problem = unnameable(ref)
+        if problem is not None:
+            return f"RLS predicate {problem}"
+        shown = ".".join(part for part in (ref.catalog, ref.db, ref.name) if part)
+        ids, full = registry_tables.named(ref)
+        if not ids:
             return f"RLS predicate reads table {shown!r}, which the model does not register"
+        if full is None:
+            # REQ-039: the rule is named against the model when it is read, and a name more than
+            # one table has names none of them (compiler.rls.name_tables_as_registered).
+            return (
+                f"RLS predicate reads table {shown!r}, a name more than one registered table "
+                "has; name it with its domain"
+            )
 
     # REQ-1676, REQ-263 (lead's decision, fix 7): the save gives exactly the apply's refusal, so
     # the guard the rule meets where it is applied runs next, and a rule it refuses is refused
@@ -375,10 +524,14 @@ def validate_rls_predicate(  # REQ-1676
             return f"RLS predicate: {problem}"
 
     def columns_of(ref: exp.Table) -> _AnyCase | None:
-        table = _resolve_table(ref, registry_tables)
+        table = registry_tables.resolve(ref)
         return None if table is None else _AnyCase(name.lower() for name in table.columns)
 
-    own = frozenset(name for table in target_tables for name in table.names)
+    names = {name for table in target_tables for name in table.names}
+    # The names the rule's table goes by, as the rule spells them: compared without case.
+    own = frozenset(
+        names | {c.table for c in tree.find_all(exp.Column) if c.table and c.table.lower() in names}
+    )
     problem = unanswered(tree, own, columns_of)
     if problem is not None:
         return f"RLS predicate: {problem}"
@@ -386,7 +539,7 @@ def validate_rls_predicate(  # REQ-1676
 
 
 def _refused_where_applied(
-    tree: exp.Expression, targets: list[_Table], registry: list[_Table]
+    tree: exp.Expression, targets: list[_Table], registry: _Registry
 ) -> str | None:  # REQ-1676, REQ-263
     """Why the rule is refused where it is applied to one of ``targets``, or None: the guard the
     rule meets on every read and write of the table (``rls.qualified_filter``, as stage2
@@ -394,11 +547,11 @@ def _refused_where_applied(
     apply gives."""
 
     def stored_of(ref: exp.Table) -> set[str] | None:
-        table = _resolve_table(ref, registry)
+        table = registry.resolve(ref)
         return None if table is None else set(table.stored)
 
     def answers_of(ref: exp.Table) -> AnyCaseNames | None:
-        table = _resolve_table(ref, registry)
+        table = registry.resolve(ref)
         return None if table is None else answering_names(table.stored, table.published)
 
     qualifiers = {c.table for c in tree.find_all(exp.Column) if c.table}
@@ -408,7 +561,7 @@ def _refused_where_applied(
                 tree,
                 SOURCE_NAME,
                 None,
-                frozenset(q for q in qualifiers if q in target.names),
+                frozenset(q for q in qualifiers if q.lower() in target.names),
                 stored_of,
                 row_names(target.stored, target.published),
                 model_only_names(target.computed, target.parameters, target.published),

@@ -313,6 +313,8 @@ Each line's words are searched for, with its own sonnet's points left out throug
 | ------------ | ----------- | ----------- |
 | `ingest` | External services POST JSON events; results materialized | No |
 
+A request to `POST /data/ingest/{source_id}/{table}` carries one JSON object or an array of them. Its events are saved whole or not at all: they are written in one transaction, so when one can't be saved none is, and the sender gets the error and can send the request again. An item that isn't a JSON object fails the request with status 400 and an error that names its position, counted from 1. Events of separate requests are never gathered into one write.
+
 ### Graph & Semantic
 
 | Source Type | Mechanism | Mutations |

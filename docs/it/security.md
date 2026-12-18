@@ -138,6 +138,8 @@ Tre tipi di ruolo lavorano insieme nel modello di accesso di Provisa. La pagina 
 
 Un ruolo concesso viene assegnato direttamente a un utente. Detiene capacità, accesso ai domini e filtri di riga. Quando un ruolo figlio ha ruoli padre, il figlio detiene ciò che gli viene dato, ristretto a ciò che detengono i ruoli padre. Un ruolo padre che detiene un diritto non lo passa automaticamente a un ruolo figlio. Al figlio il diritto deve essere dato esplicitamente, e al figlio si possono dare solo diritti che almeno un padre detiene. Gli elenchi di ruoli funzionano in modo diverso. Una restrizione di colonna, una metrica, una funzione o un webhook che nomina un ruolo padre ammette anche ogni ruolo figlio. Non serve alcuna azione esplicita. Un ruolo senza capacità non può fare nulla con i dati. Può portare un nome o valori di sessione, essere nominato da un comando, o fare da padre che solo gli elenchi di ruoli nominano.
 
+Per come le voci di maschera si risolvono lungo la catena dei ruoli, vedere [Mascheramento delle colonne](#column-level-masking).
+
 ### Assegnazioni in scadenza e inutilizzate {: #expiring-and-unused-grants }
 
 Un'assegnazione che Provisa detiene può terminare. Un'assegnazione concessa con una scadenza non è più detenuta da quell'istante, a ogni richiesta. Un ruolo può indicare `inactivity_days`: un'assegnazione di quel ruolo da cui nessuna richiesta è dipesa per più tempo, contato dal più recente tra l'ultimo uso e la creazione, viene rimossa. I ruoli che provengono dai claim o dalle mappature dei ruoli di un provider di identità sono limitati nel tempo dal provider; impostatene lì la scadenza. I ruoli derivati e i meta-ruoli non scadono mai.

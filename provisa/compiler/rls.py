@@ -18,8 +18,10 @@ pipeline (compiler/stage2) ANDs each table's filter into every SELECT that reads
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
+import functools
 from typing import Any
 
 import sqlglot
@@ -29,13 +31,17 @@ from provisa.compiler.cte_utils import (
     RULE_NAME_AS_JUDGED,
     RULE_ROW_NAME,
     ColumnsOf,
+    folded_identifier,
+    registered_spelling,
     relation_gives,
     relation_name,
     relation_named,
+    names_a_cte_in_scope,
     relations_around,
     table_read,
     unregistered,
 )
+from provisa.core.domain_policy import trusted_mark
 from provisa.core.pg_data_type import pg_data_type
 
 #: A row rule: a predicate over one relation's columns, carried as an expression (REQ-913).
@@ -46,6 +52,303 @@ class RuleNameUnanswered(ValueError):  # REQ-039, REQ-1676
     """A row rule reads a name that nothing in the rule, nor the row it judges, answers to."""
 
     code = "schema.rls_rule_invalid"
+
+
+class RuleTableUnresolved(RuleNameUnanswered):  # REQ-039
+    """A table a rule reads names no registered table, or more than one: where the rule stands,
+    the name would be resolved in the caller's statement, whose CTEs and temporary tables are the
+    caller's to name."""
+
+
+class RuleReadsRowsFunction(RuleTableUnresolved):  # REQ-1366
+    """A rule calls a function that returns rows (:func:`rows_functions`): it reads no
+    registered table, wherever the rule is applied."""
+
+
+class RuleCallsServerFunction(RuleReadsRowsFunction):  # REQ-1366, REQ-001
+    """A rule calls a function that reads or acts on its server (:func:`server_calls`):
+    ``query_to_xml('select ..', ..)`` reads whatever its text names, as the login the statement
+    runs under, past every rule. Like a function that returns rows, it reads no registered table,
+    and is refused by name wherever the rule is applied."""
+
+
+#: The mark on a table of a rule that names no one registered table (:func:`name_tables_as_registered`):
+#: the rule refuses whatever it is put into, by that name (:func:`refuse_unresolved_tables`).
+UNRESOLVED = trusted_mark("provisa_rule_table_unresolved")  # REQ-039: keyed
+
+#: The mark on a table of a rule as its author wrote it (:func:`read_rule`), not yet named against
+#: the model (:func:`name_tables_as_registered`): such a rule is named where it is put into a query
+#: (compiler.stage2), whatever put it there -- a role's rule, a region's, an action's, a domain's.
+AS_WRITTEN = trusted_mark("provisa_rule_table_as_written")  # REQ-039: keyed
+
+
+def _rows_function(node: exp.Expr) -> str | None:  # pyright: ignore[reportPrivateImportUsage]
+    """``node`` written out when it is a function that returns rows standing in a FROM -- plain
+    (``read_csv(..)``), LATERAL, ``unnest(..)`` or ``ROWS FROM (..)`` -- else None. A LATERAL
+    subquery reads tables, each named as any other, and a literal VALUES list reads none
+    (REQ-1366)."""
+    if isinstance(node, exp.Lateral):
+        if isinstance(node.this, (exp.Subquery, exp.Query)):
+            return None
+    elif isinstance(node, exp.Unnest):
+        holder = node.parent
+        while isinstance(holder, exp.Subquery):
+            holder = holder.parent  # ``FROM (unnest(..)) AS u`` is the FROM item, parenthesised
+        if not isinstance(holder, (exp.From, exp.Join, exp.Lateral)):
+            return None  # an unnest in a select list returns no relation
+    elif not isinstance(node, exp.Table):
+        return None
+    elif not isinstance(node.this, exp.Func) and not node.args.get("rows_from"):
+        return None  # a table's name, or a literal VALUES list in a group
+    return node.sql(dialect="postgres")
+
+
+@functools.cache
+def _set_returning_names() -> frozenset[str]:  # REQ-1366
+    """The name of every PostgreSQL function that returns rows (pg_proc's ``proretset``):
+    generate_series, unnest, json_each, regexp_matches and the rest."""
+    from provisa.pgcatalog_core.pg17_procs import PROCS
+
+    return frozenset(proc[1] for proc in PROCS if proc[12])
+
+
+#: The forms a function that returns rows is read as, rather than as a call by its name
+#: (``unnest(..)`` and ``generate_series(..)`` in a select list).
+_ROWS_FORMS = (exp.Explode, exp.ExplodingGenerateSeries, exp.Unnest)
+
+
+def _returns_rows(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``node`` is a call of a function that returns rows, wherever it stands."""
+    if isinstance(node, _ROWS_FORMS):
+        return True
+    return isinstance(node, exp.Anonymous) and node.name.lower() in _set_returning_names()
+
+
+def rows_functions(rule: Rule) -> list[str]:  # REQ-1366
+    """Each function that returns rows in ``rule``, written out: in a FROM, and anywhere else (a
+    subquery's select list). A row rule reads only registered tables and literal VALUES lists:
+    such a function reads no registered table."""
+    items = {
+        id(node): said
+        for node in rule.find_all(exp.Lateral, exp.Unnest, exp.Table)
+        if (said := _rows_function(node)) is not None
+    }
+    called = [
+        node.sql(dialect="postgres")
+        for node in rule.find_all(exp.Func)
+        if _returns_rows(node) and not _within(node, items)
+    ]
+    return [*items.values(), *called]
+
+
+def server_calls(rule: Rule) -> list[str]:  # REQ-1366, REQ-001
+    """Each call in ``rule``, written out, of a function that reads or acts on its server
+    (transpiler.server_functions: query_to_xml and the other SQL/XML mappings, which run SQL they
+    are given as text; dblink; pg_read_file; a sequence's nextval) or of one of the product's own.
+    A rule is put into a statement that reads a table, after that statement was validated
+    (sql_validator._check_server_functions), so nothing else refuses such a call in it."""
+    from provisa.transpiler.server_functions import refused_in_a_governed_statement
+    from provisa.transpiler.xml_syntax import MAPPINGS
+
+    return [
+        call.sql(dialect="postgres")
+        for call in rule.find_all(exp.Anonymous)
+        if call.name.lower() in MAPPINGS
+        or refused_in_a_governed_statement(call.name, names_a_table=True) is not None
+    ]
+
+
+def server_call_problem(said: str) -> str:  # REQ-1366
+    """What a rule calling ``said`` (:func:`server_calls`) is refused with."""
+    return (
+        f"calls {said!r}, a function that reads or acts on its server outside the tables a "
+        "rule is governed by"
+    )
+
+
+def _within(node: exp.Expr, items: Mapping[int, str]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``node`` is, or stands in, one of the FROM items ``items`` holds."""
+    holder: exp.Expr | None = node  # pyright: ignore[reportPrivateImportUsage]
+    while holder is not None:
+        if id(holder) in items:
+            return True
+        holder = holder.parent
+    return False
+
+
+def _function_problem(said: str) -> str:
+    return f"reads {said!r}, a function that returns rows, no registered table"
+
+
+def reshaped(rule: Rule) -> list[str]:  # REQ-1366
+    """Each PIVOT or UNPIVOT in a FROM of ``rule``, written out as a problem. Written for postgres
+    one is dropped, and the rule would read the rows it reshapes as they are: refused by name,
+    never dropped."""
+    return [
+        f"reads {item.sql(dialect='snowflake')!r}, a "
+        f"{'UNPIVOT' if pivot.args.get('unpivot') else 'PIVOT'}, which a rule cannot read"
+        for item in rule.find_all(exp.Table, exp.Subquery)
+        for pivot in item.args.get("pivots") or ()
+    ]
+
+
+def registered_under(
+    said: str, table_map: Mapping[str, int], domain_names: AbstractSet[str]
+) -> set[int]:
+    """The tables registered under the name ``said``, whole or without what qualifies it. A name
+    a domain gives a table, qualified or bare (one of ``domain_names``, compared without case), is
+    the domain's table alone (REQ-1366), as a statement reads it (naming.table_id_of): another
+    table whose physical schema.table it also is, or ends with, is named by its own domain's name
+    or its catalog-physical one."""
+    domain = {name for name in domain_names if name.lower() == said.lower()}
+    if domain:
+        # REQ-1366: the domain's name, never a physical schema.table spelled the same but for case.
+        return {table_map[name] for name in domain}
+    return {
+        table_id
+        for name, table_id in table_map.items()
+        if f".{name.lower()}".endswith(f".{said.lower()}")
+    }
+
+
+def _full_name(
+    table_id: int, table_map: Mapping[str, int], domain_names: AbstractSet[str]
+) -> tuple[str, str] | None:
+    """The qualified name ``table_id`` alone is registered under, its domain's first; None when it
+    has none of its own."""
+    qualified = sorted(table_map, key=lambda name: name not in domain_names)
+    for name in qualified:
+        domain, _, table = name.partition(".")
+        if table_map[name] == table_id and domain and table and "." not in table:
+            if registered_under(name, table_map, domain_names) == {table_id}:
+                return domain, table
+    return None
+
+
+#: Every argument of a table that reads it at another time: FOR SYSTEM_TIME / FOR TIMESTAMP AS OF
+#: (``version``, ``system_time``), AT and BEFORE (``when``) and a CHANGES clause (``changes``).
+_TIME_TRAVEL = ("version", "system_time", "when", "changes")
+
+
+def unnameable(table: exp.Table) -> str | None:  # REQ-1366
+    """Why ``table``, a FROM item of a rule that is no CTE of its own, can name no registered
+    table as it is now, or None. A function in FROM (read_csv, generate_series) reads none; a FROM
+    item that is no name (a four-part name, a parameter, a placeholder) names none; a single quoted
+    identifier holding a dot (``"sales.payments"``) is one name, no qualified one; a time travel
+    clause (:data:`_TIME_TRAVEL`: FOR TIMESTAMP AS OF, AT (..), BEFORE (..), CHANGES (..)) reads
+    the table at another time, never as it is now (REQ-1366). A literal VALUES list reads no
+    table and is no problem."""
+    function = _rows_function(table)
+    if function is not None:
+        return _function_problem(function)
+    if isinstance(table.this, exp.Values):
+        return None
+    if not isinstance(table.this, exp.Identifier):
+        return f"reads {table.sql(dialect='postgres')!r}, which names no registered table"
+    said = ".".join(part for part in (table.catalog, table.db, table.name) if part)
+    if any("." in part for part in (table.catalog, table.db, table.name)):
+        return f"reads {said!r}, one quoted name, which is no registered table"
+    for argument in _TIME_TRAVEL:
+        when = table.args.get(argument)
+        if when:
+            return (
+                f"reads {said!r} {when.sql(dialect='postgres')}, at another time: a rule reads "
+                "its tables as they are now"
+            )
+    return None
+
+
+def rule_table_named(  # REQ-039, REQ-1366
+    table: exp.Table, table_map: Mapping[str, int], domain_names: AbstractSet[str]
+) -> tuple[set[int], tuple[str, str] | None]:
+    """The registered tables a rule's ``table`` is named as by ``table_map``, and the qualified
+    name it is read under: None unless exactly one table, with a name of its own, is. How every
+    rule's table is named, when it is applied (:func:`name_tables_as_registered`) and when it is
+    saved (rls_validate)."""
+    from provisa.compiler.ontology_classes import is_class_table_id
+
+    said = ".".join(part for part in (table.catalog, table.db, table.name) if part)
+    ids = registered_under(said, table_map, domain_names)
+    if not table.db:
+        # REQ-2163: a Class is named only under the ontology schema; the bare name is the
+        # table's that is grounded in it.
+        ids = {table_id for table_id in ids if not is_class_table_id(table_id)}
+    full = _full_name(next(iter(ids)), table_map, domain_names) if len(ids) == 1 else None
+    return ids, full
+
+
+def name_tables_as_registered(
+    rule: Rule, table_map: Mapping[str, int], domain_names: AbstractSet[str]
+) -> list[str]:  # REQ-039
+    """Give each table ``rule`` reads its registered, domain-qualified name, in place, by
+    ``table_map`` (the model's names). A name is resolved here, once, against the model: where a
+    rule stands is the caller's statement, in which an unqualified name is the caller's CTE or
+    temporary table of that name. One of the rule's own CTEs is the rule's. A table no registered
+    table is named, or more than one is, is left as written and marked (:data:`UNRESOLVED`);
+    returned is why, for each such table. The one resolver of every rule an administrator writes
+    and of an approval hook's filter (compiler.approval_filter)."""
+    # Which are the rule's own CTEs is read before any name changes.
+    tables = [table for table in rule.find_all(exp.Table) if not names_a_cte_in_scope(table)]
+    # A LATERAL function or an unnest is no table; a function held as one is refused below.
+    problems = [
+        _function_problem(said)
+        for node in rule.find_all(exp.Lateral, exp.Unnest)
+        if (said := _rows_function(node)) is not None
+    ] + reshaped(rule)
+    for table in tables:
+        table.meta.pop(AS_WRITTEN, None)
+        if isinstance(table.this, exp.Values):
+            continue  # a literal VALUES list reads no table
+        problem = unnameable(table)
+        if problem is not None:
+            table.meta[UNRESOLVED] = problem
+            problems.append(problem)
+            continue
+        said = ".".join(part for part in (table.catalog, table.db, table.name) if part)
+        ids, full = rule_table_named(table, table_map, domain_names)
+        if full is None:
+            problem = (
+                f"reads {said!r}, which is no registered table"
+                if not ids
+                else f"reads {said!r}, a name more than one registered table has"
+            )
+            table.meta[UNRESOLVED] = problem
+            problems.append(problem)
+            continue
+        if not table.alias:
+            # What its columns are qualified by, whatever the table is registered as.
+            table.set("alias", exp.TableAlias(this=table.this.copy()))
+        domain, name = full
+        table.set("this", exp.to_identifier(name, quoted=True))
+        table.set("db", exp.to_identifier(domain, quoted=True))
+        table.set("catalog", None)
+    return problems
+
+
+def written_as_said(rule: Rule) -> bool:
+    """Whether a table ``rule`` reads is still as its author wrote it (:data:`AS_WRITTEN`)."""
+    return any(AS_WRITTEN in table.meta for table in rule.find_all(exp.Table))
+
+
+def refuse_unresolved_tables(rule: Rule) -> None:  # REQ-039, REQ-1366
+    """Refuse (:class:`RuleTableUnresolved`) ``rule`` where it reads a table it names no one
+    registered table by (:func:`name_tables_as_registered`), a function that returns rows anywhere
+    in it (:func:`rows_functions`, REQ-1366), a function that reads its server
+    (:func:`server_calls`) or a PIVOT or UNPIVOT (:func:`reshaped`): checked
+    where every rule passes into a query, named or not."""
+    functions = rows_functions(rule)
+    if functions:
+        raise RuleReadsRowsFunction(f"Row rule {_function_problem(functions[0])}")
+    calls = server_calls(rule)
+    if calls:
+        raise RuleCallsServerFunction(f"Row rule {server_call_problem(calls[0])}")
+    pivots = reshaped(rule)
+    if pivots:
+        raise RuleTableUnresolved(f"Row rule {pivots[0]}")
+    for table in rule.find_all(exp.Table):
+        problem = table.meta.get(UNRESOLVED)
+        if problem is not None:
+            raise RuleTableUnresolved(f"Row rule {problem}")
 
 
 def _said(column: exp.Column) -> str:
@@ -338,6 +641,9 @@ def read_rule(text: str) -> Rule:  # REQ-913, REQ-266
     problem = unanswered(rule)
     if problem is not None:
         raise RuleNameUnanswered(f"Row rule: {problem}")
+    for table in rule.find_all(exp.Table):
+        if not names_a_cte_in_scope(table):
+            table.meta[AS_WRITTEN] = True  # named against the model where it is put into a query
     return rule
 
 
@@ -604,7 +910,10 @@ def _reads_own_table(column: exp.Column, names: frozenset[str]) -> bool:
 
 
 def _qualified_predicate(
-    rule: Rule, alias: str | None, names: frozenset[str] = frozenset()
+    rule: Rule,
+    alias: str | None,
+    names: frozenset[str] = frozenset(),
+    registered: Collection[str] = (),
 ) -> Rule:
     """A copy of ``rule`` with every unqualified column, and every one that names the rule's own
     table by one of its ``names``, qualified with ``alias`` (AST).
@@ -614,7 +923,10 @@ def _qualified_predicate(
     keeps its table. Column identifiers are rendered quoted to match the compiler convention.
     A column inside a subquery of the rule is the subquery's to resolve: qualified to ``alias``,
     ``region IN (SELECT region FROM allowed)`` would compare each row's region with itself.
+    A column of the row takes the spelling of the one of its table's ``registered`` columns it
+    reads (:func:`cte_utils.registered_spelling`).
     """
+    refuse_unresolved_tables(rule)
     pred = rule.copy()
     if alias:
         for col in pred.find_all(exp.Column):
@@ -626,6 +938,14 @@ def _qualified_predicate(
                 col.set("table", exp.to_identifier(alias, quoted=True))
                 col.set("db", None)
                 col.set("catalog", None)
+                if isinstance(col.this, exp.Identifier):
+                    # Quoted below, the row's column keeps the name it reads: ``REGION`` unquoted
+                    # is ``region``, not ``"REGION"``. A name the table does not register (a
+                    # published one, lowered later without case) keeps PostgreSQL's reading.
+                    col.this.set(
+                        "this",
+                        registered_spelling(col.this, registered) or folded_identifier(col.this),
+                    )
             if isinstance(col.this, exp.Identifier):
                 col.this.set("quoted", True)
     return pred
@@ -659,7 +979,8 @@ def qualified_filter(
     A save judges a rule here too (``rls_validate.validate_rls_predicate``), so a rule that
     saves applies (REQ-1676).
     """
-    pred = _qualified_predicate(rule, alias, names)
+    refuse_unresolved_tables(rule)
+    pred = _qualified_predicate(rule, alias, names, list(column_types or ()))
     problem = unanswered(pred, names, columns_of, answers_of)
     if problem is not None:
         # REQ-263: a registered table the relation reaches holds only its stored names.

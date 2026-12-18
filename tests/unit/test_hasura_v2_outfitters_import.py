@@ -30,6 +30,7 @@ import pytest
 from provisa.hasura_v2.mapper import convert_metadata
 from provisa.hasura_v2.parser import parse_metadata_dir, parse_metadata_document
 from provisa.import_shared.warnings import WarningCollector
+from tests.unit.rule_naming_fixture import PLAIN_NAMING
 
 _FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "hasura_v2_outfitters"
 
@@ -126,8 +127,10 @@ def test_a_row_rule_through_a_relationship_becomes_an_exists_on_its_table(conver
     (rule,) = [
         r for r in config.rls_rules if r.table_id == "order_items" and r.role_id == "customer"
     ]
+    # REQ-039: the related table by its domain-qualified name, which no CTE or temporary table
+    # of the caller's can take; REQ-263: the row's side by the table's own name.
     assert rule.filter.startswith(
-        "EXISTS (SELECT 1 FROM orders AS _r1 WHERE _r1.id = order_items.order_id"
+        "EXISTS (SELECT 1 FROM default.orders AS _r1 WHERE _r1.id = order_items.order_id"
     )
     assert "current_setting('provisa.hasura_user_id')" in rule.filter
     assert "unsupported" not in rule.filter
@@ -138,18 +141,22 @@ def test_the_converted_rules_validate_against_the_model(converted):
     from provisa.compiler.rls_validate import validate_rls_predicate
 
     config, _ = converted
+    # Each table as it is registered: a registered table's row carries its id.
     registry = [
         {
+            "id": table_id,
             "table_name": t.table_name,
             "alias": t.alias,
             "domain_id": t.domain_id,
             "columns": [{"column_name": c.name, "data_type": "varchar"} for c in t.columns],
         }
-        for t in config.tables
+        for table_id, t in enumerate(config.tables, start=1)
     ]
     for rule in config.rls_rules:
         target = [r for r in registry if (r["alias"] or r["table_name"]) == rule.table_id]
-        assert validate_rls_predicate(rule.filter, target, registry) is None, rule
+        assert validate_rls_predicate(rule.filter, target, registry, naming=PLAIN_NAMING) is None, (
+            rule
+        )
 
 
 # --- roles ------------------------------------------------------------------------------------
