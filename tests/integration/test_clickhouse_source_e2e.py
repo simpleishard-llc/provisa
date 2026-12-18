@@ -113,31 +113,33 @@ async def test_a_write_to_a_clickhouse_source_is_answered_once_made(seeded):  # 
         database="default",
         user=os.environ.get("CLICKHOUSE_USER", "default"),
         password=os.environ.get("CLICKHOUSE_PASSWORD", ""),
+        made_at=0,
     )
+    handles = pool.now("a test")
 
     async def held() -> list[tuple]:
         read = _ch(f"SELECT id, name FROM {seeded} ORDER BY id")
-        return (await pool.execute(_SID, read)).rows
+        return (await handles.execute(_SID, read)).rows
 
     try:
         # What ClickHouse asks of a table before it takes an UPDATE statement.
-        await pool.execute(
+        await handles.execute(
             _SID,
             _ch(
                 f"ALTER TABLE {seeded} MODIFY SETTING enable_block_number_column = 1, "
                 "enable_block_offset_column = 1"
             ),
         )
-        wrote = await pool.execute(_SID, _ch(f"INSERT INTO {seeded} (id, name) VALUES (4, 'd')"))
+        wrote = await handles.execute(_SID, _ch(f"INSERT INTO {seeded} (id, name) VALUES (4, 'd')"))
         assert (wrote.rows, wrote.column_names) == ([], [])
         assert await held() == [(1, "a"), (2, "b"), (3, "c"), (4, "d")]
-        await pool.execute(
+        await handles.execute(
             _SID, _ch(f"INSERT INTO {seeded} (id, name) SELECT id + 4, name FROM {seeded}")
         )
         assert await held() == [(n, name) for n, name in enumerate("abcdabcd", start=1)]
-        await pool.execute(_SID, _ch(f"DELETE FROM {seeded} WHERE id > 3"))
+        await handles.execute(_SID, _ch(f"DELETE FROM {seeded} WHERE id > 3"))
         assert await held() == [(1, "a"), (2, "b"), (3, "c")]
-        await pool.execute(_SID, _ch(f"UPDATE {seeded} SET name = 'z' WHERE id = 2"))
+        await handles.execute(_SID, _ch(f"UPDATE {seeded} SET name = 'z' WHERE id = 2"))
         assert await held() == [(1, "a"), (2, "z"), (3, "c")]
     finally:
         await pool.close_all()

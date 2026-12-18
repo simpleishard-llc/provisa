@@ -107,8 +107,9 @@ async def test_a_request_that_ends_early_cancels_its_statement(hints, read):
         "SELECT count(*) FROM n"
     )
     pool = SourcePool()
-    await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints)
-    driver = pool.get("shop")
+    await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints, made_at=0)
+    handles = pool.now("a test")
+    driver = handles.get("shop")
     try:
 
         def cut() -> None:
@@ -117,7 +118,7 @@ async def test_a_request_that_ends_early_cancels_its_statement(hints, read):
 
         await asyncio.wait_for(asyncio.to_thread(cut), 20)
         rows = await asyncio.wait_for(
-            pool.execute("shop", pool.bound("shop", "SELECT count(*) FROM orders", ())), 20
+            handles.execute("shop", pool.bound("shop", "SELECT count(*) FROM orders", ())), 20
         )
         assert rows.rows == [(3,)]
     finally:
