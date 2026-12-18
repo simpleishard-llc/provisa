@@ -47,7 +47,8 @@ The run, for one scale factor. Everything before the timing is staging, never ti
    and the hot-table group is read and timed on ``provisa_hot`` and ``source_hot``.
 
 The timing: in each round, at each client count, every query on each of its arms (arms in an order
-rotated by round and query) for a step of ``--warm-s`` untimed then ``--window-s`` timed. Each
+rotated by round and query) for a step of ``--warm-s`` untimed then ``--window-s`` timed, each
+client sending at least ``LEAST_TIMED`` timed requests however slow the query. Each
 client is a process of its own on the harness cores with one connection, sending the next request
 when the last answer is in. Each step records every request's time, its errors and the statements
 the sources ran during it. A figure is the median of the rounds; each difference carries its 95%
@@ -120,6 +121,8 @@ WINDOW_S = 5.0
 TIMEOUT_S = 120.0
 #: How long the hot-tables server is given to load its hot tables before its routes are read.
 HOT_READY_S = 180.0
+#: The timed requests each client sends at the least, however long the window.
+LEAST_TIMED = 3
 #: The X-Trino-Source of the bench's own statements to Trino, told apart from Provisa's.
 BENCH_SOURCE = "provisa-bench-routing"
 ROUTE_DIRECT, ROUTE_ENGINE = "DIRECT", "ENGINE"
@@ -383,16 +386,29 @@ def percentile(values: Sequence[float], p: float) -> float:
     return eb.percentile(values, p)
 
 
-def step_figures(took_ms: Sequence[float], window_s: float) -> dict[str, Any]:
-    """A step's p50, p95 and requests a second, from its requests' times."""
+def step_figures(took_ms: Sequence[float], rps: float) -> dict[str, Any]:
+    """A step's p50 and p95 from its requests' times, beside its requests a second."""
     if not took_ms:
         return {"p50_ms": None, "p95_ms": None, "rps": 0.0, "requests": 0}
     return {
         "p50_ms": percentile(took_ms, 50),
         "p95_ms": percentile(took_ms, 95),
-        "rps": len(took_ms) / window_s,
+        "rps": rps,
         "requests": len(took_ms),
     }
+
+
+def timed_over(began: float, until: float, timed: int, least: int) -> bool:
+    """Whether a client's timed part is over before a request it would begin at ``began``: past
+    ``until`` and with at least ``least`` timed requests sent. A query slower than the window is
+    still timed ``least`` times by each client."""
+    return began >= until and timed >= least
+
+
+def step_rate(parts: Iterable[Mapping[str, Any]]) -> float:
+    """The step's requests a second: each client's timed requests over its own timed seconds,
+    summed over the clients."""
+    return sum(len(p["took_ms"]) / p["timed_s"] for p in parts if p["timed_s"] > 0)
 
 
 def _rounds(steps: Sequence[Mapping[str, Any]]) -> list[mg.Round]:
@@ -566,6 +582,12 @@ def _share(v: float | None) -> str:
     return "-" if v is None else f"{v:.0%}"
 
 
+def cpu_used(before: Mapping[str, float], after: Mapping[str, float]) -> dict[str, float]:
+    """The CPU seconds each part used between two readings: Trino, Provisa and each source (the
+    client processes are not this process's and are left out)."""
+    return {k: after[k] - before[k] for k in after if k != "client"}
+
+
 def source_statements(result: Mapping[str, Any]) -> list[dict[str, Any]]:
     """For each query on each of Provisa's arms, over every timed step: the requests sent (warm-up,
     timed and failed) and the statements each source ran. Sent straight to supply, sales runs
@@ -576,12 +598,15 @@ def source_statements(result: Mapping[str, Any]) -> list[dict[str, Any]]:
             steps = [s for s in result["steps"] if s["query"] == q and s["arm"] == arm]
             if not steps:
                 continue
+            requests = sum(s["requests"] + s["warm"] + s["errors"] for s in steps)
             out.append(
                 {
                     "query": q,
                     "arm": arm,
-                    "requests": sum(s["requests"] + s["warm"] + s["errors"] for s in steps),
+                    "requests": requests,
                     **{src: sum(s["source_calls"][src] for s in steps) for src in tq.SOURCES},
+                    "provisa_cpu_ms": 1000 * sum(s["cpu_s"]["provisa"] for s in steps) / requests,
+                    "engine_cpu_ms": 1000 * sum(s["cpu_s"]["engine"] for s in steps) / requests,
                 }
             )
     return out
@@ -621,18 +646,18 @@ def tables(result: Mapping[str, Any]) -> list[str]:
                 out.append(f"| {q} | {n} | " + " | ".join(figures) + f" | {route} |")
         out.append("")
     out += [
-        "### Statements the sources ran during Provisa's timed steps",
+        "### Statements the sources ran and the CPU used during Provisa's steps",
         "",
         "| Query | Arm | Requests | "
         + " | ".join(f"{src} statements" for src in tq.SOURCES)
-        + " |",
-        "|---|---|---|" + "---|" * len(tq.SOURCES),
+        + " | Provisa CPU ms a request | Trino CPU ms a request |",
+        "|---|---|---|" + "---|" * len(tq.SOURCES) + "---|---|",
     ]
     for row in source_statements(result):
         out.append(
             f"| {row['query']} | {row['arm']} | {row['requests']:,} | "
             + " | ".join(f"{row[src]:,}" for src in tq.SOURCES)
-            + " |"
+            + f" | {_ms(row['provisa_cpu_ms'])} | {_ms(row['engine_cpu_ms'])} |"
         )
     out.append("")
     out += [
@@ -718,22 +743,33 @@ def _client(
     target: Mapping[str, Any], sql: str, start_at: float, warm_s: float, window_s: float, queue: Any
 ) -> None:
     """One client process: its connection opened before ``start_at``, requests untimed until
-    ``warm_s`` past it, then each request's time for ``window_s``."""
+    ``warm_s`` past it, then each request's time for ``window_s`` and at least ``LEAST_TIMED``
+    requests."""
     took: list[float] = []
     errors = 0
     first_error = None
     warm = 0
+    timed = 0
     try:
         s = session(target)
     except Exception as exc:  # noqa: BLE001 - a client that cannot connect reports why
-        queue.put({"took_ms": [], "errors": 1, "first_error": f"connect: {exc}", "warm": 0})
+        queue.put(
+            {
+                "took_ms": [],
+                "errors": 1,
+                "first_error": f"connect: {exc}",
+                "warm": 0,
+                "timed_s": 0.0,
+            }
+        )
         return
     timed_from = start_at + warm_s
     until = timed_from + window_s
+    first_timed = None
     time.sleep(max(0.0, start_at - time.time()))
     while True:
         began = time.time()
-        if began >= until:
+        if timed_over(began, until, timed, LEAST_TIMED):
             break
         t0 = time.perf_counter()
         try:
@@ -746,10 +782,22 @@ def _client(
         ms = (time.perf_counter() - t0) * 1000
         if began < timed_from:
             warm += 1
-        elif ok:
+            continue
+        first_timed = began if first_timed is None else first_timed
+        timed += 1
+        if ok:
             took.append(ms)
     s.close()
-    queue.put({"took_ms": took, "errors": errors, "first_error": first_error, "warm": warm})
+    timed_s = time.time() - first_timed if first_timed is not None else 0.0
+    queue.put(
+        {
+            "took_ms": took,
+            "errors": errors,
+            "first_error": first_error,
+            "warm": warm,
+            "timed_s": timed_s,
+        }
+    )
 
 
 def run_step(
@@ -766,7 +814,8 @@ def run_step(
     ]
     for p in procs:
         p.start()
-    parts = [queue.get(timeout=warm_s + window_s + TIMEOUT_S + 30) for _ in procs]
+    limit = warm_s + window_s + (LEAST_TIMED + 2) * TIMEOUT_S + 30
+    parts = [queue.get(timeout=limit) for _ in procs]
     for p in procs:
         p.join()
     took = sorted(t for part in parts for t in part["took_ms"])
@@ -775,7 +824,8 @@ def run_step(
         "errors": sum(p["errors"] for p in parts),
         "first_error": next((p["first_error"] for p in parts if p["first_error"]), None),
         "warm": sum(p["warm"] for p in parts),
-        **step_figures(took, window_s),
+        "timed_s": [p["timed_s"] for p in parts],
+        **step_figures(took, step_rate(parts)),
     }
 
 
@@ -1025,6 +1075,7 @@ def phase(
                 for arm in arm_order(timed[q], round_, index):
                     sql = statement(arm, q, catalogs, natives)
                     stack.sources_reset()
+                    cpu_before = stack.cpu_seconds("trino")
                     step = run_step(
                         target_of(arm, q, where), sql, clients, args.warm_s, args.window_s
                     )
@@ -1035,6 +1086,7 @@ def phase(
                         "clients": clients,
                         "round": round_,
                         "source_calls": _source_calls(stack),
+                        "cpu_s": cpu_used(cpu_before, stack.cpu_seconds("trino")),
                     }
                     result["steps"].append(step)
                     print(

@@ -195,13 +195,28 @@ def test_arms_take_turns_to_go_first_by_round_and_query() -> None:
 
 def test_a_steps_figures_are_its_requests_p50_p95_and_rate() -> None:
     took = [float(i) for i in range(1, 101)]
-    assert rb.step_figures(took, 5.0) == {
+    assert rb.step_figures(took, 20.0) == {
         "p50_ms": 50.0,
         "p95_ms": 95.0,
         "rps": 20.0,
         "requests": 100,
     }
-    assert rb.step_figures([], 5.0)["p50_ms"] is None
+    assert rb.step_figures([], 0.0)["p50_ms"] is None
+
+
+def test_a_client_is_timed_for_the_window_and_at_least_its_least_requests() -> None:
+    assert not rb.timed_over(9.0, 10.0, 50, 3)  # inside the window
+    assert rb.timed_over(10.0, 10.0, 50, 3)  # past it, enough requests
+    assert not rb.timed_over(30.0, 10.0, 2, 3)  # past it, a slow query timed too few times
+
+
+def test_the_steps_rate_sums_each_clients_requests_over_its_own_timed_seconds() -> None:
+    parts = [
+        {"took_ms": [1.0] * 10, "timed_s": 5.0},
+        {"took_ms": [1.0] * 3, "timed_s": 6.0},
+        {"took_ms": [], "timed_s": 0.0},
+    ]
+    assert rb.step_rate(parts) == pytest.approx(2.0 + 0.5)
 
 
 def _step(query: str, arm: str, clients: int, round_: int, base: float) -> dict[str, Any]:
@@ -216,7 +231,8 @@ def _step(query: str, arm: str, clients: int, round_: int, base: float) -> dict[
         "warm": 10,
         # sent straight to supply, sales runs nothing; through Trino, both sources run statements
         "source_calls": {tq.SALES: 0 if arm == rb.PROVISA_HOT else 3, tq.SUPPLY: 210},
-        **rb.step_figures(took, 5.0),
+        "cpu_s": {"engine": 0.0 if arm == rb.PROVISA_HOT else 2.1, "provisa": 0.42},
+        **rb.step_figures(took, 40.0),
     }
 
 
@@ -362,6 +378,20 @@ def test_the_statements_each_source_ran_are_summed_over_provisas_steps() -> None
         "requests": 6 * 210,
         tq.SALES: 0,
         tq.SUPPLY: 6 * 210,
+        "provisa_cpu_ms": pytest.approx(2.0),
+        "engine_cpu_ms": 0.0,
     }
     assert rows[("H1", rb.PROVISA)][tq.SALES] == 6 * 3
-    assert "### Statements the sources ran" in "\n".join(rb.tables(_result()))
+    assert rows[("H1", rb.PROVISA)]["engine_cpu_ms"] == pytest.approx(10.0)
+
+
+def test_the_cpu_a_step_used_leaves_out_the_clients() -> None:
+    before = {"engine": 1.0, "provisa": 2.0, "sales": 0.5, "supply": 0.25, "client": 9.0}
+    after = {"engine": 1.5, "provisa": 2.75, "sales": 0.5, "supply": 1.0, "client": 9.5}
+    assert rb.cpu_used(before, after) == {
+        "engine": 0.5,
+        "provisa": 0.75,
+        "sales": 0.0,
+        "supply": 0.75,
+    }
+    assert "### Statements the sources ran and the CPU" in "\n".join(rb.tables(_result()))
