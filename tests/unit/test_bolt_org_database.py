@@ -88,6 +88,10 @@ class _Conn:
 
                 return [_Row(o) for o in self._orgs]
 
+            def fetchone(self):
+                # The membership's environment pin (REQ-1596): none, so the session is served prod.
+                return (None,)
+
         return _R(self._orgs)
 
 
@@ -161,6 +165,7 @@ class TestRoleSetDatabase:
         session = BoltSession(SimpleNamespace(), (5, 4))  # type: ignore[arg-type]
         session._sign_in.roles = roles
         session._sign_in.org_id = org_id
+        session._sign_in.env = "prod"
         return session
 
     def test_a_set_of_held_roles_is_named_whole(self):

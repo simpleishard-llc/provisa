@@ -39,7 +39,7 @@ from provisa.audit.context import AuditIdentity, set_audit_identity
 from provisa.auth import bearer
 from provisa.auth.bearer import authorize_role_or_probe
 from provisa.auth.models import AuthIdentity
-from provisa.core.request_context import reset_current_org, set_current_org
+from provisa.core.request_context import reset_serving, set_serving
 from provisa.security.high_security import high_security_wire_reject, kms_key_in_pairs
 
 log = logging.getLogger(__name__)
@@ -84,18 +84,22 @@ async def principal_org(state, identity: AuthIdentity, requested: str | None) ->
     )
 
 
-async def _bind_principal_org(state, identity: AuthIdentity, requested: str | None) -> str:
-    """Resolve+build the RPC's org and bind it in the RPC's context (REQ-1266). A single-org
-    deployment binds its one org; nothing names it."""
+async def _bind_principal_org(
+    state, identity: AuthIdentity, requested: str | None
+) -> tuple[str, str]:
+    """Resolve+build the RPC's org and the environment of it the principal is served by, and bind
+    both in the RPC's context (REQ-1266, REQ-1503, REQ-1596). A single-org deployment binds its one
+    org; nothing names it. The environment is HTTP's for a request naming none
+    (:func:`provisa.api.env_routing.serve_session_env`)."""
+    from provisa.api.env_routing import serve_session_env
+
     org_id = state.org_id
     if getattr(state, "multitenancy", False):
         org_id = await principal_org(state, identity, requested)
-        from provisa.api.app import ensure_serving_runtime
-
-        await ensure_serving_runtime(org_id)
-    set_current_org(org_id)
+    env = await serve_session_env(state, org_id, identity)
+    set_serving(org_id, env)
     org_bound_for_rpc.set(True)
-    return org_id
+    return org_id, env
 
 
 def _bearer(metadata) -> str | None:
@@ -201,6 +205,7 @@ def _authenticate(
 ) -> None:
     """Validate the credential, bind the RPC's org and publish the principal in the RPC's context,
     or abort."""
+    from provisa.api.env_routing import EnvironmentRefused
     from provisa.api.org_resolve import OrgResolutionError
 
     try:
@@ -209,14 +214,14 @@ def _authenticate(
         context.abort(grpc.StatusCode.UNAUTHENTICATED, bearer.credential_refusal(exc))
         raise  # abort ends the RPC by raising; should it return, the rejection still propagates
     try:
-        org_id = rpc.run(_bind_principal_org(state, identity, requested_org))
-    except OrgResolutionError as exc:
+        org_id, env = rpc.run(_bind_principal_org(state, identity, requested_org))
+    except (OrgResolutionError, EnvironmentRefused) as exc:
         context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
         raise  # as above: never proceed in no org
     # authorize_role_or_probe runs here on the handler thread, outside the RPC's context (only the
     # coroutines it hands ``run`` are inside), and the pool's next RPC gets this thread: the org is
     # bound on the thread for the call and no longer.
-    org_token = set_current_org(org_id)
+    org_token = set_serving(org_id, env)
     try:
         # REQ-2076: a suspended principal, or a role named that is not held, ends the RPC.
         role = authorize_role_or_probe(
@@ -232,7 +237,7 @@ def _authenticate(
         context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
         raise  # as above: never proceed as an unauthorized role
     finally:
-        reset_current_org(org_token)
+        reset_serving(org_token)
 
     from provisa.auth.derived_roles import bind_principal_session_vars
 

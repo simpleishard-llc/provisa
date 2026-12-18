@@ -192,6 +192,16 @@ Four rights govern the environments themselves.
 
 The check happens where the environment is selected, before any route is reached. Because the environment is bound in the middleware, one check covers HTTP, GraphQL, SQL and the wire protocols at once. A sign-in that holds no role in the environment it names is refused there, so the environments you can switch into are the ones you are assigned in.
 
+### Which environment a session is served by
+
+An HTTP request names its environment in the `x-provisa-env` header. pgwire, Bolt, Flight SQL, gRPC and MCP carry no such header. For a session on any of them, Provisa picks the environment exactly as it does for an HTTP request without the header.
+
+1. Provisa serves a personal access token from the environment the token was issued in.
+2. With no such token, Provisa serves a member pinned to an environment (a sandbox visitor) from that environment.
+3. Everyone else gets `prod`.
+
+Provisa builds that environment's runtime for the session, and every statement the session runs reads that environment's model. When the environment no longer exists or has expired, Provisa refuses the sign-in. It never falls back to `prod`.
+
 ### Environment owner authority
 
 Inside an environment you created, you hold the Developer role's capabilities whatever roles you are assigned there, minus `usage`. That lets you build the model in your own branch. Querying, writing and full results come only from the roles assigned to you in that environment.

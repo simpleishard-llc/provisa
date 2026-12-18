@@ -28,7 +28,7 @@ A value that is a list or a mapping is one JSON text column, as SQL clients read
 :data:`JSON_COLUMNS` names, always JSON whatever the value.
 """
 
-# Requirements: REQ-1008, REQ-2176, REQ-1934, REQ-1942, REQ-133
+# Requirements: REQ-1008, REQ-2176, REQ-1934, REQ-1942, REQ-133, REQ-1263
 
 from __future__ import annotations
 
@@ -86,16 +86,35 @@ def _caller(state: Any, role: str) -> tuple[str, str]:
     return caller.user_id, role
 
 
+def _signed_in(user_id: str) -> Any:
+    """The authenticated identity the surface bound the call for (its entitlement binding, which
+    every caller-facing surface makes with the identity it checked); None where none was bound,
+    as on a deployment that authenticates nobody."""
+    from provisa.entitlements.runtime import bound_request
+
+    bound = bound_request()
+    signed_in = None if bound is None else bound.credential
+    if signed_in is not None and signed_in.user_id != user_id:
+        raise RuntimeError(
+            f"a data-change command ran for {user_id!r} with {signed_in.user_id!r}'s credential "
+            "bound: the audit identity and the entitlement binding name one caller"
+        )
+    return signed_in
+
+
 async def caller_request(state: Any, role: str) -> Any:
     """The request the admin route is handed: the caller acting as ``role``, in the org bound for
     the call. Its rights are the caller's, as over HTTP: those of the role it acts as, and what
-    owning the environment the call is bound to confers (REQ-1528, env_routing)."""
+    owning the environment the call is bound to confers (REQ-1528, env_routing) -- narrowed, for a
+    personal access token, to what its scopes reach (REQ-1263, amended 2026-12-15): the identity
+    carries the credential the surface authenticated, its kind and its scopes."""
     from provisa.api.env_routing import bind_owner_capabilities
     from provisa.auth.models import AuthIdentity
     from provisa.core.request_context import active_env, require_current_org
 
     user_id, role = _caller(state, role)
     org_id = require_current_org()
+    signed_in = _signed_in(user_id)
     identity = AuthIdentity(
         user_id=user_id,
         email=None,
@@ -103,6 +122,9 @@ async def caller_request(state: Any, role: str) -> Any:
         roles=[role],
         active_org_id=org_id,
         acting_roles=[role],
+        raw_claims={} if signed_in is None else dict(signed_in.raw_claims),
+        credential=None if signed_in is None else signed_in.credential,
+        credential_id=None if signed_in is None else signed_in.credential_id,
     )
     await bind_owner_capabilities(state.admin_db, org_id, active_env(), identity)
     # No headers: a command call carries no Idempotency-Key, so a decision applies as it always

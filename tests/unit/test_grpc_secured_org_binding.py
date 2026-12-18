@@ -67,6 +67,10 @@ class _Rows:
     def fetchall(self) -> list:
         return [type("Row", (), {"_mapping": {"org_id": o}})() for o in self._org_ids]
 
+    def fetchone(self) -> tuple:
+        # The membership's environment pin (REQ-1596): none, so the call is served prod.
+        return (None,)
+
 
 class _Conn:
     async def __aenter__(self):
