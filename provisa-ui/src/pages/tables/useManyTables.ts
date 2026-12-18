@@ -49,6 +49,9 @@ export interface ManyTablesChoice {
   sourceId: string;
   sourceType: string;
   domainId: string;
+  /** Domains are on: a table names its domain, and none chosen is refused. With domains off the
+   * one domain is the default one, and the server places the table in it (issue #435, REQ-2400). */
+  domainsEnabled: boolean;
   schemaName: string;
   /** Only where regions exist: `{ region }`. */
   regionInput: Record<string, unknown>;
@@ -296,7 +299,7 @@ export function useManyTables(choice: ManyTablesChoice) {
     combined?: Combined,
   ) => {
     setError(null);
-    if (!domainId) {
+    if (choice.domainsEnabled && !domainId) {
       setError(t("registerManyTables.domainRequired"));
       return;
     }
@@ -334,7 +337,7 @@ export function useManyTables(choice: ManyTablesChoice) {
     setError: (e: string | null) => void,
   ): Promise<void> => {
     setError(null);
-    if (!choice.domainId) {
+    if (choice.domainsEnabled && !choice.domainId) {
       setError(t("registerManyTables.domainRequired"));
       return;
     }
