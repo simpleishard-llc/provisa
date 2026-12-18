@@ -588,7 +588,7 @@ class TestBasicProviderSessionToken:
         assert identity.raw_claims["username"] == "alice"
         # REQ-2404: proven to the session's end; a password is proven on each request alone.
         ends = jwt.decode(token, options={"verify_signature": False})["exp"]
-        assert identity.proven_until == ends
+        assert (identity.proven_until, identity.credential_ends) == (ends, ends)
         basic = base64.b64encode(b"alice:pw").decode()
         assert (await provider.validate_token(basic)).proven_until is None
 
@@ -655,3 +655,39 @@ class TestRoleMappingFromJWT:
         identity = await provider.validate_token(token)
         role = resolve_role(identity, [], default_role="analyst")
         assert role == "analyst"
+
+
+# REQ-2404: an open pgwire or Bolt connection ends with the credential it signed in with.
+
+
+async def test_an_ldap_session_tokens_end_is_the_tokens_own():
+    from provisa.auth.providers.ldap import LdapAuthProvider
+    from provisa.auth.session_token import SessionTokens
+
+    provider = object.__new__(LdapAuthProvider)
+    provider._sessions = SessionTokens("ldap-session-signing-key-not-a-secret", "ldap")
+    provider._lookup_blocking = lambda username: AuthIdentity(  # type: ignore[method-assign]
+        user_id=username, email=None, display_name=None, roles=[]
+    )
+    token = provider._sessions.issue({"sub": "ada", "username": "ada"})
+    identity = await provider.validate_session_token(token)
+    assert identity.credential_ends == jwt.decode(token, options={"verify_signature": False})["exp"]
+    assert identity.proven_until is None  # the directory is asked on every request
+
+
+@pytest.mark.parametrize("issuer", ["oauth", "keycloak"])
+async def test_an_issuers_token_ends_at_its_own_end_not_the_signing_keys(issuer):
+    from types import SimpleNamespace
+
+    from provisa.auth.providers.keycloak import KeycloakAuthProvider
+    from provisa.auth.providers.oauth import OAuthProvider
+
+    provider = (
+        OAuthProvider("https://idp.test/.well-known/openid-configuration", "provisa")
+        if issuer == "oauth"
+        else KeycloakAuthProvider("https://idp.test", "main", "provisa")
+    )
+    claims = {"sub": "ada", "exp": 9_000}
+    provider._tokens = SimpleNamespace(proven=lambda _token: (claims, 5_000))  # type: ignore[assignment]
+    identity = await provider.validate_token("a token")
+    assert (identity.proven_until, identity.credential_ends) == (5_000, 9_000)

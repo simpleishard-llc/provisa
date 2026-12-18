@@ -29,6 +29,7 @@ from typing import Any
 
 from provisa.core import request_deadline
 from provisa.executor.result import QueryResult, ResultStream, StreamingQueryResult
+from provisa.executor.statement_cancel import dbapi_cancel, driver_of
 from provisa.federation.runtime_support import (
     _STREAM_BATCH_ROWS,
     close_cursor,
@@ -98,54 +99,6 @@ def _is_row_returning(sql: str) -> bool:
     return s[:12].split(None, 1)[0].upper() in _ROW_RETURNING if s else False
 
 
-def _driver(dbapi_conn: Any) -> str:
-    return type(dbapi_conn).__module__.split(".")[0]
-
-
-def _mysql_kill(dbapi_conn: Any, open_side_conn: Callable[[], Any]) -> Callable[[], None]:
-    """PyMySQL/mysqlclient cancel: the query's own connection is busy, so ``KILL QUERY`` for its
-    server thread goes over a short-lived second connection with the same credentials."""
-    thread_id = dbapi_conn.thread_id()
-
-    def _kill() -> None:
-        side = open_side_conn()
-        try:
-            cur = side.cursor()
-            cur.execute(f"KILL QUERY {int(thread_id)}")
-            close_cursor(cur)
-        finally:
-            side.close()
-
-    return _kill
-
-
-def _dbapi_cancel(
-    dbapi_conn: Any, cur: Any | None, open_side_conn: Callable[[], Any]
-) -> Callable[[], None] | None:
-    """The request-deadline cancel for this store's DBAPI driver (REQ-1882).
-
-    psycopg2/psycopg/oracledb cancel the running statement from another thread via the
-    connection (psycopg2 also serves redshift, greenplum, yugabytedb, cockroachdb, openGauss);
-    pyodbc (mssql) via the cursor, created before execute; sqlite3 via ``interrupt()``;
-    PyMySQL/mysqlclient (mysql, mariadb, tidb) via ``KILL QUERY`` on a second connection; the
-    Exasol websocket DBAPI via its pyexasol connection's ``abort_query()`` (thread-safe by design,
-    pyexasol/connection.py)."""
-    driver = _driver(dbapi_conn)
-    if driver in ("psycopg2", "psycopg", "oracledb"):
-        return dbapi_conn.cancel
-    if driver == "pyodbc":
-        if cur is None:
-            raise RuntimeError("pyodbc cancel needs the cursor: create it before execute")
-        return cur.cancel
-    if driver == "sqlite3":
-        return dbapi_conn.interrupt
-    if driver in ("pymysql", "MySQLdb"):
-        return _mysql_kill(dbapi_conn, open_side_conn)
-    if driver == "exasol":
-        return dbapi_conn.connection.abort_query
-    return None
-
-
 def exasol_decimals(description: Sequence[Sequence[Any]]) -> Callable[[Sequence[Any]], tuple]:
     """A row of an Exasol result with each DECIMAL value a ``Decimal`` (REQ-2171, REQ-2236).
 
@@ -166,12 +119,39 @@ def exasol_decimals(description: Sequence[Sequence[Any]]) -> Callable[[Sequence[
     return row
 
 
+def _opengauss_session(con: Any) -> None:
+    """The settings an openGauss session answers as PostgreSQL's under (REQ-1867, REQ-2171), over
+    what the server has set. ``display_leading_zero``: a database of its A compatibility, the
+    default, writes 0.01 as ``.01``, which is no JSON number either. UTC: a timestamptz's text
+    inside a statement's JSON is in the session's zone."""
+    with con.cursor() as cur:
+        # Read first and put together here: the server refuses a list with an empty name in it, and
+        # an empty setting is neither NULL nor equal to '' in that compatibility.
+        cur.execute("SHOW behavior_compat_options")
+        held = [option for option in cur.fetchone()[0].split(",") if option]
+        cur.execute(
+            "SELECT set_config('TimeZone', 'UTC', false), "
+            "set_config('behavior_compat_options', %s, false)",
+            (",".join([*held, "display_leading_zero"]),),
+        )
+    con.commit()  # rolled back, the settings would go with the transaction
+
+
+def _psycopg2_connected(product: str) -> Callable[[Any, Any], None]:
+    """What each new psycopg2 connection to ``product`` (its SQLAlchemy dialect) is given."""
+    from provisa.federation.psycopg2_reads import read_as_held
+
+    def connected(con: Any, _record: Any) -> None:
+        read_as_held(con)
+        if product == "opengauss":
+            _opengauss_session(con)
+
+    return connected
+
+
 @contextlib.contextmanager
 def _deadline_bounded(cancel: Callable[[], None] | None) -> Iterator[None]:
-    if cancel is None:
-        # Drivers not wired above are not installed here, so their cancel API is unconfirmed:
-        # ibm_db (db2), vertica_python, hdbcli (SAP HANA), pymonetdb, fdb /
-        # firebird-driver, singlestoredb. Their statement ends at the driver's own timeout.
+    if cancel is None:  # a driver with none: statement_cancel.NO_CANCEL
         yield
         return
     with request_deadline.cancel_on_deadline(cancel):
@@ -180,12 +160,14 @@ def _deadline_bounded(cancel: Callable[[], None] | None) -> Iterator[None]:
 
 class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
     def __init__(self, *, url: str, catalog_qualified: bool = True) -> None:
-        from sqlalchemy import create_engine, make_url
+        from sqlalchemy import create_engine, event, make_url
 
         # REQ-990: a SingleStore store's bulk write streams through LOAD DATA LOCAL INFILE, which
         # the client only honours when local_infile is enabled on the connection.
         local_infile = make_url(url).get_backend_name() == "singlestoredb"
         self._sa = create_engine(url, connect_args={"local_infile": True} if local_infile else {})
+        if self._sa.dialect.driver == "psycopg2":
+            event.listen(self._sa, "connect", _psycopg2_connected(self._sa.dialect.name))
         self._con = self._sa.raw_connection()  # a DBAPI connection (cursor) — cache terminal + run
         # run() executes on the default executor's threads, and a DBAPI connection is not shared
         # between threads (PyMySQL, psycopg2 and pyodbc declare threadsafety 1 or 2): two statements
@@ -264,9 +246,10 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
         try:
             conn = conn.execution_options(stream_results=True, yield_per=_STREAM_BATCH_ROWS)
             dbapi_conn = conn.connection.dbapi_connection
-            if _driver(dbapi_conn) == "pyodbc":
+            if driver_of(dbapi_conn) == "pyodbc":
                 return self._run_sync_pyodbc(conn, dbapi_conn, sql, params)
-            with _deadline_bounded(_dbapi_cancel(dbapi_conn, None, self._open_side_conn)):
+            cancel = dbapi_cancel(dbapi_conn, None, self._open_side_conn)
+            with _deadline_bounded(cancel):
                 result = _exec_driver_sql(conn, sql, params)
         except BaseException:
             release_shielded(conn.close)
@@ -277,12 +260,15 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
 
         cols = list(result.keys())
         typed = (
-            exasol_decimals(result.cursor.description) if _driver(dbapi_conn) == "exasol" else tuple
+            exasol_decimals(result.cursor.description)
+            if driver_of(dbapi_conn) == "exasol"
+            else tuple
         )
 
         def _batches() -> Any:
             while True:
-                chunk = result.fetchmany(_STREAM_BATCH_ROWS)
+                with _deadline_bounded(cancel):
+                    chunk = result.fetchmany(_STREAM_BATCH_ROWS)
                 if not chunk:
                     return
                 yield [typed(r) for r in chunk]
@@ -297,7 +283,7 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
         fetch incrementally from the server, so ``fetchmany`` bounds memory (REQ-1217)."""
         cur = open_cursor(dbapi_conn)
         try:
-            with _deadline_bounded(_dbapi_cancel(dbapi_conn, cur, self._open_side_conn)):
+            with _deadline_bounded(dbapi_cancel(dbapi_conn, cur, self._open_side_conn)):
                 # Omit the params argument when there are none — see run()'s pyodbc note.
                 cur.execute(sql, params) if params else cur.execute(sql)
         except BaseException:
@@ -358,7 +344,7 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
             # mssql engine raised `pyodbc.ProgrammingError: The SQL contains 0 parameter markers,
             # but 1 parameters were supplied`. Omit the argument entirely when there are none.
             with _deadline_bounded(
-                _dbapi_cancel(self._con.dbapi_connection, cur, self._open_side_conn)
+                dbapi_cancel(self._con.dbapi_connection, cur, self._open_side_conn)
             ):
                 if params:
                     cur.execute(sql, params)
@@ -366,7 +352,7 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
                     cur.execute(sql)
                 cols = [d[0] for d in cur.description] if cur.description else []
                 rows = list(cur.fetchall()) if cur.description else []
-            if rows and _driver(self._con.dbapi_connection) == "exasol":
+            if rows and driver_of(self._con.dbapi_connection) == "exasol":
                 typed = exasol_decimals(cur.description)
                 rows = [typed(r) for r in rows]
             self._con.commit()
@@ -416,8 +402,12 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
         import asyncio
 
         from sqlalchemy import inspect
+        from sqlalchemy.sql.elements import quoted_name
 
-        return await asyncio.to_thread(lambda: bool(inspect(self._sa).has_table(table, schema)))
+        # Quoted, as build_table names it: read unquoted, an engine folding to upper case looks
+        # for another table.
+        named = quoted_name(table, quote=True), quoted_name(schema, quote=True)
+        return await asyncio.to_thread(lambda: bool(inspect(self._sa).has_table(*named)))
 
     async def land_table(
         self,
@@ -639,11 +629,17 @@ def _ensure_schema(conn: Any, schema: str) -> None:
     all (there is no ``CREATE SCHEMA IF NOT EXISTS`` in T-SQL), so SQLAlchemy emits that flag's
     literal Postgres/SQLite spelling regardless of dialect — ``Incorrect syntax near the keyword
     'IF'``. ``Inspector.has_schema`` (SQLAlchemy 2.0+) is the portable, dialect-correct existence
-    check every backend implements properly, unlike the DDL flag."""
+    check every backend implements properly, unlike the DDL flag.
+
+    The name is quoted, as ``build_table`` quotes it on the table: an engine folding an unquoted
+    name to upper case (Exasol, SAP HANA) otherwise made PROVISA_VALUES and refused a table of
+    "provisa_values"."""
     from sqlalchemy import inspect
     from sqlalchemy.schema import CreateSchema
+    from sqlalchemy.sql.elements import quoted_name
 
-    if inspect(conn).has_schema(schema):
+    name = quoted_name(schema, quote=True)
+    if inspect(conn).has_schema(name):
         return
     if conn.dialect.name == "oracle":
         # Oracle has no free-standing schema/namespace object — a schema IS a database user
@@ -658,7 +654,7 @@ def _ensure_schema(conn: Any, schema: str) -> None:
         conn.execute(text(f'CREATE USER {ident} IDENTIFIED BY "Provisa_1730x"'))
         conn.execute(text(f"GRANT UNLIMITED TABLESPACE TO {ident}"))
         return
-    conn.execute(CreateSchema(schema))
+    conn.execute(CreateSchema(name))
 
 
 def _ensure_table(conn: Any, table: Any) -> None:

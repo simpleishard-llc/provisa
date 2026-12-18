@@ -101,7 +101,8 @@ fn held(value: &Bound<'_, PyAny>) -> Option<Value> {
     None
 }
 
-fn given_back<'py>(py: Python<'py>, value: &Value) -> PyResult<Bound<'py, PyAny>> {
+/// `value` as the Python value it was held from.
+pub fn given_back<'py>(py: Python<'py>, value: &Value) -> PyResult<Bound<'py, PyAny>> {
     Ok(match value {
         Value::Null => py.None().into_bound(py),
         Value::Bool(b) => PyBool::new(py, *b).to_owned().into_any(),

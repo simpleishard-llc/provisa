@@ -41,6 +41,8 @@ from provisa.auth.throttle import (
 )
 from tests.platform_plane import platform_db
 
+pytestmark = pytest.mark.usefixtures("no_access_stamps")
+
 _SECRET = "throttle-test-signing-key-at-least-32-bytes"
 _USERNAME = "alice"
 _PASSWORD = "s3cret"

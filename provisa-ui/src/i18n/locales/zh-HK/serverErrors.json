@@ -141,6 +141,7 @@
       "unknown_command": "未知命令「{{name}}」",
       "write_not_admitted": "角色 '{{role}}' 不能執行此寫入：寫入需要寫入權限、對所寫每一欄的寫入權限，以及該角色的行過濾器允許的行。",
       "write_not_supported": "'{{table}}' 不接受 {{operation}}：其資料來源無法執行",
+      "source_being_rebuilt": "來源 '{{source}}' 已變更，正在據此重建模型：請稍後再試",
       "source_unbound": "來源 '{{source}}' 在環境 '{{env}}' 中沒有連線：請綁定它，或從父環境重新複製",
       "system_catalog_unavailable": "引擎的目錄 '{{catalog}}' 正在註冊。請稍後重試。",
       "domain_not_accessible": "角色「{{role_id}}」無法存取網域「{{domain}}」",
@@ -170,11 +171,10 @@
       "parameter_not_written": "關係 {{relationship}} 透過參數 {{parameter}} 連接,語句將該參數綁定到一個值,從不寫入它。寫入操作不會建立 {{relationship}}。",
       "table_is_withdrawn": "{{table}} 已撤下：在恢復之前不在生產中",
       "view_awaits_rule_rebuild": "由於其輸入的行規則有變更，檢視 {{view}} 正在重新建置。該建置發佈後，此角色即可讀取。",
+      "view_being_rebuilt": "檢視 {{view}} 正在重新建置：自其資料列建置以來，該檢視或其讀取的檢視已被重新定義。重新建置完成後即可讀取。",
       "parameter_required": "表 '{{table}}' 需要參數 {{parameters}}：為每個參數提供一個值（在 SQL 中是對其欄的 WHERE 條件，在 GraphQL 中是一個引數）。",
       "parameter_wrong_type": "參數 {{parameter}} 接受 {{type}} 類型的值；'{{value}}' 不是該類型。",
-      "statement_failed": "語句在伺服器內失敗（{{kind}}）：{{error}}",
-      "source_being_rebuilt": "來源 '{{source}}' 已變更，正在據此重建模型：請稍後再試",
-      "view_being_rebuilt": "檢視 {{view}} 正在重新建置：自其資料列建置以來，該檢視或其讀取的檢視已被重新定義。重新建置完成後即可讀取。"
+      "statement_failed": "語句在伺服器內失敗（{{kind}}）：{{error}}"
     },
     "discovery": {
       "adapter_missing_discover_schema": "「{{source_type}}」的配接器未實作 discover_schema",
@@ -586,8 +586,6 @@
       "version_stale_unread": "資料表 '{{table}}' 未儲存：您開啟後有人更改了它，涉及您無權讀取的設定。請在該資料表的目前狀態上重新進行更改。",
       "table_state_from_function": "表 '{{table}}' 衍生自函數 '{{name}}'，並具有其發佈狀態：不能單獨撤回或恢復",
       "table_region_from_function": "表 '{{table}}' 衍生自函數 '{{name}}'，並沿用其區域：不能單獨將其移動到其他區域",
-      "name_reserved_prefix": "名稱 '{{table}}' 為保留名稱：以 _provisa_ 開頭的名稱歸 Provisa 專用。請使用其他名稱。",
-      "source_column_reserved_prefix": "名稱 '{{table}}' 為保留名稱：以 _provisa_ 開頭的名稱歸 Provisa 專用。要註冊該名稱的來源欄，請為該欄設定別名。",
       "table_name_reserved": "表名 '{{table}}' 為保留名稱：域的指令在 'commands' 下提供。請使用其他名稱或別名註冊該表。",
       "domain_stewards_saved": "已儲存網域 '{{domain}}' 的數據管家",
       "table_has_dependents": "表 '{{name}}' 仍被其他物件讀取或引用：請先停用或修改這些物件",
@@ -595,14 +593,17 @@
       "table_not_in_graphql": "{{table}} 未在任何角色的已編譯 GraphQL 結構描述中公開",
       "table_not_in_cypher": "{{table}} 未在已編譯的 Cypher 圖結構描述中公開",
       "relationship_column_not_registered": "關係「{{relationship}}」透過未在表「{{table}}」中註冊的欄進行連接：{{columns}}。請先在該表中註冊該欄。",
+      "key_column_unsized": "表「{{table}}」的鍵使用了沒有精度和小數位數的數值欄：{{columns}}。請為該欄指定大小。",
+      "numeric_size_invalid": "欄 {{table}}.{{column}} 宣告為「{{declared}}」，數值欄不能使用該大小：精度為 1 至 76，小數位數為 0 至精度值。",
       "role_request_approved": "已為 {{user}} 批准角色 {{role}}",
       "column_request_approved": "已在 {{domain}} 中授予 {{roles}} 讀取權限",
       "relationship_same_entity_unpaired": "關係 '{{relationship}}' 不能標記為同一實體：欄按順序配對，而 {{source}} 的 {{source_columns}} 與 {{target}} 的 {{target_columns}} 欄數不同",
-      "key_column_unsized": "表「{{table}}」的鍵使用了沒有精度和小數位數的數值欄：{{columns}}。請為該欄指定大小。",
-      "numeric_size_invalid": "欄 {{table}}.{{column}} 宣告為「{{declared}}」，數值欄不能使用該大小：精度為 1 至 76，小數位數為 0 至精度值。",
       "declared_size_missing": "欄「{{column}}」：宣告其大小需要帶有精度和小數位數的數值類型",
+      "source_setting_null": "{{setting}} 不能為 null：省略它即可保留數據來源的現有值",
       "registration_tag": "欄位 {{column}}：註冊時只能為欄位加上 natural_language 和 nl_timestamp。請先註冊該資料表，再為它加上「{{tag}}」。",
-      "tags_at_registration": "欄位 {{column}}：標籤在註冊資料表時加上。對於已註冊的資料表，請直接加上或移除該標籤。"
+      "tags_at_registration": "欄位 {{column}}：標籤在註冊資料表時加上。對於已註冊的資料表，請直接加上或移除該標籤。",
+      "name_reserved_prefix": "名稱 '{{table}}' 為保留名稱：以 _provisa_ 開頭的名稱歸 Provisa 專用。請使用其他名稱。",
+      "source_column_reserved_prefix": "名稱 '{{table}}' 為保留名稱：以 _provisa_ 開頭的名稱歸 Provisa 專用。要註冊該名稱的來源欄，請為該欄設定別名。"
     },
     "secrets": {
       "env_reference_object_locked": "此物件屬於營運方：它讀取伺服器自身的環境，無法在此更改。請改為新增您自己的物件。",
@@ -610,7 +611,7 @@
       "name_refused": "{{name}} 並非 {{service}} 中本組織密鑰範圍內的名稱：名稱相對於組織，不能超出組織範圍",
       "name_too_long": "{{name}} 名稱過長：加上本組織的前綴後為 {{length}} 個字元，而 {{service}} 最多接受 {{limit}} 個",
       "org_not_found": "找不到組織「{{org_id}}」",
-      "still_referenced": "本機構中仍有 {{count}} 個已儲存的值引用 {{secret}}。請更改或移除每一個，然後再次刪除。"
+      "still_referenced": "本機構中仍有 {{count}} 個已儲存的值引用 {{name}}。請更改或移除每一個，然後再次刪除。"
     },
     "security": {
       "unknown_mode": "未知的安全模式「{{mode}}」",
@@ -642,7 +643,9 @@
       "federation_role_unknown": "聯邦角色「{{role}}」不是此組織的角色",
       "columns_unknown_key": "不是欄設定：{{fields}}",
       "default_read_roles_invalid": "預設讀取角色必須是角色 ID 清單",
-      "default_read_roles_unknown": "不是此組織的角色：{{roles}}"
+      "default_read_roles_unknown": "不是此組織的角色：{{roles}}",
+      "approval_hook_remember": "記住審批（{{field}}）取 0（關閉）或 1 至 60 之間的秒數。",
+      "approval_hook_not_configured": "未配置審批鈎子（auth.approval_hook），因此沒有可記住的審批。"
     },
     "setup": {
       "admin_credentials_required": "必須提供 admin_username 及 admin_password",
@@ -1109,6 +1112,34 @@
       "run_started": "已啟動 {{column}} 的嵌入",
       "was_paused": "已暫停 {{column}} 的嵌入",
       "was_resumed": "已恢復 {{column}} 的嵌入"
+    },
+    "entity": {
+      "library_table_source": "表 {{table}} 是資料庫表，因此欄 {{column}} 不能作為實體來源：它不包含該術語的記錄。",
+      "library_grounding_only": "術語 {{term}} 僅關聯到資料庫表（{{tables}}）：這些表不包含它的記錄，因此它不能成為實體。請先將它關聯到包含其記錄的表。"
+    },
+    "channel": {
+      "already_invited": "{{invitee}} 已收到加入 #{{channel}} 的邀請",
+      "already_member": "{{invitee}} 已是 #{{channel}} 的成員",
+      "archived": "#{{channel}} 已封存，為唯讀",
+      "invitation_not_found": "你沒有待處理的頻道邀請 {{invitation}}",
+      "invitee_not_in_org": "{{invitee}} 不在此組織中：頻道只能邀請本組織的人員",
+      "name_invalid": "不是有效的頻道名稱：{{name}}。請使用小寫字母、數字、'-' 和 '_'",
+      "name_taken": "#{{channel}} 已存在",
+      "not_a_member": "{{member}} 不是 #{{channel}} 的成員",
+      "not_found": "沒有頻道 #{{channel}}",
+      "owner_cannot_be_removed": "#{{channel}} 的擁有者應退出頻道，而不是移除自己",
+      "owner_only": "只有 #{{channel}} 的擁有者可以執行此操作",
+      "parameter_invalid": "帖子的參數應為字串、數字、布林值或 null",
+      "question_required": "帖子需要說明所提的問題",
+      "read_only": "#{{channel}} 為唯讀：其擁有者已離開，需由管理員指定新的擁有者",
+      "role_required": "請指定用於讀取帖子的角色",
+      "sign_in_required": "登入後才能使用頻道",
+      "statement_required": "帖子需包含其執行的陳述式"
+    },
+    "reference_library": {
+      "collection_in_use": "資料夾或存放庫 {{collection}} 正被 {{names}} 使用",
+      "collection_not_found": "參考庫中沒有資料夾或存放庫 {{collection}}",
+      "scan_running": "{{title}} 正在掃描；請在該掃描結束後重新掃描"
     }
   }
 }

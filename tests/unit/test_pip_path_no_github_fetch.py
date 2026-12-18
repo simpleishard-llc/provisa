@@ -145,6 +145,28 @@ ALLOWED: dict[tuple[str, str], str] = {
         "https://api.github.com/graphql",
     ): "the GitHub branded GraphQL source's endpoint (REQ-1923), a data source the user adds. "
     "No move.",
+    # A GitHub repository an operator adds to the reference library (REQ-2389): its documents
+    # are the data read, not a dependency of the install.
+    (
+        "provisa/reference_library/readers.py",
+        "github.com",
+    ): "host of a reference-library repository the operator adds (REQ-2389), told apart from a "
+    "GitHub Enterprise server. No move.",
+    (
+        "provisa/reference_library/readers.py",
+        "www.github.com",
+    ): "host of a reference-library repository the operator adds (REQ-2389), told apart from a "
+    "GitHub Enterprise server. No move.",
+    (
+        "provisa/reference_library/readers.py",
+        "https://api.github.com",
+    ): "GitHub API that reads a reference-library repository the operator adds (REQ-2389). "
+    "No move.",
+    (
+        "provisa/reference_library/readers.py",
+        "https://github.com/",
+    ): "the form of a repository address, named in the refusal of a malformed one (REQ-2389); "
+    "never fetched. No move.",
     # --- UI: links shown to the user and vendored-file provenance; the browser fetches none. ---
     (
         "provisa-ui/src/plugins/graphiql-explorer-fork.cjs",
@@ -158,6 +180,11 @@ ALLOWED: dict[tuple[str, str], str] = {
         "provisa-ui/src/pages/sources/CodeSourceFields.tsx",
         "https://github.com/acme/rates.git",
     ): "example repository URL in a form field's placeholder. No move.",
+    (
+        "provisa-ui/src/pages/library/LibraryAddForm.tsx",
+        "https://github.com/",
+    ): "start of a repository address in the reference library's add form, its placeholder and "
+    "help (REQ-2389). No move.",
     (
         "provisa-ui/public/voyager/voyager.css",
         "https://github.com/graphql-kit/graphql-voyager.git",
@@ -216,7 +243,7 @@ HOSTS: dict[str, str] = {
     "nodejs.org": "Node for JavaScript code sources (provisa/runtime_deps/code_runtimes.py). Move "
     "(follow-up): resolve the runtime through the organization's configured npm registry from "
     "per-platform Node packages on npm.",
-    "go.dev": "Go toolchain for Go code sources (code_runtimes.py). Move (follow-up): open "
+    "dl.google.com": "Go toolchain for Go code sources (code_runtimes.py). Move (follow-up): open "
     "question, no upstream Go toolchain on PyPI, Maven Central or npm; republish the pinned "
     "toolchain as a Provisa package resolved through the configured registries.",
     "static.rust-lang.org": "Rust toolchain components for Rust code sources (code_runtimes.py). "
@@ -256,7 +283,8 @@ HOSTS: dict[str, str] = {
     "api.deepseek.com": _USER_SERVICE,
     "api.fabric.microsoft.com": _USER_SERVICE,
     "api.fireworks.ai": _USER_SERVICE,
-    "api.github.com": "API of a GitHub service the user connects (model remote, GraphQL brand), "
+    "api.github.com": "API of a GitHub service the user connects (model remote, GraphQL brand, "
+    "reference-library repository), "
     "and the provisa release listing a build image reads for its wheel; each reference is listed "
     "with its move in ALLOWED above.",
     "api.groq.com": _USER_SERVICE,

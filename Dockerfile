@@ -264,6 +264,8 @@ COPY config/capabilities.yaml config/pg_extension_catalog.yaml config/custom_con
      config/provisa-sandbox-regions.yaml ./config/
 COPY config/pgbouncer/ ./config/pgbouncer/
 COPY demo/files/pet_store.sqlite demo/files/inquiries.sqlite ./config/demo/files/
+# REQ-2282: the demo's reference documents, loaded into its library at start.
+COPY demo/files/documents/ ./config/demo/files/documents/
 # Every demo source in provisa-install.yaml must resolve on a demo deploy, and two of them are
 # served by Provisa's own mock backends (petstore-mock:8080, graphql-demo:4000). Their only
 # runtime deps — starlette/uvicorn/strawberry — are already in this image, so the compose demo

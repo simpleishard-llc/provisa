@@ -141,6 +141,7 @@
       "unknown_command": "Comando desconhecido '{{name}}'",
       "write_not_admitted": "O papel '{{role}}' não pode fazer esta escrita: uma escrita exige o direito de escrita, acesso de escrita a cada coluna escrita e linhas que o filtro de linhas do papel admita.",
       "write_not_supported": "'{{table}}' não aceita {{operation}}: sua origem não consegue executá-lo",
+      "source_being_rebuilt": "A origem '{{source}}' mudou e o modelo está sendo reconstruído com ela: tente novamente em instantes",
       "source_unbound": "A origem '{{source}}' não tem conexão no ambiente '{{env}}': vincule-a ou copie-a novamente do ambiente pai",
       "system_catalog_unavailable": "O catálogo '{{catalog}}' do mecanismo está sendo registrado. Tente novamente em instantes.",
       "domain_not_accessible": "A função '{{role_id}}' não tem acesso ao domínio '{{domain}}'",
@@ -170,11 +171,10 @@
       "parameter_not_written": "O relacionamento {{relationship}} faz junção pelo parâmetro {{parameter}}, que uma instrução vincula a um valor e nunca grava. Uma gravação não cria {{relationship}}.",
       "table_is_withdrawn": "{{table}} está retirada: fora de produção até ser reposta",
       "view_awaits_rule_rebuild": "A view {{view}} está sendo reconstruída por uma alteração nas regras de linha de suas entradas. Esta função poderá lê-la quando essa construção for publicada.",
+      "view_being_rebuilt": "A view {{view}} está sendo reconstruída: ela, ou uma view que ela lê, foi redefinida depois que suas linhas foram construídas. Ela poderá ser lida quando essa reconstrução terminar.",
       "parameter_required": "A tabela '{{table}}' requer o(s) parâmetro(s) {{parameters}}: dê um valor a cada um (uma condição WHERE sobre a sua coluna em SQL, um argumento em GraphQL).",
       "parameter_wrong_type": "O parâmetro {{parameter}} recebe um valor do tipo {{type}}; '{{value}}' não é um.",
-      "statement_failed": "A instrução falhou dentro do servidor ({{kind}}): {{error}}",
-      "source_being_rebuilt": "A origem '{{source}}' mudou e o modelo está sendo reconstruído com ela: tente novamente em instantes",
-      "view_being_rebuilt": "A view {{view}} está sendo reconstruída: ela, ou uma view que ela lê, foi redefinida depois que suas linhas foram construídas. Ela poderá ser lida quando essa reconstrução terminar."
+      "statement_failed": "A instrução falhou dentro do servidor ({{kind}}): {{error}}"
     },
     "discovery": {
       "adapter_missing_discover_schema": "O adaptador para '{{source_type}}' não implementa discover_schema",
@@ -586,8 +586,6 @@
       "version_stale_unread": "A tabela '{{table}}' não foi salva: alguém a alterou depois que você a abriu, em configurações que você não pode ler. Refaça sua alteração na tabela como ela está agora.",
       "table_state_from_function": "A tabela '{{table}}' é derivada da função '{{name}}' e tem o seu estado de publicação: não é retirada nem reposta por si só",
       "table_region_from_function": "A tabela '{{table}}' é derivada da função '{{name}}' e tem a sua região: não é movida sozinha para outra região",
-      "name_reserved_prefix": "O nome '{{table}}' é reservado: nomes que começam com _provisa_ são do próprio Provisa. Use outro nome.",
-      "source_column_reserved_prefix": "O nome '{{table}}' é reservado: nomes que começam com _provisa_ são do próprio Provisa. Para registrar uma coluna de origem com esse nome, dê um alias à coluna.",
       "table_name_reserved": "O nome de tabela '{{table}}' é reservado: os comandos de um domínio são servidos sob 'commands'. Registre a tabela com outro nome ou alias.",
       "domain_stewards_saved": "Stewards do domínio '{{domain}}' salvos",
       "table_has_dependents": "A tabela '{{name}}' ainda é lida ou referenciada por outros objetos: retire-os ou altere-os primeiro",
@@ -595,14 +593,17 @@
       "table_not_in_graphql": "{{table}} não está exposta no esquema GraphQL compilado de nenhuma função",
       "table_not_in_cypher": "{{table}} não está exposta no esquema de grafo Cypher compilado",
       "relationship_column_not_registered": "O relacionamento '{{relationship}}' se une por uma coluna não registrada na tabela '{{table}}': {{columns}}. Registre primeiro a coluna na tabela.",
+      "key_column_unsized": "A tabela '{{table}}' tem uma chave em uma coluna numérica sem precisão nem escala: {{columns}}. Defina um tamanho para a coluna.",
+      "numeric_size_invalid": "A coluna {{table}}.{{column}} está declarada como '{{declared}}', um tamanho que uma coluna numérica não pode ter: a precisão vai de 1 a 76 e a escala, de 0 até a precisão.",
       "role_request_approved": "Papel {{role}} aprovado para {{user}}",
       "column_request_approved": "Leitura concedida a {{roles}} em {{domain}}",
       "relationship_same_entity_unpaired": "A relação '{{relationship}}' não pode ser marcada como a mesma entidade: as colunas são emparelhadas por ordem, e {{source_columns}} de {{source}} e {{target_columns}} de {{target}} não são o mesmo número de colunas",
-      "key_column_unsized": "A tabela '{{table}}' tem uma chave em uma coluna numérica sem precisão nem escala: {{columns}}. Defina um tamanho para a coluna.",
-      "numeric_size_invalid": "A coluna {{table}}.{{column}} está declarada como '{{declared}}', um tamanho que uma coluna numérica não pode ter: a precisão vai de 1 a 76 e a escala, de 0 até a precisão.",
       "declared_size_missing": "Coluna '{{column}}': para declarar o tamanho é necessário um tipo numérico com precisão e escala",
+      "source_setting_null": "{{setting}} não pode ser null: omita-o para manter o valor da fonte",
       "registration_tag": "Coluna {{column}}: um registro coloca somente natural_language e nl_timestamp em uma coluna. Registre a tabela e depois coloque '{{tag}}' nela.",
-      "tags_at_registration": "Coluna {{column}}: as tags são colocadas ao registrar uma tabela. Em uma tabela registrada, coloque ou retire a tag diretamente."
+      "tags_at_registration": "Coluna {{column}}: as tags são colocadas ao registrar uma tabela. Em uma tabela registrada, coloque ou retire a tag diretamente.",
+      "name_reserved_prefix": "O nome '{{table}}' é reservado: nomes que começam com _provisa_ são do próprio Provisa. Use outro nome.",
+      "source_column_reserved_prefix": "O nome '{{table}}' é reservado: nomes que começam com _provisa_ são do próprio Provisa. Para registrar uma coluna de origem com esse nome, dê um alias à coluna."
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto é do operador: ele lê o ambiente próprio do servidor e não pode ser alterado aqui. Adicione um seu em vez disso.",
@@ -610,7 +611,7 @@
       "name_refused": "{{name}} não é um nome dentro dos segredos desta organização em {{service}}: um nome é relativo à organização e não pode sair dela",
       "name_too_long": "{{name}} é um nome longo demais: com o prefixo desta organização tem {{length}} caracteres, e {{service}} aceita no máximo {{limit}}",
       "org_not_found": "Organização '{{org_id}}' não encontrada",
-      "still_referenced": "{{secret}} ainda é nomeado por {{count}} valor(es) armazenado(s) nesta organização. Altere ou remova cada um e exclua novamente."
+      "still_referenced": "{{name}} ainda é nomeado por {{count}} valor(es) armazenado(s) nesta organização. Altere ou remova cada um e exclua novamente."
     },
     "security": {
       "unknown_mode": "modo de segurança desconhecido '{{mode}}'",
@@ -642,7 +643,9 @@
       "federation_role_unknown": "A função de federação '{{role}}' não é uma função desta organização",
       "columns_unknown_key": "Não é uma configuração de colunas: {{fields}}",
       "default_read_roles_invalid": "As funções de leitura padrão devem ser uma lista de ids de função",
-      "default_read_roles_unknown": "Não é uma função desta organização: {{roles}}"
+      "default_read_roles_unknown": "Não é uma função desta organização: {{roles}}",
+      "approval_hook_remember": "As aprovações lembradas ({{field}}) aceitam 0 (desativado) ou um número de segundos de 1 a 60.",
+      "approval_hook_not_configured": "Nenhum hook de aprovação está configurado (auth.approval_hook), portanto não há aprovações a lembrar."
     },
     "setup": {
       "admin_credentials_required": "admin_username e admin_password obrigatórios",
@@ -1109,6 +1112,34 @@
       "run_started": "O embedding de {{column}} foi iniciado",
       "was_paused": "O embedding de {{column}} foi pausado",
       "was_resumed": "O embedding de {{column}} foi retomado"
+    },
+    "entity": {
+      "library_table_source": "A tabela {{table}} é uma tabela de biblioteca, portanto a coluna {{column}} não pode ser fonte de uma entidade: ela não contém registros do termo.",
+      "library_grounding_only": "O termo {{term}} está ancorado apenas em tabelas de biblioteca ({{tables}}): elas não contêm registros dele, portanto ele não pode ser uma entidade. Primeiro ancore-o em uma tabela que contenha seus registros."
+    },
+    "channel": {
+      "already_invited": "{{invitee}} já tem um convite para #{{channel}}",
+      "already_member": "{{invitee}} já é membro de #{{channel}}",
+      "archived": "#{{channel}} está arquivado e é somente leitura",
+      "invitation_not_found": "Você não tem nenhum convite de canal pendente {{invitation}}",
+      "invitee_not_in_org": "{{invitee}} não pertence a esta organização: um canal só convida pessoas da própria organização",
+      "name_invalid": "Não é um nome de canal: {{name}}. Use letras minúsculas, dígitos, '-' e '_'",
+      "name_taken": "#{{channel}} já existe",
+      "not_a_member": "{{member}} não é membro de #{{channel}}",
+      "not_found": "Não existe o canal #{{channel}}",
+      "owner_cannot_be_removed": "O proprietário de #{{channel}} sai do canal em vez de remover a si mesmo",
+      "owner_only": "Somente o proprietário de #{{channel}} pode fazer isso",
+      "parameter_invalid": "Um parâmetro de uma publicação é uma string, um número, um booleano ou null",
+      "question_required": "Uma publicação diz o que pergunta",
+      "read_only": "#{{channel}} é somente leitura: o proprietário saiu e um administrador precisa atribuir um novo proprietário",
+      "role_required": "Informe a função com a qual ler as publicações",
+      "sign_in_required": "Entre para usar os canais",
+      "statement_required": "Uma publicação contém a instrução que executou"
+    },
+    "reference_library": {
+      "collection_in_use": "A pasta ou repositório {{collection}} é usado por {{names}}",
+      "collection_not_found": "A biblioteca de referência não tem nenhuma pasta ou repositório {{collection}}",
+      "scan_running": "{{title}} está sendo verificado agora; verifique-o novamente quando essa verificação terminar"
     }
   }
 }

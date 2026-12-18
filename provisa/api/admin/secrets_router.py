@@ -286,7 +286,7 @@ async def _drop(org_id: str, owner_id: str, name: str, actor: str | None) -> dic
             "secrets.still_referenced",
             str(refused),
             org=org_id,
-            secret=name,
+            name=name,
             count=len(refused.references),
             references=[r.as_dict() for r in refused.references],
         ) from refused

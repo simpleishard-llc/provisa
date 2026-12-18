@@ -2524,6 +2524,70 @@ def _duckdb_connect_args() -> dict[str, Any]:
     return {"config": dict(load_only_config())}
 
 
+class _Login:
+    """What an engine signs in with, held by central redaction (REQ-2087) in the text of each org
+    it is opened or used for (:func:`hold_login`), the store of an org being that org's alone:
+    one with no org bound is opened by the server for itself. Held until the engine is disposed;
+    a connection made after a dispose that did not end its use (the resume watch's) holds it
+    again. The server's own planes are matched for good where their addresses are read
+    (``ControlPlaneConfig``)."""
+
+    def __init__(self, url: str) -> None:
+        from provisa.core.request_context import current_org
+
+        self.url = url
+        self.orgs = {current_org.get()}
+
+    def hold(self, *_connecting: Any) -> None:
+        from provisa.core.request_context import current_org
+        from provisa.security import redaction
+
+        for org in list(self.orgs):
+            token = current_org.set(org)
+            try:
+                with redaction.held_for(self):
+                    redaction.note_credential_parts("database_login", self.url)
+            finally:
+                current_org.reset(token)
+
+    def release(self, *_engine: Any) -> None:
+        from provisa.security import redaction
+
+        redaction.release(self)
+
+
+#: Each engine's login, while the engine is alive.
+_logins: "weakref.WeakKeyDictionary[Engine, _Login]" = weakref.WeakKeyDictionary()
+
+
+def _signed_in(url: str, make: Callable[[], Engine]) -> Engine:
+    """The engine ``make`` builds over ``url``, its login held (:class:`_Login`) from before it is
+    built, as a driver's error in building it may name it."""
+    login = _Login(url)
+    login.hold()
+    try:
+        engine = make()
+    except BaseException:
+        login.release()
+        raise
+    _logins[engine] = login
+    event.listen(engine, "do_connect", login.hold)
+    event.listen(engine, "engine_disposed", login.release)
+    return engine
+
+
+def hold_login(engine: Engine) -> None:
+    """``engine``'s login held in the text of the org bound now too: one engine is shared by every
+    org whose store is at its address (REQ-2087)."""
+    from provisa.core.request_context import current_org
+
+    login = _logins[engine]
+    org = current_org.get()
+    if org not in login.orgs:
+        login.orgs.add(org)
+        login.hold()
+
+
 def sync_engine_from_url(url: str, *, pool_pre_ping: bool = True) -> Engine:
     """A **sync** SQLAlchemy engine for single-writer sync callers (e.g. otlp2sql, whose
     inserts run on a worker of its own single-loop process) — applies
@@ -2535,7 +2599,7 @@ def sync_engine_from_url(url: str, *, pool_pre_ping: bool = True) -> Engine:
 
     if make_url(url).get_backend_name() == "duckdb":
         kwargs["connect_args"] = _duckdb_connect_args()
-    return sa.create_engine(url, **kwargs)
+    return _signed_in(url, lambda: sa.create_engine(url, **kwargs))
 
 
 def create_engine_from_url(
@@ -2585,7 +2649,7 @@ def create_engine_from_url(
         kwargs["pool_timeout"] = _POOL_WAIT_S
     if backend == "postgresql":
         return pg_engine(normalized, use_pgbouncer=use_pgbouncer, direct=direct, **kwargs)
-    engine = sa.create_engine(normalized, **kwargs)
+    engine = _signed_in(normalized, lambda: sa.create_engine(normalized, **kwargs))
     if backend not in ("duckdb", "sqlite"):
         _pooled_server_engines.add(engine)
     return engine
@@ -2642,11 +2706,14 @@ def pg_engine(
             for part in (_IDLE_TXN_TIMEOUT_OPTION, *url_parts, connect_args.get("options"))
             if part
         )
-    engine = sa.create_engine(
-        engine_url,
-        connect_args=connect_args,
-        execution_options={_PGBOUNCER_OPTION: use_pgbouncer, _DIRECT_OPTION: direct},
-        **kwargs,
+    engine = _signed_in(
+        url,
+        lambda: sa.create_engine(
+            engine_url,
+            connect_args=connect_args,
+            execution_options={_PGBOUNCER_OPTION: use_pgbouncer, _DIRECT_OPTION: direct},
+            **kwargs,
+        ),
     )
     event.listen(engine, "connect", _on_pg_connect)
     if kwargs.get("poolclass") is not NullPool:
@@ -2690,22 +2757,6 @@ def _server_tcp_liveness() -> str:
 def pg_uses_pgbouncer(engine: Engine) -> bool:
     """Whether *engine* (built by :func:`pg_engine`) reaches PostgreSQL through PgBouncer."""
     return engine.get_execution_options()[_PGBOUNCER_OPTION]
-
-
-def psycopg_args(engine: Engine) -> dict[str, Any]:
-    """What ``PostgreSQLDriver.connect`` is given to reach the database *engine* (built by
-    :func:`pg_engine`) does: the URL's own parameters, and the liveness every control-plane
-    connection has."""
-    url = engine.url
-    libpq = {**_tcp_liveness(url), **url.query}
-    return {
-        "host": url.host or libpq.pop("host"),
-        "port": url.port or 5432,
-        "database": url.database,
-        "user": url.username,
-        "password": url.password,
-        "libpq": libpq,
-    }
 
 
 #: REQ-2006: every control-plane PostgreSQL connection sets idle_in_transaction_session_timeout to

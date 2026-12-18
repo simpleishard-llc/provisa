@@ -456,12 +456,35 @@ What Provisa records about its own work, and every error text it sends a client,
 
 The list has four parts:
 
-- **Built-in patterns.** Card numbers that pass the Luhn check, US Social Security numbers, bearer tokens, Provisa access tokens, AWS, GCP, Azure, GitHub and Slack keys, and private keys. These are a starter set, not a guarantee.
+- **Built-in patterns.** Card numbers that pass the Luhn check, US Social Security numbers, bearer tokens, Provisa access tokens, AWS, GCP, Azure, GitHub and Slack keys, signed web tokens, signed storage addresses, private keys, and whatever stands where a credential does (below). These are a starter set, not a guarantee.
 - **The deployment's rules**, which apply in every organization. Changing them takes the `platform_settings` right.
 - **The organization's own rules.** Changing them takes the `org_settings` right.
 - **The automatic rule** over the organization's secrets: every value Provisa's own store holds for the organization, every `${secret:NAME}` the organization's model and settings name (on any secrets backend), and each `${secret:…}` or `${user:…}` value from the moment it is first resolved. No rule has to name these.
 
 A rule is either a named regular expression or a named `${secret:NAME}` / `${env:NAME}` reference, which matches the value the reference resolves to. A reference that does not resolve is logged at `ERROR` by name and shown as unresolved; the other rules still apply. Values shorter than four characters are not matched.
+
+How a credential is replaced depends on what it is. Provisa decides this once, when it first holds the value:
+
+- **A long random value** is replaced wherever its text appears as a whole word, in quoted and encoded forms too.
+- **A guessable value** is replaced only where a credential stands. A value is guessable when it has fewer than eight characters, is made only of common words (`harvest`, `postgres`, `correct-horse-battery`), is made only of digits, or equals its own user name. Elsewhere that word stays as it was typed, so a password of `postgres` does not blank every mention of the `postgres` user or database.
+
+A value Provisa can't be sure is guessable, such as a word with a number after it, is treated as random.
+
+A credential stands after the name of a password or secret field (`password=`, `"client_secret": "…"`, `PASSWORD '…'`), in the user part of an address (`postgresql://user:…@host`) and in a Basic authorization value. Whatever is there is replaced under the rule name `credential_field`, whether or not Provisa holds that value. An error message therefore can't be used to test a guess: `password=harvest` reads `password=[REDACTED]` in every case. A reference such as `${env:NAME}` stays readable there.
+
+Use long random passwords. A guessable one that a source's error repeats outside those positions is shown.
+
+A rule of your own that names a secret (`${secret:NAME}`) replaces that secret's value wherever it appears, a guessable one included.
+
+The audit log keeps each statement readable. In a SQL statement only a value that stands where a credential does is replaced: a string literal, or a double-quoted value after a credential's field and a join (`password = "x"`), which MySQL reads as a string. Held random values and the built-in patterns are replaced inside literals too. No comment or quote in a statement can hide the tables and columns it read. Log lines, error messages and span attributes that carry SQL are read by the same reader, so each hides what the audit row hides; a statement with a quote or a comment that never closes is also read with each quote taken as it comes, and a credential's quoted value is hidden in every reading.
+
+A SQL statement's credential is hidden where the statement names its position: after a keyword or an option key (`PASSWORD`, `IDENTIFIED BY`, `SECRET`, a dotted setting such as `fs.azure.account.key.<account>.dfs.core.windows.net` with a credential word in any part), after a connection-string or address key, in a Trino catalog property whose name holds a credential word (`bigquery.credentials-key`), and in a table function argument that the function's documented signature makes the credential (ClickHouse `s3` and `remote`, `postgresql`, `mysql` and `mongodb`). A statement inside a `DO` body or an `EXECUTE` string is read the same way, whatever the body's quoting.
+
+A value that is a credential only because of its place in an argument list or a `VALUES` row is not hidden. This is a stated limit. Examples are the key passed to `crypt` or `pgp_sym_encrypt`, a password inserted with `INSERT ... VALUES`, and the arguments of `sp_addlinkedsrvlogin` and `sp_password`. Keep such values out of statement text: bind them as parameters, or reference a secret.
+
+A statement that is valid PostgreSQL, with every quote and comment closed, is kept as PostgreSQL reads it. Text that PostgreSQL reads as inside a string or a comment is not a credential position in the audit row, even where a log line's reader of plain text would hide it. This is a stated limit. It has one exception: a double-quoted value compared with a credential's field is hidden in every comparison form, as a single-quoted one is, though PostgreSQL reads it as a name. That covers `password = "x"`, each value of `password IN ("a", "x")`, both bounds of `password BETWEEN "a" AND "x"`, and a string written next to the value, as in `password = 'a' "x"`.
+
+A credential that your organization's own store or source signs in with is matched only in your organization's text. Only the logins Provisa opens its own control planes with are matched in every organization's text. A caller that has signed in to no organization has its errors redacted with the deployment's values only, and a request that fails validation (HTTP 422) is answered without the input it sent.
 
 In a sandbox, and on a server of many organizations, your organization's rules cannot use `${env:NAME}`. Saving one is refused with `redaction.server_reference`. Use `${secret:NAME}` from your organization's vault instead. The deployment's own organization keeps `${env:NAME}`.
 
@@ -481,7 +504,7 @@ The list applies at every exit Provisa writes:
 - the error messages a client receives over HTTP, pgwire, gRPC, Arrow Flight, MCP and Bolt. An error inside a successful answer, such as a GraphQL `errors` list in a 200 response or a subscription's last frame, is redacted the same way as one in a 400 response;
 - the text Provisa sends a model, such as a prompt or an embedding input, which carries the bare marker.
 
-Your organization's rules apply only to text your organization produced: its spans, log records, audit entries and administrative trail, and what its requests send to clients and models. Some records come from no organization, such as a line written at startup. Those get the built-in patterns, the deployment's rules and every secret value Provisa holds, so no secret is written out for lack of an organization. Two errors are passed through unredacted: an HTTP error body larger than 1 MiB, and the error of an Arrow Flight stream that fails after it has started sending.
+Your organization's rules apply only to text your organization produced: its spans, log records, audit entries and administrative trail, and what its requests send to clients and models. Some records come from no organization, such as a line written at startup. Those get the built-in patterns, the deployment's rules and every secret value Provisa holds, so no secret is written out for lack of an organization. Another organization's secrets are never matched in your organization's text, including while your own rules are still loading. Two errors are passed through unredacted: an HTTP error body larger than 1 MiB, and the error of an Arrow Flight stream that fails after it has started sending.
 
 A federated source keeps its own logs, which Provisa does not write and cannot reach. Records a source makes of the statements Provisa sends it are that source's to protect.
 
@@ -560,6 +583,21 @@ Pluggable auth providers:
 Role mapping: identity claims → Provisa role via configurable rules. The `assignments_source` field controls where role assignments come from: `claims` reads them from JWT token claims (default), `provisa` reads them from Provisa's internal assignment store. A multi-tenant deployment (`multitenancy: true`) grants roles itself, per org, so it must use `assignments_source: provisa`. With `claims` it does not start, and a settings change that would produce that combination is refused. A single-tenant deployment may use either.
 
 A superuser configured in `provisa.yaml` (username plus a password from an env secret) always receives the admin role and all capabilities regardless of the configured provider, a bootstrap path for initial setup.
+
+### When a change takes hold
+
+Taking away a role grant, a membership, an account or a personal access token holds for every new request within 5 seconds of the save. So does a change that gives access. It is the same on every surface, worker and instance, and no setting changes it.
+
+- **Requests already running** finish under the rights they began with.
+- **Open pgwire and Bolt connections** are checked before each statement. A connection whose roles changed goes on with the ones its user now holds, and keeps its prepared statements. A result or cursor it was still reading ends with an error that says so; run the statement again. A connection whose account, token, membership or named role is gone is closed with "not permitted".
+- **A result fetched in parts** is checked again when a later request asks for more rows (a pgwire `Execute` after a `Sync`, a `FETCH` from a cursor).
+- **Running subscriptions and Kafka sinks** check their owner's access every 30 seconds.
+- **A worker that cannot reach the control plane** for 5 seconds refuses requests until it can. An open connection is told to try again and stays open. It is told the same while its worker loads a role created moments ago.
+- **A grant or token with an expiry** ends at that instant. An open pgwire or Bolt connection that signed in with a token (a personal access token, a Provisa session token or an identity provider's) is closed at its next statement after the token expires, and the error says it expired. A password has no expiry.
+
+A role's own definition and its row filters are part of the model. A change to them applies when each worker loads the model, within the [settings reload interval](environments.md#changing-the-model-of-a-running-server).
+
+Accounts at an external identity provider are that provider's. Disabling one there stops the next sign-in. A pgwire or Bolt connection already open goes on until the token it signed in with expires, or, signed in with a password, until it disconnects. A session token works until it expires. To stop either sooner, remove the user's membership or grants in Provisa.
 
 ### Surfaces and credentials
 
@@ -783,9 +821,18 @@ The hook fires only when a query touches a scoped table or source, so every othe
 | `sources[].approval_hook: true` | All tables on that source trigger the hook |
 | `tables[].approval_hook: true` | That table triggers the hook |
 
+The flag of a table or a source is also set in the admin UI, as **Requires approval**:
+
+- For a table, on the **API** section of its form. It needs `table_registration`.
+- For a source, on the **Governance** section of its form. It needs `source_registration`.
+
+The table form says when its source's flag or `scope: all` already covers the table. Both forms say when no hook is configured. A flag set before then is kept, and applies once a hook is configured. The hook itself is set only in the configuration.
+
+A saved flag takes effect at once, as an applied configuration does, and is recorded in the change history. In the admin API it is `approvalHook` on `tables`, `sources`, `updateTable`, `createSource`, `updateSource` and `updateSourceAllowedDomains`; see [Admin GraphQL](admin-graphql.md). A save that leaves it out keeps the stored flag, and null is refused.
+
 A covered table triggers the hook on every protocol, for reads and writes, and when it is read through a view. Rows pushed to `POST /data/ingest/{source}/{table}` are asked for before any is written. A statement that reads no registered table, such as `SELECT 1`, is not asked for.
 
-While a hook is set, nothing Provisa keeps is answered without asking. A repeat of a prepared statement is asked for again, and so is a request whose answer is in the response cache. In an environment whose mutations are Reversible, a mutation is asked for once, as a `mutation`. The read of the rows it would change is part of it, holds the same added filter, and is not asked for again.
+While a hook is set, nothing Provisa keeps is answered without asking, unless you turn on [remembered approvals](#remembered-approvals). A repeat of a prepared statement is asked for again, and so is a request whose answer is in the response cache. In an environment whose mutations are Reversible, a mutation is asked for once, as a `mutation`. The read of the rows it would change is part of it, holds the same added filter, and is not asked for again.
 
 Building a materialized view over a covered table is asked for as a `build`. Your policy must allow `build`. If it denies operations it does not know, those views stop being refreshed and are read through their definitions.
 
@@ -826,6 +873,29 @@ message ApprovalResponse {
 
 The gRPC channel is persistent, with one channel per Provisa instance reused across all calls to that hook endpoint.
 
+#### Keeping the connection open
+
+Each question sent over `webhook` or `unix_socket` carries a new random id in the header `X-Provisa-Question-Id`. Return it in the same header of the answer, and Provisa keeps the connection for later questions instead of opening one each time. For a Flask service, where `is_allowed` is your policy:
+
+```python
+@app.post("/evaluate")
+def evaluate():
+    return {"approved": is_allowed(request.json)}, {"X-Provisa-Question-Id": request.headers["X-Provisa-Question-Id"]}
+```
+
+Returning the header is optional:
+
+| The answer's `X-Provisa-Question-Id` | Effect |
+| -------- | -------- |
+| The id of the question | The answer is used, and the connection is kept |
+| Absent | The answer is used, and the connection is closed |
+| Any other id, on a kept connection | The answer is not used, the connection is closed, and Provisa asks the question again on a new connection |
+| Any other id, on a new connection | The answer is not used, and the `fallback` policy applies |
+
+Return the id on every answer or on none, once and unchanged: an answer that repeats it, or changes its case, does not name the question. An answer without it on a kept connection is not used, and Provisa asks the question again on a new connection. It also asks again when the service closed a kept connection before answering, so your service may see the same question twice.
+
+A kept connection is not used again after 30 seconds without a question, or once it is 60 seconds old. A change of the service's address or certificate is noticed within that time. The certificate authorities Provisa trusts are read once, so restart Provisa after you change them.
+
 ### Request / Response
 
 All three transports carry the same payload:
@@ -834,7 +904,7 @@ All three transports carry the same payload:
 | ------- | ------ | ------------- |
 | `user` | string | The authenticated user; `anonymous` where no sign-in is configured (pgwire and Bolt give the name the client sent), or a named system reader for the server's own work. Never empty. See [Who is asked as](#who-is-asked-as) |
 | `roles` | string[] | The Provisa role the request acts as |
-| `tables` | string[] | IDs of the tables the query reads or writes, including tables behind a view |
+| `tables` | string[] | IDs of the tables the query reads or writes, including tables behind a view and the tables an entity's hub, values, link or edge table takes its values from |
 | `columns` | string[] | Registered names of the columns the query reads or writes, including those used only in a filter or a sort |
 | `operation` | string | `"query"`, `"mutation"`, `"build"` for the build of a materialized view, or `"command"` for a command call |
 | `command` | string | The command's name for a command call; empty for a query |
@@ -884,6 +954,7 @@ The request is refused when the filter cannot hold:
 - A covered table in the statement lacks a column the filter reads, and the filter does not name its table. With `scope: all` a view is a covered table too.
 - The filter names a table the statement does not read.
 - A covered table is read through a view answered from its own stored rows: a bitemporal view, a view of a column transform or a code command, or a copy another region keeps. This applies even if the statement also reads the table directly.
+- A covered table's values are read from an entity's hub, values, link or edge table, or on a steward's entity pages (vetoed pairs, oversized blocks, alias conflicts, alias suggestions, name explanations).
 - The filter is not one condition: a statement, several statements, a value, an aggregate, or a condition with a parameter such as `$1`.
 - A subquery in the filter reads a name that no registered table has, or that more than one has.
 - A subquery in the filter reads the row outside it. `id IN (SELECT order_id FROM sales.payments)` works; `EXISTS (SELECT 1 FROM sales.payments p WHERE p.order_id = orders.id)` does not.
@@ -910,6 +981,31 @@ Two refusals, both 403:
 - `functions.approval_unavailable`: no hook is configured. Unlike a query, a command that needs approval is never let through without one.
 - `functions.approval_denied`: the hook did not approve, or it added a filter, which a command cannot hold. The reason is in the message.
 
+### Remembered approvals
+
+You can have Provisa remember the service's answers for a short time, so that the same person's same query is not asked again within that time. It is off by default. Turn it on under **Admin > Security > Approval Hook**, or set `remember_s` in the hook's block. Turned on in the page, it starts at 5 seconds; it can be set from 1 to 60. The setting takes effect after a restart.
+
+```yaml
+auth:
+  approval_hook:
+    type: webhook
+    url: "http://opa.internal:8181/v1/data/provisa/allow"
+    remember_s: 5       # 0 (the default) asks the service for every query
+```
+
+With it on, your approval service no longer sees every query, and a change you make at the service takes up to `remember_s` seconds to take effect. The page says so beside the setting.
+
+What is remembered, and for what:
+
+- An answer is used again only for a question that matches in everything the service is sent: `user`, `roles`, `tables`, `columns`, `operation` and the session values. A different column or a different person is asked.
+- Only queries are remembered. A mutation, a `build` and a command call are asked every time.
+- A denial is remembered for the same time as an approval.
+- An approval's `additional_filter` is remembered with it and applied each time the approval is used.
+- An answer the service did not give is never remembered: the `fallback` answer for a service that is down, too slow, or behind an open circuit breaker is used for that request only.
+- Answers are held in each Provisa process's memory. A change to the hook's configuration starts with none remembered.
+
+The query audit log says when a statement was let through, or refused, on a remembered answer: its `enforced` column has `"approval": "remembered"`.
+
 ### Timeout and Fallback
 
 ```yaml
@@ -923,6 +1019,8 @@ auth:
 ```
 
 On timeout or transport error, the `fallback` policy applies. The default timeout is 500 ms, so a hook that takes longer to answer has not answered. With `fallback: allow`, such a request then runs as if the hook had approved it, with no added filter, even if the hook would have denied it. Set `timeout_ms` above the slowest answer you expect, or keep `fallback: deny`.
+
+A request also has its own time limit, set for the protocol it came on. If that passes before the hook has answered, the request ends with its timeout: the late answer is not used, and neither is the `fallback` policy.
 
 A circuit breaker keeps a slow hook endpoint from holding up every request. It opens after 5 consecutive failures, and the `fallback` policy answers while it is open. After 30 seconds one call is let through as a trial: if it succeeds the breaker closes, and if it fails the breaker opens for another 30 seconds.
 

@@ -12,19 +12,33 @@ using SQLGlot. Input: plain SQL string. Output: governed SQL string.
 
 from __future__ import annotations
 
-import secrets
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 
-from provisa.compiler.cte_utils import is_write_target, names_a_cte_in_scope, physical_tables
-from provisa.compiler.governed_relation import OWN_IDENTIFIER, SOURCE_NAME, keep_each_read
+from provisa.compiler.cte_utils import (
+    ctes_read,
+    is_write_target,
+    keep_reads,
+    lead_with,
+    names_a_cte_in_scope,
+    one_with,
+    physical_tables,
+    reads_of,
+)
+from provisa.compiler.governed_relation import (
+    OWN_IDENTIFIER,
+    RULE_NAME,
+    SOURCE_NAME,
+    keep_each_read,
+)
 from provisa.compiler.rls import Rule, all_of, every_row, qualified_filter
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import extracts_paths, stored_path
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
+from provisa.core.domain_policy import KEY_MARK, reserved_name_message, trusted_mark
 from provisa.security.masking import mask_expression
 
 if TYPE_CHECKING:
@@ -57,6 +71,10 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     public_tables: frozenset[int] = frozenset()
     # "schema.table" or "table" → table_id
     table_map: dict[str, int] = field(default_factory=dict)
+    # table_id → the schema and the name a statement names it in full by (its domain's, and its
+    # semantic name): what governance writes for a table it names itself where a CTE of the
+    # statement could take its bare name (_name_in_full, REQ-039).
+    full_names: dict[int, tuple[str, str]] = field(default_factory=dict)
     # table_id → [(col_name, data_type)]
     all_columns: dict[int, list[tuple[str, str]]] = field(default_factory=dict)
     # table_id → its parameter columns (``_nf_<name>``), [(col_name, data_type)]: an argument of
@@ -351,6 +369,17 @@ def context_table_map(ctx: Any) -> dict[str, int]:
     return table_map
 
 
+def context_full_names(ctx: Any) -> dict[int, tuple[str, str]]:  # REQ-039
+    """Each table of ``ctx`` by id: the schema and the name a statement names it in full by."""
+    from provisa.compiler.naming import domain_to_sql_name
+    from provisa.compiler.sql_rewrite import semantic_table_name
+
+    return {
+        meta.table_id: (domain_to_sql_name(meta.domain_id), semantic_table_name(meta))
+        for meta in ctx.tables.values()
+    }
+
+
 def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, REQ-971
     role_id: str,
     rls_context,
@@ -613,6 +642,7 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
     from provisa.compiler.naming import stored_relation_names
 
     gov.table_map.update(context_table_map(ctx))
+    gov.full_names = context_full_names(ctx)
 
     # Also allow domain.original_table_name and schema.original_table_name refs
     # (e.g. "meta.registered_tables", "public.registered_tables")
@@ -920,6 +950,55 @@ def _table_id_for_node(table_node: exp.Table, gov_ctx: GovernanceContext) -> int
     return table_id_of(table_node, gov_ctx.table_map)
 
 
+def _bare_name(tbl: exp.Table) -> bool:
+    """Whether ``tbl`` names a relation by its name alone."""
+    return tbl.args.get("db") is None and isinstance(tbl.this, exp.Identifier)
+
+
+def _name_in_full(
+    tbl: exp.Table, tid: int, gov_ctx: GovernanceContext, *, aliased: bool = True
+) -> None:  # REQ-039
+    """Name table ``tid``, which the bare name ``tbl`` is, in full, in place, so nothing the role
+    names -- a CTE, a temporary table -- is read for it. Its columns stay qualified by the name
+    they were: its alias, where one may be written (``aliased``) and the full name ends in
+    another."""
+    schema, name = gov_ctx.full_names[tid]
+    if aliased and not tbl.alias and tbl.name != name:
+        tbl.set("alias", exp.TableAlias(this=tbl.this.copy()))
+    tbl.set("this", exp.to_identifier(name, quoted=True))
+    tbl.set("db", exp.to_identifier(schema, quoted=True))
+    if _table_id_for_node(tbl, gov_ctx) != tid:
+        raise PermissionError(f"[V006] the name {name!r} is of more than one table here")
+
+
+def _name_target(write: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
+    """Name the table ``write`` writes in full, in place: it is copied into reads of its own,
+    where its bare name would be a CTE's the statement defines."""
+    from provisa.compiler.write_admission import _target
+
+    target = _target(write)[0]  # pyright: ignore[reportArgumentType]
+    tid = _table_id_for_node(target, gov_ctx) if _bare_name(target) else None
+    if tid is not None:  # None: named in full, or refused by admission
+        _name_in_full(target, tid, gov_ctx, aliased=not isinstance(write, exp.Insert))
+
+
+def rule_in_full(rule: Rule, gov_ctx: GovernanceContext) -> Rule:  # REQ-039
+    """A copy of ``rule``, an administrator's, as it is put into a statement: each registered table
+    it reads by its bare name is named in full, so it is never read for a CTE or a temporary
+    table of the role's; a bare name the role's model does not hold is marked
+    (:data:`RULE_NAME`), and the statement refused where the role defines it."""
+    named = rule.copy()
+    for tbl in list(named.find_all(exp.Table)):
+        if not _bare_name(tbl) or names_a_cte_in_scope(tbl):
+            continue
+        tid = gov_ctx.table_map.get(tbl.name)
+        if tid is None:
+            tbl.meta[RULE_NAME] = True
+        else:
+            _name_in_full(tbl, tid, gov_ctx)
+    return named
+
+
 def flatten_leftmost_join_groups(tree: exp.Expr) -> None:  # REQ-039
     """Unwrap, in place, an unaliased parenthesised join group that is a SELECT's first FROM item
     -- recursively, the group's own leftmost item -- into that SELECT's FROM and joins, in order.
@@ -1033,15 +1112,10 @@ def _alias_for(table_node: exp.Table) -> str:
 
 #: Marks an expression governance put in a column's place (a mask, or NULL for a hidden column),
 #: so a later pass over the same statement does not govern what is inside it again.
-_GOVERNED = "provisa_governed"
-
-#: The prefix of the internal name a governed relation carries a column's real value under, for
-#: an approved join on it (REQ-603) or a write's key: random per process, as ``VIEW_MARK`` is, so
-#: no statement a role writes can name it.
-KEY_MARK = f"__key_{secrets.token_hex(8)}__"
+_GOVERNED = trusted_mark("provisa_governed")  # REQ-039: keyed, as every trusted mark is
 
 #: The meta key a governed relation's derived table carries its :class:`_Relation` under.
-_RELATION = "provisa_relation"
+_RELATION = trusted_mark("provisa_relation")  # REQ-039
 
 
 @dataclass
@@ -1081,6 +1155,14 @@ def _key_name(physical: str) -> str:
     from provisa.compiler.naming import apply_sql_name
 
     return f"{KEY_MARK}{apply_sql_name(physical)}"
+
+
+def _key_identifier(name: str) -> exp.Identifier:
+    """A reference to the carried key ``name``, marked as governance's own: what tells it from a
+    name a statement writes is the mark on the tree, never the name (:func:`_refuse_unserved`)."""
+    identifier = exp.Identifier(this=name, quoted=True)
+    identifier.meta[OWN_IDENTIFIER] = True
+    return identifier
 
 
 def _masked(gov_ctx: GovernanceContext, tid: int, physical: str) -> bool:
@@ -1387,6 +1469,15 @@ def _inside_governed(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateIm
     return False
 
 
+def as_governed_inside(node: exp.Expr) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039
+    """A copy of ``node``, taken out of its statement, that stays governance's own where it was
+    inside what governance put in."""
+    taken = node.copy()
+    if _inside_governed(node):
+        taken.meta[_GOVERNED] = True
+    return taken
+
+
 def _in_view_body(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
     """Whether ``node`` is inside an administrator's view body, marked where it was expanded
     (``view_expand.VIEW_MARK``), which no statement a role writes can name."""
@@ -1468,7 +1559,7 @@ def _govern_relations(
         )
     for col, _tbl, physical in refs:
         # The approved join reads the real key the relation carries under its internal name.
-        col.set("this", exp.Identifier(this=_key_name(physical), quoted=True))
+        col.set("this", _key_identifier(_key_name(physical)))
         col.meta[_GOVERNED] = True
 
 
@@ -1582,12 +1673,16 @@ def _refuse_unserved(col: exp.Column, gov_ctx: GovernanceContext) -> None:  # RE
     nothing of which), in every clause of the reader's own SQL. Left to the engine: a name
     another FROM item of that scope may supply (a derived table, VALUES, a CTE, a function), a
     column the role is served that the relation does not expose (a parameter, REQ-1986), the key
-    governance itself carries (``KEY_MARK``), an ORDER BY key naming an output -- PostgreSQL
+    governance itself reads (:func:`_key_identifier`), an ORDER BY key naming an output -- PostgreSQL
     reads the output first -- and a GROUP BY key naming an output that is no hidden input column
     (it reads the input first)."""
     if isinstance(col.this, exp.Star) or col.name in SERVED_WITH_EVERY_TABLE:
         return
-    if col.name.startswith(KEY_MARK) or col.find_ancestor(exp.Lambda) is not None:
+    if col.name.startswith(KEY_MARK):
+        if OWN_IDENTIFIER in col.this.meta:
+            return
+        raise PermissionError(f"[V008] {reserved_name_message('SQL', col.name)}")
+    if col.find_ancestor(exp.Lambda) is not None:
         return
     qualifier = _folded(col.args.get("table"))
     first = col.find_ancestor(exp.Select)
@@ -1948,6 +2043,7 @@ def _plain(tbl: exp.Table, alias: str) -> exp.Table:
 def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     """``rule``, a row rule on ``tid``, over the row read under ``alias``: its bare columns, and
     those it qualifies by a name the table goes by, which REQ-1676 admits, are that row's."""
+    rule = rule_in_full(rule, gov_ctx)
     names = _names_of(gov_ctx, tid, {c.table for c in rule.find_all(exp.Column) if c.table})
     bare = {c.name.lower() for c in rule.find_all(exp.Column) if not c.table}
     whole_row = _names_of(gov_ctx, tid, bare - (_registered(gov_ctx, tid) or set()))
@@ -2708,21 +2804,26 @@ def _read_returned(
     returns its served columns, masked, under an internal name, and the role's RETURNING list is
     read over that, where a column the role is not served does not exist. A write at the root
     becomes ``WITH <w> AS (<write> RETURNING <served>) SELECT <its list> FROM <w>``; one already
-    in that shape (``WITH w AS (<write> RETURNING ...) SELECT ... FROM w``) keeps it."""
+    in that shape (``WITH w AS (<write> RETURNING ...) SELECT ... FROM w``) keeps it. Either way
+    the CTEs the write was led by lead the statement, every name reading what it read before
+    (``cte_utils.keep_reads``)."""
+    reads = reads_of(tree)
     returning = write.args["returning"]
-    listed = [e.copy() for e in returning.expressions]
     write.set("returning", _served_returning(target, tid, gov_ctx))
     alias = _alias_for(target)
     name = f"{KEY_MARK}w"
-    read = exp.select(*listed).from_(
-        exp.Table(this=exp.to_identifier(name, quoted=True), alias=_table_alias(alias))
+    # The role's list itself, not a copy: ``reads`` holds its references.
+    read = exp.select(*returning.expressions, copy=False).from_(
+        exp.Table(this=exp.to_identifier(name, quoted=True), alias=_table_alias(alias)), copy=False
     )
     own = write.args.get("with_")
     hoisted = list(own.expressions) if own is not None else []
     write.set("with_", None)
     if write is tree:
         written = exp.CTE(this=write, alias=_table_alias(name))
-        read.set("with_", exp.With(expressions=[*hoisted, written]))
+        led = one_with([*hoisted, written], own)
+        read.set("with_", led)
+        keep_reads(led, reads)
         return read
     cte = write.parent
     assert isinstance(cte, exp.CTE)
@@ -2732,7 +2833,9 @@ def _read_returned(
     at = next(i for i, c in enumerate(ctes) if c is cte)
     written = exp.CTE(this=write.pop(), alias=_table_alias(name))
     cte.set("this", read)
-    with_.set("expressions", [*ctes[:at], *hoisted, written, *ctes[at:]])
+    led = one_with([*ctes[:at], *hoisted, written, *ctes[at:]], with_, own)
+    tree.set("with_", led)
+    keep_reads(led, reads)
     return tree
 
 
@@ -2822,7 +2925,14 @@ def _keyed_write(
     assert rel is not None
     name = f"{KEY_MARK}k"
     outputs: list[exp.Expr] = [  # pyright: ignore[reportPrivateImportUsage]
-        exp.alias_(exp.column(rel.keys[k], table=rel.alias, quoted=True), f"k{i}", quoted=True)
+        exp.alias_(
+            exp.Column(
+                this=_key_identifier(rel.keys[k]),
+                table=exp.to_identifier(rel.alias, quoted=True),
+            ),
+            f"k{i}",
+            quoted=True,
+        )
         for i, k in enumerate(key)
     ]
     if isinstance(write, exp.Update):
@@ -2850,7 +2960,8 @@ def _keyed_write(
         write.set("using", [ref])
     cte = exp.CTE(this=body, alias=_table_alias(name))
     own = write.args.get("with_")
-    write.set("with_", exp.With(expressions=[*(own.expressions if own is not None else []), cte]))
+    # Last of them, it reads each CTE the write itself read, under its name.
+    write.set("with_", one_with([*(own.expressions if own is not None else []), cte], own))
     return exp.Where(
         this=exp.and_(
             *(
@@ -2933,6 +3044,9 @@ def _govern_write(
     read over the served, masked columns of the rows it wrote. Returns the statement."""
     from provisa.compiler.write_admission import _target, admit_write
 
+    _name_target(write, gov_ctx)
+    # The CTEs of the statement the write reads where it stands in one of them.
+    ahead = ctes_read(write, tree.args["with_"]) if write is not tree else None
     role_where = write.args.get("where") if isinstance(write, (exp.Update, exp.Delete)) else None
     if role_where is not None:
         write.set("where", None)
@@ -2943,6 +3057,7 @@ def _govern_write(
         if kept.args.get("where") is not None:
             terms.append(kept.args["where"].this)
         kept.set("where", exp.Where(this=exp.and_(*terms)))
+    lead_with(kept, ahead)
     gov_ctx.admitted_write = kept
     if admitted is not write:
         if write is tree:

@@ -154,6 +154,7 @@ export function draftFromRegistration(r: Registration): RegisteredTable {
     columns: columns.map(draftColumn),
     writeGrants: [],
     uniqueConstraints: (i.uniqueConstraints as RegisteredTable["uniqueConstraints"]) ?? [],
+    computedColumns: [], // REQ-2378: a registration starts with none; its Columns section adds them
     apiEndpoint: null,
     apiEndpointError: null,
     viewSql: str(i.viewSql),
@@ -189,6 +190,7 @@ export function draftFromRegistration(r: Registration): RegisteredTable {
     productIds: [],
     enableAggregates: true, // REQ-2400: on by default; the Query section turns it off
     enableGroupBy: false,
+    approvalHook: false,
     canDeployToDb: false,
     writeOps: [],
     live: null,

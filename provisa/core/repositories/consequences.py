@@ -153,12 +153,14 @@ async def _table(conn: "Connection", change: Change) -> list[Affected]:
 
 JUDGEMENTS: dict[str, Judgement] = {
     "calendar": _deletion,
+    "channel": _deletion,  # REQ-2411: its members, invitations and posts go with it
     "command": _deletion,
     "creation_request": _deletion,  # REQ-2340: the requests held on it go with it
     "data_product": _deletion,
     "domain": _deletion,
     "glossary_term": _deletion,
     "metric": _deletion,
+    "reference_collection": _deletion,  # REQ-2389: its documents go with it
     "region": _deletion,
     "relationship": _deletion,
     "role": _deletion,

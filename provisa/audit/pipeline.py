@@ -32,17 +32,18 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
-from provisa.audit.context import current_audit_identity
+from provisa.audit.context import AuditIdentity, current_audit_identity
 from provisa.core.read_refusal import ReadRefused
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
 
     from provisa.compiler.stage2 import GovernanceContext
+    from provisa.security.redaction import StatementLanguage
 
 log = logging.getLogger(__name__)
 
@@ -116,6 +117,21 @@ class PendingAudit:
     # stamp in force, and what was enforced — or a resolver the writer thread calls.
     model_stamp: int | None
     enforced: "dict[str, Any] | Callable[[], dict[str, Any]]"
+    # The language ``query_text`` is written in: only SQL's literals are read when it is redacted.
+    language: StatementLanguage = field(kw_only=True)
+    # REQ-203: the statement was approved by a remembered answer of the approval service (its
+    # plan's ``approval_remembered``; a GraphQL request's fields, noted on its RequestAudit).
+    approval_remembered: bool = False
+
+
+def _audited_text(
+    identity: AuditIdentity, query_text: str, language: StatementLanguage
+) -> tuple[str, StatementLanguage]:
+    """The text a statement's row keeps, and its language: the SQL the client sent, where the
+    surface bound one (``AuditIdentity.statement``), else ``query_text``."""
+    if identity.statement is not None:
+        return identity.statement, "sql"
+    return query_text, language
 
 
 def resolve_table_ids(tree: "exp.Expr", gov_ctx: "GovernanceContext") -> list[int]:
@@ -174,11 +190,14 @@ def begin_audit(
     # REQ-596 / REQ-1386: every governed statement passes here, on every surface and on a kept or
     # cached plan, before it is answered: a report over the log, while the log is off, is refused.
     refuse_unlogged_reports(table_ids, gov_ctx)
+    # The pipeline governs SQL alone (REQ-913): ``query_text`` is the statement it governed.
+    text, language = _audited_text(identity, query_text, "sql")
     return PendingAudit(
         user_id=identity.user_id,
         surface=identity.surface,
         role_id=role_id,
-        query_text=identity.statement or query_text,
+        query_text=text,
+        language=language,
         table_ids=list(table_ids),
         started=time.monotonic(),
         model_stamp=model_stamp,
@@ -305,6 +324,18 @@ def _with_acting_roles(pending: PendingAudit, state: Any) -> Any:
     return {**enforced, "acting_roles": members}
 
 
+def _with_approval(
+    enforced: "dict[str, Any] | Callable[[], dict[str, Any]]", remembered: bool
+) -> "dict[str, Any] | Callable[[], dict[str, Any]]":
+    """``enforced``, saying the approval was a remembered one when it was (REQ-203)."""
+    if not remembered:
+        return enforced
+    if callable(enforced):
+        resolve = enforced
+        return lambda: {**resolve(), "approval": "remembered"}
+    return {**enforced, "approval": "remembered"}
+
+
 def build_audit_record(
     pending: PendingAudit | None,
     status_code: int,
@@ -357,6 +388,7 @@ def build_audit_record(
         user_id=pending.user_id,
         role_id=pending.role_id,
         query_text=pending.query_text,
+        language=pending.language,
         table_ids=(pending.table_ids if callable(pending.table_ids) else tuple(pending.table_ids)),
         source=pending.surface,
         status_code=status_code,
@@ -376,7 +408,10 @@ def build_audit_record(
         route=route,
         row_count=row_count,
         model_stamp=pending.model_stamp,
-        enforced=_with_acting_roles(pending, state),
+        enforced=_with_approval(
+            _with_acting_roles(pending, state),
+            pending.approval_remembered,
+        ),
         route_reason=route_reason,
         sources=tuple(sources),
         data_age=data_age,
@@ -403,6 +438,10 @@ async def write_denial(
     state: Any = None,
     *,
     named: Sequence[int] = (),
+    # The pipeline's statements are SQL (REQ-913); a surface that refuses a statement of its own
+    # language before translating it (Cypher's hops) names that language.
+    language: StatementLanguage = "sql",
+    approval_remembered: bool = False,
 ) -> None:
     """Record a governance refusal (403) — what ``policy_denials`` reports on.
 
@@ -419,17 +458,21 @@ async def write_denial(
         table_ids = resolve_table_ids(tree, gov_ctx)
     if state is None:
         from provisa.api.app import state  # type: ignore[assignment]
+    text, language = _audited_text(identity, query_text, language)
     await write_audit(
         PendingAudit(
             user_id=identity.user_id,
             surface=identity.surface,
             role_id=role_id,
-            query_text=identity.statement or query_text,
+            query_text=text,
+            language=language,
             table_ids=table_ids,
             started=time.monotonic(),
             model_stamp=state.model_stamp,
             # A refused statement had nothing enforced on its rows: it was given none.
             enforced={},
+            # REQ-203: refused by a remembered answer of the approval service.
+            approval_remembered=approval_remembered,
         ),
         403,
         state,

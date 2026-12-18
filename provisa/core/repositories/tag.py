@@ -293,6 +293,27 @@ async def assign_supplied_by_source(conn: "Connection", assignment: TagAssignmen
     await _put(conn, assignment, SOURCE)
 
 
+async def propose_from_document(conn: "Connection", assignment: TagAssignment) -> bool:
+    """REQ-2179, REQ-2208 (amended 2026-12-16): put a tag Find terms proposes on a term it created
+    or matched from a library document (the Defined tag, :mod:`provisa.term_finding.defined`, its
+    only caller), of origin model: a proposal a steward accepts, corrects or removes. An
+    assignment already held -- a person's, or an earlier scan's -- is kept as it is. True when
+    this put it."""
+    held_in = _held_in(assignment.object_type)
+    held = (
+        await conn.execute_core(
+            select(held_in.c.id).where(
+                (held_in.c.base_tag_id == assignment.base_tag_id())
+                & (held_in.c.object_key == assignment.object_key())
+            )
+        )
+    ).fetchone()
+    if held is not None:
+        return False
+    await _put(conn, assignment, MODEL)
+    return True
+
+
 async def _put(conn: "Connection", assignment: TagAssignment, tag_origin: str) -> None:
     if excludes(assignment.tag_id, assignment.object_type) and built_in_technical(
         assignment.object_type, assignment.domain_id
@@ -859,6 +880,7 @@ async def resolve_rls_rule_id(conn: "Connection", ref: RowRuleRef) -> int | None
     rules on a target, REQ-2188)."""
     from provisa.core.repositories import table as table_repo
 
+    rights = "".join(r for r in ("R", "U", "D") if r in ref.rights)
     if ref.action_name:
         target = rls_rules.c.action_name == ref.action_name
     elif ref.tag_id:
@@ -866,13 +888,16 @@ async def resolve_rls_rule_id(conn: "Connection", ref: RowRuleRef) -> int | None
     elif ref.domain_id:
         target = rls_rules.c.domain_id == ref.domain_id
     elif ref.table_id:
-        table = await table_repo.find_by_table_name(conn, ref.table_id)
+        from provisa.core.repositories.rls import stored_rule_tables
+
+        table = await table_repo.find_by_table_name(
+            conn, ref.table_id, held=await stored_rule_tables(conn, ref.role_id, rights)
+        )
         if table is None:
             return None
         target = rls_rules.c.table_id == table["id"]
     else:
         raise ValueError(f"row rule of {ref.role_id!r} names no target")
-    rights = "".join(r for r in ("R", "U", "D") if r in ref.rights)
     row = (
         await conn.execute_core(
             select(rls_rules.c.id).where(

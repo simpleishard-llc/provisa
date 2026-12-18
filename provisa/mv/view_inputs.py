@@ -129,6 +129,77 @@ def call_table_refs(sql: str | exp.Expr, commands: Mapping[str, dict]) -> list[t
     return out
 
 
+def model_definition(view: str, sql: str, ctx: Any, commands: Mapping[str, dict]) -> str:
+    """The definition ``sql`` of the view ``view`` with every table it names -- in a FROM, and as
+    the table argument of a call of one of ``commands`` -- named as the model ``ctx`` holds it:
+    catalog, schema and table, under the name its columns are qualified by. Its columns are as
+    written.
+
+    The one form of a definition its readers are given (``view_read._definitions``): whatever
+    resolves it finds the table the view is built from, not what the reader's session holds under
+    that name, nor a CTE of the statement it is read into, and in whatever letter case its author
+    wrote it. It is resolved when it is read, not when it is saved: the catalog a table is under
+    is its org's and environment's, and the view is shown and compared as its author wrote it.
+
+    A name the model has not is left as written: no registered table is named, and the statement
+    is refused as one reading it. One that several tables have is :class:`InputUnresolved`."""
+    from provisa.compiler.sql_rewrite import context_derived
+
+    said = sql.lower()
+    called = {
+        name: tuple(
+            i
+            for i, argument in enumerate(command.get("arguments") or [])
+            if argument.get("arg_kind") in _TABLE_ARGUMENTS
+        )
+        for name, command in sorted(called_commands(commands).items())
+        if name in said
+    }
+    key = ("model_definition", view, sql, tuple(called.items()))
+    return context_derived(ctx, key, lambda model: _named_by_model(view, sql, model, called))
+
+
+def _named_by_model(view: str, sql: str, ctx: Any, called: Mapping[str, tuple[int, ...]]) -> str:
+    """:func:`model_definition`, resolved; ``called``, the places of each command's table
+    arguments."""
+    from provisa.compiler.cte_utils import names_a_cte_in_scope
+    from provisa.compiler.sql_rewrite import bind_schema_qualified_columns, tables_named
+
+    def registered(table: exp.Table) -> exp.Table | None:
+        found = tables_named(ctx, table)
+        if len(found) > 1:
+            raise InputUnresolved(view, table.sql(dialect="postgres"), [".".join(t) for t in found])
+        if not found:
+            return None
+        catalog, schema, name = found[0]
+        return exp.table_(name, db=schema, catalog=catalog, quoted=True)
+
+    # REQ-913: the administrator's SQL, read once and kept by its text (parsed_view).
+    tree = parsed_view(sql)
+    # The alias given below hides the schema a column may be qualified by.
+    bind_schema_qualified_columns(tree)
+    for table in list(tree.find_all(exp.Table)):
+        if isinstance(table.this, exp.Anonymous):
+            values = table.this.expressions
+            for i in called.get(table.this.name.lower(), ()):
+                if i < len(values) and isinstance(values[i], exp.Literal) and values[i].is_string:
+                    given = registered(exp.to_table(values[i].this, dialect="postgres"))
+                    if given is not None:
+                        values[i].set("this", given.sql(dialect="postgres"))
+            continue
+        if not isinstance(table.this, exp.Identifier) or names_a_cte_in_scope(table):
+            continue
+        named = registered(table)
+        if named is None:
+            continue
+        if not table.alias:
+            table.set("alias", exp.TableAlias(this=table.this.copy()))
+        for part in ("this", "db", "catalog"):
+            table.set(part, named.args[part])
+    # Function names as written: a column transform is matched by its registered name.
+    return tree.sql(dialect="postgres", normalize_functions=False)
+
+
 def called_commands(commands: Mapping[str, dict]) -> dict[str, dict]:
     """``commands`` by the lower-cased name a statement calls each by. A function name is folded
     to lower case as PostgreSQL folds it, so a call matches whatever case a statement spells it in

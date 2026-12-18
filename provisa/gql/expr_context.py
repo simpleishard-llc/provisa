@@ -454,6 +454,11 @@ class TranslatorExprContext:
                 # every relationship holding it agrees, else its text.
                 from provisa.gql.translator_union import attribute_type
 
+                rels = t._all_rels_mappings
+                if rels and not any(name in rm.properties for rm in rels):
+                    # No relationship it may be has the property: null, of no type -- read from
+                    # its JSON it is text, which an aggregate of numbers refuses.
+                    return exp.Null()
                 value = _anon(
                     "JSON_EXTRACT_SCALAR",
                     exp.column(edge_properties_column(var), table=carried_in),
@@ -994,6 +999,12 @@ class TranslatorExprContext:
         identity, value = found
         if fn == "count":
             if identity is None:
+                absent = self.relationship_absent(var)
+                if absent is not None:
+                    # One an OPTIONAL MATCH binds: the rows it matched.
+                    bound = exp.If(this=absent, true=exp.Null())
+                    one = exp.Case(ifs=[bound], default=exp.Literal.number(1))
+                    return exp.Count(big_int=True, this=one)
                 return exp.Count(big_int=True, this=exp.Star())
             return exp.Count(
                 big_int=True, this=exp.Distinct(expressions=[identity]) if distinct else identity
@@ -1032,7 +1043,7 @@ class TranslatorExprContext:
                 identity = _anon("JSON_EXTRACT_SCALAR", column.copy(), exp.Literal.string("$.id"))
             return identity, column
         if var in t._rel_var_types:
-            return None, self.resolve_graph_element(var)
+            return None, self.relationship_value(var)
         info = t._var_table.get(var)
         nm = info[1] if info else None
         if info and nm is not None:
@@ -1592,6 +1603,25 @@ class TranslatorExprContext:
         """A node variable's graph identity, "Label|key" (as a union of labels' __id is), for a
         comparison with a node of such a union; None for anything else."""
         return graph_identity(self._t, name)
+
+    def relationship_absent(self, name: str) -> exp.Expression | None:
+        """Where the relationship ``name`` an OPTIONAL MATCH binds is null; None for one every
+        row binds, and for any other variable."""
+        t = self._t
+        if name not in t._rel_var_types or name not in t._optional_rel_vars | set(
+            t._rel_var_matched
+        ):
+            return None
+        return self.resolve_graph_absent(name)
+
+    def relationship_value(self, name: str) -> exp.Expression | None:
+        """The relationship ``name`` as RETURN answers it: null where an OPTIONAL MATCH matched
+        none, not an edge of null ends."""
+        value = self.resolve_graph_element(name)
+        absent = self.relationship_absent(name)
+        if absent is None or value is None:
+            return value
+        return exp.Case(ifs=[exp.If(this=absent, true=exp.Null())], default=value)
 
     def resolve_graph_absent(self, name: str) -> exp.Expression | None:
         t = self._t

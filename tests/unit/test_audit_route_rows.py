@@ -22,6 +22,7 @@ the count — and whether the stream failed part-way — is known.
 from __future__ import annotations
 
 import asyncio
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -29,8 +30,10 @@ import pytest
 from provisa.audit.pipeline import PendingAudit, write_denial
 from provisa.audit.context import audit_identity_scope
 from provisa.audit.writer import audit_writer_status, flush_audit
+from provisa.cache.store import CachedResult
 from provisa.pgwire._pipeline import _Plan, audit_on_drain, finalize_audit
 from provisa.transpiler.router import Route
+from tests.helpers import live_read
 
 
 @pytest.fixture
@@ -52,7 +55,8 @@ def rows(monkeypatch):
     return _rows
 
 
-_ENTRY = SimpleNamespace(age_seconds=3)  # the response-cache entry a hit was served from
+# The response-cache entry a hit was served from: one statement's answer, read from no replica.
+_ENTRY = CachedResult(data=b"", cached_at=time.time() - 3, ttl=60, reads=[live_read()])
 
 
 def _state():
@@ -77,7 +81,9 @@ def _plan(route: Route = Route.DIRECT, **over) -> _Plan:
         sql="SELECT 1",
         source_id="s",
         dialect="postgres",
-        audit=PendingAudit("alice", "pgwire", "analyst", "SELECT 1", [7], 0.0, 1, {}),
+        audit=PendingAudit(
+            "alice", "pgwire", "analyst", "SELECT 1", [7], 0.0, 1, {}, language="sql"
+        ),
         **over,
     )
 

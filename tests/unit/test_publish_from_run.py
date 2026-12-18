@@ -4,9 +4,12 @@
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
 
-"""REQ-1989 (PUBLISH ONLY WHAT PASSED): a release may publish the builds of an earlier run of
-build-dmg.yml (its publish_from_run input) only when that run built this version and every one of
-its build legs and its install test passed. scripts/ci/publish_from_run.py."""
+"""REQ-1989 (PUBLISH ONLY WHAT PASSED; amended 2026-12-17, A PACKAGING ERROR THAT NEEDS NO CODE
+FIX IS RESOLVED SURGICALLY): a release build's legs may be built alone (build-dmg.yml's legs
+input), each named leg reading the legs it needs from the latest green build on its commit, and a
+release publishes earlier runs' builds (publish_from_run) only once every leg and the install test
+have a green build in them, each leg taken from its latest green build and the prebuilt inputs and
+packages from the run the install test installed. scripts/ci/publish_from_run.py."""
 
 from __future__ import annotations
 
@@ -32,62 +35,236 @@ def _module():
 
 source = _module()
 
-VERSION = "v0.1.0-alpha.516"
+VERSION = "v0.1.0-alpha.518"
 RUN = {
     "path": ".github/workflows/build-dmg.yml",
     "head_branch": VERSION,
     "status": "completed",
     "head_sha": "b648098c01bacb17891219d3319bc31d385f123a",
 }
-# Release 516's run 48795516364, as it ended: every build leg green, the PyPI uploads red.
+#: A release run as 518's dry run ended: every leg green but the macOS installers (the Core and
+#: Container DMG heap limit), its publications skipped or failed.
 JOBS = [
-    {"name": "The version is a release tag", "conclusion": "success"},
-    {"name": "Platform connector block / Build", "conclusion": "success"},
+    {"name": "The version is a release tag and the legs are known", "conclusion": "success"},
+    {"name": "provisa-python-runtime wheels / Build", "conclusion": "success"},
+    {"name": "Prebuilt inputs / UI dist", "conclusion": "success"},
     {"name": "Prebuilt inputs / DuckDB extension wheels / Publish duckdb", "conclusion": "skipped"},
-    {"name": "macOS installers / Notarize", "conclusion": "success"},
+    {"name": "Packages / provisa wheel", "conclusion": "success"},
+    {"name": "macOS installers / Build macOS Core DMG", "conclusion": "failure"},
+    {"name": "macOS installers / Notarize", "conclusion": "skipped"},
+    {"name": "Windows installers / Build Windows Core installer", "conclusion": "success"},
+    {"name": "Linux AppImage / Build Linux AppImage", "conclusion": "success"},
     {"name": "Install on a Linux host / The run's own wheels", "conclusion": "success"},
     {"name": "Install on a Linux host / install-host.sh", "conclusion": "success"},
     {"name": "The release's full set, green on its commit", "conclusion": "success"},
-    {"name": "Publish client, notebook, SDK to PyPI", "conclusion": "failure"},
-    {"name": "Publish spaCy model to PyPI", "conclusion": "failure"},
-    {"name": "Publish provisa to PyPI", "conclusion": "skipped"},
+    {"name": "Publish client, notebook, SDK to PyPI", "conclusion": "skipped"},
     {"name": "Attach and publish", "conclusion": "skipped"},
+]
+#: The same commit's run with legs=macos: only the macOS installers built, the rest skipped.
+MACOS_ALONE = [
+    {"name": "provisa-python-runtime wheels", "conclusion": "skipped"},
+    {"name": "Prebuilt inputs", "conclusion": "skipped"},
+    {"name": "Packages", "conclusion": "skipped"},
+    {"name": "macOS installers / Build macOS Core DMG", "conclusion": "success"},
+    {"name": "macOS installers / Notarize", "conclusion": "success"},
+    {"name": "Windows installers", "conclusion": "skipped"},
+    {"name": "Linux AppImage", "conclusion": "skipped"},
+    {"name": "Install on a Linux host", "conclusion": "skipped"},
 ]
 
 
-def test_release_516s_run_is_a_source_its_publications_failing_aside():
-    assert source.judge(RUN, JOBS, VERSION) == []
+def _fixed(jobs: list[dict]) -> list[dict]:
+    """``jobs`` with the macOS installers green."""
+    return [
+        {**job, "conclusion": "success"} if job["name"].startswith("macOS") else job for job in jobs
+    ]
+
+
+def test_one_run_with_every_leg_green_supplies_every_leg():
+    chosen, problems = source.sources({100: (RUN, _fixed(JOBS))}, VERSION)
+    assert problems == []
+    assert chosen == dict.fromkeys(source.LEGS, 100)
+
+
+def test_a_leg_with_no_green_build_is_refused_naming_it():
+    chosen, problems = source.sources({100: (RUN, JOBS)}, VERSION)
+    assert problems == ["macos (macOS installers) has no green build in runs 100"]
+    assert "macos" not in chosen
+
+
+def test_a_leg_built_again_alone_is_published_beside_the_other_runs_legs():
+    """518's case: the macOS installers built again alone on the same commit."""
+    chosen, problems = source.sources({100: (RUN, JOBS), 101: (RUN, MACOS_ALONE)}, VERSION)
+    assert problems == []
+    assert chosen == {**dict.fromkeys(source.LEGS, 100), "macos": 101}
+
+
+def test_each_leg_comes_from_its_latest_green_build():
+    chosen, _ = source.sources({100: (RUN, _fixed(JOBS)), 102: (RUN, _fixed(JOBS))}, VERSION)
+    assert set(chosen.values()) == {102}
 
 
 @pytest.mark.parametrize(
     ("change", "message"),
     [
         ({"path": ".github/workflows/ci.yml"}, "not a run of"),
-        ({"head_branch": "release/v0.1.0-alpha.516"}, "not this version"),
+        ({"head_branch": "release/v0.1.0-alpha.518"}, "not this version"),
         ({"status": "in_progress"}, "not finished"),
     ],
 )
-def test_a_run_of_another_workflow_version_or_still_running_is_refused(change, message):
-    problems = source.judge({**RUN, **change}, JOBS, VERSION)
-    assert len(problems) == 1 and message in problems[0], problems
+def test_a_run_of_another_workflow_version_or_still_running_supplies_nothing(change, message):
+    chosen, problems = source.sources(
+        {100: (RUN, JOBS), 101: ({**RUN, **change}, MACOS_ALONE)}, VERSION
+    )
+    assert problems[0].startswith("run 101: ") and message in problems[0], problems
+    assert problems[1:] == ["macos (macOS installers) has no green build in runs 100 101"]
+    assert "macos" not in chosen
 
 
 @pytest.mark.parametrize("conclusion", ["failure", "cancelled", None])
-def test_a_build_leg_that_did_not_pass_is_refused(conclusion):
-    jobs = [*JOBS, {"name": "Windows installers / Sign", "conclusion": conclusion}]
-    problems = source.judge(RUN, jobs, VERSION)
-    assert problems == [f"Windows installers / Sign: {conclusion}, not success"], problems
+def test_a_leg_with_a_job_that_did_not_pass_is_not_green(conclusion):
+    jobs = [*_fixed(JOBS), {"name": "Windows installers / Sign", "conclusion": conclusion}]
+    _, problems = source.sources({100: (RUN, jobs)}, VERSION)
+    assert problems == ["windows (Windows installers) has no green build in runs 100"]
+
+
+def test_a_leg_skipped_whole_is_not_green():
+    assert not source.green("macos", [{"name": "macOS installers", "conclusion": "skipped"}])
 
 
 def test_an_install_test_not_green_or_absent_is_refused():
-    failed = [
+    skipped = [
         {**job, "conclusion": "skipped"} if job["name"].endswith("install-host.sh") else job
-        for job in JOBS
+        for job in _fixed(JOBS)
     ]
-    assert source.judge(RUN, failed, VERSION) == [
-        "Install on a Linux host / install-host.sh: skipped: the install test did not pass"
+    absent = [job for job in _fixed(JOBS) if not job["name"].startswith("Install on a Linux host")]
+    for jobs in (skipped, absent):
+        _, problems = source.sources({100: (RUN, jobs)}, VERSION)
+        assert problems == [
+            "install-host (Install on a Linux host) has no green build in runs 100"
+        ], problems
+
+
+def test_the_published_prebuilt_and_packages_are_the_ones_the_install_test_installed():
+    """An install test run again alone (a stale smoke expectation) installs an earlier run's
+    prebuilt inputs and packages, and names that run: those are what is published, even beside a
+    later green build of them that no install test installed."""
+    retest = [
+        {
+            "name": "Install on a Linux host (run 100) / The run's own wheels",
+            "conclusion": "success",
+        },
+        {"name": "Install on a Linux host (run 100) / install-host.sh", "conclusion": "success"},
     ]
-    absent = [job for job in JOBS if not job["name"].startswith("Install on a Linux host")]
-    assert source.judge(RUN, absent, VERSION) == [
-        "the run has no install test (Install on a Linux host)"
+    rebuilt = [j for j in _fixed(JOBS) if not j["name"].startswith("Install on a Linux host")]
+    failed_install = [
+        {**job, "conclusion": "failure"} if job["name"].endswith("install-host.sh") else job
+        for job in _fixed(JOBS)
     ]
+    chosen, problems = source.sources(
+        {100: (RUN, failed_install), 101: (RUN, rebuilt), 102: (RUN, retest)}, VERSION
+    )
+    assert problems == []
+    assert chosen["install-host"] == 102
+    assert chosen["prebuilt"] == chosen["packages"] == 100
+    assert chosen["macos"] == 101
+    # The installed run must be one of those given, with the legs it installed green.
+    _, problems = source.sources({101: (RUN, rebuilt), 102: (RUN, retest)}, VERSION)
+    assert problems == [
+        "prebuilt (Prebuilt inputs): the install test in run 102 installed run 100's, which is "
+        "not one of runs 101 102",
+        "packages (Packages): the install test in run 102 installed run 100's, which is not one "
+        "of runs 101 102",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("given", "named"),
+    [
+        ("", list(source.LEGS)),
+        ("macos", ["macos"]),
+        ("linux, macos", ["macos", "linux"]),
+        ("install-host  prebuilt,packages", ["prebuilt", "packages", "install-host"]),
+    ],
+)
+def test_the_legs_input_names_legs_comma_or_space_separated_empty_is_all(given, named):
+    assert source.parse_legs(given) == named
+
+
+def test_an_unknown_leg_is_refused_naming_the_legs():
+    with pytest.raises(ValueError, match="unknown legs mac: the legs are python-runtime, "):
+        source.parse_legs("mac linux")
+
+
+def test_a_leg_built_alone_reads_the_legs_it_needs_from_their_latest_green_build():
+    candidates = [(100, JOBS), (99, _fixed(JOBS)), (101, MACOS_ALONE)]
+    assert source.leg_inputs(["macos"], candidates) == (
+        {"prebuilt_run": "100", "python_runtime_run": "", "install_run": ""},
+        [],
+    )
+    assert source.leg_inputs(["windows"], candidates)[0] == {
+        "prebuilt_run": "100",
+        "python_runtime_run": "100",
+        "install_run": "",
+    }
+    # A leg it needs named beside it is this run's.
+    assert source.leg_inputs(["prebuilt", "linux"], candidates)[0] == {
+        "prebuilt_run": "",
+        "python_runtime_run": "",
+        "install_run": "",
+    }
+    # Every leg: all this run's, nothing looked up.
+    assert source.leg_inputs(list(source.LEGS), []) == (
+        {"prebuilt_run": "", "python_runtime_run": "", "install_run": ""},
+        [],
+    )
+
+
+def test_the_install_test_alone_installs_one_runs_prebuilt_inputs_and_packages():
+    only_prebuilt = [j for j in _fixed(JOBS) if not j["name"].startswith("Packages")]
+    candidates = [(102, only_prebuilt), (100, JOBS)]
+    assert source.leg_inputs(["install-host"], candidates) == (
+        {"prebuilt_run": "", "python_runtime_run": "", "install_run": "100"},
+        [],
+    )
+    outputs, problems = source.leg_inputs(["prebuilt", "install-host"], candidates)
+    assert problems == [
+        "the install test installs the prebuilt inputs and the packages of one run: name both "
+        "or neither with it, not prebuilt alone"
+    ]
+
+
+def test_a_leg_built_alone_with_no_green_build_of_what_it_reads_is_refused():
+    _, problems = source.leg_inputs(["linux"], [(101, MACOS_ALONE)])
+    assert problems == [
+        "no finished run on this commit has a green build of prebuilt: name it in legs too"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("run", "version", "built"),
+    [
+        ({"head_branch": VERSION}, VERSION, True),
+        (
+            {
+                "head_branch": "release/v0.1.0-alpha.518",
+                "display_title": "Build Provisa Packages v0.1.0-alpha.518 (legs: macos)",
+            },
+            VERSION,
+            True,
+        ),
+        (
+            {"head_branch": "main", "display_title": "Build Provisa Packages v0.1.0-alpha.518"},
+            VERSION,
+            True,
+        ),
+        (
+            {"head_branch": "main", "display_title": "Build Provisa Packages v0.1.0-alpha.5180"},
+            VERSION,
+            False,
+        ),
+        ({"head_branch": "main", "display_title": "Build Provisa Packages"}, VERSION, False),
+    ],
+)
+def test_a_run_built_a_version_named_by_its_tag_or_its_title(run, version, built):
+    assert source.for_version(run, version) is built

@@ -17,7 +17,7 @@
 import re
 from datetime import date, datetime
 from enum import Enum
-from typing import Any, Literal
+from typing import Any, Callable, Literal, Self, TypeVar
 
 from pydantic import (
     AliasChoices,
@@ -38,6 +38,7 @@ from provisa.core.source_registry import (
     _PG_WIRE_TYPES,
 )
 from provisa.core.source_type_descriptor import dialects
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.core.regions import (
     OrgRegion,
     PlatformConfig,
@@ -326,6 +327,29 @@ def source_object_name(value: str, what: str) -> str:
     return value
 
 
+class HoldsSecrets(BaseModel):
+    """A model with ``SecretStr`` fields. Each one's value is matched by central redaction from
+    when the model is built (REQ-2087): ``SecretStr`` keeps it out of the model's own text, not out
+    of an error that quotes what it was sent."""
+
+    @model_validator(mode="after")
+    def _matched_by_redaction(self) -> Self:
+        from provisa.core.secrets import note_entered
+
+        held = {name: getattr(self, name) for name in type(self).model_fields}
+        note_entered(
+            {
+                name: value.get_secret_value()
+                for name, value in held.items()
+                if isinstance(value, SecretStr)
+            },
+            all_secret=True,
+            stored=True,
+            beside=held,
+        )
+        return self
+
+
 class SourceCdcConfig(BaseModel):  # REQ-824
     """Source-level CDC transport config (Debezium/Kafka), entered once per source.
 
@@ -403,7 +427,7 @@ class Source(BaseModel):  # REQ-012, REQ-052, REQ-053, REQ-204, REQ-229, REQ-250
     # Each item: {"name", "file_glob", "source_file_column"}.
     file_glob_tables: list = Field(default_factory=list, exclude=True, repr=False)
     pool_min: int = Field(default=1, alias="pool_min")
-    pool_max: int = Field(default=5, alias="pool_max")
+    pool_max: int = Field(default=SOURCE_POOL_MAX, alias="pool_max")
     # REQ-053: PgBouncer is opt-in per PostgreSQL source. Default is direct asyncpg pooling
     # (a warm per-source pool, REQ-052); set use_pgbouncer=true to route through PgBouncer on
     # pgbouncer_port (statement_cache_size is then forced to 0). Not defaulted on because it
@@ -533,6 +557,18 @@ class Source(BaseModel):  # REQ-012, REQ-052, REQ-053, REQ-204, REQ-229, REQ-250
             from provisa.kafka.security import check_settings
 
             check_settings(self.username, self.password, self.federation_hints)
+        return self
+
+    @model_validator(mode="after")
+    def _native_port_is_a_clickhouse_port(self) -> "Source":  # REQ-1870, issue #432
+        """A source's ``federation_hints.native_port`` is refused when saved unless the source is
+        ClickHouse and the value is a TCP port. A reference stands for its value here; what it
+        resolves to is read at use."""
+        from provisa.core.clickhouse_native_port import native_port_refusal
+
+        refused = native_port_refusal(self.id, self.type.value, self.federation_hints)
+        if refused is not None:
+            raise ValueError(refused)
         return self
 
     @model_validator(mode="after")
@@ -723,6 +759,18 @@ class Domain(BaseModel):  # REQ-471, REQ-609
 DATA_PRODUCT_STATUSES = ("draft", "live", "deprecated", "retired")
 
 
+_Named = TypeVar("_Named")
+
+
+def named_in_domain(
+    named: list[_Named], domain_id: str, domain_of: Callable[[_Named], str | None]
+) -> list[_Named]:  # REQ-1634
+    """Of the tables a data product's member name answers to, the ones it means: table names are
+    per domain (REQ-433), so those of the product's own domain. Where its domain has none, every
+    table of the name, for the caller to refuse by the domain it is in."""
+    return [t for t in named if domain_of(t) == domain_id] or named
+
+
 class DataProduct(BaseModel):  # REQ-1634
     id: str
     domain_id: str  # required FK — a data product has exactly one owning domain
@@ -753,9 +801,9 @@ class DataProduct(BaseModel):  # REQ-1634
     # REQ-2180: the freshness every contract of the product promises: a read trails its source
     # by at most this many seconds. None: each dataset's own (its cache_ttl).
     freshness: int | None = Field(default=None, gt=0)
-    # REQ-1634: the product's members, many-to-many: the tables and views it holds, each named as a
-    # relationship names a table (its alias, else its table name) or as source.schema.table where
-    # that is not unique, and the commands, by name. A
+    # REQ-1634: the product's members, many-to-many: the tables and views it holds, each named by
+    # the name it has in the product's domain (its alias, else its table name) or as
+    # source.schema.table where that is not unique there, and the commands, by name. A
     # member joins only products of its own domain. The product owns its membership: these lists
     # are the one place it is declared.
     tables: list[str] = Field(default_factory=list)
@@ -1387,8 +1435,9 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
     Tag(
         id="identifier",
         description=(
-            "Column identifies its row's thing though it is not declared unique, such as a name -- "
-            "its table's class holds it"
+            "Identifies the thing each row stands for (such as an account), though the column is "
+            "not declared unique: a name, code or number. The table's class in the ontology lists "
+            "it as an identifier."
         ),
         applies_to=["column"],
         is_system=True,
@@ -1430,9 +1479,28 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
         reason_policy="hidden",  # the tag states its own purpose
         expires_policy="hidden",  # a declaration about the column, not a countdown
     ),
+    # REQ-2179, REQ-2208 (amended 2026-12-16): ties a term to the library sections that define
+    # it, one citation per section. Find terms puts it on each term it creates or matches from a
+    # library document, citing each section whose passage defines the term
+    # (provisa.term_finding.defined); those are proposals a steward accepts, corrects, moves to
+    # another section or removes. A section that only uses the term is no citation of it.
+    Tag(
+        id="defined",
+        description=(
+            "Term is defined by the library sections its assignment cites — its definition in "
+            "the documents"
+        ),
+        applies_to=["term"],
+        is_system=True,
+        reason_policy="hidden",  # the cited sections are the reason
+        expires_policy="hidden",  # a definition in a document is not a countdown
+        requires_citation=True,  # an assignment that cites no section is reported as a gap
+    ),
 )
 
 SYSTEM_TAG_IDS = tuple(tag.id for tag in SYSTEM_TAGS)
+#: REQ-2179, REQ-2208 (amended 2026-12-16): the system tag tying a term to the sections that define it.
+DEFINED_TAG = "defined"
 
 
 # REQ-1443: derived tags name what a table already IS, read off its registration. They are
@@ -3657,7 +3725,7 @@ class AuthConfig(
     login_throttle: LoginThrottleConfig = Field(default_factory=LoginThrottleConfig)  # REQ-1393
 
 
-class SmtpMailConfig(BaseModel):  # REQ-1310, REQ-1576
+class SmtpMailConfig(HoldsSecrets):  # REQ-1310, REQ-1576
     """A mail server spoken to over SMTP -- a corporate relay, a self-managed server, or the
     loopback server the delivery test starts.
 
@@ -3673,19 +3741,19 @@ class SmtpMailConfig(BaseModel):  # REQ-1310, REQ-1576
     use_ssl: bool = False
 
 
-class ResendMailConfig(BaseModel):  # REQ-1330, REQ-1576
+class ResendMailConfig(HoldsSecrets):  # REQ-1330, REQ-1576
     """Resend. ``api_url`` is overridden only by the delivery test, which captures on loopback."""
 
     api_key: SecretStr = SecretStr("")
     api_url: str = "https://api.resend.com/emails"
 
 
-class SendgridMailConfig(BaseModel):  # REQ-1576
+class SendgridMailConfig(HoldsSecrets):  # REQ-1576
     api_key: SecretStr = SecretStr("")
     api_url: str = "https://api.sendgrid.com/v3/mail/send"
 
 
-class MailgunMailConfig(BaseModel):  # REQ-1576
+class MailgunMailConfig(HoldsSecrets):  # REQ-1576
     """Mailgun. ``domain`` is the sending domain the account is provisioned for, and ``api_url``
     is the regional base -- the EU region is a different host, not a different account."""
 
@@ -3694,7 +3762,7 @@ class MailgunMailConfig(BaseModel):  # REQ-1576
     api_url: str = "https://api.mailgun.net/v3"
 
 
-class PostmarkMailConfig(BaseModel):  # REQ-1576
+class PostmarkMailConfig(HoldsSecrets):  # REQ-1576
     """Postmark. The token is per SERVER, not per account, so it names which stream mail is sent
     on as well as authenticating."""
 
@@ -3703,7 +3771,7 @@ class PostmarkMailConfig(BaseModel):  # REQ-1576
     message_stream: str = "outbound"
 
 
-class SesMailConfig(BaseModel):  # REQ-1576
+class SesMailConfig(HoldsSecrets):  # REQ-1576
     """Amazon SES v2, through boto3. Empty credentials mean the ambient AWS chain -- an instance
     role or a profile -- which is how SES is normally reached from inside AWS."""
 
@@ -3712,7 +3780,7 @@ class SesMailConfig(BaseModel):  # REQ-1576
     secret_access_key: SecretStr = SecretStr("")
 
 
-class Microsoft365MailConfig(BaseModel):  # REQ-1576
+class Microsoft365MailConfig(HoldsSecrets):  # REQ-1576
     """Microsoft 365 through Graph ``sendMail``, for a tenant whose mail already leaves through
     Exchange Online. ``sender`` is the mailbox the message is sent AS -- Graph sends on behalf of
     a named user or shared mailbox, so there is no such thing as a tenant-wide from address."""
@@ -3800,7 +3868,7 @@ _CATALOG_CONNECTION_FIELDS = (
 )
 
 
-class MetadataExportTarget(BaseModel):  # REQ-1068, REQ-2118, REQ-2122, REQ-2247
+class MetadataExportTarget(HoldsSecrets):  # REQ-1068, REQ-2118, REQ-2122, REQ-2247
     """What an export provider is built from: one data catalog's connection with its export
     settings (REQ-2247). Never stored: :meth:`CatalogConnection.export_target` builds it from the
     stored entry.
@@ -3919,7 +3987,7 @@ class SyncDirectionOff(ValueError):  # REQ-2247
     hand."""
 
 
-class CatalogConnection(BaseModel):  # REQ-2122, REQ-2247
+class CatalogConnection(HoldsSecrets):  # REQ-2122, REQ-2247
     """One entry of the Syncing page: an outside system kept in sync with Provisa.
 
     type: ``data_catalog`` (a catalog reached through its provider's adapter), ``ontology`` or
@@ -4386,12 +4454,16 @@ class ControlPlaneNotPostgresql(ValueError):
 
 def _postgresql_control_plane(setting: str, url: str) -> str:
     """``url`` when it names PostgreSQL, else :class:`ControlPlaneNotPostgresql` naming the setting
-    and the backend it named."""
+    and the backend it named. Its login is the server's own: matched in every org's text, for good
+    (REQ-2087)."""
     from sqlalchemy.engine import make_url
+
+    from provisa.security.redaction import note_platform_address
 
     backend = make_url(url).get_backend_name()
     if backend != "postgresql":
         raise ControlPlaneNotPostgresql(setting, backend)
+    note_platform_address("database_login", url)
     return url
 
 
@@ -4891,10 +4963,10 @@ class ProvisaConfig(BaseModel):
 
     @model_validator(mode="after")
     def _products_list_members_of_their_domain(self) -> "ProvisaConfig":
-        # REQ-1634: a member joins only products of its own domain. A product listing a table or
-        # command this configuration declares in another domain is refused as it is read; one the
-        # configuration does not declare is held to the same rule where the members are stored
-        # (data_product.set_members).
+        # REQ-1634: a member joins only products of its own domain, and its name is read there. A
+        # product listing a table or command this configuration declares only in another domain is
+        # refused as it is read; one the configuration does not declare is held to the same rule
+        # where the members are stored (data_product.set_members).
         tables: dict[str, list[Table]] = {}
         for t in self.tables:
             tables.setdefault(t.alias or t.table_name, []).append(t)
@@ -4902,7 +4974,8 @@ class ProvisaConfig(BaseModel):
         commands = {f.name: f for f in self.functions}
         for product in self.data_products:
             for name in product.tables:
-                for t in tables.get(name, []):
+                named = tables.get(name, [])
+                for t in named_in_domain(named, product.domain_id, lambda t: t.domain_id):
                     if t.domain_id and t.domain_id != product.domain_id:
                         raise ValueError(
                             f"data product {product.id!r} lists table {name!r}, which is in domain "

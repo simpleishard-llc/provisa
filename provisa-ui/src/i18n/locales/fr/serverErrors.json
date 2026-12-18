@@ -141,6 +141,7 @@
       "unknown_command": "Commande « {{name}} » inconnue",
       "write_not_admitted": "Le rôle '{{role}}' ne peut pas effectuer cette écriture : une écriture exige le droit d'écriture, l'accès en écriture à chaque colonne écrite et des lignes admises par le filtre de lignes du rôle.",
       "write_not_supported": "'{{table}}' n'accepte pas {{operation}} : sa source ne peut pas l'exécuter",
+      "source_being_rebuilt": "La source '{{source}}' a changé et le modèle est en cours de reconstruction avec elle : réessayez dans un instant",
       "source_unbound": "La source '{{source}}' n'a pas de connexion dans l'environnement '{{env}}' : liez-la ou recopiez-la depuis l'environnement parent",
       "system_catalog_unavailable": "Le catalogue '{{catalog}}' du moteur est en cours d'enregistrement. Réessayez dans un instant.",
       "domain_not_accessible": "Le rôle '{{role_id}}' n'a pas accès au domaine '{{domain}}'",
@@ -170,11 +171,10 @@
       "parameter_not_written": "La relation {{relationship}} est jointe sur le paramètre {{parameter}}, qu'une instruction lie à une valeur et n'écrit jamais. Une écriture ne crée pas {{relationship}}.",
       "table_is_withdrawn": "{{table}} est retirée : hors production jusqu'à sa remise en service",
       "view_awaits_rule_rebuild": "La vue {{view}} est en cours de reconstruction suite à une modification des règles de ligne sur ses entrées. Ce rôle pourra la lire une fois cette construction publiée.",
+      "view_being_rebuilt": "La vue {{view}} est en cours de reconstruction : elle, ou une vue qu'elle lit, a été redéfinie depuis la construction de ses lignes. Elle pourra être lue une fois cette reconstruction terminée.",
       "parameter_required": "La table '{{table}}' exige le ou les paramètres {{parameters}} : donnez une valeur à chacun (une condition WHERE sur sa colonne en SQL, un argument en GraphQL).",
       "parameter_wrong_type": "Le paramètre {{parameter}} prend une valeur de type {{type}} ; '{{value}}' n'en est pas une.",
-      "statement_failed": "L'instruction a échoué dans le serveur ({{kind}}) : {{error}}",
-      "source_being_rebuilt": "La source '{{source}}' a changé et le modèle est en cours de reconstruction avec elle : réessayez dans un instant",
-      "view_being_rebuilt": "La vue {{view}} est en cours de reconstruction : elle, ou une vue qu'elle lit, a été redéfinie depuis la construction de ses lignes. Elle pourra être lue une fois cette reconstruction terminée."
+      "statement_failed": "L'instruction a échoué dans le serveur ({{kind}}) : {{error}}"
     },
     "discovery": {
       "adapter_missing_discover_schema": "L'adaptateur pour « {{source_type}} » n'implémente pas discover_schema",
@@ -586,8 +586,6 @@
       "version_stale_unread": "La table '{{table}}' n'a pas été enregistrée : quelqu'un l'a modifiée après que vous l'avez ouverte, dans des paramètres que vous ne pouvez pas lire. Refaites votre modification sur la table telle qu'elle est maintenant.",
       "table_state_from_function": "La table '{{table}}' est dérivée de la fonction '{{name}}' et en a l'état de publication : elle n'est ni retirée ni remise en service seule",
       "table_region_from_function": "La table '{{table}}' est dérivée de la fonction '{{name}}' et a sa région : elle n'est pas déplacée seule vers une autre région",
-      "name_reserved_prefix": "Le nom '{{table}}' est réservé : les noms commençant par _provisa_ appartiennent à Provisa. Utilisez un autre nom.",
-      "source_column_reserved_prefix": "Le nom '{{table}}' est réservé : les noms commençant par _provisa_ appartiennent à Provisa. Pour enregistrer une colonne source de ce nom, donnez un alias à la colonne.",
       "table_name_reserved": "Le nom de table '{{table}}' est réservé : les commandes d'un domaine sont servies sous 'commands'. Enregistrez la table sous un autre nom ou alias.",
       "domain_stewards_saved": "Intendants du domaine '{{domain}}' enregistrés",
       "table_has_dependents": "La table '{{name}}' est encore lue ou référencée par d'autres objets : retirez-les ou modifiez-les d'abord",
@@ -595,14 +593,17 @@
       "table_not_in_graphql": "{{table}} n'est exposée dans le schéma GraphQL compilé d'aucun rôle",
       "table_not_in_cypher": "{{table}} n'est pas exposée dans le schéma de graphe Cypher compilé",
       "relationship_column_not_registered": "La relation « {{relationship}} » joint sur une colonne non enregistrée dans la table « {{table}} » : {{columns}}. Enregistrez d'abord la colonne dans la table.",
+      "key_column_unsized": "La table « {{table}} » a une clé sur une colonne numérique sans précision ni échelle : {{columns}}. Donnez une taille à la colonne.",
+      "numeric_size_invalid": "La colonne {{table}}.{{column}} est déclarée « {{declared}} », une taille impossible pour une colonne numérique : la précision va de 1 à 76 et l'échelle de 0 à la précision.",
       "role_request_approved": "Rôle {{role}} approuvé pour {{user}}",
       "column_request_approved": "Lecture accordée à {{roles}} dans {{domain}}",
       "relationship_same_entity_unpaired": "La relation '{{relationship}}' ne peut pas être marquée comme même entité : ses colonnes sont appariées dans l'ordre, et {{source_columns}} de {{source}} et {{target_columns}} de {{target}} ne comptent pas le même nombre de colonnes",
-      "key_column_unsized": "La table « {{table}} » a une clé sur une colonne numérique sans précision ni échelle : {{columns}}. Donnez une taille à la colonne.",
-      "numeric_size_invalid": "La colonne {{table}}.{{column}} est déclarée « {{declared}} », une taille impossible pour une colonne numérique : la précision va de 1 à 76 et l'échelle de 0 à la précision.",
       "declared_size_missing": "Colonne '{{column}}' : déclarer sa taille exige un type numérique avec une précision et une échelle",
+      "source_setting_null": "{{setting}} ne peut pas être null : omettez-le pour conserver la valeur de la source",
       "registration_tag": "Colonne {{column}} : un enregistrement ne pose que natural_language et nl_timestamp sur une colonne. Enregistrez la table, puis posez '{{tag}}'.",
-      "tags_at_registration": "Colonne {{column}} : les étiquettes sont posées à l'enregistrement d'une table. Sur une table enregistrée, posez ou retirez plutôt l'étiquette."
+      "tags_at_registration": "Colonne {{column}} : les étiquettes sont posées à l'enregistrement d'une table. Sur une table enregistrée, posez ou retirez plutôt l'étiquette.",
+      "name_reserved_prefix": "Le nom '{{table}}' est réservé : les noms commençant par _provisa_ appartiennent à Provisa. Utilisez un autre nom.",
+      "source_column_reserved_prefix": "Le nom '{{table}}' est réservé : les noms commençant par _provisa_ appartiennent à Provisa. Pour enregistrer une colonne source de ce nom, donnez un alias à la colonne."
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",
@@ -610,7 +611,7 @@
       "name_refused": "{{name}} n'est pas un nom situé dans les secrets de cette organisation dans {{service}} : un nom est relatif à l'organisation et ne peut pas en sortir",
       "name_too_long": "{{name}} est un nom trop long : avec le préfixe de cette organisation il compte {{length}} caractères, et {{service}} en accepte au plus {{limit}}",
       "org_not_found": "Organisation « {{org_id}} » introuvable",
-      "still_referenced": "{{secret}} est encore nommé par {{count}} valeur(s) stockée(s) dans cette organisation. Modifiez ou retirez chacune, puis supprimez-le de nouveau."
+      "still_referenced": "{{name}} est encore nommé par {{count}} valeur(s) stockée(s) dans cette organisation. Modifiez ou retirez chacune, puis supprimez-le de nouveau."
     },
     "security": {
       "unknown_mode": "mode de sécurité « {{mode}} » inconnu",
@@ -642,7 +643,9 @@
       "federation_role_unknown": "Le rôle de fédération '{{role}}' n'est pas un rôle de cette organisation",
       "columns_unknown_key": "Pas un paramètre de colonnes : {{fields}}",
       "default_read_roles_invalid": "Les rôles de lecture par défaut doivent être une liste d'identifiants de rôle",
-      "default_read_roles_unknown": "Pas un rôle de cette organisation : {{roles}}"
+      "default_read_roles_unknown": "Pas un rôle de cette organisation : {{roles}}",
+      "approval_hook_remember": "Les approbations mémorisées ({{field}}) acceptent 0 (désactivé) ou un nombre de secondes de 1 à 60.",
+      "approval_hook_not_configured": "Aucun hook d'approbation n'est configuré (auth.approval_hook) : il n'y a donc aucune approbation à mémoriser."
     },
     "setup": {
       "admin_credentials_required": "admin_username et admin_password requis",
@@ -1109,6 +1112,34 @@
       "run_started": "L'embedding de {{column}} a été lancé",
       "was_paused": "L'embedding de {{column}} a été mis en pause",
       "was_resumed": "L'embedding de {{column}} a été repris"
+    },
+    "entity": {
+      "library_table_source": "La table {{table}} est une table de bibliothèque, la colonne {{column}} ne peut donc pas être une source d'entité : elle ne contient aucun enregistrement du terme.",
+      "library_grounding_only": "Le terme {{term}} n'est ancré que dans des tables de bibliothèque ({{tables}}) : elles ne contiennent aucun enregistrement de ce terme, il ne peut donc pas être une entité. Ancrez-le d'abord à une table qui contient ses enregistrements."
+    },
+    "channel": {
+      "already_invited": "{{invitee}} a déjà une invitation à #{{channel}}",
+      "already_member": "{{invitee}} est déjà membre de #{{channel}}",
+      "archived": "#{{channel}} est archivé et en lecture seule",
+      "invitation_not_found": "Vous n'avez aucune invitation de canal en attente {{invitation}}",
+      "invitee_not_in_org": "{{invitee}} n'appartient pas à cette organisation : un canal n'invite que les personnes de sa propre organisation",
+      "name_invalid": "Ce n'est pas un nom de canal : {{name}}. Utilisez des minuscules, des chiffres, '-' et '_'",
+      "name_taken": "#{{channel}} existe déjà",
+      "not_a_member": "{{member}} n'est pas membre de #{{channel}}",
+      "not_found": "Il n'existe aucun canal #{{channel}}",
+      "owner_cannot_be_removed": "Le propriétaire de #{{channel}} quitte le canal au lieu de se retirer lui-même",
+      "owner_only": "Seul le propriétaire de #{{channel}} peut faire cela",
+      "parameter_invalid": "Un paramètre d'une publication est une chaîne, un nombre, un booléen ou null",
+      "question_required": "Une publication indique ce qu'elle demande",
+      "read_only": "#{{channel}} est en lecture seule : son propriétaire l'a quitté et un administrateur doit désigner un nouveau propriétaire",
+      "role_required": "Indiquez le rôle sous lequel lire les publications",
+      "sign_in_required": "Connectez-vous pour utiliser les canaux",
+      "statement_required": "Une publication contient l'instruction qu'elle a exécutée"
+    },
+    "reference_library": {
+      "collection_in_use": "Le dossier ou dépôt {{collection}} est utilisé par {{names}}",
+      "collection_not_found": "La bibliothèque de référence ne contient aucun dossier ni dépôt {{collection}}",
+      "scan_running": "{{title}} est en cours d'analyse ; relancez l'analyse une fois celle-ci terminée"
     }
   }
 }

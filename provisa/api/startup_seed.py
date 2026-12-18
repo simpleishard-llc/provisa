@@ -872,6 +872,11 @@ async def _init_control_planes(
     # (app._bind_region_stores, which starts the listening there); without, it is bound here.
     if state.tenant_db is not None:
         graph_session_cache.listen(state.tenant_db)
+    # REQ-2087: every logging handler configured so far (stdout, uvicorn's) redacts what it writes,
+    # from before the first connection to the platform control plane.
+    from provisa.observability.redaction_otel import install_on_every_handler
+
+    install_on_every_handler()
     state.admin_db = await bring_up_platform(
         _plane_engine(
             "platform",
@@ -894,13 +899,10 @@ async def _init_control_planes(
     from provisa.core import deployment_settings
 
     deployment_settings.bind(state.admin_db)
-    # REQ-2087: the deployment's redaction rules, from the plane just bound; and every logging
-    # handler configured so far (stdout, uvicorn's) redacts what it writes.
+    # REQ-2087: the deployment's redaction rules, from the plane just bound.
     from provisa.api.redaction_load import load_deployment_rules
-    from provisa.observability.redaction_otel import install_on_every_handler
 
     await load_deployment_rules()
-    install_on_every_handler()
     # REQ-1524: every environment's position and drift are rows of the platform plane, so from
     # here a model change is committed to its environment's branch.
     from provisa.core import model_change
@@ -1377,13 +1379,13 @@ async def _resolve_pk_from_sources() -> None:
 
 async def _track_config_foreign_keys(config: Any) -> int:  # REQ-2400
     """Relationships for the foreign keys between the tables a configuration declares, as
-    registering those tables in the admin UI creates them (``auto_register_fk_relationships``):
+    registering those tables in the admin UI creates them (``register_fk_relationships``):
     both directions of each key whose two tables are registered, many-to-one from the key's side
     and one-to-many back, with no step to accept them. Run once the configuration is applied and
     its sources' pools are built, since the keys are read from each source's own catalog. Off
     with the ``relationships.auto_track_fk`` setting. Returns how many were created."""
     from provisa.core import deployment_settings
-    from provisa.discovery.fk_introspect import auto_register_fk_relationships
+    from provisa.discovery.fk_introspect import ForeignKeyReads, register_fk_relationships
 
     if not deployment_settings.auto_track_fk():
         return 0
@@ -1392,6 +1394,8 @@ async def _track_config_foreign_keys(config: Any) -> int:  # REQ-2400
     v2_style = config.naming.hasura_v2_relationship_style
     _startup_log = logging.getLogger("uvicorn.error")
     created = 0
+    # Each table's keys are read from its source once this start, not once per table (#428).
+    foreign_keys = ForeignKeyReads()
     async with state.model_db.acquire() as conn:
         for tbl in config.tables:
             # A source with no pool here (one never contacted, REQ-2031, or read through a bundled
@@ -1400,13 +1404,14 @@ async def _track_config_foreign_keys(config: Any) -> int:  # REQ-2400
                 continue
             try:
                 async with conn.transaction():
-                    created += await auto_register_fk_relationships(
+                    created += await register_fk_relationships(
                         state.source_pools,
                         source_types[tbl.source_id],
                         tbl.source_id,
                         tbl.schema_name,
                         tbl.table_name,
                         conn,
+                        foreign_keys,
                         hasura_v2_relationship_style=v2_style,
                     )
             except Exception:

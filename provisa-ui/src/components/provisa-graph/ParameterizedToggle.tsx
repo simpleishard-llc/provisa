@@ -12,8 +12,7 @@
 // parameterized tables checkbox, beside its hop control, and how many tables it left out, so
 // nothing is silently missing.
 
-import { Checkbox, Group, Text } from "@mantine/core";
-import { useTranslation } from "react-i18next";
+import { IncludeToggle } from "./IncludeToggle";
 
 export function ParameterizedToggle({
   testId,
@@ -27,21 +26,15 @@ export function ParameterizedToggle({
   /** How many parameterized tables the graph left out. */
   hidden: number;
 }) {
-  const { t } = useTranslation();
   return (
-    <Group gap="xs" h={30} align="center" wrap="nowrap">
-      <Checkbox
-        size="xs"
-        label={t("provisaGraph.includeParameterized")}
-        checked={include}
-        onChange={(e) => onChange(e.currentTarget.checked)}
-        data-testid={`${testId}-include-parameterized`}
-      />
-      {!include && hidden > 0 && (
-        <Text size="xs" c="dimmed" data-testid={`${testId}-parameterized-hidden`}>
-          {t("provisaGraph.parameterizedHidden", { n: hidden })}
-        </Text>
-      )}
-    </Group>
+    <IncludeToggle
+      testId={testId}
+      what="parameterized"
+      label="provisaGraph.includeParameterized"
+      hiddenLabel="provisaGraph.parameterizedHidden"
+      include={include}
+      onChange={onChange}
+      hidden={hidden}
+    />
   );
 }

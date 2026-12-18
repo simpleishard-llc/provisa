@@ -35,6 +35,8 @@
     "citationsLabel": "Citação",
     "neededForCoverage": "Obrigatória",
     "definitionLabel": "Fonte da definição",
-    "definitionDesc": "O documento e a seção que definem esta tag. Uma citação para uma atribuição vai nessa atribuição."
+    "definitionDesc": "O documento e a seção que definem esta tag. Uma citação para uma atribuição vai nessa atribuição.",
+    "definedLoading": "Carregando as seções que o definem…",
+    "definedNone": "Nenhuma seção de documento o define ainda"
   }
 }

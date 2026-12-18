@@ -141,6 +141,7 @@
       "unknown_command": "Onbekende opdracht '{{name}}'",
       "write_not_admitted": "De rol '{{role}}' mag deze schrijfbewerking niet uitvoeren: een schrijfbewerking vereist het schrijfrecht, schrijftoegang tot elke kolom die wordt geschreven en rijen die het rijfilter van de rol toelaat.",
       "write_not_supported": "'{{table}}' accepteert geen {{operation}}: de bron kan het niet uitvoeren",
+      "source_being_rebuilt": "Bron '{{source}}' is gewijzigd en het model wordt ermee opnieuw opgebouwd: probeer het zo meteen opnieuw",
       "source_unbound": "Bron '{{source}}' heeft geen verbinding in omgeving '{{env}}': bind deze of kopieer deze opnieuw vanuit de bovenliggende omgeving",
       "system_catalog_unavailable": "De catalogus '{{catalog}}' van de engine wordt geregistreerd. Probeer het zo opnieuw.",
       "domain_not_accessible": "Rol '{{role_id}}' heeft geen toegang tot domein '{{domain}}'",
@@ -170,11 +171,10 @@
       "parameter_not_written": "De relatie {{relationship}} koppelt op de parameter {{parameter}}, die een statement aan een waarde bindt en nooit schrijft. Een schrijfactie maakt {{relationship}} niet aan.",
       "table_is_withdrawn": "{{table}} is teruggetrokken: buiten productie tot hij wordt teruggezet",
       "view_awaits_rule_rebuild": "De view {{view}} wordt opnieuw opgebouwd vanwege een wijziging in de rijregels op de invoer. Deze rol kan hem lezen zodra die build is gepubliceerd.",
+      "view_being_rebuilt": "De view {{view}} wordt opnieuw opgebouwd: deze, of een view die hij leest, is opnieuw gedefinieerd sinds de rijen zijn gebouwd. Hij kan worden gelezen zodra die build klaar is.",
       "parameter_required": "Tabel '{{table}}' vereist de parameter(s) {{parameters}}: geef elk een waarde (een WHERE-voorwaarde op de kolom in SQL, een argument in GraphQL).",
       "parameter_wrong_type": "De parameter {{parameter}} neemt een waarde van type {{type}}; '{{value}}' is dat niet.",
-      "statement_failed": "De instructie is mislukt binnen de server ({{kind}}): {{error}}",
-      "source_being_rebuilt": "Bron '{{source}}' is gewijzigd en het model wordt ermee opnieuw opgebouwd: probeer het zo meteen opnieuw",
-      "view_being_rebuilt": "De view {{view}} wordt opnieuw opgebouwd: deze, of een view die hij leest, is opnieuw gedefinieerd sinds de rijen zijn gebouwd. Hij kan worden gelezen zodra die build klaar is."
+      "statement_failed": "De instructie is mislukt binnen de server ({{kind}}): {{error}}"
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter voor '{{source_type}}' implementeert discover_schema niet",
@@ -586,8 +586,6 @@
       "version_stale_unread": "Tabel '{{table}}' is niet opgeslagen: iemand heeft haar gewijzigd nadat u haar had geopend, in instellingen die u niet kunt lezen. Breng uw wijziging opnieuw aan op de tabel zoals die nu is.",
       "table_state_from_function": "Tabel '{{table}}' is afgeleid van de functie '{{name}}' en heeft haar releasestatus: ze wordt niet op zichzelf teruggetrokken of teruggezet",
       "table_region_from_function": "De tabel '{{table}}' is afgeleid van de functie '{{name}}' en heeft haar regio: ze wordt niet op zichzelf naar een andere regio verplaatst",
-      "name_reserved_prefix": "De naam '{{table}}' is gereserveerd: namen die met _provisa_ beginnen zijn van Provisa zelf. Gebruik een andere naam.",
-      "source_column_reserved_prefix": "De naam '{{table}}' is gereserveerd: namen die met _provisa_ beginnen zijn van Provisa zelf. Geef de kolom een alias om een bronkolom met die naam te registreren.",
       "table_name_reserved": "De tabelnaam '{{table}}' is gereserveerd: de commando's van een domein worden onder 'commands' aangeboden. Registreer de tabel onder een andere naam of alias.",
       "domain_stewards_saved": "Stewards van domein '{{domain}}' opgeslagen",
       "table_has_dependents": "Tabel '{{name}}' wordt nog gelezen of genoemd door andere objecten: trek ze eerst in of wijzig ze",
@@ -595,14 +593,17 @@
       "table_not_in_graphql": "{{table}} is in het gecompileerde GraphQL-schema van geen enkele rol beschikbaar",
       "table_not_in_cypher": "{{table}} is niet beschikbaar in het gecompileerde Cypher-grafenschema",
       "relationship_column_not_registered": "De relatie '{{relationship}}' koppelt op een kolom die niet is geregistreerd in tabel '{{table}}': {{columns}}. Registreer eerst de kolom in de tabel.",
+      "key_column_unsized": "Tabel '{{table}}' heeft een sleutel op een numerieke kolom zonder precisie en schaal: {{columns}}. Geef de kolom een grootte.",
+      "numeric_size_invalid": "Kolom {{table}}.{{column}} is gedeclareerd als '{{declared}}', een grootte die een numerieke kolom niet kan hebben: de precisie is 1 tot en met 76 en de schaal 0 tot en met de precisie.",
       "role_request_approved": "Rol {{role}} goedgekeurd voor {{user}}",
       "column_request_approved": "Leestoegang verleend aan {{roles}} in {{domain}}",
       "relationship_same_entity_unpaired": "Relatie '{{relationship}}' kan niet als dezelfde entiteit worden gemarkeerd: de kolommen worden op volgorde gekoppeld, en {{source_columns}} van {{source}} en {{target_columns}} van {{target}} zijn niet evenveel kolommen",
-      "key_column_unsized": "Tabel '{{table}}' heeft een sleutel op een numerieke kolom zonder precisie en schaal: {{columns}}. Geef de kolom een grootte.",
-      "numeric_size_invalid": "Kolom {{table}}.{{column}} is gedeclareerd als '{{declared}}', een grootte die een numerieke kolom niet kan hebben: de precisie is 1 tot en met 76 en de schaal 0 tot en met de precisie.",
       "declared_size_missing": "Kolom '{{column}}': om de grootte te declareren is een numeriek type met precisie en schaal nodig",
+      "source_setting_null": "{{setting}} kan niet null zijn: laat het weg om de waarde van de bron te behouden",
       "registration_tag": "Kolom {{column}}: een registratie zet alleen natural_language en nl_timestamp op een kolom. Registreer de tabel en zet daarna '{{tag}}' erop.",
-      "tags_at_registration": "Kolom {{column}}: tags worden gezet wanneer een tabel wordt geregistreerd. Zet of verwijder bij een geregistreerde tabel de tag zelf."
+      "tags_at_registration": "Kolom {{column}}: tags worden gezet wanneer een tabel wordt geregistreerd. Zet of verwijder bij een geregistreerde tabel de tag zelf.",
+      "name_reserved_prefix": "De naam '{{table}}' is gereserveerd: namen die met _provisa_ beginnen zijn van Provisa zelf. Gebruik een andere naam.",
+      "source_column_reserved_prefix": "De naam '{{table}}' is gereserveerd: namen die met _provisa_ beginnen zijn van Provisa zelf. Geef de kolom een alias om een bronkolom met die naam te registreren."
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",
@@ -610,7 +611,7 @@
       "name_refused": "{{name}} is geen naam binnen de secrets van deze organisatie in {{service}}: een naam is relatief ten opzichte van de organisatie en kan deze niet verlaten",
       "name_too_long": "{{name}} is een te lange naam: met het voorvoegsel van deze organisatie telt deze {{length}} tekens, en {{service}} accepteert er hoogstens {{limit}}",
       "org_not_found": "Organisatie '{{org_id}}' niet gevonden",
-      "still_referenced": "{{secret}} wordt nog genoemd door {{count}} opgeslagen waarde(n) in deze organisatie. Wijzig of verwijder elk daarvan en verwijder het daarna opnieuw."
+      "still_referenced": "{{name}} wordt nog genoemd door {{count}} opgeslagen waarde(n) in deze organisatie. Wijzig of verwijder elk daarvan en verwijder het daarna opnieuw."
     },
     "security": {
       "unknown_mode": "onbekende beveiligingsmodus '{{mode}}'",
@@ -642,7 +643,9 @@
       "federation_role_unknown": "De federatierol '{{role}}' is geen rol van deze organisatie",
       "columns_unknown_key": "Geen kolominstelling: {{fields}}",
       "default_read_roles_invalid": "Standaard leesrollen moeten een lijst van rol-id's zijn",
-      "default_read_roles_unknown": "Geen rol van deze organisatie: {{roles}}"
+      "default_read_roles_unknown": "Geen rol van deze organisatie: {{roles}}",
+      "approval_hook_remember": "Onthouden goedkeuringen ({{field}}) nemen 0 (uit) of een aantal seconden van 1 tot 60.",
+      "approval_hook_not_configured": "Er is geen goedkeuringshook geconfigureerd (auth.approval_hook), dus er zijn geen goedkeuringen om te onthouden."
     },
     "setup": {
       "admin_credentials_required": "admin_username en admin_password vereist",
@@ -1109,6 +1112,34 @@
       "run_started": "De embedding van {{column}} is gestart",
       "was_paused": "De embedding van {{column}} is gepauzeerd",
       "was_resumed": "De embedding van {{column}} is hervat"
+    },
+    "entity": {
+      "library_table_source": "Tabel {{table}} is een bibliotheektabel, dus kolom {{column}} kan geen entiteitsbron zijn: deze bevat geen records van de term.",
+      "library_grounding_only": "Term {{term}} is alleen verankerd in bibliotheektabellen ({{tables}}): die bevatten geen records ervan, dus het kan geen entiteit zijn. Veranker het eerst aan een tabel die de records bevat."
+    },
+    "channel": {
+      "already_invited": "{{invitee}} heeft al een uitnodiging voor #{{channel}}",
+      "already_member": "{{invitee}} is al lid van #{{channel}}",
+      "archived": "#{{channel}} is gearchiveerd en alleen-lezen",
+      "invitation_not_found": "U hebt geen openstaande kanaaluitnodiging {{invitation}}",
+      "invitee_not_in_org": "{{invitee}} hoort niet bij deze organisatie: een kanaal nodigt alleen mensen van de eigen organisatie uit",
+      "name_invalid": "Geen kanaalnaam: {{name}}. Gebruik kleine letters, cijfers, '-' en '_'",
+      "name_taken": "#{{channel}} bestaat al",
+      "not_a_member": "{{member}} is geen lid van #{{channel}}",
+      "not_found": "Er is geen kanaal #{{channel}}",
+      "owner_cannot_be_removed": "De eigenaar van #{{channel}} verlaat het kanaal in plaats van zichzelf te verwijderen",
+      "owner_only": "Alleen de eigenaar van #{{channel}} mag dit doen",
+      "parameter_invalid": "Een parameter van een bericht is een tekenreeks, getal, boolean of null",
+      "question_required": "Een bericht zegt wat het vraagt",
+      "read_only": "#{{channel}} is alleen-lezen: de eigenaar is vertrokken en een beheerder moet een nieuwe eigenaar aanwijzen",
+      "role_required": "Geef de rol op waarmee de berichten worden gelezen",
+      "sign_in_required": "Meld u aan om kanalen te gebruiken",
+      "statement_required": "Een bericht bevat de instructie die het heeft uitgevoerd"
+    },
+    "reference_library": {
+      "collection_in_use": "Map of repository {{collection}} wordt gebruikt door {{names}}",
+      "collection_not_found": "De referentiebibliotheek bevat geen map of repository {{collection}}",
+      "scan_running": "{{title}} wordt nu gescand; scan het opnieuw zodra die scan is afgelopen"
     }
   }
 }

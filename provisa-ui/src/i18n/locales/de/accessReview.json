@@ -1,7 +1,7 @@
 {
   "accessReview": {
     "heading": "Zugriffsprüfung",
-    "help": "Jede Prüfung listet die Rollenzuweisung jedes Mitglieds mit ihren Berechtigungen und der letzten Nutzung auf, gruppiert nach Domäne. Der Eigentümer jeder Domäne bestätigt oder widerruft jede Zeile und begründet es. Ein Widerruf entfernt die Zuweisung sofort.",
+    "help": "Jede Prüfung listet die Rollenzuweisung jedes Mitglieds mit ihren Berechtigungen und der letzten Nutzung auf, gruppiert nach Domäne. Der Eigentümer jeder Domäne bestätigt oder widerruft jede Zeile und begründet es. Ein Widerruf wird sofort erfasst und gilt für neue Anfragen innerhalb von 5 Sekunden.",
     "scheduleLabel": "Prüfungsplan",
     "scheduleHint": "Cron in UTC: Minute Stunde Tag Monat Wochentag. Leer: keine geplante Prüfung.",
     "scheduleSaved": "Prüfungsplan gespeichert",
@@ -34,7 +34,7 @@
     "revoke": "Widerrufen",
     "prompt": {
       "confirmed": "Die Rolle {{role}} von {{member}} in {{domain}} bestätigen.",
-      "revoked": "Die Rolle {{role}} von {{member}} in {{domain}} widerrufen. Sie wird sofort entfernt."
+      "revoked": "Die Rolle {{role}} von {{member}} in {{domain}} widerrufen. Er wird sofort erfasst und gilt für neue Anfragen innerhalb von 5 Sekunden."
     },
     "reasonLabel": "Begründung",
     "reasonHint": "Warum Sie diesen Zugriff bestätigen oder widerrufen. Sie wird mit Ihrer Entscheidung festgehalten.",

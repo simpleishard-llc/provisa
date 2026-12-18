@@ -75,58 +75,145 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def _merge_fragment(base: dict, fragment: dict, fragment_path: Path) -> None:  # REQ-1669
+def _merge_fragment(
+    base: dict, fragment: dict, fragment_path: Path, overrides: frozenset[str]
+) -> None:  # REQ-1669
     """Merge an included fragment into ``base`` in place.
 
     List-valued sections (sources, tables, domains, relationships, roles, …) append — the fragment's
     entries follow the including file's. A scalar or mapping key the including file does not set is
-    taken from the fragment; one both set to different values is a conflict and the load fails —
-    a fragment never silently overrides the file that included it.
+    taken from the fragment. A key in ``overrides`` — the including file's own non-list keys — keeps
+    the including file's value (REQ-1669, amended 2026-12-17). Two fragments setting one key to
+    different values is a conflict and the load fails.
     """
     for key, value in fragment.items():
         if key not in base:
             base[key] = value
         elif isinstance(base[key], list) and isinstance(value, list):
             base[key] = base[key] + value
+        elif key in overrides:
+            continue
         elif base[key] != value:
             raise ValueError(
-                f"config include {fragment_path}: key {key!r} conflicts with the including file; "
+                f"config include {fragment_path}: key {key!r} conflicts with another include; "
                 "only list sections merge"
             )
 
 
-def read_config_with_includes(
-    path: str | Path, _seen: frozenset[Path] = frozenset()
-) -> dict:  # REQ-1669
-    """Read a YAML config and splice in its ``includes:`` fragments, recursively.
+def own_overrides(raw: dict) -> frozenset[str]:  # REQ-1669
+    """The keys an including file overrides its fragments on: its own top-level non-list keys."""
+    return frozenset(k for k, v in raw.items() if k != "includes" and not isinstance(v, list))
 
-    Paths resolve relative to the including file. A file that includes itself (directly or through
-    another fragment) is refused. The ``includes`` key never survives into the returned dict.
-    """
-    file_path = Path(path).resolve()
-    if file_path in _seen:
-        raise ValueError(f"config include cycle at {file_path}")
-    if not _seen:
-        from provisa.core.config_location import note_config_changed
 
-        # A config file is being (re)loaded — startup, a rebuild: parsed copies held in memory
-        # (the request path's platform config) are replaced at their next use.
-        note_config_changed()
+def _read_mapping(file_path: Path) -> dict:
     with open(file_path, encoding="utf-8") as f:
         raw = yaml.safe_load(f) or {}
     if not isinstance(raw, dict):
         raise ValueError(f"config {file_path}: top level must be a mapping")
-    includes = raw.pop("includes", None) or []
+    return raw
+
+
+def _include_paths(raw: dict, file_path: Path) -> list[Path]:
+    """The fragment paths ``raw``'s ``includes:`` names, resolved relative to ``file_path``."""
+    includes = raw.get("includes") or []
     if not isinstance(includes, list) or not all(isinstance(i, str) for i in includes):
         raise ValueError(f"config {file_path}: includes must be a list of paths")
-    for inc in includes:
-        inc_path = Path(inc)
-        if not inc_path.is_absolute():
-            inc_path = file_path.parent / inc_path
-        fragment = read_config_with_includes(inc_path, _seen | {file_path})
-        _merge_fragment(raw, fragment, inc_path)
-    if not _seen:
-        commit_time_columns(views_as_tables(raw))
+    return [Path(i) if Path(i).is_absolute() else file_path.parent / i for i in includes]
+
+
+def _fragments_given(
+    file_path: Path, includes: list[Path], seen: frozenset[Path], read: list[Path] | None
+) -> dict:
+    """What the fragments ``includes`` give, spliced in order, before the including file's own."""
+    given: dict = {}
+    for inc_path in includes:
+        fragment = read_config_spliced(inc_path, seen | {file_path}, read)
+        _merge_fragment(given, fragment, inc_path, frozenset())
+    return given
+
+
+def read_config_spliced(
+    path: str | Path, _seen: frozenset[Path] = frozenset(), read: list[Path] | None = None
+) -> dict:  # REQ-1669
+    """Read a YAML config and splice in its ``includes:`` fragments, recursively: the file as the
+    start reads it, with nothing else done to it.
+
+    Paths resolve relative to the including file. A file that includes itself (directly or through
+    another fragment) is refused. The ``includes`` key never survives into the returned dict.
+    ``read``, when given, is appended every file read: the file and each fragment.
+    """
+    file_path = Path(path).resolve()
+    if file_path in _seen:
+        raise ValueError(f"config include cycle at {file_path}")
+    raw = _read_mapping(file_path)
+    if read is not None:
+        read.append(file_path)
+    includes = _include_paths(raw, file_path)
+    raw.pop("includes", None)
+    _merge_fragment(
+        raw,
+        _fragments_given(file_path, includes, _seen, read),
+        file_path,
+        own_overrides(raw),
+    )
+    return raw
+
+
+def included_config_to_write(path: Path, cfg: dict) -> dict:  # REQ-1669
+    """What a save of the spliced config ``cfg`` writes into ``path`` (amended 2026-12-17).
+
+    A file without ``includes:`` takes ``cfg`` whole. A file with ``includes:`` keeps it and holds
+    only the top-level sections whose value differs from what its fragments give; a fragment is
+    never edited. A list section a fragment gives cannot be changed or removed by a save, nor can
+    a section a fragment gives be removed: each is refused by name.
+    """
+    if not path.exists():
+        return cfg
+    file_path = path.resolve()
+    raw = _read_mapping(file_path)
+    includes = _include_paths(raw, file_path)
+    if not includes:
+        return cfg
+    given = _fragments_given(file_path, includes, frozenset(), None)
+    for key in given:
+        if key not in cfg:
+            raise ValueError(
+                f"config {file_path}: section {key!r} comes from an included file; "
+                "a save cannot remove it"
+            )
+    out: dict = {"includes": raw["includes"]}
+    for key, value in cfg.items():
+        if key == "includes":
+            continue
+        if key in given and (isinstance(given[key], list) or isinstance(value, list)):
+            own = raw.get(key)
+            spliced = (
+                (own if isinstance(own, list) else []) + given[key]
+                if isinstance(given[key], list)
+                else given[key]
+            )
+            if value != spliced:
+                raise ValueError(
+                    f"config {file_path}: list section {key!r} comes from an included file; "
+                    "a save cannot change it"
+                )
+            if key in raw:
+                out[key] = own
+        elif key not in given or value != given[key]:
+            out[key] = value
+    return out
+
+
+def read_config_with_includes(path: str | Path) -> dict:  # REQ-1669
+    """Load a config file (:func:`read_config_spliced`): parsed copies held in memory are
+    replaced at their next use, and its ``views:`` become tables."""
+    from provisa.core.config_location import note_config_changed
+
+    # A config file is being (re)loaded — startup, a rebuild: parsed copies held in memory
+    # (the request path's platform config) are replaced at their next use.
+    note_config_changed()
+    raw = read_config_spliced(path)
+    commit_time_columns(views_as_tables(raw))
     return raw
 
 
@@ -1185,12 +1272,20 @@ def _settle_table_names(engine: Any, config: ProvisaConfig) -> None:  # REQ-471
     if engine is None:
         return
     sources_by_id = {src.id: src for src in config.sources}
+    settled: dict[str, str] = {}
     for tbl in config.tables:
         src = sources_by_id.get(tbl.source_id)
         if src is None or _read_by_its_name(src.type.value):
             continue
         if not engine_attaches(engine, reach_type(src, engine)):
+            declared = f"{tbl.source_id}.{tbl.schema_name}.{tbl.table_name}"
             tbl.table_name = apply_sql_name(tbl.table_name)
+            settled[declared] = f"{tbl.source_id}.{tbl.schema_name}.{tbl.table_name}"
+    # A tag names its table as declared ("source.schema.table"): it follows the table to the
+    # name the table is registered under.
+    for ta in config.tag_assignments:
+        if ta.table_ref in settled:
+            ta.table_ref = settled[ta.table_ref]
 
 
 def _read_by_its_name(source_type: str) -> bool:  # REQ-1730
@@ -1260,15 +1355,15 @@ def config_foreign_keys(config: ProvisaConfig, tbl: Table) -> frozenset[str]:
     (:func:`provisa.core.repositories.relationship.foreign_key_end`). REQ-2141 (amended
     2026-12-08, VIEW CONCEPT AND EMPTIED TERMS): the table's first registration, which runs before
     the relationships are saved, tags none of them. A relationship reaches a table by its alias,
-    else its table name (:func:`declared_table_names`)."""
-    name = tbl.alias or tbl.table_name
+    else its table name, or as ``source.schema.table`` (:func:`declared_table_names`)."""
+    names = _names_of(tbl)
     out: set[str] = set()
     for rel in config.relationships:
         end = rel_repo.foreign_key_end(rel)
         if end is None:
             continue
         side, columns = end
-        if (rel.source_table_id if side == "source" else rel.target_table_id) == name:
+        if (rel.source_table_id if side == "source" else rel.target_table_id) in names:
             out.update(columns)
     return frozenset(out)
 
@@ -1338,6 +1433,32 @@ async def _place_in_control_plane(conn: "Connection", config: ProvisaConfig) -> 
         tbl.schema_name = active_org_schema(require_current_org(), "")
         if is_checker_source_type(stype):
             await ensure_relation(conn, tbl.table_name)
+
+
+async def registered_identities(  # REQ-2282
+    conn: "Connection", config: ProvisaConfig
+) -> frozenset[tuple[str, str, str]]:
+    """The tables the store holds of the sources ``config``'s tables name, each as (source,
+    schema, table). Read before an apply, it says which of the configuration's tables the apply
+    registers for the first time (:func:`first_registered`)."""
+    if not config.tables:
+        return frozenset()
+    t = registered_tables.c
+    rows = await conn.execute_core(
+        select(t.source_id, t.schema_name, t.table_name).where(
+            t.source_id.in_({tbl.source_id for tbl in config.tables})
+        )
+    )
+    return frozenset((r.source_id, r.schema_name, r.table_name) for r in rows.fetchall())
+
+
+def first_registered(  # REQ-2282
+    config: ProvisaConfig, held: frozenset[tuple[str, str, str]]
+) -> list[Table]:
+    """The tables an apply of ``config`` registered for the first time, in its order. ``held`` is
+    :func:`registered_identities` from before the apply; ``config`` is the one applied, whose
+    tables the apply has given the names they are registered under."""
+    return [t for t in config.tables if (t.source_id, t.schema_name, t.table_name) not in held]
 
 
 async def _rename_replaced_registrations(  # REQ-1919: DEMO ORGANISATIONS ARE THEIR CONFIG
@@ -1517,8 +1638,15 @@ async def _upsert_relationships(
 
 def declared_table_names(config: ProvisaConfig) -> frozenset[str]:
     """The names a relationship reaches the file's own tables by: each one's alias, else its
-    table name (table_repo.find_by_table_name)."""
-    return frozenset(t.alias or t.table_name for t in config.tables)
+    table name, and its ``source.schema.table`` (table_repo.find_by_table_name)."""
+    return frozenset(name for t in config.tables for name in _names_of(t))
+
+
+def _names_of(tbl: Table) -> frozenset[str]:  # REQ-014
+    """The names a reference reaches ``tbl`` by: its virtual name, and its source.schema.table."""
+    return frozenset(
+        (tbl.alias or tbl.table_name, f"{tbl.source_id}.{tbl.schema_name}.{tbl.table_name}")
+    )
 
 
 async def upsert_declared_relationship(
@@ -1613,10 +1741,10 @@ async def set_product_members(  # REQ-1634
     conn: "Connection", config: ProvisaConfig, *, defer_unregistered: bool = False
 ) -> None:
     """Each declared data product's members become exactly the tables and commands it lists: the
-    product owns its membership, so its declaration is the whole of it. A table is named as a
-    relationship names one (its alias, else its table name), or as ``source.schema.table`` where
-    that name is not unique; a name no registered table answers fails the load, naming the
-    product.
+    product owns its membership, so its declaration is the whole of it. A table is named by its
+    virtual name (its alias, else its table name) in the product's domain, or as
+    ``source.schema.table`` where that name is not unique there; a name no registered table of
+    that domain answers fails the load, naming the product.
 
     ``defer_unregistered``: a product naming a table the file does not declare -- a seeded table,
     which a remote source's registration brings later in the same boot -- is left whole for the
@@ -1628,11 +1756,12 @@ async def set_product_members(  # REQ-1634
         table_ids = []
         waiting = None
         for name in dp.tables:
-            row = await _product_table(conn, name)
-            if row is None:
+            row = await _product_table(conn, name, dp.domain_id)
+            if row is None or row["domain_id"] != dp.domain_id:
                 if defer_unregistered and name not in declared:
                     waiting = name
                     break
+            if row is None:
                 raise ValueError(
                     f"data product {dp.id!r} lists table {name!r}, which no registration holds"
                 )
@@ -1648,13 +1777,14 @@ async def set_product_members(  # REQ-1634
         await _save_declared_offers(conn, dp)
 
 
-async def _product_table(conn: "Connection", name: str) -> dict | None:
-    """The registered table a data product names: by its alias, else its table name, or as
-    ``source.schema.table``; None when no registration holds it."""
+async def _product_table(conn: "Connection", name: str, domain_id: str) -> dict | None:
+    """The registered table a data product of ``domain_id`` names: by its alias, else its table
+    name, in that domain, or as ``source.schema.table``; one of another domain when its own has
+    none, and None when no registration holds the name."""
     parts = name.split(".")
     if len(parts) == 3:
         return await table_repo.get_by_name(conn, *parts)
-    return await table_repo.find_by_table_name(conn, name)
+    return await table_repo.find_member(conn, name, domain_id)
 
 
 async def _save_declared_offers(conn: "Connection", dp: DataProduct) -> None:  # REQ-2180
@@ -1670,7 +1800,7 @@ async def _save_declared_offers(conn: "Connection", dp: DataProduct) -> None:  #
     for declared in dp.offers:
         views = []
         for name in declared.sample_views:
-            row = await _product_table(conn, name)
+            row = await _product_table(conn, name, dp.domain_id)
             if row is None:
                 raise ValueError(
                     f"data product {dp.id!r}: offer {declared.name!r} names view {name!r}, "

@@ -8,7 +8,6 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { PageTitle } from "../components/PageTitle";
 import { ExploreMain, ExploreShell } from "../components/explore/ExploreShell";
 import { useEffect, useRef, useState } from "react";
 import { useNavPayload } from "../hooks/useNavPayload";
@@ -40,7 +39,7 @@ import "@chatscope/chat-ui-kit-styles/dist/default/styles.min.css";
 import ReactMarkdown from "react-markdown";
 import { MarkdownLink } from "../components/DocsLink";
 import remarkGfm from "remark-gfm";
-import { Check, Copy, Trash2, Compass } from "lucide-react";
+import { Check, Copy, Trash2 } from "lucide-react";
 import { HelpBubble } from "../components/HelpBubble";
 import { useAuth } from "../context/AuthContext";
 import { Tip } from "../components/Tip";
@@ -461,15 +460,8 @@ export function McpExplorePage() {
   const lastSqlTool = tools.reduce((last, tl, i) => (toolSql(tl) !== null ? i : last), -1);
 
   return (
-    <ExploreShell
-      testId="mcp-explore"
-      answered={answered}
-      toolbar={<PageTitle icon={Compass}>{t("mcpExplore.title")}</PageTitle>}
-    >
+    <ExploreShell testId="mcp-explore" answered={answered}>
       <ExploreMain>
-        <Text c="dimmed" size="sm" my="xs">
-          {t("mcpExplore.intro")}
-        </Text>
         <HelpBubble
           title={t("mcpExplore.roleNoteHelpTitle")}
           paragraphs={[t("mcpExplore.roleNoteTooltip")]}

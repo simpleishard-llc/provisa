@@ -77,32 +77,34 @@ MAIL_SOURCES = frozenset({"google_workspace", "microsoft_365"})
 SALESFORCE_ID = "id"
 
 
-def _salesforce_key(table: "Table") -> DeclaredKeys:
-    """A Salesforce object's key: its ``Id``, as its reader spells it (the pgwire server ``Id``,
-    Trino ``id``). None where ``table`` states a key, which stays the only one, or is registered
-    without its ``Id``."""
-    if any(c.is_primary_key for c in table.columns):
-        return DeclaredKeys()
-    return DeclaredKeys(
-        primary_key=tuple(c.name for c in table.columns if c.name.lower() == SALESFORCE_ID)
-    )
+def _built_in_key(source_type: str | None, table: "Table") -> tuple[str, ...] | None:
+    """The key ``source_type`` itself gives ``table``: a canonical mail table's, as its columns
+    are (REQ-1923), the key column every Jira form has (REQ-2069), the record key every ServiceNow
+    table has (REQ-1954), and the ``Id`` every Salesforce object has (REQ-1946), as its reader
+    spells it (the pgwire server ``Id``, Trino ``id``), none where it is registered without it.
+    None for a table of any other source type."""
+    if source_type in MAIL_SOURCES:
+        return key_columns(table.table_name)
+    if source_type == "jira":
+        return jira.PRIMARY_KEY
+    if source_type == "servicenow":
+        return (RECORD_KEY,)
+    if source_type == "salesforce":
+        return tuple(c.name for c in table.columns if c.name.lower() == SALESFORCE_ID)
+    return None
 
 
 def canonical_keys(source_type: str | None, table: "Table") -> DeclaredKeys | None:
-    """The keys of a table whose source type settles them: a canonical mail table's, as its columns
-    are (REQ-1923), the key column every Jira form has (REQ-2069), the record key every ServiceNow
-    table has (REQ-1954), and the ``Id`` every Salesforce object has (REQ-1946). None for a table
-    of any other source type. However the table is registered (admin, a configuration) its rows are
-    told apart by this key, which search by meaning (REQ-2282) needs."""
-    if source_type in MAIL_SOURCES:
-        return DeclaredKeys(primary_key=key_columns(table.table_name))
-    if source_type == "jira":
-        return DeclaredKeys(primary_key=jira.PRIMARY_KEY)
-    if source_type == "servicenow":
-        return DeclaredKeys(primary_key=(RECORD_KEY,))
-    if source_type == "salesforce":
-        return _salesforce_key(table)
-    return None
+    """The keys of a table whose source type settles them (:func:`_built_in_key`); none of them
+    where ``table`` states a key, which stays the only one. None for a table of any other source
+    type. However the table is registered (admin, a configuration) its rows are told apart by
+    this key, which search by meaning (REQ-2282) needs."""
+    built_in = _built_in_key(source_type, table)
+    if built_in is None:
+        return None
+    if any(c.is_primary_key for c in table.columns):
+        return DeclaredKeys()
+    return DeclaredKeys(primary_key=built_in)
 
 
 Reader = Callable[[Any, str, str, str], Awaitable[DeclaredKeys]]
@@ -302,6 +304,51 @@ async def _mysql(pool: Any, source_id: str, schema: str, table: str) -> Declared
     )
 
 
+# --- Oracle: its ALL_ dictionary views -------------------------------------------------------------
+
+# Oracle has no information_schema. A constraint's type is P (primary), U (unique) or R (foreign),
+# and a foreign key names the key it references, whose columns pair with its own by position.
+_ORACLE_KEYS = """
+SELECT c.constraint_type, c.constraint_name, k.column_name
+FROM all_constraints AS c
+JOIN all_cons_columns AS k
+  ON k.owner = c.owner AND k.constraint_name = c.constraint_name
+WHERE c.owner = $1 AND c.table_name = $2 AND c.constraint_type IN ('P', 'U')
+ORDER BY c.constraint_name, k.position
+"""
+
+_ORACLE_FOREIGN = """
+SELECT k.column_name, r.table_name, r.column_name
+FROM all_constraints AS c
+JOIN all_cons_columns AS k
+  ON k.owner = c.owner AND k.constraint_name = c.constraint_name
+JOIN all_cons_columns AS r
+  ON r.owner = c.r_owner AND r.constraint_name = c.r_constraint_name AND r.position = k.position
+WHERE c.owner = $1 AND c.table_name = $2 AND c.constraint_type = 'R'
+ORDER BY c.constraint_name, k.position
+"""
+
+_ORACLE_NOT_NULL = """
+SELECT column_name FROM all_tab_columns
+WHERE owner = $1 AND table_name = $2 AND nullable = 'N'
+"""
+
+
+async def _oracle(pool: Any, source_id: str, schema: str, table: str) -> DeclaredKeys:
+    values = (schema, table)
+    keys = await pool.execute(source_id, catalog_read(pool, source_id, _ORACLE_KEYS, values))
+    foreign = await pool.execute(source_id, catalog_read(pool, source_id, _ORACLE_FOREIGN, values))
+    required = await pool.execute(
+        source_id, catalog_read(pool, source_id, _ORACLE_NOT_NULL, values)
+    )
+    return DeclaredKeys(
+        primary_key=tuple(col for kind, _name, col in keys.rows if kind == "P"),
+        unique=_grouped([(name, col) for kind, name, col in keys.rows if kind == "U"]),
+        foreign=tuple(ForeignKey(*row) for row in foreign.rows),
+        not_null=frozenset(row[0] for row in required.rows),
+    )
+
+
 # --- SQLite: its PRAGMAs ---------------------------------------------------------------------------
 
 
@@ -391,6 +438,7 @@ READERS: dict[str, Reader] = {
     "cockroachdb": _info_schema_reader(_POSITION_IN_KEY),
     "sqlserver": _info_schema_reader("ordinal_position"),
     **{kind: _mysql for kind in ("mysql", "mariadb", "singlestore", "tidb")},
+    "oracle": _oracle,
     "sqlite": _sqlite,
     "duckdb": _duckdb,
 }

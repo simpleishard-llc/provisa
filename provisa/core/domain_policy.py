@@ -33,11 +33,13 @@ not built yet reads the unscoped, inert policy.
 
 from __future__ import annotations
 
+import re
+import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 if TYPE_CHECKING:
     from sqlglot.expressions import Expr
@@ -267,8 +269,61 @@ RESERVED_PREFIX = "_provisa_"
 #: ``test_reserved_names`` holds it to the names the code writes.
 OWN_RELATIONS = frozenset(
     RESERVED_PREFIX + name
-    for name in ("source", "base", "log", "marker", "kept", "ranked", "version", "history", "v")
+    for name in (
+        "source",
+        "base",
+        "log",
+        "marker",
+        "kept",
+        "ranked",
+        "version",
+        "history",
+        "v",
+        "parent_keys",  # a nested read's parents' values, matched once (transpiler.nested_reads)
+    )
 )
+
+#: The prefix of the internal name a governed relation carries a column's value under, for an
+#: approved join on it (REQ-603) or a write's key. It begins with :data:`RESERVED_PREFIX`, so a
+#: name a person writes that begins with it is refused as any reserved one is (REQ-266).
+KEY_MARK = f"{RESERVED_PREFIX}key_{secrets.token_hex(4)}__"
+#: The same as any process of the deployment makes it.
+_KEY_MARKS = re.compile(rf"{RESERVED_PREFIX}key_[0-9a-f]{{8}}__")
+
+
+#: This process's secret: what every metadata key governance reads a mark of its own under ends
+#: with (:func:`trusted_mark`). Written nowhere.
+_MARK_SECRET = secrets.token_hex(16)
+
+
+def trusted_mark(name: str) -> str:  # REQ-039
+    """The metadata key a mark governance trusts on a tree node is read under: ``name`` keyed
+    with this process's secret, as the view mark is. No statement's text, and no tree kept or
+    pickled by another process, carries it; a tree this process marked keeps it, copied or kept."""
+    return f"{name}_{_MARK_SECRET}"
+
+
+def is_trusted_mark(key: str) -> bool:  # REQ-039
+    """Whether ``key`` is a metadata key made by :func:`trusted_mark` in this process."""
+    return key.endswith(f"_{_MARK_SECRET}")
+
+
+def without_key_marks(text: str) -> str:  # REQ-039
+    """``text`` with :data:`KEY_MARK` taken out of every name in it: ``"<mark>id"`` reads
+    ``"id"``. No text that leaves the server carries it: an error, a log, a span and an audit
+    row (``security.redaction``), an EXPLAIN, a statement shown, a request's statistics."""
+    return _KEY_MARKS.sub("", text)
+
+
+def value_without_key_marks(value: Any) -> Any:  # REQ-039
+    """:func:`without_key_marks` over every string inside ``value``, a dict's keys included."""
+    if isinstance(value, str):
+        return without_key_marks(value)
+    if isinstance(value, dict):
+        return {value_without_key_marks(k): value_without_key_marks(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(value_without_key_marks(v) for v in value)
+    return value
 
 
 def reserved_name(name: str) -> bool:  # REQ-266

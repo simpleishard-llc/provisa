@@ -1,0 +1,13 @@
+{
+  "approvalHookTab": {
+    "intro": "审批钩子会在对需要审批的表和数据源执行每次查询之前询问您的审批服务。",
+    "notConfigured": "未配置审批钩子（配置中的 auth.approval_hook），因此没有可记住的审批。",
+    "rememberLabel": "短时间记住审批",
+    "secondsLabel": "记住的秒数",
+    "rememberWarning": "开启后，审批服务将不再看到每一次查询：同一个人的同一查询在 {{seconds}} 秒内使用上一次的答复，服务端的更改最多需要 {{seconds}} 秒才能生效。命令和写入仍每次询问，服务不可用期间给出的答复永远不会被记住。",
+    "loading": "加载中...",
+    "saved": "已保存。",
+    "savedRestartRequired": "已保存。请重启 Provisa 使更改生效。",
+    "secondsRequired": "请输入记住的秒数，范围为 1 到 {{max}}。"
+  }
+}

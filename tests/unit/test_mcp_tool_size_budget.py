@@ -38,7 +38,10 @@ _REPO = Path(__file__).resolve().parents[2]
 # Raised from 54_000 deliberately (REQ-2282, amended 2026-12-02): search_text adds 744 chars (the
 # list was 53,969, its question, domains, tables and k, and when to use it over search_catalog and
 # search_reference_library), bringing the measured size to 54,713 chars.
-BUDGET_CHARS = 55_000
+# Raised from 55_000 deliberately (REQ-2411, 2026-12-16): the five channel tools (create, invite,
+# post, read, list) add 1,834 chars, bringing the measured size to 56,829 chars; read_channel's
+# description carries when to check channels, for clients that ignore the server's instructions.
+BUDGET_CHARS = 57_000
 
 
 async def test_tool_definitions_fit_the_budget(monkeypatch):

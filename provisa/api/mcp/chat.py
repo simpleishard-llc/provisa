@@ -1083,8 +1083,12 @@ _CLIENT_TOOLS: list[Any] = [
                         'chips are in its own tag control) or {"role": "button"|"textbox"|"combobox"|'
                         '"checkbox"|"radio"|"switch"|"option"|"tab"|"link", "name": "<its '
                         'accessible name>"}. Steps: {"do": "fill", "target": ..., "value": '
-                        '"<text>"} types into a field; {"do": "choose", "target": ..., "option": '
-                        '"<option name>"} picks an option in a select or dropdown; {"do": '
+                        '"<text>"} types into a text field (a picker refuses it, naming its '
+                        'options); {"do": "choose", "target": ..., "option": "<option label>"} '
+                        "picks an option in a select or dropdown by its visible label, and on a "
+                        'picker that holds several, "option": ["<label>", ...] adds each; the '
+                        "step reports what the picker then holds (read_screen's `pickers` lists "
+                        'each picker\'s options); {"do": '
                         '"press", "target": ...} presses a button (add "changes": true when '
                         "pressing it changes something the screen does not mark; a form's Save "
                         'or action always waits for the user\'s yes); {"do": "show", '
@@ -1106,7 +1110,12 @@ _CLIENT_TOOLS: list[Any] = [
                                 },
                             },
                             "value": {"type": "string"},
-                            "option": {"type": "string"},
+                            "option": {
+                                "anyOf": [
+                                    {"type": "string"},
+                                    {"type": "array", "items": {"type": "string"}},
+                                ]
+                            },
                             "changes": {"type": "boolean"},
                         },
                         "required": ["do", "target"],
@@ -1247,7 +1256,11 @@ _CLIENT_TOOLS: list[Any] = [
             "`inputs` (gRPC: method, body; JSON:API: url, table, fields, include, filter, sort; "
             "OpenAPI: operation, parameters, body, requestUrl; each with status and error); the "
             "visible labelled form fields with their values "
-            "(a password shows as dots, as on screen); and each result grid's columns and row "
+            "(a password shows as dots, as on screen); under `pickers`, each visible select or "
+            "dropdown by its label: multiple (holds several), options (the labels it offers, "
+            "the first 100, with moreOptions counting the rest), disabled (offered labels that "
+            "cannot be chosen) and selected (the labels it holds) -- set one with the navigate "
+            "tool's choose step, never fill; and each result grid's columns and row "
             "count, never its rows; under `tags`, each object on screen with tag chips: its kind, key, "
             "the test id of its tag control (control), readOnly, and each tag's id, via (assigned, "
             "inherited or derived), citationGap, needsReview and expired; and, under `dataNode`, "

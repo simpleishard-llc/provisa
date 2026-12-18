@@ -72,6 +72,7 @@ declare module "*.graphql" {
   export const MaterializeStoreInfo: DocumentNode;
   export const SystemHealth: DocumentNode;
   export const ScheduledTasks: DocumentNode;
+  export const TriggerLoad: DocumentNode;
   export const CreateDomain: DocumentNode;
   export const SetDomainStewards: DocumentNode;
   export const DeleteDomain: DocumentNode;
@@ -109,6 +110,7 @@ declare module "*.graphql" {
   export const DeleteScheduledTasks: DocumentNode;
   export const Calendars: DocumentNode;
   export const HoldOnFailingChecksSource: DocumentNode;
+  export const ApprovalHook: DocumentNode;
   export const CreateCalendar: DocumentNode;
   export const DeleteCalendar: DocumentNode;
   export const CreateRelationship: DocumentNode;
@@ -247,6 +249,7 @@ declare module "*.gql" {
   export const MaterializeStoreInfo: DocumentNode;
   export const SystemHealth: DocumentNode;
   export const ScheduledTasks: DocumentNode;
+  export const TriggerLoad: DocumentNode;
   export const CreateDomain: DocumentNode;
   export const SetDomainStewards: DocumentNode;
   export const DeleteDomain: DocumentNode;
@@ -284,6 +287,7 @@ declare module "*.gql" {
   export const DeleteScheduledTasks: DocumentNode;
   export const Calendars: DocumentNode;
   export const HoldOnFailingChecksSource: DocumentNode;
+  export const ApprovalHook: DocumentNode;
   export const CreateCalendar: DocumentNode;
   export const DeleteCalendar: DocumentNode;
   export const CreateRelationship: DocumentNode;

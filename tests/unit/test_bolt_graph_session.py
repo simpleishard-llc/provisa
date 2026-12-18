@@ -62,9 +62,9 @@ def _connection(user: str | None = "ada"):
     from tests.unit.test_bolt_show_databases import _make_session
 
     session, _writer = _make_session(["analyst"], graph_session=True)
-    session.org_id, session._org_resolved = "default", True
-    session.user_id = user or "neo4j"
-    session._identity = (
+    session._sign_in.org_id, session._sign_in.org_resolved = "default", True
+    session._sign_in.user_id = user or "neo4j"
+    session._sign_in.identity = (
         None if user is None else SimpleNamespace(user_id=user, roles=["analyst"], derived_roles={})
     )
     return session
@@ -117,7 +117,7 @@ async def _run(session, cypher: str) -> list[list]:
         patch.object(session, "send_failure", side_effect=_failed),
     ):
         await session.handle_run([cypher, {}, {}])
-    rows = session._result_rows
+    rows = session._sign_in.rows
     session._end_all_requests()
     return rows
 
@@ -172,9 +172,11 @@ async def test_the_connection_ending_leaves_the_graph_session_as_it_was(served, 
     connections: list[object] = []
 
     async def _loop(session, _reader, _writer):
-        session.org_id, session._org_resolved = "default", True
-        session.roles, session.role_id = ["analyst"], "analyst"
-        session._identity = SimpleNamespace(user_id="ada", roles=["analyst"], derived_roles={})
+        session._sign_in.org_id, session._sign_in.org_resolved = "default", True
+        session._sign_in.roles, session._sign_in.role_id = ["analyst"], "analyst"
+        session._sign_in.identity = SimpleNamespace(
+            user_id="ada", roles=["analyst"], derived_roles={}
+        )
         await _bolt(session, h, "CREATE (:Note {text: 'kept'})")
         connections.append(session)
 

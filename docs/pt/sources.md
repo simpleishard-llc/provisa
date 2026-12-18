@@ -909,9 +909,11 @@ Para a forma de organização, o Microsoft exige as permissões de aplicativo `M
 
 Uma verificação que não pode ser feita pede uma leitura; nunca informa "sem mudança". As tabelas de calendário e tarefas são lidas inteiras a cada atualização. As réplicas de e-mail de uma fonte Microsoft 365 ou Google Workspace são mantidas no lugar: cada parte de uma caixa é escrita conforme chega e pode ser consultada na hora. Uma fonte Google Workspace que restringe por `mail_search` é relida inteira a cada atualização, porque só o Google pode dizer o que uma busca encontra.
 
-**Escritas.** `INSERT`, `UPDATE` e `DELETE` em `events`, `event_attendees` e `tasks` vão ao provedor por um único caminho de escrita para os dois tipos. Um `UPDATE` ou `DELETE` indica suas linhas por `provider`, `account` e `id`; um participante é indicado por `event_id` e `address`. Uma ocorrência de uma série é indicada por `series_id` e `original_start_at`. Uma escrita que define uma coluna fora do conjunto gravável da tabela é recusada pelo nome. O Google escreve com `sendUpdates=all` quando `calendar_send_updates` está ativo e com `sendUpdates=none` quando está desativado. O Microsoft Graph não consegue fazer uma mudança dessas em silêncio, então uma mudança nos participantes de uma reunião é recusada, indicando a configuração.
+**Escritas.** `INSERT`, `UPDATE` e `DELETE` em `events`, `event_attendees` e `tasks` vão ao provedor por um único caminho de escrita para os dois tipos. Um `UPDATE` ou `DELETE` indica suas linhas por `provider`, `account` e `id`; um participante é indicado por `event_id` e `address`. Uma ocorrência de uma série é indicada por `series_id` e `original_start_at`. O Google dá a uma ocorrência de uma série de dia inteiro um dia e nenhum horário, por isso ela é indicada por `series_id` e `original_start_date`. A Microsoft dá a cada ocorrência um `original_start_at`, inclusive às de dia inteiro, e recusa `original_start_date` pelo nome. Uma escrita que define uma coluna fora do conjunto gravável da tabela é recusada pelo nome. O Google escreve com `sendUpdates=all` quando `calendar_send_updates` está ativo e com `sendUpdates=none` quando está desativado. O Microsoft Graph não consegue fazer uma mudança dessas em silêncio, então uma mudança nos participantes de uma reunião é recusada, indicando a configuração.
 
 **Exclusões.** O e-mail é somente leitura; nenhuma instrução altera uma caixa. `calendars`, `task_lists` e toda tabela de e-mail não aceitam escritas. Spam e Lixeira do Gmail ficam de fora a menos que `mail_include_spam_trash` esteja ativo. A API Tasks do Google guarda apenas o dia em que uma tarefa vence, e não tem lembrete.
+
+A tabela `tasks` do Google contém, além das tarefas da própria conta, as que lhe são atribuídas a partir do Google Docs ou do Google Chat. `assignment_info` diz de onde veio uma tarefa atribuída.
 
 #### QuickBooks Online {: #quickbooks }
 
@@ -1403,7 +1405,7 @@ Todas as fontes compartilham um conjunto comum de campos.
 | `path` | Não | `null` | Caminho de arquivo ou URI em nuvem para fontes baseadas em arquivo e objeto/lake |
 | `base_url` | Não | `null` | URL base para fontes OpenAPI |
 | `pool_min` | Não | `1` | Tamanho mínimo do pool de conexão |
-| `pool_max` | Não | `5` | Tamanho máximo do pool de conexão |
+| `pool_max` | Não | `10` | Máximo de conexões que cada processo worker abre com esta fonte; veja [Conexões com uma fonte](how-to-scale.md#connections-to-a-source) |
 | `use_pgbouncer` | Não | `false` | Roteia conexões através do PgBouncer |
 | `pgbouncer_port` | Não | `6432` | Porta do PgBouncer |
 | `cache_enabled` | Não | `true` | Habilita cache de resposta de API |

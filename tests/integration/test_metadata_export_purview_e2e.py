@@ -65,6 +65,7 @@ from tests.integration.metadata_export_server import (
     published_server,
     refused,
 )
+from tests.workflow_log import masked
 
 pytestmark = [
     pytest.mark.integration,
@@ -180,7 +181,7 @@ def _token(creds: dict[str, str], scope: str) -> str:
         timeout=60,
     )
     response.raise_for_status()
-    return response.json()["access_token"]
+    return masked(response.json()["access_token"])
 
 
 def _purview(creds: dict[str, str]) -> httpx.Client:

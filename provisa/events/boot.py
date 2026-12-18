@@ -71,7 +71,9 @@ class NodeSpec:
     # An MV's committed refresh, told to what a read asks whether the view is fresh
     # (MVTableProcessor.on_refreshed). None for a source node.
     on_refreshed: Callable[[tuple[str, dict] | None], Awaitable[None]] | None = None
-    on_started: Callable[[], bool] | None = None  # and told when one starts (its on_started)
+    on_started: Callable[[], Awaitable[bool]] | None = (
+        None  # and told when one starts (its on_started)
+    )
     # REQ-1632: a source node whose table has a replica in the store -- one it lands rows into,
     # or whose whole copy the data replicator builds. Boot posts it nothing: the boot reconcile
     # has kept its matching replica or created a missing one empty, and the refresh fills it.
@@ -114,6 +116,46 @@ def _probe_factory(
         )
 
     return factory
+
+
+def _source_path(src: Any) -> str | None:
+    """Where the source's files are (REQ-788), or None for a source that names no path."""
+    from provisa.core.secrets import resolve_secrets
+
+    return resolve_secrets(getattr(src, "path", "") or "") or None
+
+
+def table_probe_factory(
+    src: Any,
+    tbl: Any,
+    args: Any,
+    *,
+    probe_scalar: Callable[[Any, Any], Any] | None,
+    loader_probe: Probe | None,
+) -> Callable[[], Probe]:
+    """The probe of a registered table, from its resolved landing ``args`` (REQ-982): the one its
+    node's timer fires and a freshness-gated read asks (``federation.replica_probe``).
+    watermark/count read the source with the injected SQL scalar runner
+    (``app_wiring.make_probe_scalar``); hash/none degrade to the TTL cadence (a None token) where
+    the REQ-981 output hash gates the ripple. ``loader_probe`` is what the source's own adapter
+    gives for the table, when it can ask its provider whether the table changed."""
+    from provisa.compiler.naming import source_to_catalog
+    from provisa.file_source.cloud_drive import drive_storage_options
+
+    return _probe_factory(
+        args.probe_type,
+        query_scalar=probe_scalar(src, tbl) if probe_scalar is not None else None,
+        ref=exp.table_(
+            tbl.table_name, db=tbl.schema_name, catalog=source_to_catalog(src.id), quoted=True
+        ),
+        watermark_column=args.watermark_column,
+        sentinel_path=getattr(src, "sentinel_path", None),  # REQ-1148
+        source_path=_source_path(src),
+        file_glob=getattr(tbl, "file_glob", None),  # REQ-788
+        # REQ-2280: a onedrive:// or gdrive:// glob is stat'd with the source's sign-in.
+        storage_options=drive_storage_options(src) if getattr(tbl, "file_glob", None) else None,
+        loader_probe=loader_probe,
+    )
 
 
 def _resolve_mv_deadline(
@@ -281,33 +323,12 @@ def build_source_node_spec(
                 else None
             ),
         )
-    # REQ-982: build the poll node's probe from its resolved probe_type. watermark/count read the
-    # source through the engine terminal (the SQL scalar runner + engine ref, injected); hash/none
-    # degrade to the TTL cadence (a None token) where the REQ-981 output hash gates the ripple.
-    from provisa.compiler.naming import source_to_catalog
-    from provisa.core.secrets import resolve_secrets
     from provisa.events.probes import can_probe
-    from provisa.file_source.cloud_drive import drive_storage_options
 
-    ref = exp.table_(
-        tbl.table_name, db=tbl.schema_name, catalog=source_to_catalog(src.id), quoted=True
-    )
-    source_path = resolve_secrets(getattr(src, "path", "") or "") or None  # REQ-788
     # The source's own adapter may ask its provider whether the table changed.
     loader_probe = source_probe(src, tbl) if source_probe is not None else None
     factory = (
-        _probe_factory(
-            args.probe_type,
-            query_scalar=probe_scalar(src, tbl) if probe_scalar is not None else None,
-            ref=ref,
-            watermark_column=args.watermark_column,
-            sentinel_path=getattr(src, "sentinel_path", None),  # REQ-1148
-            source_path=source_path,
-            file_glob=getattr(tbl, "file_glob", None),  # REQ-788
-            # REQ-2280: a onedrive:// or gdrive:// glob is stat'd with the source's sign-in.
-            storage_options=drive_storage_options(src) if getattr(tbl, "file_glob", None) else None,
-            loader_probe=loader_probe,
-        )
+        table_probe_factory(src, tbl, args, probe_scalar=probe_scalar, loader_probe=loader_probe)
         if is_poll(args.change_signal)
         else None
     )
@@ -340,7 +361,7 @@ def build_source_node_spec(
                 args.probe_type,
                 watermark_column=args.watermark_column,
                 sentinel_path=getattr(src, "sentinel_path", None),
-                source_path=source_path,
+                source_path=_source_path(src),
                 file_glob=getattr(tbl, "file_glob", None),
                 loader_probe=loader_probe is not None,
             )
@@ -372,7 +393,7 @@ def specs_from_config(
     mv_refreshed: Callable[[Any], Callable[[tuple[str, dict] | None], Awaitable[None]]]
     | None = None,
     mv_change: Callable[[Any], Any] | None = None,
-    mv_started: Callable[[Any], Callable[[], bool]] | None = None,
+    mv_started: Callable[[Any], Callable[[], Awaitable[bool]]] | None = None,
 ) -> list[NodeSpec]:
     """Bind the config to :class:`NodeSpec`s (REQ-941). A MATERIALIZED source table (``federate`` ==
     MATERIALIZED) becomes a source spec — its landing args resolved from config, its ``fetch`` the

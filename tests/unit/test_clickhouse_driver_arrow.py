@@ -184,7 +184,9 @@ def test_a_server_of_26_or_later_connects(monkeypatch):
     monkeypatch.setattr(
         clickhouse_connect,
         "get_client",
-        lambda **_k: SimpleNamespace(server_version="26.8.46.6", close=lambda: None),
+        lambda **_k: SimpleNamespace(
+            server_version="26.8.46.6", server_settings={}, close=lambda: None
+        ),
     )
     driver = ClickHouseDriver()
     asyncio.run(driver.connect("h", 8123, "default", "u", "p"))

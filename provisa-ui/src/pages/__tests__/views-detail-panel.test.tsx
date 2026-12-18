@@ -100,6 +100,7 @@ function table(
     columns: [],
     writeGrants: [],
     uniqueConstraints: [],
+    computedColumns: [],
     graphqlFieldName: null,
     timeTravel: null,
     dqDataset: null,
@@ -133,6 +134,7 @@ function table(
     productIds: [], // REQ-1634
     enableAggregates: false,
     enableGroupBy: false,
+    approvalHook: false,
     canDeployToDb: false,
     writeOps: ["delete", "insert", "update"],
     live: null,

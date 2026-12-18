@@ -27,8 +27,10 @@ import os
 import struct
 from typing import Any
 
+from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.executor.drivers.pooled import SingleStatementConnectionDriver, run_dbapi
 from provisa.executor.result import QueryResult
+from provisa.security.redaction import note_live_credential
 from provisa.transpiler.bind_style import QMARK, BoundStatement
 
 _SQL_COPT_SS_ACCESS_TOKEN = 1256
@@ -60,7 +62,9 @@ class MssqlWarehouseDriver(SingleStatementConnectionDriver):
             from azure.identity import DefaultAzureCredential
 
             cred = DefaultAzureCredential()
-        return cred.get_token(_AAD_SCOPE).token
+        return note_live_credential(
+            "cloud_token", cred.get_token(_AAD_SCOPE).token, holder=e.get("client_id", "ambient")
+        )
 
     # Async only for the DirectDriver awaitable contract; connects synchronously in-thread.
     async def connect(  # pyright: ignore[reportIncompatibleMethodOverride]
@@ -71,7 +75,7 @@ class MssqlWarehouseDriver(SingleStatementConnectionDriver):
         user: str,  # pyright: ignore[reportUnusedParameter]
         password: str,  # pyright: ignore[reportUnusedParameter]
         min_pool: int = 1,
-        max_pool: int = 5,
+        max_pool: int = SOURCE_POOL_MAX,
     ) -> None:
         if not host or not database:
             raise ValueError("fabric/synapse source requires a server host and database")

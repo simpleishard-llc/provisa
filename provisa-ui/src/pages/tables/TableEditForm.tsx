@@ -281,6 +281,7 @@ export function TableEditForm({
           <TableQuerySection
             editingTable={editingTable}
             setEditingTable={setEditingTable}
+            editSource={editSource}
             updateEditCol={updateEditCol}
           />
         ))}
@@ -360,6 +361,11 @@ export function TableEditForm({
           }
           scanTableId={creating ? undefined : editingTable.id}
           describeColumn={describeCol}
+          onComputedChange={
+            hidingOnly
+              ? undefined
+              : (computedColumns) => setEditingTable({ ...editingTable, computedColumns })
+          }
         />
       )}
       {/* REQ-2162: who can read or write each column, as the read view shows it. */}

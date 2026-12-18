@@ -141,6 +141,7 @@
       "unknown_command": "Unknown command '{{name}}'",
       "write_not_admitted": "Role '{{role}}' may not make this write: a write needs the write right, write access to every column it writes, and rows the role's row filter admits.",
       "write_not_supported": "'{{table}}' does not take {{operation}}: its source cannot carry it",
+      "source_being_rebuilt": "Source '{{source}}' has changed and the model is being rebuilt with it: try again in a moment",
       "source_unbound": "Source '{{source}}' has no connection in environment '{{env}}': bind it, or re-copy it from the parent",
       "system_catalog_unavailable": "The engine's '{{catalog}}' catalog is being registered. Try again shortly.",
       "domain_not_accessible": "Role '{{role_id}}' does not reach domain '{{domain}}'",
@@ -170,11 +171,10 @@
       "parameter_not_written": "The relationship {{relationship}} joins on the parameter {{parameter}}, which a statement binds to a value and never writes. A write does not make {{relationship}}.",
       "table_is_withdrawn": "{{table}} is withdrawn: out of production until it is put back",
       "view_awaits_rule_rebuild": "The view {{view}} is being built again for a change to the row rules on its inputs. This role can read it once that build has published.",
+      "view_being_rebuilt": "The view {{view}} is being rebuilt: it, or a view it reads, was redefined since its rows were built. It can be read once that rebuild has finished.",
       "parameter_required": "Table '{{table}}' requires the parameter(s) {{parameters}}: give each a value (a WHERE condition on its column in SQL, an argument in GraphQL).",
       "parameter_wrong_type": "The parameter {{parameter}} takes a value of type {{type}}; '{{value}}' is not one.",
-      "statement_failed": "The statement failed inside the server ({{kind}}): {{error}}",
-      "source_being_rebuilt": "Source '{{source}}' has changed and the model is being rebuilt with it: try again in a moment",
-      "view_being_rebuilt": "The view {{view}} is being rebuilt: it, or a view it reads, was redefined since its rows were built. It can be read once that rebuild has finished."
+      "statement_failed": "The statement failed inside the server ({{kind}}): {{error}}"
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter for '{{source_type}}' does not implement discover_schema",
@@ -586,8 +586,6 @@
       "version_stale_unread": "Table '{{table}}' was not saved: someone changed it after you opened it, in settings you cannot read. Make your change again on the table as it is now.",
       "table_state_from_function": "Table '{{table}}' is derived from the function '{{name}}' and has its release state: it is not withdrawn or put back on its own",
       "table_region_from_function": "Table '{{table}}' is derived from the function '{{name}}' and has its region: it is not moved to another region on its own",
-      "name_reserved_prefix": "The name '{{table}}' is reserved: names beginning with _provisa_ are Provisa's own. Use another name.",
-      "source_column_reserved_prefix": "The name '{{table}}' is reserved: names beginning with _provisa_ are Provisa's own. To register a source column of that name, give the column an alias.",
       "table_name_reserved": "Table name '{{table}}' is reserved: a domain's commands are served under 'commands'. Register the table under another name or alias.",
       "domain_stewards_saved": "Domain '{{domain}}' stewards saved",
       "table_has_dependents": "Table '{{name}}' is still read or referred to by other objects: retire or change them first",
@@ -595,14 +593,17 @@
       "table_not_in_graphql": "{{table}} is not exposed in any role's compiled GraphQL schema",
       "table_not_in_cypher": "{{table}} is not exposed in the compiled Cypher graph schema",
       "relationship_column_not_registered": "Relationship '{{relationship}}' joins on a column not registered on table '{{table}}': {{columns}}. Register the column on the table first.",
+      "key_column_unsized": "Table '{{table}}' has a key on a numeric column with no precision and scale: {{columns}}. Give the column a size.",
+      "numeric_size_invalid": "Column {{table}}.{{column}} is declared '{{declared}}', which is not a size a numeric column can have: precision is 1 to 76, and scale is 0 to the precision.",
       "role_request_approved": "Role {{role}} approved for {{user}}",
       "column_request_approved": "Read granted to {{roles}} in {{domain}}",
       "relationship_same_entity_unpaired": "Relationship '{{relationship}}' cannot be marked same entity: its columns pair in order, and {{source_columns}} of {{source}} and {{target_columns}} of {{target}} are not the same number of columns",
-      "key_column_unsized": "Table '{{table}}' has a key on a numeric column with no precision and scale: {{columns}}. Give the column a size.",
-      "numeric_size_invalid": "Column {{table}}.{{column}} is declared '{{declared}}', which is not a size a numeric column can have: precision is 1 to 76, and scale is 0 to the precision.",
       "declared_size_missing": "Column '{{column}}': declaring its size needs a numeric type with a precision and a scale",
+      "source_setting_null": "{{setting}} cannot be null: leave it out to keep what the source has",
       "registration_tag": "Column {{column}}: a registration puts only natural_language and nl_timestamp on a column. Register the table, then put '{{tag}}' on it.",
-      "tags_at_registration": "Column {{column}}: tags are put on as a table is registered. On a registered table, put a tag on or take it off instead."
+      "tags_at_registration": "Column {{column}}: tags are put on as a table is registered. On a registered table, put a tag on or take it off instead.",
+      "name_reserved_prefix": "The name '{{table}}' is reserved: names beginning with _provisa_ are Provisa's own. Use another name.",
+      "source_column_reserved_prefix": "The name '{{table}}' is reserved: names beginning with _provisa_ are Provisa's own. To register a source column of that name, give the column an alias."
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",
@@ -610,7 +611,7 @@
       "name_refused": "{{name}} is not a name inside this organization's secrets in {{service}}: a name is relative to the organization and cannot leave it",
       "name_too_long": "{{name}} is too long a name: with this organization's prefix it is {{length}} characters, and {{service}} takes at most {{limit}}",
       "org_not_found": "Organization '{{org_id}}' not found",
-      "still_referenced": "{{secret}} is still named by {{count}} stored value(s) in this organization. Change or remove each one, then delete it again."
+      "still_referenced": "{{name}} is still named by {{count}} stored value(s) in this organization. Change or remove each one, then delete it again."
     },
     "security": {
       "unknown_mode": "unknown security mode '{{mode}}'",
@@ -642,7 +643,9 @@
       "federation_role_unknown": "Federation role '{{role}}' is not a role of this organization",
       "columns_unknown_key": "Not a columns setting: {{fields}}",
       "default_read_roles_invalid": "Default read roles must be a list of role ids",
-      "default_read_roles_unknown": "Not a role of this organization: {{roles}}"
+      "default_read_roles_unknown": "Not a role of this organization: {{roles}}",
+      "approval_hook_remember": "Remembered approvals ({{field}}) take 0 (off) or a number of seconds from 1 to 60.",
+      "approval_hook_not_configured": "No approval hook is configured (auth.approval_hook), so there are no approvals to remember."
     },
     "setup": {
       "admin_credentials_required": "admin_username and admin_password required",
@@ -1109,6 +1112,34 @@
       "run_started": "The embedding of {{column}} was started",
       "was_paused": "The embedding of {{column}} was paused",
       "was_resumed": "The embedding of {{column}} was resumed"
+    },
+    "entity": {
+      "library_table_source": "Table {{table}} is a library table, so column {{column}} cannot be an entity source: it holds no records of the term.",
+      "library_grounding_only": "Term {{term}} is grounded only on library tables ({{tables}}): they hold no records of it, so it cannot be an entity. Ground it to a table that holds its records first."
+    },
+    "channel": {
+      "already_invited": "{{invitee}} already has an invitation to #{{channel}}",
+      "already_member": "{{invitee}} is already a member of #{{channel}}",
+      "archived": "#{{channel}} is archived and read-only",
+      "invitation_not_found": "You have no pending channel invitation {{invitation}}",
+      "invitee_not_in_org": "{{invitee}} is not in this organization: a channel invites people of its own organization only",
+      "name_invalid": "Not a channel name: {{name}}. Use lower-case letters, digits, '-' and '_'",
+      "name_taken": "#{{channel}} already exists",
+      "not_a_member": "{{member}} is not a member of #{{channel}}",
+      "not_found": "There is no channel #{{channel}}",
+      "owner_cannot_be_removed": "The owner of #{{channel}} leaves it rather than removing themselves",
+      "owner_only": "Only the owner of #{{channel}} may do this",
+      "parameter_invalid": "A post's parameter is a string, number, boolean or null",
+      "question_required": "A post says what it asks",
+      "read_only": "#{{channel}} is read-only: its owner left, and an admin has to assign a new owner",
+      "role_required": "Name the role to read the posts as",
+      "sign_in_required": "Sign in to use channels",
+      "statement_required": "A post carries the statement it ran"
+    },
+    "reference_library": {
+      "collection_in_use": "Folder or repository {{collection}} is used by {{names}}",
+      "collection_not_found": "The reference library has no folder or repository {{collection}}",
+      "scan_running": "{{title}} is being scanned now; rescan it once that scan has ended"
     }
   }
 }

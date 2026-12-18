@@ -35,6 +35,7 @@ function Harness({ type, seen }: { type: string; seen: (f: SourceFormState) => v
     changeSignal: "ttl",
     sentinelPath: "",
     freshnessGate: false,
+    approvalHook: false,
     maxLiveConcurrency: "",
   } as unknown as SourceFormState);
   return (

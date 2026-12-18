@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 import enum
@@ -160,6 +161,7 @@ class SourceType:  # REQ-012
     sentinel_path: str | None = None  # REQ-1148: freshness marker URL
     download_from: str | None = None  # REQ-2113: where its file is downloaded from
     freshness_gate: bool = False  # REQ-860: gate reads on the source's freshness decision
+    approval_hook: bool = False  # REQ-204: the approval hook is asked for its every table
     gql_naming_convention: str | None = None
     path: str | None = None
     allowed_domains: list[str] = strawberry.field(default_factory=list)
@@ -497,6 +499,16 @@ class RoleTtlType:  # REQ-1907
 
 
 @strawberry.type
+class ApprovalHookStatusType:  # REQ-204, REQ-247
+    """What the table and source forms say beside the approval flag: whether the deployment has an
+    approval hook configured (a flag set without one is kept for when it has), and whether the
+    hook's scope is every table, flagged or not."""
+
+    configured: bool
+    covers_all: bool
+
+
+@strawberry.type
 class RootFieldsType:  # REQ-194, REQ-627
     """The custom root fields a table served in a Hasura preset is read by, each served under
     that exact name; null = the name composed from the table's root field."""
@@ -669,6 +681,7 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     stored_product_ids: strawberry.Private[list[str] | None] = None
     enable_aggregates: bool = False
     enable_group_by: bool = False
+    approval_hook: bool = False  # REQ-204: the approval hook is asked for it
     can_deploy_to_db: bool = False
     live: LiveDeliveryConfigType | None = None
     delta: DeltaConfigType | None = None  # REQ-874: incremental-reload declaration
@@ -1363,6 +1376,17 @@ class SourceCdcConfigInput:  # REQ-824
     )
 
 
+def _json_object(block: str | None) -> dict | None:
+    """``block`` as the object it writes; None when it writes none, which the save refuses."""
+    if not block:
+        return None
+    try:
+        held = json.loads(block)
+    except ValueError:
+        return None
+    return held if isinstance(held, dict) else None
+
+
 @strawberry.input
 class SourceInput:  # REQ-012
     id: str
@@ -1406,7 +1430,24 @@ class SourceInput:  # REQ-012
     register_table_from_file: bool = False
     table_domain_id: str | None = None
     freshness_gate: bool = False  # REQ-860
+    # REQ-204: the approval hook is asked for its every table. Left out (UNSET), a create has it off
+    # and an update keeps the stored one; null is refused.
+    approval_hook: bool | None = strawberry.UNSET
     cdc: SourceCdcConfigInput | None = None  # REQ-824: source-level CDC transport
+
+    def note_secrets(self) -> None:
+        """REQ-2087: every secret typed into the form is matched by central redaction from here
+        on. Called by the mutation that takes the form, once its caller is known to hold the right
+        it needs: the form of one who is refused leaves nothing behind."""
+        from provisa.core.secrets import note_entered
+
+        note_entered({"username": self.username, "password": self.password})
+        for block in (self.mapping_json, self.federation_hints_json):
+            fields = _json_object(block)
+            if fields is not None:
+                note_entered(fields)
+        if self.cdc is not None:
+            note_entered(vars(self.cdc))
 
 
 @strawberry.input
@@ -1829,6 +1870,7 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     gql_naming_convention: str | None = strawberry.UNSET
     role_ttl: list[RoleTtlInput] | None = strawberry.UNSET  # REQ-1907: the whole list
     root_fields: RootFieldsInput | None = strawberry.UNSET  # REQ-194, REQ-627: the whole set
+    approval_hook: bool | None = strawberry.UNSET  # REQ-204: the approval hook is asked for it
     replicate: int | None = strawberry.UNSET  # REQ-826: null inherits the source's value
     write_grants: list[WriteGrantInput] | None = strawberry.UNSET  # REQ-2074: the whole set
     # REQ-1934, REQ-2109: row rules of this table (table_id is the table being saved), saved with
@@ -2565,6 +2607,58 @@ class ScheduledTaskType:  # REQ-533, REQ-2054
     last_error: str | None
     last_fired_by: str | None
     next_run_at: str | None  # a schedule's next firing; None for one on a table
+
+
+@strawberry.type
+class TriggerLoadTotalType:  # REQ-2054 (TRIGGER LOAD)
+    """One trigger's, or one owner's, runs over the load view's window: how many ran, were skipped
+    or did not succeed, and their total time, CPU, engine time and rows, and the longest wait."""
+
+    trigger_id: str | None  # the trigger, in the top triggers; None in the top owners
+    owner_kind: str  # hand | mv | bot (the trigger's owner, in the top triggers)
+    owner_id: str | None  # the owning MV's or bot's id; None for a trigger made by hand
+    runs: int
+    skipped: int
+    failed: int
+    total_ms: float
+    cpu_ms: float
+    engine_ms: float
+    rows: int
+    max_wait_ms: float
+
+
+@strawberry.type
+class TriggerLoadRunType(ClientText):  # REQ-2054 (TRIGGER LOAD)
+    """One trigger run, or one skipped firing, as the load view lists it."""
+
+    trigger_id: str
+    owner_kind: str
+    owner_id: str | None
+    fired_by: str | None
+    due_at: str
+    started_at: str
+    wait_ms: float
+    duration_ms: float
+    cpu_ms: float
+    rows: int | None
+    engine_ms: float | None
+    outcome: str  # succeeded | refused | failed | skipped
+    error: str | None
+
+
+@strawberry.type
+class TriggerLoadType:  # REQ-2054 (TRIGGER LOAD)
+    """The load of the org's triggers since ``since``: top triggers and top owners by total time
+    or CPU, and the runs that overlapped another run of their trigger, were skipped, or waited."""
+
+    since: str
+    window_hours: int
+    rank_by: str  # time | cpu
+    top_triggers: list[TriggerLoadTotalType]
+    top_owners: list[TriggerLoadTotalType]
+    overlapped: list[TriggerLoadRunType]
+    skipped: list[TriggerLoadRunType]
+    waited: list[TriggerLoadRunType]
 
 
 @strawberry.type

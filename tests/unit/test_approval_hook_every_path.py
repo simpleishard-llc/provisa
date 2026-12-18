@@ -206,8 +206,30 @@ async def test_no_hook_costs_a_statement_nothing(pipeline, path, monkeypatch):  
         raise AssertionError("worked out with no hook set")
 
     monkeypatch.setattr(view_read, "tables_behind", _never)
+    monkeypatch.setattr(view_read, "tables_copied_behind", _never)
     monkeypatch.setattr("provisa.auth.approval_hook.should_check", _never)
     await _PATHS[path](pipeline)
+
+
+@pytest.mark.asyncio
+async def test_asking_whether_a_read_is_refused_plans_none(pipeline, asked_of, monkeypatch):  # noqa: F811
+    """REQ-2282: the hook's and the role's refusal are the read's own, and nothing is routed."""
+
+    async def _never(*_args, **_named):
+        raise AssertionError("planned")
+
+    monkeypatch.setattr(pipeline.mod, "route_governed", _never)
+    admit, state = pipeline.mod.admit_read, pipeline.state
+    allowed = asked_of(_Hook(additional_filter="region = 'us-east'"))
+    await admit(_SQL, "analyst", state)
+    assert len(allowed.asked) == 1
+    for refusal in (_Hook(approved=False), _Hook(additional_filter="tenant = 1")):
+        asked_of(refusal)
+        with pytest.raises(pipeline.mod.ApprovalDenied):
+            await admit(_SQL, "analyst", state)
+    asked_of(None)
+    with pytest.raises(PermissionError):
+        await admit("SELECT id FROM hr.salaries", "analyst", state)
 
 
 # --- the code rule --------------------------------------------------------------------------------
@@ -226,7 +248,12 @@ _PLANNERS = {
     },
     "_route_compiled": {"_govern_and_route_compiled_planned", "_route_compiled"},
 }
-_ASKS = {"_route_bounded", "_govern_and_route_compiled_planned", "approved_load"}
+_ASKS = {
+    "_approved",
+    "_govern_and_route_compiled_planned",
+    "approved_load",
+    "approved_kept_read",
+}
 
 
 def _callers(tree: ast.AST, name: str) -> dict[str, list[int]]:
@@ -249,10 +276,15 @@ def test_no_statement_is_planned_before_the_hook_is_asked():
     tree = ast.parse(_PIPELINE.read_text())
     asks = _callers(tree, "_approval_stage")
     assert set(asks) == _ASKS
+    # A statement governed from its text is asked for through ``_approved``: by the one step that
+    # routes it, and by the one that only says whether it is refused.
+    through = _callers(tree, "_approved")
+    assert set(through) == {"_route_bounded", "admit_read"}
+    asks |= through
     for planner, allowed in _PLANNERS.items():
         callers = _callers(tree, planner)
         assert set(callers) == allowed
-        for caller in _ASKS & callers.keys():
+        for caller in asks.keys() & callers.keys():
             assert max(asks[caller]) < min(callers[caller]), caller
     # A cached answer is read after the hook too.
     for reader in ("_cached_before_routing", "_cached_plan"):

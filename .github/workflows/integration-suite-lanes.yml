@@ -18,8 +18,7 @@ name: Integration suite lanes
 # nightly against main and on demand, not on every push. A warehouse test that
 # cannot run because something is not set FAILS, naming what (tests/skip_is_failure.py).
 #
-# Secrets reach only the jobs and steps that need them (warehouse, e2e, the suite lane's
-# Splunk CIM fetch), and only on pushes to this repository's own branches and on schedule/dispatch;
+# Secrets reach only the jobs and steps that need them (warehouse, e2e), and only on pushes to this repository's own branches and on schedule/dispatch;
 # there is no pull_request trigger here.
 
 # Called by integration-suite.yml, which holds the triggers and the run queue. `github` here is
@@ -81,10 +80,6 @@ on:
       ANTHROPIC_API_KEY:
         required: false
       OPENROUTER_API_KEY:
-        required: false
-      SPLUNKBASE_USERNAME:
-        required: false
-      SPLUNKBASE_PASSWORD:
         required: false
       FREE_ASKAMERICA_KEY:
         required: false
@@ -255,8 +250,6 @@ defaults:
 env:
   # The harness tears its own stacks down at session end; nothing is kept between steps.
   PYTEST_DOCKER_KEEP: ""
-  # The Splunk CIM add-on release scripts/fetch-splunk-cim.sh vendors (and the cache key names).
-  SPLUNK_CIM_VERSION: "6.1.0"
   # A lane whose interpreter dies on a signal leaves its traceback and the output written before it:
   # without these the block-buffered pytest output was lost and the lane ended in a bare exit code.
   PYTHONFAULTHANDLER: "1"
@@ -345,6 +338,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.sha }}
+      # Pulls Docker Hub images through mirror.gcr.io (run 49896646439); restarts the daemon,
+      # so it runs before any step that loads, builds or pulls an image.
+      - name: Docker Hub registry mirror
+        uses: ./.github/actions/dockerhub-mirror
       - uses: ./.github/actions/trino-plugins
         with:
           phase: prime
@@ -382,6 +379,11 @@ jobs:
     name: ${{ matrix.lane }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }}
     needs: [plan, trino-plugins, pgwire-bundles]
     if: github.event_name != 'schedule' && needs.plan.outputs.suite == 'true'
+    # packages: read: the lane pulls the Splunk CIM add-on from the private image
+    # ghcr.io/simpleishard-llc/splunk-cim (scripts/fetch-splunk-cim.sh) with this token.
+    permissions:
+      contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -412,6 +414,8 @@ jobs:
       python-runtime-wheels: true
       image-cache: true
       splunk-cim-cache: true
+      # A code table's server resolves its code host's runtimes from PyPI (tests/code_runtimes_cache.py).
+      code-runtimes-cache: true
       env: |
         PYTEST_DOCKER_KEEP=
         PYTHONFAULTHANDLER=1
@@ -434,9 +438,6 @@ jobs:
       # The e2e lane's LLM-evaluation tests reach the live model.
       ANTHROPIC_API_KEY: ${{ matrix.lane == 'e2e' && secrets.ANTHROPIC_API_KEY || '' }}
       OPENROUTER_API_KEY: ${{ matrix.lane == 'e2e' && secrets.OPENROUTER_API_KEY || '' }}
-      # For the Splunk CIM fetch tests/conftest.py runs before starting splunk.
-      SPLUNKBASE_USERNAME: ${{ secrets.SPLUNKBASE_USERNAME }}
-      SPLUNKBASE_PASSWORD: ${{ secrets.SPLUNKBASE_PASSWORD }}
 
   cluster:
     name: cluster (helm on minikube)
@@ -451,6 +452,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.sha }}
+      # Pulls Docker Hub images through mirror.gcr.io (run 49896646439); restarts the daemon,
+      # so it runs before any step that loads, builds or pulls an image.
+      - name: Docker Hub registry mirror
+        uses: ./.github/actions/dockerhub-mirror
       - name: Set up Python
         uses: ./.github/actions/setup-python
         with:
@@ -632,6 +637,10 @@ jobs:
           # actions and lane scripts below are read from this checkout, so it is never a branch
           # other than the one this file came from.
           ref: ${{ inputs.ref || github.sha }}
+      # Pulls Docker Hub images through mirror.gcr.io (run 49896646439); restarts the daemon,
+      # so it runs before any step that loads, builds or pulls an image.
+      - name: Docker Hub registry mirror
+        uses: ./.github/actions/dockerhub-mirror
       # Fabric's SQL endpoint is reached through ODBC Driver 18
       - name: Install Microsoft ODBC Driver 18 for SQL Server
         uses: ./.github/actions/mssql-odbc
@@ -877,12 +886,14 @@ jobs:
       SF_PASSWORD: ${{ secrets.SF_PASSWORD }}
       SF_SECURITY_TOKEN: ${{ secrets.SF_SECURITY_TOKEN }}
       SF_NICKNAME: ${{ secrets.SF_NICKNAME }}
-      # Where the downloaded bundles and both describe caches live (default_cache_root).
-      PROVISA_RUNTIME_DEPS_CACHE: ${{ github.workspace }}/.runtime-deps
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.sha }}
+      # Pulls Docker Hub images through mirror.gcr.io (run 49896646439); restarts the daemon,
+      # so it runs before any step that loads, builds or pulls an image.
+      - name: Docker Hub registry mirror
+        uses: ./.github/actions/dockerhub-mirror
       - name: Set up Python
         uses: ./.github/actions/setup-python
         with:
@@ -896,11 +907,9 @@ jobs:
         with:
           phase: restore
 
-      # REQ-294: a running Provisa never fetches a bundle; this one is staged here, for the lane.
-      - name: Stage the salesforce pgwire bundle
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only salesforce
+      # REQ-294: neither the lane nor a running Provisa fetches a bundle; one missing is named here.
+      - name: Every pgwire bundle is where the lane reads it
+        run: uv run --no-sync python -m provisa.runtime_deps.pgwire_bundles
 
       - name: Restore Trino plugins
         id: trino-plugins
@@ -930,14 +939,15 @@ jobs:
           # source id does.
           echo "digest=$(printf '%s' "$SF_LOGIN_URL" | sha256sum | cut -c1-8)" >> "$GITHUB_OUTPUT"
 
+      # Both are kept under the runtime-deps cache root (default_cache_root), beside the bundles.
       # A cache entry is written once per key, so each run saves under its own and restores the
       # newest of its org.
       - name: Restore Salesforce describe caches
         uses: actions/cache/restore@v4
         with:
           path: &salesforce-describe |
-            .runtime-deps/salesforce-itest-state
-            .runtime-deps/itest-trino-salesforce-describe
+            ~/.cache/provisa/runtime_deps/salesforce-itest-state
+            ~/.cache/provisa/runtime_deps/itest-trino-salesforce-describe
           key: salesforce-describe-${{ steps.org.outputs.digest }}-${{ github.run_id }}
           restore-keys: salesforce-describe-${{ steps.org.outputs.digest }}-
 
@@ -952,7 +962,7 @@ jobs:
       # The Trino container writes its describe results as its own user.
       - name: Describe caches readable
         if: always()
-        run: sudo chmod -R a+rX .runtime-deps/salesforce-itest-state .runtime-deps/itest-trino-salesforce-describe
+        run: sudo chmod -R a+rX ~/.cache/provisa/runtime_deps/salesforce-itest-state ~/.cache/provisa/runtime_deps/itest-trino-salesforce-describe
 
       - name: Cache Salesforce describe caches
         if: always()
@@ -989,6 +999,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.sha }}
+      # Pulls Docker Hub images through mirror.gcr.io (run 49896646439); restarts the daemon,
+      # so it runs before any step that loads, builds or pulls an image.
+      - name: Docker Hub registry mirror
+        uses: ./.github/actions/dockerhub-mirror
       - name: Set up Python
         uses: ./.github/actions/setup-python
         with:
@@ -1057,12 +1071,14 @@ jobs:
       SERVICENOW_INSTANCE_URL: ${{ secrets.SERVICENOW_INSTANCE_URL }}
       SERVICENOW_USERNAME: ${{ secrets.SERVICENOW_USERNAME }}
       SERVICENOW_PASSWORD: ${{ secrets.SERVICENOW_PASSWORD }}
-      # Where the downloaded bundles live (default_cache_root).
-      PROVISA_RUNTIME_DEPS_CACHE: ${{ github.workspace }}/.runtime-deps
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.sha }}
+      # Pulls Docker Hub images through mirror.gcr.io (run 49896646439); restarts the daemon,
+      # so it runs before any step that loads, builds or pulls an image.
+      - name: Docker Hub registry mirror
+        uses: ./.github/actions/dockerhub-mirror
       - name: Set up Python
         uses: ./.github/actions/setup-python
         with:
@@ -1100,12 +1116,10 @@ jobs:
           phase: restore
 
       # The ServiceNow server is the pinned release's pgwire-servicenow bundle
-      # (provisa/runtime_deps/pgwire_bundles.py RELEASE_TAG). REQ-294: a running Provisa never
-      # fetches a bundle; this one is staged here, for the lane.
-      - name: Stage the servicenow pgwire bundle
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only servicenow
+      # (provisa/runtime_deps/pgwire_bundles.py RELEASE_TAG). REQ-294: neither the lane nor a
+      # running Provisa fetches a bundle; one missing is named here.
+      - name: Every pgwire bundle is where the lane reads it
+        run: uv run --no-sync python -m provisa.runtime_deps.pgwire_bundles
 
       - name: Stack slots on this runner
         env:
@@ -1147,12 +1161,14 @@ jobs:
       M365_CLIENT_SECRET: ${{ secrets.M365_CLIENT_SECRET }}
       M365_TEST_MAILBOXES: ${{ secrets.M365_TEST_MAILBOXES }}
       # Optional: the test of a mailbox the client may not read runs only when it is set.
-      # Where the downloaded bundles live (default_cache_root).
-      PROVISA_RUNTIME_DEPS_CACHE: ${{ github.workspace }}/.runtime-deps
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.sha }}
+      # Pulls Docker Hub images through mirror.gcr.io (run 49896646439); restarts the daemon,
+      # so it runs before any step that loads, builds or pulls an image.
+      - name: Docker Hub registry mirror
+        uses: ./.github/actions/dockerhub-mirror
       - name: Set up Python
         uses: ./.github/actions/setup-python
         with:
@@ -1178,12 +1194,10 @@ jobs:
         with:
           phase: restore
 
-      # REQ-294: a running Provisa never fetches a bundle; the OneDrive live test reads a folder
-      # through the pgwire-file bundle, staged here for the lane.
-      - name: Stage the file pgwire bundle
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file
+      # The OneDrive live test reads a folder through the pgwire-file bundle. REQ-294: neither the
+      # lane nor a running Provisa fetches a bundle; one missing is named here.
+      - name: Every pgwire bundle is where the lane reads it
+        run: uv run --no-sync python -m provisa.runtime_deps.pgwire_bundles
 
       - name: Run lane
         run: uv run python scripts/ci/run_lane.py microsoft_365 --junitxml results/microsoft_365/junit.xml
@@ -1218,12 +1232,14 @@ jobs:
       GWS_TEST_MAILBOXES: ${{ secrets.GWS_TEST_MAILBOXES }}
       # The directory and calendar tests' administrator; the Drive test needs none.
       GWS_ADMIN_ADDRESS: ${{ secrets.GWS_ADMIN_ADDRESS }}
-      # Where the downloaded bundles live (default_cache_root).
-      PROVISA_RUNTIME_DEPS_CACHE: ${{ github.workspace }}/.runtime-deps
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.sha }}
+      # Pulls Docker Hub images through mirror.gcr.io (run 49896646439); restarts the daemon,
+      # so it runs before any step that loads, builds or pulls an image.
+      - name: Docker Hub registry mirror
+        uses: ./.github/actions/dockerhub-mirror
       - name: Set up Python
         uses: ./.github/actions/setup-python
         with:
@@ -1251,12 +1267,10 @@ jobs:
         with:
           phase: restore
 
-      # REQ-294: a running Provisa never fetches a bundle; the Drive live test reads a folder
-      # through the pgwire-file bundle, staged here for the lane.
-      - name: Stage the file pgwire bundle
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file
+      # The Drive live test reads a folder through the pgwire-file bundle. REQ-294: neither the
+      # lane nor a running Provisa fetches a bundle; one missing is named here.
+      - name: Every pgwire bundle is where the lane reads it
+        run: uv run --no-sync python -m provisa.runtime_deps.pgwire_bundles
 
       - name: Run lane
         run: uv run python scripts/ci/run_lane.py google_workspace --junitxml results/google_workspace/junit.xml

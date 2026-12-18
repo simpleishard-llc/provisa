@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from provisa.cache.values_cte import InlineRows
+from provisa.core import identity_caches
 from provisa.core.connection_loop import spawn_background
 from provisa.core.read_refusal import SourceUnavailable
 from provisa.federation.model_answers import answers_in_force
@@ -303,7 +304,7 @@ def statement_reads(
 
 # The indexes of the lists recently published, by the list's id: one per runtime serving reads
 # (an org each), the oldest dropped past the bound.
-_TABLE_INDEXES: dict[int, _TableIndex] = {}
+_TABLE_INDEXES: dict[int, _TableIndex] = identity_caches.registered({})
 _TABLE_INDEXES_HELD = 16
 _TABLE_INDEXES_LOCK = threading.Lock()
 
@@ -317,8 +318,8 @@ def _table_index(state) -> _TableIndex:
     index = _TableIndex(tables)
     with _TABLE_INDEXES_LOCK:  # request threads publish indexes side by side
         while len(_TABLE_INDEXES) >= _TABLE_INDEXES_HELD:
-            del _TABLE_INDEXES[next(iter(_TABLE_INDEXES))]
-        _TABLE_INDEXES[id(tables)] = index
+            _TABLE_INDEXES.pop(next(iter(_TABLE_INDEXES)), None)
+        identity_caches.keep(_TABLE_INDEXES, tables, index)
     return index
 
 
@@ -1357,7 +1358,11 @@ async def _mat_gql_remote_table(
         "boolean": "boolean",
         "jsonb": "jsonb",
     }
-    from provisa.graphql_remote.executor import column_selection, with_registered_columns
+    from provisa.graphql_remote.executor import (
+        RemoteErrors,
+        column_selection,
+        with_registered_columns,
+    )
 
     col_dicts = with_registered_columns(
         list(gql_tbl.get("columns", [])), _registered_selections(registration)
@@ -1427,16 +1432,6 @@ async def _mat_gql_remote_table(
     from provisa.federation.registry_view import connection_rows
 
     _max_rows = await connection_rows(state, gql_reg["source_id"], tn)  # REQ-318
-    if _store_scheme == "sqlite":
-        gql_rows, _cut = await _fetch_gql_remote_rows(
-            tn, gql_reg, gql_tbl, col_selections, variables, _gql_to_sql, _max_items, _max_rows
-        )
-        # Inline THIS query only — never held by the hot tier: a parameterized fetch is keyed by
-        # its arg, so holding it as the table's rows would serve one arg's rows for another.
-        values_cte_entries[tn] = InlineRows(
-            gql_rows, col_names, column_types=_registered_types(registration)
-        )
-        return
 
     async def _fetch() -> tuple[list[dict], bool]:
         try:
@@ -1446,8 +1441,22 @@ async def _mat_gql_remote_table(
         except httpx.HTTPError as failed:
             log.warning("source %s failed a read: %s", gql_reg["source_id"], failed)
             raise SourceUnavailable(gql_reg["source_id"]) from failed
+        except RemoteErrors as refused:
+            # The remote refused the read (a value its argument's type rejects, say): the
+            # source failed it, named to the caller; what it said is the operator's, logged.
+            log.warning("source %s refused a read of %s: %s", gql_reg["source_id"], tn, refused)
+            raise SourceUnavailable(gql_reg["source_id"]) from refused
         except Exception as fetch_exc:
             raise RuntimeError(f"GQL remote fetch failed for {tn!r}: {fetch_exc}") from fetch_exc
+
+    if _store_scheme == "sqlite":
+        gql_rows, _cut = await _fetch()
+        # Inline THIS query only — never held by the hot tier: a parameterized fetch is keyed by
+        # its arg, so holding it as the table's rows would serve one arg's rows for another.
+        values_cte_entries[tn] = InlineRows(
+            gql_rows, col_names, column_types=_registered_types(registration)
+        )
+        return
 
     ttl = landing_ttl(registration, state)
     if ttl == 0:

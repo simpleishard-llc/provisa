@@ -1,0 +1,105 @@
+{
+ "part": "reader",
+ "rights": {
+  "superuser": false,
+  "relations_owned": 0,
+  "member_of": 0,
+  "may_select": true,
+  "may_change": false
+ },
+ "sessions": {
+  "owner": [
+   "provisa"
+  ],
+  "bench_reader": [
+   "bench_reader"
+  ]
+ },
+ "sql": {
+  "zone_trips_100": {
+   "owner": [
+    "SELECT \"t0\".\"location_id\", \"t0\".\"zone\", COALESCE(\"t1_read\".\"_value\", CAST('[]' AS TEXT)) AS \"taxiTrips\" FROM (SELECT \"_provisa_source\".\"location_id\" AS \"location_id\", \"_provisa_source\".\"zone\" AS \"zone\" FROM \"public\".\"taxi_zones\" AS \"_provisa_source\") AS \"t0\" LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS \"_value\" FROM (SELECT \"t1\".\"trip_id\" AS \"_v0\", \"t1\".\"vendor_id\" AS \"_v1\", \"t1\".\"passenger_count\" AS \"_v2\", \"t1\".\"trip_distance\" AS \"_v3\", \"t1\".\"pickup_zone_id\" AS \"_v4\", \"t1\".\"dropoff_zone_id\" AS \"_v5\", \"t1\".\"fare_amount\" AS \"_v6\", \"t1\".\"total_amount\" AS \"_v7\" FROM (SELECT \"t1\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t1\" WHERE \"t1\".\"pickup_zone_id\" = \"t0\".\"location_id\" ORDER BY \"t1\".\"trip_id\" ASC LIMIT 100) AS \"t1\") AS _r) AS \"t1_read\" ON TRUE WHERE \"t0\".\"location_id\" = $1"
+   ],
+   "bench_reader": [
+    "SELECT \"t0\".\"location_id\", \"t0\".\"zone\", COALESCE(\"t1_read\".\"_value\", CAST('[]' AS TEXT)) AS \"taxiTrips\" FROM (SELECT \"_provisa_source\".\"location_id\" AS \"location_id\", \"_provisa_source\".\"zone\" AS \"zone\" FROM \"public\".\"taxi_zones\" AS \"_provisa_source\") AS \"t0\" LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS \"_value\" FROM (SELECT \"t1\".\"trip_id\" AS \"_v0\", \"t1\".\"vendor_id\" AS \"_v1\", \"t1\".\"passenger_count\" AS \"_v2\", \"t1\".\"trip_distance\" AS \"_v3\", \"t1\".\"pickup_zone_id\" AS \"_v4\", \"t1\".\"dropoff_zone_id\" AS \"_v5\", \"t1\".\"fare_amount\" AS \"_v6\", \"t1\".\"total_amount\" AS \"_v7\" FROM (SELECT \"t1\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t1\" WHERE \"t1\".\"pickup_zone_id\" = \"t0\".\"location_id\" ORDER BY \"t1\".\"trip_id\" ASC LIMIT 100) AS \"t1\") AS _r) AS \"t1_read\" ON TRUE WHERE \"t0\".\"location_id\" = $1"
+   ]
+  },
+  "two_lists_100": {
+   "owner": [
+    "SELECT \"t0\".\"location_id\", \"t0\".\"zone\", COALESCE(\"t1_read\".\"_value\", CAST('[]' AS TEXT)) AS \"taxiTrips\", COALESCE(\"t2_read\".\"_value\", CAST('[]' AS TEXT)) AS \"dropoffTrips\" FROM (SELECT \"_provisa_source\".\"location_id\" AS \"location_id\", \"_provisa_source\".\"zone\" AS \"zone\" FROM \"public\".\"taxi_zones\" AS \"_provisa_source\") AS \"t0\" LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS \"_value\" FROM (SELECT \"t1\".\"trip_id\" AS \"_v0\", \"t1\".\"vendor_id\" AS \"_v1\", \"t1\".\"passenger_count\" AS \"_v2\", \"t1\".\"trip_distance\" AS \"_v3\", \"t1\".\"pickup_zone_id\" AS \"_v4\", \"t1\".\"dropoff_zone_id\" AS \"_v5\", \"t1\".\"fare_amount\" AS \"_v6\", \"t1\".\"total_amount\" AS \"_v7\" FROM (SELECT \"t1\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t1\" WHERE \"t1\".\"pickup_zone_id\" = \"t0\".\"location_id\" ORDER BY \"t1\".\"trip_id\" ASC LIMIT 50) AS \"t1\") AS _r) AS \"t1_read\" ON TRUE LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS \"_value\" FROM (SELECT \"t2\".\"trip_id\" AS \"_v0\", \"t2\".\"vendor_id\" AS \"_v1\", \"t2\".\"passenger_count\" AS \"_v2\", \"t2\".\"trip_distance\" AS \"_v3\", \"t2\".\"pickup_zone_id\" AS \"_v4\", \"t2\".\"dropoff_zone_id\" AS \"_v5\", \"t2\".\"fare_amount\" AS \"_v6\", \"t2\".\"total_amount\" AS \"_v7\" FROM (SELECT \"t2\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t2\" WHERE \"t2\".\"dropoff_zone_id\" = \"t0\".\"location_id\" ORDER BY \"t2\".\"trip_id\" ASC LIMIT 50) AS \"t2\") AS _r) AS \"t2_read\" ON TRUE WHERE \"t0\".\"location_id\" = $1"
+   ],
+   "bench_reader": [
+    "SELECT \"t0\".\"location_id\", \"t0\".\"zone\", COALESCE(\"t1_read\".\"_value\", CAST('[]' AS TEXT)) AS \"taxiTrips\", COALESCE(\"t2_read\".\"_value\", CAST('[]' AS TEXT)) AS \"dropoffTrips\" FROM (SELECT \"_provisa_source\".\"location_id\" AS \"location_id\", \"_provisa_source\".\"zone\" AS \"zone\" FROM \"public\".\"taxi_zones\" AS \"_provisa_source\") AS \"t0\" LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS \"_value\" FROM (SELECT \"t1\".\"trip_id\" AS \"_v0\", \"t1\".\"vendor_id\" AS \"_v1\", \"t1\".\"passenger_count\" AS \"_v2\", \"t1\".\"trip_distance\" AS \"_v3\", \"t1\".\"pickup_zone_id\" AS \"_v4\", \"t1\".\"dropoff_zone_id\" AS \"_v5\", \"t1\".\"fare_amount\" AS \"_v6\", \"t1\".\"total_amount\" AS \"_v7\" FROM (SELECT \"t1\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t1\" WHERE \"t1\".\"pickup_zone_id\" = \"t0\".\"location_id\" ORDER BY \"t1\".\"trip_id\" ASC LIMIT 50) AS \"t1\") AS _r) AS \"t1_read\" ON TRUE LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS \"_value\" FROM (SELECT \"t2\".\"trip_id\" AS \"_v0\", \"t2\".\"vendor_id\" AS \"_v1\", \"t2\".\"passenger_count\" AS \"_v2\", \"t2\".\"trip_distance\" AS \"_v3\", \"t2\".\"pickup_zone_id\" AS \"_v4\", \"t2\".\"dropoff_zone_id\" AS \"_v5\", \"t2\".\"fare_amount\" AS \"_v6\", \"t2\".\"total_amount\" AS \"_v7\" FROM (SELECT \"t2\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t2\" WHERE \"t2\".\"dropoff_zone_id\" = \"t0\".\"location_id\" ORDER BY \"t2\".\"trip_id\" ASC LIMIT 50) AS \"t2\") AS _r) AS \"t2_read\" ON TRUE WHERE \"t0\".\"location_id\" = $1"
+   ]
+  },
+  "zones_few_2500": {
+   "owner": [
+    "SELECT \"t0\".\"location_id\", \"t0\".\"zone\", COALESCE(\"t1_read\".\"_value\", CAST('[]' AS TEXT)) AS \"taxiTrips\" FROM (SELECT \"t0\".* FROM (SELECT \"_provisa_source\".\"location_id\" AS \"location_id\", \"_provisa_source\".\"zone\" AS \"zone\" FROM \"public\".\"taxi_zones\" AS \"_provisa_source\") AS \"t0\" ORDER BY \"t0\".\"location_id\" ASC) AS \"t0\" LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS \"_value\" FROM (SELECT \"t1\".\"trip_id\" AS \"_v0\", \"t1\".\"vendor_id\" AS \"_v1\", \"t1\".\"passenger_count\" AS \"_v2\", \"t1\".\"trip_distance\" AS \"_v3\", \"t1\".\"pickup_zone_id\" AS \"_v4\", \"t1\".\"dropoff_zone_id\" AS \"_v5\", \"t1\".\"fare_amount\" AS \"_v6\", \"t1\".\"total_amount\" AS \"_v7\" FROM (SELECT \"t1\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"pickup_datetime\" AS \"pickup_datetime\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t1\" WHERE \"t1\".\"pickup_zone_id\" = \"t0\".\"location_id\" ORDER BY \"t1\".\"pickup_datetime\" ASC, \"t1\".\"trip_id\" ASC LIMIT 10) AS \"t1\") AS _r) AS \"t1_read\" ON TRUE ORDER BY \"t0\".\"location_id\" ASC"
+   ],
+   "bench_reader": [
+    "SELECT \"t0\".\"location_id\", \"t0\".\"zone\", COALESCE(\"t1_read\".\"_value\", CAST('[]' AS TEXT)) AS \"taxiTrips\" FROM (SELECT \"t0\".* FROM (SELECT \"_provisa_source\".\"location_id\" AS \"location_id\", \"_provisa_source\".\"zone\" AS \"zone\" FROM \"public\".\"taxi_zones\" AS \"_provisa_source\") AS \"t0\" ORDER BY \"t0\".\"location_id\" ASC) AS \"t0\" LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS \"_value\" FROM (SELECT \"t1\".\"trip_id\" AS \"_v0\", \"t1\".\"vendor_id\" AS \"_v1\", \"t1\".\"passenger_count\" AS \"_v2\", \"t1\".\"trip_distance\" AS \"_v3\", \"t1\".\"pickup_zone_id\" AS \"_v4\", \"t1\".\"dropoff_zone_id\" AS \"_v5\", \"t1\".\"fare_amount\" AS \"_v6\", \"t1\".\"total_amount\" AS \"_v7\" FROM (SELECT \"t1\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"pickup_datetime\" AS \"pickup_datetime\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t1\" WHERE \"t1\".\"pickup_zone_id\" = \"t0\".\"location_id\" ORDER BY \"t1\".\"pickup_datetime\" ASC, \"t1\".\"trip_id\" ASC LIMIT 10) AS \"t1\") AS _r) AS \"t1_read\" ON TRUE ORDER BY \"t0\".\"location_id\" ASC"
+   ]
+  }
+ },
+ "facts": {
+  "cpu_model": "Intel(R) Xeon(R) CPU @ 2.80GHz",
+  "kernel": "7.0.0-1021-gcp",
+  "logical_cpus": 32,
+  "plan": {
+   "system": [
+    0,
+    16
+   ],
+   "postgresql": [
+    1,
+    2,
+    17,
+    18
+   ],
+   "product": [
+    3,
+    4,
+    19,
+    20
+   ],
+   "harness": [
+    5,
+    6,
+    7,
+    21,
+    22,
+    23
+   ]
+  },
+  "commit": "51d4e24155d71be7c76a58bdb3c1504027af355c",
+  "placement": {
+   "postgresql": "1,2,17,18",
+   "provisa_processes": {
+    "208345": "3,4,19,20",
+    "208357": "3,4,19,20",
+    "208358": "3,4,19,20",
+    "208359": "3,4,19,20",
+    "208360": "3,4,19,20",
+    "208361": "3,4,19,20"
+   },
+   "harness": "5,6,7,21,22,23"
+  },
+  "trip_rows": 2964624,
+  "load": {
+   "zones": 265,
+   "trips": 2964624,
+   "files": [
+    "yellow_tripdata_2024-01.parquet"
+   ]
+  },
+  "child_index": true,
+  "indexes": [
+   "CREATE INDEX bench_dropoff ON public.taxi_trips USING btree (dropoff_zone_id)",
+   "CREATE INDEX bench_zone_time ON public.taxi_trips USING btree (pickup_zone_id, pickup_datetime, trip_id)",
+   "CREATE INDEX taxi_trips_pickup_zone_id_idx ON public.taxi_trips USING btree (pickup_zone_id)",
+   "CREATE UNIQUE INDEX taxi_trips_pkey ON public.taxi_trips USING btree (trip_id)",
+   "CREATE UNIQUE INDEX taxi_zones_pkey ON public.taxi_zones USING btree (location_id)"
+  ],
+  "indexes_dropped": []
+ }
+}

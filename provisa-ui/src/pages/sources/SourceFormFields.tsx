@@ -47,6 +47,7 @@ export interface SourceFormState {
   changeSignal: string;
   sentinelPath: string; // REQ-1148: freshness sentinel marker URL ("" = none)
   freshnessGate: boolean; // REQ-860
+  approvalHook: boolean; // REQ-204
   maxLiveConcurrency: string; // concurrent live reads cap ("" = no cap)
   path: string;
   allowedDomains: string;

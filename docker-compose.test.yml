@@ -252,6 +252,7 @@ services:
     image: clickhouse/clickhouse-server@sha256:e49863ded96abdc0545bcd0320c1b99c979c18f27915eb6519a5546760d24cb9  # clickhouse/clickhouse-server:26.8.46.6
     ports:
       - "${CLICKHOUSE_26_PORT:-8124}:8123"
+      - "${CLICKHOUSE_26_NATIVE_PORT:-9126}:9000"
     environment:
       CLICKHOUSE_USER: default
       CLICKHOUSE_PASSWORD: provisa
@@ -274,6 +275,7 @@ services:
     image: clickhouse/clickhouse-server@sha256:85b97f63dcfff47790d26bb5d5801637aaddb2b93e5e9aee27a686c2fb2b9916  # clickhouse/clickhouse-server:24.3
     ports:
       - "${CLICKHOUSE_24_PORT:-8125}:8123"
+      - "${CLICKHOUSE_24_NATIVE_PORT:-9124}:9000"
     environment:
       CLICKHOUSE_USER: default
       CLICKHOUSE_PASSWORD: provisa
@@ -426,9 +428,10 @@ services:
       SPLUNK_PASSWORD: Provisa_2026!
     volumes:
       - splunk_test_data:/opt/splunk/var
-      # The Common Information Model add-on, vendored by scripts/fetch-splunk-cim.sh (Splunkbase
-      # app 1621, credentials in .env). It is what makes this fixture resemble a real Splunk
-      # deployment: CIM's 23 normalized data models — Authentication, Web, Network_Traffic, … —
+      # The Common Information Model add-on 8.9.0, vendored by scripts/fetch-splunk-cim.sh from the
+      # private image ghcr.io/simpleishard-llc/splunk-cim (a `docker login ghcr.io` that can read
+      # it). It is what makes this fixture resemble a real Splunk
+      # deployment: CIM's 27 normalized data models — Authentication, Web, Network_Traffic, … —
       # each surface as one Calcite/Trino table, whereas a stock container offers only its two
       # sample models. Read-write because Splunk writes local/ and metadata/local.meta at load.
       # Absent (script never run) the directory mounts empty; the splunk tests fail loudly on the

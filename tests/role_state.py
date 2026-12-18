@@ -57,6 +57,7 @@ class RoleState(SimpleNamespace):
         attrs.setdefault("tracked_functions", {})
         # As the real state of an org serving no entity link table (REQ-2281).
         attrs.setdefault("entity_link_inputs", [])
+        attrs.setdefault("entity_value_inputs", {})
         # As the real state of an org with no tag- or classification-keyed column rule (REQ-2278).
         attrs.setdefault("ruled_columns", {})
         # As the real state bound to no org: no control plane (AppState.model_db).
@@ -75,6 +76,10 @@ class RoleState(SimpleNamespace):
             from provisa.compiler.compiled_query_cache import CompiledQueryCache
 
             attrs["compiled_query_cache"] = CompiledQueryCache(ttl_seconds=0.0, expires=False)
+        # As the real state: the org's runtime, whose sources all have their connection (REQ-1942).
+        attrs.setdefault(
+            "_active_runtime", lambda: SimpleNamespace(unbound_sources=frozenset(), env="prod")
+        )
         if "org_registry" not in attrs:
             # As the real state: it always holds a registry, empty until an org's runtime is built.
             from provisa.api.org_runtime import OrgRegistry

@@ -147,8 +147,9 @@ async def test_governance_signals_arrive_as_atlas_classifications(published):
     masked = next(c for c in ssn["classifications"] if c["typeName"] == "provisa_masked")
     assert (
         masked["attributes"]["ruleId"]
-        # REQ-2059: the mask list's entry 1 (entry 0 leaves admin unmasked).
-        == f"mask:provisa://{ORG}/{DOMAIN}/tables/orders#field:ssn:1:regex"
+        # REQ-2059: the mask list's entry 1 (entry 0 leaves admin unmasked). The server is
+        # single-tenant, so its URIs name no org (REQ-697, REQ-1649).
+        == f"mask:provisa://{DOMAIN}/tables/orders#field:ssn:1:regex"
     )
     assert masked["attributes"]["exemptRoles"] == ["admin"]
     assert masked["attributes"]["restrictedRoles"] == [r for r in AUDIENCE if r != "admin"]

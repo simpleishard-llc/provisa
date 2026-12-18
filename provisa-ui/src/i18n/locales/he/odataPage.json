@@ -1,6 +1,5 @@
 {
   "odataPage": {
-    "title": "OData",
     "description": "פתחו את הטבלאות שהתפקיד שלכם רשאי לראות ב-Excel, ב-Power BI או בכל לקוח OData, ללא התקנת מנהל התקן.",
     "serviceRoot": "שורש השירות",
     "serviceRootHelp": "ב-Excel או ב-Power BI בחרו הזנת OData והדביקו את הכתובת הזו. היכנסו באמצעות Basic או אסימון Bearer.",

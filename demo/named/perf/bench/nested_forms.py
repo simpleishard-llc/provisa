@@ -7,8 +7,9 @@
 # NOTICE: Use of this software for training artificial intelligence or
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
-"""The nested reads Provisa and Hasura are compared on (REQ-2396, amended 2026-12-13: repeated
-queries with changing variables in different shapes), over the NYC TLC tables.
+"""The nested reads Provisa is compared on with Hasura, PostGraphile and Apollo Server with Prisma
+(REQ-2396, amended 2026-12-13: repeated queries with changing variables in different shapes; amended
+2026-12-15: every form against each, Apollo Server with Prisma among them), over the NYC TLC tables.
 
 A form is written once, as a tree of reads (``Read``), and spelled for each product from it
 (``spell``): with its values as GraphQL variables, or written in the query's text. An answer is
@@ -32,7 +33,17 @@ The eight forms, by the number the requirement's brief gives them (``KINDS``):
 
 ``draw`` takes a request's values from the keys in the data (``Keys``), by a generator the caller
 seeds: zones weighted by their trips, trip ids, dates, limits from a small set. Nothing about a
-product enters a draw, so both products are sent the same values in the same order.
+product enters a draw, so every product is sent the same values in the same order.
+
+PostGraphile answers a list as a connection (``nodes``), filters with the connection-filter plugin
+(``filter``, its operators named in words) and orders by an enum of each column
+(``competitors/postgraphile``). Its relationships are the smart tags of
+``postgraphile.tags.json5``, named by its default inflection.
+
+Apollo Server with Prisma (``competitors/apollo``) has the schema its resolvers were written with
+(``schema.graphql``): Hasura's arguments (``where``, ``order_by``, ``limit``) and names, the
+conditions in Prisma's own filter names (``equals``, ``gte``, a relation's ``some``), which its
+resolvers hand to Prisma, and the aggregate of a zone's trips as a field of the zone.
 """
 
 # Requirements: REQ-2396, REQ-2404
@@ -43,7 +54,7 @@ import json
 import random
 from bisect import bisect_left
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import cache, cached_property
 from itertools import accumulate
@@ -54,14 +65,18 @@ import competitor_volume as cv
 import configurations as cf
 import tlc
 
-PRODUCTS = ("provisa", "hasura")
+# The products Provisa is compared with on the nested forms. A run names one or more of them.
+COMPETITORS = ("hasura", "postgraphile", "apollo")
+PRODUCTS = ("provisa", *COMPETITORS)
 TRIP_COLUMNS = cv.TRIP_FORM_COLUMNS
 ZONE_COLUMNS = cv.ZONE_FORM_COLUMNS
 DROPOFF_ZONE = "dropoff_zone_id"
 PICKED_UP_AT = "pickup_datetime"
 
 # What each product calls a root field and a relationship. Provisa's are given to the relationships
-# of its config (``add_relationships``), Hasura's to its metadata (``add_hasura_relationships``).
+# of its config (``add_relationships``), Hasura's to its metadata (``add_hasura_relationships``),
+# PostGraphile's are its default inflection of the smart tags' foreign keys, Apollo's the fields of
+# its schema.graphql and the relations relate.mjs adds to its Prisma schema.
 NAMES: dict[str, dict[str, str]] = {
     "provisa": {
         "zones": "pb__taxiZones",
@@ -71,6 +86,8 @@ NAMES: dict[str, dict[str, str]] = {
         "dropoffs": "dropoffTrips",
         "pickup_zone": "pickupZone",
         "dropoff_zone": "dropoffZone",
+        "parents": "pb__benchParents",
+        "children": "children",
     },
     "hasura": {
         "zones": "taxi_zones",
@@ -80,12 +97,50 @@ NAMES: dict[str, dict[str, str]] = {
         "dropoffs": "dropoff_trips",
         "pickup_zone": "pickup_zone",
         "dropoff_zone": "dropoff_zone",
+        "parents": "bench_parents",
+        "children": "children",
+    },
+    "postgraphile": {
+        "zones": "allTaxiZones",
+        "trips": "allTaxiTrips",
+        "pickups": "taxiTripsByPickupZoneId",
+        "dropoffs": "taxiTripsByDropoffZoneId",
+        "pickup_zone": "taxiZoneByPickupZoneId",
+        "dropoff_zone": "taxiZoneByDropoffZoneId",
+        "parents": "allBenchParents",
+        "children": "benchChildrenByOfParent",
+    },
+    "apollo": {
+        "zones": "taxi_zones",
+        "trips": "taxi_trips",
+        "pickups": "taxi_trips",
+        "pickups_aggregate": "taxi_trips_aggregate",
+        "dropoffs": "dropoff_trips",
+        "pickup_zone": "pickup_zone",
+        "dropoff_zone": "dropoff_zone",
+        "parents": "bench_parents",
+        "children": "children",
     },
 }
 TYPES = {
     "provisa": {"int": "Int", "timestamp": "DateTime"},
     "hasura": {"int": "Int", "timestamp": "timestamp"},
+    "postgraphile": {"int": "Int", "timestamp": "Datetime"},
+    "apollo": {"int": "Int", "timestamp": "Timestamp"},
 }
+# PostGraphile's connection-filter operators, by the name the forms give each.
+FILTER_OPERATORS = {
+    "eq": "equalTo",
+    "gt": "greaterThan",
+    "gte": "greaterThanOrEqualTo",
+    "lt": "lessThan",
+}
+# Prisma's filter operators, which Apollo's resolvers hand to it as they are.
+PRISMA_OPERATORS = {"eq": "equals", "gt": "gt", "gte": "gte", "lt": "lt"}
+# The products whose names are the tables' and columns' own, and whose filter through a
+# relationship names any of its rows (``some``).
+SNAKE = ("hasura", "apollo")
+SOME = ("postgraphile", "apollo")
 
 NOT_EXPRESSIBLE: dict[tuple[str, str], str] = {
     ("provisa", "zone_aggregate"): (
@@ -154,7 +209,7 @@ class Read:
 
 
 def _styled(product: str, name: str) -> str:
-    return cv.camel(name) if product == "provisa" else name
+    return name if product in SNAKE else cv.camel(name)
 
 
 def _literal(value: Any) -> str:
@@ -174,26 +229,36 @@ class _Speller:
         self.used[v.name] = v
         return f"${v.name}" if self.values is None else _literal(self.values[v.name])
 
+    def operator(self, op: str) -> str:
+        if self.product == "postgraphile":
+            return FILTER_OPERATORS[op]
+        if self.product == "apollo":
+            return PRISMA_OPERATORS[op]
+        return op if self.product == "provisa" else f"_{op}"
+
     def conditions(self, where: Iterable[Where]) -> str:
-        """``{column: {op: value, op: value}}``, the conditions of one column together."""
+        """``{column: {op: value, op: value}}``, the conditions of one column together. Rows
+        ``through`` a relationship are any of its rows on PostGraphile and Apollo (``some``), as
+        they are on the others without saying so."""
         own: dict[str, list[str]] = {}
         through: dict[str, list[Where]] = {}
         for w in where:
             if w.through is not None:
                 through.setdefault(w.through, []).append(Where(w.column, w.op, w.value))
                 continue
-            op = w.op if self.product == "provisa" else f"_{w.op}"
             own.setdefault(_styled(self.product, w.column), []).append(
-                f"{op}: {self.value(w.value)}"
+                f"{self.operator(w.op)}: {self.value(w.value)}"
             )
         parts = [f"{column}: {{{', '.join(ops)}}}" for column, ops in own.items()]
-        parts += [
-            f"{NAMES[self.product][name]}: {self.conditions(conditions)}"
-            for name, conditions in through.items()
-        ]
+        for name, conditions in through.items():
+            inner = self.conditions(conditions)
+            inner = f"{{some: {inner}}}" if self.product in SOME else inner
+            parts.append(f"{NAMES[self.product][name]}: {inner}")
         return "{" + ", ".join(parts) + "}"
 
-    def read(self, r: Read) -> str:
+    def arguments(self, r: Read) -> list[str]:
+        if self.product == "postgraphile":
+            return self.connection_arguments(r)
         args = []
         if r.where:
             args.append(f"where: {self.conditions(r.where)}")
@@ -202,12 +267,38 @@ class _Speller:
             args.append(f"order_by: {by[0] if len(by) == 1 else '[' + ', '.join(by) + ']'}")
         if r.limit is not None:
             args.append(f"limit: {self.value(r.limit)}")
+        return args
+
+    def connection_arguments(self, r: Read) -> list[str]:
+        """PostGraphile's: ``filter``, ``orderBy`` (each column's ``_ASC``) and ``first``."""
+        args = []
+        if r.where:
+            args.append(f"filter: {self.conditions(r.where)}")
+        if r.order:
+            args.append(f"orderBy: [{', '.join(f'{c.upper()}_ASC' for c in r.order)}]")
+        if r.limit is not None:
+            args.append(f"first: {self.value(r.limit)}")
+        return args
+
+    def read(self, r: Read) -> str:
+        args = self.arguments(r)
         fields = [_styled(self.product, c) for c in r.columns] + [self.read(u) for u in r.under]
         if r.total_of is not None and self.product == "hasura":
             name = NAMES["hasura"]["pickups_aggregate"]
             fields.append(f"{name} {{ {self.aggregate(r.total_of)} }}")
+        if r.total_of is not None and self.product == "postgraphile":
+            name = NAMES["postgraphile"]["pickups"]
+            column = _styled(self.product, r.total_of)
+            fields.append(f"{name} {{ totalCount aggregates {{ sum {{ {column} }} }} }}")
+        if r.total_of is not None and self.product == "apollo":
+            name = NAMES["apollo"]["pickups_aggregate"]
+            column = _styled(self.product, r.total_of)
+            fields.append(f"{name} {{ count sum {{ {column} }} }}")
         named = NAMES[self.product][r.name] + (f"({', '.join(args)})" if args else "")
-        return f"{named} {{ {' '.join(fields)} }}"
+        selected = " ".join(fields)
+        if self.product == "postgraphile" and r.many:
+            return f"{named} {{ nodes {{ {selected} }} }}"
+        return f"{named} {{ {selected} }}"
 
     def aggregate(self, column: str) -> str:
         return f"aggregate {{ count sum {{ {_styled(self.product, column)} }} }}"
@@ -228,7 +319,7 @@ class _Speller:
 
 
 # --------------------------------------------------------------------------------------------
-# An answer, in one shape for both products
+# An answer, in one shape for every product
 # --------------------------------------------------------------------------------------------
 
 
@@ -237,16 +328,29 @@ def _level(product: str, r: Read, held: Any, beside: Any) -> Any:
     total when it has one, then each level under it. A list with no order is sorted."""
     if not r.many:
         return None if held is None else _row(product, r, held, beside)
-    rows = [_row(product, r, row, beside) for row in held]
+    listed = held["nodes"] if product == "postgraphile" else held
+    rows = [_row(product, r, row, beside) for row in listed]
     return rows if r.order else sorted(rows, key=repr)
+
+
+def _total(product: str, r: Read, row: Mapping[str, Any], beside: Any) -> list[Any]:
+    """The count and the total of the row's trips, as the product sent them."""
+    column = _styled(product, r.total_of or "")
+    if product == "postgraphile":
+        connection = row[NAMES["postgraphile"]["pickups"]]
+        return [connection["totalCount"], cc.norm(connection["aggregates"]["sum"][column])]
+    if product == "apollo":
+        held = row[NAMES["apollo"]["pickups_aggregate"]]
+        return [held["count"], cc.norm(held["sum"][column])]
+    total = beside if product == "provisa" else row[NAMES["hasura"]["pickups_aggregate"]]
+    figures = total["aggregate"]
+    return [figures["count"], cc.norm(figures["sum"][column])]
 
 
 def _row(product: str, r: Read, row: Mapping[str, Any], beside: Any) -> tuple[Any, ...]:
     out = [cc.norm(row[_styled(product, c)]) for c in r.columns]
     if r.total_of is not None:
-        total = beside if product == "provisa" else row[NAMES["hasura"]["pickups_aggregate"]]
-        figures = total["aggregate"]
-        out += [figures["count"], cc.norm(figures["sum"][_styled(product, r.total_of)])]
+        out += _total(product, r, row, beside)
     return (*out, *(_level(product, u, row[NAMES[product][u.name]], None) for u in r.under))
 
 
@@ -543,6 +647,48 @@ KINDS: dict[str, Kind] = {
         counted=tlc.ZONE_KEY,
     ),
 }
+# Many parents (REQ-2404, the form of a nested read follows the indexes): PARENTS rows with CHILDREN
+# children each (nested_index.wide_sql), and the share of them a request reads, by an indexed column
+# of theirs: one, twenty, one in a hundred, all. The size of a cell is its parents.
+PARENTS_TABLE, CHILDREN_TABLE = "bench_parents", "bench_children"
+PARENT_KEY, PARENT_RANK, CHILD_KEY, CHILD_PARENT = "parent_id", "rank", "child_id", "of_parent"
+PARENTS, CHILDREN = 200_000, 3
+
+
+def _draw_ranks(rng: random.Random, keys: Keys, size: int, varied: bool) -> Values:
+    first = rng.randint(1, PARENTS - size + 1)
+    return {"first": first, "last": first + size}
+
+
+WIDE: dict[str, Kind] = {
+    "parents_children": Kind(
+        9,
+        f"N of {PARENTS:,} parents by an indexed column, each with its {CHILDREN} children",
+        Read(
+            "parents",
+            (PARENT_KEY, PARENT_RANK, "name"),
+            (Where(PARENT_RANK, "gte", FIRST), Where(PARENT_RANK, "lt", LAST)),
+            (PARENT_KEY,),
+            under=(Read("children", (CHILD_KEY, "amount", "label"), order=(CHILD_KEY,)),),
+        ),
+        (1, 20, PARENTS // 100, PARENTS),
+        _draw_ranks,
+        counted=CHILD_KEY,
+    ),
+}
+# Every form a cell may name. The mix and the tables of every form are of KINDS alone.
+FORMS = KINDS | WIDE
+
+
+def leaving_out(kinds: Mapping[str, Kind], column: str) -> dict[str, Kind]:
+    """Every form of ``kinds`` with ``column`` selected at none of its levels."""
+
+    def kept(columns: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(c for c in columns if c != column)
+
+    return {name: replace(kind, read=kind.read.selecting(kept)) for name, kind in kinds.items()}
+
+
 # The flat and nested reads of the 2026-12-13 run, as that run sent them (its slower cases are
 # measured again beside these): no value changes but the zone's, which is the busiest one.
 CARRIED: dict[str, Kind] = {
@@ -565,7 +711,7 @@ class Cell:
 
 def cells(kinds: Iterable[str] = KINDS, largest: int | None = None) -> list[Cell]:
     """Every form at every size it has, none above ``largest``."""
-    return [Cell(k, n) for k in kinds for n in KINDS[k].sizes if largest is None or n <= largest]
+    return [Cell(k, n) for k in kinds for n in FORMS[k].sizes if largest is None or n <= largest]
 
 
 @dataclass(frozen=True)
@@ -587,8 +733,9 @@ def spelled(product: str, kind: Kind, values: Values, in_text: bool, cached: boo
 
 
 def marker(product: str, kind: Kind) -> bytes:
-    """What stands once in an answer for each of its rows."""
-    return f'"{_styled(product, kind.counted)}":'.encode()
+    """What stands once in an answer for each of its rows: the key alone, as PostgreSQL's JSON
+    functions do not agree on a space before the colon."""
+    return f'"{_styled(product, kind.counted)}"'.encode()
 
 
 # --------------------------------------------------------------------------------------------
@@ -603,7 +750,7 @@ SIZE_EXPONENT = 2.0
 def alone(cell: Cell, keys: Keys, stream: str, length: int, seed: int = SEED) -> list[Asked]:
     """``length`` requests of one cell: the size stands still, every other value is drawn."""
     rng = random.Random(f"{seed}/{cell.key}/{stream}")
-    kind = KINDS[cell.kind]
+    kind = FORMS[cell.kind]
     return [Asked(cell, kind.draw(rng, keys, cell.size, False)) for _ in range(length)]
 
 

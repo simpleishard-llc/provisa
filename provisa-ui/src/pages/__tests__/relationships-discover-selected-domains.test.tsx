@@ -60,7 +60,7 @@ beforeEach(() => {
 });
 
 async function offered(name: string): Promise<(string | null)[]> {
-  await userEvent.click(screen.getByRole("textbox", { name }));
+  await userEvent.click(screen.getByRole("combobox", { name }));
   return (await screen.findAllByRole("option", { hidden: true })).map((o) => o.textContent);
 }
 

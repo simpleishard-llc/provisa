@@ -50,7 +50,7 @@ class TestRedisCacheStoreGet:
     @pytest.mark.asyncio
     async def test_get_no_tenant_uses_base_prefix(self):
         store = self._make_store()
-        meta = json.dumps({"cached_at": time.time(), "ttl": 60}).encode()
+        meta = json.dumps({"cached_at": time.time(), "ttl": 60, "reads": [{}]}).encode()
         mock_redis = MagicMock()
         mock_redis.mget = AsyncMock(return_value=[b"data", meta])
         store._redis = mock_redis
@@ -63,7 +63,7 @@ class TestRedisCacheStoreGet:
     @pytest.mark.asyncio
     async def test_get_with_tenant_uses_tenant_prefix(self):
         store = self._make_store()
-        meta = json.dumps({"cached_at": time.time(), "ttl": 60}).encode()
+        meta = json.dumps({"cached_at": time.time(), "ttl": 60, "reads": [{}]}).encode()
         mock_redis = MagicMock()
         mock_redis.mget = AsyncMock(return_value=[b"data", meta])
         store._redis = mock_redis
@@ -120,14 +120,17 @@ class TestRedisCacheStoreGetCommands:
     @pytest.mark.asyncio
     async def test_a_hit_is_one_command_and_returns_the_entry(self):
         store = self._store()
-        await store.set("hitkey", b"rows", ttl=60)
+        reads = [
+            {"region": "eu", "replicas": [], "views": [{"view": "v", "built_at": "2026-01-01"}]}
+        ]
+        await store.set("hitkey", b"rows", ttl=60, reads=reads)
         sent = self._record(store)
 
         result = await store.get("hitkey", tenant_id="acme")
         assert result is None  # another tenant's key: a miss
         result = await store.get("hitkey", tenant_id=None)
         assert isinstance(result, CachedResult)
-        assert result.data == b"rows" and result.ttl == 60
+        assert result.data == b"rows" and result.ttl == 60 and result.reads == reads
         assert sent == [
             ("MGET", "provisa:cache:acme:hitkey", "provisa:cache:acme:hitkey:meta"),
             ("MGET", "provisa:cache:hitkey", "provisa:cache:hitkey:meta"),

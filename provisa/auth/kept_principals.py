@@ -12,13 +12,14 @@
 
 The auth middleware resolves a credential in full, with several reads of the control plane. The
 compiled path serves a later request with the same credential from the result, kept in
-``provisa._encoders.token`` (rust/ops/token), after one read of its own: the control plane's
+``provisa._encoders.token`` (rust/ops/token), after comparing in memory the control plane's
 ``access`` stamps (``provisa/core/config_stamp.py``), advanced in the transaction of every write to
-a role grant, a role, a membership, an account or an access token. Any difference ends the result
-and the request is resolved here again, so a revocation holds from the next request.
+a role grant, a role, a membership, an account or an access token. This worker reads them every
+second (``provisa/auth/access_watch.py``). Any difference ends the result and the request is
+resolved here again, so a revocation holds for every request within 5 seconds of its save.
 
-The stamps a principal is kept under are read BEFORE it is resolved (:meth:`KeptPrincipals.begin`):
-a write made while it resolved ends it. And what a role may do is read from the model this process
+The stamps a principal is kept under were read BEFORE it is resolved (:meth:`KeptPrincipals.begin`):
+a write they do not record ends it. And what a role may do is read from the model this process
 loaded, so when a stamp moved the model is brought current before the request resolves.
 
 A principal is kept only when the stamps and an instant say everything about when it ends. Every
@@ -44,25 +45,22 @@ from provisa._encoders.token import (
     PrincipalKey,
     Principals,
     Reading,
+    Watch,
     role_names,
 )
+from provisa.auth import access_watch
 from provisa.auth.models import AuthIdentity, RoleAssignment
-from provisa.core import config_stamp
-from provisa.core.environments import PROD, org_schema
+from provisa.core.environments import PROD
 
 if TYPE_CHECKING:
-    from sqlalchemy.engine import Engine
     from starlette.requests import Request
 
     from provisa.api.org_runtime import OrgRuntime
-    from provisa.executor.drivers.postgresql import PostgreSQLDriver
 
 log = logging.getLogger(__name__)
 
 #: The most principals one worker keeps; the one found longest ago gives up its place.
 MAX_KEPT = 10_000
-#: Connections to the control plane for the reads: each is held for one read of four values.
-_CONNECTIONS = 4
 
 _BEARER = "bearer "
 
@@ -86,36 +84,28 @@ def _bearer(request: Request) -> str | None:
     return header[len(_BEARER) :] if header[: len(_BEARER)].lower() == _BEARER else None
 
 
-def _server(engine: Engine) -> tuple[Any, int, str | None]:
-    """Which database ``engine`` connects to."""
-    url = engine.url
-    return url.host or url.query.get("host"), url.port or 5432, url.database
-
-
 class KeptPrincipals:
-    """One worker's kept principals and the connections their stamps are read on."""
+    """One worker's kept principals and its readings of their stamps."""
 
-    def __init__(self, state: Any, driver: PostgreSQLDriver, platform_schema: str) -> None:
+    def __init__(self, state: Any, watch: access_watch.AccessWatch) -> None:
         self._state = state
-        self._driver = driver
-        self._platform_schema = platform_schema
+        self._watch = watch
         self.store = Principals(MAX_KEPT)
-        self._planes: dict[tuple[str, str], Planes] = {}
         # Per org, the runtime last seen to hold the roles of an access stamp, and that stamp.
         self._current: dict[str, tuple[weakref.ref[OrgRuntime], int]] = {}
 
     @property
-    def lender(self) -> Any:  # a pgexec.Lender
-        """Who lends the connections the stamps are read on, to the compiled adapter."""
-        return self._driver.lender
+    def stamps(self) -> Watch:
+        """The readings the watcher makes, for the compiled adapter."""
+        return self._watch.stamps
 
     # ── the request the compiled path serves ─────────────────────────────────────────────────
 
     def find(
         self, credential: str, *, org: str | None, roles: str | None, env: str | None
     ) -> Principal | None:
-        """The principal ``credential`` was resolved to for these headers, after the one read that
-        says it still holds; None when Python is to resolve the request."""
+        """The principal ``credential`` was resolved to for these headers while the stamps bear it
+        out; None when Python is to resolve the request."""
         found = self.store.find(PrincipalKey(credential, org=org, roles=roles, env=env))
         if found is None:
             return None
@@ -124,27 +114,26 @@ class KeptPrincipals:
         if runtime is None or runtime.model_stamp is None:
             return None
         try:
-            with self._driver.borrow_session() as (session, stop):
-                return self.store.settle(
-                    found,
-                    session,
-                    stop,
-                    rules=self._state.auth_reconfig_generation,
-                    model=runtime.model_stamp,
-                    now=int(time.time()),
-                )
-        except self._driver.session_failed as exc:
+            reading = self._watch.reading(found.planes)
+        except access_watch.Unconfirmed as exc:
             # No verdict means Python (docs/arch/compiled-operations.md, rule 4): its own reads
             # decide the request, and fail it when the control plane is gone.
-            log.warning("a kept principal was not checked: %s", exc)
+            log.warning("a kept principal was not checked: %s", exc.__cause__)
             return None
+        return self.store.settle(
+            found,
+            reading,
+            rules=self._state.auth_reconfig_generation,
+            model=runtime.model_stamp,
+            now=int(time.time()),
+        )
 
     # ── the request Python resolves ──────────────────────────────────────────────────────────
 
     async def begin(
         self, request: Request, *, org: str | None, home_org: str, multitenancy: bool
     ) -> Begun | None:
-        """Read the stamps ``request``'s principal will be kept under, before it is resolved, and
+        """Take the stamps ``request``'s principal will be kept under, before it is resolved, and
         bring this process's roles up to them. None for a request whose principal is not kept.
         ``org``: the org it names."""
         from provisa.api.env_routing import ENV_HEADER
@@ -163,19 +152,13 @@ class KeptPrincipals:
         registry = self._state.org_registry
         if registry.get(org_id) is None or registry.get(home_org) is None:
             return None
-        planes = self._planes.get((home_org, org_id))
-        if planes is None:
-            planes = self._planes[(home_org, org_id)] = Planes(
-                platform=self._platform_schema,
-                home=org_schema(home_org, PROD),
-                org=org_schema(org_id, PROD),
-            )
+        planes = self._watch.planes(home_org, org_id)
         rules = self._state.auth_reconfig_generation
         try:
-            with self._driver.borrow_session() as (session, stop):
-                reading = planes.read(session, stop)
-        except self._driver.session_failed as exc:
-            log.warning("the access stamps were not read, so nothing is kept: %s", exc)
+            # A reading made before a write is only stricter: the next one ends what is kept.
+            reading = self._watch.reading(planes)
+        except access_watch.Unconfirmed as exc:
+            log.warning("the access stamps were not read, so nothing is kept: %s", exc.__cause__)
             return None
         for held, stamp in {home_org: reading.home, org_id: reading.org}.items():
             if not await self._roles_current(held, stamp):
@@ -202,8 +185,7 @@ class KeptPrincipals:
     async def _roles_current(self, org_id: str, stamp: int) -> bool:
         """Whether this process holds ``org_id``'s roles as of its access stamp ``stamp``, loading
         the model again when another process changed it."""
-        from provisa.api.model_reload import targets
-        from provisa.core import config_watch
+        from provisa.api.model_reload import catch_up
 
         runtime = self._state.org_registry.get(org_id)
         if runtime is None:
@@ -211,13 +193,8 @@ class KeptPrincipals:
         held = self._current.get(org_id)
         if held is not None and held[0]() is runtime and held[1] == stamp:
             return True
-        stored = (await config_stamp.read(runtime.model_db))[config_stamp.MODEL]
-        if runtime.model_stamp != stored:
-            await config_watch.check(
-                [t for t in targets() if t.db is runtime.model_db and t.kind == config_stamp.MODEL]
-            )
-        if runtime.model_stamp is None or runtime.model_stamp < stored:
-            return False  # the watcher's log says why it was not reloaded
+        if not await catch_up(runtime):
+            return False
         self._current[org_id] = (weakref.ref(runtime), stamp)
         return True
 
@@ -294,28 +271,19 @@ def opened() -> KeptPrincipals | None:
     return _open
 
 
-async def open_store(state: Any) -> KeptPrincipals | None:
+def open_store(state: Any) -> KeptPrincipals | None:
     """Open this worker's store once its control planes are bound. None, and nothing is ever kept,
     where the platform and tenant planes are different databases: one read cannot see both."""
     global _open
-    from provisa.core.database import pg_uses_pgbouncer, psycopg_args
-    from provisa.executor.drivers.postgresql import PostgreSQLDriver
-
-    platform, tenant = state.admin_db.engine, state.platform_model_db.engine
-    if _server(platform) != _server(tenant):
+    watch = access_watch.of(state)
+    if not watch.one_database:
         log.info("principals are not kept: the platform and tenant planes are two databases")
         return None
-    async with state.admin_db.acquire() as conn:
-        schema = (await conn.fetch("SELECT current_schema() AS name"))[0]["name"]
-    driver = PostgreSQLDriver(use_pgbouncer=pg_uses_pgbouncer(platform))
-    await driver.connect(**psycopg_args(platform), min_pool=1, max_pool=_CONNECTIONS)
-    _open = KeptPrincipals(state, driver, schema)
+    _open = KeptPrincipals(state, watch)
     return _open
 
 
-async def close_store() -> None:
-    """Close this worker's store and its connections."""
+def close_store() -> None:
+    """Close this worker's store."""
     global _open
-    kept, _open = _open, None
-    if kept is not None:
-        await kept._driver.close()
+    _open = None

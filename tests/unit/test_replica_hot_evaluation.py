@@ -15,12 +15,14 @@ The control plane's replica state is real; the registry read and the engine are 
 ins. What the evaluation writes is read back through the state store, and the replica-state stamp
 is asserted, because that stamp is how every other process learns of the change."""
 
-# Requirements: REQ-826, REQ-238, REQ-239, REQ-241, REQ-1916, REQ-1920, REQ-2171
+# Requirements: REQ-826, REQ-238, REQ-239, REQ-241, REQ-1916, REQ-1920, REQ-2171, REQ-2149
 
 from __future__ import annotations
 
 import asyncio
+import gc
 import uuid
+import weakref
 from types import SimpleNamespace
 
 import pytest
@@ -462,7 +464,7 @@ async def test_the_admin_summary_names_a_measured_numeric_and_never_a_parameter(
 def test_the_special_value_test_finds_nan_and_both_infinities_and_no_finite_float():
     import duckdb
 
-    from provisa.federation.replica_hot import _special
+    from provisa.federation.replica_hot import special_value
 
     with duckdb.connect() as conn:
         conn.execute("CREATE TABLE t (n INTEGER, v DOUBLE)")
@@ -470,7 +472,7 @@ def test_the_special_value_test_finds_nan_and_both_infinities_and_no_finite_floa
             "INSERT INTO t VALUES (1, 'NaN'), (2, 'Infinity'), (3, '-Infinity'), (4, 0), "
             "(5, -0.0), (6, 1.7976931348623157e308), (7, 5e-324), (8, NULL)"
         )
-        test = _special("v").sql(dialect="duckdb")
+        test = special_value("v").sql(dialect="duckdb")
         found = conn.execute(f"SELECT n FROM t WHERE {test} = 1 ORDER BY n").fetchall()
     assert found == [(1,), (2,), (3,)]
 
@@ -623,6 +625,30 @@ async def test_an_evaluation_that_fails_is_logged_and_the_loop_goes_on(world, mo
         )
     assert any("Hot promotion evaluation failed for default" in m for m in _errors(caplog))
     assert len(calls) >= 2, "the loop stopped after one failed evaluation"
+
+
+async def test_the_waiting_loop_holds_no_runtime_of_a_deleted_org(world, monkeypatch):
+    """REQ-2149: the loop kept the runtimes it last listed through its wait (five minutes by
+    default), so each closed demo sandbox's whole model stayed in memory
+    (Docker Image run 49225080847)."""
+
+    class _Runtime:
+        org_id = "sbx1"
+        env = "prod"
+        tenant_db = world.db
+
+    served = {"sbx1": _Runtime()}
+    gone = weakref.ref(served["sbx1"])
+    monkeypatch.setattr(settings_registry, "value", lambda key: 300)
+    world.state.org_registry = SimpleNamespace(all_org_ids=lambda: list(served), get=served.get)
+    task = asyncio.ensure_future(evaluation_loop(world.state, should_run=lambda: True, workers=1))
+    await asyncio.sleep(0.05)  # it has listed the runtime and waits its interval
+    served.clear()
+    gc.collect()
+    assert gone() is None
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
 
 
 # -- regions (REQ-1922) ----------------------------------------------------------------------------

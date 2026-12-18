@@ -97,9 +97,6 @@ vi.mock("../tour/useTour", () => ({
     available: false,
   }),
 }));
-vi.mock("../context/subnavExtraSlot", () => ({
-  useSubnavExtraSlot: () => ({ setNode: vi.fn() }),
-}));
 vi.mock("../components/OrgSwitcher", () => ({ OrgSwitcher: () => null }));
 vi.mock("../components/EnvSwitcher", () => ({ EnvSwitcher: () => null }));
 vi.mock("../components/RoleSelector", () => ({ RoleSelector: () => null }));
@@ -159,7 +156,7 @@ function Landed() {
 
 describe("the standard roles' navigation", () => {
   beforeEach(() => {
-    // The remembered subnav item is a browser preference; each role starts without one.
+    // The remembered page is a browser preference; each role starts without one.
     localStorage.clear();
   });
 

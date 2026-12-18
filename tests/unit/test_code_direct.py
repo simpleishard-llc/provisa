@@ -31,6 +31,7 @@ import pyarrow as pa
 import pytest
 import sqlglot
 
+from tests.helpers import engine_state
 from provisa.codehost import residual
 from provisa.codesource import source as code_source
 from provisa.codesource import worker as w
@@ -620,7 +621,7 @@ async def test_a_landed_read_asks_for_the_whole_table_under_its_inputs(prepared)
     # whole statement over them.
     from provisa.codesource.table import read
 
-    landed = await read(None, TABLE, {"as_of": "2026-10"})
+    landed = await read(engine_state(), TABLE, {"as_of": "2026-10"})
     assert {r["asked"] for r in landed.rows} == {"as_of=2026-10;filters=;order=;limit=None"}
     answer = _engine_answer(
         landed,

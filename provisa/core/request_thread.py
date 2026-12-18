@@ -223,6 +223,12 @@ class _RequestThread:
     ) -> None:
         self._jobs.put((make_coro, ctx, fut))
 
+    def pass_on(self) -> None:
+        """It was handed to a request that stopped waiting before it took it: it goes back through
+        ``release`` to the next waiting request, or parks. Sent through its own queue because
+        ``release`` blocks on the hand, so the waiter's own loop cannot run it."""
+        self._jobs.put(None)
+
     def _main(self) -> None:
         _current_thread.thread = self
         shield = request_deadline.shielded()
@@ -233,18 +239,23 @@ class _RequestThread:
                 if self._pool.retire(self):
                     return
                 continue  # it was handed a request as it timed out: the job is on its way
-            make_coro, ctx, fut = job
-            if fut.set_running_or_notify_cancel():
-                try:
-                    fut.set_result(_serve(make_coro, ctx))
-                except BaseException as exc:  # handed to the awaiting caller, which re-raises it
-                    fut.set_exception(exc)
-                finally:
-                    # REQ-1905: the request is over; nothing of its deadline follows this thread
-                    # to the next one (see request_deadline._ThreadShield.quiesce).
-                    with shield.lock:
-                        shield.settle()
-                        shield.quiesce()
+            if job is not None:  # None: handed to a request that had gone (pass_on)
+                make_coro, ctx, fut = job
+                if fut.set_running_or_notify_cancel():
+                    try:
+                        fut.set_result(_serve(make_coro, ctx))
+                    except BaseException as exc:  # handed to the awaiting caller, which re-raises
+                        fut.set_exception(exc)
+                    finally:
+                        # REQ-1905: the request is over; nothing of its deadline follows this
+                        # thread to the next one (see request_deadline._ThreadShield.quiesce).
+                        with shield.lock:
+                            shield.settle()
+                            shield.quiesce()
+                # Nor does anything the request held, while the thread is idle: its context can
+                # hold a deleted org's whole runtime (REQ-2149).
+                del make_coro, ctx, fut
+            del job
             if not self._pool.release(self):
                 return  # the pool has no place for it any more
 
@@ -285,8 +296,11 @@ class RequestThreadPool:
         self._idle: list[_RequestThread] = []
         self._threads = 0  # threads under the request bound: serving a request, or idle
         self._streams = 0  # threads serving a stream
-        # Requests waiting for a thread: (their accepting loop, a future on that loop).
-        self._waiting: list[tuple[asyncio.AbstractEventLoop, asyncio.Future[_RequestThread]]] = []
+        # Requests waiting for a thread: (their accepting loop, a future on that loop). The future
+        # is given a freed thread, or None: room under the bound for a thread the waiter starts.
+        self._waiting: list[
+            tuple[asyncio.AbstractEventLoop, asyncio.Future[_RequestThread | None]]
+        ] = []
         # What each busy thread is serving and since when (monotonic), for the refusal's log line.
         self._serving: dict[_RequestThread, tuple[str, float]] = {}
 
@@ -323,7 +337,7 @@ class RequestThreadPool:
 
     async def acquire(self) -> _RequestThread:
         """A thread for one request. Called on an accepting loop."""
-        waiter: asyncio.Future[_RequestThread] | None = None
+        waiter: asyncio.Future[_RequestThread | None] | None = None
         with self._lock:
             if self._idle:
                 return self._idle.pop()
@@ -335,6 +349,12 @@ class RequestThreadPool:
                 self._waiting.append((loop, waiter))
         if waiter is None:
             return _RequestThread(self)
+        # A new thread is started here, on the accepting loop, never by the request that made room
+        # for it (REQ-1882: a request hands nothing to another thread).
+        return await self._turn(waiter) or _RequestThread(self)
+
+    async def _turn(self, waiter: "asyncio.Future[_RequestThread | None]") -> _RequestThread | None:
+        """Wait for ``waiter``'s turn: a freed thread, or None for room to start one."""
         budget = self._wait() if callable(self._wait) else self._wait
         started = time.monotonic()
         try:
@@ -354,10 +374,27 @@ class RequestThreadPool:
                     )
             return await asyncio.wait_for(waiter, budget - (time.monotonic() - started))
         except TimeoutError:
+            self._stop_waiting(waiter)
             raise RequestThreadsExhausted(
                 f"no request thread became free within {budget:g}s: all {self._max} request "
                 "threads of this worker are serving requests (PROVISA_REQUEST_THREADS)"
             ) from None
+        except BaseException:  # cancelled: the client went, or the server is shutting down
+            self._stop_waiting(waiter)
+            raise
+
+    def _stop_waiting(self, waiter: "asyncio.Future[_RequestThread | None]") -> None:
+        """On the waiter's own loop, as it stops waiting in either wait: nothing is given to it
+        later, and whatever it was given and did not take -- in the same loop step its budget ran
+        out or it was cancelled -- goes to the next one waiting."""
+        if not waiter.done():
+            waiter.cancel()  # a freed thread or room offered later passes it over
+        elif not waiter.cancelled():
+            given = waiter.result()
+            if given is None:
+                self._room_back()
+            else:
+                given.pass_on()
 
     def acquire_stream(self) -> _RequestThread:
         """A thread for a WebSocket: a stream from its first message, never a request slot."""
@@ -389,22 +426,40 @@ class RequestThreadPool:
         self._serve_waiters()
 
     def _serve_waiters(self) -> None:
-        """Give waiting requests the capacity that has just become free, each a new thread."""
+        """Give waiting requests the room that has just become free. Each starts its own thread on
+        its accepting loop; the caller (a request that began to stream, a settings change) starts
+        none and waits for nobody."""
         while True:
             with self._lock:
                 if not self._waiting or self._threads >= self._max:
                     return
                 loop, waiter = self._waiting.pop(0)
                 self._threads += 1
-            # A waiter that had already given up leaves the new thread parked as an idle one.
-            self._hand(loop, waiter, _RequestThread(self), fresh=True)
+            try:
+                loop.call_soon_threadsafe(self._give_room, waiter)
+            except RuntimeError:  # that accepting loop has closed: its waiter is gone with it
+                with self._lock:
+                    self._threads -= 1
 
-    def _hand(self, loop: Any, waiter: Any, thread: _RequestThread, *, fresh: bool = False) -> bool:
+    def _give_room(self, waiter: "asyncio.Future[_RequestThread | None]") -> None:
+        """On the waiter's own loop: the room is its, or the next waiter's when it had gone."""
+        if not waiter.done():
+            waiter.set_result(None)
+            return
+        self._room_back()  # it gave up waiting (its budget ran out, or it was cancelled)
+
+    def _room_back(self) -> None:
+        """Room a waiter was given and will not use goes to the next one waiting."""
+        with self._lock:
+            self._threads -= 1
+        self._serve_waiters()
+
+    def _hand(self, loop: Any, waiter: Any, thread: _RequestThread) -> bool:
         """Give ``thread`` to a waiting request on its own loop. False when it had gone."""
         handed: concurrent.futures.Future[bool] = concurrent.futures.Future()
 
         def _give() -> None:
-            if waiter.done():  # it gave up waiting (its budget ran out)
+            if waiter.done():  # it gave up waiting (its budget ran out, or it was cancelled)
                 handed.set_result(False)
             else:
                 waiter.set_result(thread)
@@ -413,13 +468,8 @@ class RequestThreadPool:
         try:
             loop.call_soon_threadsafe(_give)
         except RuntimeError:  # that accepting loop has closed: its waiter is gone with it
-            taken = False
-        else:
-            taken = handed.result()
-        if not taken and fresh:
-            # Nobody took the new thread: run it once on nothing, so it parks itself as idle.
-            thread.give(_noop, contextvars.Context(), concurrent.futures.Future())
-        return taken
+            return False
+        return handed.result()
 
     def release(self, thread: _RequestThread) -> bool:
         """The thread's request has ended: give it the longest-waiting request, else park it.
@@ -453,10 +503,6 @@ class RequestThreadPool:
             self._idle.remove(thread)
             self._threads -= 1
             return True
-
-
-async def _noop() -> None:
-    return None
 
 
 _pool = RequestThreadPool()

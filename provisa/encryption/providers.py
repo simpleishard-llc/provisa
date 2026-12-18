@@ -130,7 +130,12 @@ def keystore_path(key_id: str | None = None) -> Path:
 def _master_key_b64(key_id: str | None) -> str | None:
     """The base64 master key this process uses: the deployment's (``PROVISA_ENCRYPTION_KEY``)
     when it is set, else this host's own (keychain, then file keystore), else None."""
-    return os.environ.get(_MASTER_KEY_ENV) or _load_from_keychain(key_id)
+    held = os.environ.get(_MASTER_KEY_ENV) or _load_from_keychain(key_id)
+    if held:
+        from provisa.security.redaction import note_live_credential
+
+        note_live_credential("master_key", held, holder=key_id or "", platform=True)
+    return held
 
 
 def _load_from_keychain(key_id: str | None) -> str | None:

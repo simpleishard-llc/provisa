@@ -82,6 +82,10 @@
         "label": "Límite de memoria del motor DuckDB",
         "help": "La memoria máxima que puede usar cualquier motor DuckDB de esta implementación. Por encima de ella, una consulta se vuelca a disco o se rechaza. Sin definir: el límite propio de DuckDB, la mayor parte de la memoria del host."
       },
+      "pg_fdw_fetch_size": {
+        "label": "Tamaño de recuperación del motor PostgreSQL",
+        "help": "Cuántas filas lee el motor PostgreSQL de una fuente PostgreSQL en cada viaje de ida y vuelta (fetch_size de postgres_fdw). Un tamaño mayor lee una tabla grande en menos viajes y mantiene más filas en memoria mientras lee. Se aplica cuando Provisa se reinicia."
+      },
       "ready_timeout": {
         "label": "Tiempo de espera de disponibilidad del motor",
         "help": "Cuánto espera el arranque a que el motor de federación esté listo antes de fallar."
@@ -874,7 +878,7 @@
     "config": {
       "reload_interval": {
         "label": "Intervalo de recarga de la configuración",
-        "help": "Con qué frecuencia cada worker comprueba si el modelo o un ajuste ha cambiado y, en ese caso, lo recarga. Un cambio hecho en un worker llega a los demás dentro de este tiempo."
+        "help": "Con qué frecuencia cada worker comprueba si el modelo o un ajuste ha cambiado y, en ese caso, lo recarga. Un cambio hecho en un worker llega a los demás dentro de este tiempo. La definición de un rol y sus filtros de filas forman parte del modelo. Un cambio en una asignación de rol, una pertenencia, una cuenta o un token se aplica en un máximo de 5 segundos, sea cual sea este valor."
       }
     },
     "hot_tables": {
@@ -933,6 +937,12 @@
           "on": "Al activar los decimales exactos, cada decimal se envía como una cadena. Los clientes que esperan números deben convertirlos, las respuestas son más grandes y escribir los valores anidados cuesta más trabajo.",
           "off": "Al desactivar los decimales exactos, cada decimal se envía como un número. Los dígitos enviados siguen siendo exactos, pero un cliente que lee los números como doubles, como JavaScript, redondea a partir de unos 15 dígitos."
         }
+      }
+    },
+    "search": {
+      "text_time_limit": {
+        "label": "Límite de tiempo de la búsqueda de texto",
+        "help": "Cuánto puede tardar una búsqueda de texto por SQL o MCP en dar su única respuesta ordenada por relevancia. Una base de datos que no haya respondido para entonces se indica como no consultada. La página de búsqueda muestra los resultados de cada base de datos en cuanto termina y no usa este límite."
       }
     }
   }

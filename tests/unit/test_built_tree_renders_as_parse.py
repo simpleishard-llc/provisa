@@ -146,3 +146,14 @@ def test_a_qualified_call_keeps_its_written_name():
     tree = exp.select(exp.Dot(this=exp.to_identifier("s"), expression=call))
     names_as_read(tree)
     assert call.this == "my_fn"
+
+
+@pytest.mark.parametrize("name", ["to_hex", "abs", "lpad"])
+def test_a_qualified_call_is_built_as_a_parse_reads_it(name):
+    # A parse reads pg_catalog.to_hex(x) as a qualified call of that name, never sqlglot's HEX:
+    # a catalog form (pg_export_snapshot) written as a tree is governed as its text is read.
+    text = f"SELECT pg_catalog.{name}(x, 1) AS v"
+    parsed = sqlglot.parse_one(text, read=READ)
+    read = built_as_read(sqlglot.parse_one(text, read="postgres"))
+    for dialect in ("postgres", *_DIALECTS):
+        assert _rendered(read, dialect) == _rendered(parsed, dialect), dialect

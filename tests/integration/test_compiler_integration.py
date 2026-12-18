@@ -37,9 +37,10 @@ from provisa.compiler import naming as _naming
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.context import build_context
+from provisa.compiler.governed_relation import SOURCE_NAME
 from provisa.transpiler.transpile import transpile, SUPPORTED_DIALECTS
 from tests.helpers import ALL_DATA_CAPABILITIES
-from tests.rules import holds, mentions, rule_of
+from tests.rules import mentions, rule_of
 
 pytestmark = [pytest.mark.integration]
 
@@ -358,13 +359,11 @@ class TestOrderByAlignment:
         ctx = build_context(si)
         # order_by on related customer name
         doc = parse("{ orders(order_by: [{ customer: { name: asc } }]) { id } }")
-        errors = validate(schema, doc)
-        # If schema supports relationship ordering, there should be no errors;
-        # compile should produce JOIN with ORDER BY
-        if not errors:
-            results = compile_query(doc, ctx)
-            sql = results[0].sql.upper()
-            assert "ORDER BY" in sql
+        assert not validate(schema, doc)
+        results = compile_query(doc, ctx)
+        sql = results[0].sql.upper()
+        assert "JOIN" in sql
+        assert "ORDER BY" in sql
 
 
 # ---------------------------------------------------------------------------
@@ -1119,6 +1118,15 @@ class TestGraphAnalyticsPipeline:
 # ---------------------------------------------------------------------------
 
 
+def _reads(where, predicate: str) -> bool:
+    """Whether ``predicate``, SQL the compiler emits (not a row rule: a rule names the table, and
+    the relation reads it under ``_provisa_source``), is one of the terms of ``where``."""
+    import sqlglot
+
+    wanted = sqlglot.parse_one(predicate, read="postgres")
+    return any(node == wanted for node in where.walk())
+
+
 def _orders_relation_filter(governed: str):
     """The row filter of the relation governance reads ``orders`` through (REQ-913): the WHERE
     of the derived table aliased ``orders`` over ``public.orders``, as an expression."""
@@ -1207,7 +1215,7 @@ class TestRLSCompilerFallback:
         rls = RLSContext(rules={1: "region = 'us-east'"}, domain_rules={})
         governed = governed_for_role(compiled.sql, ctx, "admin", rls=rls)
         where = _orders_relation_filter(governed)
-        assert holds(where, '"orders"."region" = \'us-east\'')
+        assert _reads(where, f'"{SOURCE_NAME}"."region" = \'us-east\'')
         assert not mentions(where, "global")
 
     def test_rls_domain_fallback_injected_when_no_table_rule(self):
@@ -1239,5 +1247,5 @@ class TestRLSCompilerFallback:
         )
         governed = governed_for_role(compiled.sql, ctx, "admin", rls=rls)
         where = _orders_relation_filter(governed)
-        assert holds(where, '"orders"."region" = \'global\'')
+        assert _reads(where, f'"{SOURCE_NAME}"."region" = \'global\'')
         assert not mentions(where, "us-east")

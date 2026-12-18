@@ -59,6 +59,7 @@ def _record(
         user_id="alice",
         role_id="analyst",
         query_text=f"SELECT {n}",
+        language="sql",
         table_ids=(7,),
         source="pgwire",
         status_code=status_code,
@@ -716,7 +717,15 @@ def test_write_audit_lands_one_row_in_the_tenant_database(
     # Started now, on the monotonic clock the duration is measured with: a start of 0.0 made the
     # duration the machine's uptime, past the INTEGER column after about 25 days up.
     pending = PendingAudit(
-        "alice", "graphql", "analyst", "{ orders { id } }", [7, 9], time.monotonic(), 1, {}
+        "alice",
+        "graphql",
+        "analyst",
+        "{ orders { id } }",
+        [7, 9],
+        time.monotonic(),
+        1,
+        {},
+        language="graphql",
     )
     with caplog.at_level(logging.DEBUG, logger="provisa.audit"):
         asyncio.run(write_audit(pending, 200, state, route="engine"))
@@ -760,7 +769,15 @@ def test_a_logged_query_names_its_tables_as_they_were_when_it_ran(
     )
     monkeypatch.setattr("provisa.encryption.runtime.encryption_service", NullEncryption)
     pending = PendingAudit(
-        "alice", "graphql", "analyst", "{ c { id } o { id } }", [9, 7], time.monotonic(), 1, {}
+        "alice",
+        "graphql",
+        "analyst",
+        "{ c { id } o { id } }",
+        [9, 7],
+        time.monotonic(),
+        1,
+        {},
+        language="graphql",
     )
     asyncio.run(write_audit(pending, 200, state, route="engine"))
     # The model changes (a rebuild publishes new tables) before the row is written.
@@ -800,6 +817,7 @@ def _worker(url: str, worker: int, count: int) -> None:
                 user_id=f"worker-{worker}",
                 role_id="analyst",
                 query_text=f"SELECT {n}",
+                language="sql",
                 table_ids=(),
                 source="pgwire",
                 status_code=200,
@@ -854,6 +872,24 @@ def test_a_writer_whose_thread_was_stopped_from_outside_accepts_nothing(store):
         writer.enqueue(_record(2))
     assert writer.pending() == 0
     assert "stopped" in writer.status()
+
+
+def test_an_idle_writer_stops_at_once_after_the_process_clock_was_set_ahead_and_back(
+    store, monkeypatch
+):
+    """A test that replaced ``time.monotonic`` for the process moved the idle writer's clock too.
+    Its wait, begun on a clock ahead of the real one, ended only when the real one caught up, and
+    a background shutdown waited its whole bound for a thread that did not see its cancel."""
+    writer = AuditWriter(insert=store.insert).start()
+    real = time.monotonic
+    with monkeypatch.context() as ahead:
+        ahead.setattr(time, "monotonic", lambda: real() + 3600)
+        time.sleep(0.3)  # several of the writer's waits begin on it
+    assert writer._thread is not None  # noqa: SLF001
+    writer._thread.cancel()  # noqa: SLF001 - what shutdown_background does to it
+    stopped = writer._thread.join(5.0)  # noqa: SLF001
+    writer.close(1.0)  # ends it either way
+    assert stopped, "the idle writer did not see its cancel"
 
 
 def test_start_replaces_a_process_writer_whose_thread_has_ended():

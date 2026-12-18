@@ -383,6 +383,11 @@ export function QueryRead({
     { label: t("tableEditForm.enableAggregatesLabel"), value: yesNo(t, table.enableAggregates) },
     { label: t("tableEditForm.enableGroupByLabel"), value: yesNo(t, table.enableGroupBy) },
     {
+      label: t("approvalFlag.label"),
+      testId: "table-read-approval-flag",
+      value: yesNo(t, table.approvalHook),
+    },
+    {
       label: t("tableReadView.writable"),
       testId: "table-read-view-writable",
       value:

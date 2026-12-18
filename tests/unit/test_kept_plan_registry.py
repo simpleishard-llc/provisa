@@ -15,21 +15,23 @@ turn. Requests that miss on one statement at the same time build its plan once, 
 after a model change; a build that fails or is cancelled is never kept and one of those waiting
 builds next; each waiter keeps its own deadline; and every request is given a stamp of its own."""
 
-# Requirements: REQ-2404, REQ-1877, REQ-1176, REQ-1905
+# Requirements: REQ-2404, REQ-1877, REQ-1176, REQ-1905, REQ-2149
 
 from __future__ import annotations
 
 import asyncio
 import contextvars
 import datetime
+import gc
 import threading
 import time
+import weakref
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from provisa.api.role_surface import role_surface
+from provisa.api.role_surface import RoleSurface, role_surface
 from provisa._encoders import plans
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.directives import NO_CACHE_HINT, QueryDirectives
@@ -501,3 +503,207 @@ async def test_a_statement_that_is_not_kept_is_built_by_each_request():
     async with asyncio.timeout(10):
         built = await asyncio.gather(*(planned(_slot(state), beside) for _ in range(3)))
     assert len(set(map(id, built))) == 3
+
+
+# -- a runtime served no more ---------------------------------------------------------------------
+
+
+def test_a_retired_runtime_is_freed_with_the_plans_kept_on_it(monkeypatch):
+    """REQ-2149: a plan holds its surface, whose model holds the runtime, which holds the plans:
+    the collector does not see into the compiled registry, so every closed demo sandbox that had
+    answered one statement stayed whole in memory (Docker Image run 49225080847)."""
+    from provisa.api.org_runtime import OrgRegistry, OrgRuntime
+
+    registry = OrgRegistry()
+    runtime = OrgRuntime(org_id="sbx1")
+    registry.set("sbx1", runtime)
+    under = plans.Under((runtime,), ("boot", 1))
+    runtime.compiled_query_cache.plans.keep(plans.Key("sql", "analyst", _SQL), under, [runtime])
+    gone = weakref.ref(runtime)
+    del runtime, under
+    registry.invalidate("sbx1")
+    gc.collect()
+    assert gone() is None
+
+
+async def test_a_plan_built_while_its_runtime_is_retired_answers_and_is_not_kept():
+    state = _state()
+    store = state.compiled_query_cache
+
+    async def _retired_meanwhile():
+        store.close()
+        return "plan", True
+
+    assert await governed_plan.planned(_slot(state), _retired_meanwhile) == "plan"
+    assert len(store) == 0
+    _slot(state).keep("plan")
+    assert len(store) == 0
+
+
+def test_a_plan_kept_as_its_runtime_is_retired_is_dropped(monkeypatch):
+    """The store is closed after the request asked whether to keep its plan."""
+    state = _state()
+    slot = _slot(state)
+
+    def _closes_next() -> bool:
+        state.compiled_query_cache.close()
+        return True
+
+    monkeypatch.setattr(slot, "may_keep", _closes_next)
+    slot.keep("plan")
+    assert len(state.compiled_query_cache) == 0
+
+
+# -- a model rebuilt in place ---------------------------------------------------------------------
+
+
+def _served():
+    """An org runtime, and the state a request bound to it reads, as ``AppState`` routes to it."""
+    from provisa.api.org_runtime import OrgRuntime
+
+    runtime = OrgRuntime(org_id="acme")
+
+    class Routed(SimpleNamespace):
+        def _active_runtime(self):
+            return runtime
+
+        def model_id(self, of):
+            return f"boot.{of.model.serial}"
+
+    return runtime, Routed(schema_version=3, security_high=False, federation_engine=None)
+
+
+def _of(state, model, *body) -> PlanSlot:
+    """The slot of a request served through a surface of ``model``."""
+    held = (RoleSurface(context=object(), model=model),)
+    return PlanSlot(state, "sql", "analyst", *(body or (_SQL,)), held=held)
+
+
+def _rebuilt(runtime) -> None:
+    with runtime.building():
+        runtime.tables = []
+        runtime.publish_model()
+
+
+def test_a_model_replaced_by_a_rebuild_is_freed_with_the_plans_made_from_it():
+    """REQ-2149: a server whose callers send statements it has not seen before kept the whole model
+    of each of its last saves, until 4,096 newer plans had pushed the old ones out."""
+    runtime, state = _served()
+    old = weakref.ref(runtime.served_model)
+    slot = _of(state, runtime.served_model)
+    slot.keep([runtime.served_model])
+    assert slot.cached() is not None
+    del slot
+    _rebuilt(runtime)
+    gc.collect()
+    assert old() is None
+    assert len(runtime.compiled_query_cache) == 0
+
+
+def test_a_statement_a_rebuild_overtakes_keeps_nothing_in_the_new_models_store():
+    """It began on the old model and ends on it: its plan answers it, and no later request could
+    be answered by it."""
+    runtime, state = _served()
+    old = runtime.served_model
+    with runtime.reading(old):
+        _rebuilt_elsewhere(runtime)
+        late = _of(state, old)
+        assert planned_now(late, lambda: ("old plan", True)) == "old plan"
+        late.keep("old plan")
+    assert len(runtime.compiled_query_cache) == 0
+
+
+def test_a_statement_a_rebuild_overtakes_still_finds_the_plan_it_looked_up():
+    runtime, state = _served()
+    old = runtime.served_model
+    with runtime.reading(old):
+        slot = _of(state, old)
+        slot.keep("old plan")
+        _rebuilt_elsewhere(runtime)
+        assert slot.cached() == "old plan"
+
+
+def test_what_a_statement_of_the_old_model_keeps_late_takes_nothing_from_the_new_models_plans():
+    """Its slot was taken before the rebuild, and its plan is built after."""
+    runtime, state = _served()
+    with runtime.reading(runtime.served_model):
+        late = _of(state, runtime.served_model)
+        _rebuilt_elsewhere(runtime)
+        contextvars.Context().run(_new_plan, runtime, state)
+        late.keep("old plan")
+    assert len(runtime.compiled_query_cache) == 1
+    old = weakref.ref(late)
+    del late
+    assert old() is None
+    assert len(runtime.compiled_query_cache) == 1
+
+
+def _new_plan(runtime, state) -> None:
+    _of(state, runtime.served_model, "SELECT 2").keep("new plan")
+
+
+def _rebuilt_elsewhere(runtime) -> None:
+    """The rebuild is another request's work."""
+    contextvars.Context().run(_rebuilt, runtime)
+
+
+def test_the_new_models_plans_stay_while_it_is_in_force():
+    runtime, state = _served()
+    _rebuilt(runtime)
+    slot = _of(state, runtime.served_model)
+    slot.keep("new plan")
+    with runtime.building():
+        pass  # a build that ends without its model in force
+    assert slot.cached() == "new plan"
+    assert len(runtime.compiled_query_cache) == 1
+
+
+class _Tables(list):
+    """A table list a weak reference can watch."""
+
+
+def test_what_was_worked_out_from_a_replaced_models_tables_goes_with_them():
+    """REQ-2149: the caches kept by a list's identity (``identity_caches``) held each replaced
+    model's whole table list, about 39,000 objects a rebuild at 300 tables, until as many later
+    models had passed through as each cache has room for."""
+    from provisa.audit import query_log
+
+    runtime, _ = _served()
+    runtime.served_model.tables = _Tables(
+        [{"id": 1, "source_id": "s", "schema_name": "public", "table_name": "orders"}]
+    )
+    replaced = weakref.ref(runtime.served_model.tables)
+    assert query_log.qualified_table_names([1], runtime.served_model.tables) == ["s.public.orders"]
+    _rebuilt(runtime)
+    gc.collect()
+    assert replaced() is None
+
+
+def test_a_list_the_new_model_shares_keeps_what_was_worked_out_from_it():
+    from provisa.audit import query_log
+
+    runtime, _ = _served()
+    shared = [{"id": 1, "source_id": "s", "schema_name": "public", "table_name": "orders"}]
+    runtime.served_model.tables = shared
+    query_log.qualified_table_names([1], shared)
+    with runtime.building():
+        runtime.tables = shared
+        runtime.publish_model()
+    assert query_log._named[id(shared)][0] is shared
+
+
+def test_a_replaced_models_tables_read_after_the_rebuild_are_not_kept():
+    """REQ-2149: a statement of the replaced model whose audit row is named after the rebuild
+    (run 50053477696: two such lists held in ``query_log._named``) is answered, and its list
+    goes with the statement, not when the cache fills."""
+    from provisa.audit import query_log
+
+    runtime, _ = _served()
+    late = _Tables([{"id": 1, "source_id": "s", "schema_name": "public", "table_name": "orders"}])
+    runtime.served_model.tables = late
+    replaced = weakref.ref(late)
+    _rebuilt(runtime)
+    assert query_log.qualified_table_names([1], late) == ["s.public.orders"]
+    del late
+    gc.collect()
+    assert replaced() is None

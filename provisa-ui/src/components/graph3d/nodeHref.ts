@@ -48,6 +48,11 @@ const HREF: Record<NodeType, (n: GraphNode) => string> = {
 export const erdHref = (n: GraphNode): string =>
   erdViewHref("tables", { objects: [n.label], table: rest(n.id) });
 
+/** REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): the Lineage page on ``SELECT * FROM`` the view
+ * ``relation`` (its name as SQL reads it), the view's column lineage (REQ-1160). */
+export const lineageHref = (relation: string): string =>
+  `/lineage?sql=${encodeURIComponent(`SELECT * FROM ${relation}`)}`;
+
 /** REQ-2281 (amended 2026-12-03): the Entities page's map opened on entity ``name`` (its term's
  * name). */
 export const entityMapHref = (name: string): string =>

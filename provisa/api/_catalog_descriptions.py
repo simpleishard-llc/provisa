@@ -431,6 +431,9 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         # REQ-1921
         "withdrawn": "Whether the table, or its source, is withdrawn: out of production until it "
         "is put back",
+        # REQ-2174
+        "passes_through": "For a view, whether every column of it passes a base column through "
+        "unchanged, by the model's column lineage; empty for a table that is not a view",
     },
     # REQ-2190
     "table_details": {
@@ -599,6 +602,10 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "parameter_opaque": "For a parameter, whether it is an input to the source's call, "
         "bound by equality only, rather than a real column of the table (a partition key, a "
         "column value); empty for a column that is not a parameter",
+        # REQ-2174
+        "passes_through": "For a view's column, whether it passes a base column through "
+        "unchanged rather than computing its own value, by the model's column lineage; empty for "
+        "a column of a table that is not a view",
     },
     "domains": {
         "id": "Domain name — the identifier roles are granted access to",
@@ -985,8 +992,9 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "row_count": "Rows the statement delivered",
         "route_reason": "Why the statement took its route",
         "sources": "Sources the statement read",
-        "data_age": "How old the rows it was answered with were — a cache entry's age, or the "
-        "time it was read as of; empty when read live",
+        "data_age": "How old the rows it was answered with were — a cache entry's age, the "
+        "replicas they were read from and when each was built, or the time it was read as of; "
+        "empty when read live",
         "region": "The region whose data answered it — the answering node's, or the one another "
         "region's data it read in place is kept in",
         "model_stamp": "The model version (stamp) the statement was governed under",

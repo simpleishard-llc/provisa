@@ -48,7 +48,7 @@ from provisa.api.errors import ApiError
 from provisa.core.connection_loop import spawn_background
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.llm.client import CALL_TIMEOUT_S
-from provisa.reference_library import library, store
+from provisa.reference_library import folders, library, store
 from provisa.term_finding import model, queue, review, scan
 from provisa.api.engine_error_names import client_value
 
@@ -78,6 +78,8 @@ STALLED = (
 )
 INDEX_RESTARTED = "the server restarted while the document was being indexed; retry it"
 INDEX_STALLED = f"indexing made no progress for {STALLED_AFTER.total_seconds():g} seconds; retry it"
+SCAN_RESTARTED = "the server restarted while the folder was being scanned; rescan it"
+SCAN_STALLED = f"the scan made no progress for {STALLED_AFTER.total_seconds():g} seconds; rescan it"
 
 
 def _pool() -> Database:
@@ -339,6 +341,9 @@ async def give_up_on_left_behind(pool: Database, launch: str) -> None:
         # REQ-2185: a library document's background job is watched the same way.
         await store.fail_indexing_left_behind(conn, launch, INDEX_RESTARTED)
         await store.fail_indexing_stalled(conn, STALLED_AFTER, INDEX_STALLED)
+        # REQ-2389: and so is a folder's or a repository's scan.
+        await folders.fail_left_behind(conn, launch, SCAN_RESTARTED)
+        await folders.fail_stalled(conn, STALLED_AFTER, SCAN_STALLED)
     if restarted or stalled:
         log.warning(
             "term-finding scans given up on: %d left by a restart, %d stalled", restarted, stalled
@@ -373,9 +378,8 @@ async def find_terms_in(
     await run_scan(pool, scan_id, document.id, document.title, call)
 
 
-async def keep(state: Any) -> None:
-    """A worker's watch over the scans of every org environment it holds a runtime of. Runs until
-    the worker stops, its first pass at startup; any worker's pass may end any scan."""
+async def _watch_once(state: Any) -> None:
+    """One pass over every org environment this worker holds a runtime of."""
     from provisa.core.request_context import (
         reset_current_env,
         reset_current_org,
@@ -383,20 +387,27 @@ async def keep(state: Any) -> None:
         set_current_org,
     )
 
+    for runtime in state.org_registry.runtimes():
+        org, env = set_current_org(runtime.org_id), set_current_env(runtime.env)
+        try:
+            await give_up_on_left_behind(state.model_db, this_launch())
+        except Exception:  # noqa: BLE001 -- the watch outlives a failed pass; it says so
+            log.exception(
+                "term-finding scan watch failed in %s/%s; it runs again",
+                runtime.org_id,
+                runtime.env,
+            )
+        finally:
+            reset_current_env(env)
+            reset_current_org(org)
+
+
+async def keep(state: Any) -> None:
+    """A worker's watch over the scans of every org environment it holds a runtime of. Runs until
+    the worker stops, its first pass at startup; any worker's pass may end any scan. A pass is a
+    call of its own: the watch holds no runtime while it waits, so a deleted org's is freed."""
     while True:
-        for runtime in state.org_registry.runtimes():
-            org, env = set_current_org(runtime.org_id), set_current_env(runtime.env)
-            try:
-                await give_up_on_left_behind(state.model_db, this_launch())
-            except Exception:  # noqa: BLE001 -- the watch outlives a failed pass; it says so
-                log.exception(
-                    "term-finding scan watch failed in %s/%s; it runs again",
-                    runtime.org_id,
-                    runtime.env,
-                )
-            finally:
-                reset_current_env(env)
-                reset_current_org(org)
+        await _watch_once(state)
         await asyncio.sleep(KEEP_EVERY_S)
 
 

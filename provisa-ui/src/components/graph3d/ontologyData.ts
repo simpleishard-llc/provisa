@@ -35,6 +35,9 @@ import {
 import { COLUMN_FACTS, columnFacts, facts, type ColumnFacts } from "./columnFacts";
 import { ownersFact, PRODUCT_NAMED, type OwnerRow } from "./productFacts";
 import { COLUMN_MARK, PARAMETERS, parameterized, type Parameters } from "./tableParameters";
+import { columnPassesThrough, PASSES_THROUGH, VIEW_FIELDS, viewOf } from "./tableViews";
+import type { PassesThrough, ViewFacts } from "./tableViews";
+import { TABLE_FACTS, tableFacts, type TableFacts } from "./tableFacts";
 import { focusProducts, seedWhere, within } from "./ontologyFocus";
 import type { ProductInput, ProductLineage } from "../../api/lineage";
 import { catalogTableName, relationName } from "../../naming";
@@ -45,12 +48,11 @@ import type {
   GraphEdge,
   GraphNode,
   LayerId,
-  NodeInfo,
   QueryScope,
   TermStatus,
 } from "./graphModel";
 
-export { COLUMN_FACTS, columnFacts, facts };
+export { COLUMN_FACTS, columnFacts, facts, TABLE_FACTS, tableFacts };
 
 /** A product's node id. */
 export const productNode = (id: string) => `p:${id}`;
@@ -63,14 +65,6 @@ export const termNode = (id: number) => `term:${id}`;
 export const TERM_FACTS: Selection = {
   fields: ["id", "name", "definition", "status"],
   rels: { experts: { sel: { fields: ["user_id", "kind"] } } },
-};
-
-/** A table's facts: its source and description, and its checkers' latest scans (its quality). */
-export const TABLE_FACTS: Selection = {
-  fields: ["source_id", "description"],
-  rels: {
-    checkedBy: { sel: { fields: ["latest_outcome", "latest_run_at"] } },
-  },
 };
 
 /** A table's columns by their keys: how many the role reads, so a term's graph offers to
@@ -86,35 +80,8 @@ const TAGS: NonNullable<Selection["rels"]> = {
   tags: { sel: { fields: ["tag_id"] } },
 };
 
-/** A table's facts as TABLE_FACTS reads them. */
-interface TableFacts {
-  sourceId?: string | null;
-  description?: string | null;
-  checkedBy?: { latestOutcome: "pass" | "fail" | null; latestRunAt: string | null }[] | null;
-}
-
 interface Tagged {
   tags?: { tagId: string }[] | null;
-}
-
-/** A table's facts, as TABLE_FACTS reads them: its quality is its checkers' worst latest scan. */
-export function tableFacts(t: TableFacts): NodeInfo {
-  const runs = t.checkedBy ?? [];
-  const outcomes = runs.map((r) => r.latestOutcome);
-  const at = runs.map((r) => r.latestRunAt).filter((x): x is string => x !== null);
-  return {
-    source: t.sourceId ?? undefined,
-    description: t.description ?? undefined,
-    quality:
-      runs.length === 0
-        ? undefined
-        : outcomes.includes("fail")
-          ? "fail"
-          : outcomes.includes("pass")
-            ? "pass"
-            : "none",
-    checkedAt: at.length === 0 ? undefined : at.sort().at(-1),
-  };
 }
 
 /** The tags read on a row; absent when the role cannot read them. */
@@ -132,7 +99,7 @@ const RELATIONSHIP: Selection = {
   rels: {
     targetTable: {
       sel: {
-        fields: ["id", "table_name", "domain_id"],
+        fields: ["id", "table_name", "domain_id", ...VIEW_FIELDS],
         rels: {
           ...PARAMETERS,
           dataProductTables: {
@@ -314,7 +281,7 @@ function termSelection(s: QueryScope): Selection {
     rels.tables = {
       // A class term's table has no columns drawn: its product is read only to be named.
       sel: {
-        fields: ["id", "table_name", "domain_id"],
+        fields: ["id", "table_name", "domain_id", ...VIEW_FIELDS],
         rels: { ...PARAMETERS, ...(productsNamed(s) ? productOf(s) : {}) },
       },
       where: drawnDomain(s.domains),
@@ -330,7 +297,8 @@ function termSelection(s: QueryScope): Selection {
           // under the Product map their tags too, which its tag filter judges.
           column: {
             sel: {
-              fields: COLUMN_FACTS,
+              // REQ-2174 (amended 2026-12-17): a view's column passing a base column through.
+              fields: [...COLUMN_FACTS, PASSES_THROUGH],
               rels: {
                 sensitivity: { sel: { fields: ["tags"] } },
                 ...(s.products ? TAGS : {}),
@@ -493,7 +461,7 @@ function memberQuality(s: QueryScope): NonNullable<Selection["rels"]> {
  * OPENS ON PRODUCTS). */
 function memberColumns(s: QueryScope): NonNullable<Selection["rels"]> {
   const sel = {
-    fields: ["column_name", "column_key", ...COLUMN_FACTS],
+    fields: ["column_name", "column_key", ...COLUMN_FACTS, PASSES_THROUGH],
     rels: { glossaryRef: { sel: { fields: ["term_id"] } }, ...TAGS },
   };
   return s.focus !== null || s.layers.has("columns")
@@ -627,12 +595,13 @@ const unparameterized = <T extends Parameters>(rows: T[] | null | undefined): T[
   (rows ?? []).filter((g) => !parameterized(g).parameterized);
 
 /** A table a term or a relationship reaches, named, with its products and its parameters. */
-type ReachedTable = Parameters & {
-  id: number;
-  tableName: string;
-  domainId: string;
-  dataProductTables?: Memberships;
-};
+type ReachedTable = Parameters &
+  ViewFacts & {
+    id: number;
+    tableName: string;
+    domainId: string;
+    dataProductTables?: Memberships;
+  };
 
 interface RelationshipRow {
   id: string;
@@ -677,7 +646,9 @@ export interface TermRow {
         tableId: number;
         tableName: string;
         domainId: string;
-        column?: (ColumnFacts & Tagged & { sensitivity?: { tags: string }[] | null }) | null;
+        column?:
+          | (ColumnFacts & Tagged & PassesThrough & { sensitivity?: { tags: string }[] | null })
+          | null;
         registeredTable?:
           | (TableFacts &
               Tagged &
@@ -732,7 +703,8 @@ export type MemberTable = TableFacts &
     profileResults?: { id: number; tableName: string }[] | null;
     tableColumns?:
       | (ColumnFacts &
-          Tagged & {
+          Tagged &
+          PassesThrough & {
             columnName: string;
             columnKey: string;
             glossaryRef?: { termId: number }[] | null;
@@ -776,6 +748,8 @@ function builder() {
       widen(seen, n.layers);
       if (n.inProduct) seen.inProduct = true;
       if (n.parameterized) seen.parameterized = true;
+      if (n.view !== undefined) seen.view = n.view;
+      if (n.passesThrough) seen.passesThrough = true;
       // Met first where its facts were not read (a class term's table): they are read here.
       if (n.info && !seen.info) seen.info = n.info;
       if (n.columns !== undefined && seen.columns === undefined) seen.columns = n.columns;
@@ -912,6 +886,7 @@ export function glossaryGraph(terms: TermRow[], edges: TermEdgeRow[]): GraphData
         stored: true,
         layers: ["ontology"],
         ...parameterized(g),
+        ...viewOf(g, g),
       });
       b.edge(id, tid, "term_binding", "IS", ["ontology"]);
       for (const p of productsOf(g.dataProductTables)) productOf(tid, p);
@@ -931,6 +906,7 @@ export function glossaryGraph(terms: TermRow[], edges: TermEdgeRow[]): GraphData
         ...(r.registeredTable ? facts(tableFacts(r.registeredTable)) : {}),
         ...columnCount(r.registeredTable?.tableColumns),
         ...parameterized(r.registeredTable),
+        ...viewOf(r.registeredTable, r),
       });
       // Its sensitivity: its row in sensitive_coverage when sensitive; absent when not read.
       const sensitivity = r.column ? rowsOf(r.column.sensitivity) : undefined;
@@ -942,6 +918,7 @@ export function glossaryGraph(terms: TermRow[], edges: TermEdgeRow[]): GraphData
         domains: [r.domainId],
         // A column whose table a data product holds is coloured apart (nodeLook).
         inProduct: held.length > 0,
+        ...columnPassesThrough(r.column),
         // A fact, not a filter: the glossary's query is not narrowed by sensitivity.
         ...(r.column
           ? facts({
@@ -1009,6 +986,7 @@ export function productMapGraph(
       layers: dataset ? ["data"] : [],
       ...(row ? { tags: tagIds(row), ...facts(tableFacts(row)) } : {}),
       ...parameterized(row),
+      ...viewOf(row, { domainId: domain, tableName: name }),
     });
   // A product is in its domain, as on the data product graph: drawn beside the domain's terms
   // even when none of its tables' columns is drawn.
@@ -1041,6 +1019,7 @@ export function productMapGraph(
         stored: true,
         layers: ["ontology"],
         ...parameterized(g),
+        ...viewOf(g, g),
       });
       edge(id, `t:${g.id}`, "term_binding", "IS", ["ontology"]);
     }
@@ -1062,6 +1041,7 @@ export function productMapGraph(
         domains: [r.domainId],
         inProduct,
         layers: held,
+        ...columnPassesThrough(r.column),
         ...(r.column ? { tags: tagIds(r.column) } : {}),
         // A fact, not a filter: the glossary's query is not narrowed by sensitivity.
         ...(r.column
@@ -1129,6 +1109,7 @@ export function productMapGraph(
           inProduct: true,
           layers: bound.length > 0 ? ["data", "columns"] : ["data"],
           tags: tagIds(c),
+          ...columnPassesThrough(c),
           ...facts(columnFacts(c)),
         });
         // Tables joins only the columns drawn by Columns: a column no term is stays Data's.
@@ -1182,6 +1163,7 @@ export function productMapGraph(
       stored: true,
       layers: [],
       ...parameterized(to),
+      ...viewOf(to, to),
     });
     edge(`t:${from}`, tid, "relationship", r.cypherType, ["related"]);
     for (const p of productsOf(to.dataProductTables)) {

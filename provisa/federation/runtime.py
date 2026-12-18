@@ -431,6 +431,30 @@ class EngineRuntime:  # REQ-825, REQ-840
         verify_execution_authorization(authorization, bound)
         return self._backend.execute_sync(self._state, bound, session_hints=session_hints)
 
+    def lends(self, statement: "BoundStatement") -> bool:
+        """REQ-2404: whether the engine reads ``statement`` on a connection its read pool lends
+        as a direct PostgreSQL source's pool does, the compiled adapter's kept reads too
+        (:meth:`execute_engine_lent`)."""
+        return self._backend.lends(self._state, statement)
+
+    def execute_engine_lent(
+        self,
+        statement: "BoundStatement",
+        *,
+        authorization: "ExecutionAuthorization | None" = None,
+    ) -> Any:
+        """ENGINE terminal of a statement the engine :meth:`lends` (REQ-2404): read as a direct
+        PostgreSQL read is, a ``DirectResultStream`` whose ``libpq_columns`` say how its columns
+        are encoded. SYNCHRONOUS, as :meth:`execute_engine_sync`. ``authorization``: as
+        :meth:`execute_engine`'s."""
+        verify_execution_authorization(authorization, statement)
+        return self._backend.lent_read(self._state, statement)
+
+    def lent_pool(self) -> Any:
+        """REQ-2404: the ``PostgreSQLDriver`` whose lender lends the connections of a read the
+        engine :meth:`lends`, to the compiled adapter too."""
+        return self._backend.lent_pool(self._state)
+
     def describe_engine_sync(self, statement: "exp.Expr | BoundStatement") -> ResultStream | None:
         """The result SHAPE of governed physical SQL — column names and declared types, zero rows —
         without running the statement (the pgwire Describe, REQ-589). ``None`` when this engine
@@ -1104,6 +1128,25 @@ class EngineRuntime:  # REQ-825, REQ-840
         bound = self._statement(statement)
         verify_execution_authorization(authorization, bound)
         return self._backend.execute_stream(self._state, bound)
+
+    def execute_engine_read(
+        self,
+        statement: "exp.Expr | BoundStatement",
+        *,
+        kept: bool,
+        authorization: "ExecutionAuthorization | None" = None,
+    ) -> ResultStream:
+        """ENGINE terminal of a surface that streams Arrow and keeps the answer for the others
+        (Flight SQL, REQ-1867): as :meth:`execute_engine_stream`, but as the engine gave it,
+        before anything its Arrow clients' types would lose, with what builds its rows.
+        ``cache.raw_sql.arrow_client_stream`` gives an Arrow client's form of it. Rows, for an
+        engine that has no Arrow of its own. ``kept``: the response cache keeps the answer, so it
+        is read as every other protocol's miss is, by the driver that gives them their values.
+        ``authorization``: as :meth:`execute_engine`'s."""
+        self.require(EngineCapability.ARROW_STREAM)
+        bound = self._statement(statement)
+        verify_execution_authorization(authorization, bound)
+        return self._backend.execute_read(self._state, bound, kept=kept)
 
     async def execute(
         self,

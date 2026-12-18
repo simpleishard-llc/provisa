@@ -43,7 +43,7 @@ from provisa.core.schema_admin import metadata as admin_metadata
 from provisa.core.schema_org import metadata as org_metadata
 from tests.integration.test_auth_integration import _FirebaseLikeProvider
 from tests.helpers import create_pgvector
-from tests.integration.signin_tables import SIGN_IN_TABLES
+from tests.integration.signin_tables import SIGN_IN_TABLES, stamp_plane
 
 # The app serves 'default' as its own org, re-pointed and bound by the harness (REQ-1266).
 pytestmark = [pytest.mark.integration, pytest.mark.deployment_org("default")]
@@ -85,6 +85,7 @@ def _prepare_sync():
 
         conn.execute(text(f"SET search_path TO {_TENANT_SCHEMA}"))
         org_metadata.create_all(conn, tables=SIGN_IN_TABLES)
+        stamp_plane(conn)
         # The claim builds the org's runtime, whose redaction load (REQ-2087) reads org_settings and
         # scans every model table, so the rest of the org's model is created as init_schema's
         # reconciliation creates a table it is missing.

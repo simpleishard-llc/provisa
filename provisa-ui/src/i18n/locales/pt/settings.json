@@ -82,6 +82,10 @@
         "label": "Limite de memória do motor DuckDB",
         "help": "A memória máxima que qualquer motor DuckDB desta implantação pode usar. Acima dela, uma consulta é despejada em disco ou recusada. Não definido: o limite próprio do DuckDB, a maior parte da memória do host."
       },
+      "pg_fdw_fetch_size": {
+        "label": "Tamanho de busca do motor PostgreSQL",
+        "help": "Quantas linhas o motor PostgreSQL lê de uma fonte PostgreSQL em cada ida e volta (fetch_size do postgres_fdw). Um tamanho maior lê uma tabela grande em menos idas e voltas e mantém mais linhas na memória durante a leitura. Entra em vigor quando o Provisa reinicia."
+      },
       "ready_timeout": {
         "label": "Tempo limite de prontidão do motor",
         "help": "Por quanto tempo a inicialização espera o motor de federação ficar pronto antes de falhar."
@@ -874,7 +878,7 @@
     "config": {
       "reload_interval": {
         "label": "Intervalo de recarga das configurações",
-        "help": "Com que frequência cada worker verifica se o modelo ou uma configuração mudou e, se sim, o recarrega. Uma alteração feita em um worker chega aos demais dentro desse tempo."
+        "help": "Com que frequência cada worker verifica se o modelo ou uma configuração mudou e, se sim, o recarrega. Uma alteração feita em um worker chega aos demais dentro desse tempo. A definição de uma função e os seus filtros de linha fazem parte do modelo. Uma alteração numa atribuição de função, associação, conta ou token vale em até 5 segundos, seja qual for este valor."
       }
     },
     "hot_tables": {
@@ -933,6 +937,12 @@
           "on": "Ativar os decimais exatos envia cada decimal como string. Clientes que esperam números precisam convertê-los, as respostas ficam maiores e os valores aninhados dão mais trabalho para escrever.",
           "off": "Desativar os decimais exatos envia cada decimal como número. Os dígitos enviados continuam exatos, mas um cliente que lê números como double, como o JavaScript, arredonda depois de cerca de 15 dígitos."
         }
+      }
+    },
+    "search": {
+      "text_time_limit": {
+        "label": "Limite de tempo da pesquisa de texto",
+        "help": "Quanto tempo uma pesquisa de texto por SQL ou MCP pode levar para dar sua única resposta classificada. Um banco de dados que não tiver respondido até lá é indicado como não pesquisado. A página de pesquisa mostra os resultados de cada banco de dados assim que ele termina e não usa este limite."
       }
     }
   }

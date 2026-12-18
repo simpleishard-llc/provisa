@@ -269,21 +269,35 @@ def decimal_digits(val: str) -> Decimal:
     return exact
 
 
+def timestamp_text(val: str) -> str:
+    """``val`` as a timestamp compared with a column of a timestamp type is bound: ISO 8601's 'T'
+    separator is not accepted by every engine's text-to-timestamp cast, so a space stands in its
+    place. PostgreSQL reads the two alike."""
+    return _ISO_T_SEPARATOR_RE.sub(r"\1 ", val)
+
+
 def _comparison_value(
     val: object,  # object-ok: truly-any payload — caller may pass str, int, float, bool, None
     collector: ParamCollector,
     cast_type: exp.DataType | None,
+    typed: bool = False,
 ) -> exp.Expr:
     """What a comparison value is compared as: bound and cast to ``cast_type`` when it is text
-    for a typed column, else as ``_timestamp_literal_or_param`` reads it. A value already written
-    as an expression (a money's amount, ``_money_amount``) is compared as it is."""
+    for a typed column, else bound as it is. ``typed``: the column's type is registered. A value
+    already written as an expression (a money's amount, ``_money_amount``) is compared as it is.
+
+    REQ-1877 (amended 2026-12-14, DATES, TIMESTAMPS AND UUIDS ARE VALUES TOO): an ISO date,
+    timestamp or UUID is bound as its column's own type, like any other value, so statements that
+    differ only in it are one. Only text compared with a column of no registered type is read
+    as ``_timestamp_literal_or_param`` reads it: an ISO date is written into the statement."""
     if isinstance(val, exp.Expr):
         return val
     if cast_type is None or not isinstance(val, str):
+        if typed:
+            return param(collector, val)
         return _timestamp_literal_or_param(val, collector)
     if cast_type.is_type(exp.DataType.Type.TIMESTAMP, exp.DataType.Type.TIMESTAMPTZ):
-        # ISO 8601's 'T' separator is not accepted by every engine's text-to-timestamp cast.
-        val = _ISO_T_SEPARATOR_RE.sub(r"\1 ", val)
+        val = same_use(val, timestamp_text(val))
     return exp.Cast(this=param(collector, val), to=cast_type.copy())
 
 
@@ -618,7 +632,7 @@ def _compile_column_filter(
             parts.append(_COMPARISONS[op](this=column.copy(), expression=value))
         elif op in _COMPARISONS:
             val = exact_decimal_value(val, data_type)
-            rhs = _comparison_value(val, collector, cast_type)
+            rhs = _comparison_value(val, collector, cast_type, data_type is not None)
             parts.append(_COMPARISONS[op](this=column.copy(), expression=rhs))
         elif op in ("in", "nin") and not val:
             # REQ-2398: of no value, IN keeps no row and NOT IN every row, a null column's too
@@ -1064,12 +1078,15 @@ def _order_items(  # REQ-913
     table_id: int | None = None,
     exposed_to_physical: dict | None = None,
     reverse: bool = False,
+    related: Callable[[str, dict], list[exp.Ordered]] | None = None,
 ) -> list[exp.Ordered]:
     """Compile an order_by input list to its ORDER BY terms.
 
     Hasura v2 format: each item is {column_name: direction} where direction
     is one of: asc, desc, asc_nulls_first, asc_nulls_last, desc_nulls_first,
     desc_nulls_last. ``reverse`` takes each direction's reverse (REQ-218: a backward page).
+    ``related`` gives the terms of an entry ordering by a related object's fields, ``{relationship:
+    {column: direction}}`` (REQ-202); a list read with no such joins refuses the entry.
     """
     items: list[exp.Ordered] = []
     _e2p = exposed_to_physical or {}
@@ -1087,16 +1104,22 @@ def _order_items(  # REQ-913
     for item in order_by_list:
         for col_name, direction in item.items():
             if isinstance(direction, dict):
-                # Nested relationship order-by: { rel_field: { col: dir } }
-                # Flatten one level — qualify with the relationship field name as alias.
-                for nested_col, nested_dir in direction.items():
-                    items.append(ordered(col(nested_col, col_name), nested_dir))
+                if related is None:
+                    raise ValueError(f"order_by cannot order these rows by {col_name!r}'s fields")
+                items += related(col_name, direction)
                 continue
             phys_col = (
                 _e2p.get((table_id, col_name), col_name) if table_id is not None else col_name
             )
             items.append(ordered(col(phys_col, alias), direction))
     return items
+
+
+def order_names_relationship(order_by: object) -> bool:  # object-ok: an order_by argument's value
+    """Whether ``order_by`` orders by a related object's fields (REQ-202), which reads the
+    field's rows under an alias."""
+    items = order_by if isinstance(order_by, list) else [order_by]
+    return any(isinstance(i, dict) and any(isinstance(v, dict) for v in i.values()) for i in items)
 
 
 def where_names_relationship(  # REQ-2136

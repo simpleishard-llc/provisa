@@ -62,6 +62,7 @@ export interface Source {
   sentinelPath: string | null; // REQ-1148: freshness sentinel marker URL
   downloadFrom: string | null; // REQ-2113: where its file is downloaded from
   freshnessGate: boolean; // REQ-860: gate reads on a freshness decision
+  approvalHook: boolean; // REQ-204: the approval hook is asked for its every table
   maxLiveConcurrency: number | null; // cap on concurrent live reads; null = no cap
   gqlNamingConvention: string | null;
   path: string | null;
@@ -460,6 +461,12 @@ export interface UniqueConstraint {
   columns: string[];
 }
 
+/** REQ-2378: a column whose value is a scalar SQL expression over the row's own columns. */
+export interface ComputedColumn {
+  name: string;
+  expression: string;
+}
+
 export interface LiveOutputConfig {
   type: "sse" | "kafka";
   topic: string | null;
@@ -591,6 +598,7 @@ export interface RegisteredTable {
   // REQ-2074: null for a caller without view_governance, as a column's grant lists are.
   writeGrants: WriteGrant[] | null;
   uniqueConstraints: UniqueConstraint[]; // REQ-1093
+  computedColumns: ComputedColumn[]; // REQ-2378
   apiEndpoint: string | null;
   /** Why the table names no endpoint: its OpenAPI source's document could not be read. */
   apiEndpointError: string | null;
@@ -637,6 +645,7 @@ export interface RegisteredTable {
   productIds: string[]; // REQ-1634: the products it is a member of, read-only: set on the product
   enableAggregates: boolean;
   enableGroupBy: boolean;
+  approvalHook: boolean; // REQ-204: the approval hook is asked for it
   canDeployToDb: boolean;
   writeOps: string[]; // the data writes the table's source can take (insert, update, delete)
   live: LiveDeliveryConfig | null;

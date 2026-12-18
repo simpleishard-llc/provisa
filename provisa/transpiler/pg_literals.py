@@ -126,6 +126,63 @@ def exact_inputs(said: str, tree: exp.Expr, room: int = _ROOM) -> exp.Expr:
     return tree.transform(lambda node: _exact_input(node, room), copy=False)
 
 
+#: A decimal literal's text: digits and a point, no exponent (an exponent's decimal can pass 38
+#: digits, and is left to the engine's own reading).
+_DECIMAL_TEXT = re.compile(r"\d*\.\d*", re.ASCII)
+#: Whether a statement may hold a decimal literal.
+_DECIMAL_MENTION = re.compile(r"\d\.|\.\d", re.ASCII)
+#: The operators a decimal literal is computed in.
+_ARITHMETIC = (exp.Add, exp.Sub, exp.Mul)
+#: The comparisons a decimal literal is compared in.
+_COMPARISONS = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE, exp.Between)
+#: A quotient or a remainder: ClickHouse's Decimal quotient has the dividend's scale, where
+#: PostgreSQL's keeps at least 16 significant digits, so a literal under one keeps the Float64.
+_QUOTIENTS = (exp.Div, exp.Mod, exp.IntDiv)
+
+
+def _signed(node: exp.Expr) -> exp.Expr:
+    """``node`` with the parentheses and signs around it."""
+    while isinstance(node.parent, (exp.Paren, exp.Neg)):
+        node = node.parent
+    return node
+
+
+def _computed_exactly(literal: exp.Literal) -> bool:
+    """Whether ``literal`` is an operand of arithmetic or of a comparison, not under a quotient."""
+    operand = _signed(literal)
+    if not isinstance(operand.parent, (*_ARITHMETIC, *_COMPARISONS)):
+        return False
+    top = operand
+    while isinstance(top.parent, (*_ARITHMETIC, exp.Paren, exp.Neg)):
+        top = top.parent
+    return not isinstance(top.parent, _QUOTIENTS)
+
+
+def _numeric_operand(node: exp.Expr) -> exp.Expr:
+    """A decimal literal in arithmetic or a comparison as the decimal of its digits (its text,
+    which ClickHouse's cast reads exactly); any other node as it is."""
+    if not isinstance(node, exp.Literal) or node.is_string:
+        return node
+    if not _DECIMAL_TEXT.fullmatch(node.this) or not _computed_exactly(node):
+        return node
+    exact = _exact_numeric(node)
+    if exact is None:
+        return node  # past 38 digits: the engine's own reading, as before
+    return exp.Cast(this=exp.Literal.string(node.this), to=exact)
+
+
+def numeric_operands(said: str, tree: exp.Expr) -> exp.Expr:
+    """``tree`` (``said`` its text) with each decimal literal it computes or compares in written
+    as the decimal of its digits, for ClickHouse (issue #429, REQ-2171): ClickHouse reads a bare
+    ``0.06`` as a Float64, so ``0.06 + 0.01`` was 0.06999999999999999 and TPC-H Q6's
+    ``l_discount BETWEEN 0.06 - 0.01 AND 0.06 + 0.01`` dropped every 0.07, where PostgreSQL reads
+    a numeric. A literal under a quotient, in an IN list (a Float64 column's takes no Decimal),
+    written with an exponent, cast, or standing alone is written as before."""
+    if _DECIMAL_MENTION.search(said) is None:  # REQ-913: walk-test, decides only the walk
+        return tree
+    return tree.transform(_numeric_operand, copy=False)
+
+
 def text_literal(node: exp.Expr) -> exp.Literal | None:
     """The text a statement writes as a literal: a string literal, or a literal cast to text
     (``'hex'::text``, ``1::text``), which names its text as plainly; None for any other value."""

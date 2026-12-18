@@ -43,8 +43,9 @@ from provisa.core.schema_admin import orgs, user_org_memberships
 from provisa.core.schema_org import admin_audit_log, query_audit_log
 from provisa.core.schema_org import metadata as org_metadata
 from provisa.core.schema_org import roles, user_role_assignments
+from tests.helpers import org_runtime_with
 from tests.integration.test_auth_integration import _FirebaseLikeProvider
-from tests.integration.signin_tables import SIGN_IN_TABLES
+from tests.integration.signin_tables import SIGN_IN_TABLES, stamp_plane
 
 # The app serves 'root' as its own org, re-pointed and bound by the harness (REQ-1266).
 pytestmark = [pytest.mark.integration, pytest.mark.deployment_org("root")]
@@ -139,6 +140,7 @@ def _prepare_sync():
         for schema in _ORG_SCHEMAS.values():
             conn.execute(text(f"SET search_path TO {schema}"))
             org_metadata.create_all(conn, tables=_TENANT_TABLES)
+            stamp_plane(conn)
             for role_id, caps in _SEEDED_ROLE_CAPS.items():
                 conn.execute(insert(roles).values(id=role_id, capabilities=caps))
 
@@ -162,7 +164,7 @@ def planes(monkeypatch, smtp):
     }
 
     from provisa.api.app import state as app_state
-    from provisa.api.org_runtime import OrgRegistry, OrgRuntime
+    from provisa.api.org_runtime import OrgRegistry
 
     monkeypatch.setattr(app_state, "admin_db", admin_db, raising=False)
 
@@ -176,8 +178,12 @@ def planes(monkeypatch, smtp):
     for org_id, db in org_dbs.items():
         registry.set(
             org_id,
-            OrgRuntime(
-                org_id=org_id, model_db=db, tenant_db=db, record_db=db, roles=dict(loaded_roles)
+            org_runtime_with(
+                {"roles": dict(loaded_roles)},
+                org_id=org_id,
+                model_db=db,
+                tenant_db=db,
+                record_db=db,
             ),
         )
     monkeypatch.setattr(app_state, "org_registry", registry, raising=False)

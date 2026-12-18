@@ -396,6 +396,25 @@ async def copy_to_sandbox(template_org: str, org_id: str) -> None:
         await replica_state.record_copied(conn, copied)
 
 
+async def copy_entities_to_sandbox(template_org: str, org_id: str) -> None:
+    """The entity tables the template built (REQ-2281: hubs, values, links, edges and what they are
+    resolved from), into a sandbox's own store: for a demo that reads nothing from a replica,
+    whose other tables there are no copy a sandbox is given. They are the replicas schema's tables
+    of the derived source (entities.served), and no record is kept of them."""
+    from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.federation.materialize_broker import copy_schema, get_broker
+
+    schema = _replicas_schema(template_org)
+    store = _store_path(template_org)
+    held = await asyncio.to_thread(get_broker(store).row_counts, schema)
+    tables = sorted(name for name in held if name.startswith(f"{DERIVED_SOURCE_ID}__"))
+    if not tables:
+        raise RuntimeError(f"{template_org} holds none of its demo's entities")
+    await asyncio.to_thread(
+        copy_schema, store, schema, _store_path(org_id), _replicas_schema(org_id), tables
+    )
+
+
 async def copy_views_to_sandbox(template_org: str, org_id: str, tables: list[str]) -> None:
     """The template's bitemporal views' append logs (``tables``), into a sandbox's own store: the
     sandbox keeps their history, and its first refresh over the demo's unchanged sources appends

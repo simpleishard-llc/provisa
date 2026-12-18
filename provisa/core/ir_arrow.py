@@ -26,8 +26,7 @@ import ipaddress
 import json
 import math
 import re
-from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from decimal import Decimal, localcontext
 from itertools import islice
@@ -38,7 +37,6 @@ import pyarrow as pa
 from dateutil.relativedelta import relativedelta
 
 from provisa.core.ir_types import (
-    CalendarText,
     calendar_text,
     infinite_date,
     infinite_timestamp,
@@ -149,13 +147,17 @@ _TIMESTAMP_INFINITY = 2**63 - 1
 
 
 def column_values(column: pa.Array | pa.ChunkedArray) -> list[Any]:
-    """An Arrow column's values as row values: ``to_pylist``, an interval column's each the IR
+    """An Arrow column's values as row values: ``to_pylist``, an interval, at any depth, the IR
     interval it is (ir_types.interval_value) rather than Arrow's own ``MonthDayNano``, an
     infinite date or timestamp the IR infinity it is (ir_types.infinite_date,
     infinite_timestamp), which ``to_pylist`` cannot hold, and a timestamp in a zone in that zone
-    as zoneinfo and PostgreSQL write it (``_zoned_values``). A date or timestamp Python's calendar
+    as zoneinfo and PostgreSQL write it (``_zoned_values``). A map, at any depth, is a dict, as a
+    driver's own rows hold one, each key a dict cannot hold (a list, a struct) of the same form
+    held as one it can (:func:`map_key`). A REAL a list, struct or map holds is the double its
+    shortest text names (:func:`reals_as_written`). A date or timestamp Python's calendar
     cannot hold (BC, past year 9999), at any depth, is PostgreSQL's text of it
     (ir_types.CalendarText), as the PostgreSQL driver reads one (REQ-1908, REQ-2171)."""
+    column = reals_as_written(column)
     try:
         return _calendar_values(column)
     except OverflowError:
@@ -169,11 +171,6 @@ def column_values(column: pa.Array | pa.ChunkedArray) -> list[Any]:
 def _calendar_values(column: pa.Array | pa.ChunkedArray) -> list[Any]:
     """:func:`column_values` of a column whose dates and timestamps Python's calendar holds;
     OverflowError where it holds one it does not."""
-    if pa.types.is_interval(column.type):
-        return [
-            None if v is None else interval_value(v.months, v.days, v.nanoseconds // 1000)
-            for v in column.to_pylist()
-        ]
     if pa.types.is_date32(column.type):
         return _with_infinities(column, pa.int32(), _DATE_INFINITY, infinite_date)
     if pa.types.is_timestamp(column.type) and column.type.tz is not None:
@@ -185,11 +182,100 @@ def _calendar_values(column: pa.Array | pa.ChunkedArray) -> list[Any]:
             _TIMESTAMP_INFINITY,
             lambda sign: infinite_timestamp(sign, aware=False),
         )
-    return column.to_pylist()
+    mapped = _nested_reader(column.type)
+    values = column.to_pylist()
+    return values if mapped is None else [None if v is None else mapped(v) for v in values]
 
 
 def _is_list(t: pa.DataType) -> bool:
     return pa.types.is_list(t) or pa.types.is_large_list(t) or pa.types.is_fixed_size_list(t)
+
+
+def _ir_interval(v: Any) -> Any:  # noqa: ANN401 — pyarrow.MonthDayNano
+    return interval_value(v.months, v.days, v.nanoseconds // 1000)
+
+
+def _nested_reader(t: pa.DataType) -> Callable[[Any], Any] | None:
+    """What makes of ``to_pylist``'s value of ``t`` the one a row holds: each map (which it gives as
+    pairs) a dict, each interval the IR interval; None when ``t`` holds neither."""
+    if pa.types.is_interval(t):
+        return _ir_interval
+    if pa.types.is_dictionary(t):
+        return _nested_reader(t.value_type)
+    if _is_list(t):
+        item = _nested_reader(t.value_type)
+        return None if item is None else lambda v: [None if x is None else item(x) for x in v]
+    if pa.types.is_struct(t):
+        # By name, as to_pylist's dict holds a struct: a repeated name is its last field.
+        fields = {f.name: read for f in t if (read := _nested_reader(f.type)) is not None}
+        return (
+            (
+                lambda v: {
+                    n: fields[n](x) if n in fields and x is not None else x for n, x in v.items()
+                }
+            )
+            if fields
+            else None
+        )
+    if pa.types.is_map(t):
+        key, value = _nested_reader(t.key_type), _nested_reader(t.item_type)
+        return lambda v: {
+            map_key(k if key is None else key(k)): x if value is None or x is None else value(x)
+            for k, x in v
+        }
+    return None
+
+
+class StructKey(dict):
+    """A struct a map is keyed by, as a row holds it: a dict, which a dict can be keyed by. Its
+    values are map keys too (:func:`map_key`), so it hashes; nothing changes it once made."""
+
+    def __hash__(self) -> int:  # type: ignore[override]
+        return hash(frozenset(self.items()))
+
+
+def map_key(key: Any) -> Any:  # noqa: ANN401 — any value a map is keyed by
+    """``key`` as a dict holds it: a list (or an ARRAY's tuple) a tuple, a struct or map a
+    :class:`StructKey`, at any depth; any other value as it is. The encoders write each as they
+    write the list or struct it was, so a map's key has one form from Arrow and from rows."""
+    if isinstance(key, (list, tuple)):
+        return tuple(map_key(k) for k in key)
+    if isinstance(key, dict):
+        return StructKey({n: map_key(k) for n, k in key.items()})
+    return key
+
+
+def _with_float_members(t: pa.DataType, leaf: pa.DataType) -> pa.DataType:
+    """``t`` with each REAL it nests, at any depth, as ``leaf``; a REAL that is ``t`` itself is
+    kept."""
+
+    def field(f: pa.Field) -> pa.Field:
+        if pa.types.is_float32(f.type):
+            return f.with_type(leaf)
+        return f.with_type(_with_float_members(f.type, leaf))
+
+    if pa.types.is_list(t):
+        return pa.list_(field(t.value_field))
+    if pa.types.is_large_list(t):
+        return pa.large_list(field(t.value_field))
+    if pa.types.is_fixed_size_list(t):
+        return pa.list_(field(t.value_field), t.list_size)
+    if pa.types.is_struct(t):
+        return pa.struct([field(f) for f in t])
+    if pa.types.is_map(t):
+        return pa.map_(field(t.key_field), field(t.item_field))
+    return t
+
+
+def reals_as_written(column: pa.Array | pa.ChunkedArray) -> pa.Array | pa.ChunkedArray:
+    """``column`` with each REAL a list, struct or map holds the double its shortest text names
+    (0.1, not 0.10000000149011612), as PostgreSQL's JSON writes a REAL and as the encoders write
+    one read from Arrow; a column that holds none is returned as it is. A top-level REAL keeps
+    its value: its column's type says what it is."""
+    written = _with_float_members(column.type, pa.string())
+    if written == column.type:
+        return column
+    return column.cast(written).cast(_with_float_members(column.type, pa.float64()))
 
 
 def _holds_dates(t: pa.DataType) -> bool:
@@ -214,7 +300,9 @@ def _past_calendar(column: pa.Array | pa.ChunkedArray) -> list[Any]:
         # A map is stored as a list of its entries, each a key and a value.
         entry = pa.struct([t.key_field, t.item_field])
         maps = _past_calendar(column.cast(pa.list_(entry)))
-        return [None if m is None else [tuple(e.values()) for e in m] for m in maps]
+        return [
+            None if m is None else {map_key(k): x for k, x in (e.values() for e in m)} for m in maps
+        ]
     if _is_list(t):
         import pyarrow.compute as pc
 
@@ -457,7 +545,7 @@ def _column(values: list[Any], declared: str | None) -> pa.Array:
         if held is not None:
             return held
     array = _inferred(values)
-    if array is not None and _same_values(column_values(array), values):
+    if array is not None and _read_same(array, values):
         return array
     if all(isinstance(v, datetime) and v.tzinfo is not None for v in present):
         array = _instants(values)
@@ -635,91 +723,6 @@ def _text(value: Any, kind: str) -> Any:
     return str(value)
 
 
-#: How PostgreSQL's end of the day, 24:00:00, begins: a row holds it as its text.
-_END_OF_DAY = "24:"
-
-
-@dataclass(frozen=True)
-class HeldTemporal:  # REQ-1908
-    """What reads a date, time or timestamp column :func:`row_batch` held as PostgreSQL's text back
-    into the values it was given: its ``kind`` (date, time, timestamp or timestamptz) and, where
-    they all were in one region, that ``zone``."""
-
-    kind: str
-    zone: str | None = None
-
-    def value(self, held: Any) -> Any:
-        """The value ``held`` is the text of, a list's each."""
-        if held is None:
-            return None
-        if isinstance(held, list):
-            return [self.value(v) for v in held]
-        if self.kind == "time":
-            return held if held.startswith(_END_OF_DAY) else time.fromisoformat(held)
-        if held in ("infinity", "-infinity"):
-            sign = -1 if held[0] == "-" else 1
-            if self.kind == "date":
-                return infinite_date(sign)
-            return infinite_timestamp(sign, aware=self.kind == "timestamptz")
-        if held.endswith(" BC") or held.index("-") > 4:
-            return calendar_text(held)
-        if self.kind == "date":
-            return date.fromisoformat(held)
-        value = datetime.fromisoformat(held)
-        if self.zone is None:
-            return value
-        said = value.replace(tzinfo=ZoneInfo(self.zone))
-        # An hour a change of clocks repeats: the text's offset says which of the two it is.
-        return said if said.utcoffset() == value.utcoffset() else said.replace(fold=1)
-
-
-def held_temporal(column: pa.Array, values: Sequence[Any]) -> HeldTemporal | None:
-    """How ``column``, :func:`row_batch`'s of ``values``, reads back where it holds dates, times
-    or timestamps as text: a column of them with one Python's calendar cannot hold (BC, past year
-    9999), times at differing offsets, an array with an infinity. None for any other column."""
-    held = column.type
-    while pa.types.is_list(held):
-        held = held.value_type
-    if not pa.types.is_string(held):
-        return None
-    kinds: set[str] = set()
-    zones: set[str | None] = set()
-    for value in _leaves(values):
-        kind = _temporal_kind(value)
-        if kind is None:
-            return None
-        kinds.add(kind)
-        if isinstance(value, datetime) and not infinity_of(value):
-            zones.add(value.tzinfo.key if isinstance(value.tzinfo, ZoneInfo) else None)
-    if len(kinds) != 1:
-        return None
-    return HeldTemporal(kinds.pop(), zones.pop() if len(zones) == 1 else None)
-
-
-def _leaves(values: Iterable[Any]) -> Iterator[Any]:
-    for value in values:
-        if isinstance(value, list):
-            yield from _leaves(value)
-        elif value is not None:
-            yield value
-
-
-def _temporal_kind(value: Any) -> str | None:
-    if isinstance(value, CalendarText):
-        if " " not in value.removesuffix(" BC"):
-            return "date"
-        # The clock is followed by an offset only in a timestamptz.
-        clock = value.removesuffix(" BC").split(" ")[1]
-        return "timestamptz" if "+" in clock or "-" in clock else "timestamp"
-    if isinstance(value, datetime):
-        return "timestamp" if value.tzinfo is None else "timestamptz"
-    if isinstance(value, date):
-        return "date"
-    if isinstance(value, str):
-        return "time" if value.startswith(_END_OF_DAY) else None
-    return "time" if isinstance(value, time) else None
-
-
 def text_of(value: Any, declared: str | None) -> Any:  # REQ-2195
     """What PostgreSQL writes of a row result's cell that no encoder reads by its type (a range,
     a point, an address, a time with a zone), ``declared`` the engine's type name of its column:
@@ -778,6 +781,31 @@ def _intervals(values: list[Any]) -> pa.Array | None:
         pa.month_day_nano_interval(),
     )
     return array if _same_values(column_values(array), values) else None
+
+
+def _read_same(column: pa.Array, values: list[Any]) -> bool:
+    try:
+        return _same_values(column_values(column), values)
+    except UnicodeDecodeError:  # Arrow took bytes beside text for text of their own
+        return False
+
+
+def reads_back(column: pa.Array, values: list[Any]) -> bool:
+    """Whether ``column``, :func:`row_batch`'s of ``values``, is read back by
+    :func:`column_values` as the values themselves, a tuple as a tuple. One that is not holds
+    PostgreSQL's text of them, or their Arrow in another type's."""
+    t = column.type
+    if pa.types.is_null(t) or pa.types.is_boolean(t) or pa.types.is_integer(t):
+        return True  # only ever Arrow's own reading of them, compared as it was built
+    if pa.types.is_nested(t) and any(_holds_tuple(v) for v in values):
+        return False
+    return _read_same(column, values)
+
+
+def _holds_tuple(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(_holds_tuple(v) for v in value.values())
+    return isinstance(value, tuple) or (isinstance(value, list) and any(map(_holds_tuple, value)))
 
 
 def _same_values(back: list[Any], values: list[Any]) -> bool:

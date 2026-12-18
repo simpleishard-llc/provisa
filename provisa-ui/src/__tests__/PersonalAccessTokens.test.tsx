@@ -55,7 +55,7 @@ const REVOKED = {
 
 /** Pick ``role`` in the form's role picker, the standard MultiSelect. */
 async function pickRole(role: string) {
-  await userEvent.click(await screen.findByRole("textbox", { name: "Roles" }));
+  await userEvent.click(await screen.findByRole("combobox", { name: "Roles" }));
   await userEvent.click(await screen.findByRole("option", { name: role, hidden: true }));
 }
 
@@ -129,9 +129,9 @@ describe("PersonalAccessTokens", () => {
     expect(screen.getByText("Roles", { selector: "label" })).toHaveTextContent("Roles *");
     fireEvent.click(screen.getByTestId("profile-pat-issue"));
     expect(issueSpy).not.toHaveBeenCalled();
-    expect(screen.getByRole("textbox", { name: "Roles" })).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("combobox", { name: "Roles" })).toHaveAttribute("aria-invalid", "true");
     await pickRole("steward");
-    expect(screen.getByRole("textbox", { name: "Roles" })).not.toHaveAttribute(
+    expect(screen.getByRole("combobox", { name: "Roles" })).not.toHaveAttribute(
       "aria-invalid",
       "true",
     );
@@ -147,7 +147,7 @@ describe("PersonalAccessTokens", () => {
 
   it("offers the roles the user holds, and no other", async () => {
     render(<PersonalAccessTokens />);
-    await userEvent.click(await screen.findByRole("textbox", { name: "Roles" }));
+    await userEvent.click(await screen.findByRole("combobox", { name: "Roles" }));
     const offered = (await screen.findAllByRole("option", { hidden: true })).map(
       (o) => o.textContent,
     );

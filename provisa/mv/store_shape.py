@@ -12,7 +12,7 @@
 columns, read the same way by the event loop's reconcile and by a refresh's first build, so the two
 never disagree about the table -- a disagreement drops the built rows."""
 
-# Requirements: REQ-970
+# Requirements: REQ-826, REQ-970
 
 from __future__ import annotations
 
@@ -50,9 +50,11 @@ def view_key(mv: Any) -> list[str]:
 async def output_columns(
     engine: Any, select: exp.Expr, *, reason: str
 ) -> list[tuple[str, str]] | None:
-    """The typed output columns of the physical statement ``select`` (name, IR type), read by a
-    zero-row probe through the engine, the system's own work for ``reason`` (REQ-2302); None when the engine returns no column types."""
-    from provisa.core.ir_types import to_ir
+    """The typed output columns of the physical statement ``select`` (name, landing type), read by a
+    zero-row probe through the engine, the system's own work for ``reason`` (REQ-2302); None when
+    the engine returns no column types. A decimal keeps the size the engine gives it, as a replica's
+    does (REQ-826)."""
+    from provisa.core.ir_types import landing_type
     from provisa.federation.execution_auth import run_as_system
 
     probe = await run_as_system(
@@ -64,4 +66,4 @@ async def output_columns(
     if probe.column_types is None:
         return None
     dialect = engine.engine.dialect
-    return [(n, to_ir(t, dialect)) for n, t in zip(probe.column_names, probe.column_types)]
+    return [(n, landing_type(t, dialect)) for n, t in zip(probe.column_names, probe.column_types)]

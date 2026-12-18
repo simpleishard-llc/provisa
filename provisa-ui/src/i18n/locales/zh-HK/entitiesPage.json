@@ -203,6 +203,7 @@
         "column": "{{column}}（兩個名稱的別名）",
         "mention": "掃描的文字"
       }
-    }
+    },
+    "definedTitle": "定義於"
   }
 }

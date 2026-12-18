@@ -59,6 +59,7 @@ class ErrorRedactionMiddleware:
                     body,
                     (scope.get("state") or {}).get("active_org_id"),
                     json_body=_is_json(start),
+                    refused_input=start.get("status") == 422,
                 )
             headers = [
                 (k, v) for k, v in start.get("headers", []) if k.lower() != b"content-length"
@@ -86,10 +87,26 @@ def _is_json(start: dict) -> bool:
     return False
 
 
-def _redacted(body: bytes, org_id: str | None, *, json_body: bool) -> bytes:
+def _without_input(answer: Any) -> Any:
+    """A request validation answer (``{"detail": [{"loc", "msg", "type", "input"}...]}``) without
+    the ``input`` each item echoes: what a caller sent is never answered back to it, so a body full
+    of guesses tests none of them (REQ-2087)."""
+    if isinstance(answer, dict) and isinstance(answer.get("detail"), list):
+        return {
+            **answer,
+            "detail": [
+                {k: v for k, v in item.items() if k != "input"} if isinstance(item, dict) else item
+                for item in answer["detail"]
+            ],
+        }
+    return answer
+
+
+def _redacted(body: bytes, org_id: str | None, *, json_body: bool, refused_input: bool) -> bytes:
     """``body`` as a client is told it. A JSON body has each of its strings rewritten and is
     written again as JSON: rewritten as text, a name the model quotes would end the string it is
-    written into, and the body would no longer be JSON."""
+    written into, and the body would no longer be JSON. ``refused_input``: it answers a request
+    whose input was refused (422), and says what was wrong with it without echoing it."""
     import json
 
     from provisa.api.engine_error_names import client_text, client_value
@@ -99,8 +116,11 @@ def _redacted(body: bytes, org_id: str | None, *, json_body: bool) -> bytes:
     except UnicodeDecodeError:
         return body  # not text: an error body is text, and a binary one carries no message
     if json_body:
+        answer = json.loads(text)
         # As Starlette's JSONResponse writes a body.
         return json.dumps(
-            client_value(json.loads(text), org_id), ensure_ascii=False, separators=(",", ":")
+            client_value(_without_input(answer) if refused_input else answer, org_id),
+            ensure_ascii=False,
+            separators=(",", ":"),
         ).encode("utf-8")
     return client_text(text, org_id).encode("utf-8")

@@ -9,8 +9,7 @@
 // permission from the copyright holder.
 
 // REQ-2277 (amended 2026-11-27): the top bar is one row where that row fits, measured live; where
-// it does not, two rows — the logo, pickers and icon actions, then the page links — with the
-// sub-navigation row beneath. Switching rows only re-classes the same elements, so no picker is
+// it does not, two rows — the logo, pickers and icon actions, then the page links. Switching rows only re-classes the same elements, so no picker is
 // remounted.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -40,9 +39,6 @@ vi.mock("../../context/AuthContext", () => ({
     activeOrgId: null,
     loading: false,
   }),
-}));
-vi.mock("../../context/subnavExtraSlot", () => ({
-  useSubnavExtraSlot: () => ({ setNode: () => {} }),
 }));
 // The pickers stand in as plain buttons: where they sit is under test, not what they do.
 vi.mock("../RoleSelector", () => ({
@@ -135,12 +131,12 @@ function renderBar(required: number, available: number) {
   return topBar();
 }
 
-/** The top bar's landmark: the first navigation, the sub-navigation being the second. */
+/** The top bar's landmark: the only navigation the bar draws (REQ-2277: the section's pages are a
+ * list beside the page, SectionNav, and no row stands under the bar). */
 function topBar(): HTMLElement {
-  const [bar, subnav] = screen.getAllByRole("navigation");
-  expect(subnav).toHaveClass("subnav");
-  // The sub-navigation row follows the top bar directly.
-  expect(bar.nextElementSibling).toBe(subnav);
+  const bar = screen.getByRole("navigation");
+  expect(bar).toHaveClass("navbar");
+  expect(bar.nextElementSibling).toBeNull();
   return bar;
 }
 

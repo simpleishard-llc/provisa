@@ -55,10 +55,11 @@ from provisa.cache.middleware import build_cache_headers
 from provisa.federation.replica_state import ReplicaBuilding
 from provisa.compiler.hints import extract_graphql_hints
 from provisa.compiler.parser import GraphQLValidationError, coerce_variable_defaults, parse_query
-from provisa.compiler.sql_gen import compile_query
+from provisa.compiler.sql_gen import SampleRefused, compile_query
 from provisa.executor import stats as _qs_mod
 from provisa.observability.request_facts import DocumentResponse
 from provisa.observability.request_facts import TimedJSONResponse as JSONResponse  # REQ-1910
+from provisa.otel_compat import annotate_request
 from provisa.api import http_graphql
 from provisa.audit.context import note_request_route, note_request_rows
 from provisa.security.rights import Capability
@@ -987,6 +988,32 @@ class _StreamedField:
         self.started = _time.perf_counter()
         self.rows_written = 0
         self.libpq_columns: list[tuple[int, Any]] | None = None  # PlanRows.libpq_columns
+        self.scratch = plan.scratch  # the tables landed for the plan alone, until it is run
+
+    async def route(self) -> None:
+        """Route the plan, when it was held for the cache's answer and there is none."""
+        from provisa.pgwire._pipeline import route_held
+
+        self.plan = await route_held(self.plan, self.state)
+        self.scratch = self.plan.scratch
+
+    async def open(self) -> Any:  # noqa: ANN401 — a PlanRows
+        """The plan's rows, read by its terminal."""
+        from provisa.pgwire._pipeline import open_plan_rows
+
+        self.scratch = ()  # dropped by the plan's terminal, however the read ends
+        rows = await open_plan_rows(self.plan, self.state)
+        self.libpq_columns = rows.libpq_columns
+        return rows
+
+    def drop_unread(self) -> None:  # REQ-1986
+        """Drop the scratch tables landed for the plan when its terminal, which drops them, was
+        never given it: the response cache answers, or the request ended first. Dropped on a background
+        worker: no answer waits for it, and a request whose deadline passed runs no statement."""
+        from provisa.pgwire._pipeline import drop_scratch_later
+
+        scratch, self.scratch = self.scratch, ()
+        drop_scratch_later(scratch, self.state)
 
     def recorded(self, rows: int, joined: dict | None, truncated: list[str]) -> None:
         """What the field's answer said, as ``_execute_one_field`` records it: its truncated
@@ -1032,12 +1059,10 @@ class _StreamedField:
             single_row_body,
             written_by,
         )
-        from provisa.pgwire._pipeline import open_plan_rows
 
         compiled = self.compiled
         try:
-            rows = await open_plan_rows(self.plan, self.state)
-            self.libpq_columns = rows.libpq_columns
+            rows = await self.open()
             batches = _encoders().RowBatches([b async for b in rows.batches if b], _row_kinds(rows))
         except (
             HTTPException,
@@ -1064,14 +1089,13 @@ class _StreamedField:
         self.recorded(answer.rows or 0, answer.joined, answer.truncated)
         return ValueRoot(compiled.root_field, single_row_body(answer))
 
-    async def rows(self) -> Any:  # noqa: ANN401 — AsyncIterator[bytes]
+    async def rows(self) -> AsyncGenerator[bytes, None]:
         """A list root's rows as part entries, written by the field writer batch by batch as the
         cursor gives them (REQ-2399). A failure before the first batch is written is the
         request's (:class:`~provisa.cache.parts.Unanswered`): its status and error are a buffered
         answer's."""
         from provisa.cache.parts import Unanswered
         from provisa.executor.json_encoders import _encoded, _encoders, plan_tuples, written_by
-        from provisa.pgwire._pipeline import open_plan_rows
 
         compiled = self.compiled
         writer = _encoders().graphql.open_field(
@@ -1083,8 +1107,7 @@ class _StreamedField:
             return _part_entry(_encoded(lambda: writer.push(row_batches([batch], kinds))))
 
         try:
-            rows = await open_plan_rows(self.plan, self.state)
-            self.libpq_columns = rows.libpq_columns
+            rows = await self.open()
             # PlanRows' batches are an async generator (the cursor's drain): closed below.
             batches = cast(AsyncGenerator[list[tuple], None], rows.batches)
             first = await anext(batches, None)
@@ -1131,11 +1154,38 @@ async def _streamed_answer(  # REQ-2399
 ) -> Response:
     """A GraphQL answer over HTTP, never held whole (REQ-2399): each root field governed as a
     read that streams (``govern_graphql_stream``); a request the response cache keeps an answer
-    for is streamed from that entry's parts; otherwise each root list's rows are read from its
-    cursor, written by the field writer as they arrive and landed as a part
-    (``PartsStore.land``), and once every part is landed -- the status and errors known -- the
-    body is streamed from them and the answer kept (or its parts deleted) after it is sent."""
-    from provisa.cache.parts import ListRoot, Unanswered, answer_keep, answer_parts
+    for is streamed from that entry's parts, before any field is routed or its tables landed
+    (REQ-1897); otherwise each root list's rows are read from its cursor, written by the field
+    writer as they arrive and landed as a part (``PartsStore.land``), and once every part is
+    landed -- the status and errors known -- the body is streamed from them and the answer kept
+    (or its parts deleted) after it is sent. The scratch tables of a field that is not read are
+    dropped however the answer ends (REQ-1986)."""
+    fields: list[_StreamedField] = []
+    try:
+        return await _answer_of_parts(fields, prepared, ctx, state, role_id, field_args)
+    except BaseException:
+        for f in fields:
+            f.drop_unread()
+        raise
+
+
+async def _answer_of_parts(  # REQ-2399
+    fields: list[_StreamedField],
+    prepared: list,
+    ctx: Any,
+    state: Any,
+    role_id: str,
+    field_args: dict,  # noqa: ANN401
+) -> Response:
+    """:func:`_streamed_answer`'s answer, each root field added to ``fields`` once governed."""
+    from provisa.audit.provenance import read_from
+    from provisa.cache.parts import (
+        HELD_ANSWER_BYTES,
+        ListRoot,
+        Unanswered,
+        answer_keep,
+        answer_parts,
+    )
     from provisa.pgwire._pipeline import (
         _response_cache_org_id,
         finalize_audit,
@@ -1144,7 +1194,6 @@ async def _streamed_answer(  # REQ-2399
     )
 
     before = raised()
-    fields = []
     for compiled in prepared:
         plan = await govern_graphql_stream(
             compiled.pipeline_statement(),
@@ -1161,19 +1210,37 @@ async def _streamed_answer(  # REQ-2399
     if observed is not None:
         observed.fields = fields  # REQ-2404
     parts = await answer_parts(state, _response_cache_org_id(state), **_PART_SIZES)
-    keep = answer_keep([graphql_part_keep(f.plan, state) for f in fields], _field_shape(prepared))
-    if keep is not None:
-        kept = await parts.kept(keep.key)
-        if kept is not None:
-            for f in fields:
-                note_request_route("cache")  # REQ-074: the field is answered by the cache
-                await finalize_audit(f.plan, 200, state, cache_hit=True, cache_entry=kept.cached)
-            note_request_rows(kept.rows)  # REQ-074: the rows the kept answer holds
-            # Answered under this request's root names: an alias reads the same answer (REQ-544).
-            named = kept.named([c.root_field for c in prepared])
-            if observed is not None:
-                observed.hit = kept.cached  # REQ-2404
-            return StreamedDocument(named.body(), headers=build_cache_headers(kept.cached))
+    shape = _field_shape(prepared)
+
+    def _keep() -> Any:  # noqa: ANN401 — a cache.parts.Keep or None
+        return answer_keep([graphql_part_keep(f.plan, state) for f in fields], shape)
+
+    # REQ-1897: the kept answer is looked for before any field is routed. A field the pipeline did
+    # not hold for it (one that reads a row-level table by no key, REQ-1915) is routed already,
+    # and may be refused: the answer is then looked for once every field is routed.
+    held = all(f.plan.route_when_missed is not None for f in fields)
+    keep = _keep() if held else None
+    kept = None if keep is None else await parts.kept(keep.key)
+    if kept is None:
+        for f in fields:
+            await f.route()
+        keep = _keep()
+        if not held and keep is not None:
+            kept = await parts.kept(keep.key)
+    if kept is not None:
+        for n, f in enumerate(fields):
+            f.drop_unread()
+            note_request_route("cache")  # REQ-074: the field is answered by the cache
+            await finalize_audit(
+                f.plan, 200, state, cache_hit=True, cache_entry=kept.cached, cache_statement=n
+            )
+        note_request_rows(kept.rows)  # REQ-074: the rows the kept answer holds
+        annotate_request(db__row_count=kept.rows)  # REQ-1910
+        # Answered under this request's root names: an alias reads the same answer (REQ-544).
+        named = kept.named([c.root_field for c in prepared])
+        if observed is not None:
+            observed.hit = kept.cached  # REQ-2404
+        return StreamedDocument(named.body(), headers=build_cache_headers(kept.cached))
     roots = []
     for f in fields:
         note_request_route(cast(Route, f.plan.route).name.lower())  # REQ-074
@@ -1182,17 +1249,26 @@ async def _streamed_answer(  # REQ-2399
         else:
             roots.append(ListRoot(f.compiled.root_field, f.rows()))
     try:
-        landing = await parts.land(roots)
+        # An answer the cache will not keep is held in the process while it fits in one batch's
+        # room, and lands in Redis past it (REQ-2399: flat memory, status known before the body).
+        landing = await parts.land(roots, held_bytes=HELD_ANSWER_BYTES if keep is None else 0)
     except Unanswered as exc:
         raise exc.error from exc.__cause__  # the request's answer, as a buffered answer's
     landing.rows = sum(f.rows_written for f in fields)
+    landing.reads = [read_from(f.plan) for f in fields]  # REQ-1920: every root has been read
     # A warned answer (a to-one cut to its first row) is the request's, never kept as the
     # statements' answer: a hit would answer it without its warnings.
     if [w for w in raised() if w not in before]:
         keep = None
 
     async def _after(sent: bool) -> None:  # noqa: ARG001 -- Landing.finish reads its own sent
-        await landing.finish(keep)
+        # REQ-1910: every root's rows are written by now, those streamed straight through included.
+        annotate_request(db__row_count=sum(f.rows_written for f in fields))
+        try:
+            await landing.finish(keep)
+        finally:
+            for f in fields:
+                f.drop_unread()  # a root the body had not reached, its client gone
 
     return StreamedDocument(landing.body(), after=_after, headers=build_cache_headers(None))
 
@@ -1435,19 +1511,26 @@ async def _handle_query(
                 )
             return JSONResponse(content={"data": data}, headers=build_cache_headers(None))
 
-        if command_sels:
-            prepared = compile_query(_without_root_fields(document, command_sels), ctx, variables)
-            # Not recorded as a kept plan (REQ-1877): a plan holds compiled table fields only, so
-            # a kept plan of this document would answer it without its command fields.
-        else:
-            if plan_request is None:
-                prepared = compile_query(document, ctx, variables)
-            else:
-                prepared = plan_request.compiled(
-                    directives, lambda: compile_query(document, ctx, variables)
+        # REQ-478: a sample the compiler cannot apply is the argument's fault, answered as a
+        # GraphQL error naming it, never a server error.
+        try:
+            if command_sels:
+                prepared = compile_query(
+                    _without_root_fields(document, command_sels), ctx, variables
                 )
-            if not prepared:
-                raise ApiError(400, "data.no_query_fields", "No query fields found")
+                # Not recorded as a kept plan (REQ-1877): a plan holds compiled table fields
+                # only, so a kept plan of this document would answer it without its command fields.
+            else:
+                if plan_request is None:
+                    prepared = compile_query(document, ctx, variables)
+                else:
+                    prepared = plan_request.compiled(
+                        directives, lambda: compile_query(document, ctx, variables)
+                    )
+        except SampleRefused as exc:
+            raise GraphQLDocumentError([str(exc)]) from exc
+        if not command_sels and not prepared:
+            raise ApiError(400, "data.no_query_fields", "No query fields found")
 
     # REQ-1194/REQ-137: the X-Provisa-Redirect* headers and @redirect name a delivery, handled by
     # the pipeline like every transport's: forced, or, when they name a threshold, landed only

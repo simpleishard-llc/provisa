@@ -958,10 +958,12 @@ async def carry_landed_data(template_org: str, org_id: str, seed: Any, demo: str
     listeners land from Kafka topics (REQ-2049, amended 2026-11-03): a sandbox landing those itself
     started from the topic's first message, so its first read, and its views' first refresh, found
     them empty. Where the template's listeners stopped is recorded as where the sandbox's landing
-    stopped first, then the rows are copied: its listener continues from there."""
+    stopped first, then the rows are copied: its listener continues from there. And the entities
+    its template built (REQ-2281): they stand beside its replicas, so they are copied with them,
+    and alone for a demo that reads nothing from a replica."""
     from provisa.api import demo_replicas
     from provisa.api.demo_region_seed import regional
-    from provisa.api.demo_templates import replicated_tables
+    from provisa.api.demo_templates import demo_entities, replicated_tables
 
     # A regions tier copies each region's data through its seeds (demo_region_seed).
     live = [] if regional() else demo_replicas.live_landed_tables(seed)
@@ -971,6 +973,9 @@ async def carry_landed_data(template_org: str, org_id: str, seed: Any, demo: str
     if live or regional() or replicated_tables(seed):
         async with _stage(org_id, demo, "the template's store"):
             await demo_replicas.copy_to_sandbox(template_org, org_id)
+    elif demo_entities(seed):
+        async with _stage(org_id, demo, "the template's entities"):
+            await demo_replicas.copy_entities_to_sandbox(template_org, org_id)
 
 
 async def demo_directory_of(org_id: str) -> Path | None:

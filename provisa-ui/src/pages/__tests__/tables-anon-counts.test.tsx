@@ -73,7 +73,11 @@ vi.mock("../../hooks/useAdminOpsQueries", async (importOriginal) => ({
   useReplicaBuilds: () => ({ replicaBuilds: null }),
 }));
 
-function table(id: number, tableName: string, overrides: Partial<RegisteredTable> = {}): RegisteredTable {
+function table(
+  id: number,
+  tableName: string,
+  overrides: Partial<RegisteredTable> = {},
+): RegisteredTable {
   const serving = "cache" as const;
   return {
     id,
@@ -110,6 +114,7 @@ function table(id: number, tableName: string, overrides: Partial<RegisteredTable
     columns: [],
     writeGrants: [],
     uniqueConstraints: [],
+    computedColumns: [],
     graphqlFieldName: null,
     timeTravel: null,
     dqDataset: null,
@@ -143,6 +148,7 @@ function table(id: number, tableName: string, overrides: Partial<RegisteredTable
     productIds: [],
     enableAggregates: false,
     enableGroupBy: false,
+    approvalHook: false,
     canDeployToDb: false,
     writeOps: ["delete", "insert", "update"],
     live: null,
@@ -156,7 +162,12 @@ const TABLES = [table(1, "orders"), table(2, "invoices", { viewSql: "SELECT 1" }
 
 vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../hooks/useAdminQueries")>()),
-  useTableDetails: () => ({ tables: TABLES, loading: false, error: null, refetch: async () => ({}) }),
+  useTableDetails: () => ({
+    tables: TABLES,
+    loading: false,
+    error: null,
+    refetch: async () => ({}),
+  }),
   useSources: () => ({ sources: [], loading: false, refetch: async () => ({}) }),
   useDomains: () => ({ domains: [], loading: false, refetch: async () => ({}) }),
   useRoles: () => ({ roles: [], loading: false, refetch: async () => ({}) }),

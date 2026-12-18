@@ -50,7 +50,7 @@ from provisa.codesource.languages import only_pinned
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.entitlements.lists import HeldEntitlements, HeldList, IdpLists
 from provisa.entitlements.mask import MaskCache
-from provisa.core import model_epochs, request_deadline
+from provisa.core import identity_caches, model_epochs, request_deadline
 from provisa.core.connection_loop import CrossLoopLock
 from provisa.core.env_classes import BINDING_COLUMN, SYNTHETIC
 from provisa.core.environments import PROD
@@ -256,11 +256,11 @@ class OrgRuntime:
 
     # REQ-1877: the org's kept governed plans (pgwire/governed_plan.py) and validate outcomes —
     # see provisa/compiler/compiled_query_cache.py. Scoped per org, same as
-    # `contexts`/`rls_contexts`, so one org's plans never leak into another's. Not reset by a
-    # schema rebuild: a plan answers only lookups made under its own schema_boot_id/
-    # schema_version (REQ-2404), so a stale generation's entries simply stop matching. No time expiry (amended 2026-10-01): a plan is
-    # invalidated by its generation and anchors, and the store is bounded by size, dropping the
-    # least recently used.
+    # `contexts`/`rls_contexts`, so one org's plans never leak into another's. A plan answers only
+    # lookups made under its own schema_boot_id/schema_version (REQ-2404), and holds the model it
+    # was made from: a rebuild lets go of the old model's (:meth:`publish_model`, REQ-2149). No
+    # time expiry (amended 2026-10-01): a plan is invalidated by its generation and anchors, and
+    # the store is bounded by size, dropping the least recently used.
     compiled_query_cache: CompiledQueryCache = field(
         default_factory=lambda: CompiledQueryCache(expires=False)
     )
@@ -392,6 +392,7 @@ class OrgRuntime:
     masked_columns = ModelPart[list[tuple[int, str, list[dict], str]]]()
     ruled_columns = ModelPart[dict[Any, Any]]()
     entity_link_inputs = ModelPart[list[Any]]()
+    entity_value_inputs = ModelPart[dict[int, frozenset[int]]]()
     data_refusal = ModelPart[str | None]()
     kept = ModelPart[dict[int, tuple[tuple[str, ...], list[str]]]]()
     tables = ModelPart[list[dict]]()
@@ -444,6 +445,13 @@ class OrgRuntime:
         if self.served and name not in _DECIDES_NO_PLAN:
             model_epochs.moved()
 
+    def let_go(self) -> None:
+        """It is served no more: its kept plans go, which would hold it whole for the process's
+        life (``CompiledQueryCache.close``), and what other modules worked out from its model's
+        lists, with the lists (``identity_caches``). Work still running on it makes its own."""
+        self.compiled_query_cache.close()
+        identity_caches.forget(self.served_model.tables, self.served_model.tracked_functions)
+
     @property
     def model(self) -> GovernedModel:
         """The governed model this work reads and writes: the one it builds (:meth:`building`) or
@@ -460,6 +468,12 @@ class OrgRuntime:
         """Whether this work builds a model of this runtime, not yet in force."""
         bound = self._bound_here()
         return bound is not None and bound.builds
+
+    @property
+    def reads_in_force(self) -> bool:
+        """Whether this work reads the model in force, and not one a rebuild has replaced since it
+        began or one it builds."""
+        return self.model is self.served_model
 
     @property
     def refused_by(self) -> GovernedModel:
@@ -664,6 +678,7 @@ class OrgRuntime:
         runtime from here on, it sets on the model in force."""
         build = self._build_here("publish_model")
         model = build.model
+        replaced = self.served_model
         with self._saving:
             for part, value in build.saved.items():
                 setattr(model, part, value)
@@ -681,6 +696,24 @@ class OrgRuntime:
             self.served_model = model
             build.open = False
             self._unpublished.remove(build)
+        # After the model: whoever takes the new store's registry then sees which model is in force
+        # (``governed_plan.PlanSlot.may_keep``), and none made from the old one is kept there.
+        self.compiled_query_cache.renew()
+        # REQ-2149: what other modules worked out from the replaced model's own lists goes with
+        # the lists, as when a runtime is let go (:meth:`let_go`); a list the new model shares
+        # stays. Work still running on the replaced model makes its own.
+        identity_caches.forget(
+            *(
+                held
+                for held, now in (
+                    (replaced.tables, model.tables),
+                    (replaced.tracked_functions, model.tracked_functions),
+                )
+                if held is not now
+            )
+        )
+        # One of these may sit where a list forgotten before did: it is kept from now on.
+        identity_caches.serving(model.tables, model.tracked_functions)
 
     def take_approval_hook(self, hook: Any, config: Any) -> None:
         """Ask ``hook``, the deployment's, from here on, in the model in force. Which tables and
@@ -1231,6 +1264,8 @@ def _retire(
     makes a new EngineRuntime, so one left open leaked its connection, its sources' pools and its
     file per rebuild, and a retired sandbox org kept its DuckDB file open after the org was gone.
 
+    REQ-2149: it lets go of what would keep it in memory (:meth:`OrgRuntime.let_go`).
+
     REQ-1316: the engine is in ``retired`` until it is closed. The process's shutdown cancels the
     background work that closes it here, or refuses it, and closes what is left there itself."""
     from provisa.core.connection_loop import BackgroundShuttingDown, spawn_background
@@ -1241,6 +1276,7 @@ def _retire(
         engine = _RetiredEngine(runtime, retired)
     for hook in retire_hooks:
         hook(runtime)
+    runtime.let_go()
     live, runtime.live_engine = runtime.live_engine, None
     try:
         if live is not None:
