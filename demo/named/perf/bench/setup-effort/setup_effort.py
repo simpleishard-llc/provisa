@@ -110,9 +110,9 @@ class Manifest:
     steps: tuple[Step, ...]
     generated: tuple[Mapping[str, Any], ...]
     spelling: str  # whose spelling of the forms the served API answers (forms()'s keys)
-    # What the served API puts before each root field: the admin UI's fresh install serves its
-    # domains prefixed (config/provisa-install.yaml naming.domain_prefix), so tlc's taxiTrips is
-    # t__taxiTrips there and taxiTrips under the config-file path's own provisa.yaml.
+    # What the served API puts before each root field, where a path serves its domains prefixed
+    # (naming.domain_prefix with domains on): tlc's taxiTrips is then t__taxiTrips. Every committed
+    # path serves it unprefixed; the admin UI's runs on a fresh install, with domains off.
     root_prefix: str
 
 

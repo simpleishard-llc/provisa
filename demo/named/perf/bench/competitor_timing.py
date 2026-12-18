@@ -75,6 +75,7 @@ import cores
 import first_compile as fc
 import loadgen
 import mixed_workload as mw
+import nested_index as ni
 
 CONCURRENCY = (1, 4, 16, 64)
 WARMUP_S = 2.0
@@ -96,6 +97,13 @@ CORES_SIZE = 100
 # A volume form, one of first_compile's shapes of it (a suffixed id) or a mixed-workload filter
 # form (mixed_workload.filter_form): exactly its N rows.
 VOLUME_FORM = re.compile(r"^(trips|zone_trips|zone_filter)_\d+(\.\w+)?$")
+# The form families of the volume ladder (competitor_volume.volume_forms): flat and nested.
+FAMILIES = ("trips", "zone_trips")
+COLD_NOT_MEASURED = (
+    "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not "
+    "restart for it"
+)
+STREAM_NOT_PLAYED = "not played: the run asked for no first-compile shapes"
 COLD_CACHED = (
     "the first request after a restart fills the cache: startup and first compile are measured "
     "uncached"
@@ -206,6 +214,9 @@ def _worker(spec: Mapping[str, Any]) -> dict[str, Any]:
     lock = threading.Lock()
     latencies: list[float] = []
     errors: list[str] = []
+    # every answer finished from the go time on, the warm-up's and the window's: the requests the
+    # product's and PostgreSQL's CPU over the whole step is shared by
+    answered = [0]
 
     def loop(client: httpx.Client) -> None:
         while time.monotonic() < go:
@@ -217,6 +228,8 @@ def _worker(spec: Mapping[str, Any]) -> dict[str, Any]:
             except httpx.HTTPError as exc:
                 ms, failure = 0.0, f"connection: {type(exc).__name__}: {exc}"
             done = time.monotonic()
+            with lock:
+                answered[0] += 1
             if measure_at <= done <= end_at:
                 with lock:
                     if failure is None:
@@ -237,7 +250,7 @@ def _worker(spec: Mapping[str, Any]) -> dict[str, Any]:
         t.join()
     for c in clients:
         c.close()
-    return {"latencies_ms": latencies, "errors": errors, "cpu_s": cpu_s}
+    return {"latencies_ms": latencies, "errors": errors, "cpu_s": cpu_s, "answered": answered[0]}
 
 
 def throughput_step(
@@ -249,9 +262,15 @@ def throughput_step(
     cpus: int,
     warmup_s: float = WARMUP_S,
     window_s: float = WINDOW_S,
+    *,
+    cpu: Mapping[str, Callable[[], float]],
 ) -> dict[str, Any]:
     """``concurrency`` connections sending ``body`` back to back, spread over up to ``cpus`` load
-    processes; the answers finished in the window after the warm-up."""
+    processes; the answers finished in the window after the warm-up. ``cpu`` reads the CPU
+    seconds of what serves the request (the product's cgroup, PostgreSQL's), by name: each is read
+    before the go time and after every load process has ended, and its CPU a request (REQ-2404) is
+    that over every answer finished from the go time on (``answered``), warm-up and window
+    alike."""
     processes = processes_for(concurrency, cpus)
     share, extra = divmod(concurrency, processes)
     specs = [
@@ -280,6 +299,7 @@ def throughput_step(
         line = p.stdout.readline().strip()
         if line != "ready":
             raise RuntimeError(f"a load process did not start: {line!r}")
+    cpu_before = {name: read() for name, read in cpu.items()}
     go = time.monotonic() + 0.2
     for p in procs:
         assert p.stdin is not None
@@ -291,6 +311,8 @@ def throughput_step(
         if p.returncode != 0:
             raise RuntimeError(f"a load process failed with exit code {p.returncode}")
         results.append(json.loads(out))
+    cpu_s_by = {name: read() - cpu_before[name] for name, read in cpu.items()}
+    answered = sum(r["answered"] for r in results)
     latencies = sorted(ms for r in results for ms in r["latencies_ms"])
     errors = [e for r in results for e in r["errors"]]
     cpu_s = sum(r["cpu_s"] for r in results)
@@ -299,6 +321,11 @@ def throughput_step(
         "concurrency": concurrency,
         "processes": processes,
         "requests": len(latencies),
+        "answered": answered,
+        # None: the step finished no answer to share its CPU over
+        "cpu_ms_per_request": {
+            name: (s * 1000 / answered if answered else None) for name, s in cpu_s_by.items()
+        },
         "errors": len(errors),
         "error_samples": sorted(set(errors))[:ERROR_SAMPLES],
         "rps": len(latencies) / window_s,
@@ -415,10 +442,12 @@ def first_compile_stream(
 # --------------------------------------------------------------------------------------------
 
 
-def forms_under_test(zone_id: int, sizes: Sequence[int] = cv.SIZES) -> list[cc.Form]:
+def forms_under_test(
+    zone_id: int, sizes: Sequence[int] = cv.SIZES, families: Sequence[str] = FAMILIES
+) -> list[cc.Form]:
     """The TLC volume ladder: the first N trips and the busiest zone with its first N trips, at
-    every size of competitor_volume.SIZES."""
-    return cv.volume_forms(zone_id, sizes)
+    every size of competitor_volume.SIZES, of the ``families`` named (``FAMILIES``)."""
+    return [f for f in cv.volume_forms(zone_id, sizes) if f.id.rsplit("_", 1)[0] in families]
 
 
 def gate(
@@ -452,6 +481,8 @@ class Product:
     name: str
     endpoints: cc.Endpoints
     restart: Callable[[], None]
+    # the CPU seconds of what serves its requests, by name (throughput_step's ``cpu``)
+    cpu: Mapping[str, Callable[[], float]]
 
     @property
     def url(self) -> str:
@@ -483,17 +514,20 @@ def measure_product(
     warmup_s: float = WARMUP_S,
     window_s: float = WINDOW_S,
     log: Callable[[dict[str, Any]], None] = lambda row: None,
+    modes: Sequence[str] = cv.MODES,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
     """Warm latency, throughput, startup and first compile of every form on one product, then the
     first-compile stream of ``shapes``: (latency rows, throughput rows, stream row). ``want`` is
-    the gate's rows, a form id's by product."""
+    the gate's rows, a form id's by product. Only ``modes`` are timed. With no ``restarts`` the
+    startup and first compile after a restart are not measured (``COLD_NOT_MEASURED``), and with
+    no ``shapes`` the stream is not played."""
     latency: list[dict[str, Any]] = []
     throughput: list[dict[str, Any]] = []
     cold_bytes: dict[str, int] = {}
     head = {"product": product.name} | cc.report_fields(product.name)
     with httpx.Client(timeout=REQUEST_TIMEOUT) as client:
         for form in forms:
-            for mode in cv.MODES:
+            for mode in modes:
                 row = {"form": form.id, "size": cv.size_of(form)} | head | {"mode": mode}
                 if not has_cache(product.name, mode):
                     na = na_row(product.name, mode)
@@ -523,6 +557,7 @@ def measure_product(
                         cpus,
                         warmup_s,
                         window_s,
+                        cpu=product.cpu,
                     )
                     step["alive_after"] = alive(product)
                     if not step["alive_after"]:
@@ -530,7 +565,14 @@ def measure_product(
                     steps.append(step)
                     log(row | {"step": step})
                 throughput.append(row | {"steps": steps})
-    for form in forms:
+    if restarts == 0:
+        for row in latency:
+            if "startup" not in row:
+                row["startup"] = row["first_compile"] = {
+                    "status": "NA",
+                    "reason": COLD_NOT_MEASURED,
+                }
+    for form in forms if restarts else ():
         startup_ms: list[float] = []
         compile_ms: list[float] = []
         for _ in range(restarts):
@@ -552,7 +594,10 @@ def measure_product(
                 "first_compile_ms": compile_ms,
             }
         )
-    stream = head | {"first_compile": first_compile_stream(product, startup, shapes, want)}
+    if shapes:
+        stream = head | {"first_compile": first_compile_stream(product, startup, shapes, want)}
+    else:
+        stream = head | {"first_compile": {"status": "NA", "reason": STREAM_NOT_PLAYED}}
     log(stream)
     return latency, throughput, stream
 
@@ -570,21 +615,38 @@ def run_all(args: argparse.Namespace) -> int:
     return 0
 
 
+def child_indexes(rows: ni.Rows, execute: Callable[[str], None], keep: bool) -> dict[str, Any]:
+    """The database the run is given (REQ-2404: a nested read's form follows the indexes it
+    finds): with the indexes on the relationships' child keys, as Hasura's documentation advises
+    and tlc.load makes them, or (``keep`` false) with those dropped (nested_index.drop). Nothing
+    tells a product which: each reads the catalog as it does at a customer's. Done before any
+    product starts. The facts the result records."""
+    dropped = [] if keep else ni.drop(rows, execute)
+    return {
+        "child_index": keep,
+        "indexes_dropped": dropped,
+        "indexes": [i["definition"] for i in ni.indexes(rows)],
+    }
+
+
 def _time_stack(stack: cs.Stack, args: argparse.Namespace) -> None:
     out, plan = stack.out, stack.plan
+    database = child_indexes(stack.rows, stack.execute, keep=not args.no_child_index)
+    if args.no_child_index:
+        stack.vacuum()  # statistics taken again without the indexes
     for name in cc.PRODUCTS:
         stack.bring_up(cf.configuration(name, args.configuration))
     zone = cv.busiest_zone(stack.dsn, max(cv.SIZES))
     prove_cores(stack, args.product or cc.PRODUCTS, zone, args)
-    facts = stack.facts()
+    facts = stack.facts() | database
     limits = cl.facts(stack.dsn, stack.containers(), stack.cgroups["provisa"], args.mem_limit)
     facts["limits"] = limits
     (out / "facts.json").write_text(json.dumps(facts, indent=2))
-    forms = forms_under_test(zone, args.sizes)
+    forms = forms_under_test(zone, args.sizes, args.families)
     startup = fc.startup_form(args.compile_size)
     shapes = fc.compile_shapes(zone, args.compile_size, args.compile_shapes)
     endpoints = cc.Endpoints(**{p: stack.urls[p] for p in cc.PRODUCTS})
-    mixed_forms = mw.mix_forms(zone, args.mix_buckets)
+    mixed_forms = {} if args.no_mix else mw.mix_forms(zone, args.mix_buckets)
     measured_ids = {f.id for f in [*forms, startup, *shapes]}
     mixed_new = [f for f in mixed_forms.values() if f.id not in measured_ids]
     mixed_seqs = mw.sequences(
@@ -608,7 +670,15 @@ def _time_stack(stack: cs.Stack, args: argparse.Namespace) -> None:
 
         for name in args.product or cc.PRODUCTS:
             stack.run_alone(name)
-            product = Product(name, endpoints, lambda name=name: stack.restart(name))
+            product = Product(
+                name,
+                endpoints,
+                lambda name=name: stack.restart(name),
+                {
+                    name: lambda name=name: stack.cpu_seconds(name),
+                    "postgresql": stack.postgresql_cpu_seconds,
+                },
+            )
             lat, thr, stream = measure_product(
                 product,
                 forms,
@@ -621,24 +691,26 @@ def _time_stack(stack: cs.Stack, args: argparse.Namespace) -> None:
                 args.warmup_s,
                 args.window_s,
                 log,
+                args.modes,
             )
             latency += lat
             throughput += thr
             streams.append(stream)
-            mixed.append(
-                mw.measure_mix(
-                    name,
-                    product.url,
-                    mixed_forms,
-                    want,
-                    mixed_seqs,
-                    len(plan.harness),
-                    lambda name=name: stack.cpu_seconds(name),
-                    log,
-                    settle_s=args.settle_s,
+            if not args.no_mix:
+                mixed.append(
+                    mw.measure_mix(
+                        name,
+                        product.url,
+                        mixed_forms,
+                        want,
+                        mixed_seqs,
+                        len(plan.harness),
+                        lambda name=name: stack.cpu_seconds(name),
+                        log,
+                        settle_s=args.settle_s,
+                    )
+                    | cc.report_fields(name)
                 )
-                | cc.report_fields(name)
-            )
             result = {
                 "configuration": args.configuration,
                 "missing": {p: dict(c.missing) for p, c in stack.confs.items() if c.missing},
@@ -779,6 +851,9 @@ def stream_rows(result: Mapping[str, Any]) -> list[str]:
     ]
     for r in result["first_compile_stream"]:
         f = r["first_compile"]
+        if f["status"] == "NA":
+            lines.append(f"| {r['label']} |" + " NA |" * 7)
+            continue
         lines.append(
             f"| {r['label']} | {f['n']} | {f['rows']:,} | {_ms(f['startup_ms'])} "
             f"| {_ms(f['p50_ms'])} | {_ms(f['p95_ms'])} | {_ms(f['p99_ms'])} | {f['rps']:,.1f} |"
@@ -808,6 +883,34 @@ def throughput_rows(result: Mapping[str, Any]) -> list[str]:
     return lines
 
 
+def cpu_rows(result: Mapping[str, Any]) -> list[str]:
+    """CPU a request (REQ-2404), one row a form, product, mode and concurrency: the product's and
+    PostgreSQL's CPU ms over every answer of the step. A step recorded before the CPU was read
+    (2026-12-18) has no figure and no row."""
+    lines = [
+        "| Form | Rows | Product | Mode | Concurrency | Requests/s | Product CPU ms "
+        "| PostgreSQL CPU ms |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+
+    def ms(value: float | None) -> str:
+        return "-" if value is None else f"{value:,.2f}"
+
+    for r in result["throughput"]:
+        if isinstance(r["steps"], Mapping):
+            continue
+        for s in r["steps"]:
+            if "cpu_ms_per_request" not in s:
+                continue
+            cpu = s["cpu_ms_per_request"]
+            lines.append(
+                f"| {r['form']} | {r['size']:,} | {r['label']} | {r['mode']} "
+                f"| {s['concurrency']} | {s['rps']:,.1f} | {ms(cpu[r['product']])} "
+                f"| {ms(cpu['postgresql'])} |"
+            )
+    return lines
+
+
 def report(
     result: Mapping[str, Any],
     tables: Sequence[tuple[str, Callable[[Mapping[str, Any]], list[str]]]],
@@ -823,7 +926,7 @@ def report(
     )
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="bring up the split stack, gate, time every product")
@@ -848,12 +951,30 @@ def main(argv: list[str] | None = None) -> int:
         default=5.0,
         help="the saturating warm-up that proves every product uses every CPU it is given",
     )
+    run.add_argument(
+        "--families",
+        nargs="+",
+        choices=FAMILIES,
+        default=list(FAMILIES),
+        help="the form families timed: trips (flat), zone_trips (nested)",
+    )
+    run.add_argument("--modes", nargs="+", choices=cv.MODES, default=list(cv.MODES))
+    run.add_argument(
+        "--no-child-index",
+        action="store_true",
+        help="drop the indexes on the relationships' child keys before any product starts",
+    )
+    run.add_argument("--no-mix", action="store_true", help="do not play the mixed workload")
     mw.add_arguments(run)
     tables = sub.add_parser("tables", help="the markdown tables of a timing.json")
     tables.add_argument("timing_json")
     worker = sub.add_parser("worker", help="one load process (throughput_step starts these)")
     worker.add_argument("spec")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     if args.command == "worker":
         print(json.dumps(_worker(json.loads(args.spec))))
         return 0
@@ -865,6 +986,7 @@ def main(argv: list[str] | None = None) -> int:
             ("First compile after startup", first_compile_rows),
             ("First compile, distinct-shape stream", stream_rows),
             ("Throughput (warm)", throughput_rows),
+            ("CPU a request (warm)", cpu_rows),
             (f"Mixed workload by shape and rows ({mw.INTERNAL})", mw.cell_rows),
             (f"Mixed workload interference ({mw.INTERNAL})", mw.interference_rows),
         )
