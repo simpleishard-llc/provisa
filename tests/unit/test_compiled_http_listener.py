@@ -189,14 +189,14 @@ def serve(monkeypatch):
         served.stop()
 
 
-def _read_all(sock: socket.socket) -> bytes:
-    got = b""
+def _read_all(sock: socket.socket, into: bytearray | None = None) -> bytes:
+    got = bytearray() if into is None else into
     try:
         while data := sock.recv(1 << 20):
             got += data
     except ConnectionResetError:
         pass  # what was sent before it was read; the two modes are compared on that
-    return got
+    return bytes(got)
 
 
 def _until(sock: socket.socket, end: bytes) -> bytes:
@@ -222,6 +222,11 @@ def _eventually(true, seconds: float = 10.0) -> bool:
 _HOST = b"Host: example.test\r\n"
 _LAST = b"GET /echo/last HTTP/1.1\r\n" + _HOST + b"Connection: close\r\n\r\n"
 _BODY = bytes(range(256)) * 12_000
+
+
+class _AfterTheAnswer(bytes):
+    """A part of a conversation sent only once the server has answered the request before it."""
+
 
 #: What a client sends on one connection, each part after a pause, until the server closes it.
 CONVERSATIONS: dict[str, list[bytes]] = {
@@ -249,7 +254,13 @@ CONVERSATIONS: dict[str, list[bytes]] = {
     "large answer": [b"GET /big?64 HTTP/1.1\r\n" + _HOST + b"\r\n" + _LAST],
     "an error of the application": [b"GET /raises HTTP/1.1\r\n" + _HOST + b"\r\n"],
     "malformed": [b"NONSENSE\r\n\r\n"],
-    "malformed second": [b"GET /echo HTTP/1.1\r\n" + _HOST + b"\r\n", b"\x00\x01\x02\r\n\r\n"],
+    # The second is sent once the first is answered, however long the application takes. Sent while
+    # the first is still running, uvicorn on its own socket answers only the second's error, and
+    # the compiled listener, which hands uvicorn one request at a time, answers the first as well.
+    "malformed second": [
+        b"GET /slow HTTP/1.1\r\n" + _HOST + b"\r\n",
+        _AfterTheAnswer(b"\x00\x01\x02\r\n\r\n"),
+    ],
     "two lengths": [
         b"POST /echo HTTP/1.1\r\n" + _HOST + b"Content-Length: 1\r\nContent-Length: 2\r\n\r\nab"
     ],
@@ -274,13 +285,23 @@ CONVERSATIONS: dict[str, list[bytes]] = {
 }
 
 
+def _answered(got: bytes) -> bool:
+    """Whether ``got`` holds a whole answer: its head and as much body as the head says."""
+    head, blank, body = got.partition(b"\r\n\r\n")
+    length = re.search(rb"\r\ncontent-length: (\d+)\r\n", head + b"\r\n", re.IGNORECASE)
+    return bool(blank) and length is not None and len(body) >= int(length[1])
+
+
 def _converse(served: _Served, parts: list[bytes]) -> bytes:
     with served.connect() as sock:
+        so_far = bytearray()
         got: list[bytes] = []
-        reader = threading.Thread(target=lambda: got.append(_read_all(sock)))
+        reader = threading.Thread(target=lambda: got.append(_read_all(sock, so_far)))
         reader.start()
         for i, part in enumerate(parts):
-            if i:
+            if isinstance(part, _AfterTheAnswer):
+                assert _eventually(lambda: _answered(bytes(so_far)), 20), bytes(so_far)
+            elif i:
                 time.sleep(0.05)
             sock.sendall(part)
         reader.join(timeout=20)
@@ -302,6 +323,8 @@ def test_a_client_is_answered_with_the_same_bytes(serve, name):
     assert compiled == python
     if name != "tls to a plain port":
         assert python.startswith(b"HTTP/1.1 ")
+    if name == "malformed second":
+        assert python.startswith(b"HTTP/1.1 200 OK") and python.endswith(b"request received.")
 
 
 @pytest.mark.parametrize("mode", MODES)
