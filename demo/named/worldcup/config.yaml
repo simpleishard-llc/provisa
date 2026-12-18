@@ -403,7 +403,7 @@ tables:
   description: 'Each World Cup from 1930 to 2014 from Kaggle''s FIFA World Cup dataset (WorldCups.csv): the host,
     the top four by the names of their day (Germany FR), goals, teams and matches'
   columns:
-  # One row a tournament, keyed on its year: the key the country entity's groundings locate a
+  # One row a tournament, keyed on its year: the key the national team entity's groundings locate a
   # row by (REQ-2281).
   - name: year
     data_type: integer
@@ -787,12 +787,15 @@ relationships:
   source_column: match_id
   target_table_id: matches
   target_column: match_id
-# The demo's context (REQ-1858): its terms, the country entity, its metrics and the tags its
+# The demo's context (REQ-1858): its terms, the national team entity, its metrics and the tags its
 # documents (documents/documents.yaml) cite.
 glossary_terms:
-- name: country
+# REQ-2141: the entity's term is not "country": a term of that name is the concept of the
+# countries view (view_countries), which a rebuild grounds in it as its Class, and a Class owns
+# no column ref. The entity is the team a nation fields, under the names the sources write.
+- name: national team
   approve: true
-  definition: A nation whose football association fields a team, recorded under the name it played under that year.
+  definition: The team a nation's football association fields, recorded under the name it played under that year.
   domains:
   - worldcup
   entity:
