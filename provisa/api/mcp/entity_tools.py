@@ -269,24 +269,33 @@ def _resolve_sql(entity: str, normalized: str, kind: str | None, min_score: floa
 
 
 async def _explanations(
-    request: Any, conn: "Connection", entity: str, value: str, matched: list[str]
+    request: Any, conn: "Connection", role: str, entity: str, value: str, matched: list[str]
 ) -> dict[str, dict | None]:
     """REQ-2372: each matched name's explanation against ``value``, from the weights of the
-    entity's domains the caller reaches; None for a name none of them holds (a name found only
-    in scanned text, or held only in domains the caller cannot read)."""
+    entity's domains the caller reaches whose names ``role`` reads as they are; None for a name
+    none of them holds (a name found only in scanned text, or held only where the caller cannot
+    read it)."""
     from provisa.api import _entity_tables
+    from provisa.api._entity_admission import WEIGHED, kept_reads
     from provisa.api.admin.capabilities import allowed_domains_request
     from provisa.entities import groundings
     from provisa.entities.weights import explain
 
+    if not matched:
+        return {}
     allowed = allowed_domains_request(request)
-    domains = sorted(
+    reads = await kept_reads(conn, role)
+    # A name's weight is counted over every domain feeding the entity.
+    domains: list[str] = sorted(
         {
             s["domain_id"]
             for s in await groundings.entity_sources(conn, entity)
             if _readable(allowed, s["domain_id"])
         }
+        if reads.entity(entity, WEIGHED)
+        else []
     )
+    await reads.approved("ENTITY NAME WEIGHTS")
     held = await _entity_tables.name_weights(entity, domains, matched)
     return {n: explain(value, n, held[n]) if n in held else None for n in matched}
 
@@ -345,7 +354,12 @@ async def resolve_entity(
     if kind is None:
         async with state.model_db.acquire() as conn:
             told = await _explanations(
-                request, cast("Connection", conn), entity, key_value, [n for *_r, n in matched]
+                request,
+                cast("Connection", conn),
+                role,
+                entity,
+                key_value,
+                [n for *_r, n in matched],
             )
         for match, (*_r, n) in zip(matches, matched, strict=True):
             match["matched"] = n

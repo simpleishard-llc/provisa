@@ -180,6 +180,9 @@ async def compact_otel_signals() -> None:  # REQ-302, REQ-303
             "compact_otel: no S3 credentials configured — skipping (native tier has no object store)."
         )
         return
+    from provisa.security.redaction import note_live_credential
+
+    note_live_credential("env:PROVISA_OTEL_S3_SECRET_KEY", secret_key, platform=True)
 
     s3_endpoint = state.otel_s3_endpoint  # REQ-1913: the resolved setting `otel.s3_endpoint`
     otel_bucket = os.environ.get("PROVISA_OTEL_BUCKET", "provisa-otel")

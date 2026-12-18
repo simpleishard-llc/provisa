@@ -107,6 +107,7 @@ def _plan(**kw) -> _Plan:
         surface="pgwire",
         role_id="analyst",
         query_text="SELECT id FROM t",
+        language="sql",
         table_ids=[7],
         started=time.time(),
         model_stamp=1,

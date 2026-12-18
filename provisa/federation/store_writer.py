@@ -125,7 +125,7 @@ def shared_store(dsn: str) -> SharedStore:
     engine's own connection (REQ-989); a pooled connection kept here would hold its file."""
     from sqlalchemy import make_url
 
-    from provisa.core.database import Database, create_engine_from_url
+    from provisa.core.database import Database, create_engine_from_url, hold_login
 
     if make_url(dsn).get_backend_name() == "duckdb":
         raise ValueError(
@@ -138,7 +138,8 @@ def shared_store(dsn: str) -> SharedStore:
         if store is None:
             store = SharedStore(Database(create_engine_from_url(dsn), name="materialize"))
             _shared[dsn] = store
-        return store
+    hold_login(store.db.engine)  # REQ-2087: in the text of each org whose store it is
+    return store
 
 
 @asynccontextmanager

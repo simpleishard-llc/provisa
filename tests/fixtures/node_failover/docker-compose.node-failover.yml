@@ -8,6 +8,9 @@ services:
     environment:
       POSTGRES_PASSWORD: provisa
       POSTGRES_DB: shop
+    # /dev/shm, parallel query's dynamic shared memory: 64 MiB + 2 MiB x max_connections (the
+    # default 100 here); Docker's own 64 MiB runs out (tests/unit/test_postgres_shm_size.py).
+    shm_size: 264m
     ports:
       - "127.0.0.1:${NODE_FAILOVER_SRC_A_PORT}:5432"
     healthcheck:
@@ -22,6 +25,9 @@ services:
     environment:
       POSTGRES_PASSWORD: provisa
       POSTGRES_DB: crm
+    # /dev/shm, parallel query's dynamic shared memory: 64 MiB + 2 MiB x max_connections (the
+    # default 100 here); Docker's own 64 MiB runs out (tests/unit/test_postgres_shm_size.py).
+    shm_size: 264m
     ports:
       - "127.0.0.1:${NODE_FAILOVER_SRC_B_PORT}:5432"
     healthcheck:

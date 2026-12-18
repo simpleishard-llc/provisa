@@ -325,6 +325,7 @@ async def test_the_audit_row_names_the_models_without_a_row_limit(monkeypatch):
         surface="sql",
         role_id="analyst",
         query_text="SELECT 1",
+        language="sql",
         table_ids=[],
         started=0.0,
         model_stamp=1,

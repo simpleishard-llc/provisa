@@ -54,6 +54,8 @@ from typing import Any
 
 import httpx
 
+from provisa.security.redaction import note_live_credential
+
 log = logging.getLogger(__name__)
 
 # REQ-1459: the published engine recovery target WITH the Pro HA add-on ("about 30 seconds ...
@@ -271,6 +273,13 @@ async def _access_token() -> str:
         resp = await client.get(_METADATA_TOKEN_URL, headers={"Metadata-Flavor": "Google"})
         resp.raise_for_status()
         payload = resp.json()
+    note_live_credential(
+        "cloud_token",
+        payload["access_token"],
+        holder="engine cluster",
+        expires_in=payload["expires_in"],
+        platform=True,
+    )
     _token_cache = (payload["access_token"], time.time() + payload["expires_in"])
     return _token_cache[0]
 

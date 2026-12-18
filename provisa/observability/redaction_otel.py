@@ -28,7 +28,7 @@ from provisa.security import redaction
 
 
 def _attributes(attrs: Any, org_id: str | None) -> dict[str, Any]:
-    return {k: redaction.redact_value(v, org_id) for k, v in dict(attrs or {}).items()}
+    return redaction.redact_value(dict(attrs or {}), org_id)
 
 
 def _span_org(span: Any) -> str | None:
@@ -129,3 +129,7 @@ def install_on_every_handler() -> None:
         for handler in getattr(logger, "handlers", ()) or ():
             if _FILTER not in handler.filters:
                 handler.addFilter(_FILTER)
+    # What writes a warning where no handler was configured, as uvicorn leaves the root logger.
+    last = logging.lastResort
+    if last is not None and _FILTER not in last.filters:
+        last.addFilter(_FILTER)

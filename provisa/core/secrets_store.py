@@ -294,6 +294,9 @@ async def put(
     validate_name(name)
     if value == "":
         raise ValueError("A secret's value cannot be empty.")
+    from provisa.security.redaction import note_secret_value
+
+    note_secret_value(name, value)
     # One transaction: the deployment key's fingerprint is recorded with the first secret
     # written under it, or neither is.
     async with admin_db.acquire() as conn, conn.transaction():
@@ -567,14 +570,12 @@ async def put_in_request_org(  # REQ-2267
 async def resolved_credential(value: str) -> str:
     """A credential as entered: itself, or what its ``${env:...}``/``${secret:...}`` reference
     names (a vault reference resolves in the requesting org's vault)."""
-    if "${" not in value:
-        return value
     from provisa.core.secrets import resolve_secrets
 
     if "${secret:" in value or "${user:" in value:
         async with bound_to_request_org():
-            return resolve_secrets(value)
-    return resolve_secrets(value)
+            return resolve_secrets(value, credential=True)
+    return resolve_secrets(value, credential=True)
 
 
 class StoredSecretsProvider(SecretsProvider):

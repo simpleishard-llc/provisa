@@ -536,8 +536,6 @@ def test_a_lane_script_fails_loud(script):
 _LANE_SECRETS = {
     "ANTHROPIC_API_KEY",
     "OPENROUTER_API_KEY",
-    "SPLUNKBASE_USERNAME",
-    "SPLUNKBASE_PASSWORD",
     "SP_CERT_P12_BASE64",
 }
 _WAREHOUSE_SECRETS = {
@@ -1624,10 +1622,20 @@ _RELEASE_ATTACH_ARTIFACTS = {
 }
 
 
+#: REQ-1989 (amended 2026-12-17): the attach job is a reusable workflow, called by build-dmg.yml
+#: and dispatched by hand for a release whose tag holds a build-dmg.yml that attaches nothing (518).
+_RELEASE_ATTACH_WORKFLOW = _RELEASE_WORKFLOWS / "release-attach-from-run.yml"
+
+
+def _attach_workflow() -> dict:
+    assert _RELEASE_ATTACH_WORKFLOW.is_file(), f"{_RELEASE_ATTACH_WORKFLOW.name} is missing"
+    return yaml.safe_load(_RELEASE_ATTACH_WORKFLOW.read_text())
+
+
 def _attach_job() -> dict:
-    jobs = yaml.safe_load(_RELEASE.read_text())["jobs"]
-    assert _RELEASE_ATTACH in jobs, f"build-dmg.yml has no {_RELEASE_ATTACH} job"
-    return jobs[_RELEASE_ATTACH]
+    jobs = _attach_workflow()["jobs"]
+    assert list(jobs) == ["attach"], list(jobs)
+    return jobs["attach"]
 
 
 def _attach_step() -> dict:
@@ -1635,8 +1643,54 @@ def _attach_step() -> dict:
     return step
 
 
+def _undraft_step() -> dict:
+    [step] = [s for s in _attach_job()["steps"] if "CHANNEL" in s.get("env", {})]
+    return step
+
+
+def _channel_rule(run: str) -> list[str]:
+    """The ``case "$CHANNEL"`` block of a step's script, line by line."""
+    lines = [line.strip() for line in run.splitlines()]
+    start = lines.index('case "$CHANNEL" in')
+    return lines[start : lines.index("esac", start) + 1]
+
+
 def _required_assets(env: dict, outputs: str) -> list[str]:
     return [line.strip() for line in env["REQUIRED"].replace(outputs, "META.").splitlines() if line]
+
+
+def test_the_attach_workflow_is_both_called_and_dispatchable():
+    """Maintainer 2026-12-17: "Never ever build local and transfer to GitHub." 518's tag holds a
+    build-dmg.yml whose publish_from_run attaches nothing, so the attach job is its own workflow,
+    dispatched on main for such a release with the version, its build run and publish (REQ-1989)."""
+    triggers = _attach_workflow()[True]  # PyYAML reads the "on" key as True
+    assert set(triggers) == {"workflow_call", "workflow_dispatch"}
+    for trigger in ("workflow_call", "workflow_dispatch"):
+        inputs = triggers[trigger]["inputs"]
+        assert set(inputs) == {"version", "run_id", "publish"}, trigger
+        assert inputs["version"]["type"] == "string" and inputs["version"]["required"] is True
+        assert inputs["run_id"]["type"] == "string" and inputs["run_id"]["required"] is True
+        assert inputs["publish"]["type"] == "boolean" and inputs["publish"]["default"] is False
+        assert "required" not in inputs["publish"] or inputs["publish"]["required"] is False
+    job = _attach_job()
+    assert job["permissions"] == {"contents": "write", "actions": "read"}
+    assert _attach_step()["env"]["RUNS"] == "${{ inputs.run_id }}"
+
+
+def test_the_attach_workflow_undrafts_only_on_publish_by_the_undraft_channel_rule():
+    """publish true undrafts the release once the attach step proved the draft complete, marked
+    latest or not by the very rule release-publish.yml's undraft applies (REQ-1989)."""
+    steps = _attach_job()["steps"]
+    undraft = _undraft_step()
+    assert steps.index(undraft) == steps.index(_attach_step()) + 1 == len(steps) - 1
+    assert undraft["if"] == "inputs.publish"
+    assert undraft["env"]["TAG"] == "${{ inputs.version }}"
+    assert undraft["env"]["CHANNEL"] == "${{ steps.meta.outputs.channel }}"
+    publish = yaml.safe_load((REPO / ".github/workflows/release-publish.yml").read_text())
+    [verify] = [
+        s for s in publish["jobs"]["publish-release"]["steps"] if "CHANNEL" in s.get("env", {})
+    ]
+    assert _channel_rule(undraft["run"]) == _channel_rule(verify["run"])
 
 
 def test_a_publish_from_run_release_attaches_the_earlier_runs_assets_before_anything_leaves():
@@ -1647,16 +1701,32 @@ def test_a_publish_from_run_release_attaches_the_earlier_runs_assets_before_anyt
     publication needs it, and it needs the full set green (REQ-1989, amended 2026-12-17)."""
     workflow = yaml.safe_load(_RELEASE.read_text())
     jobs = workflow["jobs"]
-    job = _attach_job()
-    assert job["if"] == (
+    caller = jobs[_RELEASE_ATTACH]
+    assert caller["if"] == (
         _RELEASE_PUBLISH_JOB
         + " && inputs.publish_from_run != ''"
         + _RELEASE_GATE_GREEN
         + _RELEASE_SOURCE_GREEN
         + " }}"
     )
-    assert set(job["needs"]) == {_RELEASE_FULL_SET, _RELEASE_SOURCE}
-    assert job["permissions"] == {"contents": "write", "actions": "read"}
+    assert set(caller["needs"]) == {_RELEASE_FULL_SET, _RELEASE_SOURCE}
+    assert caller["permissions"] == {"contents": "write", "actions": "read"}
+    assert caller["uses"] == "./.github/workflows/release-attach-from-run.yml"
+    # The orchestrator undrafts later (release-publish.yml), after PyPI and the images.
+    assert set(caller["with"]) == {"version", "run_id", "publish"}
+    assert caller["with"]["version"] == "${{ inputs.version }}"
+    assert caller["with"]["publish"] is False
+    runs = dict(
+        line.strip().split("=", 1) for line in caller["with"]["run_id"].splitlines() if line.strip()
+    )
+    assert runs == {
+        "prebuilt": f"${{{{ needs.{_RELEASE_SOURCE}.outputs.installed }}}}",
+        **{
+            leg: f"${{{{ needs.{_RELEASE_SOURCE}.outputs.{leg} }}}}"
+            for leg in _RELEASE_ATTACHED_LEGS
+        },
+    }
+    job = _attach_job()
     uses = [s.get("uses") for s in job["steps"] if s.get("uses")]
     assert uses == [
         "actions/checkout@v4",
@@ -1670,14 +1740,6 @@ def test_a_publish_from_run_release_attaches_the_earlier_runs_assets_before_anyt
     step = _attach_step()
     env = step["env"]
     assert env["TAG"] == "${{ inputs.version }}" and env["GH_TOKEN"] == "${{ github.token }}"
-    runs = dict(line.strip().split("=", 1) for line in env["RUNS"].splitlines() if line.strip())
-    assert runs == {
-        "prebuilt": f"${{{{ needs.{_RELEASE_SOURCE}.outputs.installed }}}}",
-        **{
-            leg: f"${{{{ needs.{_RELEASE_SOURCE}.outputs.{leg} }}}}"
-            for leg in _RELEASE_ATTACHED_LEGS
-        },
-    }
     artifacts: dict[str, set[str]] = {}
     for line in env["ARTIFACTS"].splitlines():
         if line.strip():
@@ -1721,7 +1783,8 @@ def test_each_artifact_the_attach_job_takes_is_one_its_leg_uploads():
 
 def _fake_gh(tmp: Path) -> Path:
     """A ``gh`` serving runs' artifacts from ``tmp/runs/<id>/<artifact>/`` (``.expired`` marks one
-    expired) and a draft whose assets are the lines of ``tmp/assets``."""
+    expired), a draft whose assets are the lines of ``tmp/assets``, and published releases, newest
+    first, as the folders ``tmp/releases/<n>-<tag>/`` holding their assets."""
     bin_dir = tmp / "bin"
     bin_dir.mkdir()
     gh = bin_dir / "gh"
@@ -1734,6 +1797,9 @@ def _fake_gh(tmp: Path) -> Path:
         "log = root / 'log'\n"
         "with log.open('a') as f:\n"
         "    f.write(' '.join(a) + '\\n')\n"
+        "releases = root / 'releases'\n"
+        "published = sorted(releases.iterdir()) if releases.is_dir() else []\n"
+        "tags = {d.name.split('-', 1)[1]: d for d in published}\n"
         "if a[:2] == ['api', '--paginate']:\n"
         "    run = a[2].split('/')[-2]\n"
         "    for d in sorted((root / 'runs' / run).iterdir()):\n"
@@ -1741,11 +1807,24 @@ def _fake_gh(tmp: Path) -> Path:
         "elif a[:2] == ['run', 'download']:\n"
         "    src = root / 'runs' / a[2] / a[a.index('-n') + 1]\n"
         "    shutil.copytree(src, a[a.index('-D') + 1])\n"
+        "elif a[:2] == ['release', 'list']:\n"
+        "    assert '--exclude-drafts' in a, a\n"
+        "    for d in published:\n"
+        "        print(d.name.split('-', 1)[1])\n"
+        "elif a[:2] == ['release', 'view'] and a[2] in tags:\n"
+        "    for f in sorted(tags[a[2]].iterdir()):\n"
+        "        print(f.name)\n"
+        "elif a[:2] == ['release', 'download']:\n"
+        "    out = pathlib.Path(a[a.index('-D') + 1])\n"
+        "    out.mkdir(parents=True, exist_ok=True)\n"
+        "    shutil.copy(tags[a[2]] / a[a.index('-p') + 1], out)\n"
         "elif a[:2] == ['release', 'view']:\n"
         "    print(assets.read_text(), end='')\n"
         "elif a[:2] == ['release', 'upload']:\n"
         "    with assets.open('a') as f:\n"
         "        f.write(pathlib.Path(a[3]).name + '\\n')\n"
+        "elif a[:2] == ['release', 'edit']:\n"
+        "    pass\n"
         "else:\n"
         "    sys.exit('unexpected gh ' + ' '.join(a))\n"
     )
@@ -1753,8 +1832,10 @@ def _fake_gh(tmp: Path) -> Path:
     return bin_dir
 
 
-def _run_attach(tmp: Path, required: list[str], runs: dict[str, str], artifacts: str):
+def _run_attach(tmp: Path, required: list[str], runs: dict[str, str] | str, artifacts: str):
     step = _attach_step()
+    if isinstance(runs, dict):
+        runs = "\n".join(f"{leg}={run}" for leg, run in runs.items())
     bin_dir = _fake_gh(tmp)
     (tmp / "temp").mkdir()
     return subprocess.run(  # nosec B603 B607 - the step's own script, a fixed bash argv
@@ -1764,7 +1845,7 @@ def _run_attach(tmp: Path, required: list[str], runs: dict[str, str], artifacts:
             "RUNNER_TEMP": str(tmp / "temp"),
             "GH_REPO": "o/r",
             "TAG": "v9.9.9-alpha.1",
-            "RUNS": "\n".join(f"{leg}={run}" for leg, run in runs.items()),
+            "RUNS": runs,
             "ARTIFACTS": artifacts,
             "REQUIRED": "\n".join(required),
         },
@@ -1822,6 +1903,126 @@ def test_the_attach_step_fails_when_the_draft_lacks_a_required_asset(tmp_path):
     assert "lacks j.jar" in result.stdout
 
 
+def test_the_attach_step_takes_every_legs_artifacts_from_one_run_id_alone(tmp_path):
+    """Dispatched by hand (518): run_id is one build run, and every leg's artifacts come from it."""
+    (tmp_path / "assets").write_text("")
+    _artifact(tmp_path, "50121581570", "linux-dist", "P-linux.AppImage")
+    _artifact(tmp_path, "50121581570", "jdbc-jar", "j.jar")
+    result = _run_attach(
+        tmp_path,
+        ["P-linux.AppImage", "j.jar"],
+        " 50121581570\n",
+        "linux linux-dist\npackages jdbc-jar\n",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (tmp_path / "assets").read_text().splitlines() == ["P-linux.AppImage", "j.jar"]
+
+
+@pytest.mark.parametrize(
+    ("channel", "edit"),
+    [
+        ("alpha", "release edit v9.9.9-alpha.1 --draft=false --prerelease=false --latest"),
+        ("stable", "release edit v9.9.9-alpha.1 --draft=false --prerelease=false --latest"),
+        ("rc", "release edit v9.9.9-alpha.1 --draft=false --prerelease --latest=false"),
+    ],
+)
+def test_the_undraft_step_marks_the_release_by_its_channel(tmp_path, channel, edit):
+    bin_dir = _fake_gh(tmp_path)
+    result = subprocess.run(  # nosec B603 B607 - the step's own script, a fixed bash argv
+        ["bash", "-e", "-c", _undraft_step()["run"]],
+        env={
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "GH_REPO": "o/r",
+            "TAG": "v9.9.9-alpha.1",
+            "CHANNEL": channel,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (tmp_path / "log").read_text().splitlines() == [edit]
+
+
+def _published(tmp: Path, order: int, tag: str, *files: str) -> None:
+    folder = tmp / "releases" / f"{order}-{tag}"
+    folder.mkdir(parents=True)
+    for file in files:
+        (folder / file).write_text(f"{tag} {file}")
+
+
+def test_the_attach_step_carries_an_unchanged_required_file_from_the_newest_published_release(
+    tmp_path,
+):
+    """REQ-1989 (amended 2026-12-17: never rebuild unchanged code). 518 requires the pg-ext wheels,
+    which build-pg-extensions.yml builds, not the build run; pg-ext is unchanged since 517 (0.3.0).
+    A required file the run did not attach is copied, inside the runner, from the newest published
+    release holding a file of that name: these packages carry their own version in the name, so
+    the same name is the same build."""
+    (tmp_path / "assets").write_text("")
+    _artifact(tmp_path, "11", "linux-dist", "P-linux.AppImage")
+    _published(
+        tmp_path, 1, "v0.1.0-alpha.517", "provisa_pg_ext-0.3.0-py3-none-macosx_15_0_arm64.whl"
+    )
+    _published(
+        tmp_path,
+        2,
+        "v0.1.0-alpha.516",
+        "provisa_pg_ext-0.2.0-py3-none-macosx_15_0_arm64.whl",
+        "P-linux.AppImage",
+    )
+    result = _run_attach(
+        tmp_path,
+        ["P-linux.AppImage", "provisa_pg_ext-*-py3-none-macosx_15_0_arm64.whl"],
+        "11",
+        "linux linux-dist\n",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (tmp_path / "assets").read_text().splitlines() == [
+        "P-linux.AppImage",
+        "provisa_pg_ext-0.3.0-py3-none-macosx_15_0_arm64.whl",
+    ]
+    log = (tmp_path / "log").read_text().splitlines()
+    downloads = [line for line in log if line.startswith("release download")]
+    assert len(downloads) == 1, downloads
+    assert downloads[0].startswith(
+        "release download v0.1.0-alpha.517 -p provisa_pg_ext-0.3.0-py3-none-macosx_15_0_arm64.whl"
+    )
+    assert any(
+        line.startswith("release upload v9.9.9-alpha.1 ")
+        and line.endswith("/provisa_pg_ext-0.3.0-py3-none-macosx_15_0_arm64.whl")
+        for line in log
+    ), log
+    assert "carried provisa_pg_ext-0.3.0-py3-none-macosx_15_0_arm64.whl from v0.1.0-alpha.517" in (
+        result.stdout
+    )
+
+
+def test_the_attach_step_carries_nothing_when_the_run_attached_every_required_file(tmp_path):
+    (tmp_path / "assets").write_text("")
+    _artifact(tmp_path, "11", "linux-dist", "P-linux.AppImage")
+    _published(tmp_path, 1, "v0.1.0-alpha.517", "P-linux.AppImage")
+    result = _run_attach(tmp_path, ["P-linux.AppImage"], "11", "linux linux-dist\n")
+    assert result.returncode == 0, result.stdout + result.stderr
+    log = (tmp_path / "log").read_text()
+    assert "release list" not in log and "release download" not in log
+
+
+def test_the_attach_step_fails_when_no_published_release_holds_the_missing_file(tmp_path):
+    (tmp_path / "assets").write_text("")
+    _artifact(tmp_path, "11", "linux-dist", "P-linux.AppImage")
+    _published(tmp_path, 1, "v0.1.0-alpha.517", "provisa_pg_ext-0.3.0-py3-none-win_amd64.whl")
+    result = _run_attach(
+        tmp_path,
+        ["P-linux.AppImage", "provisa_pg_ext-*-py3-none-macosx_15_0_arm64.whl"],
+        "11",
+        "linux linux-dist\n",
+    )
+    assert result.returncode != 0
+    assert "lacks provisa_pg_ext-*-py3-none-macosx_15_0_arm64.whl" in result.stdout
+    assert "release download" not in (tmp_path / "log").read_text()
+
+
 def test_the_attach_step_fails_on_a_leg_with_no_run(tmp_path):
     (tmp_path / "assets").write_text("")
     result = _run_attach(tmp_path, ["x"], {"linux": ""}, "linux linux-dist\n")
@@ -1834,12 +2035,19 @@ def test_every_job_that_leaves_a_release_run_needs_the_full_set_gate():
     gate to pass first. 518 (run 50158666820): the demo image was pushed though the full set was
     red. Legs attach only to the draft, which nobody sees until the undraft."""
     jobs = yaml.safe_load(_RELEASE.read_text())["jobs"]
+
+    def steps_of(body: dict) -> list[dict]:
+        """A job's steps, or those of the attach workflow it calls (a leg attaches only)."""
+        if body.get("uses") == "./.github/workflows/release-attach-from-run.yml":
+            return [s for job in _attach_workflow()["jobs"].values() for s in job["steps"]]
+        return body.get("steps") or []
+
     leaving = {
         job
         for job, body in jobs.items()
         if any(
             _LEAVES_THE_RUN.search(f"{s.get('uses', '')}\n{s.get('run', '')}")
-            for s in body.get("steps") or []
+            for s in steps_of(body)
         )
     } | {"publish"}
     assert leaving >= {*_RELEASE_PYPI, *_RELEASE_IMAGE_PUSHES, _RELEASE_ATTACH, "publish"}
