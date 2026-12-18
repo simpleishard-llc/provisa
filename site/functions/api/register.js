@@ -15,6 +15,7 @@
 import { isValidEmail, randomToken, sendEmail } from "../_lib/license.js";
 import { savePendingSignup } from "../_lib/releases.js";
 import { claimSend } from "../_lib/send_limit.js";
+import { checkTurnstile } from "../_lib/turnstile.js";
 
 export async function onRequestPost(context) {
   const { request, env } = context;
@@ -57,6 +58,9 @@ export async function onRequestPost(context) {
   if (!isValidEmail(fields.email)) {
     return json({ error: "Please enter a valid email." }, 400);
   }
+
+  const unverified = await checkTurnstile(env, request, body.turnstile);
+  if (unverified) return unverified;
 
   const limited = await claimSend(env, request, fields.email);
   if (limited) return limited;

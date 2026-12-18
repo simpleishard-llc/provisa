@@ -1,0 +1,18 @@
+# The Weather and crop insurance losses demo's reference library (REQ-1858): documents loaded when the demo starts and
+# when its template is prepared (provisa/api/demo_context.py). `terms` are the glossary terms
+# that cite each, and `tags` the tag assignments that do, each with the section cited.
+documents:
+- file: underwriting-and-claims-procedure.md
+  domains: [agriculture]
+  terms:
+    county: County Records
+    liability: Liability and Premium
+    coverage level: Liability and Premium
+    actual production history: Liability and Premium
+    loss ratio: Loss Ratio Review
+    cause of loss: Claims
+    crop year: Claims
+  tags:
+  - {tag: identifier, table: counties, column: county_name, section: County Records}
+  - {tag: defined, term: loss ratio, section: Loss Ratio Review}
+  - {tag: defined, entity: county, section: County Records}

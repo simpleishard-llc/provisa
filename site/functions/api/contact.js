@@ -14,6 +14,7 @@
 // is the visitor, so sales answers them by replying. Nothing is stored.
 import { isValidEmail, sendEmail } from "../_lib/license.js";
 import { claimSend } from "../_lib/send_limit.js";
+import { checkTurnstile } from "../_lib/turnstile.js";
 
 const CONTACT_SENDER = "Provisa website <website@provisa.dev>";
 const MAX_LINE = 200;
@@ -57,6 +58,9 @@ export async function onRequestPost(context) {
   if (!env.SALES_INBOX) {
     return json({ error: "The contact form is not configured. Email us instead." }, 500);
   }
+
+  const unverified = await checkTurnstile(env, request, body.turnstile);
+  if (unverified) return unverified;
 
   const limited = await claimSend(env, request, null);
   if (limited) return limited;

@@ -48,6 +48,7 @@ def test_the_dispatch_has_the_arms_the_usage_names():
         "api",
         "cfg",
         "all",
+        "sandbox",
         "sandbox-reset",
         "reset",
         "patch",
@@ -60,7 +61,7 @@ def test_reset_wipes_accounts_and_orgs():
 
 
 @pytest.mark.parametrize(
-    "arm", ["ui", "api", "cfg", "all", "patch", "sandbox-reset", "verify-demos"]
+    "arm", ["ui", "api", "cfg", "all", "patch", "sandbox", "sandbox-reset", "verify-demos"]
 )
 def test_no_other_arm_wipes_them(arm):
     calls = _calls(_arms()[arm])

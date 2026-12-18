@@ -110,6 +110,7 @@ set -euo pipefail
 SANDBOX_NODE=provisa-saas-sandbox ZONE=z PROJECT=p
 sandbox_on_own_vm() {{ {"true" if own_vm else "false"}; }}
 gcloud() {{ echo "gcloud $*" >> {log}; echo 10.10.0.5; }}
+remote_retry() {{ shift; "$@"; }}
 set_node_env() {{ echo "set_node_env $1=$2" >> {log}; }}
 {_function("sandbox_vm_ip")}
 {_function("push_sandbox_route_env")}

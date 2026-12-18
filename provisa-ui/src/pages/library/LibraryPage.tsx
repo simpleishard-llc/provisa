@@ -158,7 +158,10 @@ export function LibraryPage() {
     id === null ? detail.close() : detail.open(String(id));
   const [adding, setAdding] = useState(false);
   // The document open in the Markdown editor: "new" writes one; null, the editor is closed.
-  const [writing, setWriting] = useState<LibraryDocument | "new" | null>(null);
+  // The editor's document: a written one to edit, a new one, or a new one copied from a written one.
+  const [writing, setWriting] = useState<
+    LibraryDocument | "new" | { copyOf: LibraryDocument } | null
+  >(null);
 
   const readCollections = useCallback(
     () =>
@@ -286,6 +289,7 @@ export function LibraryPage() {
       onTab={detail.setTab}
       onChanged={replace}
       onEdit={canEdit ? setWriting : undefined}
+      onDuplicate={canEdit ? (d) => setWriting({ copyOf: d }) : undefined}
       onRemoved={(id) => {
         setDocuments((prev) => (prev ?? []).filter((x) => x.id !== id));
         setSelected(null);
@@ -473,7 +477,8 @@ export function LibraryPage() {
       </SplitPane>
       {writing !== null && (
         <LibraryWriteDialog
-          doc={writing === "new" ? null : writing}
+          doc={writing === "new" || "copyOf" in writing ? null : writing}
+          copyOf={writing !== "new" && "copyOf" in writing ? writing.copyOf : null}
           onSaved={written}
           onClose={() => setWriting(null)}
         />

@@ -12,7 +12,8 @@
 // mode with the rendered preview beside it, under the document's title, domains and tags. Saving a
 // new one adds a kept document as its Markdown (read and indexed like an uploaded .md file); saving
 // a written one again indexes it again. The dialog stays open on the saved document, where its tags
-// are put; an uploaded or fetched document is never opened here.
+// are put; an uploaded or fetched document is never opened here. A written document's Duplicate
+// opens it as a new one, its Markdown and readers copied and its title marked a copy.
 
 // Requirements: REQ-2185
 
@@ -59,11 +60,14 @@ const sameDomains = (a: readonly string[], b: readonly string[]) =>
 
 export function LibraryWriteDialog({
   doc,
+  copyOf = null,
   onSaved,
   onClose,
 }: {
   /** The written document to edit; null writes a new one. */
   doc: LibraryDocument | null;
+  /** With `doc` null: the written document a new one is copied from (its panel's Duplicate). */
+  copyOf?: LibraryDocument | null;
   onSaved: (d: LibraryDocument) => void;
   onClose: () => void;
 }) {
@@ -71,27 +75,28 @@ export function LibraryWriteDialog({
   // The document being written: none until a new one is first saved.
   const [current, setCurrent] = useState<LibraryDocument | null>(doc);
   // What the document holds as last read or saved; null while a written one is being read.
-  const [held, setHeld] = useState<Draft | null>(doc === null ? EMPTY : null);
+  const source = doc ?? copyOf;
+  const [held, setHeld] = useState<Draft | null>(source === null ? EMPTY : null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [problem, setProblem] = useState("");
   const { options, error: optionsError } = useReaderOptions(held?.domains);
 
   useEffect(() => {
-    if (doc === null) return;
+    if (source === null) return;
     let live = true;
-    fetchLibraryDocument(doc.id).then(
+    fetchLibraryDocument(source.id).then(
       (d) => {
         if (!live) return;
         const read = { title: d.title, markdown: d.markdown ?? "", domains: d.domains };
         setHeld(read);
-        setDraft(read);
+        setDraft(doc === null ? { ...read, title: `${read.title}-copy` } : read);
       },
       (e: unknown) => live && setProblem(message(e)),
     );
     return () => {
       live = false;
     };
-  }, [doc]);
+  }, [source, doc]);
 
   const missing = (): string => {
     if (!draft.title.trim()) return t("referenceLibrary.writeTitleRequired");

@@ -65,6 +65,7 @@ import re
 import threading
 import time
 from bisect import bisect_left, bisect_right
+from collections import OrderedDict
 from collections.abc import Callable, Hashable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -412,6 +413,34 @@ _lock = threading.RLock()
 _turns = count()
 #: Pattern rules that exceeded the matcher's step limit, per org ("" for no org's records).
 _exceeded: dict[str, set[str]] = {}
+#: How many statements :func:`redact_statement` keeps as it redacted them, the least recently used
+#: forgotten first: the audit trail keeps the same statement on every request that runs it, and
+#: redacting it again each time costs more than the request's CPU bound (REQ-2404).
+STATEMENT_MEMO_SIZE = 512
+
+
+class _StatementMemo:
+    """The statements redacted under one state, by (text, org, language). A memo is of one state
+    only: a state in force that is not its own is redacted by none of it."""
+
+    __slots__ = ("kept", "state")
+
+    def __init__(self, state: _State) -> None:
+        self.state = state
+        self.kept: OrderedDict[tuple[str, str | None, str], str] = OrderedDict()
+
+
+_statement_memo = _StatementMemo(BUILTINS_ONLY)
+#: Held while the memo is read or changed; never while a statement is redacted.
+_memo_lock = threading.Lock()
+
+
+def _forget_statements(state: _State) -> None:
+    """The memo of ``state``, which is now in force, empty: what an earlier state redacted is
+    kept no longer."""
+    global _statement_memo
+    with _memo_lock:
+        _statement_memo = _StatementMemo(state)
 
 
 def _exceeded_once(org_id: str | None, name: str, exc: StepLimitExceeded) -> None:
@@ -457,6 +486,7 @@ def _swap(org: str, scope: _Scope, touched: Iterable[str]) -> None:
     """Put ``scope`` in force for ``org``. Called under ``_lock``."""
     global _state
     _state = _rebuild(_state, org, scope, touched)
+    _forget_statements(_state)
 
 
 def _marked(text: str, found: list[tuple[int, int, str]], named: bool) -> str:
@@ -475,6 +505,11 @@ def _marked(text: str, found: list[tuple[int, int, str]], named: bool) -> str:
 
 
 def _redacted(text: str, org_id: str | None, named: bool) -> str:
+    """:func:`_redacted_by` under the state in force."""
+    return _redacted_by(_state, text, org_id, named)
+
+
+def _redacted_by(state: _State, text: str, org_id: str | None, named: bool) -> str:
     """``text`` with each match replaced: by the marker naming its rule, or (``named`` False, the
     client's form) by the bare marker, a marker already in the text losing its name too. Text a
     client of no org is sent is redacted with the shared values only. The text
@@ -486,7 +521,6 @@ def _redacted(text: str, org_id: str | None, named: bool) -> str:
 
     text = without_key_marks(text)  # REQ-039: an internal name is in no record and no answer
     source = text
-    state = _state
     shared = state.scopes[""]
     patterns = (*_BUILTIN_PATTERNS, *shared.patterns)
     if org_id is None and not named:
@@ -3202,6 +3236,34 @@ def _blanked(text: str, spans: list[tuple[int, int, str]]) -> str:
 
 
 def redact_statement(text: str, org_id: str | None, language: StatementLanguage) -> str:
+    """:func:`_statement_redacted` under the state in force, each statement redacted once per state:
+    the same statement, org and language give the same text until the rules or the values held
+    change, and any change puts a new state in force (``_swap``). A statement withheld whole (a
+    rule exceeded its step limit) is not kept, so the next one is redacted, and reported, again."""
+    global _statement_memo
+    state = _state
+    key = (text, org_id, language)
+    with _memo_lock:
+        memo = _statement_memo
+        if memo.state is not state:
+            memo = _statement_memo = _StatementMemo(state)
+        kept = memo.kept.get(key)
+        if kept is not None:
+            memo.kept.move_to_end(key)
+            return kept
+    redacted = _statement_redacted(state, text, org_id, language)
+    if _NAMED_MARKER.fullmatch(redacted) is None:
+        with _memo_lock:
+            memo.kept[key] = redacted
+            memo.kept.move_to_end(key)
+            if len(memo.kept) > STATEMENT_MEMO_SIZE:
+                memo.kept.popitem(last=False)
+    return redacted
+
+
+def _statement_redacted(
+    state: _State, text: str, org_id: str | None, language: StatementLanguage
+) -> str:
     """A statement written in ``language`` as the audit trail keeps it (REQ-2087, amended
     2026-12-15): redacted as :func:`redact` redacts a record, except that nothing a comment, a name
     or a quote of it can be taken for is replaced, so no statement hides what it read. A held value
@@ -3224,8 +3286,7 @@ def redact_statement(text: str, org_id: str | None, language: StatementLanguage)
             # A statement that does not lex (a quote or comment never closed) is kept as its log
             # line reads it: whatever the line hides, the kept statement hides, and the line's
             # reader is the one reader (REQ-2087, amended 2026-12-16 after fix 22, aa63c376e6).
-            return _redacted(text, org_id, True)
-    state = _state
+            return _redacted_by(state, text, org_id, True)
     shared = state.scopes[""]
     patterns = (*_STATEMENT_PATTERNS, *shared.patterns)
     if org_id is None:
@@ -3801,4 +3862,5 @@ def reset() -> None:
     global _state
     with _lock:
         _state = BUILTINS_ONLY
+        _forget_statements(_state)
         _exceeded.clear()

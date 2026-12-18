@@ -16,6 +16,7 @@
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://provisa.dev" />
   <link rel="canonical" href="https://provisa.dev/" />
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -365,6 +366,8 @@ df = provisa_client.query(<span class="c-str">"""</span>
           </div>
           <!-- honeypot: hidden from users; bots fill it and get silently dropped -->
           <input type="text" name="company" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true" />
+          <!-- Cloudflare Turnstile: its token is verified by /api/subscribe before anything is saved or sent -->
+          <div class="cf-turnstile" data-sitekey="0x4AAAAAAG2R7iFD2fYkBccV"></div>
           <p class="signup-status" role="status" aria-live="polite"></p>
           <p class="signup-fine">
             We'll email a link to confirm first. Release news only, and every email has an
@@ -528,9 +531,16 @@ df = provisa_client.query(<span class="c-str">"""</span>
       const form = document.getElementById('releases');
       const status = form.querySelector('.signup-status');
       const btn = form.querySelector('button[type="submit"]');
+      const widget = form.querySelector('.cf-turnstile');
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         status.className = 'signup-status';
+        const token = window.turnstile && window.turnstile.getResponse(widget);
+        if (!token) {
+          status.textContent = 'Wait for the verification check to finish, then subscribe again.';
+          status.classList.add('is-error');
+          return;
+        }
         btn.disabled = true;
         try {
           const r = await fetch('/api/subscribe', {
@@ -541,6 +551,7 @@ df = provisa_client.query(<span class="c-str">"""</span>
               name: form.elements.namedItem('name').value.trim(),
               email: form.elements.namedItem('email').value.trim(),
               company: form.elements.namedItem('company').value,
+              turnstile: token,
             }),
           });
           const j = await r.json().catch(() => ({}));
@@ -557,6 +568,8 @@ df = provisa_client.query(<span class="c-str">"""</span>
           status.classList.add('is-error');
         } finally {
           btn.disabled = false;
+          // A token is good for one check: fetch a fresh one for the next submit.
+          window.turnstile.reset(widget);
         }
       });
     })();
