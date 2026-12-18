@@ -31,7 +31,7 @@ sys.path.insert(0, str(BENCH / "setup-effort"))
 
 import setup_effort as se  # noqa: E402
 
-REPORT = BENCH / "results" / "setup-effort-2026-12-11.md"
+REPORT = BENCH / "results" / "setup-effort-2026-12-18.md"
 MANIFESTS = {p: se.load_manifest(p) for p in se.PRODUCTS}
 UI_MANIFESTS = {p: se.load_manifest(p) for p in se.UI_PATHS}
 
