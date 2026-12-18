@@ -78,7 +78,11 @@ def _folded_name(column: exp.Column) -> str:
 
 
 def _refuse_open_names(
-    rule: Rule, alias: str, row: Mapping[str, str] | None, columns_of: ColumnsOf
+    rule: Rule,
+    alias: str,
+    row: Mapping[str, str] | None,
+    columns_of: ColumnsOf,
+    model_only: Mapping[str, str] | None,
 ) -> None:  # REQ-039, REQ-1676, REQ-263
     """The last guard of a rule about to stand in a statement, however the rule got in (a save, a
     configuration, a deploy, a table that joined its domain later): refused
@@ -88,9 +92,12 @@ def _refuse_open_names(
     known (``columns_of`` the model) to have and that is no physical column of the row. ``row``
     maps each physical column name to itself and each other name the model serves the column by
     (the SQL convention's, a published alias, a letter-case variant), in lower case, to its
-    physical name; None where the model registers none. Such a name would be read of whatever
-    relation the statement puts beside the rule: the row is the physical relation, so the engine
-    answers a bare name with it only by a physical name, as the engine reads the name."""
+    physical name; None where the model registers none. ``model_only`` maps each name the model
+    gives the row that its physical relation does not hold (a computed column, an API parameter),
+    as written and in lower case, to what to write in its place; None where the model registers
+    none. Such a name would be read of whatever relation the statement puts beside the rule: the
+    row is the physical relation, so the engine answers a bare name with it only by a physical
+    name, as the engine reads the name."""
     for column in rule.find_all(exp.Column):
         if column.table:
             if column.table == alias or relation_named(column) is not None:
@@ -110,6 +117,12 @@ def _refuse_open_names(
         # column of the row; a served name or a case variant is read of the relations around.
         if row is not None and row.get(name) == name:
             continue
+        instead = None if model_only is None else model_only.get(name, model_only.get(name.lower()))
+        if instead is not None:
+            raise RuleNameUnanswered(
+                f"Row rule: {_said(column)!r} names no column of the row inside a subquery: "
+                f"{instead}"
+            )
         physical = None if row is None else row.get(name, row.get(name.lower()))
         if physical is not None:
             raise RuleNameUnanswered(
@@ -440,6 +453,7 @@ def qualified_filter(
     names: frozenset[str] = frozenset(),
     columns_of: ColumnsOf = unregistered,
     row: Mapping[str, str] | None = None,
+    model_only: Mapping[str, str] | None = None,
 ) -> Rule:  # REQ-913
     """A copy of ``rule`` -- an administrator's rule, read once where it entered -- with its bare
     columns qualified by ``alias``, and so each column it qualifies by one of ``names``, the names
@@ -450,13 +464,14 @@ def qualified_filter(
 
     Refused (:class:`RuleNameUnanswered`) where a name in it would be left for the statement it
     stands in to answer (:func:`unanswered`, ``columns_of`` the model; :func:`_refuse_open_names`,
-    ``row`` the names of its table's physical columns, see there).
+    ``row`` the names of its table's physical columns and ``model_only`` those it gives that the
+    physical relation does not hold, see there).
     """
     problem = unanswered(rule, names, columns_of)
     if problem is not None:
         raise RuleNameUnanswered(f"Row rule: {problem}")
     pred = _qualified_predicate(rule, alias, names)
-    _refuse_open_names(pred, alias, row, columns_of)
+    _refuse_open_names(pred, alias, row, columns_of, model_only)
     if column_types:
         cast_session_terms(pred, column_types)
     return pred

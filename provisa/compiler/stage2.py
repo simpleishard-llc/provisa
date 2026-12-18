@@ -2052,7 +2052,15 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
     def columns_of(table: exp.Table) -> set[str] | None:
         return _registered(gov_ctx, _table_id_for_node(table, gov_ctx))
 
-    return qualified_filter(rule, alias, column_types, names, columns_of, _row_names(gov_ctx, tid))
+    return qualified_filter(
+        rule,
+        alias,
+        column_types,
+        names,
+        columns_of,
+        _row_names(gov_ctx, tid),
+        _model_only_names(gov_ctx, tid),
+    )
 
 
 def _names_of(gov_ctx: GovernanceContext, tid: int, said: set[str]) -> frozenset[str]:
@@ -2074,36 +2082,70 @@ def _registered(gov_ctx: GovernanceContext, tid: int | None) -> set[str] | None:
 
     if tid is None or tid not in gov_ctx.all_columns:
         return None
-    physical = [
-        name
-        for held in (gov_ctx.all_columns, gov_ctx.parameter_columns, gov_ctx.computed_columns)
-        for name, _ in held.get(tid, [])
-    ]
-    names = {*physical, *map(apply_sql_name, physical), *gov_ctx.published.get(tid, {})}
+    # REQ-263: only the physical relation's columns: a rule's own relation is read as the table
+    # is stored, with no computed column (REQ-2378) and no API parameter (REQ-301) in it.
+    physical = [name for name, _ in gov_ctx.all_columns.get(tid, [])]
+    published = {
+        alias for alias, name in gov_ctx.published.get(tid, {}).items() if name in physical
+    }
+    names = {*physical, *map(apply_sql_name, physical), *published}
     return {name.lower() for name in names}
 
 
 def _row_names(gov_ctx: GovernanceContext, tid: int) -> dict[str, str] | None:
-    """Each name the model gives a column of ``tid``'s row, to the column's physical name: a
-    physical name to itself; the SQL convention's, a published alias and a letter-case variant,
-    in lower case. The row a rule judges is the physical relation, so only a physical name is
-    the row's to the engine (REQ-263); the others name the column a rule meant. None where the
-    model registers no such table."""
+    """Each name the model gives a physical column of ``tid``'s row, to the column's physical
+    name: a physical name to itself; the SQL convention's, a published alias and a letter-case
+    variant, in lower case. The row a rule judges is the physical relation (``all_columns``), so
+    only a physical name is the row's to the engine (REQ-263); the others name the column a rule
+    meant. A computed column or an API parameter is no column of that relation
+    (:func:`_model_only_names`). None where the model registers no such table."""
     from provisa.compiler.naming import apply_sql_name
 
     if tid not in gov_ctx.all_columns:
         return None
-    physical = [
-        name
-        for held in (gov_ctx.all_columns, gov_ctx.parameter_columns, gov_ctx.computed_columns)
-        for name, _ in held.get(tid, [])
-    ]
+    physical = [name for name, _ in gov_ctx.all_columns[tid]]
     served = {
         **{name.lower(): name for name in physical},
         **{apply_sql_name(name).lower(): name for name in physical},
-        **gov_ctx.published.get(tid, {}),
+        **{
+            alias: name
+            for alias, name in gov_ctx.published.get(tid, {}).items()
+            if name in physical
+        },
     }
     return {**served, **{name: name for name in physical}}
+
+
+def _model_only_names(gov_ctx: GovernanceContext, tid: int) -> dict[str, str]:
+    """Each name the model gives ``tid``'s row that its physical relation does not hold -- a
+    computed column (REQ-2378), an API parameter (REQ-301) -- as written and in lower case (its
+    SQL convention's and a published alias too), to what a rule writes in its place inside a
+    subquery: the computed column's expression over the physical columns, or a column of the row,
+    since an API input is none (REQ-263)."""
+    from provisa.compiler.naming import apply_sql_name
+
+    instead = {
+        name: (
+            f"{name!r} is a computed column, which the row does not hold. Write its expression "
+            f"over the row's columns there: {tree.sql(dialect='postgres')}"
+        )
+        for name, tree in gov_ctx.computed_columns.get(tid, [])
+    } | {
+        name: (
+            f"{name!r} is an API input, which the row does not hold. Name a column of the row there"
+        )
+        for name, _ in gov_ctx.parameter_columns.get(tid, [])
+    }
+    variants = {
+        **{name.lower(): why for name, why in instead.items()},
+        **{apply_sql_name(name).lower(): why for name, why in instead.items()},
+        **{
+            alias: instead[name]
+            for alias, name in gov_ctx.published.get(tid, {}).items()
+            if name in instead
+        },
+    }
+    return {**variants, **instead}
 
 
 def _row_filter(gov_ctx: GovernanceContext, tid: int, alias: str) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]

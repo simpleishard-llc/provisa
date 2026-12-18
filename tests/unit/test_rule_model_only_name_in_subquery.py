@@ -79,3 +79,22 @@ async def test_a_model_only_name_inside_a_subquery_is_refused(monkeypatch, name)
             con.execute(_DUCKDB)
             rows = con.execute(written).fetchall()
         pytest.fail(f"served, answering zones {[r[0] for r in rows]}: {written}")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "instead"),
+    [("band", "Write its expression over the row's columns there: fare"), ("region", "API input")],
+)
+@pytest.mark.parametrize(
+    "inner", ["s.cells c", "s.trips t2"], ids=["other relation", "the table's own relation"]
+)
+async def test_the_refusal_names_what_to_write(monkeypatch, name, instead, inner):
+    """Read of the table's own physical relation inside the rule, the name is not there either:
+    the engine looks past it as it looks past any other. The refusal says what to write in its
+    place: a computed column's expression over the physical columns, or a column of the row."""
+    monkeypatch.setattr(source, "_REGISTERED", _REGISTERED)
+    monkeypatch.setattr(source, "_served", _with_model_only_columns(source._served))
+    rule = f"id IN (SELECT id FROM {inner} WHERE {name} > 15)"
+    with pytest.raises(RuleNameUnanswered, match=instead):
+        await source._physical(monkeypatch, _CORRELATED, rule)
