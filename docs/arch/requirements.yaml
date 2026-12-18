@@ -101578,7 +101578,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     RELATIONSHIP NAMES REGISTERED COLUMNS: loading a configuration that declares a relationship on a column its table does
     not have registered is refused, naming the relationship, the table and the column, as one on an unregistered declared
     table already is. One that waits for a remote source''s table is checked when that table registers, and a failure there
-    does not stop the server. A relationship created from a materialized view''s joins is checked the same way.)'
+    does not stop the server. A relationship created from a materialized view''s joins is checked the same way.) (Amended 2026-12-18 by the maintainer, the UI setup target; the config path is not relevant, the UI is.) On a fresh install a user sets up a source and its API in the admin UI with: one paste of the source''s URI, then Done, then Review, then Skip, and it is set up. Every table the source offers is selected by default; the user may deselect but never has to select. Nothing else is required before the API answers (column types, names and keys come from the source). The setup-effort benchmark counts the UI path against this target.'
   scenario: 'Given a fresh install and a PostgreSQL database with two tables joined by a foreign key; When an admin registers the source and both tables; Then the tables are listed with no reload and no domain step, their GraphQL names carry no domain prefix, aggregates are served on both, the relationship exists with the key''s cardinality, and a default role can query both without any role being created; And Admin > Domains offers the switch that turns domains on.'
 - id: REQ-2401
   status: proposed
