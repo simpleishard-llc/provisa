@@ -192,6 +192,8 @@ tables:
   table: customers
   alias: us_customers
   region: us
+  # REQ-1858: its Class is the customer term, whose entity it grounds.
+  class_term: customer
   description: The US subsidiary's loyalty-programme customers, with their marketing consent
   columns:
   - {name: customer_id, data_type: integer, is_primary_key: true, description: The customer's id, visible_to: [data_steward, group_analyst, dpo]}
@@ -423,7 +425,6 @@ glossary_terms:
   entity:
     groundings:
     - {table: us_customers, column: full_name, role: name}
-    - {table: us_customers, column: email, role: identifier, key_space: email_address}
     canonical:
     - {table: us_customers, column: full_name}
 - name: data subject request
