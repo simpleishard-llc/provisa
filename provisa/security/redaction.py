@@ -1132,6 +1132,7 @@ class _Statements:
         self._line_sql: dict[tuple[int, int], int] = {}  # each window's first SQL word, read once
         self._prose_pair: dict[tuple[int, int], bool] = {}  # whether a window writes a key=value
         self._scopes: dict[tuple[int, int], tuple[int, int]] = {}  # each line's scope, read once
+        self._chain_ends: dict[int, int] = {}  # where each literal's continued run ends
         self.regions = sorted(
             [(literal.start, literal.end) for literal in parts.literals]
             + parts.comments
@@ -1297,14 +1298,14 @@ class _Statements:
                 line_start = region[0]
             start = max(head, line_start)
             stop = min(line_end, end)
-            # Only a statement that goes on past the line is read further: each statement reads
-            # its own part of the line, so the cost stays in proportion to the text.
-            if stop < end and self._begins_statement(start, stop):
+            # Only the line the statement's head stands on begins it, and only a statement that
+            # goes on past the line is read further: each statement is read for it once, so the
+            # cost stays in proportion to the text.
+            if stop < end and head >= key[1] and self._begins_statement(start, stop):
                 stop = end
-            literals = self.parts.literals
             i = bisect_left(self._literal_starts, line_end) - 1
-            if stop < end and i >= 0 and literals[i].start >= start:
-                stop = max(stop, self.chain(literals[i])[-1].end)
+            if stop < end and i >= 0 and self.parts.literals[i].start >= start:
+                stop = max(stop, self._chain_end(i))
             self._scopes[key] = (start, min(stop, end))
         return self._scopes[key]
 
@@ -1546,6 +1547,16 @@ class _Statements:
             pieces.append(following)
             literal = following
         return pieces
+
+    def _chain_end(self, i: int) -> int:
+        """Where the run of literals continued from literal ``i`` (:meth:`chain`) ends. Each run
+        is walked once, every literal of it then answered at once, so a run of many continued
+        lines costs no more than its literals."""
+        if i not in self._chain_ends:
+            pieces = self.chain(self.parts.literals[i])
+            for piece in pieces:
+                self._chain_ends[bisect_left(self._literal_starts, piece.start)] = pieces[-1].end
+        return self._chain_ends[i]
 
     def unclosed(self, at: int) -> bool:
         """Whether a literal or a quoted name that never closes begins at ``at``, in a reading
