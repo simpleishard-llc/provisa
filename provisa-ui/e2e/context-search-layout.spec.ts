@@ -113,6 +113,13 @@ for (const width of [1280, 1900]) {
       (url) => url.pathname === "/admin/context/search",
       (route) => route.fulfill({ json: SCOPE }),
     );
+    // The role's domains: the results' own (the server answers the domains of the columns it
+    // searches, REQ-1327), one with no searchable text, and a system domain, which Search never
+    // shows (REQ-2277).
+    await page.route(
+      (url) => url.pathname === "/data/domains",
+      (route) => route.fulfill({ json: ["support", "sales", "hr", "meta"] }),
+    );
     // The search streams from its own route (REQ-2282, SEARCH STREAMS BY DATABASE): the columns
     // not searched first, then one source's results, then the end.
     await page.route(
@@ -204,10 +211,11 @@ for (const width of [1280, 1900]) {
     await shot("search-row");
     expect(await overflow(), "page wider than the window, a row open").toBeLessThanOrEqual(0);
 
-    // A domain unticked in the navbar narrows the search: the statement names the rest. None of
+    // Domains unticked in the navbar narrow the search: the statement names the rest. None of
     // them is a domain the scope above says has searchable text, and the page says so.
     await page.getByTestId("navbar-domain-trigger").click();
-    await page.locator('input[data-testid^="navbar-domain-item-"]').first().uncheck();
+    for (const id of ["sales", "support"])
+      await page.locator(`input[data-testid="navbar-domain-item-${id}"]`).uncheck();
     await expect(page.getByTestId("search-nothing-in-domains")).toContainText("Domains picker");
     const statement = page.getByTestId("search-sql");
     await expect(statement).not.toContainText("20, '', ''");
