@@ -95,6 +95,14 @@ async def plane(monkeypatch, control_plane) -> Database:
         return None
 
     monkeypatch.setattr(appmod.state, "tenant_db", db, raising=False)
+    # REQ-1366: a request is served after a role build, which leaves its inputs: the org's naming
+    # among them (a row rule is validated at save under it, compiler.rls_validate.RuleNaming).
+    monkeypatch.setattr(
+        appmod.state,
+        "role_build_inputs",
+        {"naming_rules": [], "domain_prefix": False, "domains": []},
+        raising=False,
+    )
     monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
     monkeypatch.setattr(schema_mutation, "_refresh_config_tags", _noop)

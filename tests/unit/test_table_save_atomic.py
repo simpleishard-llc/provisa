@@ -91,6 +91,14 @@ async def plane(monkeypatch, control_plane) -> Database:
         materialize_store_target=lambda _org: ("mat_store", "views"),
     )
     monkeypatch.setattr(appmod.state, "tenant_db", db, raising=False)
+    # REQ-1366: a request is served after a role build, which leaves its inputs: the org's naming
+    # among them (a row rule is validated at save under it, compiler.rls_validate.RuleNaming).
+    monkeypatch.setattr(
+        appmod.state,
+        "role_build_inputs",
+        {"naming_rules": [], "domain_prefix": False, "domains": []},
+        raising=False,
+    )
     monkeypatch.setattr(
         appmod.state, "source_types", {"pg": "postgresql", "bare": "postgresql"}, raising=False
     )

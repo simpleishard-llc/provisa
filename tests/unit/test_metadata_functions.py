@@ -64,7 +64,7 @@ from provisa.transpiler.metadata_functions import (
     refuse_server_reads,
 )
 from provisa.transpiler.metadata_oids import KEY_OID_BASE, metric_oid, table_oid
-from provisa.transpiler.metadata_settings import scope_ids, statement_settings
+from provisa.transpiler.metadata_settings import in_scope, statement_settings
 from provisa.transpiler.metadata_views import (
     CATALOG_VIEW_NAMES,
     LISTS_EVERY_SCHEMA,
@@ -437,11 +437,14 @@ def test_a_default_tier_role_reads_a_catalog_view_scoped_to_its_neighbourhood():
     gov = build_governance_context(
         "analyst", SimpleNamespace(rules={}, write_rules={}), {}, ctx, tables, role, []
     )
-    ids = scope_ids().sql(dialect="postgres")
+
+    def scoped(column: str) -> str:
+        return in_scope(exp.column(column)).sql(dialect="postgres")
+
     assert gov.meta_scope == "{1}"
-    assert gov.rls_rules[10] == rule_of(f"table_id IN ({ids}) AND referenced_table_id IN ({ids})")
-    assert gov.rls_rules[11] == rule_of(f"table_id IN ({ids})")
-    assert gov.rls_rules[12] == rule_of(f"id IN ({ids})")
+    assert gov.rls_rules[10] == rule_of(f"{scoped('table_id')} AND {scoped('referenced_table_id')}")
+    assert gov.rls_rules[11] == rule_of(scoped("table_id"))
+    assert gov.rls_rules[12] == rule_of(scoped("id"))
 
 
 def test_a_catalog_view_names_no_governance_column():
@@ -562,12 +565,13 @@ def test_a_default_role_scope_lets_system_rows_through_and_no_other_table():
     gov = build_governance_context(
         "analyst", SimpleNamespace(rules={}, write_rules={}), {}, ctx, _TABLES, _ROLE, []
     )
-    ids = scope_ids().sql(dialect="postgres")
+    ids = in_scope(exp.column("x")).expression
     assert gov.meta_scope == "{1}"
-    assert isinstance(gov.rls_rules[10], exp.Coalesce) and holds(gov.rls_rules[10], ids)
-    assert gov.rls_rules[11] == rule_of(f"COALESCE((provisa_table_id) IN ({ids}), TRUE)")
+    assert isinstance(gov.rls_rules[10], exp.Coalesce) and ids in gov.rls_rules[10].walk()
+    scoped = in_scope(exp.paren(exp.column("provisa_table_id"))).sql(dialect="postgres")
+    assert gov.rls_rules[11] == rule_of(f"COALESCE(({scoped}), TRUE)")
     # both ends of a foreign key
-    assert sum(node == rule_of(ids) for node in gov.rls_rules[12].walk()) == 2
+    assert sum(node == ids for node in gov.rls_rules[12].walk()) == 2
 
 
 def test_a_table_under_two_names_is_scoped_once():
@@ -579,15 +583,16 @@ def test_a_table_under_two_names_is_scoped_once():
     gov = build_governance_context(
         "analyst", SimpleNamespace(rules={}, write_rules={}), {}, ctx, _TABLES, _ROLE, []
     )
-    assert sum(isinstance(node, exp.Coalesce) for node in gov.rls_rules[10].walk()) == 1
+    assert sum(isinstance(node, exp.Any) for node in gov.rls_rules[10].walk()) == 1
 
 
 def test_the_scope_is_told_once_and_a_statement_not_told_it_reads_nothing_of_the_model():
     settings = statement_settings("analyst", False, "provisa", False, masked=(), scope="{1,2}")
     assert settings["scope"] == "{1,2}"
     assert "scope" not in statement_settings("analyst", False, "provisa", False, masked=())
-    assert isinstance(scope_ids().expressions[0], exp.Explode)
-    assert mentions(scope_ids(), "provisa.catalog.scope")
+    scoped = in_scope(exp.column("id"))
+    assert isinstance(scoped.expression, exp.Any)
+    assert mentions(scoped, "provisa.catalog.scope")
 
 
 def test_a_column_outside_its_relation_is_no_column_of_the_catalog():
