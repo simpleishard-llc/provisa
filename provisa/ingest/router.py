@@ -12,7 +12,8 @@
 
 External services (e.g. OTEL Collector, Fluentd) POST JSON to this endpoint.
 Provisa extracts column values using steward-declared dot-notation paths,
-applies type coercion, and writes one row to the ingest backing table per event.
+applies type coercion, and writes one row to the ingest backing table per event. The events of one
+request are saved whole or not at all (REQ-335).
 """
 
 from __future__ import annotations
@@ -42,7 +43,9 @@ async def ingest_event(  # REQ-331, REQ-333, REQ-335
     """Accept a JSON payload and write extracted column values to the ingest table.
 
     The backing table and column definitions must exist in AppState.ingest_tables.
-    Returns 404 if the source/table is unknown, 503 if no engine is available.
+    Returns 404 if the source/table is unknown, 503 if no engine is available, 400 naming the
+    position of an item that is not a JSON object. A request that fails has saved none of its
+    events, so sending it again stores nothing twice.
     """
     from provisa.api.app import state
 
@@ -84,13 +87,19 @@ async def ingest_event(  # REQ-331, REQ-333, REQ-335
     # Support both a single event dict and a list of events
     events: list[Any] = body if isinstance(body, list) else [body]
 
-    rows = [_extract_row(event, columns) for event in events if isinstance(event, dict)]
+    for position, event in enumerate(events, start=1):
+        if not isinstance(event, dict):
+            raise ApiError(
+                400,
+                "ingest.item_not_object",
+                f"item {position} of the request is not a JSON object; no event was saved",
+                position=str(position),
+            )
+    rows = [_extract_row(event, columns) for event in events]
     if rows and state.approval_hook is not None:
         await _require_approval(state, request.state.role, source_id, table, rows)
-    for row_data in rows:
-        # Surface insert failures — never report "accepted" for rows that did not persist.
-        await _insert_row(cast("Engine", engine), table, row_data)
-
+    # Surface insert failures — never report "accepted" for rows that did not persist.
+    await _insert_rows(cast("Engine", engine), table, rows)
     return {"status": "accepted", "inserted": str(len(rows))}
 
 
@@ -155,12 +164,22 @@ def _extract_row(
     return row
 
 
+#: The rows sent to the store in one call, between two looks at the request's deadline.
+_BATCH_ROWS = 1000
+
+
 # Async only to keep the awaitable call-site contract; runs synchronously on the request thread.
-async def _insert_row(engine: Engine, table: str, data: dict[str, Any]) -> None:
-    if not data:
+async def _insert_rows(engine: Engine, table: str, rows: list[dict[str, Any]]) -> None:
+    """Write ``rows``, each holding the same columns, in batches in one transaction: all are saved
+    or none is. A batch is one statement sent with every row's values (``executemany``, which
+    psycopg runs as a pipeline), so each value is converted to its column's type as it is in an
+    INSERT of one row. PostgreSQL's COPY would not: it refuses 1.0 for an integer column, and
+    stores true in a text column as ``t``."""
+    if not rows or not rows[0]:
         return
-    cols = ", ".join(data.keys())
-    placeholders = ", ".join(f":{k}" for k in data.keys())
+    names = list(rows[0])
+    cols = ", ".join(names)
+    placeholders = ", ".join(f":{k}" for k in names)
     # CURRENT_TIMESTAMP is standard SQL and valid on both Postgres and SQLite (NOW() is
     # Postgres-only syntax and is rejected by SQLite) -- REQ-1745's tenant_db-mirroring default
     # can land an ingest engine on either dialect.
@@ -171,4 +190,5 @@ async def _insert_row(engine: Engine, table: str, data: dict[str, Any]) -> None:
     from provisa.core.database import bounded_connection, deadline_execute
 
     with bounded_connection(engine, begin=True) as conn:
-        deadline_execute(conn, stmt, data)
+        for start in range(0, len(rows), _BATCH_ROWS):
+            deadline_execute(conn, stmt, rows[start : start + _BATCH_ROWS])

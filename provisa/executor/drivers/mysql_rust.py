@@ -38,7 +38,13 @@ import pymysql.err
 from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX, PoolTimeout
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream, GeneratedColumn
-from provisa.executor.drivers.mysql import _GENERATED_COLUMNS, CONVERSIONS
+from provisa.executor.drivers.mysql import (
+    _GENERATED_COLUMNS,
+    _NOT_ROLLED_BACK,
+    _STRICT_MODES,
+    CONVERSIONS,
+)
+from provisa.executor.drivers.row_load import BatchLimits, RowLoad, RowsMayRemain
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import FORMAT, BoundStatement
 
@@ -262,6 +268,52 @@ class MySQLRustDriver(DirectDriver):  # REQ-2415
         with self._borrow() as lent:
             answer = self._run(lent, statement_text(statement, lent.no_backslash_escapes))
         return self._result(answer)
+
+    # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
+    async def load(self, load: RowLoad) -> None:  # REQ-586
+        """The rows in INSERTs of many, in one transaction, as the PyMySQL driver's load. A table
+        whose engine has no transactions keeps what was written: MySQL says so as it rolls back,
+        and so does the error.
+
+        MySQL takes a bad value met after a statement's first row with a warning, where it refuses
+        the same value in a statement of one row: in a table with no transactions, unless
+        STRICT_ALL_TABLES is set, which the load's session adds; and, in a session with no strict
+        mode, a NULL for a NOT NULL column in any table, which only a statement per row refuses."""
+        with self._borrow() as lent:
+            ((mode,),) = self._run(lent, b"SELECT @@SESSION.sql_mode").rows()
+            strict = bool(_STRICT_MODES & set(mode.split(",")))
+            if strict:
+                self._set_mode(lent, f"{mode},STRICT_ALL_TABLES")
+            limits = self.load_limits if strict else BatchLimits(rows=1)
+            try:
+                with request_deadline.cancel_on_deadline(lent.kill):
+                    self._load_whole(lent, load, limits)
+            except _mysqlexec().MySQLError as exc:
+                failure = _raised(exc)
+                # Only a statement the server refused leaves the connection fit to roll back; one
+                # that is gone, or was cut mid-statement, is closed by the pool, and the server
+                # rolls back.
+                if exc.args[0] != "server" or request_deadline.interrupted(exc):
+                    raise failure from None
+                self._run(lent, b"ROLLBACK")
+                warnings = self._run(lent, b"SHOW WARNINGS").rows()
+                self._set_mode(lent, mode)
+                if any(int(code) == _NOT_ROLLED_BACK for _, code, _ in warnings):
+                    raise RowsMayRemain(load, failure) from failure
+                raise failure from None
+            self._set_mode(lent, mode)
+
+    @staticmethod
+    def _load_whole(lent: Any, load: RowLoad, limits: BatchLimits) -> None:  # noqa: ANN401 — a mysqlexec.Lent
+        """The load's statements in one transaction; a failure is the Rust driver's MySQLError."""
+        lent.query(b"START TRANSACTION")
+        for statement in load.statements(limits):
+            lent.query(statement_text(statement, lent.no_backslash_escapes))
+        lent.query(b"COMMIT")
+
+    def _set_mode(self, lent: Any, mode: str) -> None:  # noqa: ANN401 — a mysqlexec.Lent
+        setting = BoundStatement("SET SESSION sql_mode = %s", (mode,), FORMAT)
+        self._run(lent, statement_text(setting, lent.no_backslash_escapes))
 
     async def generated_columns(
         self, schema: str | None, table: str
