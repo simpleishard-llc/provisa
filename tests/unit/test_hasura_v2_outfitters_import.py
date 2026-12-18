@@ -130,7 +130,7 @@ def test_a_row_rule_through_a_relationship_becomes_an_exists_on_its_table(conver
     # REQ-039: the related table by its domain-qualified name, which no CTE or temporary table
     # of the caller's can take.
     assert rule.filter.startswith(
-        "EXISTS (SELECT 1 FROM default.orders AS _r1 WHERE _r1.id = order_id"
+        'EXISTS (SELECT 1 FROM "default".orders AS _r1 WHERE _r1.id = order_id'
     )
     assert "current_setting('provisa.hasura_user_id')" in rule.filter
     assert "unsupported" not in rule.filter
