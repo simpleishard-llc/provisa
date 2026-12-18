@@ -1264,7 +1264,8 @@ async def _answer_of_parts(  # REQ-2399
             roots.append(ListRoot(f.compiled.root_field, f.rows()))
     try:
         # An answer the cache will not keep is held in the process while it fits in one batch's
-        # room, and lands in Redis past it (REQ-2399: flat memory, status known before the body).
+        # room, and past it is sent as its cursor is read, never landed (REQ-2399: flat memory,
+        # first byte without waiting for the cursor).
         landing = await parts.land(roots, held_bytes=HELD_ANSWER_BYTES if keep is None else 0)
     except Unanswered as exc:
         raise exc.error from exc.__cause__  # the request's answer, as a buffered answer's
