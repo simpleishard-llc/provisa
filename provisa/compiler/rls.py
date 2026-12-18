@@ -81,6 +81,11 @@ UNRESOLVED = trusted_mark("provisa_rule_table_unresolved")  # REQ-039: keyed
 #: (compiler.stage2), whatever put it there -- a role's rule, a region's, an action's, a domain's.
 AS_WRITTEN = trusted_mark("provisa_rule_table_as_written")  # REQ-039: keyed
 
+#: The mark on a column of a rule that governance re-qualifies (:func:`_qualified_predicate`): the
+#: column as the rule's author wrote it, which a refusal quotes (:func:`_said`) -- never the name
+#: of the relation governance reads the row under (REQ-266).
+SAID = trusted_mark("provisa_rule_column_said")  # REQ-039: keyed
+
 
 def _rows_function(node: exp.Expr) -> str | None:  # pyright: ignore[reportPrivateImportUsage]
     """``node`` written out when it is a function that returns rows standing in a FROM -- plain
@@ -352,6 +357,9 @@ def refuse_unresolved_tables(rule: Rule) -> None:  # REQ-039, REQ-1366
 
 
 def _said(column: exp.Column) -> str:
+    """``column`` as the rule's author wrote it (:data:`SAID`, where governance re-qualified it)."""
+    if SAID in column.meta:
+        return column.meta[SAID]
     return ".".join(part.name for part in column.parts)
 
 
@@ -935,20 +943,21 @@ def _qualified_predicate(
                 # Spelled as the subquery's relation is: an engine may tell letter case apart.
                 col.set("table", inner.args["alias"].this.copy())
             if _reads_own_table(col, names) if col.table else col.find_ancestor(exp.Query) is None:
+                col.meta[SAID] = _said(col)
                 col.set("table", exp.to_identifier(alias, quoted=True))
                 col.set("db", None)
                 col.set("catalog", None)
-                if isinstance(col.this, exp.Identifier):
+                if isinstance(col.this, exp.Identifier) and col.find_ancestor(exp.Query) is None:
                     # Quoted below, the row's column keeps the name it reads: ``REGION`` unquoted
                     # is ``region``, not ``"REGION"``. A name the table does not register (a
                     # published one, lowered later without case) keeps PostgreSQL's reading.
-                    # Inside a subquery of the rule the row's column is its physical name as
-                    # PostgreSQL reads it, and nothing else (REQ-263, ``_refuse_open_names``).
-                    outside = col.find_ancestor(exp.Query) is None
+                    # Inside a subquery of the rule the row's column, qualified or bare, is read
+                    # as written and quoted below, and is the row's only where that is a physical
+                    # name of the row (REQ-263, ``_refuse_open_names``): the two forms never
+                    # differ.
                     col.this.set(
                         "this",
-                        (registered_spelling(col.this, registered) if outside else None)
-                        or folded_identifier(col.this),
+                        registered_spelling(col.this, registered) or folded_identifier(col.this),
                     )
             if isinstance(col.this, exp.Identifier):
                 col.this.set("quoted", True)

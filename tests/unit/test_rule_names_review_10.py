@@ -12,12 +12,11 @@
 (REQ-039, REQ-263, REQ-1366, REQ-041).
 
 The Hasura importer qualifies the row's side of a relationship filter with the table's own name
-(``import_shared.filters``: ``_r1.id = orders.custId``), each name written as SQLGlot renders it,
-so a camelCase physical column -- valid in Hasura, which names the column as the database stores
-it -- is written unquoted. Inside a rule's subquery the branch reads the row's column only by its
-name as PostgreSQL folds it (``rls._qualified_predicate``, ``_refuse_row_name_in_subquery``), so
-``orders.custId`` is ``custid``, no column of the row, and every read and write of the table is
-refused. The same column written bare in the same place is admitted as ``"custId"``.
+(``import_shared.filters``: ``_r1.id = orders."custId"``), each name PostgreSQL's letter-case
+folding would change quoted, so a camelCase physical column -- valid in Hasura, which names the
+column as the database stores it -- is written as it is stored. Inside a rule's subquery the row's
+column qualified by the table is read as written, as a bare one is (``rls._qualified_predicate``,
+``_refuse_row_name_in_subquery``): the two forms never differ.
 
 A path column (a MongoDB field registered at ``doc.tag``) is served from its path on
 Trino (``sql_rewrite.read_document_paths``); a rule's subquery reading the row's column correlated
@@ -96,7 +95,7 @@ def _duckdb(sql: str) -> str:
 
 
 def test_the_importer_writes_the_row_side_qualified_by_the_table():
-    assert "orders.custId" in _imported()
+    assert 'orders."custId"' in _imported()
 
 
 @pytest.mark.parametrize(

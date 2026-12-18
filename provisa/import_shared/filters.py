@@ -94,12 +94,15 @@ def sql_literal(val: Any) -> str:
     return node.sql(dialect=_DIALECT)
 
 
-def sql_identifier(name: str) -> str:
+def sql_identifier(name: str) -> str:  # REQ-263
     """A column, table or schema name as sqlglot renders it: as written when it is a plain
-    identifier, quoted otherwise."""
+    identifier that PostgreSQL's letter-case folding leaves as it is, quoted otherwise -- so
+    ``custId`` is ``"custId"``, the name the source stores, never ``custid``."""
     if not isinstance(name, str) or not name:
         raise FilterValueRefused(name)
-    return exp.to_identifier(name).sql(dialect=_DIALECT)
+    return exp.to_identifier(name, quoted=True if name != name.lower() else None).sql(
+        dialect=_DIALECT
+    )
 
 
 def _format_value(val: Any) -> str:
