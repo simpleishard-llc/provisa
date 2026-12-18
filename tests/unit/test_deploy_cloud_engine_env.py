@@ -115,6 +115,8 @@ set_node_env() {{
   tmp="$(grep -v "^${{key}}=" "$ENV_FILE" || true)"
   printf '%s\\n%s=%s\\n' "$tmp" "$key" "$value" > "$ENV_FILE"
 }}
+{_function("checkout_release")}
+{_function("engine_images")}
 {_function("push_engine_env")}
 push_engine_env
 """

@@ -67,7 +67,9 @@ remote_retry() {
       return "$status"
     fi
     if [ "$attempt" -ge "$REMOTE_ATTEMPTS" ]; then
-      echo "remote: $label: attempt $attempt of $REMOTE_ATTEMPTS failed (exit $status); giving up" >&2
+      # A caller that retries itself (wake_vm's ssh wait, REMOTE_ATTEMPTS=1) prints its own count.
+      [ "$REMOTE_ATTEMPTS" = 1 ] \
+        || echo "remote: $label: attempt $attempt of $REMOTE_ATTEMPTS failed (exit $status); giving up" >&2
       rm -f "$errfile"
       return "$status"
     fi

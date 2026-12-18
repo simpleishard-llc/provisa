@@ -2035,7 +2035,8 @@ case "$TARGET" in
 esac
 
 # The run's record: a stopped run of this target on this tree resumes at the step that stopped it.
-begin_run
+# verify-demos changes nothing, so it has nothing to resume.
+[ "$TARGET" = verify-demos ] || begin_run
 
 # shellcheck disable=SC2119  # push_engine_env without a tag pins the checkout's own release
 case "$TARGET" in
