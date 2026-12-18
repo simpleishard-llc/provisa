@@ -216,7 +216,7 @@ def test_a_relationship_filter_with_no_row_to_join_is_refused() -> None:
     """REQ-263: the row's side is always qualified; a bare one would be read of the related table."""
 
     def relations(table: str, name: str) -> Hop | None:
-        return Hop("s.orders", [("id", "cust_id")]) if name == "orders" else None
+        return Hop("orders", [("id", "cust_id")], "s") if name == "orders" else None
 
     with pytest.raises(ValueError, match="names no row to join"):
         bool_expr_to_sql({"orders": {"total": {"_gt": 5}}}, table="s.c", relations=relations)

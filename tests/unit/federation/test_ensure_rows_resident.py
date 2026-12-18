@@ -440,7 +440,11 @@ async def test_a_rule_holding_a_name_nothing_answers_is_refused_before_its_rows_
     patched_registry.table = _regional_table()
     patched_registry.source = _source()
     patched_registry.loader = _FakeLoader({(1,): {"id": 1, "status": "new", "home": "us"}})
-    state = _admin_ruled_state(sqlite_dsn, "home IN (SELECT region FROM allowed_regions)")
+    # The rule's relation is a literal VALUES list, which reads no table: the table naming
+    # (REQ-039) admits it, so the bare name meets the name guard.
+    state = _admin_ruled_state(
+        sqlite_dsn, "home IN (SELECT region FROM (VALUES ('us')) AS allowed(code))"
+    )
     with pytest.raises(RuleNameUnanswered, match="'region' names no column of the row"):
         await ensure_rows_resident(state, [_bound(1)], reader_role=None)
     assert await ensure_rows_resident(_nothing_landed(state), [_bound(1)], reader_role=None) == [

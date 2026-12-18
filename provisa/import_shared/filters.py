@@ -20,7 +20,7 @@ from typing import Any, Mapping, NamedTuple
 
 from sqlglot import exp
 
-from provisa.compiler.naming import domain_to_sql_name
+from provisa.compiler.naming import apply_sql_name, domain_to_sql_name
 from provisa.import_shared.refused import FilterOperatorRefused, FilterValueRefused
 
 # Requirements: REQ-041, REQ-040
@@ -251,8 +251,12 @@ def _convert_node(
                 value, alias, table=hop.target, relations=relations, depth=depth + 1
             )
             condition = joined if where == "TRUE" else f"{joined} AND {where}"
+            # REQ-039, REQ-1366: by its semantic domain name -- the SQL convention's form of the
+            # name the model gives it (a custom name is its alias) -- the name every rule's table
+            # is resolved by (stage2.rule_table_names); ``domain.CustomName`` names no table.
             target = (
-                f"{sql_identifier(domain_to_sql_name(hop.domain))}.{sql_identifier(hop.target)}"
+                f"{sql_identifier(domain_to_sql_name(hop.domain))}."
+                f"{sql_identifier(apply_sql_name(hop.target))}"
             )
             parts.append(f"EXISTS (SELECT 1 FROM {target} AS {alias} WHERE {condition})")
         else:

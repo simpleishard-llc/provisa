@@ -403,7 +403,9 @@ def _converted(named: dict[str, str] | None = None) -> Any:
     """The export converted, each column given the type the source's discovery would."""
     collector = WarningCollector()
     metadata = parse_metadata_document(_hasura(_TWO_HOPS, _THROUGH_AN_ARRAY, named), collector)
-    config = convert_metadata(metadata, collector)
+    # Imported into domain ``s``, the domain the served model (``source._served``) registers its
+    # tables in, so the rule's domain-qualified tables (REQ-039) name them there too.
+    config = convert_metadata(metadata, collector, domain_map={"s": "s"})
     for table in config.tables:
         types_of = dict(_SHOP_COLUMNS[table.table_name])
         for column in table.columns:

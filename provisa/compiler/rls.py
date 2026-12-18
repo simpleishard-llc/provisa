@@ -942,9 +942,13 @@ def _qualified_predicate(
                     # Quoted below, the row's column keeps the name it reads: ``REGION`` unquoted
                     # is ``region``, not ``"REGION"``. A name the table does not register (a
                     # published one, lowered later without case) keeps PostgreSQL's reading.
+                    # Inside a subquery of the rule the row's column is its physical name as
+                    # PostgreSQL reads it, and nothing else (REQ-263, ``_refuse_open_names``).
+                    outside = col.find_ancestor(exp.Query) is None
                     col.this.set(
                         "this",
-                        registered_spelling(col.this, registered) or folded_identifier(col.this),
+                        (registered_spelling(col.this, registered) if outside else None)
+                        or folded_identifier(col.this),
                     )
             if isinstance(col.this, exp.Identifier):
                 col.this.set("quoted", True)
