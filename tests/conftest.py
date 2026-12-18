@@ -358,9 +358,9 @@ def _missing_splunk_cim_models() -> list[str]:
 
 def _vendor_splunk_cim() -> None:
     """Vendor the CIM add-on before splunk starts, when it is not already on disk: only a test that
-    starts splunk needs it, so one that cannot get it (no Splunkbase credentials, say) fails here,
-    by name, and nothing else in the run is held up. The script reads its credentials and version
-    from the environment or .env, and reuses a cached tarball without credentials."""
+    starts splunk needs it, so one that cannot get it (no ghcr.io login that can read the private
+    image, say) fails here, by name, and nothing else in the run is held up. The script pulls the
+    image it pins by digest, and reuses a cached tarball without a login."""
     if not _missing_splunk_cim_models():
         return
     fetched = subprocess.run(

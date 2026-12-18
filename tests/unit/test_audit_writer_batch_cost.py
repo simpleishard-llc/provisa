@@ -60,6 +60,7 @@ def _record(n: int, db: object, meter_pool: object) -> AuditRecord:
         user_id="bench",
         role_id="analyst",
         query_text="{ trips(limit: 1) { fare_amount } }",
+        language="graphql",
         table_ids=(17, 42, 299),
         source="graphql",
         status_code=200,

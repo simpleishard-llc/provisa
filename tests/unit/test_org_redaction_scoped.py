@@ -117,10 +117,10 @@ def test_the_deployments_rules_apply_to_every_org_and_to_records_of_none():
 
 def test_org_as_reference_value_does_not_touch_org_bs_text():
     rules = redaction.parse_rules([{"name": "word", "reference": "${secret:W}"}], "org")
-    redaction.set_org("org-a", rules, {}, _resolve({"${secret:W}": "SELECT"}))
+    redaction.set_org("org-a", rules, {}, _resolve({"${secret:W}": "SELECT_7q9x"}))
     _org("org-b", [])
-    assert redaction.redact("SELECT 1", "org-b") == "SELECT 1"
-    assert redaction.redact("SELECT 1", "org-a") == "[REDACTED:word] 1"
+    assert redaction.redact("SELECT_7q9x 1", "org-b") == "SELECT_7q9x 1"
+    assert redaction.redact("SELECT_7q9x 1", "org-a") == "[REDACTED:word] 1"
 
 
 def test_a_secret_resolved_in_org_as_request_is_matched_in_as_text_and_in_records_of_none():

@@ -45,8 +45,9 @@ def backend() -> TrinoBackend:
 
 
 def _source() -> types.SimpleNamespace:
-    # Every Source has a type (core.models.Source); the engine attach reads it (REQ-2191).
-    return types.SimpleNamespace(id="pet_store_sqlite", type="sqlite")
+    # Every Source has a type and a user name (core.models.Source); the engine attach reads them
+    # (REQ-2191, REQ-2087).
+    return types.SimpleNamespace(id="pet_store_sqlite", type="sqlite", username="")
 
 
 def test_bound_but_unconnected_terminal_still_issues_catalog_ddl(backend, monkeypatch):

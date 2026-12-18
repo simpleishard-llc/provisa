@@ -550,7 +550,7 @@ async def recorded_refusal(  # REQ-074, REQ-1386
     refusal = access_violations(semantic, surface, role_id, state)
     if refusal is not None:
         governance = role_governance(state, surface, role_id)
-        await write_denial(statement, role_id, semantic, governance, state)
+        await write_denial(statement, role_id, semantic, governance, state, language="cypher")
     return refusal
 
 

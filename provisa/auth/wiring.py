@@ -12,7 +12,6 @@
 
 from __future__ import annotations
 
-import os
 
 from fastapi import FastAPI
 
@@ -59,8 +58,9 @@ def _construct_provider(auth_config: dict, admin_pool) -> AuthProvider:
         # Session-token signing key for the browser login route. Absent means API clients
         # still work over HTTP Basic and /auth/login answers 503 — never a default key.
         session_secret = auth_config.get("jwt_secret")
-        if session_secret and session_secret.startswith("${env:"):
-            session_secret = os.environ[session_secret[6:-1]]
+        if session_secret:
+            # REQ-2087: the key is matched by central redaction from here on.
+            session_secret = resolve_secrets(session_secret, credential=True)
         return BasicAuthProvider(db_pool=admin_pool, session_secret=session_secret)
     if provider_name == "simple":
         # REQ-124: simple username/password auth is for testing only and must be
@@ -77,9 +77,7 @@ def _construct_provider(auth_config: dict, admin_pool) -> AuthProvider:
         jwt_secret = auth_config.get("jwt_secret")
         if not jwt_secret:
             raise ValueError("auth.jwt_secret is required for provider 'simple'")
-        if jwt_secret.startswith("${env:"):
-            env_key = jwt_secret[6:-1]
-            jwt_secret = os.environ[env_key]
+        jwt_secret = resolve_secrets(jwt_secret, credential=True)
         if admin_pool is None:
             # The users' ids live on the platform plane; without it there is nowhere to keep them.
             raise ValueError("auth.provider 'simple' needs the platform control plane")

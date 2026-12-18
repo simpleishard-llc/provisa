@@ -454,12 +454,35 @@ O que o Provisa registra sobre o próprio trabalho, e cada texto de erro que env
 
 A lista tem quatro partes:
 
-- **Padrões integrados.** Números de cartão que passam na verificação de Luhn, números de Seguro Social dos EUA, tokens bearer, tokens de acesso do Provisa, chaves da AWS, GCP, Azure, GitHub e Slack, e chaves privadas. São um conjunto inicial, não uma garantia.
+- **Padrões integrados.** Números de cartão que passam na verificação de Luhn, números de Seguro Social dos EUA, tokens bearer, tokens de acesso do Provisa, chaves da AWS, GCP, Azure, GitHub e Slack, tokens web assinados, endereços de armazenamento assinados, chaves privadas e o que estiver no lugar de uma credencial (abaixo). São um conjunto inicial, não uma garantia.
 - **As regras da implantação**, que valem em todas as organizações. Alterá-las exige o direito `platform_settings`.
 - **As regras próprias da organização.** Alterá-las exige o direito `org_settings`.
 - **A regra automática** sobre os segredos da organização: todo valor que o armazenamento do próprio Provisa guarda para a organização, todo `${secret:NAME}` que o modelo e as configurações da organização nomeiam (em qualquer backend de segredos), e cada valor `${secret:…}` ou `${user:…}` a partir da primeira resolução. Nenhuma regra precisa nomeá-los.
 
 Uma regra é uma expressão regular nomeada ou uma referência `${secret:NAME}` / `${env:NAME}` nomeada, que reconhece o valor para o qual a referência se resolve. Uma referência que não se resolve é registrada em `ERROR` pelo nome e mostrada como não resolvida; as demais regras continuam valendo. Valores com menos de quatro caracteres não são reconhecidos.
+
+Como uma credencial é substituída depende do que ela é. O Provisa decide isso uma vez, quando passa a guardar o valor:
+
+- **Um valor aleatório longo** é substituído onde quer que seu texto apareça como palavra inteira, também entre aspas e em formas codificadas.
+- **Um valor adivinhável** é substituído apenas onde há uma credencial. Um valor é adivinhável quando tem menos de oito caracteres, é formado só por palavras comuns (`harvest`, `postgres`, `correct-horse-battery`), é formado só por dígitos ou é igual ao próprio nome de usuário. Em outros lugares essa palavra fica como foi digitada, de modo que uma senha `postgres` não apaga cada menção ao usuário ou ao banco de dados `postgres`.
+
+Um valor que o Provisa não pode ter certeza de que é adivinhável, como uma palavra seguida de um número, é tratado como aleatório.
+
+Uma credencial fica depois do nome de um campo de senha ou de segredo (`password=`, `"client_secret": "…"`, `PASSWORD '…'`), na parte de usuário de um endereço (`postgresql://user:…@host`) e em um valor de autorização Basic. O que estiver ali é substituído sob o nome de regra `credential_field`, quer o Provisa guarde esse valor ou não. Por isso uma mensagem de erro não serve para testar um palpite: `password=harvest` aparece como `password=[REDACTED]` em todos os casos. Uma referência como `${env:NAME}` continua legível ali.
+
+Use senhas aleatórias longas. Uma senha adivinhável que o erro de uma fonte repete fora dessas posições é mostrada.
+
+Uma regra sua que nomeia um segredo (`${secret:NAME}`) substitui o valor desse segredo onde quer que ele apareça, inclusive um adivinhável.
+
+O log de auditoria mantém cada instrução legível. Em uma instrução SQL só é substituído um valor que está onde fica uma credencial: um literal de string, ou um valor entre aspas duplas depois do campo de uma credencial e de um operador de ligação (`password = "x"`), que o MySQL lê como string. Valores aleatórios guardados e os padrões integrados são substituídos também dentro de literais. Nenhum comentário ou aspa em uma instrução consegue esconder as tabelas e colunas que ela leu. Linhas de log, mensagens de erro e atributos de span que carregam SQL são lidos pelo mesmo leitor, então cada um esconde o que a linha de auditoria esconde; uma instrução com uma aspa ou um comentário que nunca se fecha também é lida tomando cada aspa como ela vem, e o valor entre aspas de uma credencial é escondido em toda leitura.
+
+A credencial de uma instrução SQL é escondida onde a instrução nomeia a posição dela: depois de uma palavra-chave ou de uma chave de opção (`PASSWORD`, `IDENTIFIED BY`, `SECRET`, uma configuração com pontos como `fs.azure.account.key.<account>.dfs.core.windows.net` com uma palavra de credencial em qualquer parte), depois de uma chave de string de conexão ou de endereço, em uma propriedade de catálogo do Trino cujo nome contém uma palavra de credencial (`bigquery.credentials-key`), e em um argumento de função de tabela que a assinatura documentada da função torna a credencial (ClickHouse `s3` e `remote`, `postgresql`, `mysql` e `mongodb`). Uma instrução dentro de um corpo `DO` ou de uma string `EXECUTE` é lida da mesma forma, qualquer que seja a forma de citação do corpo.
+
+Um valor que é uma credencial só por seu lugar em uma lista de argumentos ou em uma linha `VALUES` não é escondido. Este é um limite declarado. Exemplos são a chave passada a `crypt` ou `pgp_sym_encrypt`, uma senha inserida com `INSERT ... VALUES` e os argumentos de `sp_addlinkedsrvlogin` e `sp_password`. Mantenha esses valores fora do texto da instrução: vincule-os como parâmetros ou referencie um segredo.
+
+Uma instrução que é PostgreSQL válido, com toda aspa e todo comentário fechados, é mantida como o PostgreSQL a lê. Texto que o PostgreSQL lê como parte de uma string ou de um comentário não é uma posição de credencial na linha de auditoria, mesmo onde o leitor de texto simples de uma linha de log o esconderia. Este é um limite declarado. Ele tem uma exceção: um valor entre aspas duplas comparado com o campo de uma credencial é escondido em toda forma de comparação, como um entre aspas simples, embora o PostgreSQL o leia como um nome. Isso cobre `password = "x"`, cada valor de `password IN ("a", "x")`, os dois limites de `password BETWEEN "a" AND "x"` e uma string escrita ao lado do valor, como em `password = 'a' "x"`.
+
+Uma credencial com que o armazenamento próprio ou uma fonte da sua organização se autentica é reconhecida apenas no texto da sua organização. Apenas os logins com que o Provisa abre os próprios planos de controle são reconhecidos no texto de todas as organizações. Um chamador que não entrou em nenhuma organização tem os erros ocultados apenas com os valores da implantação, e uma requisição que falha na validação (HTTP 422) é respondida sem a entrada que enviou.
 
 O Provisa não tem como conhecer todos os formatos sensíveis. Os padrões integrados cobrem formas comuns; uma organização acrescenta padrões para os próprios formatos, como matrículas de funcionários, identificadores de conta ou nomes de host internos. A ocultação é feita na medida do possível: um valor escrito numa forma que nenhuma regra descreve passa sem alteração.
 
@@ -473,7 +496,7 @@ A lista vale em cada saída que o Provisa escreve:
 - as mensagens de erro que um cliente recebe por HTTP, pgwire, gRPC, Arrow Flight, MCP e Bolt. Um erro dentro de uma resposta bem-sucedida, como uma lista `errors` do GraphQL em uma resposta 200 ou o último frame de uma assinatura, é ocultado da mesma forma que um em uma resposta 400;
 - o texto que o Provisa envia a um modelo, como um prompt ou uma entrada de embedding, que leva o marcador simples.
 
-As regras da sua organização se aplicam apenas ao texto que a sua organização produziu: seus spans, registros de log, entradas de auditoria e trilha administrativa, e o que as suas requisições enviam a clientes e modelos. Alguns registros não vêm de nenhuma organização, como uma linha escrita na inicialização. Esses recebem os padrões integrados, as regras da implantação e todo valor secreto que o Provisa guarda, de modo que nenhum segredo é escrito por falta de uma organização. Dois erros passam sem ocultação: um corpo de erro HTTP maior que 1 MiB e o erro de um stream do Arrow Flight que falha depois de começar a enviar.
+As regras da sua organização se aplicam apenas ao texto que a sua organização produziu: seus spans, registros de log, entradas de auditoria e trilha administrativa, e o que as suas requisições enviam a clientes e modelos. Alguns registros não vêm de nenhuma organização, como uma linha escrita na inicialização. Esses recebem os padrões integrados, as regras da implantação e todo valor secreto que o Provisa guarda, de modo que nenhum segredo é escrito por falta de uma organização. Os segredos de outra organização nunca são reconhecidos no texto da sua organização, inclusive enquanto as suas próprias regras ainda estão sendo carregadas. Dois erros passam sem ocultação: um corpo de erro HTTP maior que 1 MiB e o erro de um stream do Arrow Flight que falha depois de começar a enviar.
 
 Uma fonte federada mantém os próprios logs, que o Provisa não escreve e não alcança. Os registros que uma fonte guarda das instruções que o Provisa lhe envia cabe a essa fonte proteger.
 
