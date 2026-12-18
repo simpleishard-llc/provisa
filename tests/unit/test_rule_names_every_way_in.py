@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 12d07ee0-661a-4047-81d1-bd69a0ae5291
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """A bare name inside a row rule's subquery is read of a relation of the rule's own, or of the row
 the rule judges, however the rule got in (REQ-039, REQ-1676): where it is applied, a read's or a
 write's, a name no relation of the rule is known to have and that is no column of the row is
@@ -58,7 +68,7 @@ _BESIDE = "SELECT part.id FROM s.zones z, s.trips part WHERE z.name = 'b' ORDER 
 async def test_a_bare_name_no_relation_of_the_rule_has_is_refused_where_it_is_applied(
     monkeypatch, rule
 ):
-    with pytest.raises(RuleNameUnanswered, match="'name' is a column of no relation"):
+    with pytest.raises(RuleNameUnanswered, match="'name' names no column of the row"):
         await source._physical(monkeypatch, _BESIDE, rule)
 
 
@@ -129,7 +139,7 @@ _DELETE_USING = (
 
 def test_a_write_beside_another_relation_refuses_a_name_the_rule_does_not_answer():
     gov = _beside_a_customer("EXISTS (SELECT 1 FROM public.orders o WHERE email = 'a')")
-    with pytest.raises(RuleNameUnanswered, match="'email' is a column of no relation"):
+    with pytest.raises(RuleNameUnanswered, match="'email' names no column of the row"):
         apply_governance(_DELETE_USING, gov, session_vars=writes._ME)
 
 

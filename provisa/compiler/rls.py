@@ -106,9 +106,9 @@ def _refuse_open_names(
         if row is not None and name in row:
             continue
         raise RuleNameUnanswered(
-            f"Row rule: {_said(column)!r} is a column of no relation the rule's subquery reads "
-            "and no column of the row. Qualify it with the alias of the relation it is read of "
-            f"(for example z.{_said(column)} for FROM ... z), or name a column one of them has"
+            f"Row rule: {_said(column)!r} names no column of the row and no relation the rule "
+            "reads has it. Qualify it with the alias of the relation it is read of (for example "
+            f"z.{_said(column)} for FROM ... z), or name a column one of them has"
         )
 
 

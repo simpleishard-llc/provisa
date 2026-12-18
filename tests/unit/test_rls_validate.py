@@ -112,7 +112,10 @@ class TestRefused:
 
     def test_unknown_qualifier(self):
         msg = validate_rls_predicate("o.region = 'east'", [ORDERS], REGISTRY)
-        assert msg == "RLS predicate: column qualifier 'o' names no table the predicate can see"
+        assert msg == (
+            "RLS predicate: column qualifier 'o' names no table the predicate can see; qualify "
+            "it with an alias the rule's FROM gives, or with the rule's table name"
+        )
 
     def test_unregistered_table_in_subquery(self):
         msg = validate_rls_predicate("id IN (SELECT order_id FROM invoices)", [ORDERS], REGISTRY)
