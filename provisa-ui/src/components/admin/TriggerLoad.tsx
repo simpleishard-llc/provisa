@@ -19,7 +19,7 @@ import { Alert, Badge, Group, Stack, Table, Text, Title } from "@mantine/core";
 import { Select } from "../Select";
 import { useTriggerLoad } from "../../hooks/useAdminOpsQueries";
 import type { TriggerLoadRun, TriggerLoadTotal } from "../../api/admin";
-import { ListEmpty, ListHead, ListItems, ListRow, ListTable } from "../list/ListTable";
+import { ListEmpty, ListHead, ListItems, ListPager, ListRow, ListTable } from "../list/ListTable";
 import { useListSortGroup, type ListColumn } from "../list/useListSortGroup";
 import { spanText } from "../../lib/spanText";
 
@@ -224,6 +224,7 @@ export function TriggerLoad({
                 />
               </Table.Tbody>
             </ListTable>
+            <ListPager state={triggerRows} />
             <Title order={4}>{t("triggerLoad.topOwners")}</Title>
             <ListTable minWidth={480} testId="trigger-load-owners">
               <ListHead
@@ -254,6 +255,7 @@ export function TriggerLoad({
                 />
               </Table.Tbody>
             </ListTable>
+            <ListPager state={ownerRows} />
             <Title order={4}>{t("triggerLoad.notableRuns")}</Title>
             <ListTable minWidth={640} testId="trigger-load-runs">
               <ListHead
@@ -298,6 +300,7 @@ export function TriggerLoad({
                 />
               </Table.Tbody>
             </ListTable>
+            <ListPager state={runRows} />
           </>
         )}
       </Stack>
