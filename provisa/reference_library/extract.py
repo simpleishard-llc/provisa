@@ -732,7 +732,7 @@ class ProfileRefused(ValueError):
 
 
 #: How far a line's size may be from a heading level's, in points, and still be set in it.
-_SIZE_GIVE = 0.5
+_SIZE_GIVE = 0.25
 #: The most heading levels a profile names.
 _MOST_LEVELS = 6
 #: A profile that makes more than one line in this many a heading does not fit its document.

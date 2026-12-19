@@ -202,7 +202,7 @@ def _kept(source: str, profile: extract.ReadingProfile | None, **said: Any) -> d
     }
 
 
-def _answered(text: str, lines: extract.PdfLines) -> tuple[extract.ReadingProfile | None, str]:
+def answered(text: str, lines: extract.PdfLines) -> tuple[extract.ReadingProfile | None, str]:
     """The profile a model's answer gives, or None with why it is not used: it is not a profile,
     or it does not fit the document."""
     try:
@@ -242,7 +242,7 @@ async def read_pdf(
     model = await model_for(model_db)
     if model is None:
         return rules, store.Reading(rules.structure, None, lines.to_bytes())
-    profile, refused = _answered(await model.call(prompt(extract.pdf_sample(lines))), lines)
+    profile, refused = answered(await model.call(prompt(extract.pdf_sample(lines))), lines)
     if profile is None:
         log.info("the profile %s gave %r does not fit it: %s", model.name, name, refused)
         held = _kept(MODEL, None, model=model.name, refused=refused)
