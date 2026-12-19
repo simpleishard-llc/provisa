@@ -5444,38 +5444,16 @@ def _settle_stream_cut(plan: _Plan) -> None:
         plan.limit_outcome = "cut"
 
 
-async def finalize_audit(
+def _audit_outcome(
     plan: _Plan,
     status_code: int,
-    state: Any | None = None,
     *,
     cache_hit: bool = False,
     cache_entry: Any = None,
     cache_statement: int = 0,
-    defer_to_drain: bool = False,
-) -> None:
-    """Write ``plan``'s audit row (REQ-074/REQ-1386). Idempotent per plan.
-
-    ``cache_entry``: the response-cache entry a hit was served from — its age is the age of the
-    rows the statement was answered with, and it names what they were read from.
-    ``cache_statement``: which of the statements that entry answers this one is (a GraphQL
-    answer's root fields, in order).
-
-    The row records the route the statement was answered by (``cache`` for a response-cache hit,
-    else the plan's) and ``plan.row_count``, which a terminal sets before it finalizes.
-    ``defer_to_drain``: the terminal is handing back a STREAM it has not drained — the record is
-    built now (in the request's context) and written by :func:`audit_on_drain` when the drain
-    ends, where the row count and a mid-stream failure are known.
-
-    ``_execute_plan`` calls this at its terminals. The govern-then-stream surfaces (pgwire's
-    socketserver worker, Flight SQL, airport) never reach ``_execute_plan`` — they drain the
-    engine's SYNC terminal themselves — so they call this at their own terminal instead. The
-    idempotence guard means a plan that takes either path is audited exactly once.
-    """
-    if plan.audit_written:
-        return
-    plan.audit_written = True
-    from provisa.audit.pipeline import write_audit
+) -> tuple[Any, str, dict[str, Any]]:
+    """What :func:`finalize_audit` records of ``plan``: its pending audit record, the route it
+    is reported under and the outcome fields. Records the request facts and metrics on the way."""
     from provisa.observability.request_facts import observe_plan
 
     # REQ-1910: request facts + metrics, every surface. ``cache_hit``: served from the response
@@ -5523,6 +5501,66 @@ async def finalize_audit(
         )
     if _audit is not None and plan.approval_remembered:
         _audit = dataclasses.replace(_audit, approval_remembered=True)  # REQ-203
+    return _audit, _route, _outcome
+
+
+def finalize_deferred_read(plan: _Plan) -> None:
+    """:func:`finalize_audit` of a read answered as a stream its client has not drained yet
+    (``defer_to_drain``, status 200), which awaits nothing: a streaming terminal on its own thread
+    builds the record there, with no run of its loop (REQ-2403). The row is written when the drain
+    ends (:func:`audit_on_drain`). A write is finalized by :func:`finalize_audit`, which runs the
+    steps after it."""
+    if plan.writes_tables:
+        raise ValueError("a write is finalized by finalize_audit, which runs its after-write step")
+    if plan.audit_written:
+        return
+    plan.audit_written = True
+    from provisa.audit.pipeline import build_audit_record
+
+    _audit, _route, _outcome = _audit_outcome(plan, 200)
+    plan.audit_deferred = build_audit_record(_audit, 200, None, route=_route, **_outcome)
+
+
+async def finalize_audit(
+    plan: _Plan,
+    status_code: int,
+    state: Any | None = None,
+    *,
+    cache_hit: bool = False,
+    cache_entry: Any = None,
+    cache_statement: int = 0,
+    defer_to_drain: bool = False,
+) -> None:
+    """Write ``plan``'s audit row (REQ-074/REQ-1386). Idempotent per plan.
+
+    ``cache_entry``: the response-cache entry a hit was served from — its age is the age of the
+    rows the statement was answered with, and it names what they were read from.
+    ``cache_statement``: which of the statements that entry answers this one is (a GraphQL
+    answer's root fields, in order).
+
+    The row records the route the statement was answered by (``cache`` for a response-cache hit,
+    else the plan's) and ``plan.row_count``, which a terminal sets before it finalizes.
+    ``defer_to_drain``: the terminal is handing back a STREAM it has not drained — the record is
+    built now (in the request's context) and written by :func:`audit_on_drain` when the drain
+    ends, where the row count and a mid-stream failure are known.
+
+    ``_execute_plan`` calls this at its terminals. The govern-then-stream surfaces (pgwire's
+    socketserver worker, Flight SQL, airport) never reach ``_execute_plan`` — they drain the
+    engine's SYNC terminal themselves — so they call this at their own terminal instead. The
+    idempotence guard means a plan that takes either path is audited exactly once.
+    """
+    if plan.audit_written:
+        return
+    plan.audit_written = True
+    from provisa.audit.pipeline import write_audit
+
+    _audit, _route, _outcome = _audit_outcome(
+        plan,
+        status_code,
+        cache_hit=cache_hit,
+        cache_entry=cache_entry,
+        cache_statement=cache_statement,
+    )
     if defer_to_drain and status_code == 200:  # noqa: PLR2004 - HTTP OK
         from provisa.audit.pipeline import build_audit_record
 

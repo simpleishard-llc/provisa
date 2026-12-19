@@ -3265,10 +3265,15 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         ``defer_to_drain``: the result is a stream the client has not read yet — the row is
         written when its drain ends (see ``ProvisaQueryResult``), with the rows delivered."""
         from provisa.core.connection_loop import run_on_connection_loop
-        from provisa.pgwire._pipeline import _Plan, finalize_audit
+        from provisa.pgwire._pipeline import _Plan, finalize_audit, finalize_deferred_read
 
         if not isinstance(governed, _Plan):
             return  # a registered-function call carries no plan
+        if defer_to_drain and status_code == 200 and not governed.writes_tables:  # noqa: PLR2004
+            # A read's record is built here, on this thread under the session's org (_with_org):
+            # it awaits nothing, so it takes no run of the loop (REQ-2403).
+            finalize_deferred_read(governed)
+            return
         run_on_connection_loop(
             _run_with_org(
                 self, finalize_audit(governed, status_code, defer_to_drain=defer_to_drain)
