@@ -26,6 +26,7 @@ from __future__ import annotations
 import datetime
 import importlib.util
 import json
+import re
 import sys
 import time
 
@@ -57,8 +58,12 @@ CONFIG = {
 @pytest.fixture
 def proxy(tmp_path, monkeypatch):
     """The proxy module, loaded against a test config, with the Compute API recorded."""
+    return _load_proxy(tmp_path, monkeypatch, CONFIG)
+
+
+def _load_proxy(tmp_path, monkeypatch, config):
     config_file = tmp_path / "config.json"
-    config_file.write_text(json.dumps(CONFIG))
+    config_file.write_text(json.dumps(config))
 
     source = PROXY_PATH.read_text().replace(
         'CONFIG_PATH = "/etc/provisa-front-door/config.json"',
@@ -1150,3 +1155,53 @@ def test_the_waking_answer_to_a_fetch_says_the_real_wait(proxy):
 def test_the_updating_page_claims_no_progress(proxy):
     assert "__PROGRESS__" not in proxy.waking_page(proxy.UPDATING_TEXT)
     assert "wake-bar" not in proxy.waking_page(proxy.UPDATING_TEXT).split("</style>", 1)[1]
+
+
+# --- the public deployment (maintainer 2026-12-19) --------------------------------------------
+#
+# cloud.provisa.dev and its demos are for the public: terraform feeds activity_cidrs from
+# var.public_cidrs, whose default is everyone, so a visitor from any address wakes a sleeping
+# coordinator and waits, as the admin's address did when it was the only one admitted.
+
+
+def _public_default() -> list[str]:
+    variables = (REPO / "terraform/gcp-saas/variables.tf").read_text()
+    body = variables[variables.index('variable "public_cidrs"') :]
+    body = body[: body.index("\n}\n")]
+    found = re.search(r"default\s*=\s*\[(.*?)\]", body, re.DOTALL)
+    assert found is not None
+    return re.findall(r'"([^"]+)"', found.group(1))
+
+
+@pytest.fixture
+def public_proxy(tmp_path, monkeypatch):
+    return _load_proxy(tmp_path, monkeypatch, {**CONFIG, "activity_cidrs": _public_default()})
+
+
+@pytest.mark.parametrize("peer", ["45.33.32.156", "203.0.113.9", "10.9.0.4"])
+@pytest.mark.parametrize("port", [443, 5432])
+def test_any_visitor_wakes_the_public_coordinator_and_waits(public_proxy, monkeypatch, port, peer):
+    woke: list[bool] = []
+    answered: list[int] = []
+    monkeypatch.setattr(public_proxy, "trigger_wake", lambda: woke.append(True))
+    monkeypatch.setattr(public_proxy, "_https_ready", lambda p: False)
+    monkeypatch.setattr(public_proxy, "_backend_connect", lambda p, timeout=None: None)
+    monkeypatch.setattr(public_proxy, "_serve_wake_response", lambda c, p: answered.append(p))
+    monkeypatch.setattr(public_proxy, "WAKE_HOLD_SECONDS", 0)
+    client = _FakeClient()
+
+    public_proxy._handle(client, port, peer)
+
+    assert woke == [True]
+    # The browser port answers the waking page; a raw port holds the client (WAKE_HOLD_SECONDS).
+    assert answered == ([443] if port == 443 else [])
+    assert public_proxy.counts_as_activity(peer) is True
+
+
+def test_a_burst_of_public_visitors_still_makes_one_start_call(public_proxy, monkeypatch):
+    """The debounce that bounded the admin's wakes bounds the public's: one start per window."""
+    public_proxy.set_status("SUSPENDED")
+    _clock(monkeypatch, public_proxy, 50_000.0)
+    for _ in range(20):
+        public_proxy.trigger_wake()
+    assert public_proxy.calls.count(("POST", "instances/coordinator/resume")) == 1

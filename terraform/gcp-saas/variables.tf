@@ -302,20 +302,47 @@ variable "ssh_public_key" {
   default     = ""
 }
 
-variable "client_cidrs" {
+variable "public_cidrs" {
   description = <<-EOT
-    CIDRs allowed to reach the public protocol ports and the front-door status port,
-    and the only sources whose traffic counts as activity for the idle reaper. A
-    deployment serving the internet leaves this at 0.0.0.0/0; a private one narrows
-    it, and the two effects are deliberately the same list — a client that cannot
-    reach the coordinator must not be able to keep it awake either.
+    CIDRs allowed to reach the public protocol ports, and whose traffic wakes the coordinator
+    and counts as activity for the idle reaper. cloud.provisa.dev and its demos are for the
+    public, so this stays 0.0.0.0/0; a private deployment narrows it, and the two effects are
+    deliberately the same list -- a client that cannot reach the coordinator must not be able to
+    wake it or keep it awake either. Admin access is separate: ssh and the front door's status
+    port take admin_cidr (and cloudflare_cidrs for the status port).
   EOT
   type        = list(string)
   default     = ["0.0.0.0/0"]
 }
 
+variable "cloudflare_cidrs" {
+  description = <<-EOT
+    Cloudflare's published IPv4 ranges (https://www.cloudflare.com/ips-v4), admitted to the
+    front door's status port beside admin_cidr: the Stripe Worker (workers/stripe-hooks) calls
+    GET /status and POST /wake from them. Re-read the list when Cloudflare publishes a change.
+  EOT
+  type        = list(string)
+  default = [
+    "173.245.48.0/20",
+    "103.21.244.0/22",
+    "103.22.200.0/22",
+    "103.31.4.0/22",
+    "141.101.64.0/18",
+    "108.162.192.0/18",
+    "190.93.240.0/20",
+    "188.114.96.0/20",
+    "197.234.240.0/22",
+    "198.41.128.0/17",
+    "162.158.0.0/15",
+    "104.16.0.0/13",
+    "104.24.0.0/14",
+    "172.64.0.0/13",
+    "131.0.72.0/22",
+  ]
+}
+
 variable "admin_cidr" {
-  description = "CIDR allowed SSH access. Leave blank to disable SSH."
+  description = "The admin's CIDR: SSH (beside IAP) and the front door's status port. Leave blank to disable SSH."
   type        = string
   default     = ""
 }
