@@ -138,6 +138,7 @@ def documents(monkeypatch) -> Any:
     return SimpleNamespace(
         model_db=_Pool(),
         contexts={"analyst": context},
+        tables=[],  # the build's registered tables: no entity view (REQ-2281)
         schemas={"analyst": object()},
         tracked_functions={"provisa.search_text": fn},
         tracked_webhooks={},

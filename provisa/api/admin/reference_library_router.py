@@ -836,10 +836,12 @@ async def edit_markdown(document_id: int, body: dict, request: Request) -> dict:
             document = await store.document(conn, document_id)
             assert document is not None
             if document.authored:
-                await library.rewrite(conn, document_id, body.get("markdown"))
+                await library.rewrite(conn, document_id, body.get("markdown"), model_db=pool)
             else:
                 mount, path = await _mount_file(conn, document, org_id)
-                edit = await library.prepare_mount_edit(conn, document_id, body.get("markdown"))
+                edit = await library.prepare_mount_edit(
+                    conn, document_id, body.get("markdown"), model_db=pool
+                )
                 written = await mount.write_back(path, edit.content.data, _stamp(body))
                 await library.finish_mount_edit(conn, edit, written.version)
                 stamp = written.stamp
@@ -951,10 +953,11 @@ async def refresh_document(document_id: int, request: Request) -> dict:
     """Fetch a URL document again and replace its content."""
     org_id = _guard(request)
     try:
-        async with _pool().acquire() as conn:
+        pool = _pool()
+        async with pool.acquire() as conn:
             held = await _held_domains(conn, document_id)
             _require_writes(request, held)
-            await library.refresh(conn, document_id, org_id)
+            await library.refresh(conn, document_id, org_id, model_db=pool)
             found = await store.document(conn, document_id)
     except library.LibraryRefused as exc:
         raise _refused(exc) from None
@@ -969,10 +972,11 @@ async def upload_version(document_id: int, body: dict, request: Request) -> dict
     _guard(request)
     try:
         content = _file(body)
-        async with _pool().acquire() as conn:
+        pool = _pool()
+        async with pool.acquire() as conn:
             held = await _held_domains(conn, document_id)
             _require_writes(request, held)
-            await library.new_version(conn, document_id, content)
+            await library.new_version(conn, document_id, content, model_db=pool)
             found = await store.document(conn, document_id)
     except library.LibraryRefused as exc:
         raise _refused(exc) from None

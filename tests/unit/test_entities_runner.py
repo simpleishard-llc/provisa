@@ -166,7 +166,7 @@ def test_a_refresh_builds_the_hub_and_each_domains_links_as_engine_sql(con):
     book = ScanBook()
     result = _run(_plan(), store, book, Signals())
     assert result.newly_built is True
-    hub = _hub_rows(con, store_ref(store, hub_table("party", 3)))
+    hub = _hub_rows(con, store_ref(store, hub_table("party")))
     assert len(hub) == 1 and hub[0][2] is False
     for domain in ("crm", "billing"):
         links = con.execute(
@@ -187,7 +187,7 @@ def test_a_plans_found_values_are_resolved_into_the_hub(con):
     plan = EntityPlan(3, PARTY, [CRM, BILLING], [], found=(("widget pro", "Widget Pro"),))
     _run(plan, store, ScanBook(), Signals())
     hub = con.execute(
-        f"SELECT display_name FROM {store_ref(store, hub_table('party', 3))} ORDER BY display_name"
+        f"SELECT display_name FROM {store_ref(store, hub_table('party'))} ORDER BY display_name"
     ).fetchall()
     assert hub == [("Widget Pro",), (None,)]
     for domain in ("crm", "billing"):
@@ -256,7 +256,7 @@ def test_an_exclusion_applies_at_the_next_refresh_though_no_signal_moved(con):
     signals = Signals()
     signals.by_domain = {"crm": "wm:1", "billing": "wm:1"}
     _run(_plan(), store, book, signals)
-    key = _hub_rows(con, store_ref(store, hub_table("party", 3)))[0][0]
+    key = _hub_rows(con, store_ref(store, hub_table("party")))[0][0]
     excluded = Exclusion(key, "crm", "customers", "email", "Bob@X.com")
     _run(_plan([excluded]), store, book, signals, at="2026-11-30 11:00:00")
     assert con.execute(f"SELECT * FROM {store_ref(store, link_table('crm'))}").fetchall() == []
@@ -312,7 +312,7 @@ def test_an_embedded_duckdb_store_is_written_through_its_broker(con, tmp_path: P
     store = BrokerStore(runtime, broker, reason="test")
     book = ScanBook()
     assert _run(_plan(), store, book, Signals()).newly_built is True
-    hub = broker.execute(f"SELECT hub_key, retired FROM {store_ref(store, hub_table('party', 3))}")
+    hub = broker.execute(f"SELECT hub_key, retired FROM {store_ref(store, hub_table('party'))}")
     assert [r[1] for r in hub] == [False]
     links = broker.execute(f"SELECT raw_value, hub_key FROM {store_ref(store, link_table('crm'))}")
     assert links == [("Bob@X.com", hub[0][0])]

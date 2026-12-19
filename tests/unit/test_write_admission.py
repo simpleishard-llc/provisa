@@ -609,15 +609,129 @@ def test_two_steps_return_the_served_masked_columns_of_the_rows_written(pg):
     }
     governed = apply_governance(
         "UPDATE sales.orders SET region = 'east' WHERE id IN (SELECT id FROM sales.orders) "
-        "RETURNING id",
+        "RETURNING id, note",
         gov,
     )
     written = pg.written(governed, _NOTED, two_steps=True)
-    # REQ-039: a write led by WITH that its source cannot run is split without a key and returns
-    # its target's served, masked columns; only a write carried across sources by its keys
-    # returns its RETURNING as asked (REQ-1366, keyed_writes.split).
-    assert sorted(written.returned) == [(1, "east", "***"), (3, "east", "***")]
+    # REQ-039, lead decision 2026-12-19: the columns asked for, as PostgreSQL returns them, each
+    # in its served, masked form -- ``note`` masked.
+    assert sorted(written.returned) == [(1, "***"), (3, "***")]
+    assert pg.names == ["id", "note"]
     assert written.count == 2
+
+
+_TWO_STEP_WRITES = [
+    # Written by key: its WHERE reads beyond its target (stage 2's key set).
+    "WITH w AS (UPDATE sales.orders SET note = 'x' WHERE id IN (SELECT id FROM sales.orders) "
+    "RETURNING id, note) ",
+    # Written as it is: its WHERE reads its target alone.
+    "WITH w AS (UPDATE sales.orders SET note = 'x' WHERE id > 0 RETURNING id, note) ",
+]
+
+_READS_OF_THE_ROWS_WRITTEN = [
+    "SELECT id FROM w",
+    "SELECT note AS n FROM w",
+    "SELECT id FROM w AS x(note, id)",
+    "SELECT x.note FROM w AS x(n)",
+    "SELECT * FROM w AS x(a)",
+    "SELECT count(*) AS n FROM w",
+    "SELECT max(note) AS m, sum(id) AS s FROM w",
+    "SELECT id FROM w WHERE note = 'nowhere'",
+    "SELECT id FROM w WHERE id > 1",
+    "SELECT id FROM w ORDER BY id DESC LIMIT 1",
+    "SELECT id, row_number() OVER (ORDER BY id DESC) AS r FROM w",
+    "SELECT note, count(*) AS n FROM w GROUP BY note",
+    "SELECT DISTINCT note FROM w",
+    "SELECT id FROM w UNION SELECT id + 10 FROM w",
+    "SELECT s.id FROM (SELECT * FROM w) AS s",
+    "SELECT 1 AS one",
+]
+
+
+def _ordered(sql: str, rows: list[tuple]) -> list[tuple]:
+    return rows if "ORDER BY" in sql else sorted(rows, key=repr)
+
+
+@pytest.mark.parametrize("write", _TWO_STEP_WRITES)
+@pytest.mark.parametrize("read", _READS_OF_THE_ROWS_WRITTEN)
+def test_two_steps_answer_a_read_of_the_rows_written_as_postgresql_does(pg, write, read):
+    """REQ-039, lead decision 2026-12-19: a statement reading the rows a write in two steps
+    returns is answered as PostgreSQL answers it in one statement -- its list, its renames, its
+    filter, limit, aggregates and windows over the rows written -- never refused, never answered
+    with every served column."""
+    sql = write + read
+    single = pg.written(apply_governance(sql, _granted_beyond_reads()), _NOTED)
+    names = pg.names
+    two = pg.written(
+        apply_governance(sql, _granted_beyond_reads(two_steps=True)), _NOTED, two_steps=True
+    )
+    assert _ordered(read, two.returned) == _ordered(read, single.returned)
+    assert pg.names == names
+    assert two.after == single.after
+
+
+@pytest.mark.parametrize("write", _TWO_STEP_WRITES)
+@pytest.mark.parametrize(
+    "read",
+    [
+        "SELECT note FROM w ORDER BY id",
+        "SELECT max(note) AS m FROM w",
+        "SELECT x.n FROM w AS x(i, n) WHERE x.n = '***'",
+    ],
+)
+def test_two_steps_read_the_rows_written_masked(pg, write, read):
+    """The writer's mask holds on every column the statement's own query reads: it reads the
+    rows written in their served, masked form."""
+    gov = _granted_beyond_reads(two_steps=True)
+    gov.masking_rules = {
+        (1, "note"): (MaskingRule(mask_type=MaskType.constant, value="***"), "varchar")
+    }
+    two = pg.written(apply_governance(write + read, gov), _NOTED, two_steps=True)
+    assert two.returned and {row[0] for row in two.returned} == {"***"}
+
+
+@pytest.mark.parametrize("write", _TWO_STEP_WRITES)
+def test_two_steps_read_only_the_rows_the_row_rule_lets_the_writer_write(pg, write):
+    """The read rule keeps the west order out of the write: the statement's query over the rows
+    written counts the east ones alone."""
+    sql = write + "SELECT count(*) AS n, min(id) AS low, max(id) AS high FROM w"
+    two = pg.written(
+        apply_governance(sql, _granted_beyond_reads(two_steps=True)), _NOTED, two_steps=True
+    )
+    assert two.returned == [(2, 1, 3)]
+
+
+@pytest.mark.parametrize("write", _TWO_STEP_WRITES)
+@pytest.mark.parametrize(
+    "read",
+    [
+        "SELECT w.id FROM w JOIN sales.orders AS o ON o.id = w.id",
+        "SELECT id FROM w WHERE id IN (SELECT id FROM sales.orders)",
+    ],
+)
+def test_two_steps_refuse_by_name_a_read_of_a_table_besides_the_rows_written(write, read):
+    """The rows written are all the statement's query has to read: one that reads a table
+    besides them is refused by name before anything is written."""
+    import sqlglot
+
+    from provisa.pgwire.keyed_writes import split
+
+    governed = apply_governance(write + read, _granted_beyond_reads(two_steps=True))
+    with pytest.raises(PermissionError, match=r"\[V006\].*besides them"):
+        split(sqlglot.parse_one(governed, read="postgres"))
+
+
+@pytest.mark.parametrize("write", _TWO_STEP_WRITES)
+def test_two_steps_refuse_by_name_a_column_the_rows_written_lack(write):
+    import sqlglot
+
+    from provisa.pgwire.keyed_writes import split
+
+    governed = apply_governance(
+        write + "SELECT id FROM w WHERE region = 'east'", _granted_beyond_reads(two_steps=True)
+    )
+    with pytest.raises(PermissionError, match=r"\[V006\].*region"):
+        split(sqlglot.parse_one(governed, read="postgres"))
 
 
 def test_two_steps_never_change_the_key_they_write_by():

@@ -203,13 +203,11 @@ def model(monkeypatch) -> _Model:
 
 
 @pytest.fixture
-def db(control_plane, monkeypatch):
+def db(control_plane):
     with control_plane.engine().begin() as c:
         c.exec_driver_sql(f'SET LOCAL search_path TO "{SCHEMA}"')
         c.execute(insert(domains).values(id="sales", description=""))
-    pool = control_plane.org()
-    monkeypatch.setattr(library, "_model_db", lambda: pool)
-    return pool
+    return control_plane.org()
 
 
 def _file(data: bytes, name: str = "manual.pdf") -> library.Content:
@@ -225,6 +223,7 @@ async def _add(db, data: bytes, name: str = "manual.pdf") -> int:
             domains=["sales"],
             status=store.KEPT,
             added_by="alice",
+            model_db=db,
         )
 
 
@@ -274,7 +273,7 @@ async def test_a_structured_pdf_or_any_other_format_never_calls_the_model(db, mo
 async def test_an_unchanged_file_is_never_sent_again(db, model):
     document_id = await _add(db, UNSTRUCTURED)
     async with db.acquire() as conn:
-        await library.new_version(conn, document_id, _file(UNSTRUCTURED))
+        await library.new_version(conn, document_id, _file(UNSTRUCTURED), model_db=db)
 
     assert len(model.prompts) == 1, "the profile kept for its content is applied again"
     assert await _sections(db, document_id) == [
@@ -297,7 +296,7 @@ async def test_a_profile_that_does_not_fit_falls_back_to_the_rules_and_is_not_as
     assert reading.profile is not None and reading.profile["profile"] is None
     assert "is the style of the body text" in reading.profile["refused"]
     async with db.acquire() as conn:
-        await library.new_version(conn, document_id, _file(UNSTRUCTURED))
+        await library.new_version(conn, document_id, _file(UNSTRUCTURED), model_db=db)
     assert len(model.prompts) == 1
 
 
@@ -350,7 +349,7 @@ async def test_a_stewards_correction_wins_until_the_file_changes(db, model):
 
     model.answer = {"contents": None, "index": None, "levels": [{"size": 10}]}
     async with db.acquire() as conn:
-        await library.new_version(conn, document_id, _file(UNSTRUCTURED))
+        await library.new_version(conn, document_id, _file(UNSTRUCTURED), model_db=db)
     assert len(model.prompts) == 1, "the correction is kept for the unchanged file"
     assert (await _reading(db, document_id)).profile["source"] == "steward"
     assert await _sections(db, document_id) == [
@@ -363,7 +362,7 @@ async def test_a_stewards_correction_wins_until_the_file_changes(db, model):
     model.answer = PROFILE
     changed = pdf([_page("Client records", "Retention"), _page("Reviews", "Disposal")])
     async with db.acquire() as conn:
-        await library.new_version(conn, document_id, _file(changed))
+        await library.new_version(conn, document_id, _file(changed), model_db=db)
     assert len(model.prompts) == 2, "a changed file is read afresh"
     assert (await _reading(db, document_id)).profile["source"] == "model"
     assert (await _sections(db, document_id))[-1] == "Disposal"

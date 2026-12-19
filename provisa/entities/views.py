@@ -1,0 +1,701 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 4b7e1d2a-93c5-4f08-a6e1-58d0c2b9f317
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2281 HUB AND LINKS (amended 2026-12-01): each entity's hub and values table and each
+domain's link and entity edge table is a registered materialized view.
+
+* :func:`sync` -- the registrations, a set declared from the model: a hub and a values view for
+  each entity in service (and each built-in text entity holding a name), a link view for each
+  domain grounding an entity or holding a scanned text column, an edge view for each domain
+  stating an entity relationship or holding an entity's document texts. A view the model no
+  longer declares is removed; a changed definition registers the view again. Each is a
+  registered table of the derived source (:data:`served.VIEW_SCHEMA`) in its domain, listed and
+  governed as any table is. Every schema build runs it, so every change to an entity, a
+  grounding, a scanned column or an edge declaration (each followed by a build) is registered by
+  the build that serves it.
+* Each view's definition is its build's inputs: a link view's is its domain's observation SELECT
+  over its grounded tables (and its scanned text columns); a hub's reads its entity's link views,
+  a values view its hub, an edge view its domain's edge observation SELECT. The materialized view
+  machinery reads its inputs (signals, the event graph's edges, the readable-input check) from it
+  and never runs it: its build is :func:`build` (``mv.refresh.refresh_mv`` and the event loop's
+  generate handler both hand a view whose build names an entity view to it).
+* :func:`build` -- one view's build: a link view rebuilds its domain's observations of each entity
+  it grounds, where its inputs moved; a hub view resolves its entity from every feeding domain's
+  observations into its links, the hub and its values, and maps it to its broader entities; a
+  values view is written by its hub's build; an edge view rebuilds its domain's edges.
+* :func:`first_builds` -- each registered view whose stored table does not stand yet is built once,
+  after the schema build that registered it.
+* :func:`refresh` -- a steward's refresh, a grounding change's and a text scan's: the named
+  entities' views, then the edge views, each refreshed by the materialized view machinery.
+"""
+
+# Requirements: REQ-2281
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import select as sa_select
+from sqlglot import exp
+
+from provisa.core.models import DERIVED_SOURCE_ID
+from provisa.entities.served import (
+    EDGES,
+    HUB,
+    LINKS,
+    VALUES,
+    VIEW_SCHEMA,
+    ServedTable,
+    edge_table,
+    entity_view,
+    hub_table,
+    link_table,
+    registered_type,
+    values_table,
+)
+from provisa.entities.sql_tree import (
+    aliased,
+    cast,
+    col,
+    count,
+    eq,
+    lit,
+    null_of,
+    num,
+    quoted_col,
+    select,
+    union,
+    union_all,
+)
+
+if TYPE_CHECKING:
+    from provisa.core.database import Connection
+    from provisa.entities.plans import EdgePlan, EntityPlan
+    from provisa.entities.runner import EntityStore
+    from provisa.entities.text.scope import ScanTarget
+    from provisa.mv.models import MVDefinition
+
+log = logging.getLogger(__name__)
+
+#: The order the views of a refresh are built in: a hub reads its link views' observations, a
+#: values view is its hub's, an edge reads the link tables.
+BUILD_ORDER = (LINKS, HUB, VALUES, EDGES)
+
+
+def _node(catalog: str, schema: str, table: str) -> exp.Table:
+    return exp.Table(
+        this=exp.to_identifier(table, quoted=True),
+        db=exp.to_identifier(schema, quoted=True),
+        catalog=exp.to_identifier(catalog, quoted=True),
+    )
+
+
+async def semantic_node(row: dict) -> exp.Table:
+    """The node a definition reads a registered table by: its source's model catalog, its schema
+    and its name, the one spelling of it no other table shares (``mv.view_inputs``)."""
+    from provisa.compiler.naming import source_to_catalog
+
+    return _node(source_to_catalog(row["source_id"]), row["schema_name"], row["table_name"])
+
+
+def _view_node(view: ServedTable) -> exp.Table:
+    """An entity view as another view's definition reads it: by its registration, which the
+    model resolves to its build (``events.nodes``)."""
+    from provisa.compiler.naming import source_to_catalog
+
+    return _node(source_to_catalog(DERIVED_SOURCE_ID), VIEW_SCHEMA, view.table_name)
+
+
+def _none(columns: Iterable[tuple[str, str]]) -> exp.Select:
+    """A SELECT of ``columns`` with no rows and no input."""
+    statement = exp.Select(expressions=[aliased(null_of(kind), name) for name, kind in columns])
+    statement.set("where", exp.Where(this=eq(num(1), num(0))))
+    return statement
+
+
+def _text_input(target: "ScanTarget", node: exp.Table) -> exp.Select:
+    """A scanned text column as an input of its domain's link view, in the observation columns:
+    its mentions are written by the scanner (``_entity_text``)."""
+    from provisa.entities.build import OBS_COLUMNS
+
+    cols: list[exp.Expr] = []
+    for name, kind in OBS_COLUMNS:
+        if name == "raw_value":
+            cols.append(aliased(cast(quoted_col(target.column_name), "TEXT"), name))
+        elif name == "source_ref":
+            cols.append(aliased(lit(target.source_ref), name))
+        else:
+            cols.append(aliased(null_of(kind), name))
+    return select(cols, node)
+
+
+def link_definition(
+    domain_id: str,
+    plans: Iterable["EntityPlan"],
+    text: Iterable[tuple["ScanTarget", exp.Table]],
+) -> exp.Query:
+    """Domain ``domain_id``'s link view: its observations of each entity it grounds, read from its
+    grounded tables and alias lists, and its scanned text columns."""
+    from provisa.entities.build import OBS_COLUMNS, observation_select
+
+    parts: list[exp.Query] = [
+        found
+        for plan in plans
+        if (found := observation_select(plan.entity, plan.groundings, domain_id, plan.alias_lists))
+        is not None
+    ]
+    parts += [_text_input(t, node) for t, node in text if t.domain_id == domain_id]
+    return union_all(parts) if parts else _none(OBS_COLUMNS)
+
+
+def hub_definition(plan: "EntityPlan") -> exp.Query:
+    """Entity ``plan``'s hub view: a view over its link views."""
+    reads: list[exp.Query] = [
+        select(
+            [col("hub_key")],
+            _view_node(link_table(d)),
+            where=eq(col("entity"), lit(plan.entity.name)),
+            distinct=True,
+        )
+        for d in sorted(plan.domains)
+    ]
+    return union(reads) if reads else _none([("hub_key", "TEXT")])
+
+
+def values_definition(entity_name: str) -> exp.Query:
+    """Entity ``entity_name``'s values view: its hub's rows' values."""
+    return select([col("hub_key")], _view_node(hub_table(entity_name)))
+
+
+def edge_definition(domain_id: str, plan: "EdgePlan") -> exp.Query:
+    """Domain ``domain_id``'s edge view: its edge observations, read from its declared tables and
+    its documents' texts."""
+    from provisa.entities.graph import EDGE_OBS_COLUMNS, edge_observation_select
+
+    found = edge_observation_select(plan.sources, plan.entities, domain_id, plan.mentions)
+    return found if found is not None else _none(EDGE_OBS_COLUMNS)
+
+
+@dataclass(frozen=True)
+class Declared:
+    """A view the model declares, with its definition as its registration holds it."""
+
+    view: ServedTable
+    sql: str
+
+
+def _sql(tree: exp.Query) -> str:
+    # REQ-913: writer -- a definition is rendered once, in PostgreSQL, as its registration holds
+    # it (``registered_tables.view_sql``), as a library table's is (``domain_tables.view_sql``).
+    return tree.sql(dialect="postgres")
+
+
+async def declared(conn: "Connection") -> list[Declared]:
+    """Every entity view the model declares now (see :func:`sync`)."""
+    from provisa.entities.plans import load_edge_plan, load_plans
+    from provisa.entities.reading import one_reading
+    from provisa.entities.text.scope import load_targets
+
+    with one_reading(conn):
+        plans = await load_plans(conn, semantic_node)
+        targets = await load_targets(conn)
+        edge_plan = await load_edge_plan(conn, semantic_node)
+    text = [
+        (
+            t,
+            await semantic_node(
+                {
+                    "source_id": t.source_id,
+                    "schema_name": t.schema_name,
+                    "table_name": t.table_name,
+                }
+            ),
+        )
+        for t in targets
+    ]
+    out: list[Declared] = []
+    for plan in plans:
+        name = plan.entity.name
+        out.append(Declared(hub_table(name), _sql(hub_definition(plan))))
+        out.append(Declared(values_table(name), _sql(values_definition(name))))
+    domains = {d for p in plans for d in p.domains} | {t.domain_id for t in targets}
+    for domain_id in sorted(domains):
+        mine = [p for p in plans if domain_id in p.domains]
+        out.append(Declared(link_table(domain_id), _sql(link_definition(domain_id, mine, text))))
+    for domain_id in sorted(edge_plan.domains):
+        out.append(Declared(edge_table(domain_id), _sql(edge_definition(domain_id, edge_plan))))
+    return out
+
+
+async def _role_ids(conn: "Connection") -> list[str]:
+    """Every role of the org: each column of a view is granted to all of them, so who reads it is
+    who reaches its domain, as for any domain-scoped column (``rights.column_served``); a steward
+    narrows it as on any table."""
+    from provisa.core.schema_org import roles
+
+    return sorted(r.id for r in (await conn.execute_core(sa_select(roles.c.id))).fetchall())
+
+
+def _registration(view: ServedTable, sql: str, role_ids: list[str]) -> Any:
+    """The registration of ``view``, each column granted to every role of ``role_ids``."""
+    from provisa.core.models import Column, Table
+
+    return Table(
+        source_id=DERIVED_SOURCE_ID,
+        domain_id=view.domain_id,
+        schema_name=VIEW_SCHEMA,
+        table_name=view.table_name,
+        alias=view.alias,
+        description=view.description,
+        columns=[
+            Column(
+                name=name,
+                data_type=registered_type(kind),
+                visible_to=list(role_ids),
+                is_primary_key=name == view.primary,
+            )
+            for name, kind in view.columns
+        ],
+        view_sql=sql,
+        materialize=True,
+    )
+
+
+async def registered(conn: "Connection") -> dict[str, dict]:
+    """The entity views registered now, by stored name: each row's id, alias, domain, definition
+    and whether it is retired."""
+    from provisa.core.schema_org import registered_tables as rt
+
+    rows = (
+        await conn.execute_core(
+            sa_select(
+                rt.c.id,
+                rt.c.source_id,
+                rt.c.schema_name,
+                rt.c.table_name,
+                rt.c.alias,
+                rt.c.domain_id,
+                rt.c.view_sql,
+                rt.c.retired,
+            ).where(rt.c.source_id == DERIVED_SOURCE_ID, rt.c.schema_name == VIEW_SCHEMA)
+        )
+    ).fetchall()
+    return {r.table_name: dict(r._mapping) for r in rows}
+
+
+async def sync(conn: "Connection") -> bool:
+    """Register each entity view the model declares, and remove each it no longer declares. A
+    view registered with the same definition, alias and domain is left as it is. True when a
+    registration changed."""
+    from provisa.core.repositories import table as table_repo
+
+    wanted = {d.view.table_name: d for d in await declared(conn)}
+    held = await registered(conn)
+    role_ids: list[str] | None = None
+    changed = False
+    for name in sorted(wanted):
+        d = wanted[name]
+        row = held.get(name)
+        if row is not None and row["retired"]:
+            await table_repo.restore(conn, row["id"])
+            changed = True
+        if (
+            row is not None
+            and (row["view_sql"] or "") == d.sql
+            and row["alias"] == d.view.alias
+            and row["domain_id"] == d.view.domain_id
+        ):
+            continue
+        if role_ids is None:
+            role_ids = await _role_ids(conn)
+        await table_repo.upsert(conn, _registration(d.view, d.sql, role_ids))
+        changed = True
+    for name in sorted(set(held) - set(wanted)):
+        await table_repo.discard(conn, held[name]["id"])
+        changed = True
+    return changed
+
+
+# -- the builds --------------------------------------------------------------------------------
+
+
+def stored_target(state: Any, view: ServedTable) -> tuple[str, str, str]:
+    """Where ``view``'s materialized view is stored, as its build's target: the catalog, schema
+    and table of the derived source's replica address of its registration -- where the entity
+    build writes it (:mod:`provisa.entities.runner`) on every engine, ClickHouse's own tables among
+    them (REQ-2281: identical on every engine). The catalog is the one the engine names its store
+    by; an engine whose SQL names no catalog (REQ-1730: PostgreSQL, ClickHouse) holds its store in
+    its own database, which the target names by the engine and no statement names at all
+    (``mv.models.stored_table``)."""
+    runtime = state.federation_engine
+    address = runtime.replica_address(
+        source_id=DERIVED_SOURCE_ID, schema_name=view.schema_name, table_name=view.table_name
+    )
+    catalog = runtime.engine.backend.replica_read_catalog(state)
+    return (runtime.engine.name if catalog is None else catalog), address.schema, address.table
+
+
+def entity_store(state: Any, reason: str) -> "EntityStore":
+    """Where the bound org environment's entity views and store tables are written: through the
+    store broker for an embedded DuckDB-file store, else as the engine's SQL into its store."""
+    from provisa.entities.runner import BrokerStore, EngineStore
+
+    runtime = state.federation_engine
+    broker = runtime.mv_store_broker()
+    if broker is not None:
+        return BrokerStore(runtime, broker, reason=reason)
+    backend = runtime.engine.backend
+    return EngineStore(runtime, catalog=backend.replica_read_catalog(state), reason=reason)
+
+
+async def _ensure(store: "EntityStore", view: ServedTable) -> None:
+    """The view's stored table, created empty when it does not stand yet."""
+    from provisa.entities.sql_tree import create_table
+
+    await store.prepare()
+    await store.run(create_table(store.node(view), view.columns))
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _physical_node(state: Any) -> Callable[[dict], Awaitable[exp.Table]]:
+    """The node the serving engine reads a registered table by (REQ-913)."""
+    from provisa.mv.models import TableIdentity
+
+    runtime = state.federation_engine
+
+    async def table_node(column: dict) -> exp.Table:
+        return await runtime.read_table(
+            TableIdentity(column["source_id"], column["schema_name"], column["table_name"])
+        )
+
+    return table_node
+
+
+def _source_rows(state: Any) -> Callable[[exp.Expr], Awaitable[list[tuple]]]:
+    """A read of the sources as the system: what an attribute check runs."""
+    from provisa.federation.execution_auth import run_as_system
+
+    runtime = state.federation_engine
+
+    async def source_rows(statement: exp.Expr) -> list[tuple]:
+        found = await run_as_system(
+            runtime, runtime.engine_physical(statement), "entity attribute check"
+        )
+        return [tuple(r) for r in found.rows]
+
+    return source_rows
+
+
+async def _checked(state: Any, plan: "EntityPlan", book: Any) -> "EntityPlan":
+    """REQ-2281: ``plan`` less the attributes of each table whose data breaks a relationship
+    feeding them (``attribute_checks``)."""
+    from provisa.core import settings_registry
+    from provisa.entities.attribute_checks import checked
+    from provisa.scheduler.relationship_checks import SETTING as CHECK_INTERVAL
+
+    return await checked(
+        plan,
+        book.checks,
+        _source_rows(state),
+        now=datetime.now(timezone.utc),
+        full_every=int(settings_registry.value(CHECK_INTERVAL)),
+    )
+
+
+def _record_failure(book: Any, names: Sequence[str], now: str, exc: BaseException) -> None:
+    """Each of entities ``names``' scan status: this refresh, failed with ``exc``; the last
+    build's time stands."""
+    from provisa.entities.runner import ScanStatus
+
+    for name in names:
+        book.statuses[name] = ScanStatus("failed", now, (), str(exc), book.status(name).built_at)
+
+
+async def build(state: Any, kind: str, key: str) -> None:
+    """The build of the ``kind`` entity view of ``key`` on the bound org environment's engine:
+    what the materialized view machinery runs as its refresh. A failure is recorded on the
+    refresh record (each entity's scan status, the graph's), and kept for the refresh that asked
+    for it (:func:`refresh`), as the view's error is by the machinery."""
+    from provisa.api._entity_tables import scan_book
+
+    book = scan_book()
+    view = entity_view(kind, key)
+    try:
+        await _build(state, kind, key, view, book)
+    except Exception as exc:
+        book.raised[view.mv_id] = exc
+        raise
+    book.raised.pop(view.mv_id, None)
+
+
+async def _plans(state: Any, book: Any, failing: Sequence[str]) -> list["EntityPlan"]:
+    """Every entity in service as a build reads it now; a model that cannot be read records each
+    of entities ``failing`` as failed with the error."""
+    from provisa.entities.plans import load_plans
+
+    async with state.model_db.acquire() as conn:
+        try:
+            return await load_plans(conn, _physical_node(state))
+        except Exception as exc:
+            _record_failure(book, failing, _now(), exc)
+            raise
+
+
+async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) -> None:
+    from provisa.api._entity_tables import ENTITY_LOCKS, bound, held, signals_read
+    from provisa.entities.runner import map_broader, refresh_observations, refresh_plan
+
+    store = entity_store(state, f"{kind} {key}")
+    assert state.model_db is not None, "an org's entities are its model"
+    if kind == EDGES:
+        await _build_edges(state, key, store, book)
+        return
+    now = _now()
+    if kind == LINKS:
+        await _ensure(store, view)
+        for plan in await _plans(state, book, ()):
+            if key not in plan.domains:
+                continue
+            name = plan.entity.name
+            async with held(ENTITY_LOCKS, (*bound(), name)):
+                try:
+                    signalled = [g for g in plan.signalled if g.domain_id == key]
+                    signals = await signals_read(state, signalled)
+                    plan = await _checked(state, plan, book)
+                    await refresh_observations(plan, store, key, book=book, signals=signals)
+                except Exception as exc:
+                    _record_failure(book, [name], now, exc)
+                    raise
+        return
+    await _ensure(store, view)
+    if kind == VALUES:
+        # Written by its hub's build, which resolves the hub and its values together.
+        return
+    await _ensure(store, values_table(key))
+    # The plan is read once the entity's lock is held: a build that read the model before a
+    # steward's change (an exclusion, say) and waited for another build would otherwise write
+    # what the change withdrew after the build that saw it.
+    async with held(ENTITY_LOCKS, (*bound(), key)):
+        plans = await _plans(state, book, [key])
+        plan = next((p for p in plans if p.entity.name == key), None)
+        if plan is None:
+            return
+        try:
+            signals = await signals_read(state, plan.signalled)
+            plan = await _checked(state, plan, book)
+            await refresh_plan(plan, store, book=book, now=now, signals=signals)
+        except Exception as exc:
+            # refresh_plan recorded its own failure; one before it (a watermark that cannot be
+            # read, WatermarkReadError, with no domain's observations written) is recorded here,
+            # so the scan status is this refresh's, never an earlier one's.
+            _record_failure(book, [key], now, exc)
+            raise
+    # REQ-2281 (amended 2026-12-01): its hub rows mapped to its broader entities'.
+    if plan.broader:
+        async with held(ENTITY_LOCKS, (*bound(), "")):
+            try:
+                await map_broader(plans, store, only=key)
+            except Exception as exc:
+                _record_failure(book, [key], now, exc)
+                raise
+
+
+async def _build_edges(state: Any, domain_id: str, store: "EntityStore", book: Any) -> None:
+    """Domain ``domain_id``'s edge view's build: its edges rebuilt from its declarations, its
+    documents' mentions and the link tables."""
+    from provisa.api._entity_tables import ENTITY_LOCKS, bound, held, signals_read
+    from provisa.entities.plans import load_edge_plan
+    from provisa.entities.runner import ScanStatus, refresh_edges
+    from provisa.mv.input_signals import WatermarkReadError
+
+    await _ensure(store, edge_table(domain_id))
+    async with state.model_db.acquire() as conn:
+        plan = await load_edge_plan(conn, _physical_node(state))
+    now = _now()
+    async with held(ENTITY_LOCKS, (*bound(), "")):
+        try:
+            signals = await signals_read(
+                state, [d for d in plan.signalled if d.domain_id == domain_id]
+            )
+        except WatermarkReadError as unread:
+            book.edges = ScanStatus("failed", now, (), str(unread), book.edges.built_at)
+            raise
+        # A hierarchical type's cycle fails it with EdgeCycle, answered by name (:func:`_answer`).
+        await refresh_edges(plan, store, book=book, now=now, signals=signals, only=domain_id)
+
+
+def view_of_build(mv: "MVDefinition") -> ServedTable | None:
+    """The entity view ``mv`` is the build of, None for any other view."""
+    if mv.entity_view is None:
+        return None
+    kind, key = mv.entity_view
+    return entity_view(kind, key)
+
+
+async def landed_rows(state: Any, view: ServedTable) -> int:
+    """The rows ``view``'s stored table holds."""
+    store = entity_store(state, f"rows of {view.alias}")
+    [(n,)] = await store.read(select([count()], store.node(view)))
+    return int(n)
+
+
+def generate(state: Any, mv: "MVDefinition") -> Any:
+    """The event loop's generate handler of ``mv`` when it is an entity view's build; None
+    otherwise. Each fire runs :func:`build` and reports the rows its stored table holds."""
+    view = view_of_build(mv)
+    if view is None:
+        return None
+
+    async def _generate(
+        pending: list[dict],
+        *,
+        prior_hash: str | None = None,
+        ctx: Any = None,
+        preprocess: Any = None,
+        forced: bool = False,
+    ) -> tuple[str, dict, str | None] | None:
+        del pending, prior_hash, ctx, preprocess, forced
+        await build(state, view.kind, view.key)
+        return "replace", {"rows": await landed_rows(state, view)}, None
+
+    return _generate
+
+
+def columns(mv: "MVDefinition") -> list[tuple[str, str]] | None:
+    """The output columns of ``mv`` when it is an entity view's build (its stored table's, as its
+    build writes them), None otherwise."""
+    view = view_of_build(mv)
+    if view is None:
+        return None
+    return [(name, registered_type(kind)) for name, kind in view.columns]
+
+
+def _registered_builds(state: Any) -> list[tuple[ServedTable, "MVDefinition"]]:
+    """The registered entity view builds, in :data:`BUILD_ORDER`."""
+    out = [(view, mv) for mv in state.mv_registry.all() if (view := view_of_build(mv)) is not None]
+    return sorted(out, key=lambda vm: (BUILD_ORDER.index(vm[0].kind), vm[0].table_name))
+
+
+async def _refresh(state: Any, mv: "MVDefinition") -> None:
+    """``mv`` refreshed by the materialized view machinery, one refresh of it at a time in this
+    process: a second (a steward's, while the build a registration started runs) waits for the
+    first and then finds the view current, rather than losing the refresh's claim to it and
+    returning with nothing built (``mv.coordination.claim_refresh``)."""
+    from provisa.api._entity_tables import ENTITY_LOCKS, bound, held
+    from provisa.mv.refresh import refresh_mv
+
+    async with held(ENTITY_LOCKS, (*bound(), mv.id)):
+        await refresh_mv(
+            state.federation_engine,
+            mv,
+            state.mv_registry,
+            store=state.model_db,
+            ledger=state.tenant_db,
+        )
+
+
+async def first_builds(state: Any) -> list[str]:
+    """Each registered entity view whose stored table does not stand yet, built once through the
+    materialized view machinery, links first. Returns the ids of the builds run. With none
+    registered the store is not asked: an engine with no store of its own (embedded ClickHouse)
+    has none to answer (r516 B3)."""
+    builds = _registered_builds(state)
+    if not builds:
+        return []
+    store = entity_store(state, "first builds")
+    ran: list[str] = []
+    for view, mv in builds:
+        if await store.exists(view):
+            continue
+        await _refresh(state, mv)
+        ran.append(mv.id)
+    return ran
+
+
+def _answer(view: ServedTable, mv: "MVDefinition", book: Any) -> None:
+    """Raise what the build of ``view`` failed with, as a steward's refresh answers it: a
+    hierarchical cycle (``EdgeCycle``) and a store refusal (``EntityRefused``) by their own
+    codes, an edge view's other failures as they are (the graph's scan status records them), and
+    every other failure as the entity's failed refresh."""
+    from provisa.entities.graph import EdgeCycle
+    from provisa.entities.model import EntityRefused
+    from provisa.entities.runner import EntityRefreshFailed
+    from provisa.mv.models import MVStatus
+    from provisa.mv.refresh import refresh_failure
+
+    raised = book.raised.pop(mv.id, None)
+    if isinstance(raised, (EdgeCycle, EntityRefused, EntityRefreshFailed)):
+        raise raised
+    if raised is not None and view.kind == EDGES:
+        # The graph's failure is its scan status (``book.edges``), raised as it is.
+        raise raised
+    failure = refresh_failure(mv) if mv.status == MVStatus.STALE else None
+    if raised is None and failure is None:
+        return
+    error = str(raised) if raised is not None else str(failure)
+    raise EntityRefreshFailed(view.key, error) from raised
+
+
+async def refresh(state: Any, names: set[str] | None, *, edges: bool) -> set[str]:
+    """Refresh entities ``names`` (None: every one) through the materialized view machinery: the
+    link views of their domains, their hubs and values, then (``edges``) every edge view. A
+    build's failure is raised as :func:`_answer` answers it. Returns the entities whose hub
+    stood in the store for the first time after it."""
+    from provisa.api._entity_tables import scan_book
+    from provisa.entities.model import EntityRefused
+    from provisa.entities.plans import load_plans
+    from provisa.entities.runner import EntityRefreshFailed
+
+    book = scan_book()
+    async with state.model_db.acquire() as conn:
+        try:
+            plans = await load_plans(conn, semantic_node)
+        except Exception as exc:
+            # The entities asked for, each recorded as failed with the error; a store refusal is
+            # answered by its own code.
+            from provisa.entities import store as entity_store_repo
+
+            failing = sorted(
+                names
+                if names is not None
+                else [e["name"] for e in await entity_store_repo.list_entities(conn)]
+            )
+            _record_failure(book, failing, _now(), exc)
+            if isinstance(exc, EntityRefused):
+                raise
+            raise EntityRefreshFailed(", ".join(failing), str(exc)) from exc
+    chosen = [p for p in plans if names is None or p.entity.name in names]
+    entities = {p.entity.name for p in chosen}
+    domains = {d for p in chosen for d in p.domains}
+    wanted = [
+        (view, mv)
+        for view, mv in _registered_builds(state)
+        if (view.kind == LINKS and view.key in domains)
+        or (view.kind in (HUB, VALUES) and view.key in entities)
+        or (view.kind == EDGES and edges)
+    ]
+    if not wanted:
+        return set()
+    store = entity_store(state, "entity refresh")
+    newly: set[str] = set()
+    for view, mv in wanted:
+        stood = view.kind != HUB or await store.exists(view)
+        await _refresh(state, mv)
+        _answer(view, mv, book)
+        if not stood and await store.exists(view):
+            newly.add(view.key)
+    return newly

@@ -263,13 +263,6 @@ async def read_content(content: Content, model_db: Database) -> _Read:
     return await _read(content, model_db)
 
 
-def _model_db() -> Database:
-    from provisa.api.app import state
-
-    assert state.model_db is not None
-    return state.model_db
-
-
 async def _read(content: Content, model_db: Database) -> _Read:
     from provisa.reference_library import structure_model
 
@@ -333,16 +326,19 @@ async def add(
     domains: Sequence[str],
     status: str,
     added_by: str | None,
+    model_db: Database,
     title: Any = None,
 ) -> int:
-    """Add a document; its id. ``domains`` are checked (:func:`check_domains`) by the caller."""
+    """Add a document; its id. ``domains`` are checked (:func:`check_domains`) by the caller.
+    ``model_db``: the org's model database ``conn`` is from, where a PDF is read
+    (:func:`read_content`)."""
     if status not in store.STATUSES:
         raise LibraryRefused(f"a document's status is proposed or kept, not {status!r}")
     if source_kind == store.URL:
         existing = await store.find_url(conn, content.name)
         if existing is not None:
             raise AlreadyInLibrary(existing, content.name)
-    read = await _read(content, _model_db())
+    read = await _read(content, model_db)
     existing = await store.find_content(conn, read.sha256)
     if existing is not None:
         raise AlreadyInLibrary(existing, f"the content of {content.name!r}")
@@ -446,7 +442,7 @@ async def index_pending(
         else:
             content = Content(pending, held.media_type, None, held.source)
         await report("indexing")
-        read = await _read(content, _model_db())
+        read = await _read(content, pool)
         async with pool.acquire() as conn:
             other = await store.find_content(conn, read.sha256)
             if other is not None and other != document_id:
@@ -508,7 +504,9 @@ async def _ready(conn: Connection, document_id: int) -> store.DocumentRow:
     return held
 
 
-async def refresh(conn: Connection, document_id: int, org_id: str | None) -> None:
+async def refresh(
+    conn: Connection, document_id: int, org_id: str | None, *, model_db: Database
+) -> None:
     """Fetch a URL document again and replace its content with what the URL serves now."""
     held = await _ready(conn, document_id)
     _not_a_member(held)
@@ -517,9 +515,7 @@ async def refresh(conn: Connection, document_id: int, org_id: str | None) -> Non
             f"document {document_id} was uploaded as a file: upload a new version of it instead"
         )
     content = await fetch(held.source, org_id)
-    await _replace(
-        conn, held, content, await _read(content, _model_db()), source=None, refreshed=True
-    )
+    await _replace(conn, held, content, await _read(content, model_db), source=None, refreshed=True)
 
 
 def _not_a_member(held: store.DocumentRow) -> None:
@@ -606,7 +602,9 @@ async def correct_reading(
     return corrected
 
 
-async def new_version(conn: Connection, document_id: int, content: Content) -> None:
+async def new_version(
+    conn: Connection, document_id: int, content: Content, *, model_db: Database
+) -> None:
     """Replace a file document's content with an uploaded file, which names it from now on."""
     held = await _ready(conn, document_id)
     _not_a_member(held)
@@ -618,14 +616,14 @@ async def new_version(conn: Connection, document_id: int, content: Content) -> N
         raise LibraryRefused(
             f"document {document_id} was written in Provisa: edit its Markdown instead"
         )
-    read = await _read(content, _model_db())
+    read = await _read(content, model_db)
     other = await store.find_content(conn, read.sha256)
     if other is not None and other != document_id:
         raise AlreadyInLibrary(other, f"the content of {content.name!r}")
     await _replace(conn, held, content, read, source=content.name, refreshed=False)
 
 
-async def rewrite(conn: Connection, document_id: int, text: Any) -> None:
+async def rewrite(conn: Connection, document_id: int, text: Any, *, model_db: Database) -> None:
     """REQ-2185 (amended 2026-12-18): a document written in Provisa saved again with its edited
     Markdown, read and indexed as its ``<title>.md`` file is. An uploaded or fetched document is
     not edited in place; a folder's Markdown file is edited on its mount (amended 2026-12-19,
@@ -634,7 +632,7 @@ async def rewrite(conn: Connection, document_id: int, text: Any) -> None:
     if not held.authored:
         raise _not_written_here(document_id)
     content = written_content(held.title, text)
-    read = await _read(content, _model_db())
+    read = await _read(content, model_db)
     other = await store.find_content(conn, read.sha256)
     if other is not None and other != document_id:
         raise AlreadyInLibrary(other, f"the content of {content.name!r}")
@@ -669,13 +667,15 @@ class MountEdit:
     read: _Read
 
 
-async def prepare_mount_edit(conn: Connection, document_id: int, text: Any) -> MountEdit:
+async def prepare_mount_edit(
+    conn: Connection, document_id: int, text: Any, *, model_db: Database
+) -> MountEdit:
     """REQ-2185 (amended 2026-12-19): the edited Markdown of a mount's file, read and checked
     before anything is written: it is text, it reads, and no other document holds it."""
     held = await _ready(conn, document_id)
     path = require_mount_markdown(held)
     content = Content(_markdown(text).encode("utf-8"), extract.MARKDOWN, None, path)
-    read = await _read(content, _model_db())
+    read = await _read(content, model_db)
     other = await store.find_content(conn, read.sha256)
     if other is not None and other != document_id:
         raise AlreadyInLibrary(other, f"the content of {path!r}")

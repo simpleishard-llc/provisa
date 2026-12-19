@@ -347,7 +347,7 @@ async def _built_values(conn, con, entity: str) -> set[tuple]:
             plan, built, book=ScanBook(), now="2026-12-07 10:00:00", signals=Signals()
         )
     [plan] = plans
-    served = values_table(entity, plan.term_id)
+    served = values_table(entity)
     table = built.table(served.schema_name, served.table_name).sql("duckdb")
     return {tuple(r) for r in con.execute(f"SELECT role, key_space, value FROM {table}").fetchall()}
 

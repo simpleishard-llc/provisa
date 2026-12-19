@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from provisa.core.database import Connection
+    from provisa.core.database import Connection, Database
 
 #: The default demo's own source, whose file the documents' directory is beside.
 PET_STORE_SOURCE = "pet-store-sqlite"
@@ -74,9 +74,12 @@ def read_manifest(directory: Path) -> list[dict[str, Any]]:
     return yaml.safe_load((directory / MANIFEST).read_text(encoding="utf-8"))["documents"]
 
 
-async def _in_library(conn: "Connection", path: Path, domains: list[str]) -> tuple[int, bool]:
+async def _in_library(
+    conn: "Connection", model_db: "Database", path: Path, domains: list[str]
+) -> tuple[int, bool]:
     """The library id of the document in ``path``, and whether its content was written now: added,
-    or replaced when this release's file differs from the one an earlier start loaded."""
+    or replaced when this release's file differs from the one an earlier start loaded. ``conn`` is
+    from ``model_db``."""
     import hashlib
 
     from provisa.core.repositories import domain as domain_repo
@@ -89,7 +92,7 @@ async def _in_library(conn: "Connection", path: Path, domains: list[str]) -> tup
     for document in await store.documents(conn):
         # One nobody is recorded as adding is the demo's own, of an earlier release.
         if document.source == path.name and document.added_by is None:
-            await library.new_version(conn, document.id, content)
+            await library.new_version(conn, document.id, content, model_db=model_db)
             return document.id, True
     known = {d["id"] for d in await domain_repo.list_all(conn)}
     added = await library.add(
@@ -99,6 +102,7 @@ async def _in_library(conn: "Connection", path: Path, domains: list[str]) -> tup
         domains=library.check_domains(domains, known),
         status=store.KEPT,
         added_by=None,
+        model_db=model_db,
     )
     return added, True
 
@@ -180,7 +184,7 @@ async def load_documents(state: Any, directory: Path) -> int:
             async with conn.transaction():
                 for entry in read_manifest(directory):
                     document_id, wrote = await _in_library(
-                        conn, directory / entry["file"], entry["domains"]
+                        conn, state.model_db, directory / entry["file"], entry["domains"]
                     )
                     await _cite(conn, document_id, entry)
                     if wrote:
