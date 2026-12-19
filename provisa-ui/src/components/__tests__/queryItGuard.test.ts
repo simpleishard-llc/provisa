@@ -13,6 +13,8 @@
 // every component's source and fails a file that draws query links without it:
 //   - only QueryIt.tsx draws a surface's glyph (queryGlyphs) as a link; a file that uses the glyphs
 //     for something that is not a link stands below with its reason;
+//   - no other file draws a query link icon (QueryLinkIcon); the files from before the rule stand
+//     below and the list only shrinks;
 //   - a file that shows the "Query it" heading, or a *QueryLinks component, renders the shared row
 //     (QueryIt, QueryItLinks, or RelationshipQueryLinks, which is drawn by QueryItLinks).
 
@@ -27,6 +29,14 @@ const SHARED = "components/QueryIt.tsx";
 const GLYPHS_NOT_LINKS: Readonly<Record<string, string>> = {
   "pages/sql/ConvertToApiModal.tsx":
     "its tabs show the converted query text on each surface; they open nothing",
+};
+
+/** Files that still draw some query links of their own, from before the shared row; the list only
+ * shrinks. Each draws its links with the shared QueryLinkIcon, without the (...) overflow. */
+const NOT_YET_CONVERTED: Readonly<Record<string, string>> = {
+  "pages/data-products/AccessSection.tsx":
+    "a data product's output tables' GraphQL, SQL, JSON:API, REST and gRPC icons are built by " +
+    "hand (lucide glyphs, its own example links); its relationships already use the shared row",
 };
 
 /** The elements that draw the shared row. */
@@ -82,6 +92,20 @@ describe("the Query it row is drawn only by the shared component", () => {
         !SHARED_ROW.test(text),
     ).map(([f]) => f);
     expect(offenders).toEqual([]);
+  });
+
+  it("no other file draws a query link icon of its own", () => {
+    const offenders = FILES.filter(
+      ([f, text]) => f !== SHARED && /\bQueryLinkIcon\b/.test(text) && !(f in NOT_YET_CONVERTED),
+    ).map(([f]) => f);
+    expect(offenders).toEqual([]);
+  });
+
+  it("every file not yet converted still draws its own (the list only shrinks)", () => {
+    for (const f of Object.keys(NOT_YET_CONVERTED)) {
+      const text = FILES.find(([g]) => g === f)?.[1] ?? "";
+      expect(text, f).toMatch(/\bQueryLinkIcon\b/);
+    }
   });
 
   it("no file defines a query-link row of its own", () => {
