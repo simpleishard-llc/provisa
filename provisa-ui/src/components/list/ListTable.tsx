@@ -781,7 +781,11 @@ export function ListExpandRow({
   );
 }
 
-/** Empty state: a single muted centred row spanning every column. */
+/**
+ * Empty state: a single centred row spanning every column. REQ-2277 rule 16: its children are an
+ * `EmptyState` (or a condition choosing among them), saying what to do next with the one button
+ * that does it (emptyStateGuard.test.ts).
+ */
 export function ListEmpty({
   colSpan,
   children,
