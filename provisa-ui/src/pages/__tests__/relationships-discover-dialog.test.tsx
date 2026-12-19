@@ -614,7 +614,10 @@ describe("Discovery dialog: the run's proposals, in one table", () => {
     expect(within(cells[1]).getByTestId("proposal-not-again-501")).toBeInTheDocument();
     const last = cells[cells.length - 1];
     expect(last).toHaveClass("list-actions");
-    expect(within(last).getByTestId("proposal-edit-501")).toBeInTheDocument();
+    // REQ-2277 rule 13: the row's actions are its one menu.
+    expect(within(last).getByTestId("proposal-menu-501")).toBeInTheDocument();
+    fireEvent.click(within(last).getByTestId("proposal-menu-501"));
+    expect(await screen.findByTestId("proposal-edit-501")).toBeInTheDocument();
     expect(within(last).queryAllByRole("checkbox")).toEqual([]);
     // The short header's full meaning is in the help line above the table.
     expect(screen.getByText(/never suggested again/)).toBeInTheDocument();

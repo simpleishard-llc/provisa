@@ -78,7 +78,7 @@
     "hiddenByFilter_few": "Фильтр скрывает строк: {{count}}.",
     "hiddenByFilter_many": "Фильтр скрывает строк: {{count}}.",
     "hiddenByFilter_other": "Фильтр скрывает строк: {{count}}.",
-    "editAria": "Изменить {{name}}",
+    "edit": "Изменить",
     "needsColumns": "Источник не указывает столбцы: выберите их в разделе «Изменить», чтобы принять."
   }
 }

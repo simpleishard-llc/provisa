@@ -11,8 +11,9 @@
 // REQ-2282: a person who lacks the table registration right in a domain asks the org admins for a
 // document's new domain set from the library's Readers tab. The tab, its request button and the
 // request dialog are drawn at 1280 and at 1900 wide, with nothing pushing the page wider than the
-// window. The library's answers are stubbed: a document related to sales, and a caller whose right
-// reaches sales alone.
+// window. The library's answers are stubbed: a document related to pet-store, and a caller whose
+// right reaches pet-store alone. The stubs use pet-store, a domain of the e2e org: the Documents page
+// (a Context page, REQ-2277) shows only the documents of the org's own non-system domains.
 
 import { test, expect, type Page } from "./coverage";
 
@@ -31,7 +32,7 @@ const DOC = {
   index_done: null,
   index_total: null,
   terms_note: null,
-  domains: ["sales"],
+  domains: ["pet-store"],
   passages: 1,
   added_by: "ada",
   added_at: "2026-10-20T09:12:00Z",
@@ -50,7 +51,7 @@ async function stubLibrary(page: Page): Promise<string[][]> {
     const url = new URL(route.request().url());
     const path = url.pathname.replace(/^.*\/admin\/reference-library/, "");
     if (path === "/writable-domains")
-      return route.fulfill(json({ domains: ["sales"], whole_org: false }));
+      return route.fulfill(json({ domains: ["pet-store"], whole_org: false }));
     if (path === "/reviews-due") return route.fulfill(json({ documents: [] }));
     if (path === "/documents") return route.fulfill(json({ documents: [DOC] }));
     // REQ-2389: no folder or repository here.

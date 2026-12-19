@@ -12,7 +12,7 @@
 // (command boundaries spliced continuous to source columns, transforms named), or load the
 // federation-wide provenance graph over every view/MV with cycles characterized.
 
-import { PageTitle } from "../components/PageTitle";
+import { WorkSurfaceHeader, type WorkSurfaceStatus } from "../components/WorkSurfaceHeader";
 import { LINEAGE_EDITOR_PANEL_STYLE, LINEAGE_CONTROLS_PANEL_STYLE } from "./lineageLayout";
 import { Trans, useTranslation } from "react-i18next";
 import { useEffect, useMemo, useState } from "react";
@@ -31,7 +31,7 @@ import {
 } from "@mantine/core";
 import { DataMultiSelect as MultiSelect } from "../components/Select";
 import { ModalLayout } from "../components/modal/ModalLayout";
-import { Copy, Check, GitBranch } from "lucide-react";
+import { Copy, Check } from "lucide-react";
 import CodeMirror from "@uiw/react-codemirror";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { sql as sqlLang, PostgreSQL } from "@codemirror/lang-sql";
@@ -211,13 +211,32 @@ export function LineagePage(): React.ReactElement {
     [],
   );
 
+  // What the surface shows now: nothing yet, a trace under way, a failure, or which lineage.
+  const status: WorkSurfaceStatus = loading
+    ? { label: t("lineagePage.statusTracing"), color: "blue" }
+    : error
+      ? { label: t("lineagePage.error"), color: "red" }
+      : graph
+        ? { label: t(complete ? "lineagePage.complete" : "lineagePage.statement"), color: "green" }
+        : { label: t("lineagePage.statusNone"), color: "gray" };
+
   return (
     // The graph panel grows to the bottom of the page rather than ending at a fixed height, so the
     // canvas is as tall as the window allows and the DAG is not read through a letterbox.
     <Stack p="md" gap="md" style={{ flex: 1, minHeight: 0 }}>
-      <div className="page-header">
-        <PageTitle icon={GitBranch}>{t("lineagePage.title")}</PageTitle>
-      </div>
+      {/* REQ-2277 rule 15: the work surface's one header, its primary action the statement trace. */}
+      <WorkSurfaceHeader
+        status={status}
+        action={
+          <Button
+            onClick={() => run(() => fetchLineageGraph(sql))}
+            loading={loading}
+            data-testid="lineage-build"
+          >
+            {t("lineagePage.statement")}
+          </Button>
+        }
+      />
       <Text c="dimmed" size="sm">
         <Trans i18nKey="lineagePage.intro" components={{ b: <b /> }} />
       </Text>
@@ -316,13 +335,6 @@ export function LineagePage(): React.ReactElement {
           </CapabilityGate>
           {/* The panel's actions: their natural width, at the start of the line. */}
           <Group gap="xs" justify="flex-start">
-            <Button
-              onClick={() => run(() => fetchLineageGraph(sql))}
-              loading={loading}
-              data-testid="lineage-build"
-            >
-              {t("lineagePage.statement")}
-            </Button>
             <CapabilityGate capability="view_governance">
               <Button
                 variant="light"
