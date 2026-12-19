@@ -133,6 +133,8 @@ def _refused(exc: library.LibraryRefused) -> ApiError:
         params["names"] = exc.names
     elif isinstance(exc, library.SourceChanged):
         params["address"] = exc.address
+    elif isinstance(exc, library.NotEditable):
+        params["reason"] = str(exc)
     return ApiError(exc.status, exc.code, str(exc), **params)
 
 
@@ -841,7 +843,7 @@ async def edit_markdown(document_id: int, body: dict, request: Request) -> dict:
     except library.LibraryRefused as exc:
         raise _refused(exc) from None
     except readers.ReadRefused as exc:
-        raise ApiError(409, "reference_library.unreadable", str(exc)) from None
+        raise _refused(library.LibraryRefused(str(exc))) from None
     except PermissionError as exc:  # the folder's source refused by the egress rule (_folder)
         raise _refused(library.NotEditable(str(exc))) from None
     assert found is not None

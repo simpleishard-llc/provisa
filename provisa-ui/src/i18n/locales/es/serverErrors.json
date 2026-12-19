@@ -1140,7 +1140,9 @@
     "reference_library": {
       "collection_in_use": "La carpeta o el repositorio {{collection}} lo usa {{names}}",
       "collection_not_found": "La biblioteca de referencia no tiene ninguna carpeta ni repositorio {{collection}}",
-      "scan_running": "{{title}} se está escaneando ahora; vuelva a escanearlo cuando termine ese escaneo"
+      "read_only": "Este documento no se edita aquí: {{reason}}",
+      "scan_running": "{{title}} se está escaneando ahora; vuelva a escanearlo cuando termine ese escaneo",
+      "source_changed": "{{address}} cambió en su origen desde que se abrió para editarlo; no se sobrescribió: ábralo de nuevo para editar lo que contiene ahora"
     }
   }
 }

@@ -117,11 +117,11 @@ class SourceChanged(LibraryRefused):
     status = 409
 
     def __init__(self, address: str) -> None:
+        self.address = shown_address(address)
         super().__init__(
-            f"{shown_address(address)} changed at its source since it was opened for editing; it "
-            f"was not overwritten: open it again to edit what it holds now"
+            f"{self.address} changed at its source since it was opened for editing; it was not "
+            f"overwritten: open it again to edit what it holds now"
         )
-        self.address = address
 
 
 class NotFailed(LibraryRefused):
