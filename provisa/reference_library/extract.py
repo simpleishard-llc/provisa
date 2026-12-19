@@ -19,9 +19,9 @@ a Word document by its heading styles (python-docx), an Excel workbook by its wo
 their paragraph headings. Every reader but Excel's and eCFR's builds its sections through one
 helper (REQ-2389, amended 2026-12-19): what the author declared first, then heading numbers that
 run in sequence, then lines set apart from the body text, then the page; a table of contents and
-a back-of-book index are left out. A table is read a row to a paragraph, each row written
-``Label: value`` with its table's header row (REQ-2389), so a row keeps its column names wherever
-the text is cut; a table with no header row gives its rows' values. A media type this module does
+a back-of-book index are left out. A table is one paragraph (a :class:`Table`): its header line,
+then each row written ``Label: value`` with its table's header row (REQ-2389), so a row keeps its
+column names wherever the text is cut; a table with no header row gives its rows' values. A media type this module does
 not read is refused by name.
 """
 
@@ -323,6 +323,33 @@ def _index_like(line: _Line) -> bool:
     return len(text.split()) <= 4 and text[-1] not in ".:;" and any(c.isalpha() for c in text)
 
 
+def _index_line(lines: Sequence[_Line], at: int) -> bool:
+    """Whether line ``at`` reads as an index's (:func:`_index_like`), or is the first line of an
+    entry wrapped onto the next, which runs on in leaders or page numbers -- as an index set in
+    two columns reads, its columns merged a line at a time."""
+    if _index_like(lines[at]):
+        return True
+    after = lines[at + 1] if at + 1 < len(lines) else None
+    return (
+        after is not None
+        and after.level is None
+        and len(lines[at].text) <= _HEADING_CHARS
+        and _index_referenced(after.text)
+    )
+
+
+def _named_run(text: str) -> bool:
+    """Whether ``text`` names a table of contents (or a list of figures or tables) or an index."""
+    text = _clean(text)
+    return bool(_CONTENTS_HEAD.match(text) or _INDEX_HEAD.match(text))
+
+
+def _index_referenced(text: str) -> bool:
+    """Whether an index line refers to its pages: by comma-separated numbers or a see reference,
+    or by leaders running to a number."""
+    return bool(_INDEX_ENTRY.match(text) or _LEADERS.search(text))
+
+
 def _referenced(lines: Sequence[_Line], at: int) -> bool:
     """Whether line ``at`` is a contents entry's: it ends in a page number, or it is the first
     line of an entry wrapped onto the next, which does."""
@@ -377,7 +404,7 @@ def _left_out(lines: Sequence[_Line]) -> tuple[list[_Line], set[str]]:
                             )
                         )
                     else:
-                        listed = _index_like(inner)
+                        listed = _index_line(lines, end)
                     if not listed:
                         break
                 if head == "contents":
@@ -398,9 +425,19 @@ def _left_out(lines: Sequence[_Line]) -> tuple[list[_Line], set[str]]:
                 at = run
                 continue
         run = at
-        while run < len(lines) and _index_like(lines[run]) and lines[run].level is None:
-            run += 1
-        referenced = sum(1 for k in range(at, run) if _INDEX_ENTRY.match(lines[k].text))
+        # an index opens on an entry or a letter heading, and runs to its last entry; a run of
+        # them never crosses a line naming a table of contents or an index, which opens its own
+        if _index_referenced(text) or len(text) <= _INDEX_SYMBOL:
+            while (
+                run < len(lines)
+                and _index_line(lines, run)
+                and lines[run].level is None
+                and (run == at or not _named_run(lines[run].text))
+            ):
+                run += 1
+            while run > at and not _index_referenced(lines[run - 1].text):
+                run -= 1
+        referenced = sum(1 for k in range(at, run) if _index_referenced(lines[k].text))
         if run - at >= _INDEX_RUN and referenced * 3 >= (run - at) * 2:
             at = run
             continue
@@ -682,7 +719,8 @@ def _sections(lines: Sequence[_Line], *, by_page: bool = False) -> list[Section]
             sections.append(Section(heading=None, page=line.page))
             after_heading = True
         section = sections[-1]
-        if line.joins and section.paragraphs and not after_heading:
+        joined = section.paragraphs and not isinstance(section.paragraphs[-1], Table)
+        if line.joins and joined and not after_heading and not isinstance(line.text, Table):
             section.paragraphs[-1] = f"{section.paragraphs[-1]} {line.text}"
         else:
             section.paragraphs.append(line.text)
@@ -711,21 +749,42 @@ def _labelled(cells: Sequence[_Cell], label_of: Callable[[_Cell], str]) -> str:
     )
 
 
-def _table_rows(header: Sequence[_Row], rows: Sequence[_Row]) -> list[str]:
-    """A table's rows, each a paragraph. ``header`` are its header rows: a column is labelled by
-    the cells over it, outermost first, and a cell spanning several columns by each of them. A row
-    that is one cell across the whole table is a caption, not a label or a labelled value. With no
-    header row, or nothing beneath it, a row is its values."""
+class Table(str):
+    """A table read as one paragraph (REQ-2389, amended 2026-12-19: a table is its own passage
+    with its header): its ``lead`` -- its captions and its header line -- then its ``rows``, a
+    line each. A passage cut from a table longer than a passage repeats its lead."""
+
+    lead: tuple[str, ...]
+    rows: tuple[str, ...]
+
+    def __new__(cls, lead: Sequence[str], rows: Sequence[str]) -> Table:
+        table = super().__new__(cls, "\n".join([*lead, *rows]))
+        table.lead, table.rows = tuple(lead), tuple(rows)
+        return table
+
+
+def _table_rows(
+    header: Sequence[_Row], rows: Sequence[_Row], captions: Sequence[str] = ()
+) -> list[Table]:
+    """A table as one paragraph (a :class:`Table`), or none when it holds no text: its
+    ``captions``, its header line and its rows, each row written ``Label: value``. ``header``
+    are its header rows: a column is labelled by the cells over it, outermost first, and a cell
+    spanning several columns by each of them. A row that is one cell across the whole table is a
+    caption, not a label or a labelled value. With no header row, or nothing beneath it, a row is
+    its values."""
     width = max((c.column + c.span for row in [*header, *rows] for c in row), default=0)
 
     def across(row: _Row) -> bool:
         return width > 1 and len(row) == 1 and row[0].span >= width
 
-    captions = [row for row in header if across(row)]
+    def values(row: _Row) -> str:
+        return " | ".join(c.text for c in row if c.text)
+
+    lead = [*captions, *(row[0].text for row in header if across(row) and row[0].text)]
     over = [row for row in header if not across(row)]
     if not over or not rows:
-        plain = [*captions, *over, *rows]
-        return [t for row in plain if (t := " | ".join(c.text for c in row if c.text))]
+        written = [t for row in [*over, *rows] if (t := values(row))]
+        return [Table(lead, written)] if lead or written else []
     labels: list[list[str]] = [[] for _ in range(width)]
     for row in over:
         for cell in row:
@@ -742,8 +801,9 @@ def _table_rows(header: Sequence[_Row], rows: Sequence[_Row]) -> list[str]:
             else ", ".join(dict.fromkeys(filter(None, spanned)))
         )
 
-    written = [_labelled(row, label_of) for row in rows]
-    return [t for t in [*(row[0].text for row in captions), *written] if t]
+    written = [t for row in rows if (t := _labelled(row, label_of))]
+    heads = " | ".join(n for n in named if n)
+    return [Table([*lead, heads] if heads else lead, written)]
 
 
 _MD_HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
@@ -902,8 +962,8 @@ def _placed(rows: Sequence[Any]) -> list[_Row]:
     return placed
 
 
-def _markup_table(table: Any) -> list[str] | None:
-    """An HTML table's rows, each a paragraph, its caption first; None for one that lays out a page
+def _markup_table(table: Any) -> list[Table] | None:
+    """An HTML table as one paragraph, its caption first; None for one that lays out a page
     (it holds a heading or another table) rather than data. Its header rows are its ``thead``'s,
     or the rows of only ``th`` cells it opens with."""
     inside = [e for e in table.iter() if e is not table]
@@ -919,7 +979,7 @@ def _markup_table(table: Any) -> list[str] | None:
             heads.append(row)
     body = [r for r in rows if r not in heads]
     captions = [_clean(e.text_content()) for e in inside if _tag(e) == "caption"]
-    return [*filter(None, captions), *_table_rows(_placed(heads), _placed(body))]
+    return _table_rows(_placed(heads), _placed(body), [c for c in captions if c])
 
 
 def _read_html(content: bytes, name: str, charset: str | None) -> Document:
@@ -1001,6 +1061,8 @@ class _Shown(NamedTuple):
     bold: bool
     italic: bool
     colour: str | None
+    #: How wide it is set, in points, by its font's widths.
+    width: float
 
 
 def _pdf_font(font: Any) -> tuple[str | None, bool, bool]:
@@ -1055,9 +1117,12 @@ def _shown(page: Any) -> list[_Shown]:
     """The text a PDF page shows, each piece with its position, size, font and fill colour."""
     import math
 
+    from pypdf.generic._font import Font  # pypdf's own font widths, as its layout mode reads them
+
     shown: list[_Shown] = []
     fills: list[str | None] = [_colour(b"g", [0])]
     fonts: dict[int, tuple[str | None, bool, bool]] = {}
+    metrics: dict[int, Font] = {}
 
     def operator(op: bytes, operands: Any, cm: Any, tm: Any) -> None:
         if op == b"q":
@@ -1076,8 +1141,16 @@ def _shown(page: Any) -> list[_Shown]:
             fonts[id(font)] = _pdf_font(font)
         family, bold, italic = fonts[id(font)]
         scale = math.hypot(matrix[2], matrix[3]) or 1.0
+        width = 0.0
+        if font is not None:
+            if id(font) not in metrics:
+                metrics[id(font)] = Font.from_font_resource(font)
+            across = math.hypot(matrix[0], matrix[1])
+            width = metrics[id(font)].get_text_width(words) / 1000 * size * across
         shown.append(
-            _Shown(matrix[4], matrix[5], words, size * scale, family, bold, italic, fills[-1])
+            _Shown(
+                matrix[4], matrix[5], words, size * scale, family, bold, italic, fills[-1], width
+            )
         )
 
     page.extract_text(visitor_text=text, visitor_operand_before=operator)
@@ -1091,9 +1164,106 @@ def _most(values: Sequence[tuple[Any, int]]) -> Any:
     return counted.most_common(1)[0][0]
 
 
+#: Text further apart on a line than this many times its size stands in another table cell.
+_CELL_GAP = 1.5
+#: The most words a table cell holds; a line with a longer cell is prose set in columns.
+_CELL_WORDS = 8
+#: The fewest rows a PDF table has, its header row with them; and the most a page may set in
+#: columns of prose (cells longer than :data:`_CELL_WORDS`) and still be read for tables.
+_TABLE_ROWS, _PROSE_IN_COLUMNS = 3, 2
+
+
+class _PdfCell(NamedTuple):
+    x: float
+    text: str
+
+
+def _pdf_cells(row: Sequence[_Shown]) -> list[_PdfCell]:
+    """A line's text as the cells it stands in: text set further apart than :data:`_CELL_GAP`
+    times its size stands in another cell."""
+    cells: list[tuple[float, float, list[str]]] = []
+    for piece in sorted(row, key=lambda s: s.x):
+        if cells and piece.x - cells[-1][1] < _CELL_GAP * piece.size:
+            x, end, texts = cells[-1]
+            cells[-1] = (x, max(end, piece.x + piece.width), [*texts, piece.text])
+        else:
+            cells.append((piece.x, piece.x + piece.width, [piece.text]))
+    return [_PdfCell(x, text) for x, _, texts in cells if (text := _clean("".join(texts)))]
+
+
+def _tabular(cells: Sequence[_PdfCell]) -> bool:
+    """Whether a line's cells read as a table row's: two or more short cells, none running in
+    leaders (an index or a table of contents set in columns)."""
+    return len(cells) > 1 and all(
+        len(c.text.split()) <= _CELL_WORDS and not _LEADERS.search(c.text) for c in cells
+    )
+
+
+def _columns(
+    header: Sequence[_PdfCell], cells: Sequence[_PdfCell], size: float
+) -> list[int] | None:
+    """The column of ``header`` each of ``cells`` stands under -- the last whose cell starts at or
+    before it -- or None when two stand under one column or one stands before the first."""
+    under = [max((k for k, h in enumerate(header) if h.x - size <= c.x), default=-1) for c in cells]
+    return under if under[0] >= 0 and len(set(under)) == len(under) else None
+
+
+def _set_apart(header: Sequence[_Shown], body: Sequence[_Shown]) -> bool:
+    """Whether a table's first line is its header row: set bolder or larger than the rows below
+    it (a mix of fonts within the rows, as code beside prose, is not a header's cue)."""
+
+    def style(pieces: Sequence[_Shown]) -> tuple[bool, float]:
+        return _most([((p.bold, round(p.size, 1)), len(p.text)) for p in pieces])
+
+    (head_bold, head_size), (body_bold, body_size) = style(header), style(body)
+    return (head_bold and not body_bold) or head_size > body_size * _LARGER
+
+
+def _pdf_tables(rows: Sequence[Sequence[_Shown]]) -> dict[int, tuple[int, list[Table]]]:
+    """The tables a page sets (REQ-2389, amended 2026-12-19): from the line each opens on, the
+    line after it and the table. A table is a run of at least :data:`_TABLE_ROWS` lines, close
+    together, each of two or more short cells standing under the cells of its first line, which
+    is its header row when it is set apart from the rows below it. A page that sets prose in
+    columns holds none."""
+    cells = [_pdf_cells(row) for row in rows]
+    prose = sum(
+        1
+        for found in cells
+        if len(found) > 1 and any(len(c.text.split()) > _CELL_WORDS for c in found)
+    )
+    if prose >= _PROSE_IN_COLUMNS:
+        return {}
+    tables: dict[int, tuple[int, list[Table]]] = {}
+    at = 0
+    while at < len(rows):
+        header = cells[at]
+        size = max(p.size for p in rows[at])
+        end = at + 1
+        placed: list[_Row] = []
+        while end < len(rows) and _tabular(header) and _tabular(cells[end]):
+            if rows[end - 1][0].y - rows[end][0].y > 2 * _APART * size:
+                break
+            under = _columns(header, cells[end], size)
+            if under is None:
+                break
+            placed.append([_Cell(k, 1, c.text) for k, c in zip(under, cells[end])])
+            end += 1
+        if end - at >= _TABLE_ROWS:
+            first = [_Cell(k, 1, c.text) for k, c in enumerate(header)]
+            if _set_apart(rows[at], [p for row in rows[at + 1 : end] for p in row]):
+                tables[at] = (end, _table_rows([first], placed))
+            else:
+                tables[at] = (end, _table_rows([], [first, *placed]))
+            at = end
+        else:
+            at += 1
+    return tables
+
+
 def _pdf_lines(shown: Sequence[_Shown], number: int) -> list[tuple[float, _Line]]:
     """A page's text as lines, top to bottom, each with its height on the page and the style most
-    of its text is set in (bold or italic only when all of it is)."""
+    of its text is set in (bold or italic only when all of it is); a table it sets is one line, a
+    passage, at its last row's height."""
     rows: list[list[_Shown]] = []
     # pieces at one height are one line, in the order the page shows them (pypdf spaces them)
     for piece in sorted(shown, key=lambda s: -s.y):
@@ -1101,22 +1271,28 @@ def _pdf_lines(shown: Sequence[_Shown], number: int) -> list[tuple[float, _Line]
             rows[-1].append(piece)
         else:
             rows.append([piece])
+    tables = _pdf_tables(rows)
     lines: list[tuple[float, _Line]] = []
-    for row in rows:
-        text = "".join(p.text for p in row)
-        worded = [p for p in row if any(c.isalpha() for c in p.text)] or row
+    at = 0
+    while at < len(rows):
+        end, table = tables.get(at, (at + 1, []))
+        pieces = [p for row in rows[at:end] for p in row]
+        worded = [p for p in pieces if any(c.isalpha() for c in p.text)] or pieces
         weights = [len(p.text) for p in worded]
-        line = _Line(
-            _clean(text),
-            page=number,
-            size=_most([(round(p.size, 1), w) for p, w in zip(worded, weights)]),
-            bold=all(p.bold for p in worded),
-            italic=all(p.italic for p in worded),
-            font=_most([(p.font, w) for p, w in zip(worded, weights)]),
-            colour=_most([(p.colour, w) for p, w in zip(worded, weights)]),
-        )
-        if line.text:
-            lines.append((row[0].y, line))
+        style = {
+            "page": number,
+            "size": _most([(round(p.size, 1), w) for p, w in zip(worded, weights)]),
+            "bold": all(p.bold for p in worded),
+            "italic": all(p.italic for p in worded),
+            "font": _most([(p.font, w) for p, w in zip(worded, weights)]),
+            "colour": _most([(p.colour, w) for p, w in zip(worded, weights)]),
+        }
+        if at in tables:
+            # a table is set in the style most of its text is, as a line is
+            lines.extend((rows[end - 1][0].y, _Line(t, passage=True, **style)) for t in table)
+        elif text := _clean("".join(p.text for p in rows[at])):
+            lines.append((rows[at][0].y, _Line(text, **style)))
+        at = end
     return lines
 
 
@@ -1173,7 +1349,10 @@ def _spaced(pages: list[list[tuple[float, _Line]]]) -> None:
             below = lines[k + 1] if k + 1 < len(lines) else None
             apart_above = above is None or above[0] - y > _APART * max(size, above[1].size or 1.0)
             apart_below = below is None or y - below[0] > _APART * max(size, below[1].size or 1.0)
-            if above is not None:
+            before = above[1] if above is not None else previous
+            if line.passage or (before is not None and before.passage):
+                line.joins = False  # a table neither runs on from nor into a paragraph
+            elif above is not None:
                 line.joins = not apart_above and _same_style(above[1], line)
             elif previous is not None:
                 line.joins = (
@@ -1333,8 +1512,8 @@ def _read_pdf(content: bytes, name: str) -> Document:
     return Document(title=title or None, sections=_sections(lines, by_page=True))
 
 
-def _word_rows(table: Any) -> list[str]:
-    """A Word table's rows, each a paragraph. Its header rows are those it marks to repeat on each
+def _word_rows(table: Any) -> list[Table]:
+    """A Word table as one paragraph. Its header rows are those it marks to repeat on each
     page; with none marked, its first row, unless the table's style options say it has no header
     row, when every cell holding anything there holds words, as a worksheet's label row does."""
     from docx.oxml.ns import qn
@@ -1547,8 +1726,8 @@ def _open_powerpoint(content: bytes, name: str) -> Any:
         ) from None
 
 
-def _slide_table_rows(table: Any) -> list[str]:
-    """A slide table's rows, each a paragraph; its first row is its header row when the table's
+def _slide_table_rows(table: Any) -> list[Table]:
+    """A slide table as one paragraph; its first row is its header row when the table's
     options mark one (``firstRow``), as a new table's do. A merged cell is read once, spanning
     the columns it covers; a cell a merge covers is not read again."""
     rows: list[_Row] = []
@@ -1687,8 +1866,8 @@ def _read_ecfr(content: bytes, name: str) -> Document:
     headed by its ``HEAD``, and each paragraph that leads with an italic heading after its
     enumeration -- a definition's term, as ``(i) <I>Business day.</I>`` -- a section of its own
     headed by that, so a definition is cited by its term. A paragraph's notes and examples
-    (``HED`` with ``PSPACE``) are paragraphs; a table (``GPOTABLE``'s ``ROW``, or ``TABLE``) is
-    read a row to a paragraph. A division's heading path is the divisions it sits in, and a
+    (``HED`` with ``PSPACE``) are paragraphs; a table (``GPOTABLE``'s rows, or ``TABLE``) is
+    one paragraph. A division's heading path is the divisions it sits in, and a
     definition's is its division's with its enumeration and term."""
     from lxml import etree  # pyright: ignore[reportAttributeAccessIssue]  # lxml ships no stubs for its C module
 
@@ -1735,10 +1914,19 @@ def _read_ecfr(content: bytes, name: str) -> Document:
 
     def walk(element: Any, division_heading: str | None, path: tuple[str, ...]) -> None:
         columns: _Row = []
+        rows: list[_Row] = []  # a GPOTABLE's rows read so far, one paragraph when they end
+
+        def end_rows() -> None:
+            if rows:
+                sections[-1].paragraphs.extend(_table_rows([columns] if columns else [], rows))
+                rows.clear()
+
         for child in element:
             tag = child.tag if isinstance(child.tag, str) else ""
             if not tag or tag in _ECFR_DROPPED or tag == "HEAD":
                 continue
+            if tag != "ROW":
+                end_rows()
             if tag in _ECFR_DIVISIONS:
                 heading = heading_of(child)
                 within = (*path, heading) if heading else path
@@ -1752,12 +1940,14 @@ def _read_ecfr(content: bytes, name: str) -> Document:
             elif tag == "BOXHD":
                 columns = _box_head(child)
             elif tag == "ROW":
-                cells = [_Cell(i, 1, _clean("".join(c.itertext()))) for i, c in enumerate(child)]
-                sections[-1].paragraphs.extend(_table_rows([columns] if columns else [], [cells]))
-            elif _tag(child) == "table" and (rows := _markup_table(child)) is not None:
-                sections[-1].paragraphs.extend(rows)
+                rows.append(
+                    [_Cell(i, 1, _clean("".join(c.itertext()))) for i, c in enumerate(child)]
+                )
+            elif _tag(child) == "table" and (table := _markup_table(child)) is not None:
+                sections[-1].paragraphs.extend(table)
             else:
                 walk(child, division_heading, path)
+        end_rows()
 
     title = heading_of(root)
     top = (title,) if title else ()
