@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 // REQ-1159 (amended 2026-11-27): a command's Query it line, the one tables and relationships draw
-// (QuerySurfaceRow), one link per surface the acting role is served the command on. Choosing one
+// (QueryIt), one link per surface the acting role is served the command on. Choosing one
 // asks for the command's arguments (CommandArgumentsModal), then opens that Explore tab with the
 // call filled in, run there under Explore's role; a command that writes opens without running.
 
@@ -17,7 +17,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { rootKey } from "../../api/metaGraph";
-import { QuerySurfaceRow } from "../relationships/RelationshipQueryLinks";
+import { QueryIt } from "../QueryIt";
 import { useRelationshipSurfaces } from "../relationships/useRelationshipSurfaces";
 import { CommandArgumentsModal } from "./CommandArgumentsModal";
 import type { ArgTable } from "./relationArg";
@@ -59,7 +59,7 @@ export function CommandQueryLinks({
   };
   return (
     <>
-      <QuerySurfaceRow
+      <QueryIt
         surfaces={surfaces}
         onChoose={(surface) => {
           if (call.arguments.length === 0) open(surface, {});

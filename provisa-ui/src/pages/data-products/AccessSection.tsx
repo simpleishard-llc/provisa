@@ -19,10 +19,8 @@ import { useNavigate } from "react-router-dom";
 import { Code, Group, List, Stack, Text } from "@mantine/core";
 import { Braces, Cable, FileJson, Globe, Table as TableIcon } from "lucide-react";
 import { CopyButton } from "../../components/CopyButton";
-import {
-  QueryLinkIcon,
-  RelationshipQueryLinks,
-} from "../../components/relationships/RelationshipQueryLinks";
+import { QueryLinkIcon } from "../../components/QueryIt";
+import { RelationshipQueryLinks } from "../../components/relationships/RelationshipQueryLinks";
 import {
   relationshipQueryRef,
   type RelationshipQueryRef,

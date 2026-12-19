@@ -12,8 +12,8 @@
 // reader's language, with the exact time on hover. This is the one place the UI formats a time;
 // relativeTimeGuard.test.ts fails a screen that formats one by hand.
 
-import { Tooltip } from "@mantine/core";
 import { useTranslation } from "react-i18next";
+import { Tip } from "./Tip";
 import { exactTime, millis, relativeTime, type TimeValue } from "./timeWords";
 
 interface RelativeTimeProps {
@@ -26,7 +26,7 @@ export function RelativeTime({ value, testId }: RelativeTimeProps) {
   const { i18n } = useTranslation();
   const ms = millis(value);
   return (
-    <Tooltip label={exactTime(ms, i18n.language)} withArrow openDelay={300}>
+    <Tip text={exactTime(ms, i18n.language)}>
       <time
         dateTime={typeof value === "string" ? value : new Date(ms).toISOString()}
         data-testid={testId}
@@ -34,6 +34,6 @@ export function RelativeTime({ value, testId }: RelativeTimeProps) {
       >
         {relativeTime(ms, i18n.language)}
       </time>
-    </Tooltip>
+    </Tip>
   );
 }

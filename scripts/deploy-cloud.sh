@@ -964,6 +964,14 @@ CP_HOME="/root/.provisa"
 CP_YML="$CP_HOME/compose-control-plane.yml"
 STORE_CREDENTIALS="$CP_HOME/store-credentials.env"
 
+# Whether node $1's startup script stopped exactly at the stack's start (wait_for_startup stack): its
+# first-launch wrote the control-plane compose, and the start of provisa.service that followed
+# failed. Read on the node, from this boot's journal of the script.
+startup_stopped_at_stack() {
+  NODE="$1" ssh_node "sudo test -s $CP_YML && sudo journalctl -u google-startup-scripts.service -b --no-pager \
+    | grep -q 'Job for provisa.service failed'"
+}
+
 # Writes write_control_plane_compose's output for the node to $1.
 render_control_plane_compose() {
   local fn home="$STAGE/cp-home"
@@ -2341,20 +2349,34 @@ release_create() {
 
 # The new pair's own startup scripts run to their end, then what a release install adds to the
 # release's own stack: the engine images and billing keys in the environment the stack is
-# recreated with, then the private plugin pushed into it.
+# recreated with, then the private plugin pushed into it. The stack is
+# recreated from this checkout's control-plane compose (push_cp_compose), not only the one the
+# release's AppImage wrote, so a compose fix on main reaches a slot without a new AppImage. A node
+# whose startup stopped at its stack's start goes on from there (wait_for_startup stack): the
+# coordinator's run is recorded once its API answers, then the sandbox VM's stack, which reads the
+# coordinator's control DB, is started again and its run recorded once the start succeeds
+# (record_startup_run).
 release_configure() {
   phase_reached configured && return 0
   local address
-  wait_for_startup "$NODE"
-  [ -z "$HAS_SANDBOX" ] || wait_for_startup "$SANDBOX_NODE"
+  wait_for_startup "$NODE" stack
+  [ -z "$HAS_SANDBOX" ] || wait_for_startup "$SANDBOX_NODE" stack
   preflight_plugin
   push_engine_env "$TAG"
   push_commerce_env
+  push_cp_compose
   echo "== recreate: the stack on $NODE"
   ssh_node "sudo systemctl restart provisa" || { echo "recreate: systemctl restart provisa failed on $NODE" >&2; exit 1; }
   address="$(slot_address "$(slot_coordinator_address "$SLOT")")" || exit 1
   open_private_site "$NODE" "$address"
   verify_api
+  ! startup_at_stack "$NODE" || record_startup_run "$NODE"
+  if [ -n "$HAS_SANDBOX" ] && startup_at_stack "$SANDBOX_NODE"; then
+    echo "== start: the stack on $SANDBOX_NODE"
+    NODE="$SANDBOX_NODE" ssh_node "sudo systemctl restart provisa" \
+      || { echo "start: systemctl restart provisa failed on $SANDBOX_NODE" >&2; exit 1; }
+    record_startup_run "$SANDBOX_NODE"
+  fi
   preflight_engine
   stage_commerce_compose running
   preflight_commerce

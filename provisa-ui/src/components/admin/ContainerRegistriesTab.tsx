@@ -306,8 +306,9 @@ export function ContainerRegistriesTab({ title }: { title: string }) {
         itemKey={r.id}
         actions={actionsOf(r)}
         testId={`container-registry-panel-${r.id}`}
-      />
-      <FormRead testId={`container-registry-read-${r.id}`}>{fields(draftOf(r), false)}</FormRead>
+      >
+        <FormRead testId={`container-registry-read-${r.id}`}>{fields(draftOf(r), false)}</FormRead>
+      </PanelRowActions>
     </Stack>
   );
 

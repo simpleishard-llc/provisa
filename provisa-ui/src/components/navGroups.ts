@@ -90,6 +90,8 @@ export interface DropdownItem {
   shortLabelKey?: string;
   // i18n key of the cluster the page stands in, beside the pages next to it with the same one.
   cluster?: string;
+  // REQ-1559: a divider above the entry in its section's list, which starts a new run of pages there.
+  divider?: boolean;
   comingSoon?: boolean;
   // REQ-1412: the surface exists only where the commercial plugin is installed — its router is
   // mounted by that plugin, so an installed Provisa would link to a 404. Resolved from the same
@@ -188,6 +190,7 @@ export const NAV_GROUPS: NavGroup[] = [
       },
       {
         to: "/views",
+        divider: true, // REQ-1559: Sources, Tables and Relations above; Views, Metrics and Commands
         labelKey: "navBar.itemViews",
         shortLabelKey: "navBar.shortViews",
         icon: Layers,
@@ -208,6 +211,7 @@ export const NAV_GROUPS: NavGroup[] = [
       // naming it here hid Lineage from every org role while the endpoint required nothing.
       {
         to: "/lineage",
+        divider: true, // REQ-1559: Lineage stands on its own below Commands.
         labelKey: "navBar.itemLineage",
         shortLabelKey: "navBar.shortLineage",
         icon: GitBranch,

@@ -1,0 +1,22 @@
+{
+  "commandPalette": {
+    "placeholder": "Ga naar een pagina of object, of voer een opdracht uit",
+    "pages": "Pagina's",
+    "commands": "Opdrachten op deze pagina",
+    "objects": "Objecten",
+    "searching": "Namen zoeken…",
+    "failed": "Het zoeken op naam is mislukt: {{message}}",
+    "nothing": "Niets gevonden. Probeer een deel van een naam.",
+    "kind": {
+      "source": "Bron",
+      "table": "Tabel",
+      "view": "View",
+      "term": "Term",
+      "metric": "Metriek",
+      "product": "Dataproduct",
+      "document": "Document",
+      "role": "Rol",
+      "tag": "Tag"
+    }
+  }
+}

@@ -15,12 +15,25 @@
 // beneath it. toolbarGuard fails a PageActions child that is not a PageCommand with a description
 // and a docs target.
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Popover, Stack, Text } from "@mantine/core";
 import { DocsLink } from "./DocsLink";
 import type { DocsTarget } from "./docsTarget";
 import { TIP_MAX_WIDTH, TIP_OPEN_DELAY_MS } from "./Tip";
 import { useStayOpen } from "./useStayOpen";
+import { registerPageCommand } from "./palette/pageCommands";
+
+/** REQ-2277 rule 14: the command, while mounted, is offered by the command palette; running it
+ * there presses its control. Returns the ref of the element holding the control. */
+function usePaletteCommand<T extends HTMLElement>(description: string) {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    const element = ref.current;
+    if (element === null) throw new Error("a PageCommand registers once its element is drawn");
+    return registerPageCommand(description, element);
+  }, [description]);
+  return ref;
+}
 
 export interface PageCommandProps {
   /** What the command does: one plain sentence, translated. */
@@ -36,19 +49,28 @@ export interface PageCommandProps {
 export function PageCommand({ description, docs, children, inMenu = false }: PageCommandProps) {
   if (inMenu) {
     return (
-      <Stack gap={4} maw={TIP_MAX_WIDTH} className="page-command" data-testid="page-command">
-        <div>{children}</div>
-        <Text size="xs" c="dimmed" data-testid="page-command-description">
-          {description}
-        </Text>
-        <DocsLink target={docs} testId="page-command-docs" />
-      </Stack>
+      <InMenu description={description} docs={docs}>
+        {children}
+      </InMenu>
     );
   }
   return (
     <InRow description={description} docs={docs}>
       {children}
     </InRow>
+  );
+}
+
+function InMenu({ description, docs, children }: Omit<PageCommandProps, "inMenu">) {
+  const control = usePaletteCommand<HTMLDivElement>(description);
+  return (
+    <Stack gap={4} maw={TIP_MAX_WIDTH} className="page-command" data-testid="page-command">
+      <div ref={control}>{children}</div>
+      <Text size="xs" c="dimmed" data-testid="page-command-description">
+        {description}
+      </Text>
+      <DocsLink target={docs} testId="page-command-docs" />
+    </Stack>
   );
 }
 
@@ -59,6 +81,7 @@ function menuOpen(row: HTMLElement): boolean {
 
 function InRow({ description, docs, children }: Omit<PageCommandProps, "inMenu">) {
   const { opened, open, closeSoon, set } = useStayOpen();
+  const control = usePaletteCommand<HTMLSpanElement>(description);
   return (
     <Popover
       opened={opened}
@@ -72,6 +95,7 @@ function InRow({ description, docs, children }: Omit<PageCommandProps, "inMenu">
     >
       <Popover.Target>
         <span
+          ref={control}
           className="page-command"
           data-testid="page-command"
           // A pointer crossing the row opens nothing; one that rests on the command does. While the

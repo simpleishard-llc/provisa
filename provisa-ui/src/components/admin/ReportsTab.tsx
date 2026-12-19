@@ -269,17 +269,15 @@ export function ReportsTab({ title }: { title: string }) {
         testId="reports-split"
         storageKey="provisa.reportsTab.detailWidth"
         title={addOpen ? t("reportsTab.addTitle") : selected !== null ? nameOf(selected) : ""}
-        onClose={() => {
-          setAddOpen(false);
-          detail.close();
-        }}
+        // REQ-2277 rule 11: dismissing the panel collapses it and keeps the report; only a deleted
+        // report closes it.
+        onDeleted={() => detail.close()}
         closeOnEscape={!addOpen}
         labels={{
           panel: t("reportsTab.panelLabel"),
           resize: t("tablesPage.resizeDetail"),
           expand: t("tablesPage.expandDetail"),
           restore: t("tablesPage.restoreDetail"),
-          close: t("tablesPage.closeDetail"),
           backToList: t("tablesPage.backToList"),
         }}
         list={
@@ -319,8 +317,7 @@ export function ReportsTab({ title }: { title: string }) {
                   selected={!addOpen && report.tableName === detail.id}
                   onClick={() => {
                     setAddOpen(false);
-                    if (detail.id === report.tableName) detail.close();
-                    else detail.open(report.tableName);
+                    detail.open(report.tableName);
                   }}
                 >
                   <Table.Td>{nameOf(report)}</Table.Td>
