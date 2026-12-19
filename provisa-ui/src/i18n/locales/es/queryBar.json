@@ -2,7 +2,7 @@
   "queryBar": {
     "autoImputeOn": "La inferencia automática de relaciones está activada. Haga clic para desactivarla.",
     "autoImputeOff": "Imputar automáticamente relaciones entre nodos visibles",
-    "run": "Ejecutar consulta (⌘↵)",
+    "run": "Ejecutar consulta ({{keys}})",
     "clear": "Borrar consulta",
     "placeholderCypher": "Elija una etiqueta en la barra lateral o escriba una consulta Cypher",
     "placeholderSparql": "Elija una clase en la barra lateral o escriba una consulta SPARQL"

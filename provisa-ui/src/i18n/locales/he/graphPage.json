@@ -2,6 +2,6 @@
   "graphPage": {
     "emptyStateHint": "הריצו שאילתת Cypher כדי לחקור את הגרף",
     "emptyStateHintSparql": "הריצו שאילתת SPARQL כדי לחקור את הגרף",
-    "emptyStateShortcut": "⌘↵ להרצה"
+    "emptyStateShortcut": "{{keys}} להרצה"
   }
 }
