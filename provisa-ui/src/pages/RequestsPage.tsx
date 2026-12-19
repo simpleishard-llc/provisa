@@ -49,6 +49,7 @@ import { Tip } from "../components/Tip";
 import { useAuth } from "../context/AuthContext";
 import { RequestDeliverySetting } from "../components/admin/RequestDeliverySetting";
 
+import { RelativeTime } from "../components/RelativeTime";
 import { narrowerRoleOfRequest, ROLE_TOO_BROAD, type Breadth } from "../api/accessRequests";
 import { narrowerTarget, type AccessTarget } from "../components/requests/accessTarget";
 import { DeclineReason } from "../components/requests/DeclineReason";
@@ -668,8 +669,8 @@ export function RequestsPage() {
                           <Table.Td>{row.id}</Table.Td>
                           <Table.Td>{row.request_type}</Table.Td>
                           <Table.Td>{row.requested_by ?? t("requestsPage.none")}</Table.Td>
-                          <Table.Td style={{ whiteSpace: "nowrap" }}>
-                            {new Date(row.created_at).toLocaleString()}
+                          <Table.Td>
+                            <RelativeTime value={row.created_at} />
                           </Table.Td>
                           <Table.Td>
                             {row.approvals.length} / {row.required_approvals}
