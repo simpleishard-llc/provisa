@@ -7,20 +7,32 @@ Nothing here is deployed yet. Stripe still points at cloud until the maintainer 
 
 ## Flow
 
-The Worker has two halves. The `fetch` handler only checks and queues, so Stripe gets its answer in milliseconds
+The Worker has two halves. The `fetch` handler only checks, filters and queues, so Stripe gets its answer in milliseconds
 whatever state cloud is in. The `queue` handler does the slow part: it wakes cloud when needed and delivers each
 event, retrying for hours if it must. In order:
 
 1. Stripe POSTs an event to `https://hooks.provisa.dev/stripe`.
 2. The Worker reads `livemode` from the body and checks `Stripe-Signature` with the matching endpoint secret.
    The check allows 300 s of clock skew either way. Any failure gets a 400 and nothing is queued.
-3. The Worker puts the raw body on the `provisa-stripe-events` queue and answers 200. If the queue send fails,
+3. The Worker drops a verified event that is not Provisa's, answers 200 and queues nothing (`src/filter.ts`,
+   REQ-2424). The main Stripe account also sells AskAmerica, and Stripe sends every event of an enabled type to
+   every endpoint on the account, so without this AskAmerica's events would wake cloud. An event is forwarded only
+   when both hold:
+   - its type is one cloud acts on: `customer.subscription.created`, `.updated` or `.deleted` (the commerce
+     plugin's `_SUBSCRIPTION_EVENTS`). Any other type is answered `{"received": true, "ignored": "event_type"}`;
+   - an item of its subscription carries a Provisa price: the price's `lookup_key` or `metadata.provisa_key`, or
+     its expanded product's `metadata.provisa_key`, starts with `provisa_` (the keys `stripe_setup.py` gives).
+     Otherwise the answer is `{"received": true, "ignored": "foreign_price"}`.
+
+   Each dropped event logs one JSON line, `{"message": "stripe-hooks: dropped", "reason", "event_id",
+   "event_type", "livemode"}`, never the payload. Count them in Workers Logs by `reason`.
+4. The Worker puts the raw body on the `provisa-stripe-events` queue and answers 200. If the queue send fails,
    Stripe gets a 500 and delivers again.
-4. The queue consumer calls the front door's `GET /status`. When cloud is not `all_up`, it calls `POST /wake`
+5. The queue consumer calls the front door's `GET /status`. When cloud is not `all_up`, it calls `POST /wake`
    and polls `/status` every `WAKE_POLL_SECONDS` for up to `WAKE_WAIT_SECONDS`.
-5. When cloud is up, the consumer POSTs the raw body to `CLOUD_WEBHOOK_URL`. It signs the body in Stripe's header
+6. When cloud is up, the consumer POSTs the raw body to `CLOUD_WEBHOOK_URL`. It signs the body in Stripe's header
    format (`t=<now>,v1=<hmac>`) with `FORWARD_SIGNING_SECRET`.
-6. What happens next depends on cloud's answer:
+7. What happens next depends on cloud's answer:
    - 2xx: the message is acknowledged.
    - 5xx, a connection error, or cloud not up: the message is retried after `RETRY_BASE_SECONDS` × 2^(attempt−1),
      capped at `RETRY_MAX_SECONDS`.

@@ -8,10 +8,12 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// POST /stripe: verify the delivery, put it on the queue, answer 200. Nothing here waits on cloud,
-// so Stripe gets its answer in milliseconds whether cloud is up, waking or suspended.
+// POST /stripe: verify the delivery, drop it if it is not Provisa's (filter.ts), else put it on the
+// queue, and answer 200. Nothing here waits on cloud, so Stripe gets its answer in milliseconds
+// whether cloud is up, waking or suspended.
 
 import { type Env, type QueuedEvent, required, requiredInt } from './env';
+import { classify } from './filter';
 import { verifyStripeSignature } from './signature';
 
 function reply(status: number, body: Record<string, unknown>): Response {
@@ -27,7 +29,7 @@ export async function receive(request: Request, env: Env): Promise<Response> {
   if (request.method !== 'POST') return reply(405, { error: 'method_not_allowed' });
 
   const body = await request.text();
-  let event: { id?: unknown; type?: unknown; livemode?: unknown };
+  let event: { id?: unknown; type?: unknown; livemode?: unknown; data?: unknown };
   try {
     event = JSON.parse(body);
   } catch {
@@ -49,6 +51,22 @@ export async function receive(request: Request, env: Env): Promise<Response> {
     requiredInt(env, 'SIGNATURE_TOLERANCE_SECONDS'),
   );
   if (check !== 'ok') return reply(400, { error: `signature_${check}` });
+
+  // Checked only after the signature, so an unverified body never earns a 200.
+  const verdict = classify(event);
+  if (!verdict.forward) {
+    // One line per dropped event, never the payload: Workers Logs counts them by reason.
+    console.log(
+      JSON.stringify({
+        message: 'stripe-hooks: dropped',
+        reason: verdict.reason,
+        event_id: event.id,
+        event_type: event.type,
+        livemode: event.livemode,
+      }),
+    );
+    return reply(200, { received: true, ignored: verdict.reason });
+  }
 
   const queued: QueuedEvent = {
     payload: body,
