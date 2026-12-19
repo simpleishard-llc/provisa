@@ -257,6 +257,16 @@ def test_cpu_ms_a_request() -> None:
     assert ma.cpu_ms_a_request(cpu, 0) is None
 
 
+def test_added_parts_take_out_each_parts_baseline() -> None:
+    # idle, Trino's JVM used 0.5 CPU s a second and Provisa none; a 2 s step sent 100 requests
+    step = {"engine": 1.2, "provisa": 0.3}
+    idle = {"engine": 5.0, "provisa": 0.0}
+    got = ma.added_parts_ms(step, 2.0, idle, 10.0, 100)
+    assert got == pytest.approx({"engine": 2.0, "provisa": 3.0})
+    assert ma.added_cpu_ms(step, 2.0, idle, 10.0, 100) == pytest.approx(5.0)
+    assert ma.added_parts_ms(step, 2.0, idle, 10.0, 0) is None
+
+
 def test_added_cpu_takes_out_the_load_alone() -> None:
     # the load alone used 2 CPU s a second; a 10 s step used 25 s and sent 1,000 requests
     step = {"engine": 20.0, "provisa": 5.0}
@@ -291,7 +301,8 @@ def _step(arm: str, read: str, clients: int, loaded: bool, round_: int, base: fl
         "cpu_s": {"engine": 0.01, "provisa": 0.02, tq.SALES: 0.03, tq.SUPPLY: 0.0},
         "harness_busy": 0.2,
         "load": {"queries": 1, "errors": 0, "per_s": 0.3, "median_s": 3.0} if loaded else None,
-        "added_cpu_ms": 0.5 if loaded else None,
+        "added_cpu_ms": 0.5 if loaded else 0.25,
+        "added_parts_ms": {"engine": 0.1, "provisa": 0.15, tq.SALES: 0.0, tq.SUPPLY: 0.0},
         **ma.step_figures(took, 100.0),
     }
 
@@ -345,6 +356,20 @@ def test_interference_is_loaded_less_quiet() -> None:
     assert m is not None
     assert m.point == pytest.approx(4.0)
     assert m.verdict == "behind"
+
+
+def test_quiet_cpu_is_over_idle() -> None:
+    c = ma.cell(_result(), "trino", "S1", 1, loaded=False)
+    assert c is not None
+    assert c["added_cpu_ms"] == pytest.approx(0.25)
+    assert c["parts_ms"]["engine"] == pytest.approx(0.1)
+    row = next(
+        line
+        for line in ma.tables(_result())
+        if line.startswith(f"| {ma.ARM_LABEL['trino']} | S1 | 1 | 1.24")
+    )
+    # the quiet CPU column is the CPU over idle, the loaded one over the load alone
+    assert "| 0.25 | 0.50 |" in row
 
 
 def test_tables_report_every_arm() -> None:

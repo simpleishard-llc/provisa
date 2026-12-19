@@ -56,8 +56,9 @@ The run, for one scale factor. Everything before the timing is staging, never ti
 
 What is reported, per arm and client count: the small read's p50 and p95 quiet and beside the load
 (medians over rounds), loaded less quiet with its 95% interval and verdict (margin.py), and the CPU
-a request: quiet, every part's CPU over the step by the requests sent; beside the load, the step's
-CPU less what the load alone used over as long, by the requests sent. The load's own queries a
+a request: every part's CPU over the step less what it used over as long in a baseline window, by
+the requests sent; quiet, the baseline is the group's idle window (``--idle-s``, before its quiet
+steps: Trino's JVM uses CPU with no query), beside the load it is the load-alone window. The load's own queries a
 second, alone and beside each arm, show what the small reads cost it. These results are internal
 analysis until the maintainer publishes them (``INTERNAL``).
 
@@ -144,6 +145,9 @@ WINDOW_S = 8.0
 LOAD_CLIENTS = 4
 LOAD_WARM_S = 20.0
 LOAD_WINDOW_S = 30.0
+#: The idle window before a group's quiet steps: what each part uses with no request (Trino's JVM
+#: is never idle), taken out of each quiet step's CPU.
+IDLE_S = 10.0
 SEED = 2396
 #: The timed requests each client sends at the least, however long the window.
 LEAST_TIMED = 3
@@ -373,19 +377,33 @@ def cpu_ms_a_request(cpu_s: Mapping[str, float], sent: int) -> float | None:
     return cpu_total(cpu_s) * 1000 / sent if sent else None
 
 
+def added_parts_ms(
+    step_cpu: Mapping[str, float],
+    step_wall_s: float,
+    base_cpu: Mapping[str, float],
+    base_wall_s: float,
+    sent: int,
+) -> dict[str, float] | None:
+    """Each part's CPU ms a request over a baseline: the step's CPU less what the part used over as
+    long in the baseline window (idle for a quiet step, the load alone for a loaded one), by the
+    requests sent."""
+    if not sent:
+        return None
+    return {
+        k: (v - base_cpu[k] * step_wall_s / base_wall_s) * 1000 / sent for k, v in step_cpu.items()
+    }
+
+
 def added_cpu_ms(
     step_cpu: Mapping[str, float],
     step_wall_s: float,
-    alone_cpu: Mapping[str, float],
-    alone_wall_s: float,
+    base_cpu: Mapping[str, float],
+    base_wall_s: float,
     sent: int,
 ) -> float | None:
-    """The CPU ms a request beside the load: the step's CPU less what the load alone used over as
-    long, by the requests sent."""
-    if not sent:
-        return None
-    extra = cpu_total(step_cpu) - cpu_total(alone_cpu) * step_wall_s / alone_wall_s
-    return extra * 1000 / sent
+    """Every part's CPU ms a request over the baseline (``added_parts_ms``), summed."""
+    parts = added_parts_ms(step_cpu, step_wall_s, base_cpu, base_wall_s, sent)
+    return None if parts is None else sum(parts.values())
 
 
 # --------------------------------------------------------------------------------------------
@@ -426,7 +444,7 @@ def cell(
         "cpu_ms": _median(cpu_ms_a_request(s["cpu_s"], s["sent"]) for s in steps),
         "added_cpu_ms": _median(s.get("added_cpu_ms") for s in steps),
         "parts_ms": {
-            k: statistics.median(s["cpu_s"][k] * 1000 / s["sent"] for s in steps if s["sent"])
+            k: _median(s["added_parts_ms"][k] for s in steps if s.get("added_parts_ms"))
             for k in steps[0]["cpu_s"]
         },
         "harness_busy": max(s["harness_busy"] for s in steps),
@@ -499,8 +517,9 @@ def tables(result: Mapping[str, Any]) -> list[str]:
         "",
         "Medians over rounds, ms. Loaded less quiet is the difference of p50 with its 95% "
         "interval; behind means the load slowed the read. CPU a request is every part's CPU "
-        "(engine, Provisa, both sources) by the requests sent; beside the load, the step's CPU less "
-        "what the load alone used over as long.",
+        "(engine, Provisa, both sources) over a baseline, by the requests sent: quiet, the step's "
+        "CPU less what each part used idle over as long; beside the load, less what it used under "
+        "the load alone.",
         "",
         "| Product | Read | Clients | Quiet p50 | Quiet p95 | Loaded p50 | Loaded p95 | "
         "Loaded less quiet p50 [95%] | CPU ms a request, quiet | CPU ms a request, loaded | "
@@ -524,11 +543,11 @@ def tables(result: Mapping[str, Any]) -> list[str]:
                 f"| {ARM_LABEL[arm.name]} | {arm.read} | {clients} | "
                 f"{_ms(q and q['p50_ms'])} | {_ms(q and q['p95_ms'])} | "
                 f"{_ms(ld and ld['p50_ms'])} | {_ms(ld and ld['p95_ms'])} | {diff} | "
-                f"{_ms(q and q['cpu_ms'])} | {_ms(ld and ld['added_cpu_ms'])} | {errors} |"
+                f"{_ms(q and q['added_cpu_ms'])} | {_ms(ld and ld['added_cpu_ms'])} | {errors} |"
             )
     out += [
         "",
-        "### CPU a request by part, quiet (ms)",
+        "### CPU a request by part, quiet, over idle (ms)",
         "",
         "| Product | Read | Clients | Engine | Provisa | sales | supply | Clients' cores busy |",
         "|---|---|---|---|---|---|---|---|",
@@ -1019,9 +1038,20 @@ def play_group(
         )
         return s
 
+    cpu_before = stack.cpu_seconds(engine)
+    i0 = time.time()
+    time.sleep(args.idle_s)
+    i1 = time.time()
+    idle_cpu = cpu_used(cpu_before, stack.cpu_seconds(engine))
+    result["idle"].append({"group": group, "round": round_, "wall_s": i1 - i0, "cpu_s": idle_cpu})
     for clients in args.clients:
         for arm in arms:
-            result["steps"].append(step(arm, clients, False))
+            s = step(arm, clients, False)
+            s["added_parts_ms"] = added_parts_ms(
+                s["cpu_s"], s["wall_s"], idle_cpu, i1 - i0, s["sent"]
+            )
+            s["added_cpu_ms"] = added_cpu_ms(s["cpu_s"], s["wall_s"], idle_cpu, i1 - i0, s["sent"])
+            result["steps"].append(s)
     save()
     texts = {n: load_text(n, prefix_of(group, names), args.scale) for n in load_numbers}
     load = Load(where[group], texts, args.load_clients, args.seed, round_)
@@ -1047,6 +1077,7 @@ def play_group(
     result["load_alone"].append(alone)
     for s in loaded_steps:
         s["load"] = load_window(samples, s["began_at"], s["ended_at"])
+        s["added_parts_ms"] = added_parts_ms(s["cpu_s"], s["wall_s"], alone_cpu, t1 - t0, s["sent"])
         s["added_cpu_ms"] = added_cpu_ms(s["cpu_s"], s["wall_s"], alone_cpu, t1 - t0, s["sent"])
     result["steps"] += loaded_steps
     result["load_samples"].append({"group": group, "round": round_, "samples": samples})
@@ -1076,6 +1107,7 @@ def run_all(args: argparse.Namespace) -> int:
                 "load_clients": args.load_clients,
                 "load_warm_s": args.load_warm_s,
                 "load_window_s": args.load_window_s,
+                "idle_s": args.idle_s,
                 "load_queries": [tq.label(n) for n in LOAD_QUERIES],
                 "reads": {k: source_text(v) for k, v in READS.items()},
                 "engine_mem": args.engine_mem,
@@ -1087,6 +1119,7 @@ def run_all(args: argparse.Namespace) -> int:
             "load": loaded,
             "staging": {"stack_up_s": stack.up_s, "server_start_s": {}},
             "steps": [],
+            "idle": [],
             "load_alone": [],
             "load_samples": [],
         }
@@ -1145,6 +1178,7 @@ def main() -> int:
     run.add_argument("--load-clients", type=int, default=LOAD_CLIENTS)
     run.add_argument("--load-warm-s", type=float, default=LOAD_WARM_S)
     run.add_argument("--load-window-s", type=float, default=LOAD_WINDOW_S)
+    run.add_argument("--idle-s", type=float, default=IDLE_S)
     run.add_argument("--seed", type=int, default=SEED)
     # engine_bench.Stack's: the request timeout of both Provisa servers
     run.add_argument("--timeout-s", type=float, default=LOAD_TIMEOUT_S)
