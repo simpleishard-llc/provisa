@@ -184,8 +184,11 @@ def test_control_db_is_synced_after_every_push_and_just_before_the_one_restart(t
     assert pushes and max(pushes) < at, steps
 
 
-def _push(tmp_path: Path, node_sha: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-    """push_control_db against a node whose file hashes to ``node_sha``; what it ran there."""
+def _push(
+    tmp_path: Path, node_sha: str, moved: str = "yes"
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """push_control_db against a node whose file hashes to ``node_sha`` and whose control DB is on
+    its disk or not (``moved``, REQ-2421); what it ran there."""
     log = tmp_path / "ssh.log"
     log.touch()
     stage = tmp_path / "stage"
@@ -198,11 +201,15 @@ NODE=provisa-saas-coordinator
 ENV_FILE=/root/.provisa/provisa.env
 CONTROL_DB_TEMPLATE={_assignment("CONTROL_DB_TEMPLATE")}
 CONTROL_DB_YML={_assignment("CONTROL_DB_YML")}
+CONTROL_DB_DATA={_assignment("CONTROL_DB_DATA")}
 PROVISA_BIN={_assignment("PROVISA_BIN")}
 node_vpc_address() {{ echo {_ADDRESS}; }}
 ssh_node() {{
   printf 'ssh %s\\n' "$1" >> {log}
-  case "$1" in *shasum*) [ -z "{node_sha}" ] || echo "{node_sha}  file" ;; esac
+  case "$1" in
+    *shasum*) [ -z "{node_sha}" ] || echo "{node_sha}  file" ;;
+    *PG_VERSION*) echo "{moved}" ;;
+  esac
 }}
 scp_node() {{ echo "scp $1 $2" >> {log}; }}
 {_function("render_control_db_compose")}
@@ -265,3 +272,28 @@ def test_an_unreadable_node_file_aborts(tmp_path):
     assert done.returncode != 0
     assert "cannot read" in done.stderr
     assert not _recreates(lines)
+
+
+def test_a_node_whose_control_db_is_not_on_its_disk_is_refused(tmp_path):
+    """REQ-2421: the template keeps the data on the control DB's disk; a node not moved there yet
+    is never given a compose that would start control-db empty."""
+    done, lines = _push(tmp_path, "0" * 64, moved="no")
+    assert done.returncode != 0
+    assert "run scripts/move-control-db.sh move first" in done.stderr
+    assert "/var/lib/provisa-control-db/pgdata holds no database" in done.stderr
+    assert not [line for line in lines if line.startswith("scp ")]
+    assert not _recreates(lines)
+
+
+def test_an_unanswered_disk_check_aborts(tmp_path):
+    done, lines = _push(tmp_path, "0" * 64, moved="")
+    assert done.returncode != 0
+    assert "cannot tell whether /var/lib/provisa-control-db/pgdata" in done.stderr
+    assert not [line for line in lines if line.startswith("scp ")]
+    assert not _recreates(lines)
+
+
+def test_an_unchanged_file_needs_no_disk_check(tmp_path):
+    done, lines = _push(tmp_path, _want_sha(tmp_path), moved="")
+    assert done.returncode == 0, done.stderr
+    assert not [line for line in lines if "PG_VERSION" in line]

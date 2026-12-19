@@ -47,14 +47,19 @@ def _kept(sql: str) -> tuple[str, str]:
 
 
 def _timed(texts: list[str]) -> list[float]:
+    """The CPU time this thread spends hiding each text: the work done, not the wall clock, which
+    counts the time other workers and processes on a loaded runner take from it (Unit run
+    50422645674 measured 0.80, 2.47 and 4.18 s for SET texts of 50, 100 and 200 kB whose hiding
+    takes 0.35, 0.71 and 1.43 s on a quiet machine). A first, short text compiles the patterns, so the first measured text pays no setup."""
     took = []
+    _kept(texts[0][:1_000])
     gc.collect()
     gc.freeze()
     try:
         for text in texts:
-            start = time.perf_counter()
+            start = time.thread_time()
             _kept(text)
-            took.append(time.perf_counter() - start)
+            took.append(time.thread_time() - start)
     finally:
         gc.unfreeze()
     return took

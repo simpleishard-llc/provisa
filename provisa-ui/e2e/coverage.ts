@@ -86,9 +86,24 @@ const UI_BACKEND_PREFIXES = ["/admin", "/auth/", "/data", "/health", "/query", "
  * `continue`: answersTo (response-body.ts) reads /data/sql answers through a context route that must
  * fetch the rewritten URL; `continue` would end the route chain before it. */
 export async function routeUiToTrinoBackend(page: Page): Promise<void> {
+  await routeUiTo(page, TRINO_BACKEND_URL);
+}
+
+// The backend booted as a fresh install (playwright.config.ts E2E_FRESH_API_PORT): domains off,
+// nothing registered. The setup-effort bench's admin-UI path runs on it (REQ-2396, REQ-2400).
+export const FRESH_BACKEND_PORT = process.env.PROVISA_E2E_FRESH_API_PORT ?? "8980";
+export const FRESH_BACKEND_URL = `http://localhost:${FRESH_BACKEND_PORT}`;
+
+/** Send every API call the UI makes to the fresh-install backend, as routeUiToTrinoBackend does
+ * for the Trino one. */
+export async function routeUiToFreshBackend(page: Page): Promise<void> {
+  await routeUiTo(page, FRESH_BACKEND_URL);
+}
+
+async function routeUiTo(page: Page, backendUrl: string): Promise<void> {
   for (const prefix of UI_BACKEND_PREFIXES) {
     await page.route(`${UI_URL}${prefix}**`, (route) => {
-      route.fallback({ url: route.request().url().replace(UI_URL, TRINO_BACKEND_URL) });
+      route.fallback({ url: route.request().url().replace(UI_URL, backendUrl) });
     });
   }
 }

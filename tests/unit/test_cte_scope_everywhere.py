@@ -257,7 +257,7 @@ def test_a_regions_view_reads_the_table_its_cte_is_named_for(monkeypatch):
     ops._views.cache_clear()
     ops._sides.cache_clear()
     try:
-        assert ops._views()["recent"] == (ddl, seen)
+        assert ops._views()["recent"][:2] == (ddl, seen)
         at = {side: (side, "s") for side in (ops.MODEL, ops.RECORD, ops.STATE)}
         read = ops.engine_view_tree("recent", catalogs=at)
         assert sorted((t.catalog, t.db, t.name) for t in read.find_all(exp.Table)) == [

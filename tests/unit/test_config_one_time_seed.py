@@ -1446,3 +1446,67 @@ async def _seed_rebuild_and_round_trip(db: Database, raw: dict, new_plane: Any) 
         if declared.get(section) is not None
     ]
     assert not lost, "the export against the file:\n" + "\n".join(lost)
+
+
+def _a_view_and_its_concept_s_property(*, view_first: bool) -> dict:
+    """A keyed view of the concept "country" (view_countries, keyed on its code) and a table
+    holding a non-key column of that name (world_cups.country), with a curated term "country":
+    the worldcup demo's view and its source columns. ``view_first``: the view is listed before
+    the table, as an export lists a store's tables (the derived source sorts first)."""
+    view = {
+        **_view("view_countries", 'SELECT code, country FROM "sales"."world_cups"'),
+        "columns": [
+            {
+                "name": "code",
+                "data_type": "varchar",
+                "is_primary_key": True,
+                "visible_to": ["seller"],
+            },
+            {"name": "country", "data_type": "varchar", "visible_to": ["seller"]},
+        ],
+    }
+    table = _table(
+        "world_cups",
+        columns=[
+            {
+                "name": "year",
+                "data_type": "integer",
+                "is_primary_key": True,
+                "visible_to": ["seller"],
+            },
+            {"name": "country", "data_type": "varchar", "visible_to": ["seller"]},
+        ],
+    )
+    return _raw(
+        tables=[view, table] if view_first else [table, view],
+        glossary_terms=[
+            {"name": "country", "definition": "A nation.", "domains": ["sales"]},
+        ],
+    )
+
+
+async def _classes(db: Database) -> dict[str, str | None]:
+    """Each registered table's class term, by name."""
+    terms = dict(await _rows(db, "glossary_terms", "id", "name"))
+    return {
+        table: terms.get(term)
+        for table, term in await _rows(db, "registered_tables", "table_name", "class_term_id")
+    }
+
+
+async def test_a_view_s_class_is_the_same_whatever_order_a_load_lists_it_in(db, new_plane):
+    """A model is the same after every load (REQ-1919, REQ-2222): a seed that lists a keyed view
+    after the table holding a non-key column of its concept and a load that lists the view first
+    -- an export applied to an empty store -- give the view the same class. REQ-2141: a keyed
+    table whose concept is already a Property with non-key refs gets no proposal, and a view
+    registered before its source is settled as if registered after it, so neither load grounds
+    view_countries in "country", and world_cups.country is a ref of "country"."""
+    await _boot(db, _a_view_and_its_concept_s_property(view_first=False))
+    fresh = await new_plane()
+    async with fresh.acquire() as conn:
+        await seed_config(
+            parse_config_dict(_a_view_and_its_concept_s_property(view_first=True)), conn
+        )
+    assert (await _classes(db))["view_countries"] is None
+    assert await _classes(fresh) == await _classes(db)
+    _assert_same("the view listed first", _given(await _model(db)), _given(await _model(fresh)))

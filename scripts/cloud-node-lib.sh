@@ -433,6 +433,135 @@ OVERLAY_EXT="/root/.provisa/extensions/overlay/docker-compose.overlay.yml"
 # The systemd EnvironmentFile first-launch.sh writes; the containers' environment comes from it.
 ENV_FILE="/root/.provisa/provisa.env"
 
+# The control-db extension compose, rendered from terraform's template (render_control_db_compose)
+# and written on the coordinator by control_db_setup (terraform/gcp-saas/main.tf).
+CONTROL_DB_TEMPLATE="terraform/gcp-saas/control-db.compose.yml.tftpl"
+CONTROL_DB_YML="/root/.provisa/extensions/control-db/docker-compose.control-db.yml"
+# REQ-2421: control-db's data directory, on its own disk (terraform/gcp-saas/control-db-mount.sh
+# mounts it); the template names it.
+CONTROL_DB_DATA="/var/lib/provisa-control-db/pgdata"
+# provisa.service's ExecStart (first-launch.sh install_systemd: LOCAL_BIN/provisa, run as root).
+PROVISA_BIN="/root/.local/bin/provisa"
+
+node_vpc_address() {
+  remote_retry "describe $NODE" gcloud compute instances describe "$NODE" --zone "$ZONE" --project "$PROJECT" \
+    --format='value(networkInterfaces[0].networkIP)'
+}
+
+# Writes the control-db compose for $NODE to $1, as terraform's templatefile renders it: the one
+# variable is coordinator_internal's address, which terraform makes the coordinator's network_ip,
+# so it is read from the instance.
+render_control_db_compose() {
+  local address
+  address="$(node_vpc_address)"
+  [ -n "$address" ] || { echo "cannot read $NODE's VPC address" >&2; exit 1; }
+  sed -e "s|\${coordinator_internal_address}|$address|g" -e 's|\$\${|${|g' \
+    "$REPO/$CONTROL_DB_TEMPLATE" > "$1"
+  grep -q '^  control-db:' "$1" \
+    || { echo "cannot render the control-db compose from $CONTROL_DB_TEMPLATE" >&2; exit 1; }
+}
+
+# Recreates control-db alone on $NODE and returns once it is healthy (compose --wait, whose
+# healthcheck is pg_isready), under provisa.service's own environment and compose files
+# (scripts/provisa sourced, as `provisa start` builds them).
+recreate_control_db() {
+  echo "== control-db: recreating ($NODE)"
+  # shellcheck disable=SC2016  # $(get_compose) and $COMPOSE_FILES expand on the node, from scripts/provisa
+  ssh_node "sudo systemd-run --quiet --pipe --wait --collect -p User=root -p EnvironmentFile=-$ENV_FILE -p \"Environment=\$(systemctl show provisa -p Environment --value)\" /bin/bash -c '. $PROVISA_BIN help >/dev/null && \$(get_compose) \$COMPOSE_FILES up -d --no-deps --wait control-db'"
+  echo "== control-db: healthy ($NODE)"
+}
+
+# ── The control DB's disk across a blue/green release (REQ-2421) ─────────────────────────────
+# terraform/gcp-saas/main.tf google_compute_disk.control_db, attached to the coordinator under
+# CONTROL_DB_DEVICE, the name control-db-mount.sh mounts by. A blue/green release:
+#   1. control_db_test_copy NEW: a snapshot of the disk, a disk made from it, attached to the new
+#      coordinator NEW under the same device name; NEW is tested on the rows as of the snapshot.
+#   2. control_db_cutover OLD NEW COPY: OLD and NEW stop, the disk moves from OLD to NEW in COPY's
+#      place, NEW starts on it; COPY and its snapshot are deleted and read back.
+#   3. control_db_swap_back NEW OLD, within the rollback window: the disk moves back to OLD, with
+#      every write NEW made since the cutover.
+CONTROL_DB_DISK="${CONTROL_DB_DISK:-provisa-saas-control-db}"
+CONTROL_DB_DEVICE="provisa-control-db"
+# terraform's type for the disk; a copy made from its snapshot is the same kind of disk.
+CONTROL_DB_DISK_TYPE="pd-balanced"
+# Snapshots are kept in the disk's region (a regional snapshot bills less than a multi-region one).
+CONTROL_DB_SNAPSHOT_REGION="${ZONE%-*}"
+
+# gcloud compute $@ in $ZONE, retried only when the call never reached GCE.
+gce_zonal() {
+  remote_retry "gcloud compute $1 $2" gcloud compute "$@" --zone "$ZONE" --project "$PROJECT"
+}
+
+# Fails unless the GCE resource $2 of kind $1 (disks, snapshots; any further arguments go to the
+# describe) is gone ("was not found"); any other failure is no answer and fails too.
+require_gone() {
+  local kind="$1" name="$2" errfile
+  shift 2
+  errfile="$(mktemp)"
+  if remote_retry "describe $kind $name" gcloud compute "$kind" describe "$name" "$@" --project "$PROJECT" \
+    --format='value(name)' >/dev/null 2>"$errfile"; then
+    rm -f "$errfile"
+    echo "$kind $name is still there after its delete" >&2
+    exit 1
+  fi
+  if grep -q 'was not found' "$errfile"; then
+    rm -f "$errfile"
+    return 0
+  fi
+  echo "cannot tell whether $kind $name is gone:" >&2
+  cat "$errfile" >&2
+  rm -f "$errfile"
+  exit 1
+}
+
+# Prints the name of the copy attached to the new coordinator $1. The snapshot is crash-consistent
+# while the old coordinator writes, which PostgreSQL recovers from as from a power loss.
+control_db_test_copy() {
+  local new="$1" stamp snapshot copy
+  stamp="$(date -u +%Y%m%d%H%M%S)"
+  snapshot="$CONTROL_DB_DISK-$stamp"
+  copy="$CONTROL_DB_DISK-test-$stamp"
+  echo "== control DB disk: snapshot $snapshot" >&2
+  gce_zonal disks snapshot "$CONTROL_DB_DISK" --snapshot-names "$snapshot" \
+    --storage-location "$CONTROL_DB_SNAPSHOT_REGION" >&2
+  echo "== control DB disk: test copy $copy, attached to $new" >&2
+  gce_zonal disks create "$copy" --source-snapshot "$snapshot" --type "$CONTROL_DB_DISK_TYPE" \
+    --labels project=provisa,deployment=saas >&2
+  gce_zonal instances attach-disk "$new" --disk "$copy" --device-name "$CONTROL_DB_DEVICE" >&2
+  printf '%s\n' "$copy"
+}
+
+# The disk moves from the old coordinator $1 to the new one $2, in place of its test copy $3.
+control_db_cutover() {
+  local old="$1" new="$2" copy="$3" snapshot
+  case "$copy" in
+    "$CONTROL_DB_DISK"-test-*) snapshot="$CONTROL_DB_DISK-${copy#"$CONTROL_DB_DISK"-test-}" ;;
+    *) echo "$copy is not a test copy of $CONTROL_DB_DISK" >&2; exit 1 ;;
+  esac
+  echo "== control DB disk: cutover $old -> $new"
+  gce_zonal instances stop "$new"
+  gce_zonal instances stop "$old"
+  gce_zonal instances detach-disk "$old" --disk "$CONTROL_DB_DISK"
+  gce_zonal instances detach-disk "$new" --disk "$copy"
+  gce_zonal instances attach-disk "$new" --disk "$CONTROL_DB_DISK" --device-name "$CONTROL_DB_DEVICE"
+  gce_zonal instances start "$new"
+  echo "== control DB disk: deleting the test copy $copy and its snapshot $snapshot"
+  gce_zonal disks delete "$copy" --quiet
+  remote_retry "delete snapshot $snapshot" gcloud compute snapshots delete "$snapshot" --project "$PROJECT" --quiet
+  require_gone disks "$copy" --zone "$ZONE"
+  require_gone snapshots "$snapshot"
+}
+
+# Rollback: the disk moves from the new coordinator $1 back to the old one $2.
+control_db_swap_back() {
+  local new="$1" old="$2"
+  echo "== control DB disk: back $new -> $old"
+  gce_zonal instances stop "$new"
+  gce_zonal instances detach-disk "$new" --disk "$CONTROL_DB_DISK"
+  gce_zonal instances attach-disk "$old" --disk "$CONTROL_DB_DISK" --device-name "$CONTROL_DB_DEVICE"
+  gce_zonal instances start "$old"
+}
+
 # REQ-1330: the origin invite links are built from. It is not a per-node knob an operator sets — it
 # is $SITE, the address this script already deploys to and verifies against, and terraform derives
 # the same value from the DNS zone it creates the record in. But first-launch writes provisa.env

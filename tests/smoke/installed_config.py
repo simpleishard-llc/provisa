@@ -58,3 +58,41 @@ def write_installed_smoke_config(root: Path, installed: dict) -> Path:
     path.parent.mkdir(parents=True)
     path.write_text(yaml.safe_dump(installed_smoke_config(installed), sort_keys=False))
     return path
+
+
+def _tests_imports(module: Path) -> set[str]:
+    """The ``tests`` modules ``module`` imports, by dotted name."""
+    import ast
+
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(module.read_text())):
+        if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            names.add(node.module)
+        elif isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+    return {n for n in names if n == "tests" or n.startswith("tests.")}
+
+
+def stage_mcp_pin(root: Path) -> None:
+    """Copy tests/integration/mcp_pin.py under ``root`` at its own relative path, with every
+    ``tests`` module it imports and their packages' ``__init__.py``, for the installed Python
+    to import as ``tests.integration.mcp_pin`` with ``root`` on its path: the install has no
+    checkout, so a module the copy imports that is not staged beside it fails to import."""
+    import shutil
+
+    pending = ["tests.integration.mcp_pin"]
+    staged: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if name in staged:
+            continue
+        staged.add(name)
+        parts = name.split(".")
+        module = REPO.joinpath(*parts)
+        source = module / "__init__.py" if module.is_dir() else module.with_suffix(".py")
+        copies = [Path(*parts[:depth]) / "__init__.py" for depth in range(1, len(parts))]
+        for relative in [*copies, source.relative_to(REPO)]:
+            (root / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(REPO / relative, root / relative)
+            (root / relative).chmod(0o644)
+        pending.extend(_tests_imports(source))

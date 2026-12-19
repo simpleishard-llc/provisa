@@ -1797,6 +1797,14 @@ def as_governed_inside(node: exp.Expr) -> exp.Expr:  # pyright: ignore[reportPri
     return taken
 
 
+def as_governance_own(node: exp.Expr) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039, REQ-263
+    """``node``, marked in place as what governance itself put in: a row rule admission puts in a
+    write's WHERE reads its tables as its author defined them, as a read's rule does inside its
+    governed relation, never through the writer's own row rules and masks on them."""
+    node.meta[_GOVERNED] = True
+    return node
+
+
 def _in_view_body(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
     """Whether ``node`` is inside an administrator's view body, marked where it was expanded
     (``view_expand.VIEW_MARK``), which no statement a role writes can name."""

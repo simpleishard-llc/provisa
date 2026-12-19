@@ -2116,13 +2116,33 @@ def would_materialize_optimize(
     tables it names are read once for it (``nf_extractor.kept_table_names``). The tables the state
     registers are looked up by id (:func:`_table_index`), never scanned per call (REQ-2403).
     """
+    return _materialize_reach(exec_tree, state, table_ids=table_ids, kept=kept) is not None
+
+
+def inlines_hot_rows_only(
+    exec_tree: exp.Expr, state, *, table_ids: Iterable[int], kept: bool = False
+) -> bool:
+    """Whether the only thing :func:`_materialize_api_to_engine_cache` does for ``exec_tree`` is
+    put rows held hot in for the tables they are of: every table it reads that the stage acts on
+    at all is held hot, and none is an API endpoint, a remote or a pipeline table. What it does is
+    then a function of the statement, the registry and the hot tier's rows, which move its
+    generation (``HotTableManager.generation``) whenever they change, so a route decided under one
+    generation holds while it does."""
+    return _materialize_reach(exec_tree, state, table_ids=table_ids, kept=kept) == "hot"
+
+
+def _materialize_reach(
+    exec_tree: exp.Expr, state, *, table_ids: Iterable[int], kept: bool
+) -> str | None:
+    """What the API stage reaches for ``exec_tree`` (:func:`would_materialize_optimize`): None,
+    nothing; ``"hot"``, rows held hot alone; ``"live"``, a table read live, fetched or landed."""
     from provisa.compiler.nf_extractor import find_api_table_names, kept_table_names, read_base
 
     # A read named for itself (nf_extractor.bind_parameters) is its table's.
     named = kept_table_names(exec_tree) if kept else find_api_table_names(exec_tree)
     table_names = [read_base(tn) for tn in named]
     if not table_names:
-        return False
+        return None
     table_ids = tuple(table_ids)
     answers = answers_in_force(state)
     hot_manager = getattr(state, "hot_manager", None)
@@ -2130,7 +2150,7 @@ def would_materialize_optimize(
         # REQ-2403: no source of this model has rows Provisa fetches itself: only rows held hot
         # can stand in for a read's.
         if hot_manager is None or not hot_manager.entries_for(table_ids):
-            return False
+            return None
     hot = {
         name
         for entry in _StatementHot(hot_manager, state, table_ids).entries.values()
@@ -2140,22 +2160,25 @@ def would_materialize_optimize(
     endpoints = {name for i in table_ids for name in _statement_endpoints(state, (i,))}
     row_materialize_table_names = _table_index(state).row_materialize
     pipelines = _pipeline_tables(state, table_ids)
+    reach = None
     for tn in table_names:
         if tn in row_materialize_table_names:
             continue
         if _sql_name(tn) in pipelines:  # REQ-1980: run on every read, kept for its TTL
-            return True
+            return "live"
         if tn in hot:
-            return True
+            # Its held rows are put in, ahead of its endpoint (_ApiStage.endpoint).
+            reach = "hot"
+            continue
         if tn in endpoints:
-            return True
+            return "live"
         gql_reg, _gql_tbl = _lookup_gql_remote_table(state, tn)
         if gql_reg is not None:
-            return True
+            return "live"
         _grpc_source_id, grpc_reg, _grpc_query = _lookup_grpc_remote_table(state, tn)
         if grpc_reg is not None:
-            return True
-    return False
+            return "live"
+    return reach
 
 
 def _fill_is_fresh(state, ep, api_source, args: dict) -> bool:

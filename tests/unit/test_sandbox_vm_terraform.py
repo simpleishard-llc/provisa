@@ -39,6 +39,8 @@ def test_the_sandbox_vm_runs_the_tier_alone_against_the_coordinator():
     # The VM's own control plane is not set up there: no database, no object-store disk.
     startup = sandbox[sandbox.index('resource "google_compute_instance" "sandbox"') :]
     assert "control_db_setup" not in startup and "object_store_mount" not in startup
+    # Nor the control DB's disk (REQ-2421): the tier reaches control-db on the coordinator.
+    assert "control_db_mount" not in startup and "google_compute_disk.control_db" not in startup
     assert "desired_status = null" in startup
 
 
