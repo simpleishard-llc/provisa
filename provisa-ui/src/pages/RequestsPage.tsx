@@ -670,7 +670,10 @@ export function RequestsPage() {
                           <Table.Td>{row.request_type}</Table.Td>
                           <Table.Td>{row.requested_by ?? t("requestsPage.none")}</Table.Td>
                           <Table.Td>
-                            <RelativeTime value={row.created_at} />
+                            <RelativeTime
+                              value={row.created_at}
+                              testId={`request-submitted-${row.id}`}
+                            />
                           </Table.Td>
                           <Table.Td>
                             {row.approvals.length} / {row.required_approvals}
