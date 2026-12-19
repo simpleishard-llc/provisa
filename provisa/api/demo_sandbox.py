@@ -718,7 +718,7 @@ async def _prepare(
     (org_files.folder(org_id) / SANDBOX_DEMO_DIRECTORY).write_text(str(demo.directory))
     from provisa.api.demo_region_seed import regional
     from provisa.api.demo_replicas import (
-        bitemporal_view_tables,
+        bitemporal_view_builds,
         built_library_tables,
         built_view_tables,
         copy_built_views_to_sandbox,
@@ -729,7 +729,7 @@ async def _prepare(
     seed = template_seed(demo.template_org)
     await carry_landed_data(demo.template_org, org_id, seed, demo.name)
     # REQ-1162: and its bitemporal views' history, which no refresh of those sources gives back.
-    if views := bitemporal_view_tables(seed):
+    if views := bitemporal_view_builds(seed):
         async with _stage(org_id, demo.name, "the template's views"):
             await copy_views_to_sandbox(demo.template_org, org_id, views)
     # REQ-2006: and its views' built rows with their records, as its replicas are carried.

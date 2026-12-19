@@ -117,7 +117,8 @@ class StreamedDocument(StreamingResponse):  # REQ-2399
     after it is built (``extensions``: the warnings, the stats) is written at its end, before its
     closing brace, as a buffered document carries it; ``after`` runs once the body has ended,
     sent or not (a landed answer is kept, or its parts deleted, there) -- a client gone before
-    its first byte, whose body never started, included (REQ-1986)."""
+    its first byte, whose body never started, included (REQ-1986). A hook added by
+    :meth:`when_ended` runs after ``after``, with whether the whole document was sent."""
 
     def __init__(
         self,
@@ -129,6 +130,7 @@ class StreamedDocument(StreamingResponse):  # REQ-2399
         self.extensions: dict = {}
         self._chunks = chunks
         self._after = after
+        self._ended_hooks: list[Callable[[bool], Awaitable[None]]] = []
         self._ended = False  # ``after`` has run, or is running
         self._stream = self._body()
         super().__init__(self._stream, media_type="application/json", headers=headers)
@@ -140,9 +142,22 @@ class StreamedDocument(StreamingResponse):  # REQ-2399
             # A client gone mid-body leaves the body waiting at a chunk: closed here, it ends now.
             # One gone before the first byte left it unstarted: it never ends, so ``after`` runs.
             await self._stream.aclose()
-            if not self._ended and self._after is not None:
+            if not self._ended:
                 self._ended = True
-                await self._after(False)
+                await self._end(False)
+
+    def when_ended(self, hook: Callable[[bool], Awaitable[None]]) -> None:
+        """Run ``hook`` once the body has ended, after ``after``: given True when the whole
+        document was sent, False when it was not (the client gone, or a read that failed)."""
+        self._ended_hooks.append(hook)
+
+    async def _end(self, sent: bool) -> None:
+        try:
+            if self._after is not None:
+                await self._after(sent)
+        finally:
+            for hook in self._ended_hooks:
+                await hook(sent)
 
     async def _body(self) -> AsyncGenerator[bytes, None]:
         from provisa.api.json_response import dumps
@@ -175,8 +190,7 @@ class StreamedDocument(StreamingResponse):  # REQ-2399
         finally:
             self._ended = True
             add_stage_time("encode", spent, spent_cpu)
-            if self._after is not None:
-                await self._after(sent)
+            await self._end(sent)
 
 
 def _check_role_capability(role, capability: Capability) -> None:

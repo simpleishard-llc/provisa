@@ -166,28 +166,39 @@ async def test_an_answer_the_cache_does_not_keep_is_held_in_the_process_while_it
     }
 
 
-async def test_a_list_past_the_room_in_the_process_lands_and_so_does_every_later_one():
-    """The room is the answer's, not each list's: the list that passes it lands in its part, as
-    every list after it does, so what the process holds stays within the room."""
+async def test_a_list_past_the_room_in_the_process_streams_and_so_does_every_later_one():
+    """The room is the answer's, not each list's. An answer the cache will not keep is not landed
+    past it: the list that passes it, and every list after it, is sent as its cursor is read
+    (REQ-2399), so the body starts before that cursor is exhausted and Redis is sent nothing."""
     store, redis = _store()
     parts = await PartsStore.open(store, TENANT, batch_rows=2, range_rows=2)
     row = len(json.dumps({"id": 0}).encode())
+    read = {"b": 0}
+
+    async def _counted(n: int):
+        async for r in _rows(n):
+            read["b"] += 1
+            yield r
+
     landing = await parts.land(
-        [ListRoot("a", _rows(2)), ListRoot("b", _rows(3)), ListRoot("c", _rows(1))],
+        [ListRoot("a", _rows(2)), ListRoot("b", _counted(300)), ListRoot("c", _rows(1))],
         held_bytes=2 * row + 1,
     )
-    assert landing.complete and landing.held
-    assert len(landing.keys) == 2  # b and c: a was held
-    assert [redis.client().llen(k) for k in landing.keys] == [3, 1]
-    assert json.loads(await _body(landing)) == {
+    assert not landing.complete and landing.held and landing.keys == []
+    assert read["b"] == 1  # the row that passed the room: the rest is read as the body is sent
+    body = landing.body()
+    first = await anext(body)
+    assert read["b"] < 300
+    rest = b"".join([chunk async for chunk in body])
+    assert json.loads(first + rest) == {
         "data": {
             "a": [{"id": 0}, {"id": 1}],
-            "b": [{"id": 0}, {"id": 1}, {"id": 2}],
+            "b": [{"id": i} for i in range(300)],
             "c": [{"id": 0}],
         }
     }
     assert await landing.finish(None) is False
-    assert _parts_keys(redis) == []
+    assert redis.sent == []
 
 
 async def test_an_answer_held_in_the_process_is_never_kept():

@@ -124,6 +124,31 @@ async def test_a_vector_is_read_as_the_reals_its_column_holds_however_a_client_s
     assert await vectors_by_hash(store, NOTES, "m", ["k0"]) == {"k0": _single(vector)}
 
 
+def test_a_batch_is_built_without_importing_a_module():
+    """A module imported on the thread the batch is built on holds the interpreter while it loads,
+    the event loop's thread included: Arrow converting a Python list loads pandas the first time a
+    process does it, which held the loop over a second. The batch is built from buffers alone, so
+    the first batch a process stores imports nothing, whatever ran before it."""
+    import subprocess
+    import sys
+
+    probe = (
+        "import sys\n"
+        "import pyarrow\n"
+        "from tests.unit.test_vector_batches_loaded import _made, NOW\n"
+        "from provisa.vector.text_embedding import _batch\n"
+        "made = _made(3)\n"
+        "before = set(sys.modules)\n"
+        "batch = _batch(made, 'm', NOW)\n"
+        "print(sorted(set(sys.modules) - before))\n"
+        "print(batch.to_pylist()[0]['embedded_at'].isoformat(), batch.column(0).to_pylist())\n"
+    )
+    said = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+    assert said == ["[]", "2026-12-12T12:00:00 ['k0', 'k1', 'k2']"]
+
+
 async def test_the_event_loop_answers_while_a_batch_is_stored(embedded):
     await declare(embedded.store, NOTES)
     batch = Embedded(_made(1000), [])
