@@ -1,0 +1,8 @@
+NAME                                  ZONE           MACHINE_TYPE     PREEMPTIBLE  INTERNAL_IP  EXTERNAL_IP      STATUS
+provisa-bench-routing2                us-central1-a  n2-standard-16   true         10.128.0.12  34.29.60.20      RUNNING
+provisa-saas-coordinator              us-central1-a  e2-standard-4                 10.10.0.4                     SUSPENDED
+provisa-saas-front-door               us-central1-a  e2-micro                      10.10.0.84   136.119.234.142  RUNNING
+provisa-saas-sandbox                  us-central1-a  e2-highmem-8                  10.10.0.5    35.224.4.65      RUNNING
+provisa-dev-runner                    us-central1-b  n2d-standard-16  true         10.128.0.11  34.30.57.225     RUNNING
+provisa-bench-timing-20261218-155225  us-east1-b     n2-standard-16   true         10.142.0.20  136.108.49.193   RUNNING
+provisa-bench-timing-20261218-155813  us-east1-c     n2-standard-32   true         10.142.0.21  34.23.117.165    RUNNING

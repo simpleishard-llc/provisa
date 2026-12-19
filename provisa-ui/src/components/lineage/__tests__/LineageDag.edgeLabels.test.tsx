@@ -8,6 +8,9 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+// REQ-2378 (amended 2026-12-17): a computed column's hop carries its expression, shown on the line
+// as the explanation of the hop from the physical columns to the virtual one.
+//
 // REQ-2239 (amended 2026-11-27): both lineage views label their edges with their transforms. The
 // Lineage page draws in the flow preset; each drawn line carries its transform as its label, a line
 // rolled up from a collapsed relation names each distinct transform behind it.
@@ -107,8 +110,11 @@ const GRAPH: LineageGraphData = {
 };
 
 /** The labels the drawn lines carry, as the stylesheet renders them. */
-async function drawnLabels(collapsed?: ReadonlySet<string>): Promise<string[]> {
-  render(<LineageDag graph={GRAPH} collapsedRelations={collapsed} />);
+async function drawnLabels(
+  collapsed?: ReadonlySet<string>,
+  graph: LineageGraphData = GRAPH,
+): Promise<string[]> {
+  render(<LineageDag graph={graph} collapsedRelations={collapsed} />);
   await act(async () => {
     await vi.waitFor(() => expect(elk.asked).toHaveLength(1));
   });
@@ -149,5 +155,29 @@ describe("the Lineage page's edges (flow preset)", () => {
     expect(await drawnLabels(new Set(["orders", "revenue"]))).toEqual([
       "SUM, COUNT, CAST · 3 columns",
     ]);
+  });
+});
+
+const FULL_NAME = "concat(first_name, ' ', last_name)";
+
+const COMPUTED: LineageGraphData = {
+  nodes: [
+    col("crm.people.first_name", "crm.people", "source"),
+    col("crm.people.last_name", "crm.people", "source"),
+    col("crm.people.full_name", "crm.people", "derived"),
+  ],
+  edges: ["first_name", "last_name"].map((c) => ({
+    source: `crm.people.${c}`,
+    target: "crm.people.full_name",
+    transform: FULL_NAME,
+    ops: [{ name: FULL_NAME, kind: "computed" as const }],
+  })),
+  outputs: [],
+  cycles: [],
+};
+
+describe("a computed column's hop on the Lineage page", () => {
+  it("labels each line from an input with the column's expression", async () => {
+    expect(await drawnLabels(undefined, COMPUTED)).toEqual([FULL_NAME, FULL_NAME]);
   });
 });

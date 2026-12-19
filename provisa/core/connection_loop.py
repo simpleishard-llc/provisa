@@ -175,9 +175,36 @@ class ConnectionLoop:
                 raise
 
     def _run_body(self, body: Coroutine[Any, Any, T], context: contextvars.Context | None) -> T:
-        if context is None:
-            return self.loop.run_until_complete(body)
-        return self.loop.run_until_complete(self.loop.create_task(body, context=context))
+        task = self.loop.create_task(body, context=context)
+        shield = request_deadline.shielded()
+        try:
+            return self.loop.run_until_complete(task)
+        except BaseException as raised:
+            with shield.lock:
+                shield.settle()
+                self._drop_queued_stop(task, raised)
+            raise
+
+    def _drop_queued_stop(self, task: asyncio.Task[Any], raised: BaseException) -> None:
+        """Run the stop queued for ``task``'s end, when ``raised`` cut ``run_until_complete``
+        short after ``task`` had finished.
+
+        The request deadline's watchdog raises into this thread until the request's scope ends, so
+        the raise can land in the loop's own machinery after ``task`` has finished, while the stop
+        its end queued has not run yet. Left queued, that stop would end the next run on this
+        pooled loop, another request's, before its task finished. One pass of the loop runs it.
+        Nothing is queued when ``raised`` is the task's own outcome (that stop already ran), nor
+        when the task is still pending (it is not advanced here; check-in reaps it). Called inside
+        the thread's shield, so no raise lands in the pass."""
+        if not task.done():
+            return
+        if task.cancelled():
+            if isinstance(raised, asyncio.CancelledError):
+                return
+        elif task.exception() is raised:
+            return
+        self.loop.call_soon(self.loop.stop)
+        self.loop.run_forever()
 
     def _reap_detached(self) -> None:
         """Cancel tasks a finished request left behind on this loop.

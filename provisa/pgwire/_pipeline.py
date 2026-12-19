@@ -91,6 +91,9 @@ _CACHED_SOURCES = "cached_sources"
 _ROUTE = plans.Key("decision", "", "route")
 _UNANSWERED = plans.Key("decision", "", "unanswered")
 _MODEL_ROUTE = plans.Key("decision", "", "route by model")
+_HOT_ROUTE = plans.Key("decision", "", "route with hot rows")
+#: How the optimization stage names a table whose rows held hot it put in (REQ-1517).
+_HOT_INLINE = "hot-table inline: "
 
 
 def resolve_settings(tree: sqlglot.exp.Expr, session_vars: Mapping[str, str]) -> sqlglot.exp.Expr:
@@ -697,7 +700,7 @@ async def _optimize_and_route(
     # the only place that knows which rewrite applied to which table.
     opt_labels: list[str] = []
     for _tn in sorted(_values_ctes):
-        opt_labels.append(f"hot-table inline: {_tn}")
+        opt_labels.append(f"{_HOT_INLINE}{_tn}")
     for _tn in sorted(_actually_dropped):
         opt_labels.append(f"branch dropped: {_tn}")
     for _tn in sorted(_rewrites):
@@ -1292,8 +1295,12 @@ async def _route_by_model(exec_tree: Any, governed_sql: str, gov_ctx, ctx, state
     # replica, an API source or a windowed view: the checks below and in the routing stage
     # (replica, window, live, hot and API inlining) count every table the governed statement
     # reads, as its routing does (stage2.extract_sources).
-    kw["table_ids"] = _read_by(kw["table_ids"], kw["governed_tree"], gov_ctx)
     memo = kw.get("memo")
+    kw["table_ids"] = (
+        _read_by(kw["table_ids"], kw["governed_tree"], gov_ctx)
+        if memo is None
+        else _kept_read_by(memo, kw["table_ids"], kw["governed_tree"], gov_ctx)
+    )
     answers = (
         answers_in_force(state)
         if memo is not None
@@ -1382,7 +1389,9 @@ async def _optimize_and_route_cached(
     ``memo``: the kept governed statement's own (``_kept_lowering``), given with ``kept_shape``.
     The decision this function reaches through the routing cache is kept in it too
     (:func:`_kept_route`), so a repeat of a kept plan neither walks the statement again nor asks
-    the routing cache (REQ-2403).
+    the routing cache (REQ-2403). A kept statement given no arguments of its own whose only
+    optimization is rows held hot keeps its routed result there under the hot tier's generation
+    (:func:`_hot_route_slot`, REQ-232).
     """
     from provisa.api.data.materialization import would_materialize_optimize
 
@@ -1411,7 +1420,7 @@ async def _optimize_and_route_cached(
     # statement a view answers depends on the view being fresh now: never the shape's to keep.
     # REQ-2190: nor is a catalog statement's: a form can read as a client's own statement does
     # (CAST(NULL AS TIMESTAMPTZ)), which must not inherit the control plane as its route.
-    if (
+    _live = (
         steward_hint is not None
         or current_catalog_request.get() is not None
         or would_materialize_optimize(
@@ -1419,7 +1428,29 @@ async def _optimize_and_route_cached(
         )
         or _view_answering(exec_tree, ctx, state, is_mutation=is_mutation, building=building)
         is not None
-    ):
+    )
+    if _live and _slot is not None and steward_hint is None:
+        _hot_slot = _hot_route_slot(
+            memo, state, exec_tree, ctx, (*table_ids, *views_read), building
+        )
+        if _hot_slot is not None and not (nf_args or read_args or extra_selections):
+            return await _hot_routed(
+                _hot_slot,
+                state,
+                lambda: _optimize_and_route(
+                    exec_tree.copy(),
+                    governed_sql,
+                    gov_ctx,
+                    ctx,
+                    state,
+                    governed_tree=governed_tree,
+                    table_ids=table_ids,
+                    views_read=views_read,
+                    has_json_extract=has_json_extract,
+                    building=building,
+                ),
+            )
+    if _live:
         return await _optimize_and_route(
             _routed_tree(),
             governed_sql,
@@ -1505,6 +1536,84 @@ async def _optimize_and_route_cached(
         if _slot is not None:
             _slot.keep((decision, frozenset(sources)))
     return result
+
+
+def _hot_route_slot(
+    memo: Any,
+    state: Any,
+    exec_tree: Any,
+    ctx: Any,
+    read_ids: tuple[int, ...],
+    building: str | None,
+) -> DecisionSlot | None:
+    """Where the route of a kept statement (``_kept_lowering``, given no arguments of its own) the
+    API stage only puts rows held hot into is kept (REQ-232, REQ-1877): beside the decision's own
+    registry and settings (:func:`_route_slot`), under the hot tier's generation, which moves
+    whenever a table's held rows change, and the views' (a fresh view answering it is asked first,
+    and moves that). None when the stage does more than that, or a view answers the statement.
+
+    The generation is taken before the statement is routed: a change meanwhile leaves the route
+    behind, and the next request routes it again."""
+    from provisa.api.data.materialization import inlines_hot_rows_only
+
+    hot = getattr(state, "hot_manager", None)
+    if hot is None:
+        return None
+    generation = hot.generation
+    if not inlines_hot_rows_only(exec_tree, state, table_ids=read_ids, kept=True):
+        return None
+    if _view_answering(exec_tree, ctx, state, is_mutation=False, building=building) is not None:
+        return None
+    return DecisionSlot(
+        memo,
+        _HOT_ROUTE,
+        (state.federation_engine,),
+        (
+            state.schema_boot_id,
+            state.schema_version,
+            state.replica_routes.generation,
+            *governance_settings(state),
+            generation,
+            state.mv_registry.generation,
+            building,
+        ),
+    )
+
+
+async def _hot_routed(slot: DecisionSlot, state: Any, route: Callable[[], Awaitable[tuple]]):
+    """The routed statement :func:`_hot_route_slot` keeps, or the one ``route`` gives, kept when
+    rows held hot were all the optimization stage put in. The kept tree is never handed out: each
+    request is given its own copy, which the stages after routing may change."""
+    kept = slot.cached()
+    if kept is None:
+        tree, decision, optimized, sources, labels = await route()
+        if labels and all(label.startswith(_HOT_INLINE) for label in labels):
+            slot.keep((tree.copy(), decision, optimized, frozenset(sources), labels))
+        return tree, decision, optimized, sources, labels
+    tree, decision, optimized, sources, labels = kept
+    _refuse_unbound(state, sources)
+    return tree.copy(), decision, optimized, set(sources), labels
+
+
+def _hot_generation(state: Any) -> int | None:
+    """The hot tier's generation (``HotTableManager.generation``), None with no hot tier."""
+    hot = getattr(state, "hot_manager", None)
+    return None if hot is None else hot.generation
+
+
+def _hot_lowered(
+    memo: dict[str, Any], key: str, generation: int | None, labels: tuple[str, ...]
+) -> DecisionSlot | None:
+    """Where the direct lowering ``key`` names of a kept statement is kept when the optimization
+    stage only put rows held hot into it (REQ-232, REQ-913): under the hot tier's ``generation``,
+    taken before the statement was routed (:func:`_hot_routed`), so a change to the rows leaves
+    it behind. None when the statement was routed as its own (``generation`` None) or anything
+    else changed it."""
+    if generation is None or not labels:
+        return None
+    if not all(label.startswith(_HOT_INLINE) for label in labels):
+        return None
+    return DecisionSlot(memo, plans.Key("decision", "", f"hot {key}"), (), (generation,))
 
 
 def _route_slot(memo: dict[str, Any], state: Any) -> DecisionSlot:
@@ -2369,12 +2478,24 @@ class _KeptResultShape:
 
         governed_tree, table_map, _ctx, state = self._args
         column_types = state.schema_build_cache["column_types"]
-        read = {
-            table_id
-            for table in governed_tree.find_all(exp.Table)
-            if (table_id := _resolve_table(table, table_map)) is not None
-        }
-        if not any(_typed_by_model(c) for tid in read for c in column_types.get(tid, [])):
+        # REQ-2403: decided once for this statement and these column types, kept in its memo.
+        held = self._memo.get("wire_typed")
+        if (
+            held is not None
+            and held[0] is governed_tree
+            and held[1] is table_map
+            and held[2] is column_types
+        ):
+            typed = held[3]
+        else:
+            read = {
+                table_id
+                for table in governed_tree.find_all(exp.Table)
+                if (table_id := _resolve_table(table, table_map)) is not None
+            }
+            typed = any(_typed_by_model(c) for tid in read for c in column_types.get(tid, []))
+            self._memo["wire_typed"] = (governed_tree, table_map, column_types, typed)
+        if not typed:
             return None
         return self.now()
 
@@ -4257,7 +4378,11 @@ async def route_governed(
 
     # REQ-074/REQ-1386: open the audit record for this execution of the governed statement. The
     # terminal finalizes it with the real status and duration.
-    _audit = begin_audit(sql, role_id, _parsed_input, gov_ctx, state.model_stamp)
+    # REQ-2403: the tables it reads and what was enforced on it are the governed statement's, kept
+    # in its memo as the compiled path keeps them (_govern_and_route_compiled).
+    _audit = begin_audit(
+        sql, role_id, _parsed_input, gov_ctx, state.model_stamp, kept=governed.memo
+    )
 
     # REQ-863 pipeline order: governance → post-governance optimization → routing.
     # Lower the ONE accepted reference model — the semantic domain.table the catalog
@@ -4271,9 +4396,9 @@ async def route_governed(
     # writes. decide_route only applies that rule when told; the raw-SQL surfaces (pgwire, /data/sql)
     # parse the statement themselves, so the type must be passed through explicitly.
     # REQ-039: a write wherever it stands in the statement, a data-modifying CTE included.
-    from provisa.compiler.write_admission import is_write, written_table_id
+    from provisa.compiler.write_admission import written_table_id
 
-    _is_mutation = is_write(_parsed_input)
+    _is_mutation = _kept_is_write(governed.memo, _parsed_input)
 
     _written_table_id = written_table_id(_parsed_input, governed.gov_ctx) if _is_mutation else None
     from provisa.core.env_classes import REVERSIBLE
@@ -4501,6 +4626,11 @@ async def route_governed(
     exec_params = _bound.params if _bound.params != (embedded_params or []) else embedded_params
     _nf_args = _bound.nf_args or None
 
+    # Taken before routing: what a lowering of a statement rows held hot were put into is kept
+    # under (_hot_lowered).
+    _hot_gen = (
+        _hot_generation(state) if _physical is _kept and not (_read_args or _nf_args) else None
+    )
     (
         _qualified,
         decision,
@@ -4526,6 +4656,7 @@ async def route_governed(
         kept_shape=_kept_lowering_text(governed.memo) if _physical is _kept else None,
         memo=governed.memo,
     )
+    _routed_out = _qualified
     # REQ-1910: the sources are known now — a window opened on one of them covers this request.
     await extend_trace_scope_to_sources(state, role_id, frozenset(_sources))
 
@@ -4858,7 +4989,7 @@ async def route_governed(
             ctx=ctx,
             role_id=role_id,  # REQ-1897
             table_ids=_table_ids,  # REQ-1897
-            read_table_ids=_read_by(_table_ids, governed.tree, gov_ctx),
+            read_table_ids=_kept_read_by(governed.memo, _table_ids, governed.tree, gov_ctx),
             cache_table_ids=_kept_by(_cache_hint, _table_ids, governed.tree, gov_ctx),
             cache_opt_in=_cache_hint.opt_in,  # REQ-544 (amended)
             cache_ttl=_cache_hint.ttl,
@@ -4896,7 +5027,15 @@ async def route_governed(
             f"direct_sql\x00{_direct_sid}\x00{dialect}\x00{_flat}\x00{_cap}\x00{zone_cache_key()}"
             f"\x00{source_indexes.turn(state, _direct_sid)}"
         )
-        _kept_direct = None if _optimized else governed.memo.get(_direct_key)
+        _hot_direct = (
+            _hot_lowered(governed.memo, _direct_key, _hot_gen, _opts)
+            if _optimized and _qualified is _routed_out
+            else None
+        )
+        if _hot_direct is not None:
+            _kept_direct = _hot_direct.cached()
+        else:
+            _kept_direct = None if _optimized else governed.memo.get(_direct_key)
         if _kept_direct is None:
             if _optimized:
                 from provisa.compiler.sql_rewrite import strip_catalog_tree
@@ -4936,6 +5075,8 @@ async def route_governed(
             _kept_direct = (_lowered_direct, _lowered_direct.text())
             if not _optimized:
                 governed.memo[_direct_key] = _kept_direct
+            elif _hot_direct is not None:
+                _hot_direct.keep(_kept_direct)
         _direct, sql_to_run = _kept_direct
 
         async def _engine_landing() -> Any:
@@ -5004,7 +5145,7 @@ async def route_governed(
             ctx=ctx,
             role_id=role_id,  # REQ-1897
             table_ids=_table_ids,  # REQ-1897
-            read_table_ids=_read_by(_table_ids, governed.tree, gov_ctx),
+            read_table_ids=_kept_read_by(governed.memo, _table_ids, governed.tree, gov_ctx),
             cache_table_ids=_kept_by(_cache_hint, _table_ids, governed.tree, gov_ctx),
             cache_opt_in=_cache_hint.opt_in,  # REQ-544 (amended)
             cache_ttl=_cache_hint.ttl,
@@ -5424,38 +5565,16 @@ def _settle_stream_cut(plan: _Plan) -> None:
         plan.limit_outcome = "cut"
 
 
-async def finalize_audit(
+def _audit_outcome(
     plan: _Plan,
     status_code: int,
-    state: Any | None = None,
     *,
     cache_hit: bool = False,
     cache_entry: Any = None,
     cache_statement: int = 0,
-    defer_to_drain: bool = False,
-) -> None:
-    """Write ``plan``'s audit row (REQ-074/REQ-1386). Idempotent per plan.
-
-    ``cache_entry``: the response-cache entry a hit was served from — its age is the age of the
-    rows the statement was answered with, and it names what they were read from.
-    ``cache_statement``: which of the statements that entry answers this one is (a GraphQL
-    answer's root fields, in order).
-
-    The row records the route the statement was answered by (``cache`` for a response-cache hit,
-    else the plan's) and ``plan.row_count``, which a terminal sets before it finalizes.
-    ``defer_to_drain``: the terminal is handing back a STREAM it has not drained — the record is
-    built now (in the request's context) and written by :func:`audit_on_drain` when the drain
-    ends, where the row count and a mid-stream failure are known.
-
-    ``_execute_plan`` calls this at its terminals. The govern-then-stream surfaces (pgwire's
-    socketserver worker, Flight SQL, airport) never reach ``_execute_plan`` — they drain the
-    engine's SYNC terminal themselves — so they call this at their own terminal instead. The
-    idempotence guard means a plan that takes either path is audited exactly once.
-    """
-    if plan.audit_written:
-        return
-    plan.audit_written = True
-    from provisa.audit.pipeline import write_audit
+) -> tuple[Any, str, dict[str, Any]]:
+    """What :func:`finalize_audit` records of ``plan``: its pending audit record, the route it
+    is reported under and the outcome fields. Records the request facts and metrics on the way."""
     from provisa.observability.request_facts import observe_plan
 
     # REQ-1910: request facts + metrics, every surface. ``cache_hit``: served from the response
@@ -5503,6 +5622,66 @@ async def finalize_audit(
         )
     if _audit is not None and plan.approval_remembered:
         _audit = dataclasses.replace(_audit, approval_remembered=True)  # REQ-203
+    return _audit, _route, _outcome
+
+
+def finalize_deferred_read(plan: _Plan) -> None:
+    """:func:`finalize_audit` of a read answered as a stream its client has not drained yet
+    (``defer_to_drain``, status 200), which awaits nothing: a streaming terminal on its own thread
+    builds the record there, with no run of its loop (REQ-2403). The row is written when the drain
+    ends (:func:`audit_on_drain`). A write is finalized by :func:`finalize_audit`, which runs the
+    steps after it."""
+    if plan.writes_tables:
+        raise ValueError("a write is finalized by finalize_audit, which runs its after-write step")
+    if plan.audit_written:
+        return
+    plan.audit_written = True
+    from provisa.audit.pipeline import build_audit_record
+
+    _audit, _route, _outcome = _audit_outcome(plan, 200)
+    plan.audit_deferred = build_audit_record(_audit, 200, None, route=_route, **_outcome)
+
+
+async def finalize_audit(
+    plan: _Plan,
+    status_code: int,
+    state: Any | None = None,
+    *,
+    cache_hit: bool = False,
+    cache_entry: Any = None,
+    cache_statement: int = 0,
+    defer_to_drain: bool = False,
+) -> None:
+    """Write ``plan``'s audit row (REQ-074/REQ-1386). Idempotent per plan.
+
+    ``cache_entry``: the response-cache entry a hit was served from — its age is the age of the
+    rows the statement was answered with, and it names what they were read from.
+    ``cache_statement``: which of the statements that entry answers this one is (a GraphQL
+    answer's root fields, in order).
+
+    The row records the route the statement was answered by (``cache`` for a response-cache hit,
+    else the plan's) and ``plan.row_count``, which a terminal sets before it finalizes.
+    ``defer_to_drain``: the terminal is handing back a STREAM it has not drained — the record is
+    built now (in the request's context) and written by :func:`audit_on_drain` when the drain
+    ends, where the row count and a mid-stream failure are known.
+
+    ``_execute_plan`` calls this at its terminals. The govern-then-stream surfaces (pgwire's
+    socketserver worker, Flight SQL, airport) never reach ``_execute_plan`` — they drain the
+    engine's SYNC terminal themselves — so they call this at their own terminal instead. The
+    idempotence guard means a plan that takes either path is audited exactly once.
+    """
+    if plan.audit_written:
+        return
+    plan.audit_written = True
+    from provisa.audit.pipeline import write_audit
+
+    _audit, _route, _outcome = _audit_outcome(
+        plan,
+        status_code,
+        cache_hit=cache_hit,
+        cache_entry=cache_entry,
+        cache_statement=cache_statement,
+    )
     if defer_to_drain and status_code == 200:  # noqa: PLR2004 - HTTP OK
         from provisa.audit.pipeline import build_audit_record
 
@@ -5966,7 +6145,7 @@ def _response_cache_key(plan: _Plan, *, wire_formats: list[int] | None) -> str |
     session state (REQ-866's ``current_setting(`` check). A plan with no governed role is not
     cacheable.
     """
-    if not (plan.cache_opt_in and plan.response_cacheable) or plan.role_id is None or not plan.sql:
+    if not _cacheable(plan) or plan.role_id is None:  # (role_id: narrowed for the type checker)
         return None
     # The planner's plans carry their route-independent identity (see ``_Plan.cache_sql``); a plan
     # built elsewhere is identified by the statement it executes.
@@ -5982,6 +6161,24 @@ def _response_cache_key(plan: _Plan, *, wire_formats: list[int] | None) -> str |
     return _raw_cache_key(
         sql, params, plan.role_id, wire_formats, travel.default, plan.cache_zone, travel.by_alias
     )
+
+
+def _cacheable(plan: _Plan) -> bool:
+    """Whether ``plan``'s answer may be kept at all (:func:`_response_cache_key`'s first gate)."""
+    return bool(
+        plan.cache_opt_in and plan.response_cacheable and plan.role_id is not None and plan.sql
+    )
+
+
+def _may_read_response_cache(plan: _Plan, state: Any, wire_formats: list[int] | None) -> bool:
+    """Whether :func:`_read_response_cache` may find an entry for ``plan``: decided on this thread,
+    so a statement that never reads the cache -- one that does not opt in (REQ-544) -- dispatches
+    no read to the terminal's loop (REQ-2403)."""
+    if plan.cache_hit is not None:
+        return True
+    if _entry_kind(wire_formats) in plan.cache_missed:
+        return False
+    return state.response_cache_store.stores_results and _cacheable(plan)
 
 
 def _raw_cache_key(
@@ -6254,6 +6451,24 @@ def _read_by(
     return tuple(dict.fromkeys((*table_ids, *read_table_ids(governed_tree, gov_ctx))))
 
 
+def _kept_read_by(
+    memo: dict[str, Any], table_ids: tuple[int, ...], governed_tree: Any, gov_ctx: Any
+) -> tuple[int, ...]:
+    """:func:`_read_by`, kept in the governed statement's ``memo`` for that tree and governance
+    (REQ-2403): a repeat does not walk the tree again."""
+    held = memo.get("read_by")
+    if (
+        held is not None
+        and held[0] is governed_tree
+        and held[1] is gov_ctx
+        and held[2] == table_ids
+    ):
+        return held[3]
+    ids = _read_by(table_ids, governed_tree, gov_ctx)
+    memo["read_by"] = (governed_tree, gov_ctx, table_ids, ids)
+    return ids
+
+
 def _response_cache_policy(plan: _Plan, state: Any) -> tuple[int, set[int]] | None:
     """(ttl, table_ids) for storing this OPTED-IN plan's result, or None when the operator's
     settings do not permit caching it.
@@ -6492,7 +6707,7 @@ def serve_stream_through_cache(  # REQ-1897
         # (A plan's column transforms change its rows' values: its source's DataRows are not the
         # answer, so it is served decoded.)
         wire_formats, open_passthrough = passthrough
-        if caching:
+        if caching and _may_read_response_cache(plan, state, wire_formats):
             replay = run(check_response_cache_datarows(plan, state, wire_formats))
             if replay is not None:
                 return replay
@@ -6510,7 +6725,7 @@ def serve_stream_through_cache(  # REQ-1897
             tee = _cache_tee(plan, state, run, wire_formats)
             stream = stream if tee is None else tee.datarows(stream, wire_formats)
             return permits.wrap_stream(stream)
-    if check_rows and caching:
+    if check_rows and caching and _may_read_response_cache(plan, state, None):
         hit = run(check_response_cache(plan, state))
         if hit is not None:
             if permits is not None:
@@ -8704,6 +8919,13 @@ async def _route_compiled(
         # them: a child endpoint joined to its parent is fetched for the parent's keys in one
         # batch, a path-parameter endpoint once per parent key (api_source.fill_cache).
         await _hydrate_api_tables_before_engine(api_compiled, ctx, state)
+    # Taken before routing: what a lowering of a statement rows held hot were put into is kept
+    # under (_hot_lowered).
+    _hot_gen = (
+        _hot_generation(state)
+        if _exec_tree is _kept and not _read_args and not _nf_args and not extra_selections
+        else None
+    )
     # Route on the OUTPUT of the optimization stage (REQ-863): sources whose every referenced
     # table was inlined/pruned drop out of the routing set.
     (
@@ -8732,6 +8954,7 @@ async def _route_compiled(
         kept_shape=_kept_lowering_text(memo) if _exec_tree is _kept else None,
         memo=memo,
     )
+    _routed_out = _exec_tree if not _history_read else None
     # REQ-2401: the ontology's history is in the routed tree alone, so a direct route reads that
     # tree, never the governed statement lowered afresh.
     _optimized = _optimized or _history_read
@@ -8987,7 +9210,15 @@ async def _route_compiled(
             f"direct_sql\x00{_direct_sid}\x00{dialect}\x00{_flat}\x00{_cap}\x00{zone_cache_key()}"
             f"\x00{source_indexes.turn(state, _direct_sid)}"
         )
-        _direct = None if _optimized else memo.get(_direct_key)
+        _hot_direct = (
+            _hot_lowered(memo, _direct_key, _hot_gen, _opts)
+            if _optimized and _exec_tree is _routed_out
+            else None
+        )
+        if _hot_direct is not None:
+            _direct = _hot_direct.cached()
+        else:
+            _direct = None if _optimized else memo.get(_direct_key)
         if _direct is None:
             if _optimized:
                 from provisa.compiler.sql_rewrite import strip_catalog_tree
@@ -9035,6 +9266,8 @@ async def _route_compiled(
             _direct = (_lowered_direct, _lowered_direct.text(), physical_sql)
             if not _optimized:
                 memo[_direct_key] = _direct
+            elif _hot_direct is not None:
+                _hot_direct.keep(_direct)
         _lowered_direct, sql_to_run, physical_sql = _direct
 
         async def _engine_landing() -> Any:

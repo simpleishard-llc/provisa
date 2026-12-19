@@ -1347,10 +1347,7 @@ class Stack:
         (self.etc / "config.properties").write_text(trino_config(self.ports["trino"]))
         perf_jvm = (lp.PERF / "trino" / "jvm.config").read_text()
         (self.etc / "jvm.config").write_text(trino_jvm(perf_jvm, self.engine_mem))
-        services = compose_services(
-            self.ports, self.plan, self.etc, self.args.source_mem, self.engine_mem
-        )
-        self.compose_path.write_text(yaml.safe_dump(services, sort_keys=False))
+        self.compose_path.write_text(yaml.safe_dump(self.services(), sort_keys=False))
         began = time.perf_counter()
         try:
             lp.run([*self.compose, "up", "-d", "--build", "--wait"])
@@ -1364,6 +1361,19 @@ class Stack:
 
     def __exit__(self, *exc: Any) -> None:
         self.close()
+
+    #: The services each placed on cores of their own, read back by ``facts``.
+    PLACED: tuple[str, ...] = (*tq.SOURCES, "engine-pg", "trino", "zaychik")
+
+    def services(self) -> dict[str, Any]:
+        """The compose file's services: both engines beside both sources."""
+        return compose_services(
+            self.ports, self.plan, self.etc, self.args.source_mem, self.engine_mem
+        )
+
+    def server_config(self, perf: Mapping[str, Any], engine: str) -> dict[str, Any]:
+        """The config of the Provisa server on ``engine``."""
+        return provisa_config(perf, engine, self.columns, self.args.timeout_s)
 
     def close(self) -> None:
         import competitor_stack as cs
@@ -1450,11 +1460,7 @@ class Stack:
 
         perf = yaml.safe_load((lp.PERF / "config.yaml").read_text())
         path = self.out / f"provisa-{engine}.yaml"
-        path.write_text(
-            yaml.safe_dump(
-                provisa_config(perf, engine, self.columns, self.args.timeout_s), sort_keys=False
-            )
-        )
+        path.write_text(yaml.safe_dump(self.server_config(perf, engine), sort_keys=False))
         env = {
             "PROVISA_TRINO_ETC_DIR": str(self.etc / f"provisa-{engine}"),
             **engine_env(engine, self.ports),
@@ -1723,7 +1729,7 @@ class Stack:
                     text=True,
                     check=True,
                 ).stdout.strip()
-                for s in (*tq.SOURCES, "engine-pg", "trino", "zaychik")
+                for s in self.PLACED
             },
             "provisa_processes": {
                 e: {str(p): cs.cpuset_text(c) for p, c in cs.cgroup_affinities(path).items()}

@@ -106,6 +106,19 @@
     "draftTable": "Ihre Tabelle jetzt als Entwurf einrichten",
     "draftTableHint": "Benannt und typisiert aus der Datei, wie „Tabelle registrieren“ es vorschlagen würde, und außer Betrieb, bis ein Steward sie aus dem Entwurf nimmt.",
     "draftTableDomain": "Domain ihrer Tabelle",
-    "fileMode": "Ihre Datei"
+    "fileMode": "Ihre Datei",
+    "uri": "URI",
+    "uriHint": "Fügen Sie den Verbindungs-URI der Datenquelle ein; beim Verlassen des Felds werden die Felder darunter ausgefüllt.",
+    "uriNotUri": "Kein URI: Ein {{type}}-URI beginnt mit {{schemes}}.",
+    "uriScheme": "{{scheme}} ist kein {{type}}-URI: Ein {{type}}-URI beginnt mit {{schemes}}.",
+    "uriNoHost": "Der URI nennt keinen Host.",
+    "uriEscape": "Der URI enthält eine fehlerhafte %-Escape-Sequenz.",
+    "uriFragment": "Ein Datenquellen-URI hat kein Fragment: Entfernen Sie {{fragment}}.",
+    "uriPathExtra": "Ein {{type}}-URI hat keinen Pfadteil {{extra}}.",
+    "uriOption": "Eine {{type}}-Datenquelle kennt keine Option {{option}}; ihre Optionen sind {{options}}.",
+    "uriNoOptions": "Eine {{type}}-Datenquelle kennt keine Optionen: Entfernen Sie {{option}}.",
+    "uriPort": "Der Port {{port}} ist keine Zahl von 1 bis 65535.",
+    "uriNoPort": "Eine {{type}}-Datenquelle kennt keinen Port: Entfernen Sie :{{port}}.",
+    "uriNoSignIn": "Eine {{type}}-Datenquelle nimmt in ihrem URI keinen Benutzernamen und kein Passwort an."
   }
 }

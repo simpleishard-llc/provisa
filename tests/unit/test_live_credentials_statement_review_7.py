@@ -49,16 +49,20 @@ def _kept(sql: str) -> str:
 def test_set_password_keywords_with_literals_between_cost_time_in_proportion():
     """MySQL's SET PASSWORD reads its value after the first = outside a literal. Read again for
     each PASSWORD word, from that word to the statement's end, a statement of many PASSWORD words
-    and literals holding = costs the square of its length: 260 kB took 45 s on the event loop."""
+    and literals holding = costs the square of its length: 260 kB took 45 s on the event loop. The
+    time is this thread's CPU time, not the wall clock, which counts what other workers on a loaded
+    runner take from it (review 15's doubling check failed in Unit run 50422645674 on a load spike);
+    a first, short text compiles the patterns, so the first measured text pays no setup."""
     took = []
+    _kept("SET PASSWORD " + "password '=' " * 50)
     gc.collect()
     gc.freeze()
     try:
         for n in (2_500, 5_000):
             text = "SET PASSWORD " + "password '=' " * n
-            start = time.perf_counter()
+            start = time.thread_time()
             _kept(text)
-            took.append(time.perf_counter() - start)
+            took.append(time.thread_time() - start)
     finally:
         gc.unfreeze()
     assert not (took[1] > 3 * took[0] and took[1] > 0.3), took

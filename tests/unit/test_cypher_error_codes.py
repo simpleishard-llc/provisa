@@ -379,8 +379,9 @@ def test_every_direct_route_runs_a_statement_transpile_wrote_for_its_source():
     it to a source as it is would fail there. The statement a direct route runs (``sql_to_run``)
     is only ever the one held for the route (``_direct``, or ``_kept_direct`` as it is kept with
     the governed statement) -- or that wrapped as its EXPLAIN -- and what is held is only ever the
-    tree ``lowered_statement`` wrote for the source's dialect and that tree's render, kept or
-    newly made (REQ-913: the values are bound from the tree at the terminal)."""
+    tree ``lowered_statement`` wrote for the source's dialect and that tree's render, kept (with
+    the governed statement, or under the hot tier's generation as ``_hot_direct``) or newly made
+    (REQ-913: the values are bound from the tree at the terminal)."""
     import ast
     from pathlib import Path
 
@@ -404,11 +405,29 @@ def test_every_direct_route_runs_a_statement_transpile_wrote_for_its_source():
                 continue  # not yet made, or the one kept with the governed statement
             if isinstance(value, ast.Name) and value.id in held_names:
                 continue  # one held name unpacked from the other
+            if said == "_hot_direct.cached()":
+                continue  # the one kept under the hot tier's generation: what it keeps is below
             assert isinstance(value, ast.Tuple), said
             first, rendered = value.elts[0], value.elts[1]
             assert isinstance(first, ast.Name) and first.id == "_lowered_direct", said
             # The text run is the held tree's own render.
             assert ast.unparse(rendered) == "_lowered_direct.text()", said
+
+    # What is kept under the hot tier's generation (_hot_lowered) is only ever what is held: the
+    # tree lowered_statement wrote and that tree's render, never another statement.
+    slots = _bound(tree, "_hot_direct")
+    assert slots, "the direct lowering of a statement routed with rows held hot is kept"
+    for value in slots:
+        assert ast.unparse(value).startswith("_hot_lowered("), ast.unparse(value)
+    kept_hot = [
+        node.args
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "_hot_direct.keep"
+    ]
+    assert kept_hot, "the hot slot keeps the lowering it was given"
+    for args in kept_hot:
+        assert [type(a) for a in args] == [ast.Name], [ast.unparse(a) for a in args]
+        assert args[0].id in held_names, args[0].id
 
     lowered = _bound(tree, "_lowered_direct")
     assert lowered

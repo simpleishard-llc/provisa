@@ -106,6 +106,19 @@
     "draftTable": "Imposta subito la sua tabella, come bozza",
     "draftTableHint": "Con il nome e i tipi che Registra tabella proporrebbe dal file, e fuori servizio finché uno steward non la toglie dalla bozza.",
     "draftTableDomain": "Dominio della sua tabella",
-    "fileMode": "Il suo file"
+    "fileMode": "Il suo file",
+    "uri": "URI",
+    "uriHint": "Incolla l'URI di connessione dell'origine dati; uscendo dal campo vengono compilati i campi sottostanti.",
+    "uriNotUri": "Non è un URI: un URI {{type}} inizia con {{schemes}}.",
+    "uriScheme": "{{scheme}} non è un URI {{type}}: un URI {{type}} inizia con {{schemes}}.",
+    "uriNoHost": "L'URI non indica alcun host.",
+    "uriEscape": "L'URI contiene un escape % non valido.",
+    "uriFragment": "Un URI di origine dati non ha frammento: rimuovi {{fragment}}.",
+    "uriPathExtra": "Un URI {{type}} non ha la parte di percorso {{extra}}.",
+    "uriOption": "Un'origine dati {{type}} non accetta l'opzione {{option}}; le opzioni accettate sono {{options}}.",
+    "uriNoOptions": "Un'origine dati {{type}} non accetta opzioni: rimuovi {{option}}.",
+    "uriPort": "La porta {{port}} non è un numero da 1 a 65535.",
+    "uriNoPort": "Un'origine dati {{type}} non accetta una porta: rimuovi :{{port}}.",
+    "uriNoSignIn": "Un'origine dati {{type}} non accetta nome utente o password nel suo URI."
   }
 }

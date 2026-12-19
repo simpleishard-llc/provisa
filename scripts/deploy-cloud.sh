@@ -891,41 +891,14 @@ push_app() {
 # The control-plane database's own compose, the control-db extension. terraform's control_db_setup
 # (terraform/gcp-saas/main.tf) writes it from CONTROL_DB_TEMPLATE at the coordinator's first boot,
 # and nothing else refreshed it: a raised max_connections reached the template and never the running
-# database. It is rendered here from that same template, as templatefile renders it: the one
-# variable is coordinator_internal's address, which terraform makes the coordinator's network_ip, so
-# it is read from the instance. Installed when the node's differs, and control-db alone is recreated
-# from it under provisa.service's own environment and compose files (scripts/provisa sourced, as
-# `provisa start` builds them) and waited for until healthy (its healthcheck is pg_isready). After
-# every push and before the arm's one restart, so the app reconnects once, at that restart.
-CONTROL_DB_TEMPLATE="terraform/gcp-saas/control-db.compose.yml.tftpl"
-CONTROL_DB_YML="/root/.provisa/extensions/control-db/docker-compose.control-db.yml"
-# provisa.service's ExecStart (first-launch.sh install_systemd: LOCAL_BIN/provisa, run as root).
-PROVISA_BIN="/root/.local/bin/provisa"
-
-node_vpc_address() {
-  remote_retry "describe $NODE" gcloud compute instances describe "$NODE" --zone "$ZONE" --project "$PROJECT" \
-    --format='value(networkInterfaces[0].networkIP)'
-}
-
-# Writes the control-db compose for $NODE to $1.
-render_control_db_compose() {
-  local address
-  address="$(node_vpc_address)"
-  [ -n "$address" ] || { echo "cannot read $NODE's VPC address" >&2; exit 1; }
-  sed -e "s|\${coordinator_internal_address}|$address|g" -e 's|\$\${|${|g' \
-    "$REPO/$CONTROL_DB_TEMPLATE" > "$1"
-  grep -q '^  control-db:' "$1" \
-    || { echo "cannot render the control-db compose from $CONTROL_DB_TEMPLATE" >&2; exit 1; }
-}
-
-# Recreates control-db alone on $NODE and returns once it is healthy (compose --wait).
-recreate_control_db() {
-  echo "== control-db: recreating ($NODE)"
-  # shellcheck disable=SC2016  # $(get_compose) and $COMPOSE_FILES expand on the node, from scripts/provisa
-  ssh_node "sudo systemd-run --quiet --pipe --wait --collect -p User=root -p EnvironmentFile=-$ENV_FILE -p \"Environment=\$(systemctl show provisa -p Environment --value)\" /bin/bash -c '. $PROVISA_BIN help >/dev/null && \$(get_compose) \$COMPOSE_FILES up -d --no-deps --wait control-db'"
-  echo "== control-db: healthy ($NODE)"
-}
-
+# database. It is rendered here from that same template (cloud-node-lib.sh
+# render_control_db_compose), installed when the node's differs, and control-db alone is recreated
+# from it (recreate_control_db). After every push and before the arm's one restart, so the app
+# reconnects once, at that restart.
+#
+# REQ-2421: the template keeps the data on the control DB's own disk (CONTROL_DB_DATA). A node whose
+# data is not there yet (a coordinator built before the disk, or one rolled back) is refused, never
+# given a compose that would start control-db empty: scripts/move-control-db.sh moves it first.
 push_control_db() {
   render_control_db_compose "$STAGE/docker-compose.control-db.yml"
   local want have
@@ -938,6 +911,17 @@ push_control_db() {
     echo "== control-db compose: up to date"
     return
   fi
+  local moved
+  moved="$(ssh_node "if sudo test -s $CONTROL_DB_DATA/PG_VERSION; then echo yes; else echo no; fi" | tr -d '\r')"
+  case "$moved" in
+    yes) ;;
+    no)
+      echo "$NODE's control DB is not on its disk yet ($CONTROL_DB_DATA holds no database): run scripts/move-control-db.sh move first (docs/ops/control-db-off-node.md)" >&2
+      exit 1 ;;
+    *)
+      echo "cannot tell whether $CONTROL_DB_DATA on $NODE holds the control DB" >&2
+      exit 1 ;;
+  esac
   echo "== control-db compose: updating"
   scp_node "$STAGE/docker-compose.control-db.yml" /tmp/docker-compose.control-db.yml
   ssh_node "sudo cp $CONTROL_DB_YML $CONTROL_DB_YML.bak-\$(date +%s) && sudo cp /tmp/docker-compose.control-db.yml $CONTROL_DB_YML"
@@ -1234,7 +1218,10 @@ push_mail_env() {
   if [ "$key" = "$want_key" ]; then
     echo "== mail key: up to date"
   else
-    echo "== mail key: ${key:+<stale>}${key:-<unset>} -> <set>"
+    # Only whether the node had a key: ${key:-<unset>} printed the old key in full (2026-12-18).
+    local was="<unset>"
+    [ -z "$key" ] || was="<stale>"
+    echo "== mail key: $was -> <set>"
     set_node_env PROVISA_EMAIL_API_KEY "$want_key"
     changed=1
   fi

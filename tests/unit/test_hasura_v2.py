@@ -47,7 +47,7 @@ class TestBoolExprToSQL:
 
     def test_simple_eq(self):
         result = bool_expr_to_sql({"status": {"_eq": "active"}})
-        assert result == "status = 'active'"
+        assert result == "\"status\" = 'active'"
 
     def test_numeric_comparison(self):
         result = bool_expr_to_sql({"age": {"_gte": 18}})
@@ -61,7 +61,7 @@ class TestBoolExprToSQL:
             ]
         }
         result = bool_expr_to_sql(expr)
-        assert "status = 'active'" in result
+        assert "\"status\" = 'active'" in result
         assert "age >= 18" in result
         assert "AND" in result
 
@@ -73,15 +73,15 @@ class TestBoolExprToSQL:
             ]
         }
         result = bool_expr_to_sql(expr)
-        assert "role = 'admin'" in result
-        assert "role = 'editor'" in result
+        assert "\"role\" = 'admin'" in result
+        assert "\"role\" = 'editor'" in result
         assert "OR" in result
 
     def test_not_expression(self):
         expr = {"_not": {"status": {"_eq": "deleted"}}}
         result = bool_expr_to_sql(expr)
         assert "NOT" in result
-        assert "status = 'deleted'" in result
+        assert "\"status\" = 'deleted'" in result
 
     def test_is_null(self):
         result = bool_expr_to_sql({"deleted_at": {"_is_null": True}})
@@ -99,7 +99,7 @@ class TestBoolExprToSQL:
 
     def test_like_operator(self):
         result = bool_expr_to_sql({"name": {"_like": "%test%"}})
-        assert result == "name LIKE '%test%'"
+        assert result == "\"name\" LIKE '%test%'"
 
     def test_table_alias(self):
         result = bool_expr_to_sql({"id": {"_eq": 1}}, table_alias="t")
@@ -130,7 +130,7 @@ class TestBoolExprToSQL:
         }
         result = bool_expr_to_sql(expr)
         assert "EXISTS" in result
-        assert "public.users" in result
+        assert 'public."users"' in result
 
     def test_regex_operator(self):
         result = bool_expr_to_sql({"email": {"_regex": "^admin"}})
@@ -138,7 +138,7 @@ class TestBoolExprToSQL:
 
     def test_iregex_operator(self):
         result = bool_expr_to_sql({"name": {"_iregex": "^foo"}})
-        assert result == "name ~* '^foo'"
+        assert result == "\"name\" ~* '^foo'"
 
     def test_session_var_emits_current_setting(self):
         expr = {"user_id": {"_eq": {"X-Hasura-User-Id": "x-hasura-default-role"}}}

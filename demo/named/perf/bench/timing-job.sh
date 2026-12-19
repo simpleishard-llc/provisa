@@ -13,6 +13,7 @@
 #   engines: TPC-H at SCALE through Provisa on PostgreSQL as the engine and on Trino
 #   raw-sources: the same on MySQL, SQL Server and Oracle as direct sources and on PostgreSQL as
 #   the engine, a step a target (Microsoft's ODBC driver installed first, for SQL Server)
+#   no-index: the nested forms of the lean timing on the database without the child keys' indexes
 #   cores: every product proven to use every CPU of its cpuset (cores.py), in the flat timing's
 #   smoke and in the nested forms two_lists and parents_children at 16 clients
 #   nested-smoke: the smoke of nested-index (every form up to 100 rows, with the child keys' indexes
@@ -263,10 +264,20 @@ for stage in $STAGES; do
     # shellcheck disable=SC2086
     step nested-report nested nested_report.py ~/out/nested $EARLIER \
       --scaling ~/out/nested-scaling;;
+  no-index)
+    NESTED_ALONE="--configuration lean --no-child-index --families zone_trips --no-mix"
+    # shellcheck disable=SC2086
+    step smoke-no-index bench competitor_timing.py smoke-no-index $NESTED_ALONE --sizes 1 10 \
+      --concurrency 1 4 --warmup-s 0.5 --window-s 1 --compile-shapes 0 $TIMING_ARGS
+    # shellcheck disable=SC2086
+    step no-index bench competitor_timing.py no-index $NESTED_ALONE --compile-shapes 0 $TIMING_ARGS;;
   *)
+    # shellcheck disable=SC2086
     step "smoke-$stage" bench competitor_timing.py "smoke-$stage" --configuration "$stage" \
-      --sizes 1 10 --concurrency 1 4 --restarts 1 --warmup-s 0.5 --window-s 1 --compile-shapes 20
-    step "$stage" bench competitor_timing.py "$stage" --configuration "$stage";;
+      --sizes 1 10 --concurrency 1 4 --restarts 1 --warmup-s 0.5 --window-s 1 --compile-shapes 20 \
+      $TIMING_ARGS
+    # shellcheck disable=SC2086
+    step "$stage" bench competitor_timing.py "$stage" --configuration "$stage" $TIMING_ARGS;;
   esac
 done
 finish

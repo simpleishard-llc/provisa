@@ -44,6 +44,19 @@
 #                                   [--targets 'pg-engine oracle'] (raw-sources: some targets)
 #                                   [--hours 4] (the Spot VM's run limit, spot-bench.sh --hours)
 #                                   [--zones z1,z2] (the zones tried in order, spot-bench.sh --zones)
+#                                   [--timing-args '--restarts 0 --modes uncached']
+#
+# --timing-args are added to every competitor_timing.py step of the stages lean, observed and
+# no-index (after the step's own, so they win). "no-index" is the nested forms (zone_trips) of the
+# lean timing on the same database with the indexes on the relationships' child keys dropped
+# before any product starts (competitor_timing.child_indexes); lean and observed keep them, as
+# Hasura's documentation advises. The rerun of 2026-12-18, uncached and with no cold start
+# (REQ-2403, amended 2026-12-18), was
+#
+#   demo/named/perf/bench/timing.sh --ref SHA --stages 'lean no-index' \
+#     --timing-args '--restarts 0 --modes uncached'
+#   demo/named/perf/bench/timing.sh --ref SHA --stages observed \
+#     --timing-args '--restarts 0 --modes uncached'
 #
 # --product-ref times the product of another commit (provisa/, rust/ and what they depend on) with
 # the bench of --ref: the same run before and after a change. --parts makes only some tables of the
@@ -66,7 +79,7 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 SPOT_BENCH=${SPOT_BENCH:-$HOME/.provisa-agent/lead/spot-template/spot-bench.sh}
-RAW_TARGETS=""; REF=""; MACHINE=n2-standard-16; MEM_LIMIT=16g; MONTHS="2024-01"; PRODUCTS=""; PRODUCT_REF=""; STAGES="lean observed"
+RAW_TARGETS=""; TIMING_ARGS=""; REF=""; MACHINE=n2-standard-16; MEM_LIMIT=16g; MONTHS="2024-01"; PRODUCTS=""; PRODUCT_REF=""; STAGES="lean observed"
 PARTS="lean restricted audited compile flags statements"
 SCALE=1
 HOURS=4
@@ -79,10 +92,11 @@ while [ $# -gt 0 ]; do case $1 in
   --stages) STAGES=$2; shift 2;; --scale) SCALE=$2; shift 2;; --hours) HOURS=$2; shift 2;;
   --zones) ZONES=$2; shift 2;;
   --targets) RAW_TARGETS=$2; shift 2;;
+  --timing-args) TIMING_ARGS=$2; shift 2;;
   --months) MONTHS=$2; shift 2;; --product) PRODUCTS="$PRODUCTS --product $2"; shift 2;;
   *) echo "bad arg $1"; exit 2;; esac; done
 [ -n "$REF" ] || { echo "--ref SHA is required (a pushed commit)"; exit 2; }
-for stage in $STAGES; do case $stage in lean|observed|features|roles|pgjson|scaling|nested|nested-detail|nested-scaling|nested-index|raw|raw-sources|cores|nested-smoke|engines) ;; *) echo "bad stage $stage"; exit 2;; esac; done
+for stage in $STAGES; do case $stage in lean|observed|no-index|features|roles|pgjson|scaling|nested|nested-detail|nested-scaling|nested-index|raw|raw-sources|cores|nested-smoke|engines) ;; *) echo "bad stage $stage"; exit 2;; esac; done
 [ -n "$STAGES" ] || { echo "--stages names no stage"; exit 2; }
 case " $STAGES " in *" nested"*)
   [ -n "$PRODUCTS" ] || { echo "a nested stage needs one or more of --product hasura, --product postgraphile, --product apollo"; exit 2; }
@@ -99,6 +113,7 @@ vm() {
   mkdir -p "$out"
   { printf 'PARTS=%q\n' "$PARTS"
     [ -z "$RAW_TARGETS" ] || printf 'RAW_TARGETS=%q\n' "$RAW_TARGETS"
+    printf 'TIMING_ARGS=%q\n' "$TIMING_ARGS"
     printf 'MEM_LIMIT=%q\nMONTHS=%q\nPRODUCTS=%q\nSTAGES=%q\nPRODUCT_REF=%q\nSCALE=%q\nHOURS=%q\n' \
       "$MEM_LIMIT" "$MONTHS" "$PRODUCTS" "$stages" "$PRODUCT_REF" "$SCALE" "$HOURS"
     cat "$HERE/timing-job.sh"; } > "$out/timing-job.sh"
