@@ -314,7 +314,7 @@ def provisa_config(
     limits.update(
         default_row_limit=10_000_000,
         request_timeout=int(timeout_s * 2),
-        trino_query_timeout=int(timeout_s * 2),
+        engine_query_timeout=int(timeout_s * 2),
     )
     if not any(r["id"] == ROLE for r in perf["roles"]):
         raise ValueError(f"the perf config has no role {ROLE}")

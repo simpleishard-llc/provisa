@@ -42,8 +42,20 @@ def _at(when: float) -> str:
     return datetime.datetime.fromtimestamp(when, datetime.timezone.utc).isoformat()
 
 
-def _vm(name, up_hours, *, now=NOW, resumed=False, zone="z1", status="RUNNING", labels=None):
+def _vm(
+    name,
+    up_hours,
+    *,
+    now=NOW,
+    resumed=False,
+    zone="z1",
+    status="RUNNING",
+    labels=None,
+    scheduling=None,
+):
     vm = {"name": name, "status": status, "zone": f"https://x/zones/{zone}", "labels": labels or {}}
+    if scheduling is not None:
+        vm["scheduling"] = scheduling
     came_up = _at(now - up_hours * HOUR)
     if resumed:
         vm |= {"lastStartTimestamp": _at(now - 90 * 24 * HOUR), "lastResumeTimestamp": came_up}
@@ -181,6 +193,51 @@ def test_a_vm_nobody_listed_is_stopped_once_up_too_long(api):
     api.vms = [_vm("provisa-bench-x", 4.1, zone="us-east1-b"), _vm("provisa-bench-y", 3.9)]
     cg.guard(CONFIG, {}, NOW, dry_run=False)
     assert api.posts == ["projects/p/zones/us-east1-b/instances/provisa-bench-x/stop"]
+
+
+BENCH_LABEL = {"purpose": "bench"}
+# As the Compute API returns it: int64 seconds as a string.
+SELF_DELETING = {"maxRunDuration": {"seconds": "28800"}, "instanceTerminationAction": "DELETE"}
+
+
+def test_a_bench_vm_that_deletes_itself_at_its_own_limit_is_left(api):
+    """Maintainer 2026-12-19: a bench run may outlast 4 h; its own max run duration still ends it."""
+    api.vms = [_vm("provisa-bench-sf10", 6, labels=BENCH_LABEL, scheduling=SELF_DELETING)]
+    assert cg.guard(CONFIG, {}, NOW, dry_run=False)
+    assert api.posts == []
+
+
+@pytest.mark.parametrize(
+    ("labels", "scheduling"),
+    [
+        pytest.param({}, SELF_DELETING, id="no-label"),
+        pytest.param({"purpose": "demo"}, SELF_DELETING, id="other-purpose"),
+        pytest.param(BENCH_LABEL, None, id="no-scheduling"),
+        pytest.param(BENCH_LABEL, {"instanceTerminationAction": "DELETE"}, id="no-max-run"),
+        pytest.param(
+            BENCH_LABEL,
+            {"maxRunDuration": {"seconds": "28800"}, "instanceTerminationAction": "STOP"},
+            id="stops-not-deletes",
+        ),
+        pytest.param(
+            BENCH_LABEL,
+            {"maxRunDuration": {"seconds": "28800"}},
+            id="no-termination-action",
+        ),
+    ],
+)
+def test_a_bench_named_vm_without_the_label_and_a_self_delete_is_still_stopped(
+    api, labels, scheduling
+):
+    api.vms = [_vm("provisa-bench-sf10", 4.1, labels=labels, scheduling=scheduling)]
+    cg.guard(CONFIG, {}, NOW, dry_run=False)
+    assert api.posts == ["projects/p/zones/z1/instances/provisa-bench-sf10/stop"]
+
+
+def test_only_a_bench_name_earns_the_exemption(api):
+    api.vms = [_vm("research-box", 4.1, labels=BENCH_LABEL, scheduling=SELF_DELETING)]
+    cg.guard(CONFIG, {}, NOW, dry_run=False)
+    assert api.posts == ["projects/p/zones/z1/instances/research-box/stop"]
 
 
 def test_the_front_door_gke_nodes_and_vms_not_running_are_never_touched(api):

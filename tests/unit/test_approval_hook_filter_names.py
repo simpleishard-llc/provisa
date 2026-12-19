@@ -147,7 +147,7 @@ _OF_THE_FILTER = {
     "a column qualified by the domain": (
         "id IN (SELECT sales.payments.id FROM sales.payments WHERE sales.payments.amount > 5)"
     ),
-    "other letters": "id IN (SELECT ID FROM Payments WHERE AMOUNT > 5)",
+    "the table in other letters": "id IN (SELECT id FROM Payments WHERE amount > 5)",
 }
 
 
@@ -157,6 +157,22 @@ _OF_THE_FILTER = {
 async def test_a_filters_subquery_reads_what_it_says(two, path, case):  # noqa: F811
     _install(two.state, _Hook(additional_filter=_OF_THE_FILTER[case]), (1,))
     assert _rows(await _PATHS[path](two, _SHADOWED["a CTE"])) == [1]
+
+
+@pytest.mark.asyncio
+@_every_path
+async def test_a_column_in_other_letters_inside_the_filters_subquery_is_refused_by_name(two, path):  # noqa: F811
+    """REQ-263: a bare name inside a rule's subquery is read as written, so ``ID`` is no stored
+    column of ``payments``; an engine that binds names in any letter case (DuckDB) would read it of
+    ``payments`` and PostgreSQL looks past it to the row, so the filter is refused, naming the
+    column to write."""
+    _install(
+        two.state, _Hook(additional_filter="id IN (SELECT ID FROM Payments WHERE AMOUNT > 5)"), (1,)
+    )
+    with pytest.raises(
+        two.mod.ApprovalDenied, match=r"'ID' inside a subquery .* Write Payments\.\"id\""
+    ):
+        await _PATHS[path](two, _SHADOWED["a CTE"])
 
 
 def _payments_of_hr(p) -> None:

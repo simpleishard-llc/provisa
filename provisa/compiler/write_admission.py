@@ -70,9 +70,13 @@ from provisa.compiler.cte_utils import (
 from provisa.compiler.definitions import NotAvailableHere
 
 from provisa.compiler.rls import (
+    RELATION_SAID,
+    SAID,
     Rule,
+    _said,
     _qualified_predicate,
     all_of,
+    relation_said,
     any_of,
     cast_session_terms,
     every_row,
@@ -681,6 +685,8 @@ def _own_relations_reserved(rule: Rule) -> Rule:  # REQ-039
                 continue
             name = f"{RULE_RELATION}_{len(reserved)}"
             reserved[id(item)] = name
+            # A refusal quotes the relation as its author named it (REQ-266).
+            item.meta[RELATION_SAID] = relation_said(item)
             alias = item.args.get("alias")
             if isinstance(alias, exp.TableAlias):
                 alias.set("this", exp.to_identifier(name, quoted=True))
@@ -688,6 +694,7 @@ def _own_relations_reserved(rule: Rule) -> Rule:  # REQ-039
                 item.set("alias", exp.TableAlias(this=exp.to_identifier(name, quoted=True)))
     for column, relation in columns:
         if relation is not None and id(relation) in reserved:
+            column.meta.setdefault(SAID, _said(column))
             column.set("table", exp.to_identifier(reserved[id(relation)], quoted=True))
             column.set("db", None)
             column.set("catalog", None)

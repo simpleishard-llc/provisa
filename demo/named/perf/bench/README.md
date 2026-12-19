@@ -127,6 +127,12 @@ demo/named/perf/bench/timing.sh --ref SHA --stages raw-sources --targets 'pg-eng
 
 The raw side sends what the database logged while Provisa answered: MySQL's general log, SQL Server's Extended Events (`rpc_completed`, `sql_batch_completed`), Oracle's unified audit trail (each bind's type from `V$SQL_BIND_METADATA`), and the engine's PostgreSQL statement log. On the sources it runs through `source_client.py`, which uses the same driver Provisa uses for that source, one process a client, on the harness's cores. On the engine it runs through pgbench, in the protocol the engine was sent. Every statement the engine was sent for a request is sent again, the cursor's fetches and the pool's reset included, and the answer is the rows of every fetch. `--targets` runs only the targets named. `raw_sources.py tables DIR/TARGET/raw.json` prints a target's tables; it also reads the `raw.json.xz` a results page keeps. SQL Server's and Oracle's licences restrict publishing benchmark results, so their figures stay internal.
 
+```bash
+demo/named/perf/bench/timing.sh --ref SHA --stages mixed --scale 1 --machine n2-standard-32
+```
+
+`mixed_analytic.py` times a 1-row read at 1, 16 and 64 clients, quiet and beside a fixed analytic load (4 clients looping over TPC-H joins of both sources), on `engine_bench.py`'s stack. The products are Provisa direct, Provisa federated (Trino), plain Trino over its HTTP protocol and plain PostgreSQL with postgres_fdw, with PostgreSQL itself as the floor. Each product carries the same load sent through itself. Each step reads every part's CPU from its cgroup, less what it used idle (quiet steps) or under the load alone (loaded steps). `mixed_analytic.py tables DIR/mixed-workload-sf1.json` prints the tables; it also reads the `.json.xz` a results page keeps.
+
 ### Routing: the source, Trino and Provisa on the same data
 
 ```bash

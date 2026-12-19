@@ -205,6 +205,13 @@ describe("the top bar's rows", () => {
       "Security",
     ]);
     expect(row2.getByTestId("nav-apart-security")).toBeInTheDocument();
+    // REQ-2259 (amended 2026-12-19): a divider between Context and Products as well.
+    const context = row2.getByRole("button", { name: "Context" });
+    const productsApart = row2.getByTestId("nav-apart-data-products");
+    const products = row2.getByRole("link", { name: "Products" });
+    expect(productsApart).toHaveClass("navbar-links-apart");
+    expect(precedes(context, productsApart)).toBe(true);
+    expect(precedes(productsApart, products)).toBe(true);
     expect(row2.queryByRole("button", { name: "Env picker" })).toBeNull();
   });
 

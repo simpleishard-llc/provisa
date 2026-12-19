@@ -3196,6 +3196,8 @@ async def _govern_anew(
 
         _role_domain_access = role["domain_access"]
         if "*" not in _role_domain_access:
+            from provisa.compiler.naming import physical_relation_name, table_id_of
+
             try:
                 # Read as validate_sql reads it: ``explode`` is no unnest (client_table_function).
                 # Each tree is read, never changed.
@@ -3212,8 +3214,18 @@ async def _govern_anew(
                         continue
                     tbl_name = tbl.name
                     tbl_db = tbl.db
-                    full_key = f"{tbl_db}.{tbl_name}" if tbl_db else tbl_name
-                    if full_key not in gov_ctx.table_map and tbl_name not in gov_ctx.table_map:
+                    if tbl.catalog and tbl_db:
+                        # REQ-1366, REQ-1921: a catalog-qualified name -- a view's body is lowered
+                        # to them -- is read by its catalog alone, as governance reads it
+                        # (naming.table_id_of): two sources' tables of one schema.table (an EU and
+                        # a US public.customers) share a name that is neither's
+                        # (stage2._domain_names_first), and only the catalog tells them apart.
+                        full_key = physical_relation_name(tbl.catalog, tbl_db, tbl_name)
+                        reached = table_id_of(tbl, gov_ctx.table_map) is not None
+                    else:
+                        full_key = f"{tbl_db}.{tbl_name}" if tbl_db else tbl_name
+                        reached = full_key in gov_ctx.table_map or tbl_name in gov_ctx.table_map
+                    if not reached:
                         from provisa.compiler.sql_validator import ValidationViolation
 
                         violations.append(

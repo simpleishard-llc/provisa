@@ -98,6 +98,18 @@ async def stored_rule_tables(
     return tuple(int(r.table_id) for r in rows)
 
 
+async def rule_table(conn: "Connection", rule: RLSRule) -> dict | None:  # REQ-014, REQ-2188
+    """The registered table the table rule ``rule`` names, read as every save reads it: a name a
+    second table took since keeps meaning the table the rule is stored on
+    (:func:`stored_rule_tables`). None where no table goes by it."""
+    assert rule.table_id is not None  # a table rule
+    return await table_repo.find_by_table_name(
+        conn,
+        rule.table_id,
+        held=await stored_rule_tables(conn, rule.role_id, _rights(rule), rule.id),
+    )
+
+
 def _replaced(rule: RLSRule, held: list[dict]) -> dict | None:
     """The stored rule this save replaces: the one it names, else the one holding exactly these
     rights, which is how a save with no id (a config load, a re-apply) finds its own rule."""
@@ -128,11 +140,7 @@ async def upsert(  # REQ-041, REQ-402, REQ-686, REQ-1919, REQ-2188
     else:
         if not rule.table_id:
             raise ValueError("One of table_id, domain_id, action_name or tag_id must be provided")
-        tbl = await table_repo.find_by_table_name(
-            conn,
-            rule.table_id,
-            held=await stored_rule_tables(conn, rule.role_id, _rights(rule), rule.id),
-        )
+        tbl = await rule_table(conn, rule)
         if tbl is None:
             raise ValueError(f"Table not registered: {rule.table_id}")
         scope = {"table_id": tbl["id"]}

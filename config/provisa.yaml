@@ -311,7 +311,7 @@ server:
   limits:
     default_row_limit: 100
     request_timeout: 60
-    trino_query_timeout: 120
+    engine_query_timeout: 120
 trino:
   host: ${env:TRINO_HOST:-}
   port: ${env:TRINO_PORT:-8080}
