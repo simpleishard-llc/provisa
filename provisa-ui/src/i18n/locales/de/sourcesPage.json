@@ -11,7 +11,7 @@
     "title": "Quellen",
     "loading": "Quellen werden geladen...",
     "filterPlaceholder": "Nach Quellen-ID oder Typ filtern…",
-    "addSource": "+ Quelle",
+    "addSource": "Quelle",
     "schemaRefreshFailed": "Schemaaktualisierung fehlgeschlagen: {{message}}",
     "idLabel": "ID",
     "idPlaceholder": "z. B. sales-pg",

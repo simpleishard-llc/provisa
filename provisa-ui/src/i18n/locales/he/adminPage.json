@@ -213,6 +213,7 @@
     "domainAliasPlaceholder": "כינוי gql (אופציונלי)",
     "domainAliasPlaceholderDefault": "כינוי (ברירת מחדל: {{alias}})",
     "addDomain": "הוספת דומיין",
+    "addDomainLabel": "דומיין",
     "domainAdded": "\"{{id}}\" נוסף",
     "domainDeleted": "\"{{id}}\" נמחק",
     "policyApplied": "מדיניות הדומיינים הוחלה.",

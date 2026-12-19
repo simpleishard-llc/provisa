@@ -2,7 +2,7 @@
   "orgsTab": {
     "orgsHeading": "ארגונים",
     "orgsFilterPlaceholder": "סינון לפי מזהה או שם…",
-    "addOrg": "+ ארגון",
+    "addOrg": "ארגון",
     "orgIdLabel": "מזהה (slug)",
     "orgIdPlaceholder": "my-org",
     "orgNameLabel": "שם",
@@ -27,7 +27,7 @@
     "inviteRoleLabel": "תפקיד שיוענק בהרשמה",
     "inviteRoleDescription": "org_admin מעביר את הארגון למוזמן; תפקידים אחרים מצרפים אותו כחבר רגיל.",
     "colRole": "תפקיד",
-    "addInvite": "+ קישור הזמנה",
+    "addInvite": "קישור הזמנה",
     "orgSelectLabel": "ארגון",
     "orgSelectPlaceholder": "בחירת ארגון…",
     "generateInvite": "יצירת קישור הזמנה",

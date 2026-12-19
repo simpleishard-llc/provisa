@@ -162,6 +162,7 @@
     "filterPlaceholder": "Filter environments",
     "closeForm": "Close the form",
     "newEnvironment": "New environment",
+    "addLabel": "Environment",
     "panelLabel": "Environment"
   }
 }

@@ -45,6 +45,7 @@
     "kind_cargo": "Cargo registry",
     "kind_git": "Git host",
     "add": "Add registry",
+    "addLabel": "Registry",
     "none": "No package registries. Installs come from the public registries.",
     "noMatch": "No package registries match the filter.",
     "filterPlaceholder": "Filter registries",

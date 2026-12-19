@@ -4,7 +4,7 @@
     "title": "Relaciones",
     "filterPlaceholder": "Filtrar por origen o destino…",
     "closeForm": "Cerrar formulario",
-    "addRelationship": "+ Relación",
+    "addRelationship": "Relación",
     "sqlModelingTool": "Herramienta de modelado SQL",
     "viewErd": "Ver ERD",
     "discovering": "El descubrimiento está en curso. Ábralo para ver su progreso.",

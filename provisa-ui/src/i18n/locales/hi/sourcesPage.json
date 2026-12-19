@@ -11,7 +11,7 @@
     "title": "स्रोत",
     "loading": "स्रोत लोड हो रहे हैं...",
     "filterPlaceholder": "स्रोत ID या प्रकार से फ़िल्टर करें…",
-    "addSource": "+ स्रोत",
+    "addSource": "स्रोत",
     "schemaRefreshFailed": "स्कीमा रिफ़्रेश विफल: {{message}}",
     "idLabel": "ID",
     "idPlaceholder": "जैसे sales-pg",

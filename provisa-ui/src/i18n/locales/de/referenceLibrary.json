@@ -31,7 +31,7 @@
     "citedByDriftedHelp": "Die zitierten Worte stehen nicht mehr in diesem Dokument. Prüfen Sie dieses Zitat.",
     "citedByDriftedCount": "Abweichende Zitate: {{n}}",
     "intro": "Dokumente, auf die sich die Assistenten der Organisation stützen und die sie zitieren: Richtlinien, Vorschriften, Verträge, Spezifikationen und Standards. Ein Assistent, der für eine Rolle handelt, verwendet ein Dokument, dessen Domänen die Rolle liest, sowie jedes Dokument für die gesamte Organisation.",
-    "add": "+ Dokument",
+    "add": "Dokument",
     "addTitle": "Dokument hinzufügen",
     "loading": "Dokumente werden geladen...",
     "empty": "Es gibt noch keine Dokumente.",

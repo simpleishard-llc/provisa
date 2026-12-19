@@ -45,6 +45,7 @@
     "kind_cargo": "Cargo-register",
     "kind_git": "Git-host",
     "add": "Register toevoegen",
+    "addLabel": "Register",
     "none": "Geen pakketregisters. Installaties komen uit de openbare registers.",
     "noMatch": "Geen pakketregisters komen overeen met het filter.",
     "filterPlaceholder": "Registers filteren",

@@ -3,6 +3,7 @@
     "title": "Reports",
     "add": "Add",
     "addTitle": "Add report",
+    "addLabel": "Report",
     "addHint": "A report is a governed view in the ops domain. Its SQL runs through the query pipeline under role and domain access control.",
     "nameLabel": "Name",
     "descriptionLabel": "Description",
