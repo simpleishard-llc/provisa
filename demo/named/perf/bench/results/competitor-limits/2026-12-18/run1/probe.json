@@ -1,0 +1,1416 @@
+{
+  "facts": {
+    "host_ram_bytes": 67419394048,
+    "host_cpus": 8,
+    "mem_limit": "16g",
+    "memory_limit_bytes": {
+      "hasura": "17179869184",
+      "postgraphile": "17179869184",
+      "provisa": "17179869184"
+    },
+    "postgresql": {
+      "shared_buffers": "2GB",
+      "work_mem": "4MB",
+      "statement_timeout": "0",
+      "temp_file_limit": "-1",
+      "max_connections": "200",
+      "server_version": "16.16 (Debian 16.16-1.pgdg13+1)"
+    },
+    "images": {
+      "hasura": "hasura/graphql-engine:v2.51.9",
+      "postgraphile": "provisa-perf-postgraphile:5.2.2"
+    },
+    "postgraphile_node_max_string_length": 536870888,
+    "postgraphile_node_heap_limit_bytes": 4345298944
+  },
+  "available_rows": 23408996,
+  "results": [
+    {
+      "product": "provisa",
+      "outcome": "whole_table",
+      "bytes_per_row": 146.33197,
+      "steps": [
+        {
+          "size": 100000,
+          "status": 200,
+          "headers_s": 0.6867040949999819,
+          "first_byte_s": 0.6975894619999963,
+          "total_s": 0.7230064220000259,
+          "bytes": 14633197,
+          "error": null,
+          "rows": 100000,
+          "valid_json": true,
+          "parse_s": 0.6571810420000475,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "provisa": {
+                "peak_rss_bytes": 841670656,
+                "peak_anon_bytes": 770662400,
+                "cpu_s": 0.7181229999999914,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 6207590400,
+                "peak_anon_bytes": 80928768,
+                "cpu_s": 0.2052189999999996,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 908668928,
+                "peak_anon_bytes": 908668928,
+                "cpu_s": 0.030000000000008242,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 4685492224,
+                "peak_anon_bytes": 4685492224,
+                "cpu_s": 0.9800000000000182,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 187324624896,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 200000,
+          "status": 200,
+          "headers_s": 1.2229258380000374,
+          "first_byte_s": 1.2331344420000505,
+          "total_s": 1.2781566449999673,
+          "bytes": 29383189,
+          "error": null,
+          "rows": 200000,
+          "valid_json": true,
+          "parse_s": 1.0687929069999882,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "provisa": {
+                "peak_rss_bytes": 854855680,
+                "peak_anon_bytes": 784080896,
+                "cpu_s": 1.2899929999999955,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 6224285696,
+                "peak_anon_bytes": 80826368,
+                "cpu_s": 0.34224200000002725,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 909705216,
+                "peak_anon_bytes": 909705216,
+                "cpu_s": 0.04999999999999716,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 4814110720,
+                "peak_anon_bytes": 4814110720,
+                "cpu_s": 1.800000000000182,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 187309854720,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 400000,
+          "status": 200,
+          "headers_s": 2.31430414700003,
+          "first_byte_s": 2.336144675000014,
+          "total_s": 2.4343402859999514,
+          "bytes": 58873622,
+          "error": null,
+          "rows": 400000,
+          "valid_json": true,
+          "parse_s": 2.10175893600001,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "provisa": {
+                "peak_rss_bytes": 891711488,
+                "peak_anon_bytes": 820457472,
+                "cpu_s": 2.4491139999999945,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 6253051904,
+                "peak_anon_bytes": 80834560,
+                "cpu_s": 0.5099969999999985,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 909705216,
+                "peak_anon_bytes": 909705216,
+                "cpu_s": 0.09999999999999432,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 4845588480,
+                "peak_anon_bytes": 4845588480,
+                "cpu_s": 3.069999999999709,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 187280314368,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 800000,
+          "status": 200,
+          "headers_s": 4.602707815000031,
+          "first_byte_s": 4.613122008999994,
+          "total_s": 4.8069112270000005,
+          "bytes": 117838778,
+          "error": null,
+          "rows": 800000,
+          "valid_json": true,
+          "parse_s": 4.2224399840000615,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "provisa": {
+                "peak_rss_bytes": 974880768,
+                "peak_anon_bytes": 902983680,
+                "cpu_s": 4.828310000000002,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 6306709504,
+                "peak_anon_bytes": 80850944,
+                "cpu_s": 1.1422199999999805,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 909709312,
+                "peak_anon_bytes": 909709312,
+                "cpu_s": 0.21000000000000085,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 4928671744,
+                "peak_anon_bytes": 4928671744,
+                "cpu_s": 6.349999999999682,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 187221274624,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 1600000,
+          "status": 200,
+          "headers_s": 9.110630700999991,
+          "first_byte_s": 9.12172555699999,
+          "total_s": 9.543545324999968,
+          "bytes": 236385353,
+          "error": null,
+          "rows": 1600000,
+          "valid_json": true,
+          "parse_s": 8.725804221999965,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "provisa": {
+                "peak_rss_bytes": 1128837120,
+                "peak_anon_bytes": 1057980416,
+                "cpu_s": 9.598561000000004,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 6399598592,
+                "peak_anon_bytes": 79736832,
+                "cpu_s": 1.6747320000000059,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 909709312,
+                "peak_anon_bytes": 909709312,
+                "cpu_s": 0.44000000000000483,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 5188022272,
+                "peak_anon_bytes": 5188022272,
+                "cpu_s": 12.100000000000136,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 187102711808,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 3200000,
+          "status": 200,
+          "headers_s": 18.234804791999977,
+          "first_byte_s": 18.245173291000015,
+          "total_s": 19.018364840999993,
+          "bytes": 474278039,
+          "error": null,
+          "rows": 3200000,
+          "valid_json": true,
+          "parse_s": 16.70362222999995,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "provisa": {
+                "peak_rss_bytes": 1389682688,
+                "peak_anon_bytes": 1318047744,
+                "cpu_s": 19.138394000000005,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 6599700480,
+                "peak_anon_bytes": 79904768,
+                "cpu_s": 2.9578129999999874,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 909713408,
+                "peak_anon_bytes": 909713408,
+                "cpu_s": 0.8000000000000114,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 5687635968,
+                "peak_anon_bytes": 5687635968,
+                "cpu_s": 23.670000000000073,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 186870886400,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 3668856,
+          "status": 200,
+          "headers_s": 21.271217840999952,
+          "first_byte_s": 21.281453112999998,
+          "total_s": 22.148294136000004,
+          "bytes": 543873643,
+          "error": null,
+          "rows": 3668856,
+          "valid_json": true,
+          "parse_s": 19.194685584000013,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "provisa": {
+                "peak_rss_bytes": 1465229312,
+                "peak_anon_bytes": 1392930816,
+                "cpu_s": 22.323896000000005,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 6646083584,
+                "peak_anon_bytes": 79986688,
+                "cpu_s": 3.244563999999997,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 909713408,
+                "peak_anon_bytes": 909713408,
+                "cpu_s": 0.9199999999999875,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 5745278976,
+                "peak_anon_bytes": 5745278976,
+                "cpu_s": 27.59999999999968,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 186800947200,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 6400000,
+          "status": 200,
+          "headers_s": 37.04719525899998,
+          "first_byte_s": 37.05691416299999,
+          "total_s": 38.46724411399998,
+          "bytes": 949787272,
+          "error": null,
+          "rows": 6400000,
+          "valid_json": true,
+          "parse_s": 34.058314381999935,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "provisa": {
+                "peak_rss_bytes": 1895276544,
+                "peak_anon_bytes": 1819250688,
+                "cpu_s": 38.775678,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 6957760512,
+                "peak_anon_bytes": 73830400,
+                "cpu_s": 6.01010500000001,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 909713408,
+                "peak_anon_bytes": 909713408,
+                "cpu_s": 1.480000000000004,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 6574059520,
+                "peak_anon_bytes": 6574059520,
+                "cpu_s": 48.01999999999998,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 186395033600,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 7337712,
+          "status": 200,
+          "headers_s": 42.36423131799995,
+          "first_byte_s": 42.37379499399992,
+          "total_s": 43.85762798099995,
+          "bytes": 1088992345,
+          "error": null,
+          "rows": 7337712,
+          "valid_json": true,
+          "parse_s": 38.78163313199991,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "provisa": {
+                "peak_rss_bytes": 2049118208,
+                "peak_anon_bytes": 1973121024,
+                "cpu_s": 44.346907999999985,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 7099346944,
+                "peak_anon_bytes": 45551616,
+                "cpu_s": 6.335701,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910729216,
+                "peak_anon_bytes": 910729216,
+                "cpu_s": 1.5600000000000023,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 6876123136,
+                "peak_anon_bytes": 6876123136,
+                "cpu_s": 54.72000000000003,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 186242834432,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 12800000,
+          "status": 200,
+          "headers_s": 73.96158654500005,
+          "first_byte_s": 73.97263723700007,
+          "total_s": 76.80176437199998,
+          "bytes": 1904305894,
+          "error": null,
+          "rows": 12800000,
+          "valid_json": true,
+          "parse_s": 67.57709969199982,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "provisa": {
+                "peak_rss_bytes": 2914979840,
+                "peak_anon_bytes": 2834841600,
+                "cpu_s": 77.468917,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 7452090368,
+                "peak_anon_bytes": 50622464,
+                "cpu_s": 11.833804000000015,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910729216,
+                "peak_anon_bytes": 910729216,
+                "cpu_s": 2.9799999999999898,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 8126164992,
+                "peak_anon_bytes": 8126164992,
+                "cpu_s": 96.10000000000014,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 185425117184,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 14675424,
+          "status": 200,
+          "headers_s": 85.29824294299988,
+          "first_byte_s": 85.30800801600003,
+          "total_s": 88.27043405299992,
+          "bytes": 2185408941,
+          "error": null,
+          "rows": 14675424,
+          "valid_json": true,
+          "parse_s": 77.23907060900001,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "provisa": {
+                "peak_rss_bytes": 3499282432,
+                "peak_anon_bytes": 3417911296,
+                "cpu_s": 89.26251500000001,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 7452819456,
+                "peak_anon_bytes": 52871168,
+                "cpu_s": 12.880032999999997,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910729216,
+                "peak_anon_bytes": 910729216,
+                "cpu_s": 3.130000000000024,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 8938389504,
+                "peak_anon_bytes": 8938389504,
+                "cpu_s": 110.31999999999994,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 185143955456,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 16509852,
+          "status": 200,
+          "headers_s": 95.891339517,
+          "first_byte_s": 95.90334344999997,
+          "total_s": 99.566445166,
+          "bytes": 2459973113,
+          "error": null,
+          "rows": 16509852,
+          "valid_json": true,
+          "parse_s": 86.545473958,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "provisa": {
+                "peak_rss_bytes": 3509161984,
+                "peak_anon_bytes": 3427106816,
+                "cpu_s": 100.617279,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 7455760384,
+                "peak_anon_bytes": 53637120,
+                "cpu_s": 14.586844000000013,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910729216,
+                "peak_anon_bytes": 910729216,
+                "cpu_s": 3.890000000000043,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 8888098816,
+                "peak_anon_bytes": 8888098816,
+                "cpu_s": 124.57999999999993,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 184869359616,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 23408996,
+          "status": 200,
+          "headers_s": 136.034154275,
+          "first_byte_s": 136.0533191369998,
+          "total_s": 140.8876087069998,
+          "bytes": 3493957119,
+          "error": null,
+          "rows": 23408996,
+          "valid_json": true,
+          "parse_s": 123.4660108349999,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "provisa": {
+                "peak_rss_bytes": 4890992640,
+                "peak_anon_bytes": 4809474048,
+                "cpu_s": 142.620519,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 7456153600,
+                "peak_anon_bytes": 54665216,
+                "cpu_s": 20.86885699999999,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910729216,
+                "peak_anon_bytes": 910729216,
+                "cpu_s": 5.150000000000034,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 9909694464,
+                "peak_anon_bytes": 9909694464,
+                "cpu_s": 175.8499999999999,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 183835328512,
+            "sample_errors": []
+          },
+          "head": null
+        }
+      ],
+      "largest_served": 23408996,
+      "largest_served_bytes": 3493957119,
+      "failed_size": null,
+      "failed_bytes": null,
+      "failure_mode": null,
+      "bound_by": null,
+      "failure": null,
+      "alive_after": null,
+      "container_state": null,
+      "product_log": null
+    },
+    {
+      "product": "hasura",
+      "outcome": "failed",
+      "bytes_per_row": 157.33193,
+      "steps": [
+        {
+          "size": 100000,
+          "status": 200,
+          "headers_s": 0.3362281530000928,
+          "first_byte_s": 0.3384403330001078,
+          "total_s": 0.3626810620000924,
+          "bytes": 15733193,
+          "error": null,
+          "rows": 100000,
+          "valid_json": true,
+          "parse_s": 0.5549805690000085,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "hasura": {
+                "peak_rss_bytes": 206184448,
+                "peak_anon_bytes": 202780672,
+                "cpu_s": 0.03453499999999998,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 7446376448,
+                "peak_anon_bytes": 48893952,
+                "cpu_s": 0.3256360000000029,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910725120,
+                "peak_anon_bytes": 910725120,
+                "cpu_s": 0.030000000000086402,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 9365245952,
+                "peak_anon_bytes": 9365245952,
+                "cpu_s": 0.38000000000010914,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 187313520640,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 200000,
+          "status": 200,
+          "headers_s": 0.6925435509999716,
+          "first_byte_s": 0.6946100979998846,
+          "total_s": 0.7410070099999757,
+          "bytes": 31583185,
+          "error": null,
+          "rows": 200000,
+          "valid_json": true,
+          "parse_s": 1.0658332149998841,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "hasura": {
+                "peak_rss_bytes": 270008320,
+                "peak_anon_bytes": 266022912,
+                "cpu_s": 0.07878499999999988,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 7489323008,
+                "peak_anon_bytes": 92086272,
+                "cpu_s": 0.6630330000000129,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910729216,
+                "peak_anon_bytes": 910729216,
+                "cpu_s": 0.049999999999954525,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 9399730176,
+                "peak_anon_bytes": 9399730176,
+                "cpu_s": 0.8099999999999454,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 187297673216,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 400000,
+          "status": 200,
+          "headers_s": 1.3419047360000604,
+          "first_byte_s": 1.3442988859999332,
+          "total_s": 1.4328155969999443,
+          "bytes": 63273618,
+          "error": null,
+          "rows": 400000,
+          "valid_json": true,
+          "parse_s": 2.080186329999833,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "hasura": {
+                "peak_rss_bytes": 365101056,
+                "peak_anon_bytes": 361066496,
+                "cpu_s": 0.1520520000000012,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 7521185792,
+                "peak_anon_bytes": 123670528,
+                "cpu_s": 1.3396390000000054,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910729216,
+                "peak_anon_bytes": 910729216,
+                "cpu_s": 0.10000000000002274,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 9738035200,
+                "peak_anon_bytes": 9738035200,
+                "cpu_s": 1.6899999999995998,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 187265982464,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 800000,
+          "status": 200,
+          "headers_s": 2.583410759999879,
+          "first_byte_s": 2.585544650999964,
+          "total_s": 2.7573092859997814,
+          "bytes": 126638774,
+          "error": null,
+          "rows": 800000,
+          "valid_json": true,
+          "parse_s": 4.225008026000069,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "hasura": {
+                "peak_rss_bytes": 555548672,
+                "peak_anon_bytes": 551235584,
+                "cpu_s": 0.30233699999999963,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 7585316864,
+                "peak_anon_bytes": 187437056,
+                "cpu_s": 2.521295000000009,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910729216,
+                "peak_anon_bytes": 910729216,
+                "cpu_s": 0.17999999999994998,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 10010038272,
+                "peak_anon_bytes": 10010038272,
+                "cpu_s": 3.0799999999999272,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 187202617344,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 1600000,
+          "status": 200,
+          "headers_s": 5.205938276000097,
+          "first_byte_s": 5.207594677000088,
+          "total_s": 5.551476494000099,
+          "bytes": 253985349,
+          "error": null,
+          "rows": 1600000,
+          "valid_json": true,
+          "parse_s": 8.29915069499998,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "hasura": {
+                "peak_rss_bytes": 720330752,
+                "peak_anon_bytes": 711110656,
+                "cpu_s": 0.6264129999999994,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 8239861760,
+                "peak_anon_bytes": 840241152,
+                "cpu_s": 5.033107000000001,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910729216,
+                "peak_anon_bytes": 910729216,
+                "cpu_s": 0.36000000000001364,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 10680348672,
+                "peak_anon_bytes": 10680348672,
+                "cpu_s": 6.249999999999545,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 187075264512,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 3200000,
+          "status": 200,
+          "headers_s": 10.452830890000087,
+          "first_byte_s": 10.454347478000045,
+          "total_s": 11.20180028599998,
+          "bytes": 509478035,
+          "error": null,
+          "rows": 3200000,
+          "valid_json": true,
+          "parse_s": 17.020100933000094,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "hasura": {
+                "peak_rss_bytes": 1231560704,
+                "peak_anon_bytes": 1222062080,
+                "cpu_s": 1.2373830000000012,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 9505026048,
+                "peak_anon_bytes": 2102431744,
+                "cpu_s": 10.07955099999998,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910729216,
+                "peak_anon_bytes": 910729216,
+                "cpu_s": 0.7800000000000864,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 12405411840,
+                "peak_anon_bytes": 12405411840,
+                "cpu_s": 12.710000000000036,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 186819776512,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 3412346,
+          "status": 200,
+          "headers_s": 11.349920613999984,
+          "first_byte_s": 11.353211396999995,
+          "total_s": 12.099925783000117,
+          "bytes": 543326457,
+          "error": null,
+          "rows": 3412346,
+          "valid_json": true,
+          "parse_s": 17.737343411999973,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "hasura": {
+                "peak_rss_bytes": 1299017728,
+                "peak_anon_bytes": 1289818112,
+                "cpu_s": 1.4164380000000012,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 9645449216,
+                "peak_anon_bytes": 2238124032,
+                "cpu_s": 10.765486999999979,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910729216,
+                "peak_anon_bytes": 910729216,
+                "cpu_s": 0.7799999999999727,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 12456812544,
+                "peak_anon_bytes": 12456812544,
+                "cpu_s": 13.340000000000146,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 186785927168,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 6400000,
+          "status": 200,
+          "headers_s": 20.745059843000035,
+          "first_byte_s": 20.746735900000203,
+          "total_s": 22.200863575000085,
+          "bytes": 1020187268,
+          "error": null,
+          "rows": 6400000,
+          "valid_json": true,
+          "parse_s": 33.562492106000036,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "hasura": {
+                "peak_rss_bytes": 2255749120,
+                "peak_anon_bytes": 2243637248,
+                "cpu_s": 2.1168949999999995,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 11553497088,
+                "peak_anon_bytes": 4145963008,
+                "cpu_s": 20.401389000000023,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910729216,
+                "peak_anon_bytes": 910729216,
+                "cpu_s": 1.5300000000000864,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 14100709376,
+                "peak_anon_bytes": 14100709376,
+                "cpu_s": 25.269999999999982,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 186309062656,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 6824692,
+          "status": 200,
+          "headers_s": 17.28333663300009,
+          "first_byte_s": 17.283515226999953,
+          "total_s": 17.283576438999944,
+          "bytes": 1283,
+          "error": null,
+          "rows": 0,
+          "valid_json": true,
+          "parse_s": 0.00026380600002084975,
+          "failure": "GraphQL errors: [{\"message\": \"database query error\", \"extensions\": {\"path\": \"$\", \"code\": \"unexpected\", \"internal\": {\"arguments\": [\"(Oid 114,Just (\\\"{\\\\\\\"x-hasura-role\\\\\\\":\\\\\\\"admin\\\\\\\"}\\\",Binary))\"], \"error\": {\"description\": \"Cannot enlarge string buffer containing 1073741822 bytes by 2 more bytes.\", \"exec_status\": \"FatalError\", \"hint\": null, \"message\": \"out of memory\", \"status_code\": \"54000\"}, \"prepared\": true, \"statement\": \"SELECT  coalesce(json_agg(\\\"root\\\" ORDER BY \\\"root.pg.trip_id\\\" ASC NULLS LAST), '[]' ) AS \\\"root\\\" FROM  (SELECT  row_to_json((SELECT  \\\"_e\\\"  FROM  (SELECT  \\\"_root.base\\\".\\\"trip_id\\\" AS \\\"trip_id\\\", \\\"_root.base\\\".\\\"vendor_id\\\" AS \\\"vendor_id\\\", \\\"_root.base\\\".\\\"passenger_count\\\" AS \\\"passenger_count\\\", \\\"_root.base\\\".\\\"trip_distance\\\" AS \\\"trip_distance\\\", \\\"_root.base\\\".\\\"pickup_zone_id\\\" AS \\\"pickup_zone_id\\\", \\\"_root.base\\\".\\\"dropoff_zone_id\\\" AS \\\"dropoff_zone_id\\\", \\\"_root.base\\\".\\\"fare_amount\\\" AS \\\"fare_amount\\\", \\\"_root.base\\\".\\\"total_amount\\\" AS \\\"total_amount\\\"       ) AS \\\"_e\\\"      ) ) AS \\\"root\\\", \\\"_root.base\\\".\\\"trip_id\\\" AS \\\"root.pg.trip_id\\\" FROM  (SELECT  *  FROM \\\"public\\\".\\\"taxi_trips\\\"  WHERE ('true')   ORDER BY \\\"trip_id\\\" ASC NULLS LAST LIMIT 68246",
+          "mode": "GraphQL error",
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "hasura": {
+                "peak_rss_bytes": 2252087296,
+                "peak_anon_bytes": 2243796992,
+                "cpu_s": 0.1875329999999984,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 8530292736,
+                "peak_anon_bytes": 1128214528,
+                "cpu_s": 17.51586800000001,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910729216,
+                "peak_anon_bytes": 910729216,
+                "cpu_s": 0.03999999999996362,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 12893679616,
+                "peak_anon_bytes": 12893679616,
+                "cpu_s": 18.630000000000564,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 187329241088,
+            "sample_errors": []
+          },
+          "head": "{\"errors\":[{\"message\":\"database query error\",\"extensions\":{\"path\":\"$\",\"code\":\"unexpected\",\"internal\":{\"arguments\":[\"(Oid 114,Just (\\\"{\\\\\\\"x-hasura-role\\\\\\\":\\\\\\\"admin\\\\\\\"}\\\",Binary))\"],\"error\":{\"description\":\"Cannot enlarge string buffer containing 1073741822 bytes by 2 more bytes.\",\"exec_status\":\"FatalError\",\"hint\":null,\"message\":\"out of memory\",\"status_code\":\"54000\"},\"prepared\":true,\"statement\":\"SELECT  coalesce(json_agg(\\\"root\\\" ORDER BY \\\"root.pg.trip_id\\\" ASC NULLS LAST), '[]' ) AS \\\"root\\\" FROM  (SELECT  row_to_json((SELECT  \\\"_e\\\"  FROM  (SELECT  \\\"_root.base\\\".\\\"trip_id\\\" AS \\\"trip_id\\\"",
+          "bound_by": "postgresql 1 GB allocation limit (MaxAllocSize)"
+        }
+      ],
+      "largest_served": 6400000,
+      "largest_served_bytes": 1020187268,
+      "failed_size": 6824692,
+      "failed_bytes": 1283,
+      "failure_mode": "GraphQL error",
+      "bound_by": "postgresql 1 GB allocation limit (MaxAllocSize)",
+      "failure": "GraphQL errors: [{\"message\": \"database query error\", \"extensions\": {\"path\": \"$\", \"code\": \"unexpected\", \"internal\": {\"arguments\": [\"(Oid 114,Just (\\\"{\\\\\\\"x-hasura-role\\\\\\\":\\\\\\\"admin\\\\\\\"}\\\",Binary))\"], \"error\": {\"description\": \"Cannot enlarge string buffer containing 1073741822 bytes by 2 more bytes.\", \"exec_status\": \"FatalError\", \"hint\": null, \"message\": \"out of memory\", \"status_code\": \"54000\"}, \"prepared\": true, \"statement\": \"SELECT  coalesce(json_agg(\\\"root\\\" ORDER BY \\\"root.pg.trip_id\\\" ASC NULLS LAST), '[]' ) AS \\\"root\\\" FROM  (SELECT  row_to_json((SELECT  \\\"_e\\\"  FROM  (SELECT  \\\"_root.base\\\".\\\"trip_id\\\" AS \\\"trip_id\\\", \\\"_root.base\\\".\\\"vendor_id\\\" AS \\\"vendor_id\\\", \\\"_root.base\\\".\\\"passenger_count\\\" AS \\\"passenger_count\\\", \\\"_root.base\\\".\\\"trip_distance\\\" AS \\\"trip_distance\\\", \\\"_root.base\\\".\\\"pickup_zone_id\\\" AS \\\"pickup_zone_id\\\", \\\"_root.base\\\".\\\"dropoff_zone_id\\\" AS \\\"dropoff_zone_id\\\", \\\"_root.base\\\".\\\"fare_amount\\\" AS \\\"fare_amount\\\", \\\"_root.base\\\".\\\"total_amount\\\" AS \\\"total_amount\\\"       ) AS \\\"_e\\\"      ) ) AS \\\"root\\\", \\\"_root.base\\\".\\\"trip_id\\\" AS \\\"root.pg.trip_id\\\" FROM  (SELECT  *  FROM \\\"public\\\".\\\"taxi_trips\\\"  WHERE ('true')   ORDER BY \\\"trip_id\\\" ASC NULLS LAST LIMIT 68246",
+      "alive_after": true,
+      "container_state": "running oom_killed=false exit_code=0 restarts=0",
+      "product_log": ""
+    },
+    {
+      "product": "postgraphile",
+      "outcome": "failed",
+      "bytes_per_row": 152.33206,
+      "steps": [
+        {
+          "size": 100000,
+          "status": 200,
+          "headers_s": 1.1254760709998664,
+          "first_byte_s": 1.1275526899999022,
+          "total_s": 1.146302832999936,
+          "bytes": 15233206,
+          "error": null,
+          "rows": 100000,
+          "valid_json": true,
+          "parse_s": 0.49206599599983747,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "postgraphile": {
+                "peak_rss_bytes": 594112512,
+                "peak_anon_bytes": 567611392,
+                "cpu_s": 1.7268380000000008,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 7469641728,
+                "peak_anon_bytes": 69226496,
+                "cpu_s": 0.12110200000000759,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910729216,
+                "peak_anon_bytes": 910729216,
+                "cpu_s": 0.01999999999998181,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 12105834496,
+                "peak_anon_bytes": 12105834496,
+                "cpu_s": 1.8900000000003274,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 187313987584,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 200000,
+          "status": 200,
+          "headers_s": 2.0474599579999904,
+          "first_byte_s": 2.049222369999825,
+          "total_s": 2.087020765000034,
+          "bytes": 30583198,
+          "error": null,
+          "rows": 200000,
+          "valid_json": true,
+          "parse_s": 0.9665350049999688,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "postgraphile": {
+                "peak_rss_bytes": 742195200,
+                "peak_anon_bytes": 712732672,
+                "cpu_s": 2.777915,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 7469912064,
+                "peak_anon_bytes": 69246976,
+                "cpu_s": 0.301762999999994,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910782464,
+                "peak_anon_bytes": 910782464,
+                "cpu_s": 0.05999999999994543,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 12219432960,
+                "peak_anon_bytes": 12219432960,
+                "cpu_s": 3.6899999999996,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 187298639872,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 400000,
+          "status": 200,
+          "headers_s": 4.030503313000054,
+          "first_byte_s": 4.032401431999915,
+          "total_s": 4.111736870999948,
+          "bytes": 61273631,
+          "error": null,
+          "rows": 400000,
+          "valid_json": true,
+          "parse_s": 1.9618777559999216,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "postgraphile": {
+                "peak_rss_bytes": 1098498048,
+                "peak_anon_bytes": 1064312832,
+                "cpu_s": 5.229612000000003,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 7470923776,
+                "peak_anon_bytes": 69304320,
+                "cpu_s": 0.5233120000000326,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910782464,
+                "peak_anon_bytes": 910782464,
+                "cpu_s": 0.08999999999991815,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 12449112064,
+                "peak_anon_bytes": 12449112064,
+                "cpu_s": 6.0,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 187267948544,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 800000,
+          "status": 200,
+          "headers_s": 8.226829334000058,
+          "first_byte_s": 8.229871803999913,
+          "total_s": 8.441438599000094,
+          "bytes": 122638787,
+          "error": null,
+          "rows": 800000,
+          "valid_json": true,
+          "parse_s": 3.905580539000084,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "postgraphile": {
+                "peak_rss_bytes": 1695641600,
+                "peak_anon_bytes": 1650135040,
+                "cpu_s": 11.127849000000005,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 7472889856,
+                "peak_anon_bytes": 70508544,
+                "cpu_s": 1.029201999999998,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910782464,
+                "peak_anon_bytes": 910782464,
+                "cpu_s": 0.2300000000000182,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 12288745472,
+                "peak_anon_bytes": 12288745472,
+                "cpu_s": 12.980000000000018,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 187206582272,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 1600000,
+          "status": 200,
+          "headers_s": 17.27448743800005,
+          "first_byte_s": 17.276672640000015,
+          "total_s": 17.717054667999946,
+          "bytes": 245985362,
+          "error": null,
+          "rows": 1600000,
+          "valid_json": true,
+          "parse_s": 7.890616531999967,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "postgraphile": {
+                "peak_rss_bytes": 2936238080,
+                "peak_anon_bytes": 2870272000,
+                "cpu_s": 23.242954000000005,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 7473102848,
+                "peak_anon_bytes": 70238208,
+                "cpu_s": 1.9618539999999598,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910782464,
+                "peak_anon_bytes": 910782464,
+                "cpu_s": 0.39999999999997726,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 10491887616,
+                "peak_anon_bytes": 10491887616,
+                "cpu_s": 26.309999999999945,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 187083231232,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 3200000,
+          "status": 200,
+          "headers_s": 37.16865749600015,
+          "first_byte_s": 37.17842325100014,
+          "total_s": 38.017872935000014,
+          "bytes": 493478048,
+          "error": null,
+          "rows": 3200000,
+          "valid_json": true,
+          "parse_s": 15.844710084000099,
+          "failure": null,
+          "mode": null,
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "postgraphile": {
+                "peak_rss_bytes": 6305579008,
+                "peak_anon_bytes": 6162165760,
+                "cpu_s": 58.58486099999999,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 7473328128,
+                "peak_anon_bytes": 70746112,
+                "cpu_s": 4.176570999999967,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910782464,
+                "peak_anon_bytes": 910782464,
+                "cpu_s": 0.92999999999995,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 14168477696,
+                "peak_anon_bytes": 14168477696,
+                "cpu_s": 65.52999999999975,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 186835738624,
+            "sample_errors": []
+          },
+          "head": null
+        },
+        {
+          "size": 3524347,
+          "status": 500,
+          "headers_s": 40.21424375100014,
+          "first_byte_s": 40.214401970999916,
+          "total_s": 40.21445890399991,
+          "bytes": 22,
+          "error": null,
+          "rows": 0,
+          "valid_json": false,
+          "parse_s": 0.00024296599985973444,
+          "failure": "HTTP 500: Unknown error occurred",
+          "mode": "HTTP 500",
+          "postgresql_temp_bytes": 0,
+          "usage": {
+            "components": {
+              "postgraphile": {
+                "peak_rss_bytes": 9170644992,
+                "peak_anon_bytes": 8944570368,
+                "cpu_s": 61.370847999999995,
+                "oom_kills": 0
+              },
+              "postgresql": {
+                "peak_rss_bytes": 7473917952,
+                "peak_anon_bytes": 70508544,
+                "cpu_s": 4.729607999999985,
+                "oom_kills": 0
+              },
+              "harness": {
+                "peak_rss_bytes": 910782464,
+                "peak_anon_bytes": 910782464,
+                "cpu_s": 0.09999999999990905,
+                "oom_kills": 0
+              },
+              "host": {
+                "peak_rss_bytes": 16738254848,
+                "peak_anon_bytes": 16738254848,
+                "cpu_s": 68.10000000000036,
+                "oom_kills": 0
+              }
+            },
+            "min_disk_free_bytes": 187329212416,
+            "sample_errors": []
+          },
+          "head": "Unknown error occurred",
+          "bound_by": "product: V8 maximum string length"
+        }
+      ],
+      "largest_served": 3200000,
+      "largest_served_bytes": 493478048,
+      "failed_size": 3524347,
+      "failed_bytes": 22,
+      "failure_mode": "HTTP 500",
+      "bound_by": "product: V8 maximum string length",
+      "failure": "HTTP 500: Unknown error occurred",
+      "alive_after": true,
+      "container_state": "running oom_killed=false exit_code=0 restarts=0",
+      "product_log": "Unexpected error occurred:\nRangeError: Invalid string length\n    at JSON.stringify (<anonymous>)\n    at stringifyPayload (/app/node_modules/grafast/src/stringifyPayload.ts:8:17)\n    at convertHandlerResultToResult (/app/node_modules/grafserv/src/core/base.ts:741:27)\n    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)\n    at async Server.<anonymous> (/app/node_modules/grafserv/src/servers/node/index.ts:130:24)\n"
+    }
+  ]
+}

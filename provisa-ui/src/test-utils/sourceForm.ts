@@ -28,6 +28,7 @@ export function sourceFormProps(seedOf: Source): SourceFormFieldsProps {
     authFields: seed.authFields,
     setAuthFields: noop,
     editingSourceId: seedOf.id,
+    takenSourceIds: new Set(),
     cdc: seed.cdc,
     setCdc: noop,
     domainsEnabled: true,

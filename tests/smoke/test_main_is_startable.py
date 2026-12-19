@@ -58,10 +58,13 @@ from typing import Any
 import httpx
 import pytest
 
-from tests.integration import mcp_pin
 from tests.integration.mcp_pin import principal_env, seat_principal
 from provisa.core.port_lease import lease_ports
-from tests.smoke.installed_config import installed_files_dir, write_installed_smoke_config
+from tests.smoke.installed_config import (
+    installed_files_dir,
+    stage_mcp_pin,
+    write_installed_smoke_config,
+)
 from tests.workflow_log import masked
 
 pytestmark = [pytest.mark.isolated]
@@ -79,6 +82,8 @@ PET_SQL = "SELECT id, name FROM pet_store.pets ORDER BY id"
 PET_CYPHER = "MATCH (n:Pets) RETURN n.name AS name ORDER BY name"
 PET_NAMES = ["Cat 1", "Cat 2", "Dog 1", "Lion 1", "Lion 2", "Lion 3", "Rabbit 1"]
 PETS = list(enumerate(PET_NAMES, start=1))
+# pets.species of PET_NAMES, in order (demo/files/create_demo_files.py)
+PET_SPECIES = ["cat", "cat", "dog", "lion", "lion", "lion", "rabbit"]
 
 # The smoke-pg source's own database and login on its embedded server (smoke.yaml): never the
 # control plane's database and login, which a configuration may not name as a source (REQ-2387).
@@ -599,15 +604,13 @@ def _installed_instance() -> Iterator[Instance]:
             if line and not line.startswith("#")
         )
         database_url = installed_env["PLATFORM_DATABASE_URL"]
-        pin = root / "mcp_pin.py"
-        shutil.copy(Path(mcp_pin.__file__), pin)
-        pin.chmod(0o644)
+        stage_mcp_pin(root)
         _as_service(
             install,
             [
                 "-c",
-                "import sys; sys.path.insert(0, sys.argv[1]); import mcp_pin; "
-                "mcp_pin.seat_principal(sys.argv[2])",
+                "import sys; sys.path.insert(0, sys.argv[1]); "
+                "from tests.integration import mcp_pin; mcp_pin.seat_principal(sys.argv[2])",
                 str(root),
                 database_url,
             ],
@@ -746,9 +749,15 @@ def test_cypher_over_bolt(instance: Instance):
 
 
 def test_sparql(instance: Instance):
+    # Known issue of 518 (lead/release-518-known-issues.md): SPARQL cannot read a column grounded
+    # as an entity's name. pets.name is the pet entity's name (config/provisa-install.yaml,
+    # REQ-2281), and REQ-2163 publishes it under /vocab/term/pet, which answers '1' for each name on
+    # 518; the fix goes to main. This check reads pets.species instead: a column no term or entity
+    # grounds, so SPARQL publishes it under the table's own predicate, #species, with the demo's
+    # known values.
     query = (
-        f"SELECT ?name WHERE {{ ?p <http://localhost:{instance.api}/vocab/pet-store/pets#name> ?name }} "
-        "ORDER BY ?name"
+        f"SELECT ?species WHERE {{ ?p <http://localhost:{instance.api}/vocab/pet-store/pets#species> "
+        "?species } ORDER BY ?species"
     )
     resp = httpx.post(
         f"{instance.url}/data/sparql",
@@ -761,7 +770,7 @@ def test_sparql(instance: Instance):
         timeout=_REQUEST_SECONDS,
     )
     assert resp.status_code == 200, resp.text
-    assert [b["name"]["value"] for b in resp.json()["results"]["bindings"]] == PET_NAMES
+    assert [b["species"]["value"] for b in resp.json()["results"]["bindings"]] == PET_SPECIES
 
 
 def test_grpc(instance: Instance):

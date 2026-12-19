@@ -1,0 +1,9 @@
+NAME                                  LOCATION       LOCATION_SCOPE  SIZE_GB  TYPE         STATUS
+provisa-bench-routing2                us-central1-a  zone            100      pd-ssd       READY
+provisa-saas-coordinator              us-central1-a  zone            100      pd-standard  READY
+provisa-saas-coordinator-data         us-central1-a  zone            100      pd-standard  READY
+provisa-saas-front-door               us-central1-a  zone            30       pd-standard  READY
+provisa-saas-sandbox                  us-central1-a  zone            100      pd-standard  READY
+provisa-dev-runner                    us-central1-b  zone            100      pd-balanced  READY
+provisa-bench-timing-20261218-155225  us-east1-b     zone            100      pd-ssd       READY
+provisa-bench-timing-20261218-155813  us-east1-c     zone            100      pd-ssd       READY

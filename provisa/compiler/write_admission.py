@@ -703,8 +703,11 @@ def over_target(
     reserved name (:func:`_own_relations_reserved`). The rule is bound as a read's is
     (``stage2._own_rule``), under :data:`TARGET`, which nothing the client writes can name; a
     reference the rule makes to the client's own alias is no reference to its row, and is refused
-    by name (``RuleNameUnanswered``). Only then do the row's references take the target's alias."""
-    from provisa.compiler.stage2 import _alias_for, _own_rule  # noqa: PLC0415
+    by name (``RuleNameUnanswered``). Only then do the row's references take the target's alias.
+    The bound rule is governance's own (``stage2.as_governance_own``): the tables it reads are
+    read as its author defined them, not through the writer's row rules and masks on them, as a
+    read's rule reads them (REQ-263)."""
+    from provisa.compiler.stage2 import _alias_for, _own_rule, as_governance_own  # noqa: PLC0415
 
     bound = _own_rule(gov, table_id, _own_relations_reserved(rule), TARGET)
     alias = _alias_for(table)
@@ -712,7 +715,7 @@ def over_target(
         qualifier = column.args.get("table")
         if isinstance(qualifier, exp.Identifier) and qualifier.name == TARGET:
             column.set("table", exp.to_identifier(alias, quoted=True))
-    return bound
+    return as_governance_own(bound)
 
 
 def _deletes(when: exp.When) -> bool:
