@@ -2821,9 +2821,10 @@ main {
   flex-direction: column;
   gap: 0.125rem;
 }
-.section-nav__cluster + .section-nav__cluster {
-  margin-top: 0.5rem;
-  padding-top: 0.5rem;
+.section-nav__divider {
+  flex: none;
+  margin: 0.5rem 0;
+  border: 0;
   border-top: 1px solid var(--border);
 }
 .section-nav__heading {
