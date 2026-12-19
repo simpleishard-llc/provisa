@@ -28,6 +28,8 @@ const SHARED = "components/StatusBadge.tsx";
 const NOT_YET_CONVERTED: Readonly<Record<string, number>> = {
   "components/EnvSwitcher.tsx": 2,
   "components/TagCitations.tsx": 1,
+  // REQ-2277 rule 15's header landed on main beside this rule, with its own raw status chip.
+  "components/WorkSurfaceHeader.tsx": 1,
   "components/admin/AiModelsTab.tsx": 2,
   "components/admin/BillingTab.tsx": 1,
   "components/admin/CacheManager.tsx": 1,
