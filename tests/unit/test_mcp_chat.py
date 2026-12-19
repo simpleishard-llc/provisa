@@ -1414,6 +1414,35 @@ class TestEveryCallIsCapped:
             pass
         assert holder["client"].messages.calls[0]["max_tokens"] == chat_mod._MAX_TOKENS
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("model", "thinking"),
+        [
+            ("claude-opus-5-5", {"type": "adaptive"}),
+            ("claude-sonnet-5-5", {"type": "adaptive"}),
+            ("claude-opus-4-8", {"type": "adaptive"}),
+            # Haiku 4.5 takes no adaptive thinking: a thinking budget, half the cap.
+            (
+                "claude-haiku-4-5-20251001",
+                {"type": "enabled", "budget_tokens": chat_mod._MAX_TOKENS // 2},
+            ),
+        ],
+    )
+    async def test_an_anthropic_call_asks_for_thinking_as_its_model_takes_it(
+        self, monkeypatch, model, thinking
+    ):
+        async def _model(_state):
+            return model
+
+        monkeypatch.setattr(chat_mod, "_resolve_model", _model)
+        holder = _install_fake_anthropic(
+            monkeypatch,
+            [SimpleNamespace(content=[_block(type="text", text="hi")], stop_reason="end_turn")],
+        )
+        async for _ in chat_mod.run_chat(_state(), "analyst", [{"role": "user", "content": "hi"}]):
+            pass
+        assert holder["client"].messages.calls[0]["thinking"] == thinking
+
 
 def test_polly_searches_before_saying_it_has_no_tool():
     """Asked "Which pages are slowest, and which SQL makes them slow?", Haiku called no tool and
