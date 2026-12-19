@@ -1,0 +1,22 @@
+{
+  "commandPalette": {
+    "placeholder": "前往頁面或物件，或執行指令",
+    "pages": "頁面",
+    "commands": "此頁面上的指令",
+    "objects": "物件",
+    "searching": "正在搜尋名稱…",
+    "failed": "名稱搜尋失敗：{{message}}",
+    "nothing": "沒有相符項目。請嘗試輸入名稱的一部分。",
+    "kind": {
+      "source": "數據來源",
+      "table": "資料表",
+      "view": "檢視",
+      "term": "詞彙",
+      "metric": "指標",
+      "product": "數據產品",
+      "document": "文件",
+      "role": "角色",
+      "tag": "標籤"
+    }
+  }
+}

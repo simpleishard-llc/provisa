@@ -17,6 +17,7 @@ import { installSandboxClosing } from "./lib/sandboxClosing.ts";
 import "@mantine/core/styles.css";
 import "@mantine/dates/styles.css";
 import "@mantine/notifications/styles.css";
+import "@mantine/spotlight/styles.css";
 import { DirectionProvider, MantineProvider, localStorageColorSchemeManager } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { I18nextProvider } from "react-i18next";
