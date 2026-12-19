@@ -406,11 +406,11 @@ class TestPgwireDispatchHopCount:
         monkeypatch.setattr(ConnectionLoop, "run", _counting)
         return calls
 
-    def test_engine_route_residency_is_three_hops(self, monkeypatch):
+    def test_engine_route_residency_is_two_hops(self, monkeypatch):
         """A governed ENGINE-route statement: govern (1) + residency (1, folds
-        ensure_rows_resident + pushdown_row_materialize + ensure_resident) + finalize_audit (1)
-        = 3 hops, where it used to be 5 (govern + 3 separate residency dispatches +
-        finalize_audit)."""
+        ensure_rows_resident + pushdown_row_materialize + ensure_resident) = 2 hops, where it used
+        to be 5 (govern + 3 separate residency dispatches + finalize_audit). A streamed read's
+        audit record awaits nothing and is built on the connection's thread (REQ-2403)."""
         from unittest.mock import AsyncMock, MagicMock
 
         from provisa.pgwire import _pipeline
@@ -468,6 +468,6 @@ class TestPgwireDispatchHopCount:
             sess.user_id = "alice"
             try:
                 sess.execute_sql("select n from t")
-                assert len(calls) == 3  # was 5 before REQ-1887
+                assert len(calls) == 2  # was 5 before REQ-1887, 3 before REQ-2403
             finally:
                 sess.close()

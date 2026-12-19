@@ -83,8 +83,10 @@ async def list_envs(db: "Database", org_id: str) -> list[dict]:
 
 
 async def get_env(db: "Database", org_id: str, name: str) -> dict | None:
+    # Sent alone, in autocommit: one round trip, where BEGIN, the SELECT and COMMIT are three. The
+    # audit writer reads the row once a batch, and under load each round trip waits for the GIL.
     async with db.acquire() as conn:
-        result = await conn.execute_core(
+        result = await conn.read_alone(
             select(environments).where(environments.c.org_id == org_id, environments.c.name == name)
         )
         row = result.fetchone()

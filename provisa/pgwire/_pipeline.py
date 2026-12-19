@@ -1295,8 +1295,12 @@ async def _route_by_model(exec_tree: Any, governed_sql: str, gov_ctx, ctx, state
     # replica, an API source or a windowed view: the checks below and in the routing stage
     # (replica, window, live, hot and API inlining) count every table the governed statement
     # reads, as its routing does (stage2.extract_sources).
-    kw["table_ids"] = _read_by(kw["table_ids"], kw["governed_tree"], gov_ctx)
     memo = kw.get("memo")
+    kw["table_ids"] = (
+        _read_by(kw["table_ids"], kw["governed_tree"], gov_ctx)
+        if memo is None
+        else _kept_read_by(memo, kw["table_ids"], kw["governed_tree"], gov_ctx)
+    )
     answers = (
         answers_in_force(state)
         if memo is not None
@@ -2474,12 +2478,24 @@ class _KeptResultShape:
 
         governed_tree, table_map, _ctx, state = self._args
         column_types = state.schema_build_cache["column_types"]
-        read = {
-            table_id
-            for table in governed_tree.find_all(exp.Table)
-            if (table_id := _resolve_table(table, table_map)) is not None
-        }
-        if not any(_typed_by_model(c) for tid in read for c in column_types.get(tid, [])):
+        # REQ-2403: decided once for this statement and these column types, kept in its memo.
+        held = self._memo.get("wire_typed")
+        if (
+            held is not None
+            and held[0] is governed_tree
+            and held[1] is table_map
+            and held[2] is column_types
+        ):
+            typed = held[3]
+        else:
+            read = {
+                table_id
+                for table in governed_tree.find_all(exp.Table)
+                if (table_id := _resolve_table(table, table_map)) is not None
+            }
+            typed = any(_typed_by_model(c) for tid in read for c in column_types.get(tid, []))
+            self._memo["wire_typed"] = (governed_tree, table_map, column_types, typed)
+        if not typed:
             return None
         return self.now()
 
@@ -4362,7 +4378,11 @@ async def route_governed(
 
     # REQ-074/REQ-1386: open the audit record for this execution of the governed statement. The
     # terminal finalizes it with the real status and duration.
-    _audit = begin_audit(sql, role_id, _parsed_input, gov_ctx, state.model_stamp)
+    # REQ-2403: the tables it reads and what was enforced on it are the governed statement's, kept
+    # in its memo as the compiled path keeps them (_govern_and_route_compiled).
+    _audit = begin_audit(
+        sql, role_id, _parsed_input, gov_ctx, state.model_stamp, kept=governed.memo
+    )
 
     # REQ-863 pipeline order: governance → post-governance optimization → routing.
     # Lower the ONE accepted reference model — the semantic domain.table the catalog
@@ -4376,9 +4396,9 @@ async def route_governed(
     # writes. decide_route only applies that rule when told; the raw-SQL surfaces (pgwire, /data/sql)
     # parse the statement themselves, so the type must be passed through explicitly.
     # REQ-039: a write wherever it stands in the statement, a data-modifying CTE included.
-    from provisa.compiler.write_admission import is_write, written_table_id
+    from provisa.compiler.write_admission import written_table_id
 
-    _is_mutation = is_write(_parsed_input)
+    _is_mutation = _kept_is_write(governed.memo, _parsed_input)
 
     _written_table_id = written_table_id(_parsed_input, governed.gov_ctx) if _is_mutation else None
     from provisa.core.env_classes import REVERSIBLE
@@ -4969,7 +4989,7 @@ async def route_governed(
             ctx=ctx,
             role_id=role_id,  # REQ-1897
             table_ids=_table_ids,  # REQ-1897
-            read_table_ids=_read_by(_table_ids, governed.tree, gov_ctx),
+            read_table_ids=_kept_read_by(governed.memo, _table_ids, governed.tree, gov_ctx),
             cache_table_ids=_kept_by(_cache_hint, _table_ids, governed.tree, gov_ctx),
             cache_opt_in=_cache_hint.opt_in,  # REQ-544 (amended)
             cache_ttl=_cache_hint.ttl,
@@ -5125,7 +5145,7 @@ async def route_governed(
             ctx=ctx,
             role_id=role_id,  # REQ-1897
             table_ids=_table_ids,  # REQ-1897
-            read_table_ids=_read_by(_table_ids, governed.tree, gov_ctx),
+            read_table_ids=_kept_read_by(governed.memo, _table_ids, governed.tree, gov_ctx),
             cache_table_ids=_kept_by(_cache_hint, _table_ids, governed.tree, gov_ctx),
             cache_opt_in=_cache_hint.opt_in,  # REQ-544 (amended)
             cache_ttl=_cache_hint.ttl,
@@ -5545,38 +5565,16 @@ def _settle_stream_cut(plan: _Plan) -> None:
         plan.limit_outcome = "cut"
 
 
-async def finalize_audit(
+def _audit_outcome(
     plan: _Plan,
     status_code: int,
-    state: Any | None = None,
     *,
     cache_hit: bool = False,
     cache_entry: Any = None,
     cache_statement: int = 0,
-    defer_to_drain: bool = False,
-) -> None:
-    """Write ``plan``'s audit row (REQ-074/REQ-1386). Idempotent per plan.
-
-    ``cache_entry``: the response-cache entry a hit was served from — its age is the age of the
-    rows the statement was answered with, and it names what they were read from.
-    ``cache_statement``: which of the statements that entry answers this one is (a GraphQL
-    answer's root fields, in order).
-
-    The row records the route the statement was answered by (``cache`` for a response-cache hit,
-    else the plan's) and ``plan.row_count``, which a terminal sets before it finalizes.
-    ``defer_to_drain``: the terminal is handing back a STREAM it has not drained — the record is
-    built now (in the request's context) and written by :func:`audit_on_drain` when the drain
-    ends, where the row count and a mid-stream failure are known.
-
-    ``_execute_plan`` calls this at its terminals. The govern-then-stream surfaces (pgwire's
-    socketserver worker, Flight SQL, airport) never reach ``_execute_plan`` — they drain the
-    engine's SYNC terminal themselves — so they call this at their own terminal instead. The
-    idempotence guard means a plan that takes either path is audited exactly once.
-    """
-    if plan.audit_written:
-        return
-    plan.audit_written = True
-    from provisa.audit.pipeline import write_audit
+) -> tuple[Any, str, dict[str, Any]]:
+    """What :func:`finalize_audit` records of ``plan``: its pending audit record, the route it
+    is reported under and the outcome fields. Records the request facts and metrics on the way."""
     from provisa.observability.request_facts import observe_plan
 
     # REQ-1910: request facts + metrics, every surface. ``cache_hit``: served from the response
@@ -5624,6 +5622,66 @@ async def finalize_audit(
         )
     if _audit is not None and plan.approval_remembered:
         _audit = dataclasses.replace(_audit, approval_remembered=True)  # REQ-203
+    return _audit, _route, _outcome
+
+
+def finalize_deferred_read(plan: _Plan) -> None:
+    """:func:`finalize_audit` of a read answered as a stream its client has not drained yet
+    (``defer_to_drain``, status 200), which awaits nothing: a streaming terminal on its own thread
+    builds the record there, with no run of its loop (REQ-2403). The row is written when the drain
+    ends (:func:`audit_on_drain`). A write is finalized by :func:`finalize_audit`, which runs the
+    steps after it."""
+    if plan.writes_tables:
+        raise ValueError("a write is finalized by finalize_audit, which runs its after-write step")
+    if plan.audit_written:
+        return
+    plan.audit_written = True
+    from provisa.audit.pipeline import build_audit_record
+
+    _audit, _route, _outcome = _audit_outcome(plan, 200)
+    plan.audit_deferred = build_audit_record(_audit, 200, None, route=_route, **_outcome)
+
+
+async def finalize_audit(
+    plan: _Plan,
+    status_code: int,
+    state: Any | None = None,
+    *,
+    cache_hit: bool = False,
+    cache_entry: Any = None,
+    cache_statement: int = 0,
+    defer_to_drain: bool = False,
+) -> None:
+    """Write ``plan``'s audit row (REQ-074/REQ-1386). Idempotent per plan.
+
+    ``cache_entry``: the response-cache entry a hit was served from — its age is the age of the
+    rows the statement was answered with, and it names what they were read from.
+    ``cache_statement``: which of the statements that entry answers this one is (a GraphQL
+    answer's root fields, in order).
+
+    The row records the route the statement was answered by (``cache`` for a response-cache hit,
+    else the plan's) and ``plan.row_count``, which a terminal sets before it finalizes.
+    ``defer_to_drain``: the terminal is handing back a STREAM it has not drained — the record is
+    built now (in the request's context) and written by :func:`audit_on_drain` when the drain
+    ends, where the row count and a mid-stream failure are known.
+
+    ``_execute_plan`` calls this at its terminals. The govern-then-stream surfaces (pgwire's
+    socketserver worker, Flight SQL, airport) never reach ``_execute_plan`` — they drain the
+    engine's SYNC terminal themselves — so they call this at their own terminal instead. The
+    idempotence guard means a plan that takes either path is audited exactly once.
+    """
+    if plan.audit_written:
+        return
+    plan.audit_written = True
+    from provisa.audit.pipeline import write_audit
+
+    _audit, _route, _outcome = _audit_outcome(
+        plan,
+        status_code,
+        cache_hit=cache_hit,
+        cache_entry=cache_entry,
+        cache_statement=cache_statement,
+    )
     if defer_to_drain and status_code == 200:  # noqa: PLR2004 - HTTP OK
         from provisa.audit.pipeline import build_audit_record
 
@@ -6087,7 +6145,7 @@ def _response_cache_key(plan: _Plan, *, wire_formats: list[int] | None) -> str |
     session state (REQ-866's ``current_setting(`` check). A plan with no governed role is not
     cacheable.
     """
-    if not (plan.cache_opt_in and plan.response_cacheable) or plan.role_id is None or not plan.sql:
+    if not _cacheable(plan) or plan.role_id is None:  # (role_id: narrowed for the type checker)
         return None
     # The planner's plans carry their route-independent identity (see ``_Plan.cache_sql``); a plan
     # built elsewhere is identified by the statement it executes.
@@ -6103,6 +6161,24 @@ def _response_cache_key(plan: _Plan, *, wire_formats: list[int] | None) -> str |
     return _raw_cache_key(
         sql, params, plan.role_id, wire_formats, travel.default, plan.cache_zone, travel.by_alias
     )
+
+
+def _cacheable(plan: _Plan) -> bool:
+    """Whether ``plan``'s answer may be kept at all (:func:`_response_cache_key`'s first gate)."""
+    return bool(
+        plan.cache_opt_in and plan.response_cacheable and plan.role_id is not None and plan.sql
+    )
+
+
+def _may_read_response_cache(plan: _Plan, state: Any, wire_formats: list[int] | None) -> bool:
+    """Whether :func:`_read_response_cache` may find an entry for ``plan``: decided on this thread,
+    so a statement that never reads the cache -- one that does not opt in (REQ-544) -- dispatches
+    no read to the terminal's loop (REQ-2403)."""
+    if plan.cache_hit is not None:
+        return True
+    if _entry_kind(wire_formats) in plan.cache_missed:
+        return False
+    return state.response_cache_store.stores_results and _cacheable(plan)
 
 
 def _raw_cache_key(
@@ -6375,6 +6451,24 @@ def _read_by(
     return tuple(dict.fromkeys((*table_ids, *read_table_ids(governed_tree, gov_ctx))))
 
 
+def _kept_read_by(
+    memo: dict[str, Any], table_ids: tuple[int, ...], governed_tree: Any, gov_ctx: Any
+) -> tuple[int, ...]:
+    """:func:`_read_by`, kept in the governed statement's ``memo`` for that tree and governance
+    (REQ-2403): a repeat does not walk the tree again."""
+    held = memo.get("read_by")
+    if (
+        held is not None
+        and held[0] is governed_tree
+        and held[1] is gov_ctx
+        and held[2] == table_ids
+    ):
+        return held[3]
+    ids = _read_by(table_ids, governed_tree, gov_ctx)
+    memo["read_by"] = (governed_tree, gov_ctx, table_ids, ids)
+    return ids
+
+
 def _response_cache_policy(plan: _Plan, state: Any) -> tuple[int, set[int]] | None:
     """(ttl, table_ids) for storing this OPTED-IN plan's result, or None when the operator's
     settings do not permit caching it.
@@ -6613,7 +6707,7 @@ def serve_stream_through_cache(  # REQ-1897
         # (A plan's column transforms change its rows' values: its source's DataRows are not the
         # answer, so it is served decoded.)
         wire_formats, open_passthrough = passthrough
-        if caching:
+        if caching and _may_read_response_cache(plan, state, wire_formats):
             replay = run(check_response_cache_datarows(plan, state, wire_formats))
             if replay is not None:
                 return replay
@@ -6631,7 +6725,7 @@ def serve_stream_through_cache(  # REQ-1897
             tee = _cache_tee(plan, state, run, wire_formats)
             stream = stream if tee is None else tee.datarows(stream, wire_formats)
             return permits.wrap_stream(stream)
-    if check_rows and caching:
+    if check_rows and caching and _may_read_response_cache(plan, state, None):
         hit = run(check_response_cache(plan, state))
         if hit is not None:
             if permits is not None:

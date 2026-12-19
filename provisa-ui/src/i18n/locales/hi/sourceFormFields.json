@@ -106,6 +106,19 @@
     "draftTable": "उसकी टेबल अभी ड्राफ़्ट के रूप में सेट अप करें",
     "draftTableHint": "फ़ाइल से वैसे ही नाम और टाइप दिए जाते हैं जैसे Register Table सुझाता, और जब तक कोई steward उसे ड्राफ़्ट से नहीं निकालता, वह सेवा से बाहर रहती है।",
     "draftTableDomain": "उसकी टेबल का डोमेन",
-    "fileMode": "उसकी फ़ाइल"
+    "fileMode": "उसकी फ़ाइल",
+    "uri": "URI",
+    "uriHint": "स्रोत का कनेक्शन URI चिपकाएँ; फ़ील्ड छोड़ने पर नीचे के फ़ील्ड भर जाते हैं।",
+    "uriNotUri": "URI नहीं है: {{type}} URI {{schemes}} से शुरू होता है।",
+    "uriScheme": "{{scheme}} {{type}} URI नहीं है: {{type}} URI {{schemes}} से शुरू होता है।",
+    "uriNoHost": "URI में कोई होस्ट नहीं है।",
+    "uriEscape": "URI में % एस्केप गलत रूप में है।",
+    "uriFragment": "स्रोत URI में फ़्रैगमेंट नहीं होता: {{fragment}} हटाएँ।",
+    "uriPathExtra": "{{type}} URI में पथ भाग {{extra}} नहीं होता।",
+    "uriOption": "{{type}} स्रोत विकल्प {{option}} नहीं लेता; वह ये विकल्प लेता है: {{options}}।",
+    "uriNoOptions": "{{type}} स्रोत कोई विकल्प नहीं लेता: {{option}} हटाएँ।",
+    "uriPort": "पोर्ट {{port}} 1 से 65535 के बीच की संख्या नहीं है।",
+    "uriNoPort": "{{type}} स्रोत पोर्ट नहीं लेता: :{{port}} हटाएँ।",
+    "uriNoSignIn": "{{type}} स्रोत अपने URI में उपयोगकर्ता नाम या पासवर्ड नहीं लेता।"
   }
 }

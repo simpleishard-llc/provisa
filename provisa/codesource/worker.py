@@ -1081,16 +1081,20 @@ class Worker:
                     self.source_id, self._ended or f"its host ended ({exc})", export=export
                 ) from exc
             finally:
-                span.set_attribute("codesource.batches", batches)
-                if not finished:
-                    # A check reaches a cancel only at its next read, and one in a loop that never
-                    # reads runs on in the host's thread: the process is ended instead, and the
-                    # next check starts another (WorkerPool.get). Calls it serves at once fail.
-                    with shield.lock:  # the deadline's raise does not cut the kill short
-                        shield.settle()
+                # The release, first and whole inside the shield: the deadline raises again every
+                # _RAISE_AGAIN_S until its scope ends, and a raise that lands before the kill
+                # leaves the check running.
+                with shield.lock:
+                    shield.settle()
+                    if not finished:
+                        # A check reaches a cancel only at its next read, and one in a loop that
+                        # never reads runs on in the host's thread: the process is ended instead,
+                        # and the next check starts another (WorkerPool.get). Calls it serves at
+                        # once fail.
                         self.kill()
-                    self._end("a preflight it ran was cancelled")
-                self._close(lane, call_id)
+                        self._end("a preflight it ran was cancelled")
+                    self._close(lane, call_id)
+                    span.set_attribute("codesource.batches", batches)
 
     def _describe(self, span: Any, export: str, kind: str, args: Sequence[Any]) -> None:
         """What a call is, on its stage: never an argument's value."""

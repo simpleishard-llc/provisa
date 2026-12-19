@@ -114,9 +114,9 @@ class _SpanExports:
             return list(self._by_channel.values())
 
 
-def _span_switch(exports: "_SpanExports") -> Any:
+def _span_switch(exports: "_SpanExports", buffer: "SpanBuffer | None" = None) -> Any:
     """The one span processor the process provider holds: it hands each span to the channels'
-    current export processors."""
+    current export processors, and to ``buffer`` (the recent-spans view) when it is given."""
     from opentelemetry.sdk.trace import SpanProcessor
 
     class _Switch(SpanProcessor):
@@ -126,13 +126,18 @@ def _span_switch(exports: "_SpanExports") -> Any:
 
         def on_end(self, span: Any) -> None:
             processors = exports.current()
-            if not processors:
+            if not processors and buffer is None:
                 return
             # REQ-2087: one redacted copy, handed to every channel (collector, support, the
-            # native lane), so no span leaves the process unredacted.
+            # native lane) and to the recent-spans view, so no span leaves the process
+            # unredacted. Redacted once: it runs on the request's thread, about 300 µs a request
+            # span, and the view and the channels each redacting their own copy doubled it
+            # (the competitor rerun's observed stage, 2026-12-18).
             from provisa.observability.redaction_otel import redacted_span
 
             redacted = redacted_span(span)
+            if buffer is not None:
+                buffer.push(redacted)
             for processor in processors:
                 processor.on_end(redacted)
 
@@ -354,30 +359,13 @@ def _process_tracer_provider(sampler: Any, resource: Any) -> Any:
     if _tracer_provider is not None:
         return _tracer_provider
     from opentelemetry import trace
-    from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
+    from opentelemetry.sdk.trace import TracerProvider
 
     provider = TracerProvider(sampler=sampler, resource=resource)
-    _buf = span_buffer
-
-    class _BufferProcessor(SpanProcessor):
-        def on_start(self, span: Any, parent_context: Any = None) -> None:  # noqa: ARG002
-            pass
-
-        def on_end(self, span: Any) -> None:
-            from provisa.observability.redaction_otel import redacted_span
-
-            _buf.push(redacted_span(span))  # REQ-2087: the recent-spans view is redacted too
-
-        def shutdown(self) -> None:
-            pass
-
-        def force_flush(self, timeout_millis: int = 30000) -> bool:
-            return True
-
     provider.add_span_processor(OrgSpanProcessor())
-    provider.add_span_processor(_BufferProcessor())
     _span_exports = _SpanExports()
-    provider.add_span_processor(_span_switch(_span_exports))
+    # REQ-2087: the recent-spans view is handed the channels' redacted copy.
+    provider.add_span_processor(_span_switch(_span_exports, span_buffer))
     trace.set_tracer_provider(provider)
     _tracer_provider = provider
     return provider
