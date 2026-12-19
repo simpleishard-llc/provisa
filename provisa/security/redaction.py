@@ -3235,6 +3235,13 @@ def _blanked(text: str, spans: list[tuple[int, int, str]]) -> str:
     return "".join(chars)
 
 
+def rules_in_force() -> object:
+    """The state every redaction is made by now: the same object until a rule or a value held
+    changes, when another is put in force (``_swap``). Text redacts the same under it for as long
+    as it is in force, so a caller may keep what it redacted to under it (REQ-2087, REQ-2403)."""
+    return _state
+
+
 def redact_statement(text: str, org_id: str | None, language: StatementLanguage) -> str:
     """:func:`_statement_redacted` under the state in force, each statement redacted once per state:
     the same statement, org and language give the same text until the rules or the values held
