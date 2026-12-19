@@ -66,7 +66,10 @@ for (const width of [1280, 1900]) {
     expect(await overflow(page), "page wider than the window").toBeLessThanOrEqual(0);
     const shot = await page.screenshot();
     if (process.env.PROVISA_E2E_RENDER_DIR)
-      writeFileSync(`${process.env.PROVISA_E2E_RENDER_DIR}/requests-relative-time-${width}.png`, shot);
+      writeFileSync(
+        `${process.env.PROVISA_E2E_RENDER_DIR}/requests-relative-time-${width}.png`,
+        shot,
+      );
     await test
       .info()
       .attach(`requests-relative-time-${width}.png`, { body: shot, contentType: "image/png" });
