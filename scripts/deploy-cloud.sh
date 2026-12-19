@@ -2167,32 +2167,6 @@ os.replace(path + ".new", path)
 PY
 }
 
-# A terraform apply in CLOUD_TF_DIR of the targets $2..., refused before anything changes when the
-# plan would change anything but what $1 allows: a jq regex over "<address> <actions>" lines.
-tf_apply() {
-  local allowed="$1" plan="$STAGE/release.tfplan" args=() t bad
-  shift
-  for t in "$@"; do args+=("-target=$t"); done
-  [ -f "$CLOUD_TF_DIR/terraform.tfstate" ] || { echo "terraform: no terraform.tfstate in $CLOUD_TF_DIR (CLOUD_TF_DIR)" >&2; exit 1; }
-  (cd "$CLOUD_TF_DIR" && terraform plan -input=false -no-color -out="$plan" "${args[@]}") > "$STAGE/tf-plan.log" 2>&1 \
-    || { echo "terraform: plan failed:" >&2; grep -A12 '^Error' "$STAGE/tf-plan.log" >&2; exit 1; }
-  (cd "$CLOUD_TF_DIR" && terraform show -json "$plan") > "$STAGE/tf-plan.json" \
-    || { echo "terraform: cannot read the plan" >&2; exit 1; }
-  bad="$(jq -r --arg allowed "$allowed" '.resource_changes[]
-    | "\(.address) \(.change.actions | join(","))"
-    | select((endswith(" no-op") or endswith(" read")) | not)
-    | select(test($allowed) | not)' "$STAGE/tf-plan.json")"
-  if [ -n "$bad" ]; then
-    echo "terraform: refused, nothing applied; the plan would also change:" >&2
-    sed 's/^/   /' <<<"$bad" >&2
-    exit 1
-  fi
-  jq -r '.resource_changes[] | "\(.address) \(.change.actions | join(","))"
-    | select((endswith(" no-op") or endswith(" read")) | not) | "   \(.)"' "$STAGE/tf-plan.json"
-  (cd "$CLOUD_TF_DIR" && terraform apply -input=false -no-color "$plan") > "$STAGE/tf-apply.log" 2>&1 \
-    || { echo "terraform: apply failed:" >&2; grep -A12 '^Error' "$STAGE/tf-apply.log" >&2; exit 1; }
-}
-
 # The per-slot resources (slots.tf). Targeted whole, not by key, while the base pair's moved blocks
 # are in effect: terraform refuses a target that leaves out a resource instance it moves.
 SLOT_RESOURCES="google_compute_address.coordinator_internal google_compute_instance.coordinator \
