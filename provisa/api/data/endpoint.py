@@ -28,6 +28,7 @@ Mutations: parse -> compile_mutation -> RLS inject -> direct execute (never the 
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import copy
 import inspect
 import logging
@@ -729,16 +730,32 @@ async def _answer_graphql(
                 _audit_outcome,
             )
             raise
-    audit_graphql_request(
-        state,
-        role_id,
-        request.query,
-        surface,
-        # A handler that returned a body rather than a Response completed normally.
-        response.status_code if isinstance(response, Response) else 200,
-        _audit_started,
-        _audit_outcome,
-    )
+    # A handler that returned a body rather than a Response completed normally.
+    _status = response.status_code if isinstance(response, Response) else 200
+    if isinstance(response, StreamedDocument):
+        # REQ-074, REQ-2399: a streamed answer's lists may be sent as their cursors are read,
+        # their rows noted as each drain ends: the request's record follows its fields' records
+        # once the body has ended, with every row it returned, under the request's own identity
+        # wherever the body is sent from.
+        _audit_context, _query = contextvars.copy_context(), request.query
+
+        async def _audit_once_ended(sent: bool) -> None:  # noqa: ARG001 -- recorded either way
+            _audit_context.run(
+                audit_graphql_request,
+                state,
+                role_id,
+                _query,
+                surface,
+                _status,
+                _audit_started,
+                _audit_outcome,
+            )
+
+        response.when_ended(_audit_once_ended)
+    else:
+        audit_graphql_request(
+            state, role_id, request.query, surface, _status, _audit_started, _audit_outcome
+        )
     if _request_warnings:
         if observed is not None:
             observed.warned = True
