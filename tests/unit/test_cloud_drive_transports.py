@@ -61,7 +61,11 @@ class _Graph:
 
     def _item(self, path: str) -> dict:
         data = self.items[path]
-        item: dict = {"name": path.rsplit("/", 1)[-1] or "root", "lastModifiedDateTime": STAMP}
+        item: dict = {
+            "name": path.rsplit("/", 1)[-1] or "root",
+            "lastModifiedDateTime": STAMP,
+            "eTag": f'"{{{path}}},1"',
+        }
         if data is None:
             item["folder"] = {"childCount": 0}
         else:
@@ -210,7 +214,13 @@ class _Drive:
 
     def _meta(self, file_id: str) -> dict:
         name, _, mime, data = self.files[file_id]
-        meta = {"id": file_id, "name": name, "mimeType": mime, "modifiedTime": STAMP}
+        meta = {
+            "id": file_id,
+            "name": name,
+            "mimeType": mime,
+            "modifiedTime": STAMP,
+            "version": "1",
+        }
         if data is not None:
             meta["size"] = str(len(data))
         return meta
@@ -262,6 +272,7 @@ def _drive_files() -> dict:
 def _opts(drive: _Drive) -> dict:
     return {
         "token": lambda: "drive-token",
+        "write_token": lambda: "drive-write-token",
         "client": httpx.Client(transport=httpx.MockTransport(drive)),
     }
 
@@ -323,7 +334,10 @@ def test_gdrive_a_missing_path_is_file_not_found():
 def test_both_schemes_are_registered_with_fsspec():
     fs, path = remote_fs(f"onedrive://{OWNER}/Reports", {"token": str, "client": httpx.Client()})
     assert isinstance(fs, OneDriveFileSystem) and path == f"{OWNER}/Reports"
-    fs, path = remote_fs(f"gdrive://{FOLDER}/Reports", {"token": str, "client": httpx.Client()})
+    fs, path = remote_fs(
+        f"gdrive://{FOLDER}/Reports",
+        {"token": str, "write_token": str, "client": httpx.Client()},
+    )
     assert isinstance(fs, GoogleDriveFileSystem) and path == f"{FOLDER}/Reports"
     assert scheme_of("s3://b/k") is None and scheme_of("/data/x.csv") is None
 

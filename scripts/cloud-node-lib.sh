@@ -453,7 +453,7 @@ node_vpc_address() {
 # so it is read from the instance.
 render_control_db_compose() {
   local address
-  address="$(node_vpc_address)"
+  address="$(node_vpc_address)" || exit 1
   [ -n "$address" ] || { echo "cannot read $NODE's VPC address" >&2; exit 1; }
   sed -e "s|\${coordinator_internal_address}|$address|g" -e 's|\$\${|${|g' \
     "$REPO/$CONTROL_DB_TEMPLATE" > "$1"
@@ -471,29 +471,44 @@ recreate_control_db() {
   echo "== control-db: healthy ($NODE)"
 }
 
-# ── The control DB's disk across a blue/green release (REQ-2421) ─────────────────────────────
-# terraform/gcp-saas/main.tf google_compute_disk.control_db, attached to the coordinator under
-# CONTROL_DB_DEVICE, the name control-db-mount.sh mounts by. A blue/green release:
-#   1. control_db_test_copy NEW: a snapshot of the disk, a disk made from it, attached to the new
-#      coordinator NEW under the same device name; NEW is tested on the rows as of the snapshot.
-#   2. control_db_cutover OLD NEW COPY: OLD and NEW stop, the disk moves from OLD to NEW in COPY's
-#      place, NEW starts on it; COPY and its snapshot are deleted and read back.
-#   3. control_db_swap_back NEW OLD, within the rollback window: the disk moves back to OLD, with
-#      every write NEW made since the cutover.
+# ── The coordinator's data disks across a blue/green release (REQ-2421) ──────────────────────
+# Two disks outlive the coordinator's instance and move to the next one, each attached under the
+# device name its mount reads (terraform/gcp-saas/main.tf):
+#   the control DB's (google_compute_disk.control_db, mounted by control-db-mount.sh): accounts,
+#   orgs, models, and the Iceberg metastore rows of the OTel catalog;
+#   the object store's (google_compute_disk.coordinator_data, local.object_store_mount): the MinIO
+#   warehouse those rows name.
+# The warehouse is carried across the swap with its catalog, not moved off the node: a metastore
+# that survives an instance must point at a warehouse that survives it too.
+# A blue/green release (scripts/deploy-cloud.sh release):
+#   1. coordinator_test_copies: a snapshot of each disk and a disk made from it. terraform creates
+#      the new coordinator on the copies (var.coordinator_slots), and it is tested on the rows and
+#      the warehouse as of the snapshots while the old one keeps serving.
+#   2. coordinator_disks_cutover OLD NEW CTL_COPY OBJ_COPY: OLD and NEW stopped, each disk moved
+#      from OLD to NEW in its copy's place, NEW started; the copies and their snapshots deleted and
+#      read back.
+#   3. coordinator_disks_back NEW OLD, within the rollback window: the disks back to OLD with every
+#      write NEW made since the cutover, and OLD started.
+# Each move first reads where its disk is attached (disk_user), so a cutover or a rollback stopped
+# part way is run again from where it stopped.
 CONTROL_DB_DISK="${CONTROL_DB_DISK:-provisa-saas-control-db}"
 CONTROL_DB_DEVICE="provisa-control-db"
-# terraform's type for the disk; a copy made from its snapshot is the same kind of disk.
+# terraform's types for the disks; a copy made from a snapshot is the same kind of disk.
 CONTROL_DB_DISK_TYPE="pd-balanced"
-# Snapshots are kept in the disk's region (a regional snapshot bills less than a multi-region one).
-CONTROL_DB_SNAPSHOT_REGION="${ZONE%-*}"
+OBJECT_STORE_DISK="${OBJECT_STORE_DISK:-provisa-saas-coordinator-data}"
+OBJECT_STORE_DEVICE="provisa-object-store"
+OBJECT_STORE_DISK_TYPE="pd-standard"
+# Snapshots are kept in the disks' region (a regional snapshot bills less than a multi-region one).
+DISK_SNAPSHOT_REGION="${ZONE%-*}"
 
 # gcloud compute $@ in $ZONE, retried only when the call never reached GCE.
 gce_zonal() {
   remote_retry "gcloud compute $1 $2" gcloud compute "$@" --zone "$ZONE" --project "$PROJECT"
 }
 
-# Fails unless the GCE resource $2 of kind $1 (disks, snapshots; any further arguments go to the
-# describe) is gone ("was not found"); any other failure is no answer and fails too.
+# Fails unless the GCE resource $2 of kind $1 (disks, snapshots, instances, addresses; any further
+# arguments go to the describe) is gone ("was not found"); any other failure is no answer and fails
+# too.
 require_gone() {
   local kind="$1" name="$2" errfile
   shift 2
@@ -514,52 +529,288 @@ require_gone() {
   exit 1
 }
 
-# Prints the name of the copy attached to the new coordinator $1. The snapshot is crash-consistent
-# while the old coordinator writes, which PostgreSQL recovers from as from a power loss.
-control_db_test_copy() {
-  local new="$1" stamp snapshot copy
-  stamp="$(date -u +%Y%m%d%H%M%S)"
-  snapshot="$CONTROL_DB_DISK-$stamp"
-  copy="$CONTROL_DB_DISK-test-$stamp"
-  echo "== control DB disk: snapshot $snapshot" >&2
-  gce_zonal disks snapshot "$CONTROL_DB_DISK" --snapshot-names "$snapshot" \
-    --storage-location "$CONTROL_DB_SNAPSHOT_REGION" >&2
-  echo "== control DB disk: test copy $copy, attached to $new" >&2
-  gce_zonal disks create "$copy" --source-snapshot "$snapshot" --type "$CONTROL_DB_DISK_TYPE" \
-    --labels project=provisa,deployment=saas >&2
-  gce_zonal instances attach-disk "$new" --disk "$copy" --device-name "$CONTROL_DB_DEVICE" >&2
-  printf '%s\n' "$copy"
+# Whether the GCE resource $2 of kind $1 exists (further arguments go to the describe): 0 when it
+# does, 1 when GCE says it was not found; any other failure is no answer and fails the deploy.
+gce_exists() {
+  local kind="$1" name="$2" errfile
+  shift 2
+  errfile="$(mktemp)"
+  if remote_retry "describe $kind $name" gcloud compute "$kind" describe "$name" "$@" --project "$PROJECT" \
+    --format='value(name)' >/dev/null 2>"$errfile"; then
+    rm -f "$errfile"
+    return 0
+  fi
+  if grep -q 'was not found' "$errfile"; then
+    rm -f "$errfile"
+    return 1
+  fi
+  echo "cannot tell whether $kind $name exists:" >&2
+  cat "$errfile" >&2
+  rm -f "$errfile"
+  exit 1
 }
 
-# The disk moves from the old coordinator $1 to the new one $2, in place of its test copy $3.
-control_db_cutover() {
-  local old="$1" new="$2" copy="$3" snapshot
-  case "$copy" in
-    "$CONTROL_DB_DISK"-test-*) snapshot="$CONTROL_DB_DISK-${copy#"$CONTROL_DB_DISK"-test-}" ;;
-    *) echo "$copy is not a test copy of $CONTROL_DB_DISK" >&2; exit 1 ;;
-  esac
-  echo "== control DB disk: cutover $old -> $new"
-  gce_zonal instances stop "$new"
-  gce_zonal instances stop "$old"
-  gce_zonal instances detach-disk "$old" --disk "$CONTROL_DB_DISK"
-  gce_zonal instances detach-disk "$new" --disk "$copy"
-  gce_zonal instances attach-disk "$new" --disk "$CONTROL_DB_DISK" --device-name "$CONTROL_DB_DEVICE"
-  gce_zonal instances start "$new"
-  echo "== control DB disk: deleting the test copy $copy and its snapshot $snapshot"
-  gce_zonal disks delete "$copy" --quiet
-  remote_retry "delete snapshot $snapshot" gcloud compute snapshots delete "$snapshot" --project "$PROJECT" --quiet
+# The disk $1 and its snapshot $2 deleted, each only while it is there (a rerun after a delete that
+# completed finds it gone), then both read back gone.
+delete_test_copy() {
+  local copy="$1" snapshot="$2"
+  if gce_exists disks "$copy" --zone "$ZONE"; then
+    echo "== deleting the test copy $copy"
+    gce_zonal disks delete "$copy" --quiet
+  fi
+  if gce_exists snapshots "$snapshot"; then
+    echo "== deleting its snapshot $snapshot"
+    remote_retry "delete snapshot $snapshot" gcloud compute snapshots delete "$snapshot" --project "$PROJECT" --quiet
+  fi
   require_gone disks "$copy" --zone "$ZONE"
   require_gone snapshots "$snapshot"
 }
 
-# Rollback: the disk moves from the new coordinator $1 back to the old one $2.
-control_db_swap_back() {
-  local new="$1" old="$2"
-  echo "== control DB disk: back $new -> $old"
+# The snapshot a test copy $2 of disk $1 was made from; refuses a name that is no test copy of $1.
+test_copy_snapshot() {
+  case "$2" in
+    "$1"-test-*) printf '%s\n' "$1-${2#"$1"-test-}" ;;
+    *) echo "$2 is not a test copy of $1" >&2; exit 1 ;;
+  esac
+}
+
+# A copy of disk $1 (of type $2) as of now, stamped $3: a snapshot and a disk made from it. Prints
+# the copy's name. The snapshot of a disk in use is crash-consistent, which PostgreSQL recovers from
+# as from a power loss. Its callers read it through $(...), where `set -e` does not reach (bash
+# does not carry errexit into a command substitution): each failure exits here by name, and each
+# caller ends its substitution with `|| exit 1` (the 519 release went on past a snapshot of a disk
+# that did not exist, 2026-12-19). A copy that cannot be made takes its snapshot with it.
+disk_test_copy() {
+  local disk="$1" type="$2" stamp="$3" snapshot copy
+  snapshot="$disk-$stamp"
+  copy="$disk-test-$stamp"
+  echo "== $disk: snapshot $snapshot" >&2
+  gce_zonal disks snapshot "$disk" --snapshot-names "$snapshot" --storage-location "$DISK_SNAPSHOT_REGION" >&2 \
+    || { echo "release: cannot snapshot disk $disk; no copy of it was made" >&2; exit 1; }
+  echo "== $disk: test copy $copy" >&2
+  if ! gce_zonal disks create "$copy" --source-snapshot "$snapshot" --type "$type" \
+    --labels project=provisa,deployment=saas >&2; then
+    echo "release: cannot make the test copy $copy of disk $disk from $snapshot; deleting what was made" >&2
+    delete_test_copy "$copy" "$snapshot" >&2
+    exit 1
+  fi
+  printf '%s\n' "$copy"
+}
+
+# Prints the control DB's test copy and the object store's, one stamp for both, on one line. When
+# the second cannot be made, the first is deleted: a failed run leaves no copy behind.
+coordinator_test_copies() {
+  local stamp ctl obj
+  stamp="$(date -u +%Y%m%d%H%M%S)"
+  ctl="$(disk_test_copy "$CONTROL_DB_DISK" "$CONTROL_DB_DISK_TYPE" "$stamp")" || exit 1
+  obj="$(disk_test_copy "$OBJECT_STORE_DISK" "$OBJECT_STORE_DISK_TYPE" "$stamp")" || {
+    delete_test_copy "$ctl" "$CONTROL_DB_DISK-$stamp" >&2
+    exit 1
+  }
+  printf '%s %s\n' "$ctl" "$obj"
+}
+
+# The instance disk $1 is attached to, empty when none.
+disk_user() {
+  local users
+  users="$(gce_zonal disks describe "$1" --format='value(users)')" \
+    || { echo "cannot read where disk $1 is attached" >&2; exit 1; }
+  printf '%s\n' "${users##*/}"
+}
+
+# Disk $1 moved to the stopped instance $4 under device name $2, from the stopped instance $3, in
+# place of $4's copy $5 when one is given. A disk already on $4 stays; one on any other instance is
+# refused.
+move_disk() {
+  local disk="$1" device="$2" from="$3" to="$4" copy="${5:-}" user copy_user
+  user="$(disk_user "$disk")" || exit 1
+  if [ "$user" = "$to" ]; then
+    echo "   $disk is on $to"
+    return 0
+  fi
+  if [ "$user" = "$from" ]; then
+    gce_zonal instances detach-disk "$from" --disk "$disk"
+  elif [ -n "$user" ]; then
+    echo "$disk is attached to $user, neither $from nor $to" >&2
+    exit 1
+  fi
+  if [ -n "$copy" ]; then
+    copy_user="$(disk_user "$copy")" || exit 1
+    [ "$copy_user" != "$to" ] || gce_zonal instances detach-disk "$to" --disk "$copy"
+  fi
+  gce_zonal instances attach-disk "$to" --disk "$disk" --device-name "$device"
+}
+
+# The disks move from the old coordinator $1 to the new one $2, in place of its test copies $3 (the
+# control DB's) and $4 (the object store's); then the copies and their snapshots are deleted. The
+# old instance stays, stopped, for the rollback window.
+coordinator_disks_cutover() {
+  local old="$1" new="$2" ctl_copy="$3" obj_copy="$4" ctl_snapshot obj_snapshot
+  ctl_snapshot="$(test_copy_snapshot "$CONTROL_DB_DISK" "$ctl_copy")" || exit 1
+  obj_snapshot="$(test_copy_snapshot "$OBJECT_STORE_DISK" "$obj_copy")" || exit 1
+  echo "== coordinator disks: cutover $old -> $new"
   gce_zonal instances stop "$new"
-  gce_zonal instances detach-disk "$new" --disk "$CONTROL_DB_DISK"
-  gce_zonal instances attach-disk "$old" --disk "$CONTROL_DB_DISK" --device-name "$CONTROL_DB_DEVICE"
+  gce_zonal instances stop "$old"
+  move_disk "$CONTROL_DB_DISK" "$CONTROL_DB_DEVICE" "$old" "$new" "$ctl_copy"
+  move_disk "$OBJECT_STORE_DISK" "$OBJECT_STORE_DEVICE" "$old" "$new" "$obj_copy"
+  gce_zonal instances start "$new"
+  delete_test_copy "$ctl_copy" "$ctl_snapshot"
+  delete_test_copy "$obj_copy" "$obj_snapshot"
+}
+
+# Rollback: the disks move from the new coordinator $1 back to the old one $2, which starts on them.
+coordinator_disks_back() {
+  local new="$1" old="$2"
+  echo "== coordinator disks: back $new -> $old"
+  gce_zonal instances stop "$new"
+  move_disk "$CONTROL_DB_DISK" "$CONTROL_DB_DEVICE" "$new" "$old"
+  move_disk "$OBJECT_STORE_DISK" "$OBJECT_STORE_DEVICE" "$new" "$old"
   gce_zonal instances start "$old"
+}
+
+# ── The front door's backend (REQ-2421) ─────────────────────────────────────────────────────────
+# The front door owns the shared address and splices every protocol port to one coordinator
+# (front-door/proxy.py, config.json: instance, backend_host, sandbox_instance); its cost guard
+# reads the same pair by name (cost-guard.json: coordinator, daily_max_hours). A release's cutover
+# closes the front door while the disks move, so no request wakes the old coordinator under them,
+# and the cost guard, which scales every engine to zero once its coordinator is down, waits too.
+# The switch then writes both files and opens the front door on the new coordinator in one step.
+FRONT_DOOR="${FRONT_DOOR:-provisa-saas-front-door}"
+FRONT_DOOR_CONFIG="/etc/provisa-front-door/config.json"
+COST_GUARD_CONFIG="/etc/provisa-front-door/cost-guard.json"
+
+front_door_close() {
+  echo "== front door: closed until the switch ($FRONT_DOOR: proxy and cost guard stopped)"
+  NODE="$FRONT_DOOR" ssh_node "sudo systemctl stop provisa-cost-guard.timer provisa-front-door"
+}
+
+# What front_door_switch runs on the front door: python3 - <config.json> <cost-guard.json>
+# <coordinator> <address> <sandbox VM, "" with none>. Each file is written beside and moved over.
+front_door_switch_script() {
+  cat <<'PY'
+import json, os, sys
+
+door_path, guard_path, coordinator, address, sandbox = sys.argv[1:6]
+
+
+def load(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def save(path, cfg):
+    with open(path + ".new", "w", encoding="utf-8") as fh:
+        json.dump(cfg, fh)
+    os.replace(path + ".new", path)
+
+
+door, guard = load(door_path), load(guard_path)
+if bool(door["sandbox_instance"]) != bool(sandbox):
+    sys.exit(f"front door: its sandbox VM is {door['sandbox_instance']!r}, the switch names {sandbox!r}")
+renames = {door["instance"]: coordinator, door["sandbox_instance"]: sandbox}
+print(f"   {door['instance']} ({door['backend_host']}) -> {coordinator} ({address})")
+guard["coordinator"] = coordinator
+guard["daily_max_hours"] = {renames.get(k, k): v for k, v in guard["daily_max_hours"].items()}
+door.update(instance=coordinator, backend_host=address, sandbox_instance=sandbox)
+save(guard_path, guard)
+save(door_path, door)
+PY
+}
+
+# The one switch: the front door's backend and its cost guard's pair moved to the coordinator $1 at
+# its VPC address $2 with the sandbox VM $3 ("" with none), and the front door opened on them. The
+# deploy's terraform apply after it makes the front door's metadata say the same for its next boot.
+front_door_switch() {
+  local script status=0
+  script="$(mktemp)"
+  front_door_switch_script > "$script"
+  echo "== front door: switch to $1"
+  REMOTE_STDIN="$script" NODE="$FRONT_DOOR" ssh_node \
+    "sudo python3 - $FRONT_DOOR_CONFIG $COST_GUARD_CONFIG '$1' '$2' '$3' && sudo systemctl start provisa-front-door provisa-cost-guard.timer" \
+    || status=$?
+  rm -f "$script"
+  return "$status"
+}
+
+# ── A coordinator's private address (REQ-2421) ──────────────────────────────────────────────────
+# A release tests its new coordinator before the front door sends it anything: the site's own
+# requests (verify, verify_api, verify_sandbox_demos) go through an ssh tunnel to the node's VPC
+# address, under the site's own name (curl --connect-to, demo_walk --connect), so TLS and the Host
+# header are what a visitor's are. SITE_CONNECT is the tunnel's local end while one is open.
+SITE_CONNECT=""
+TUNNEL_PID=""
+
+site_host() {
+  local host="${SITE#https://}"
+  printf '%s\n' "${host%%/*}"
+}
+
+# curl "$@", to the private address while a tunnel is open.
+site_curl() {
+  if [ -n "$SITE_CONNECT" ]; then
+    curl --connect-to "$(site_host):443:$SITE_CONNECT" "$@"
+  else
+    curl "$@"
+  fi
+}
+
+# A tunnel from this machine to port 443 of the VPC address $2, through an ssh session on the node $1.
+open_private_site() {
+  close_private_site
+  local port i errfile="$STAGE/tunnel.err"
+  port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
+  gcloud compute ssh "$1" --zone "$ZONE" --project "$PROJECT" -- \
+    -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -L "127.0.0.1:$port:$2:443" \
+    </dev/null >/dev/null 2>"$errfile" &
+  TUNNEL_PID=$!
+  for i in $(seq 1 60); do
+    if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+      SITE_CONNECT="127.0.0.1:$port"
+      echo "== private address: $SITE answered by $1 at $2:443"
+      return 0
+    fi
+    kill -0 "$TUNNEL_PID" 2>/dev/null \
+      || { echo "the tunnel to $1 ($2:443) ended: $(tail -n 3 "$errfile")" >&2; exit 1; }
+    sleep 2
+  done
+  echo "the tunnel to $1 ($2:443) did not open in 120s: $(tail -n 3 "$errfile")" >&2
+  exit 1
+}
+
+close_private_site() {
+  if [ -n "$TUNNEL_PID" ] && kill -0 "$TUNNEL_PID" 2>/dev/null; then kill "$TUNNEL_PID"; fi
+  TUNNEL_PID=""
+  SITE_CONNECT=""
+}
+
+# The node $1's own startup script run to its end: the run records the sha256 of the script it ran
+# as its last line (main.tf base_startup), compared on the node with the sha256 of the script its
+# metadata holds, so none of the script, which carries the deployment's secrets, leaves it. A run
+# that ended without recording is refused with its journal.
+wait_for_startup() {
+  local name="$1" i state unit started run
+  echo "== wait: the startup script of $name"
+  for i in $(seq 1 240); do
+    # A failed poll (the VM still booting, an ssh hiccup) is asked again. The unit's start time is
+    # monotonic, 0 until it has started in this boot: inactive with a start time is a run ended.
+    state="$(NODE="$name" REMOTE_ATTEMPTS=1 ssh_node "systemctl show -p ActiveState --value google-startup-scripts.service; \
+      systemctl show -p ExecMainStartTimestampMonotonic --value google-startup-scripts.service; \
+      want=\$(curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/attributes/startup-script | sha256sum | cut -d' ' -f1); \
+      if [ \"\$(sudo cat /var/lib/provisa-startup.sha256 2>/dev/null)\" = \"\$want\" ]; then echo complete; else echo running; fi" \
+      2>/dev/null | tr -d '\r' | tr '\n' ' ')" || state=""
+    read -r unit started run _ <<<"$state"
+    if [ "$run" = complete ]; then
+      echo "   $name: startup script complete after $((i * 15 - 15))s"
+      return 0
+    fi
+    if [ -n "$started" ] && [ "$started" != 0 ] && [ "$unit" != activating ]; then
+      echo "$name: its startup script ended ($unit) without recording its run; its journal:" >&2
+      NODE="$name" ssh_node "sudo journalctl -u google-startup-scripts.service -b -n 60 --no-pager | sed '/BREAK-GLASS ACCOUNT/,+4d'" >&2 || true
+      exit 1
+    fi
+    [ "$i" = 240 ] && { echo "$name: its startup script still ${unit:-unknown} after 3600s" >&2; exit 1; }
+    sleep 15
+  done
 }
 
 # REQ-1330: the origin invite links are built from. It is not a per-node knob an operator sets — it
@@ -736,7 +987,7 @@ verify() {
     # A refused connection is the expected state while the container restarts, so it is
     # recorded as a probe result instead of tripping `set -e` and aborting the poll. It is
     # never treated as success: the loop still fails loudly below if 200 never arrives.
-    code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Accept: text/html' -H 'Sec-Fetch-Dest: document' -H 'Sec-Fetch-Mode: navigate' "$SITE/") || code="unreachable"
+    code=$(site_curl -s -o /dev/null -w '%{http_code}' -H 'Accept: text/html' -H 'Sec-Fetch-Dest: document' -H 'Sec-Fetch-Mode: navigate' "$SITE/") || code="unreachable"
     [ "$code" = "200" ] && { echo "$SITE/ -> 200 after $((i * 2))s"; return 0; }
     sleep 2
   done
@@ -753,7 +1004,7 @@ verify() {
 verify_api() {
   echo "== verifying API readiness"
   for i in $(seq 1 90); do
-    code=$(curl -s -o /dev/null -w '%{http_code}' "$SITE/health") || code="unreachable"
+    code=$(site_curl -s -o /dev/null -w '%{http_code}' "$SITE/health") || code="unreachable"
     [ "$code" = "200" ] && { echo "$SITE/health -> 200 after $((i * 2))s"; return 0; }
     sleep 2
   done

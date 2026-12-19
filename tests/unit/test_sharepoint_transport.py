@@ -43,7 +43,11 @@ class _SharePoint:
 
     def _item(self, path: str) -> dict:
         data = self.items[path]
-        item: dict = {"name": path.rsplit("/", 1)[-1] or "root", "lastModifiedDateTime": STAMP}
+        item: dict = {
+            "name": path.rsplit("/", 1)[-1] or "root",
+            "lastModifiedDateTime": STAMP,
+            "eTag": f'"{{{path}}},1"',
+        }
         if data is None:
             item["folder"] = {"childCount": 0}
         else:

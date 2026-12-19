@@ -129,27 +129,33 @@ disk, with the data it held when the move stopped the stack. Accounts, orgs and 
 move are lost, which is what the flag says. Nothing is deleted. The coordinator's next full boot then
 refuses as described above until the move is run again, and so does a deploy's `push_control_db`.
 
-## Blue/green: the disk across a release
+## Blue/green: the disks across a release
 
-A blue/green release handles the disk in three steps, each a shell function in
-`scripts/cloud-node-lib.sh`. Source the library to run one, as `scripts/deploy-cloud.sh` does.
+`scripts/deploy-cloud.sh release <tag>` moves two disks to the release's new coordinator: this one
+and the object store's (`provisa-saas-coordinator-data`, the MinIO warehouse). The OTel catalog's
+Iceberg metastore rows are in the control DB and name objects in that warehouse, so the warehouse
+moves with them. Each step is a shell function in `scripts/cloud-node-lib.sh`:
 
-1. `control_db_test_copy <new-coordinator>` snapshots `provisa-saas-control-db` (a regional
-   snapshot), makes a pd-balanced disk from it named `provisa-saas-control-db-test-<time>`, attaches
-   that disk to the new coordinator under device name `provisa-control-db` and prints its name.
-   Attach it before the new coordinator's first start: its startup script mounts the copy exactly as
-   it would mount the real disk. The new coordinator is tested on the rows as of the snapshot, while
-   the old one keeps serving. The snapshot is crash-consistent; PostgreSQL recovers it as it would
-   after a power loss.
-2. `control_db_cutover <old> <new> <copy>` stops the new coordinator and then the old one. It detaches
-   the disk from the old one and the copy from the new one, attaches the disk to the new one under the
-   same device name, and starts it. Then it deletes the copy and its snapshot and reads both back,
-   failing if either remains. The old instance stays, stopped, for the rollback window.
-3. `control_db_swap_back <new> <old>` is the rollback within the window: it stops the new coordinator,
-   moves the disk back to the old one and starts it. The disk goes back with every write the new
-   coordinator made since the cutover, so nothing is lost.
+1. `coordinator_test_copies` snapshots both disks (regional snapshots, one timestamp) and makes a
+   disk of the same type from each, named `<disk>-test-<time>`. It prints the two names. terraform
+   creates the new coordinator with the copies attached under the device names `provisa-control-db`
+   and `provisa-object-store` (`var.coordinator_slots`, `terraform/gcp-saas/slots.tf`), so its startup
+   script mounts them as it would mount the disks themselves. The new coordinator is tested on the
+   rows and the warehouse as of the snapshots while the old one keeps serving. The snapshots are
+   crash-consistent; PostgreSQL recovers from one as it would after a power loss.
+2. `coordinator_disks_cutover <old> <new> <control-db copy> <object-store copy>` stops the new
+   coordinator, then the old one. For each disk it detaches the disk from the old one and the copy
+   from the new one, and attaches the disk to the new one under the same device name. It starts the
+   new one, then deletes both copies and their snapshots and reads them back, failing if any remains.
+   The old instance stays, stopped, for the rollback window.
+3. `coordinator_disks_back <new> <old>` is the rollback within the window. It stops the new
+   coordinator, moves both disks back to the old one and starts it. The disks go back with every write
+   the new coordinator made since the cutover.
 
-Rows a tester wrote on the test copy never reach the real disk. The copy is deleted at cutover.
+Each move first reads which instance its disk is attached to, so a cutover or a rollback that stopped
+part way can be run again. A disk attached to any other instance is refused.
+
+Rows a tester wrote on the test copies never reach the real disks. The copies are deleted at cutover.
 
 ## After the move is final
 

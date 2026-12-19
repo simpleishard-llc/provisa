@@ -200,8 +200,9 @@ locals {
 
   # The core image assets' manifest: it lists one asset per image (a large image in parts,
   # each under GitHub's 2 GiB asset limit) with its sha256 (scripts/ci/package_core_images.sh).
-  images_manifest = "provisa-core-images-amd64-${var.provisa_version}.sha256"
-  plugins_tarball = "provisa-trino-plugins-${var.provisa_version}.tar.gz"
+  # One per release slot (slots.tf), for the release it runs.
+  images_manifest = { for k, version in local.slot_version : k => "provisa-core-images-amd64-${version}.sha256" }
+  plugins_tarball = { for k, version in local.slot_version : k => "provisa-trino-plugins-${version}.tar.gz" }
 
   # ── Protocol surface (identical contract to enterprise) ──────────────────────
   protocols = {
@@ -222,10 +223,11 @@ locals {
 
   # Common boot prefix (installs Docker + gcloud, pulls the release assets, exports
   # the deployment env). The external-DB and engine-cluster env and the AppImage
-  # launch line are appended below. One VM boots from this now that engines are pods.
+  # launch line are appended below. One VM boots from this now that engines are pods. One per
+  # release slot (slots.tf): each slot's instances install the release that slot runs.
   # Reproduced from the enterprise module with the SaaS delta: PROVISA_MULTITENANCY
   # is forced true (this module IS the multitenant control plane).
-  base_startup = <<-SHELL
+  base_startup = { for k, version in local.slot_version : k => <<-SHELL
     #!/bin/bash
     set -euo pipefail
     # A boot whose startup script is the one that last ran to its end (this release, this
@@ -272,16 +274,16 @@ locals {
     apt_get update -qq
     apt_get install -y -qq docker-ce docker-ce-cli containerd.io docker-compose-plugin
     systemctl enable --now docker
-    gh_base="https://github.com/${var.github_repo}/releases/download/${var.provisa_version}"
-    curl -fSL --retry 5 --retry-all-errors "$gh_base/Provisa-${var.provisa_version}-linux-x86_64.AppImage" -o /opt/Provisa.AppImage
+    gh_base="https://github.com/${var.github_repo}/releases/download/${version}"
+    curl -fSL --retry 5 --retry-all-errors "$gh_base/Provisa-${version}-linux-x86_64.AppImage" -o /opt/Provisa.AppImage
     chmod +x /opt/Provisa.AppImage
-    curl -fSL --retry 5 --retry-all-errors "$gh_base/${local.images_manifest}" -o /opt/${local.images_manifest}
-    for asset in $(awk '{print $2}' /opt/${local.images_manifest}); do
+    curl -fSL --retry 5 --retry-all-errors "$gh_base/${local.images_manifest[k]}" -o /opt/${local.images_manifest[k]}
+    for asset in $(awk '{print $2}' /opt/${local.images_manifest[k]}); do
       curl -fSL --retry 5 --retry-all-errors "$gh_base/$asset" -o "/opt/$asset"
     done
-    curl -fSL --retry 5 --retry-all-errors "$gh_base/${local.plugins_tarball}" -o /opt/${local.plugins_tarball}
+    curl -fSL --retry 5 --retry-all-errors "$gh_base/${local.plugins_tarball[k]}" -o /opt/${local.plugins_tarball[k]}
     export HOME=/root
-    export PROVISA_VERSION="${var.provisa_version}"
+    export PROVISA_VERSION="${version}"
     export PROVISA_ENGINE="trino"
     export PROVISA_ENGINE_URL=""
     export PROVISA_MATERIALIZE_URL=""
@@ -321,6 +323,7 @@ locals {
     export PROVISA_TLS_KEY=/etc/provisa/tls/node.key
     cd /opt
   SHELL
+  }
 
   # The control-plane DB: the control-db service on this node (control_db_setup). The
   # control-plane compose base interpolates PG_* / PLATFORM_DATABASE_URL /
@@ -360,14 +363,14 @@ locals {
   # is on the object-store disk (/var/lib/provisa-object-store/control-db). Such a boot is refused
   # before anything is written: the compose already installed still names the old directory, so
   # provisa.service starts on it as before, and control-db never starts empty on the new disk.
-  control_db_setup = <<-SHELL
+  control_db_setup = { for k in keys(local.slots) : k => <<-SHELL
     if [ -s /var/lib/provisa-object-store/control-db/PG_VERSION ] && [ ! -s /var/lib/provisa-control-db/pgdata/PG_VERSION ]; then
       echo "the control DB is still on the object-store disk: run scripts/move-control-db.sh move (docs/ops/control-db-off-node.md)" >&2
       exit 1
     fi
     mkdir -p /var/lib/provisa-control-db/pgdata /root/.provisa/extensions/control-db
     cat > /root/.provisa/extensions/control-db/docker-compose.control-db.yml <<'YAML'
-    ${trimsuffix(templatefile("${path.module}/control-db.compose.yml.tftpl", { coordinator_internal_address = google_compute_address.coordinator_internal.address }), "\n")}
+    ${trimsuffix(templatefile("${path.module}/control-db.compose.yml.tftpl", { coordinator_internal_address = google_compute_address.coordinator_internal[k].address }), "\n")}
     YAML
     cat > /usr/local/bin/provisa-control-db-backup <<'BACKUP'
     #!/bin/bash
@@ -397,6 +400,7 @@ locals {
     systemctl daemon-reload
     systemctl enable --now provisa-control-db-backup.timer
   SHELL
+  }
 
   # Engine-cluster env (REQ-1447/1450/1451). The CLUSTER_* + IMAGE settings say this
   # process may CREATE an engine (k8s_provisioner.provisioner_settings). Nothing here
@@ -404,7 +408,7 @@ locals {
   # the next idle-to-zero, so its address is read from the Kubernetes API on each wake
   # rather than written once by terraform. See the dns_config note in gke.tf for why
   # there is no resolvable name to write.
-  engine_cluster_exports = <<-SHELL
+  engine_cluster_exports = { for k in keys(local.slots) : k => <<-SHELL
     export PROVISA_ENGINE_CLUSTER_PROJECT="${var.project}"
     export PROVISA_ENGINE_CLUSTER_LOCATION="${local.engine_cluster_location}"
     export PROVISA_ENGINE_CLUSTER_NAME="${local.engine_cluster_name}"
@@ -417,11 +421,11 @@ locals {
     # every byte between them is billed as cross-zone egress (REQ-1465).
     export PROVISA_ENGINE_CLUSTER_ZONE="${var.zone}"
     export PROVISA_ENGINE_NAMESPACE="${kubernetes_namespace.engines.metadata[0].name}"
-    export PROVISA_ENGINE_IMAGE="${var.engine_image}"
+    export PROVISA_ENGINE_IMAGE="${local.slot_engine_image[k]}"
     # The Arrow Flight SQL proxy, which rides in the shard pod beside the coordinator
     # rather than on this VM: it holds a JDBC connection to Trino, so it must live and
     # die with the engine whose address exists only while that engine is awake (REQ-1448).
-    export PROVISA_ZAYCHIK_IMAGE="${var.zaychik_image}"
+    export PROVISA_ZAYCHIK_IMAGE="${local.slot_zaychik_image[k]}"
     # WHICH shard the control plane's own terminal is bound to. There is no matching TRINO_HOST:
     # the provisioner brings this shard up when boot finds it at zero replicas and reads the
     # resulting pod's address from the cluster, so a written-down host could only ever disagree
@@ -440,9 +444,10 @@ locals {
     # resolved nothing and every ops query failed with UnknownHostException: minio. The engine
     # gets the VPC address instead (engine_visible_s3_endpoint), and the compose file binds
     # MinIO's published port to that same address so it is reachable but not public.
-    export PROVISA_MINIO_BIND_IP="${google_compute_address.coordinator_internal.address}"
-    export PROVISA_ENGINE_OTEL_S3_ENDPOINT="http://${google_compute_address.coordinator_internal.address}:9000"
+    export PROVISA_MINIO_BIND_IP="${google_compute_address.coordinator_internal[k].address}"
+    export PROVISA_ENGINE_OTEL_S3_ENDPOINT="http://${google_compute_address.coordinator_internal[k].address}:9000"
   SHELL
+  }
 
   # Mount the object-store disk before the app starts. mkfs runs only on a blank device
   # (--nodiscard is for the first format; `blkid` returning nothing is the only condition
@@ -494,14 +499,18 @@ locals {
 # script is what carries the endpoint to the app (a reference to the instance's assigned
 # network_ip from inside its own metadata is a dependency cycle).
 resource "google_compute_address" "coordinator_internal" {
-  name         = "provisa-saas-coordinator-internal"
+  # One per release slot (slots.tf): the old and the new coordinator run side by side until the
+  # cutover, each on its own address.
+  for_each     = local.slots
+  name         = each.key == "base" ? "provisa-saas-coordinator-internal" : "provisa-saas-coordinator-internal-${each.key}"
   region       = var.region
   subnetwork   = google_compute_subnetwork.nodes.id
   address_type = "INTERNAL"
-  # Pinned to the address the coordinator already holds: reserving it converts the
-  # existing ephemeral lease rather than moving the node onto a new IP, which GCE
-  # cannot do while the instance runs.
-  address = var.coordinator_internal_ip
+  # The base slot's is pinned to the address the coordinator already holds: reserving it converts
+  # the existing ephemeral lease rather than moving the node onto a new IP, which GCE cannot do
+  # while the instance runs. A release slot's is a free one GCE picks (null), reserved before its
+  # instance is created, so the instance's own startup script can name it (REQ-2421).
+  address = each.key == "base" ? var.coordinator_internal_ip : null
 }
 
 # The object store's data, on a disk with its own lifetime. The Iceberg metastore for the
@@ -581,7 +590,9 @@ resource "google_storage_bucket_iam_member" "control_db_backups_reader" {
 }
 
 resource "google_compute_instance" "coordinator" {
-  name         = "provisa-saas-coordinator"
+  # One per release slot (slots.tf).
+  for_each     = local.slots
+  name         = local.coordinator_name[each.key]
   machine_type = var.coordinator_machine_type
   zone         = var.zone
   tags         = ["provisa-saas-node"]
@@ -598,21 +609,24 @@ resource "google_compute_instance" "coordinator" {
     }
   }
 
+  # The object store's data and the control DB's (REQ-2421): the disks themselves, or for a
+  # release slot the test copies made from their snapshots, attached under the device names the
+  # startup script mounts by. A blue/green cutover moves both disks to the new coordinator under the
+  # same device names (scripts/cloud-node-lib.sh coordinator_disks_cutover), so terraform reads
+  # these at creation only (ignore_changes below).
   attached_disk {
-    source      = google_compute_disk.coordinator_data.id
+    source      = local.slot_object_store_disk[each.key]
     device_name = "provisa-object-store"
   }
 
-  # The control DB's data (REQ-2421). A blue/green cutover moves this disk to the new coordinator
-  # under the same device name (scripts/cloud-node-lib.sh control_db_cutover).
   attached_disk {
-    source      = google_compute_disk.control_db.id
+    source      = local.slot_control_db_disk[each.key]
     device_name = "provisa-control-db"
   }
 
   network_interface {
     subnetwork = google_compute_subnetwork.nodes.id
-    network_ip = google_compute_address.coordinator_internal.address
+    network_ip = google_compute_address.coordinator_internal[each.key].address
     access_config {}
   }
 
@@ -631,6 +645,11 @@ resource "google_compute_instance" "coordinator" {
   desired_status = null
 
   lifecycle {
+    # REQ-2421: a slot's instance is what its release created. The deploy moves the data disks
+    # between slots, and a changed startup script reaches the deployment as the next release's slot,
+    # never as an update to a live one: an updated script on a stopped old coordinator would install
+    # another release at its next start, which is the rollback's start.
+    ignore_changes = [attached_disk, metadata]
     # REQ-1330: an invitation is undeliverable without an absolute origin to link to, and the
     # node has no way to discover one, so a build that names neither a dns_zone nor a
     # mail_base_url is refused here instead of at the first invite.
@@ -642,14 +661,14 @@ resource "google_compute_instance" "coordinator" {
 
   metadata = merge(local.metadata_ssh, {
     startup-script = <<-SHELL
-      ${local.base_startup}
+      ${local.base_startup[each.key]}
       ${local.external_db_exports}
       ${local.store_credential_exports}
-      ${local.engine_cluster_exports}
+      ${local.engine_cluster_exports[each.key]}
       ${local.object_store_mount}
       ${local.control_db_mount}
-      ${local.control_db_setup}
-      ${local.coordinator_sandbox_exports}
+      ${local.control_db_setup[each.key]}
+      ${local.coordinator_sandbox_exports[each.key]}
       /opt/Provisa.AppImage \
         --non-interactive \
         --role control-plane \
@@ -751,13 +770,15 @@ locals {
   cost_guard_config = jsonencode({
     project          = var.project
     front_door       = "provisa-saas-front-door"
-    coordinator      = "provisa-saas-coordinator"
+    # The active slot's pair (slots.tf), which a release's cutover switches in the running file in the
+    # same step as the front door's (scripts/cloud-node-lib.sh front_door_switch).
+    coordinator      = local.active_coordinator_name
     engine_endpoint  = local.engine_cluster_endpoint
     engine_ca        = base64decode(local.engine_cluster_ca)
     engine_namespace = kubernetes_namespace.engines.metadata[0].name
     daily_max_hours = merge(
-      { "provisa-saas-coordinator" = var.coordinator_daily_max_hours },
-      var.sandbox_vm ? { (local.sandbox_instance_name) = var.sandbox_daily_max_hours } : {},
+      { (local.active_coordinator_name) = var.coordinator_daily_max_hours },
+      var.sandbox_vm ? { (local.sandbox_name[var.active_slot]) = var.sandbox_daily_max_hours } : {},
     )
     other_max_hours = var.other_vm_max_hours
   })
@@ -765,15 +786,18 @@ locals {
   front_door_config = jsonencode({
     project  = var.project
     zone     = var.zone
-    instance = google_compute_instance.coordinator.name
+    # The active slot's coordinator (slots.tf). A release's cutover writes these three into the
+    # running file in one step (scripts/cloud-node-lib.sh front_door_switch); the apply after it
+    # makes this metadata say the same, for the front door's next boot.
+    instance = local.active_coordinator_name
     # REQ-2006: started beside the coordinator when a request for a demo wakes it; empty with no
     # sandbox VM. Its permissions are this role's, on every instance of the project.
-    sandbox_instance = var.sandbox_vm ? local.sandbox_instance_name : ""
+    sandbox_instance = var.sandbox_vm ? local.sandbox_name[var.active_slot] : ""
     # The control plane's internal address, not a name: the private zone that used to
     # publish one existed only so worker VMs could find the coordinator, and it went
     # with them. The front door is on this same VPC, so the VM's primary internal IP
     # is what it dials.
-    backend_host = google_compute_instance.coordinator.network_interface[0].network_ip
+    backend_host = local.active_coordinator_address
     ports = {
       for k, v in local.enabled_protocols : tostring(v.port) => {
         wake_style = k == "ui" ? "html" : (k == "api" ? "json" : "raw")

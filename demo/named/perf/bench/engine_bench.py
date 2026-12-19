@@ -300,7 +300,8 @@ def provisa_config(
 ) -> dict[str, Any]:
     """The bench server's config on ``engine``: the perf config's roles and naming, the two
     PostgreSQL sources with the TPC-H tables (``columns``: each table's columns as DuckDB typed
-    them), no response cache, no row cap, a request timeout past the gate's, and no table ever
+    them), no response cache, no row cap, a request timeout and an engine query timeout past the
+    gate's (both engines under the same one; the setting is ``engine_query_timeout``), and no table ever
     replicated: replicate -1 on every table and both sources (left at the default, a table read
     this often is served from a replica after its first hundred reads; REQ-2396, read live)."""
     config = {k: copy.deepcopy(perf[k]) for k in KEPT if k in perf}
@@ -310,6 +311,7 @@ def provisa_config(
         *config.get("domains", []),
         {"id": DOMAIN, "description": "TPC-H, its tables split across two PostgreSQL databases"},
     ]
+    # The bench's own row cap, request timeout and engine query timeout over the perf config's.
     limits = config.setdefault("server", {}).setdefault("limits", {})
     limits.update(
         default_row_limit=10_000_000,
@@ -615,6 +617,17 @@ def answer_difference(want: Sequence[Sequence[Any]], got: Sequence[Sequence[Any]
 # --------------------------------------------------------------------------------------------
 # The streams and their figures
 # --------------------------------------------------------------------------------------------
+
+
+def unfinished_work(rows: Iterable[Sequence[Any]]) -> list[str]:
+    """Of (id, state, sender, text) rows from Trino's system.runtime.queries or the PostgreSQL
+    engine's pg_stat_activity, those still running: not finished, failed or idle."""
+    done = {"FINISHED", "FAILED", "idle"}
+    return [
+        f"{ident} {state} from {sender or '-'}: {' '.join(str(text).split())[:300]}"
+        for ident, state, sender, text in rows
+        if state not in done
+    ]
 
 
 def stream_order(queries: Sequence[int], seed: int, round_: int, client: int) -> list[int]:
@@ -1520,16 +1533,42 @@ class Stack:
 
     def settle(self, engine: str, window_s: float = 2.0, timeout_s: float = 300.0) -> None:
         """Until the engine and its server use under a tenth of a CPU each."""
+        import competitor_limits as cl
+
+        def each() -> dict[str, float]:
+            # the engine's containers one by one (Trino and Zaychik), for the message below
+            return {s: cl.Cgroup(s, self.cgroup(s)).read().cpu_s for s in ENGINE_CONTAINERS[engine]}
+
         deadline = time.monotonic() + timeout_s
         while True:
-            before = self.cpu_seconds(engine)
+            before, parts = self.cpu_seconds(engine), each()
             time.sleep(window_s)
-            after = self.cpu_seconds(engine)
+            after, parts_after = self.cpu_seconds(engine), each()
             busy = {k: (after[k] - before[k]) / window_s for k in ("engine", "provisa")}
             if all(v < 0.1 for v in busy.values()):
                 return
             if time.monotonic() > deadline:
-                raise RuntimeError(f"{engine} still busy after {timeout_s:g} s: {busy}")
+                containers = {s: (parts_after[s] - parts[s]) / window_s for s in parts}
+                raise RuntimeError(
+                    f"{engine} still busy after {timeout_s:g} s: {busy}, by container "
+                    f"{containers}; unfinished on the engine: {self.unfinished(engine)}"
+                )
+
+    def unfinished(self, engine: str) -> list[str]:
+        """What the engine is still running: Trino's queries not finished or failed, the
+        PostgreSQL engine's backends not idle; each with who sent it (Trino's source, the
+        backend's application) and the start of its text."""
+        if engine == "trino":
+            rows = trino_rows(
+                self.ports["trino"],
+                "SELECT query_id, state, source, query FROM system.runtime.queries",
+            )
+        else:
+            rows = self.engine_sql(
+                "SELECT pid::text, state, application_name, query FROM pg_stat_activity "
+                "WHERE state IS NOT NULL AND pid <> pg_backend_pid()"
+            )
+        return unfinished_work(rows)
 
     # ---- reading how each engine reads
     def engine_sql(self, sql: str) -> list[tuple[Any, ...]]:
@@ -1907,6 +1946,19 @@ def skip_why(last_s: float | None, left_s: float) -> str | None:
     return None
 
 
+def checkpoint(result_file: Path, rc_file: Path, label: str) -> None:
+    """Copy the result as it stands to a directory of its own beside the run's, named
+    ``<run>-<label>``, and write that name to the VM's rc file as a finished step (remote/step.sh's
+    line), so sync.sh fetches it at once and a preemption loses only the step in progress."""
+    name = f"{result_file.parent.name}-{label}"
+    held = result_file.parent.parent / name
+    held.mkdir(exist_ok=True)
+    shutil.copy2(result_file, held / result_file.name)
+    ended = dt.datetime.now(dt.timezone.utc).strftime("%H:%M:%S")
+    with rc_file.open("a") as rc:
+        rc.write(f"{name} rc=0 end {ended}\n")
+
+
 def run_all(args: argparse.Namespace) -> int:
     out_file = Path(args.out) / f"engines-sf{args.scale:g}.json"
     started = time.monotonic()
@@ -1944,8 +1996,10 @@ def run_all(args: argparse.Namespace) -> int:
             "skipped": [],
         }
 
-        def save() -> None:
+        def save(label: str | None = None) -> None:
             out_file.write_text(json.dumps(result, indent=1, default=str))
+            if label is not None and args.checkpoint_rc is not None:
+                checkpoint(out_file, Path(args.checkpoint_rc), label)
 
         for engine in ENGINES:
             result["staging"]["server_start_s"][engine] = stack.start_server(engine)
@@ -1970,6 +2024,7 @@ def run_all(args: argparse.Namespace) -> int:
             save()
         stack.only("pg")  # the PostgreSQL engine answers only while it runs
         result["read_back_after_plans"] = {"pg_relations": stack.engine_relations()}
+        save("staged")
         timed = timed_queries(result)
         texts = {n: tq.text(n, DOMAIN, args.scale) for n in timed}
         print(f"timed: {', '.join(tq.label(n) for n in timed)}", flush=True)
@@ -2023,7 +2078,7 @@ def run_all(args: argparse.Namespace) -> int:
                         f"{wall:.1f} s, {errors} errors",
                         flush=True,
                     )
-                    save()
+                    save(f"r{round_}-{engine}-x{clients}")
         result["facts"] = stack.facts() | {"provisa_starts": len(stack.servers)}
         save()
     return 0
@@ -2044,6 +2099,11 @@ def main() -> int:
         type=float,
         default=3 * 3600.0,
         help="no step starts that the last of its kind says would end past this",
+    )
+    run.add_argument(
+        "--checkpoint-rc",
+        help="the VM's rc file (remote/step.sh): each timed step's results are written to it as "
+        "a finished step of their own (checkpoint)",
     )
     run.add_argument("--sales-cores", type=int, default=3)
     run.add_argument("--supply-cores", type=int, default=3)

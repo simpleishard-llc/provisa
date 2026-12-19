@@ -148,6 +148,8 @@ Single-source queries go straight to their source through Provisa, so Provisa's 
 
 Provisa's route for each query comes from `POST /data/explain`. The run checks it against the statements Trino and each source ran while Provisa answered. Every step also records the CPU each part used. Clients are processes with one connection each, at 1 and 8 clients over 3 rounds, and each client sends at least 3 timed requests however slow the query.
 
+`routing_bench.py tables` also reads the `.json.xz` a results page keeps. The results are in `results/routing-2026-12-18.md` (all three groups) and `results/routing-direct-2026-12-19.md` (the single-source group with kept-plan serving on pgwire).
+
 ## Sanity and chaos
 
 `bench_sanity.py` flags cells that moved 2x or more against the last run on the same VM, and relationships that went the wrong way within a run. `harness_trial.py` writes its report as `<engine>-sanity.json`. A flag needs an explanation and fails nothing by itself.
