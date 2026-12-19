@@ -2198,10 +2198,96 @@ slot_address() {
     --project "$PROJECT" --format='value(address)'
 }
 
+# Each variable the module in CLOUD_TF_DIR requires (a variable block with no default) that nothing
+# sets, one per line: neither the var files terraform loads there by itself (terraform.tfvars,
+# terraform.tfvars.json, *.auto.tfvars, *.auto.tfvars.json) nor a TF_VAR_<name> in the environment.
+# The plan runs in CLOUD_TF_DIR with no -var-file, so these are every source it reads (the 519
+# release's plan stopped on tls_domain, acme_email and askamerica_api_key, 2026-12-19, after its
+# test copies were made).
+tf_unset_variables() {
+  python3 - "$CLOUD_TF_DIR" <<'PY'
+import glob, json, os, re, sys
+
+tf_dir = sys.argv[1]
+required = []
+for tf in sorted(glob.glob(os.path.join(tf_dir, "*.tf"))):
+    with open(tf, encoding="utf-8") as fh:
+        text = fh.read()
+    for block in re.finditer(r'^variable "([^"]+)" \{(.*?)^\}', text, re.S | re.M):
+        if not re.search(r"^\s*default\s*=", block.group(2), re.M):
+            required.append(block.group(1))
+given = set()
+hcl = [os.path.join(tf_dir, "terraform.tfvars"), *sorted(glob.glob(os.path.join(tf_dir, "*.auto.tfvars")))]
+for path in hcl:
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as fh:
+            # Top-level assignments only: a key inside a map value is indented.
+            given.update(re.findall(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*=", fh.read(), re.M))
+js = [os.path.join(tf_dir, "terraform.tfvars.json"), *sorted(glob.glob(os.path.join(tf_dir, "*.auto.tfvars.json")))]
+for path in js:
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as fh:
+            given.update(json.load(fh))
+for name in required:
+    if name not in given and f"TF_VAR_{name}" not in os.environ:
+        print(name)
+PY
+}
+
+# The deployment's terraform, as the release's applies run it in CLOUD_TF_DIR: its state with
+# initialised providers, its terraform.tfvars, and a value for every variable the module requires.
+release_terraform_ready() {
+  local ok=0 unset name
+  [ -f "$CLOUD_TF_DIR/terraform.tfstate" ] && [ -d "$CLOUD_TF_DIR/.terraform/providers" ] \
+    || { echo "release: no terraform state with initialised providers in $CLOUD_TF_DIR (CLOUD_TF_DIR)" >&2; ok=1; }
+  [ -f "$CLOUD_TF_DIR/terraform.tfvars" ] \
+    || { echo "release: no terraform.tfvars in $CLOUD_TF_DIR (CLOUD_TF_DIR): the deployment's variables" >&2; ok=1; }
+  unset="$(tf_unset_variables)" \
+    || { echo "release: cannot read the variables of the module in $CLOUD_TF_DIR" >&2; return 1; }
+  for name in $unset; do
+    echo "release: terraform variable $name has no value: set it in $CLOUD_TF_DIR/terraform.tfvars (or TF_VAR_$name)" >&2
+    ok=1
+  done
+  return "$ok"
+}
+
+# The coordinator's two data disks the release copies (coordinator_test_copies) and moves at the
+# cutover, checked before anything is made: each a disk in GCE, a disk in terraform's state (the
+# new slot's coordinator is planned on them), and attached to the active coordinator $1. REQ-2421
+# makes the control DB leaving the node a prerequisite of the release, not a step of it: a cloud
+# whose control DB is still on the coordinator's object-store disk has no control DB disk, and is
+# refused here until that move has run once, on its own (docs/ops/control-db-off-node.md,
+# scripts/move-control-db.sh). The release never carries the object-store disk alone with the
+# control DB inside it: the new coordinator's startup script refuses that layout.
+release_disks_ready() {
+  local coordinator="$1" ok=0 state pair disk resource user
+  state="$(cd "$CLOUD_TF_DIR" && terraform state list)" \
+    || { echo "release: cannot list terraform's state in $CLOUD_TF_DIR" >&2; return 1; }
+  for pair in "$CONTROL_DB_DISK google_compute_disk.control_db" "$OBJECT_STORE_DISK google_compute_disk.coordinator_data"; do
+    disk="${pair% *}" resource="${pair#* }"
+    if ! gce_exists disks "$disk" --zone "$ZONE"; then
+      if [ "$disk" = "$CONTROL_DB_DISK" ]; then
+        echo "release: no disk $disk: the control DB is still on the coordinator's object-store disk; move it to its own disk first, once, apart from any release (docs/ops/control-db-off-node.md: create $resource, attach it, then scripts/move-control-db.sh check and move)" >&2
+      else
+        echo "release: no disk $disk, the object store the release carries ($resource)" >&2
+      fi
+      ok=1
+      continue
+    fi
+    grep -qx "$resource" <<<"$state" \
+      || { echo "release: disk $disk is not $resource in terraform's state in $CLOUD_TF_DIR: the slot's coordinator is planned on it" >&2; ok=1; continue; }
+    user="$(disk_user "$disk")" || exit 1
+    [ "$user" = "$coordinator" ] \
+      || { echo "release: disk $disk is attached to ${user:-no instance}, not $coordinator, the active coordinator the release copies it from" >&2; ok=1; }
+  done
+  return "$ok"
+}
+
 # Every check before anything is created, all of them, then the refusal: the tag is a published
 # release; its engine, Zaychik and demo images are on the registry; the deployment's terraform is
-# where the apply runs; the front door is there; no other release is in flight; the tag's slot is
-# not the active one.
+# where the apply runs, with a value for every variable; the front door is there; no other release
+# is in flight; the tag's slot is not the active one; and, for a release that has not made its test
+# copies yet, both data disks are there to copy, on the active coordinator.
 release_preflight() {
   local failed="" image active slot
   slot="$(release_slot "$RELEASE_TAG")" || exit 2
@@ -2211,8 +2297,7 @@ release_preflight() {
   for image in $(engine_images "$RELEASE_TAG") "$DEMO_IMAGE_REPO:$RELEASE_TAG"; do
     registry_has "$image" || failed="$failed image"
   done
-  [ -f "$CLOUD_TF_DIR/terraform.tfstate" ] && [ -d "$CLOUD_TF_DIR/.terraform/providers" ] \
-    || { echo "release: no terraform state with initialised providers in $CLOUD_TF_DIR (CLOUD_TF_DIR)" >&2; failed="$failed terraform"; }
+  release_terraform_ready || failed="$failed terraform"
   gce_exists instances "$FRONT_DOOR" --zone "$ZONE" \
     || { echo "release: no front door $FRONT_DOOR" >&2; failed="$failed front-door"; }
   # The release in flight goes on only as the same tag, and not once it was rolled back.
@@ -2225,6 +2310,10 @@ release_preflight() {
   if [ "$active" = "$slot" ] && { [ "$TAG" != "$RELEASE_TAG" ] || [ "$PHASE" = finished ]; }; then
     echo "release: $RELEASE_TAG is the active slot already" >&2
     failed="$failed active"
+  fi
+  # A release in flight that recorded its copies has moved past the disks' first place.
+  if [ "$TAG" != "$RELEASE_TAG" ] || [ "$PHASE" = finished ] || [ -z "$CTL_COPY" ]; then
+    release_disks_ready "$(slot_coordinator "$active")" || failed="$failed disks"
   fi
   if [ -n "$failed" ]; then
     echo "release preflight: refused before anything was created; failed:$failed (each named above)" >&2
@@ -2253,7 +2342,7 @@ release_create() {
   phase_reached created && return 0
   local copies
   if [ -z "$CTL_COPY" ]; then
-    copies="$(coordinator_test_copies)"
+    copies="$(coordinator_test_copies)" || exit 1
     release_set CTL_COPY "${copies% *}" OBJ_COPY "${copies#* }"
   fi
   slots_json add "$SLOT" "$TAG" "$CTL_COPY" "$OBJ_COPY"
@@ -2268,6 +2357,7 @@ release_create() {
 # environment the stack is recreated with, then the private plugin pushed into it.
 release_configure() {
   phase_reached configured && return 0
+  local address
   wait_for_startup "$NODE"
   [ -z "$HAS_SANDBOX" ] || wait_for_startup "$SANDBOX_NODE"
   preflight_plugin
@@ -2275,7 +2365,8 @@ release_configure() {
   push_commerce_env
   echo "== recreate: the stack on $NODE"
   ssh_node "sudo systemctl restart provisa" || { echo "recreate: systemctl restart provisa failed on $NODE" >&2; exit 1; }
-  open_private_site "$NODE" "$(slot_address "$(slot_coordinator_address "$SLOT")")"
+  address="$(slot_address "$(slot_coordinator_address "$SLOT")")" || exit 1
+  open_private_site "$NODE" "$address"
   verify_api
   preflight_engine
   stage_commerce_compose running
@@ -2290,7 +2381,11 @@ release_configure() {
 # when every one of them passed.
 release_verify() {
   phase_reached verified && return 0
-  [ -n "$SITE_CONNECT" ] || open_private_site "$NODE" "$(slot_address "$(slot_coordinator_address "$SLOT")")"
+  local address
+  if [ -z "$SITE_CONNECT" ]; then
+    address="$(slot_address "$(slot_coordinator_address "$SLOT")")" || exit 1
+    open_private_site "$NODE" "$address"
+  fi
   verify
   verify_api
   verify_engine
@@ -2323,7 +2418,7 @@ release_cutover() {
   coordinator_disks_cutover "$old_c" "$new_c" "$CTL_COPY" "$OBJ_COPY"
   [ -z "$HAS_SANDBOX" ] || gce_zonal instances start "$new_s"
   wake_vm "$new_c"
-  address="$(slot_address "$(slot_coordinator_address "$SLOT")")"
+  address="$(slot_address "$(slot_coordinator_address "$SLOT")")" || exit 1
   open_private_site "$new_c" "$address"
   verify_api
   close_private_site
@@ -2388,9 +2483,10 @@ release_finish() {
   keep="$(slots_json active)"
   keep_c="$(slot_coordinator "$keep")"
   [ "$doomed" != "$keep" ] || { echo "release-finish: $doomed is the active slot" >&2; exit 1; }
-  local disk
+  local disk user
   for disk in "$CONTROL_DB_DISK" "$OBJECT_STORE_DISK"; do
-    [ "$(disk_user "$disk")" = "$keep_c" ] \
+    user="$(disk_user "$disk")" || exit 1
+    [ "$user" = "$keep_c" ] \
       || { echo "release-finish: $disk is not on $keep_c, the active coordinator; nothing deleted" >&2; exit 1; }
   done
   coord="$(slot_coordinator "$doomed")" sandbox="$(slot_sandbox "$doomed")"
@@ -2411,8 +2507,11 @@ release_finish() {
   fi
   # A rolled-back release's test copies were never moved off its coordinator.
   if [ "$PHASE" = rolled-back ] && [ -n "$CTL_COPY" ]; then
-    delete_test_copy "$CTL_COPY" "$(test_copy_snapshot "$CONTROL_DB_DISK" "$CTL_COPY")"
-    delete_test_copy "$OBJ_COPY" "$(test_copy_snapshot "$OBJECT_STORE_DISK" "$OBJ_COPY")"
+    local snapshot
+    snapshot="$(test_copy_snapshot "$CONTROL_DB_DISK" "$CTL_COPY")" || exit 1
+    delete_test_copy "$CTL_COPY" "$snapshot"
+    snapshot="$(test_copy_snapshot "$OBJECT_STORE_DISK" "$OBJ_COPY")" || exit 1
+    delete_test_copy "$OBJ_COPY" "$snapshot"
   fi
   release_set PHASE finished
   echo "== release $TAG: finished; slot $doomed is gone"
@@ -2443,7 +2542,7 @@ release_rollback() {
   coordinator_disks_back "$new_c" "$old_c"
   [ -z "$HAS_SANDBOX" ] || gce_zonal instances start "$old_s"
   wake_vm "$old_c"
-  address="$(slot_address "$(slot_coordinator_address "$OLD_SLOT")")"
+  address="$(slot_address "$(slot_coordinator_address "$OLD_SLOT")")" || exit 1
   open_private_site "$old_c" "$address"
   verify_api
   close_private_site
