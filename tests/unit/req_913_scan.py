@@ -116,6 +116,10 @@ PIPELINE_PACKAGES = (
     "provisa/entities",
     "provisa/vector",
     "provisa/reference_library",
+    # The region ops views the engine defines over a region's stores, and the telemetry scan the
+    # native engine's otel.signals.traces view reads: engine statements built as trees.
+    "provisa/api/region_ops_views.py",
+    "provisa/observability/native_traces.py",
 )
 
 # Source-native query text (Cypher for a graph source, SPARQL for an endpoint, a source's own SQL
