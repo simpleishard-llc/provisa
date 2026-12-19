@@ -61,6 +61,9 @@
     "limitsDefaultNote": "既定値: このモデルの公開値は不明です。",
     "limitsResetKnown": "公開値の上限を使用",
     "limitsResetDefault": "既定の上限を使用",
-    "limitsIncomplete": "{{model}} の上限を両方とも、0 より大きい整数で入力してください。"
+    "limitsIncomplete": "{{model}} の上限を両方とも、0 より大きい整数で入力してください。",
+    "role_library_pdf_structure": "構造のない PDF を読む",
+    "libraryPdfStructureLabel": "構造のない PDF の構造をこのモデルで読む",
+    "libraryPdfStructureHint": "しおり、見出し番号、はっきりした見出しのない PDF について、モデルが目次・索引・見出しの位置を判断し、ルールがそれに従って読みます。オフのとき、またはモデルが設定されていないときは、ルールだけで読みます。各ファイルは一度だけ送信されます。"
   }
 }

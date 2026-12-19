@@ -26,6 +26,15 @@ export interface AiModelAssignments {
   mcp_chat: string | Record<string, unknown>;
   // REQ-2179: the model a document scan asks; it has no default, and a scan is refused until set.
   glossary_term_finding: string | Record<string, unknown>;
+  // REQ-2389: the model that reads an unstructured PDF's layout into its reading profile, while
+  // the library setting below is on; no default, and with none set the rules read the PDF.
+  library_pdf_structure: string | Record<string, unknown>;
+}
+
+// REQ-2389: whether the model named for library_pdf_structure reads the structure of the PDFs
+// the rules find none in.
+export interface LibraryModelSetting {
+  pdf_structure_by_model: boolean;
 }
 
 export interface VectorModel {
@@ -110,6 +119,7 @@ export interface AiModelsState {
   vector_models: VectorModel[];
   ai_endpoints: AiEndpoint[];
   nl: { rate_limit: number | null };
+  library: LibraryModelSetting;
   // REQ-1395, REQ-1398: which vendors the org has set its own key for. Keys themselves are
   // never returned.
   api_keys_set: Record<string, boolean>;
@@ -126,6 +136,7 @@ export interface AiModelsUpdate {
   vector_models?: VectorModel[];
   ai_endpoints?: AiEndpoint[];
   nl?: { rate_limit: number | null };
+  library?: LibraryModelSetting;
   // REQ-464: per vendor and model, the org's own limits to set, or null to clear them; a model
   // not named keeps what it has.
   model_limits?: Record<string, Record<string, ModelLimitsOverride | null>>;

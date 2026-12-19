@@ -719,6 +719,7 @@ async def _take(
                 domains=held.domains,
                 passages=read.passages,
                 member=store.Member(held.id, found.path, found.stamp),
+                reading=read.reading,
             )
         done.added.append(document_id)
     return content

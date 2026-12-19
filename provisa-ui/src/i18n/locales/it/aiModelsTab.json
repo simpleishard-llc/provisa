@@ -61,6 +61,9 @@
     "limitsDefaultNote": "Predefinito: non è noto alcun valore pubblicato per questo modello.",
     "limitsResetKnown": "Usa i limiti pubblicati",
     "limitsResetDefault": "Usa i limiti predefiniti",
-    "limitsIncomplete": "Inserisci entrambi i limiti di {{model}} come numeri interi maggiori di zero."
+    "limitsIncomplete": "Inserisci entrambi i limiti di {{model}} come numeri interi maggiori di zero.",
+    "role_library_pdf_structure": "Leggere i PDF non strutturati",
+    "libraryPdfStructureLabel": "Leggere la struttura dei PDF non strutturati con questo modello",
+    "libraryPdfStructureHint": "Per un PDF senza segnalibri, senza numeri di titolo e senza titoli chiari, il modello decide dove si trovano il sommario, l'indice analitico e i titoli, e le regole lo leggono di conseguenza. Disattivato, o senza modello, lo leggono solo le regole. Ogni file viene inviato una volta."
   }
 }

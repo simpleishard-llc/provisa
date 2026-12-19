@@ -71,6 +71,8 @@ const DETAIL: LibraryDocumentDetail = {
   // A URL document is not edited in place: the reason the server gives (REQ-2185).
   editable: false,
   read_only_reason: "document 7 was not written in Provisa: it is not edited in place",
+  // REQ-2389: not a PDF, so no reading.
+  reading: null,
   passage_list: [
     {
       ordinal: 0,

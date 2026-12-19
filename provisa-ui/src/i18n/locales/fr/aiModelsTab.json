@@ -61,6 +61,9 @@
     "limitsDefaultNote": "Par défaut : aucune valeur publiée n'est connue pour ce modèle.",
     "limitsResetKnown": "Utiliser les limites publiées",
     "limitsResetDefault": "Utiliser les limites par défaut",
-    "limitsIncomplete": "Saisissez les deux limites de {{model}} sous forme de nombres entiers supérieurs à zéro."
+    "limitsIncomplete": "Saisissez les deux limites de {{model}} sous forme de nombres entiers supérieurs à zéro.",
+    "role_library_pdf_structure": "Lire les PDF non structurés",
+    "libraryPdfStructureLabel": "Lire la structure des PDF non structurés avec ce modèle",
+    "libraryPdfStructureHint": "Pour un PDF sans signets, sans numéros de titre et sans titres nets, le modèle décide où se trouvent sa table des matières, son index et ses titres, et les règles le lisent ainsi. Désactivé, ou sans modèle, les règles le lisent seules. Chaque fichier est envoyé une fois."
   }
 }

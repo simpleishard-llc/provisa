@@ -252,6 +252,8 @@ class _Read:
     title: str | None
     sha256: str
     passages: list[store.StoredPassage]
+    #: How a PDF was read (REQ-2389, amended 2026-12-19); none of it for any other format.
+    reading: store.Reading = store.UNREAD
 
 
 async def read_content(content: Content) -> _Read:
@@ -259,26 +261,50 @@ async def read_content(content: Content) -> _Read:
     return await _read(content)
 
 
+def _model_db() -> Database:
+    from provisa.api.app import state
+
+    assert state.model_db is not None
+    return state.model_db
+
+
 async def _read(content: Content) -> _Read:
-    document = _readable(
-        lambda: extract.read(content.data, content.media_type, content.name, content.charset)
-    )
-    return _Read(
-        title=document.title,
-        sha256=hashlib.sha256(content.data).hexdigest(),
-        passages=[
-            store.StoredPassage(
-                p.ordinal,
-                p.section,
-                p.page,
-                p.text,
-                heading_path=store.PATH_SEPARATOR.join(p.path) or None,
-                parent_ordinal=p.parent,
-                continues=p.continues,
+    from provisa.reference_library import structure_model
+
+    sha256 = hashlib.sha256(content.data).hexdigest()
+    reading = store.UNREAD
+    if content.media_type == extract.PDF:
+        # REQ-2389 (amended 2026-12-19): a PDF the rules find no structure in may be read by a
+        # profile from the org's model, kept for its content.
+        try:
+            document, reading = await structure_model.read_pdf(
+                content.data, content.name, sha256, _model_db()
             )
-            for p in cut(document)
-        ],
+        except (extract.UnreadableDocument, structure_model.ModelUnavailable) as exc:
+            raise LibraryRefused(str(exc)) from None
+    else:
+        document = _readable(
+            lambda: extract.read(content.data, content.media_type, content.name, content.charset)
+        )
+    return _Read(
+        title=document.title, sha256=sha256, passages=stored_passages(document), reading=reading
     )
+
+
+def stored_passages(document: extract.Document) -> list[store.StoredPassage]:
+    """``document`` cut into its passages, as the library holds them."""
+    return [
+        store.StoredPassage(
+            p.ordinal,
+            p.section,
+            p.page,
+            p.text,
+            heading_path=store.PATH_SEPARATOR.join(p.path) or None,
+            parent_ordinal=p.parent,
+            continues=p.continues,
+        )
+        for p in cut(document)
+    ]
 
 
 def name_title(name: str) -> str:
@@ -330,6 +356,7 @@ async def add(
             added_by=added_by,
             domains=domains,
             passages=read.passages,
+            reading=read.reading,
         )
 
 
@@ -431,6 +458,7 @@ async def index_pending(
                     media_type=content.media_type,
                     content_sha256=read.sha256,
                     passages=read.passages,
+                    reading=read.reading,
                 )
             return await store.document(conn, document_id) if finished else None
     except (_IndexingEnded, DocumentNotFound):
@@ -537,9 +565,41 @@ async def _replace(
             refreshed=refreshed,
             stamp=stamp,
             markdown=markdown,
+            reading=read.reading,
         )
         if current:
             await citations.keep_current(conn, current)
+
+
+async def correct_reading(
+    conn: Connection, document_id: int, profile: Any, by: str | None
+) -> store.Reading:
+    """REQ-2389 (amended 2026-12-19): a steward's correction of a PDF's reading profile, its
+    sections found again by it from the lines kept for it. Its content is unchanged, so its
+    citations that were current stay so. Refused naming why when the document is not a PDF the
+    rules found no structure in, or the profile is not one or does not fit it."""
+    from provisa.reference_library import citations, structure_model
+
+    held = await _ready(conn, document_id)
+    reading = await store.reading(conn, document_id)
+    assert reading is not None
+    try:
+        document, corrected = structure_model.correct(reading, profile, held.source, by)
+    except (extract.ProfileRefused, extract.UnreadableDocument) as exc:
+        raise LibraryRefused(str(exc)) from None
+    assert corrected.structure is not None and corrected.profile is not None
+    async with conn.transaction():
+        current = await citations.current_ids(conn, document_id)
+        await store.restructure(
+            conn,
+            document_id,
+            structure=corrected.structure,
+            profile=corrected.profile,
+            passages=stored_passages(document),
+        )
+        if current:
+            await citations.keep_current(conn, current)
+    return corrected
 
 
 async def new_version(conn: Connection, document_id: int, content: Content) -> None:

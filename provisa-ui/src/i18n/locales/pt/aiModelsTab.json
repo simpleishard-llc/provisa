@@ -61,6 +61,9 @@
     "limitsDefaultNote": "Padrão: nenhum valor publicado é conhecido para este modelo.",
     "limitsResetKnown": "Usar limites publicados",
     "limitsResetDefault": "Usar limites padrão",
-    "limitsIncomplete": "Informe os dois limites de {{model}} como números inteiros maiores que zero."
+    "limitsIncomplete": "Informe os dois limites de {{model}} como números inteiros maiores que zero.",
+    "role_library_pdf_structure": "Ler PDFs sem estrutura",
+    "libraryPdfStructureLabel": "Ler a estrutura de PDFs sem estrutura com este modelo",
+    "libraryPdfStructureHint": "Para um PDF sem marcadores, sem números de título e sem títulos claros, o modelo decide onde ficam o sumário, o índice remissivo e os títulos, e as regras o leem assim. Desativado, ou sem modelo, só as regras o leem. Cada arquivo é enviado uma vez."
   }
 }

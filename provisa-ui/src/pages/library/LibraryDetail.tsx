@@ -59,6 +59,7 @@ import { sectionMark } from "../../lib/entityHref";
 import { Tip } from "../../components/Tip";
 import { IndexBadge, ReaderBadges, StatusBadge } from "./LibraryBadges";
 import { ACCEPT, useReaderOptions, when } from "./libraryParts";
+import { CorrectReadingProfile, ReadingSummary } from "./LibraryReading";
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -717,6 +718,31 @@ export function LibraryDetail({
                   ),
               },
               { label: t("referenceLibrary.fieldIndex"), value: <IndexBadge doc={doc} /> },
+              // REQ-2389 (amended 2026-12-19): how a PDF's structure was read, and a steward's
+              // correction of its reading profile.
+              ...(detail?.reading
+                ? [
+                    {
+                      label: t("referenceLibrary.fieldStructure"),
+                      value: (
+                        <Stack gap="xs">
+                          <ReadingSummary reading={detail.reading} />
+                          {canEdit && detail.reading.correctable && (
+                            <CorrectReadingProfile
+                              documentId={doc.id}
+                              reading={detail.reading}
+                              onCorrected={() =>
+                                fetchLibraryDocument(doc.id)
+                                  .then(setDetail)
+                                  .catch((e) => setError(message(e)))
+                              }
+                            />
+                          )}
+                        </Stack>
+                      ),
+                    },
+                  ]
+                : []),
               // REQ-2185 (amended 2026-12-19): why a folder's file is not edited here.
               ...(doc.collection_id !== null && detail?.read_only_reason
                 ? [
