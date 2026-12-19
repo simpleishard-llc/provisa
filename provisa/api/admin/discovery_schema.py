@@ -98,7 +98,13 @@ async def _declared_uniques(
     """The unique constraints ``schema.table`` declares at its source (REQ-1093, REQ-2170)."""
     from provisa.discovery.declared_keys import declared_keys
 
-    declared = await declared_keys(state.source_pools, source_type, source_id, schema, table)
+    declared = await declared_keys(
+        state.source_pools.now("registration reads declared keys"),
+        source_type,
+        source_id,
+        schema,
+        table,
+    )
     if declared is None:
         return []  # the source's catalog is not read here: it states no constraint
     return [
@@ -118,10 +124,10 @@ async def list_ir_types(request: Request) -> list[str]:
 
 
 def _get_source_pool():
-    """Return the current source_pools from app state."""
+    """The sources as they stand, for discovery."""
     from provisa.api.app import state
 
-    return state.source_pools
+    return state.source_pools.now("schema discovery")
 
 
 class DiscoveredColumn(BaseModel):

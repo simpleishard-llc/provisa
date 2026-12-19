@@ -426,6 +426,10 @@ class Source(BaseModel):  # REQ-012, REQ-052, REQ-053, REQ-204, REQ-229, REQ-250
     # registry_view so build_model_json can emit each as a glob-url table of the file adapter.
     # Each item: {"name", "file_glob", "source_file_column"}.
     file_glob_tables: list = Field(default_factory=list, exclude=True, repr=False)
+    # REQ-1895: transient (never persisted) -- a digest of the source's ``api_sources`` row (its
+    # type, base URL and stored credential), attached by registry_view; None for a source with no
+    # such row. Part of a replica's place (replica_converge._place).
+    api_place: str | None = Field(default=None, exclude=True, repr=False)
     pool_min: int = Field(default=1, alias="pool_min")
     pool_max: int = Field(default=SOURCE_POOL_MAX, alias="pool_max")
     # REQ-053: PgBouncer is opt-in per PostgreSQL source. Default is direct asyncpg pooling

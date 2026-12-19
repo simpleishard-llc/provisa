@@ -27,6 +27,7 @@ import provisa.events.processor as processor_mod
 from provisa.api.admin import schema_common
 from provisa.events import queue
 from provisa.events.processor import TableProcessor
+from tests.bound_statements import held_remote
 
 scenarios("../features/mv_nrt_mvp.feature")
 
@@ -109,7 +110,7 @@ def _register(ctx, monkeypatch):
         ),
         # What a saved view's inputs are checked against (provisa/mv/readable_inputs.py).
         api_endpoints={},
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         # The model those inputs resolve against (provisa/mv/view_inputs.py): ``orders``.
         tables=[{"id": 1, "source_id": "pg", "schema_name": "public", "table_name": "orders"}],
         source_catalogs={},

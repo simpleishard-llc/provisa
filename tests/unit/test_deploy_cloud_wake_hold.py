@@ -35,6 +35,9 @@ _ARMS = {"ui", "api", "cfg", "all", "reset", "patch", "sandbox", "sandbox-reset"
 _SANDBOX_ARMS = {"api", "cfg", "all", "patch", "sandbox", "sandbox-reset"}
 # verify-demos deploys nothing, but walks the demos the sandbox VM serves: it holds that VM too.
 _HOLDS_SANDBOX = _SANDBOX_ARMS | {"verify-demos"}
+# REQ-2421: the release arms wake the pairs they reach themselves (deploy-cloud.sh release_*): which
+# coordinator is the old one is known only from the release's record.
+_RELEASE_ARMS = {"release", "release-rollback", "release-finish"}
 
 # gcloud, as the wake sees it: describe answers the next status of $STATUSES (the last one
 # repeats), resume/start answer $VERB_RC (on success the instance is RUNNING; on a refusal with
@@ -306,9 +309,11 @@ def test_every_hot_patch_arm_wakes_and_holds_its_vms_before_its_first_ssh():
             ), arm
         else:
             assert body.strip() == 'wake_and_hold "$NODE"', arm
-    assert set(_case_arms(dispatch[: dispatch.index("\nesac")])) == _ARMS
+    assert set(_case_arms(dispatch[: dispatch.index("\nesac")])) == _ARMS | _RELEASE_ARMS
     # The arms that reach the sandbox VM are exactly those that deploy to it.
     for arm, body in _case_arms(dispatch[: dispatch.index("\nesac")]).items():
+        if arm in _RELEASE_ARMS:
+            continue
         assert ("deploy_sandbox_vm" in body) == (arm in _SANDBOX_ARMS), arm
 
 

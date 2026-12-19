@@ -61,7 +61,7 @@ async def org(monkeypatch, control_plane, tmp_path):
     async with db.acquire() as conn:
         await conn.execute_core(insert(sources).values(id="__derived__", type="postgresql"))
     pools = SourcePool()
-    await pools.add("src", "duckdb", "", 0, path, "", "")
+    await pools.add("src", "duckdb", "", 0, path, "", "", made_at=0)
     for name, value in {
         "tenant_db": db,
         "model_db": db,

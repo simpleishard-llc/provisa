@@ -20,6 +20,7 @@ import io
 import json
 from contextlib import asynccontextmanager, contextmanager
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -52,6 +53,7 @@ from provisa.compiler.naming import apply_sql_name
 from provisa.graphql_remote.introspect import _build_headers
 from provisa.graphql_remote.mapper import map_schema
 from provisa.graphql_remote.probe import QueryTooComplex
+from tests.bound_statements import held_remote
 
 SHOPIFY = BRANDS["shopify"]
 STORE_URL = f"https://acme.myshopify.com/admin/api/{SHOPIFY_API_VERSION}/graphql.json"
@@ -207,7 +209,7 @@ ROOT_CONNECTIONS = (
 
 async def test_the_picker_offers_the_root_connections_with_no_required_parameter():
     offered = await registration.source_offer(
-        SimpleNamespace(graphql_remote_sources={"my-shop": _reg()}), "my-shop"
+        SimpleNamespace(graphql_remote_sources=held_remote({"my-shop": _reg()})), "my-shop"
     )
     assert offered is not None
     tables = {t["name"]: t for t in registration.offered_tables(*offered)}
@@ -230,7 +232,7 @@ async def test_the_picker_lists_a_root_connection_where_the_schema_puts_its_fiel
     # The picker lists tables in the order it is given them. A root connection listed after
     # every plain table sits hundreds of rows below its neighbours and reads as missing.
     offered = await registration.source_offer(
-        SimpleNamespace(graphql_remote_sources={"my-shop": _reg()}), "my-shop"
+        SimpleNamespace(graphql_remote_sources=held_remote({"my-shop": _reg()})), "my-shop"
     )
     assert offered is not None
     order = [t["name"] for t in registration.offered_tables(*offered)]
@@ -287,8 +289,11 @@ def plane(monkeypatch):
         return None
 
     state = SimpleNamespace(
-        model_db=SimpleNamespace(acquire=acquire), graphql_remote_sources={}, multitenancy=False
+        model_db=SimpleNamespace(acquire=acquire),
+        graphql_remote_sources=held_remote({}),
+        multitenancy=False,
     )
+    monkeypatch.setattr("provisa.api.admin.graphql_remote_router.count_source_moves", AsyncMock())
     monkeypatch.setattr(app, "state", state)
     monkeypatch.setattr(app, "_rebuild_schemas", no_rebuild)
     monkeypatch.setattr(source_repo, "owned_if_reconnected", as_given)
@@ -441,7 +446,7 @@ async def test_the_registration_names_shopify_and_its_numbers_and_registers_noth
     from provisa.api.admin._table_ops import _graphql_columns_for_input
 
     state = SimpleNamespace(
-        graphql_remote_sources={"my-shop": _reg()},
+        graphql_remote_sources=held_remote({"my-shop": _reg()}),
         config=SimpleNamespace(graphql_remote=SimpleNamespace(max_list_items=100)),
         multitenancy=False,
         org_registry={},
@@ -574,7 +579,7 @@ async def test_a_table_lands_at_the_page_size_its_registration_priced(monkeypatc
 
     reg = _reg()
     state = SimpleNamespace(
-        graphql_remote_sources={"my-shop": reg},
+        graphql_remote_sources=held_remote({"my-shop": reg}),
         config=SimpleNamespace(
             graphql_remote=SimpleNamespace(max_list_items=25, max_rows=1000), sources=[]
         ),

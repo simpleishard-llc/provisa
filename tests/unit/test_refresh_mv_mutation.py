@@ -25,6 +25,7 @@ from provisa.api.admin.schema_mutation import Mutation
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
 from tests.role_state import RoleState
+from tests.bound_statements import held_remote
 
 
 @pytest.fixture
@@ -122,7 +123,7 @@ async def test_a_view_refused_for_an_unreadable_input_is_reported_with_that_reas
     )
     monkeypatch.setattr("provisa.federation.registry_view.registered_sources", _sources)
     app_mod.state.api_endpoints = {}
-    app_mod.state.graphql_remote_sources = {}
+    app_mod.state.graphql_remote_sources = held_remote({})
 
     result = await Mutation().refresh_mv(_info(monkeypatch), mv_id="view-sales")
 

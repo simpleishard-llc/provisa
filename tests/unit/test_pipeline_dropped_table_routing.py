@@ -45,6 +45,8 @@ from provisa.pgwire._pipeline import _optimize_and_route
 from provisa.transpiler.bind_style import DOLLAR
 from provisa.transpiler.router import Route
 from tests.helpers import unscoped_role
+from tests.bound_statements import handed
+from tests.bound_statements import held_remote
 
 SOURCE_ID = "ghsrc"
 TABLE_ID = 7
@@ -74,26 +76,30 @@ def _state() -> SimpleNamespace:
         mv_registry=MVRegistry(),
         hot_manager=None,
         api_endpoints={},
-        graphql_remote_sources={
-            "gh": {
-                "source_id": SOURCE_ID,
-                "url": "https://example.test/graphql",
-                "tables": [
-                    {
-                        "sql_name": "pets",
-                        "name": "Pet",
-                        "field_name": "pets",
-                        "required_args": [{"name": "name"}],
-                        "columns": [{"name": "id", "type": "integer"}],
-                    }
-                ],
+        graphql_remote_sources=held_remote(
+            {
+                "gh": {
+                    "source_id": SOURCE_ID,
+                    "url": "https://example.test/graphql",
+                    "tables": [
+                        {
+                            "sql_name": "pets",
+                            "name": "Pet",
+                            "field_name": "pets",
+                            "required_args": [{"name": "name"}],
+                            "columns": [{"name": "id", "type": "integer"}],
+                        }
+                    ],
+                }
             }
-        },
+        ),
         source_types={SOURCE_ID: "graphql_api"},
         source_dialects={SOURCE_ID: None},
         source_dsns={},
-        source_pools=SimpleNamespace(
-            source_ids={SOURCE_ID}, bind_style=lambda _sid: DOLLAR, has=lambda _: False
+        source_pools=handed(
+            SimpleNamespace(
+                source_ids={SOURCE_ID}, bind_style=lambda _sid: DOLLAR, has=lambda _: False
+            )
         ),
         # as the schema build publishes it: no table is served from a replica (REQ-826)
         replica_routes=ReplicaRoutes(),
@@ -215,7 +221,7 @@ def _openapi_state() -> SimpleNamespace:
                 ],
             }
         ],
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         api_sources={},
         org_id="default",
         source_cache={},
@@ -228,8 +234,8 @@ def _openapi_state() -> SimpleNamespace:
         source_types={API_SOURCE_ID: "openapi", "pgsrc": "postgresql"},
         source_dialects={API_SOURCE_ID: None, "pgsrc": "postgres"},
         source_dsns={},
-        source_pools=SimpleNamespace(
-            source_ids={API_SOURCE_ID, "pgsrc"}, has=lambda sid: sid == "pgsrc"
+        source_pools=handed(
+            SimpleNamespace(source_ids={API_SOURCE_ID, "pgsrc"}, has=lambda sid: sid == "pgsrc")
         ),
         # none of the stand-in's tables carries an operator floor (REQ-030, REQ-826)
         replica_routes=ReplicaRoutes(),
@@ -306,12 +312,14 @@ def _pg_state(*, pooled: bool) -> SimpleNamespace:
         mv_registry=MVRegistry(),
         hot_manager=None,
         api_endpoints={},
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         source_types={SOURCE_ID: "postgresql"},
         source_dialects={SOURCE_ID: "postgres"},
         source_dsns={},
-        source_pools=SimpleNamespace(
-            source_ids={SOURCE_ID}, bind_style=lambda _sid: DOLLAR, has=lambda _: pooled
+        source_pools=handed(
+            SimpleNamespace(
+                source_ids={SOURCE_ID}, bind_style=lambda _sid: DOLLAR, has=lambda _: pooled
+            )
         ),
         replica_routes=ReplicaRoutes(),
     )

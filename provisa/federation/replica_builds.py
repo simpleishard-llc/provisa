@@ -26,6 +26,7 @@ own thread.
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -44,6 +45,7 @@ from provisa.federation.replica_source import BATCH_ROWS
 from provisa.federation.replica_state import ReplicaKey
 
 if TYPE_CHECKING:
+    from provisa.api.org_runtime import SourcesRead
     from provisa.events.probe_baseline import Baseline
 
 log = logging.getLogger(__name__)
@@ -181,31 +183,79 @@ def _prior_hash(state: Any, record: Any, definition: str) -> str | None:
     return None
 
 
+async def refuse_moved_source(read: "SourcesRead | None", source_id: str) -> None:
+    """Refuse a build of a replica of ``source_id``, its source read as the model ``read`` is of,
+    when the source has changed connection since, whether or not this worker knows of it yet
+    (REQ-1914). A build dials the source by its row as stored now and writes what every worker
+    reads: asked before it attaches or reads anything, and again before it replaces a row."""
+    if read is not None:
+        await read.refuse_stored([source_id])
+        read.refuse_shared([source_id])
+
+
+async def confirm_source_stayed(read: "SourcesRead | None", source_id: str) -> None:
+    """Fail the build of a replica of ``source_id`` that has just replaced its rows when the
+    source changed connection before it had (REQ-1914): the check before the swap does not hold
+    the change off while the swap runs."""
+    if read is not None:
+        await read.refuse_stored([source_id])
+
+
+async def _distrust(state: Any, keys: Iterable[ReplicaKey]) -> None:
+    async with state.tenant_db.acquire() as conn:
+        for key in keys:
+            await replica_state.distrust(conn, key, now=datetime.now(UTC))
+
+
 async def build_replica(state: Any, key: ReplicaKey, progress: Progress) -> BuildOutcome:
     """Build the replica of the table ``key`` names, in the org and environment ``state``
     serves: read its source as the source allows, write the engine's store through its write
     face, replace the replica atomically. Returns what the build did. A calling region's replica
-    of a homed table is built governed for that region (``calling_region_build``, REQ-1921)."""
-    if replica_state.calling_region(key) is not None:
-        from provisa.federation.calling_region_build import build_for_calling_region
+    of a homed table is built governed for that region (``calling_region_build``, REQ-1921).
 
-        return await build_for_calling_region(state, key, progress)
+    A build refused because its source changed connection leaves a replica to be built whole
+    (``replica_state.distrust``)."""
+    from provisa.api.errors import SourceBeingRebuilt
+
+    try:
+        if replica_state.calling_region(key) is not None:
+            from provisa.federation.calling_region_build import build_for_calling_region
+
+            return await build_for_calling_region(state, key, progress)
+        return await _build_own(state, key, progress)
+    except SourceBeingRebuilt:
+        await _distrust(state, [key])
+        raise
+
+
+async def _build_own(state: Any, key: ReplicaKey, progress: Progress) -> BuildOutcome:
+    """:func:`build_replica` for a table's own replica."""
+    from provisa.api.org_runtime import sources_of
     from provisa.federation.replica_probe import gated_by_probe, source_token
 
+    read = sources_of(state)  # REQ-1914: as the model this build reads its source by has them
     source, table, sources = await _model_row(state, key)
+    await refuse_moved_source(read, source.id)
     if not gated_by_probe(source):
-        return await _build_whole_copy(state, key, progress, source, table, sources)
+        return await _build_whole_copy(state, key, progress, source, table, sources, read)
     # REQ-855: asked before the source is read, so a change made while it is read is one a later
     # probe finds. Kept with the copy: a gated read compares the probe's answer with it.
     token = await source_token(state, source, table, sources)
-    outcome = await _build_whole_copy(state, key, progress, source, table, sources)
+    outcome = await _build_whole_copy(state, key, progress, source, table, sources, read)
     return replace(outcome, source_token=token)
 
 
 async def _build_whole_copy(
-    state: Any, key: ReplicaKey, progress: Progress, source: Any, table: Any, sources: list[Any]
+    state: Any,
+    key: ReplicaKey,
+    progress: Progress,
+    source: Any,
+    table: Any,
+    sources: list[Any],
+    read: "SourcesRead | None",
 ) -> BuildOutcome:
-    """The build of :func:`build_replica`, for the table's own replica in this region."""
+    """The build of :func:`build_replica`, for the table's own replica in this region; its source
+    read as the model ``read`` is of."""
     from provisa.events.app_wiring import build_adapter_loaders, build_keyed_adapter_loaders
     from provisa.events.land_lock import land_lock
     from provisa.events.nodes import source_node
@@ -230,6 +280,13 @@ async def _build_whole_copy(
     definition = definition_hash(
         source, address, args.columns, args.pk_columns, landing_filter=args.landing_filter
     )
+
+    async def still_wanted() -> None:
+        # A table deleted while its build ran: the build ends without swapping. So does one
+        # whose source has moved since it began (REQ-1914).
+        await _model_row(state, key)
+        await refuse_moved_source(read, source.id)
+
     async with state.tenant_db.acquire() as conn:
         record = await replica_state.read(conn, key)
     # REQ-1165: the table's check runs over the rows this build streams, before its swap. A
@@ -244,8 +301,11 @@ async def _build_whole_copy(
     # REQ-990/REQ-848: a SingleStore store whose write face for this origin is PIPELINE_LAND loads
     # the origin itself through a one-shot pipeline; no row passes through Provisa.
     if check is None:
-        pipelined = await _build_by_pipeline(state, key, source, table, sources, args, address)
+        pipelined = await _build_by_pipeline(
+            state, key, source, table, sources, args, address, still_wanted
+        )
         if pipelined is not None:
+            await confirm_source_stayed(read, source.id)
             return pipelined
 
     # REQ-874: a declared delta refreshes the whole-copy replica incrementally -- read only the
@@ -293,8 +353,17 @@ async def _build_whole_copy(
                 await replica_state.record_started(conn, key, method="delta", load_kind="delta")
             async with land_lock(f"{address.schema}.{address.table}"):
                 applied, new_cursor = await _delta.apply_sql_delta(
-                    state, engine, source, table, args, address, json.loads(cursor_raw), store_dsn
+                    state,
+                    engine,
+                    source,
+                    table,
+                    args,
+                    address,
+                    json.loads(cursor_raw),
+                    store_dsn,
+                    still_wanted=still_wanted,
                 )
+            await confirm_source_stayed(read, source.id)
             async with state.tenant_db.acquire() as conn:
                 await replica_state.record_delta_applied(conn, key, cursor=new_cursor)
             return BuildOutcome(
@@ -318,15 +387,12 @@ async def _build_whole_copy(
 
         # A source whose server takes minutes to start is attached only once it serves.
         await asyncio.to_thread(serve_for_build, source)
+        await refuse_moved_source(read, source.id)  # it may have waited long
         reader = loader.replica_source(state, source, table, args.columns)
         engine_party = backend.replica_engine(state, source, table, address=address, args=args)
         target = backend.replica_target(state, address=address, args=args, engine=engine_party)
         if engine_party.caps.reaches_source:
             reader = _EngineReached(reader)
-
-        async def still_wanted() -> None:
-            # A table deleted while its build ran: the build ends without swapping.
-            await _model_row(state, key)
 
         job = data_replicator(
             reader,
@@ -367,12 +433,14 @@ async def _build_whole_copy(
         # REQ-1661: never two writers on one replica in a process. The event loop's delta lands
         # take this same lock, keyed on the replica's address.
         async with land_lock(f"{address.schema}.{address.table}"):
+            await refuse_moved_source(read, source.id)  # an engine's own copy attaches it first
             outcome = await job.run(progress)
         if outcome.changed:
             # A new table was swapped in at the address: the row cache ensures it again.
             from provisa.federation.store_writer import forget_ensured
 
             forget_ensured(address.schema, address.table)
+        await confirm_source_stayed(read, source.id)
         if captured and stopped is not None:
             await landed_offsets.record(
                 captured[0], landed_offsets.landed_group(source.id), stopped, security=PLAINTEXT
@@ -401,6 +469,7 @@ async def _build_by_pipeline(
     sources: Any,
     args: Any,
     address: Any,
+    still_wanted: Callable[[], Awaitable[None]],
 ) -> BuildOutcome | None:
     """The build, when the store's write face for this table's origin is PIPELINE_LAND (REQ-848,
     REQ-990); None when it is not, and the build streams as every other one does."""
@@ -436,6 +505,7 @@ async def _build_by_pipeline(
                 origin=origin,
                 target=target,
                 columns=[name for name, _ in args.columns],
+                still_wanted=still_wanted,
             )
     return replace(
         outcome,
@@ -722,6 +792,8 @@ async def build_group(
     answered with why and the others are built. Raises when the read itself fails."""
     from contextlib import AsyncExitStack
 
+    from provisa.api.errors import SourceBeingRebuilt
+    from provisa.api.org_runtime import sources_of
     from provisa.events import queue
     from provisa.events.land_lock import land_lock
     from provisa.events.nodes import source_node
@@ -735,6 +807,7 @@ async def build_group(
     backend = engine.engine.backend
     results: dict[ReplicaKey, BuildOutcome | BaseException] = {}
     prepared: dict[ReplicaKey, tuple[Any, Any, Any, Any]] = {}  # source, table, args, address
+    read = sources_of(state)  # REQ-1914: as the model this build reads its source by has them
     sources: list[Any] = []
     for key in keys:
         try:
@@ -759,6 +832,7 @@ async def build_group(
     def _still_wanted(key: ReplicaKey) -> Any:
         async def still_wanted() -> None:
             await _model_row(state, key)  # raises when the table was deleted while it was read
+            await refuse_moved_source(read, source.id)  # or when its source has moved since
 
         return still_wanted
 
@@ -768,6 +842,7 @@ async def build_group(
         # REQ-1695: the read dials the source, so the vault of the org it is registered in is
         # bound here, where the build runs.
         async with org_vault(state, sources):
+            await refuse_moved_source(read, source.id)
             by_table = {table.table_name: key for key, (_s, table, _a, _d) in prepared.items()}
             if await _kept_in_place(state, loader, prepared):
                 async with AsyncExitStack() as held:
@@ -775,7 +850,14 @@ async def build_group(
                         f"{a.schema}.{a.table}" for _s, _t, _a, a in prepared.values()
                     ):
                         await held.enter_async_context(land_lock(name))
-                    built = await _land_units(state, loader, prepared, by_table)
+                    built = await _land_units(
+                        state,
+                        loader,
+                        prepared,
+                        by_table,
+                        not_moved=lambda: refuse_moved_source(read, source.id),
+                    )
+                built = await _if_source_stayed(state, read, source.id, prepared, built)
                 return await _group_results(state, prepared, nodes, built, results, baseline)
             parts: dict[str, GroupPart] = {}
             for key, (src, table, args, address) in prepared.items():
@@ -831,6 +913,7 @@ async def build_group(
             async with AsyncExitStack() as held:
                 for name in sorted(f"{a.schema}.{a.table}" for _s, _t, _a, a in prepared.values()):
                     await held.enter_async_context(land_lock(name))
+                await refuse_moved_source(read, source.id)
                 built = await job.run(table_progress)
             from provisa.federation.store_writer import forget_ensured
 
@@ -839,7 +922,10 @@ async def build_group(
                 if isinstance(swapped, BuildOutcome) and swapped.changed:
                     # A new table was swapped in at the address: the row cache ensures it again.
                     forget_ensured(built_at.schema, built_at.table)
+            built = await _if_source_stayed(state, read, source.id, prepared, built)
     except BaseException as failed:
+        if isinstance(failed, SourceBeingRebuilt):
+            await _distrust(state, prepared)
         async with state.tenant_db.acquire() as conn:
             for node in nodes.values():
                 await queue.record_refresh(conn, node, at=datetime.now(UTC), ok=False)
@@ -848,6 +934,29 @@ async def build_group(
             raise GroupReadFailed(failed, dict(results)) from failed
         raise
     return await _group_results(state, prepared, nodes, built, results, baseline)
+
+
+async def _if_source_stayed(
+    state: Any,
+    read: "SourcesRead | None",
+    source_id: str,
+    prepared: dict[ReplicaKey, tuple[Any, Any, Any, Any]],
+    built: dict[str, "BuildOutcome | BaseException"],
+) -> dict[str, "BuildOutcome | BaseException"]:
+    """``built``, the outcomes of one read of ``source_id``, with every table it completed failed
+    instead when the source changed connection before they had replaced their rows
+    (:func:`confirm_source_stayed`)."""
+    from provisa.api.errors import SourceBeingRebuilt
+
+    try:
+        await confirm_source_stayed(read, source_id)
+    except SourceBeingRebuilt as moved:
+        await _distrust(state, prepared)
+        return {
+            name: outcome if isinstance(outcome, BaseException) else moved
+            for name, outcome in built.items()
+        }
+    return built
 
 
 async def _group_results(
@@ -937,11 +1046,14 @@ async def _land_units(
     loader: Any,
     prepared: dict[ReplicaKey, tuple[Any, Any, Any, Any]],
     by_table: dict[str, ReplicaKey],
+    *,
+    not_moved: Callable[[], Awaitable[None]],
 ) -> dict[str, "BuildOutcome | BaseException"]:
     """Keep the replicas ``prepared`` names in place from one pass over their source: every
     part the reader gives is written to them as it arrives and can be read at once. A table
     with no copy in this store becomes readable when its first part has landed, and says how
-    many of the source's mailboxes have been read to their end while the pass runs."""
+    many of the source's mailboxes have been read to their end while the pass runs. ``not_moved``
+    is awaited before each part is written: it raises when the source has changed connection."""
     import time
 
     from provisa.events import queue
@@ -1046,10 +1158,14 @@ async def _land_units(
         if due:
             await ripple(due)
 
+    async def apply(group: list[TableChanges]) -> None:
+        await not_moved()
+        await engine.apply_change_group(group)
+
     landed = await ReplicaUnitJob(
         reader,
         parts,
-        engine.apply_change_group,
+        apply,
         first_write=first_write,
         mailbox_done=mailbox_done,
         written=written,

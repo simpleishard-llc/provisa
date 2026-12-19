@@ -40,6 +40,7 @@ from provisa.security.masking import MaskingRule, MaskType
 from tests.governed_pg import governed_database
 from tests.role_state import RoleState
 from tests.unit.test_buffered_auto_threshold import _decision
+from tests.bound_statements import handed
 
 pytestmark = pytest.mark.asyncio
 
@@ -173,8 +174,8 @@ def _state(pg) -> SimpleNamespace:
         source_types={"pg": "postgresql"},
         source_dialects={"pg": "postgres"},
         source_catalogs={"pg": "pg"},
-        source_pools=SimpleNamespace(
-            source_ids=["pg"], has=lambda sid: sid == "pg", execute=_source_read
+        source_pools=handed(
+            SimpleNamespace(source_ids=["pg"], has=lambda sid: sid == "pg", execute=_source_read)
         ),
         relationships=[],
         metrics={},

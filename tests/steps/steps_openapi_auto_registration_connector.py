@@ -58,6 +58,7 @@ from provisa.api_source.engine_cache import (
     table_known_live,
     _TABLE_EXISTS_CACHE,
 )
+from tests.bound_statements import held_remote
 
 # Reaches a Trino coordinator: the CI side (tests/local_platform.py).
 pytestmark = [pytest.mark.requires_trino]
@@ -823,7 +824,7 @@ def given_openapi_source_has_been_added(shared_data):
 
     shared_data["spec"] = copy.deepcopy(_REQ316_SPEC)
     shared_data["state"] = SimpleNamespace(
-        openapi_specs={"orders-api": {"spec": shared_data["spec"]}}
+        openapi_specs=held_remote({"orders-api": {"spec": shared_data["spec"]}})
     )
     shared_data["registered"] = []
 

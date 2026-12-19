@@ -574,8 +574,9 @@ def _restate_definitions(state: Any) -> None:
     reads (:func:`view_read.defined_through`): rows built from another are stale, though the view's
     own SQL is as it was."""
     from provisa.mv.models import MVStatus
-    from provisa.mv.view_read import defined_through
+    from provisa.mv.view_read import defined_through, stored_view_sources
 
+    state._active_runtime().stored_inputs = stored_view_sources(state)
     builds = [mv for mv in state.mv_registry.all() if mv.view is not None and mv.semantic_sql]
     through = defined_through(builds, state)
     for mv in builds:

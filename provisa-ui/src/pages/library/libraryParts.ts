@@ -28,7 +28,7 @@ import { assignableDomainIds } from "../../lib/internalDomains";
 export const REVIEWS_DUE_PARAM = "reviewsDue";
 
 /** The files the library reads. */
-export const ACCEPT = ".html,.htm,.md,.markdown,.txt,.pdf,.docx,.xlsx,.xml";
+export const ACCEPT = ".html,.htm,.md,.markdown,.txt,.pdf,.docx,.xlsx,.pptx,.xml";
 
 export function when(value: string | null, language: string): string {
   return value ? new Date(value).toLocaleString(language) : "";

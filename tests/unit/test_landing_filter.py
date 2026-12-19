@@ -186,14 +186,19 @@ def test_a_changed_filter_asks_for_a_rebuild_and_none_keeps_the_digest():
     import hashlib
     import json
 
-    identity = {"type": "govdata", "host": None, "port": None, "database": None, "path": None}
+    # REQ-1914: the digest leads with its source's place (what a read of it reaches).
+    from provisa.federation.replica_converge import _SOURCE_IDENTITY
+
+    identity = {name: getattr(src, name, None) for name in _SOURCE_IDENTITY}
+    place = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     before = {
         "address": ["s", "t"],
         "columns": [["cve_id", "text"]],
         "key": key,
-        "source": identity,
+        "source": place,
     }
-    assert plain == hashlib.sha256(json.dumps(before, sort_keys=True).encode()).hexdigest()
+    digest = hashlib.sha256(json.dumps(before, sort_keys=True).encode()).hexdigest()
+    assert plain == f"{place}:{digest}"
 
 
 async def test_the_filter_is_stored_with_the_table_and_read_back_by_the_build(control_plane):

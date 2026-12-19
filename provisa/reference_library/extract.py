@@ -14,17 +14,23 @@ A section is a run of paragraphs under one heading, or on one page, so a passage
 cites where it sits. A section keeps its full heading path (REQ-2389): the headings it sits under,
 outermost first, its own last. HTML is read by its headings (``h1``-``h6``), markdown by its ``#`` headings,
 a Word document by its heading styles (python-docx), an Excel workbook by its worksheets
-(openpyxl), a PDF by its pages (pypdf), plain text as
-paragraphs, and eCFR's XML (its API's ``DIV`` sections) by its sections and their paragraph
-headings. A table is read a row to a paragraph, each row written ``Label: value`` with its table's
-header row (REQ-2389), so a row keeps its column names wherever the text is cut; a table with no
-header row gives its rows' values. A media type this module does not read is refused by name.
+(openpyxl), a PowerPoint deck by its slides (python-pptx), a PDF by its bookmarks or its layout
+(pypdf), plain text by its layout, and eCFR's XML (its API's ``DIV`` sections) by its sections and
+their paragraph headings. Every reader but Excel's and eCFR's builds its sections through one
+helper (REQ-2389, amended 2026-12-19): what the author declared first, then heading numbers that
+run in sequence, then lines set apart from the body text, then the page; a table of contents and
+a back-of-book index are left out. A table is read a row to a paragraph, each row written
+``Label: value`` with its table's header row (REQ-2389), so a row keeps its column names wherever
+the text is cut; a table with no header row gives its rows' values. A media type this module does
+not read is refused by name.
 """
 
 # Requirements: REQ-2185, REQ-2389
 
 from __future__ import annotations
 
+import codecs
+import collections
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -40,6 +46,7 @@ PDF = "application/pdf"
 WORD = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 XML = "application/xml"
 EXCEL = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+POWERPOINT = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
 #: The media types a library document may have, by the file extension that names each.
 EXTENSIONS: dict[str, str] = {
@@ -52,6 +59,7 @@ EXTENSIONS: dict[str, str] = {
     ".docx": WORD,
     ".xml": XML,
     ".xlsx": EXCEL,
+    ".pptx": POWERPOINT,
 }
 
 #: Other names a response may give a media type the library reads.
@@ -122,12 +130,31 @@ def media_type_of_response(content_type: str | None, url: str) -> tuple[str, str
     return media_type_of_name(urlsplit(url).path or url), None
 
 
+#: The byte order marks a text file may open with, each with the encoding it names; UTF-32's
+#: before UTF-16's, whose marks begin theirs.
+_BOMS: tuple[tuple[bytes, str], ...] = (
+    (codecs.BOM_UTF32_LE, "utf-32"),
+    (codecs.BOM_UTF32_BE, "utf-32"),
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
+
+
 def _text(content: bytes, charset: str | None, name: str) -> str:
-    encoding = charset or "utf-8"
+    """``content`` as text: in the encoding its byte order mark names (an editor's UTF-8 or UTF-16
+    file), else in ``charset``, else UTF-8. The mark is not part of the text."""
+    encoding = next((enc for bom, enc in _BOMS if content.startswith(bom)), charset or "utf-8")
     try:
         return content.decode(encoding)
     except (UnicodeDecodeError, LookupError) as exc:
         raise UnreadableDocument(f"{name!r} is not {encoding} text: {exc}") from None
+
+
+def markdown_text(content: bytes, name: str) -> str:
+    """A Markdown file's text, as its editor shows it (REQ-2185, amended 2026-12-19): read as
+    :func:`read` reads it, its byte order mark dropped."""
+    return _text(content, None, name)
 
 
 def read(content: bytes, media_type: str, name: str, charset: str | None = None) -> Document:
@@ -151,10 +178,12 @@ def _document(content: bytes, media_type: str, name: str, charset: str | None) -
         document = _read_word(content, name)
     elif media_type == EXCEL:
         document = _read_excel(content, name)
+    elif media_type == POWERPOINT:
+        document = _read_powerpoint(content, name)
     elif media_type == XML:
         document = _read_ecfr(content, name)
     elif media_type == PLAIN:
-        document = Document(title=None, sections=[_paragraphs(None, _text(content, charset, name))])
+        document = _read_plain(_text(content, charset, name))
     else:
         raise UnreadableDocument(f"the library does not read {media_type} documents ({name!r})")
     return document
@@ -166,14 +195,6 @@ _SPACE = re.compile(r"\s+")
 
 def _clean(text: str) -> str:
     return _SPACE.sub(" ", text).strip()
-
-
-def _blocks(text: str) -> list[str]:
-    return [p for p in (_clean(b) for b in _BLANK_LINES.split(text)) if p]
-
-
-def _paragraphs(heading: str | None, text: str) -> Section:
-    return Section(heading=heading, page=None, paragraphs=_blocks(text))
 
 
 class _Headings:
@@ -191,6 +212,482 @@ class _Headings:
             return ()
         self._open.append((level, heading))
         return tuple(h for _, h in self._open)
+
+
+# -- one section tree for every reader (REQ-2389, amended 2026-12-19) ----------------------------
+#
+# A reader gives its document as lines, each with what the format says of it: a heading level the
+# author declared, and the styling and spacing it is set in. One helper finds the structure in
+# the same order for every format: what the author declared, then heading numbers that run in
+# sequence, then visual cues relative to the document's own body text, then position (the page).
+# A table of contents and a back-of-book index are left out first.
+
+
+@dataclass
+class _Line:
+    """A line (or a paragraph) of a document as its reader found it. ``level`` is a heading level
+    the author declared (a style, an outline level, a bookmark). The styling a reader can tell:
+    ``size`` in points, ``bold``, ``italic``, ``underline`` (2 for a double rule), ``font`` (its
+    family), ``colour``. ``alone`` is a short line with space around it; ``lead`` a line ending
+    in a colon over an indented block. A ``passage`` (a table row, a list item, a note) is never a
+    heading. A line that ``joins`` continues the paragraph of the line before it. ``marked`` is
+    ``contents`` or ``index`` when the format marks the line as part of one."""
+
+    text: str
+    page: int | None = None
+    level: int | None = None
+    size: float | None = None
+    bold: bool = False
+    italic: bool = False
+    underline: int = 0
+    font: str | None = None
+    colour: str | None = None
+    alone: bool = False
+    lead: bool = False
+    passage: bool = False
+    joins: bool = False
+    marked: str | None = None
+
+
+#: The longest line read as a heading, in characters and in words.
+_HEADING_CHARS, _HEADING_WORDS = 100, 14
+#: How much larger (or smaller) than the body text a line must be set to differ in size from it.
+_LARGER, _SMALLER = 1.1, 0.9
+#: The styling cues a format with fonts carries; when a document shows any of them, a heading
+#: must carry one (or be listed in its table of contents), and a short line standing alone is not
+#: enough.
+_FONT_CUES = frozenset({"size", "bold", "italic", "font", "colour"})
+_STYLE_CUES = _FONT_CUES | {"underline", "listed"}
+#: A monospaced font family: a line set in one is code, not a heading in another font.
+_MONOSPACE = re.compile(r"courier|mono|consol|menlo|code|^cmtt|^cmsltt", re.I)
+#: Too little text on a page to tell its body text: such a page is read against the document's.
+_BODY_CHARS = 200
+
+
+#: A sentence ending inside a line, with more words after it: a line of prose, not a heading.
+_SENTENCE_INSIDE = re.compile(r"[a-z]{2,}[.?!]\s+[A-Z]")
+
+
+def _norm(text: str) -> str:
+    return _clean(text).strip(" .:;,").lower()
+
+
+def _candidate(line: _Line) -> bool:
+    """Whether ``line`` could be a heading it does not declare: a short line of words, not a
+    sentence, standing at the start of its paragraph."""
+    text = line.text
+    if line.passage or line.marked or line.joins or not any(c.isalpha() for c in text):
+        return False
+    if len(text) > _HEADING_CHARS or len(text.split()) > _HEADING_WORDS:
+        return False
+    return text[-1] not in ".,;-" and not _SENTENCE_INSIDE.search(text)
+
+
+# -- the table of contents and the index, left out -----------------------------------------------
+
+_CONTENTS_HEAD = re.compile(
+    r"^(?:table of contents|contents|list of (?:figures|tables|illustrations|exhibits))$", re.I
+)
+#: An index's heading: Index, a named index (Concept Index, Index of Functions).
+_INDEX_HEAD = re.compile(r"^(?:[a-z]+ ){0,4}index$|^index of [a-z ]{1,40}$", re.I)
+#: A line ending in a page number, as a contents entry does, often after dot leaders.
+_PAGE_REF = re.compile(r"(?:\s|(?:\.\s?){2,}|…)\s*(?:\d{1,4}|[ivxlc]{1,6})$|(?:\.\s?){4,}$", re.I)
+#: Dot leaders, which run from an entry to its page number.
+_LEADERS = re.compile(r"(?:\.\s?){4,}")
+_LEADER = re.compile(r"[\s.…·_]*(?:\d{1,4}|[ivxlc]{1,6})$", re.I)
+#: An index entry: a short term, then page numbers or ranges, or a see / see also reference.
+_INDEX_ENTRY = re.compile(
+    r"^[^,;:]{1,60}(?:,\s*(?:\d{1,4}(?:\s*[-–]\s*\d{1,4})?|see(?:\s+also)?\s+[^,]+))+$", re.I
+)
+#: The longest line an index may hold of symbols alone (its entries for -, ?, $).
+_INDEX_SYMBOL = 3
+#: A list of links, as a markdown table of contents writes its entries.
+_LINK_LIST = re.compile(r"^(?:[-*+]?\s*(?:\d+[.)]\s*)?\[[^\]]+\]\([^)]+\)\s*)+$")
+#: The fewest lines a run needs to be told a table of contents, or an index, by its lines alone.
+_CONTENTS_RUN, _INDEX_RUN = 3, 4
+
+
+def _entry(text: str) -> str:
+    """A contents entry's heading: its text without its page number and leaders."""
+    return _norm(_LEADER.sub("", _clean(text)))
+
+
+def _index_like(line: _Line) -> bool:
+    """Whether ``line`` reads as an index's: an entry with its page numbers, leaders or see
+    reference, a short term, or a letter or symbol heading a run of entries."""
+    text = line.text
+    if _INDEX_ENTRY.match(text) or _PAGE_REF.search(text) or _LEADERS.search(text):
+        return True
+    if len(text) <= _INDEX_SYMBOL:
+        return True
+    return len(text.split()) <= 4 and text[-1] not in ".:;" and any(c.isalpha() for c in text)
+
+
+def _referenced(lines: Sequence[_Line], at: int) -> bool:
+    """Whether line ``at`` is a contents entry's: it ends in a page number, or it is the first
+    line of an entry wrapped onto the next, which does."""
+    if _PAGE_REF.search(lines[at].text):
+        return True
+    return (
+        at + 1 < len(lines)
+        and len(lines[at].text) <= _HEADING_CHARS
+        and bool(_PAGE_REF.search(lines[at + 1].text))
+        and not _PAGE_REF.search(lines[at].text)
+        and lines[at + 1].level is None
+    )
+
+
+def _left_out(lines: Sequence[_Line]) -> tuple[list[_Line], set[str]]:
+    """``lines`` without their table of contents (or list of figures or tables) and their index,
+    and the headings the table of contents lists. A run is one when its format marks it, when it
+    is headed Contents, Table of Contents or Index, or when most of its lines end in a page number
+    and repeat headings found later (a table of contents) or are short terms followed by page
+    numbers or see references (an index)."""
+    kept: list[_Line] = []
+    entries: set[str] = set()
+    later = [_norm(line.text) for line in lines]
+    at = 0
+    while at < len(lines):
+        line = lines[at]
+        if line.marked:
+            if line.marked == "contents":
+                entries.add(_entry(line.text))
+            at += 1
+            continue
+        text = _clean(line.text)
+        head = (
+            "contents"
+            if _CONTENTS_HEAD.match(text)
+            else ("index" if _INDEX_HEAD.match(text) else None)
+        )
+        if head is not None and not line.passage:
+            end = at + 1
+            while end < len(lines):
+                inner = lines[end]
+                if inner.level is not None and (line.level is None or inner.level <= line.level):
+                    break
+                if not inner.marked:
+                    if head == "contents":
+                        listed = (
+                            _referenced(lines, end)
+                            or bool(_LINK_LIST.match(inner.text))
+                            or (
+                                len(inner.text) <= _HEADING_CHARS
+                                and _norm(inner.text) in later[end + 1 :]
+                            )
+                        )
+                    else:
+                        listed = _index_like(inner)
+                    if not listed:
+                        break
+                if head == "contents":
+                    entries.add(_entry(inner.text))
+                end += 1
+            if end > at + 1:
+                at = end
+                continue
+            # a heading named Contents or Index over prose heads that prose: it is kept
+        run = at
+        while run < len(lines) and _referenced(lines, run) and lines[run].level is None:
+            run += 1
+        if run - at >= _CONTENTS_RUN:
+            found = [_entry(lines[k].text) for k in range(at, run)]
+            repeated = sum(1 for e in found if e and e in later[run:])
+            if repeated * 2 >= len(found):
+                entries.update(found)
+                at = run
+                continue
+        run = at
+        while run < len(lines) and _index_like(lines[run]) and lines[run].level is None:
+            run += 1
+        referenced = sum(1 for k in range(at, run) if _INDEX_ENTRY.match(lines[k].text))
+        if run - at >= _INDEX_RUN and referenced * 3 >= (run - at) * 2:
+            at = run
+            continue
+        kept.append(line)
+        at += 1
+    return kept, entries
+
+
+# -- heading numbers -------------------------------------------------------------------------------
+
+_DECIMAL = re.compile(r"^(\d{1,3}(?:\.\d{1,3})*)\.?\)?\s+(?=[^\W\d_])")
+_NAMED = re.compile(
+    r"^(article|section|chapter|part|schedule|appendix|annex)\s+(\d{1,3}|[ivxlcdm]{1,7}|[a-z])\b",
+    re.I,
+)
+_UPPER = re.compile(r"^([A-Z]{1,7})\.\s+(?=\S)")
+_PAREN = re.compile(r"^\(([a-z]{1,7}|\d{1,3})\)\s+(?=\S)")
+_ROMAN = re.compile(r"M{0,4}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})")
+_ROMAN_VALUES = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
+#: The schemes whose first heading is numbered one; a named division (Article IV) may open a
+#: document's extract anywhere.
+#: The named divisions that follow a document's body beside its chapters.
+_BACK_MATTER = frozenset({"appendix", "annex", "schedule"})
+_FROM_ONE = frozenset({"decimal", "A.", "I.", "(a)", "(i)", "(1)"})
+
+#: A heading number read one way: its scheme (``decimal``, a named division such as ``article``,
+#: ``A.``, ``I.``, ``(a)``, ``(i)``, ``(1)``) and its ordinals (1.2.3 is (1, 2, 3)).
+_Reading = tuple[str, tuple[int, ...]]
+
+
+def _roman(text: str) -> int | None:
+    upper = text.upper()
+    if not upper or not _ROMAN.fullmatch(upper):
+        return None
+    values = [_ROMAN_VALUES[c] for c in upper]
+    return sum(-v if i + 1 < len(values) and v < values[i + 1] else v for i, v in enumerate(values))
+
+
+def _readings(text: str) -> list[_Reading]:
+    """The ways ``text``'s leading heading number may be read, the likelier first: ``I.`` is a
+    letter or a roman numeral, ``(i)`` a letter or a roman numeral."""
+    if match := _DECIMAL.match(text):
+        return [("decimal", tuple(int(n) for n in match.group(1).split(".")))]
+    if match := _NAMED.match(text):
+        scheme, value = match.group(1).lower(), match.group(2)
+        if value.isdigit():
+            return [(scheme, (int(value),))]
+        numbers = {_roman(value), ord(value.lower()) - ord("a") + 1 if len(value) == 1 else None}
+        # Appendix C is the third and Part I the first: the smaller reading first
+        return [(scheme, (n,)) for n in sorted(n for n in numbers if n is not None)]
+    readings: list[_Reading] = []
+    if match := _UPPER.match(text):
+        value = match.group(1)
+        if len(value) == 1:
+            readings.append(("A.", (ord(value) - ord("A") + 1,)))
+        if (number := _roman(value)) is not None:
+            readings.append(("I.", (number,)))
+    elif match := _PAREN.match(text):
+        value = match.group(1)
+        if value.isdigit():
+            readings.append(("(1)", (int(value),)))
+        else:
+            if len(value) == 1:
+                readings.append(("(a)", (ord(value) - ord("a") + 1,)))
+            if (number := _roman(value)) is not None:
+                readings.append(("(i)", (number,)))
+    return readings
+
+
+def _follows(first: list[_Reading], second: list[_Reading]) -> bool:
+    """Whether ``second`` is the item after ``first`` in one list (1. then 2., (a) then (b))."""
+    return any(
+        k1 == k2 and len(o1) == len(o2) and o1[:-1] == o2[:-1] and o2[-1] == o1[-1] + 1
+        for k1, o1 in first
+        for k2, o2 in second
+    )
+
+
+def _next_number(open_: list[_Reading], readings: Sequence[_Reading]) -> _Reading | None:
+    """The reading of a heading number that continues the numbering open where it stands, the
+    open schemes (outermost first) closed below it; else one that starts a scheme under them (at
+    one, or anywhere for a named division); else None. ``open_`` is updated for a continuation."""
+    for scheme, ordinals in readings:
+        at = next((k for k, (s, _) in enumerate(open_) if s == scheme), None)
+        if at is None:
+            continue
+        last, n = open_[at][1], len(ordinals)
+        sibling = (
+            n <= len(last)
+            and ordinals[: n - 1] == last[: n - 1]
+            and ordinals[n - 1] == last[n - 1] + 1
+        )
+        child = n == len(last) + 1 and ordinals[:-1] == last and ordinals[-1] == 1
+        if sibling or child:
+            del open_[at:]
+            return scheme, ordinals
+    return next(
+        (
+            (scheme, ordinals)
+            for scheme, ordinals in readings
+            if all(s != scheme for s, _ in open_)
+            and (scheme not in _FROM_ONE or all(o == 1 for o in ordinals))
+        ),
+        None,
+    )
+
+
+def _numbered(lines: Sequence[_Line], eligible: Sequence[int]) -> dict[int, int]:
+    """The lines of ``eligible`` whose heading numbers run in sequence across the document, each
+    with its level by its number's depth: 1.2.3 nests under 1.2, and a scheme met under another
+    (Section under Article, (i) under (a)) nests under it. Numbered lines next to each other in
+    one list (1. then 2.) are a list, not headings; a scheme with one heading is not structure."""
+    readings = [_readings(line.text) for line in lines]
+    listed = {
+        k
+        for i in range(len(lines) - 1)
+        if readings[i] and readings[i + 1] and _follows(readings[i], readings[i + 1])
+        for k in (i, i + 1)
+    }
+    order = [i for i in eligible if readings[i] and i not in listed]
+    dropped: set[str] = set()
+    while True:
+        levels: dict[int, int] = {}
+        schemes: dict[int, str] = {}
+        open_: list[tuple[str, tuple[int, ...]]] = []  # each open scheme with its last ordinals
+        for i in order:
+            reading = _next_number(open_, [r for r in readings[i] if r[0] not in dropped])
+            if reading is None:
+                continue
+            scheme, ordinals = reading
+            if scheme in _BACK_MATTER:
+                open_.clear()  # an appendix stands beside the chapters, not under one
+            open_.append(reading)
+            levels[i] = sum(len(o) for _, o in open_)
+            schemes[i] = scheme
+        counts = collections.Counter(schemes.values())
+        weak = {s for s, c in counts.items() if c < 2}
+        if not weak:
+            return levels
+        dropped |= weak
+
+
+# -- visual cues -------------------------------------------------------------------------------------
+
+_Style = tuple[float | None, bool, bool, int, str | None, str | None]
+
+
+def _style(line: _Line) -> _Style:
+    size = round(line.size, 1) if line.size else None
+    return (size, line.bold, line.italic, line.underline, line.font, line.colour)
+
+
+def _bodies(lines: Sequence[_Line]) -> dict[int | None, _Style]:
+    """The body text style of each page (the style most of its text is set in), or of the whole
+    document for a page with too little text to tell."""
+    weights: dict[int | None, collections.Counter[_Style]] = collections.defaultdict(
+        collections.Counter
+    )
+    whole: collections.Counter[_Style] = collections.Counter()
+    for line in lines:
+        weights[line.page][_style(line)] += len(line.text)
+        whole[_style(line)] += len(line.text)
+    overall = whole.most_common(1)[0][0]
+    return {
+        page: (counted.most_common(1)[0][0] if counted.total() >= _BODY_CHARS else overall)
+        for page, counted in weights.items()
+    }
+
+
+def _cues(line: _Line, body: _Style, entries: set[str]) -> frozenset[str]:
+    """What sets ``line`` apart from its page's body text: larger, bold, italic, underlined, all
+    capitals, another font family or colour, standing alone, a colon over an indented block, or
+    listed in the table of contents. A line set smaller than the body text heads nothing."""
+    size, bold, italic, underline, font, colour = body
+    if line.size and size and line.size < size * _SMALLER:
+        return frozenset()
+    cues: set[str] = set()
+    if line.size and size and line.size > size * _LARGER:
+        cues.add("size")
+    if line.bold and not bold:
+        cues.add("bold")
+    if line.italic and not italic:
+        cues.add("italic")
+    if line.underline > underline:
+        cues.add("underline")
+    if line.font and font and line.font != font and not _MONOSPACE.search(line.font):
+        cues.add("font")
+    if line.colour and colour and line.colour != colour:
+        cues.add("colour")
+    letters = [c for c in line.text if c.isalpha()]
+    if len(letters) >= 3 and all(c.isupper() for c in letters):
+        cues.add("caps")
+    if line.alone:
+        cues.add("alone")
+    if line.lead:
+        cues.add("lead")
+    if _norm(line.text) in entries:
+        cues.add("listed")
+    return frozenset(cues)
+
+
+def _levels(lines: Sequence[_Line], entries: set[str]) -> dict[int, int]:
+    """Each heading of ``lines`` with its level (1 outermost): what the author declared, with
+    numbered headings nested under it; else heading numbers that run in sequence, with lines
+    visual cues set apart placed between them; else the visual cues alone, ranked by size, then
+    by how many cues a line carries."""
+    declared = {i: line.level for i, line in enumerate(lines) if line.level is not None}
+    candidates = [i for i, line in enumerate(lines) if line.level is None and _candidate(line)]
+    numbering = _numbered(lines, sorted([*candidates, *declared]))
+    numbered = {i: n for i, n in numbering.items() if i not in declared}
+    if declared:
+        levels: dict[int, int] = dict(declared)
+        open_level, open_depth = 0, 0
+        for i in sorted({*declared, *numbered}):
+            if i in declared:
+                open_level, open_depth = declared[i], numbering.get(i, 0)
+            else:
+                levels[i] = open_level + max(1, numbered[i] - open_depth)
+        return levels
+    if not candidates:
+        return {}
+    bodies = _bodies(lines)
+    cues = {i: _cues(lines[i], bodies[lines[i].page], entries) for i in candidates}
+    styled = any(c & _FONT_CUES for c in cues.values())
+    visual = [
+        i
+        for i in candidates
+        if i not in numbered and (cues[i] & _STYLE_CUES if styled else cues[i])
+    ]
+
+    def rank(i: int) -> tuple[float, int]:
+        weight = len(cues[i]) + max(0, lines[i].underline - 1)
+        return (lines[i].size or 0.0) if "size" in cues[i] else 0.0, weight
+
+    if not numbered:
+        ranks = sorted({rank(i) for i in visual}, reverse=True)
+        return {i: ranks.index(rank(i)) + 1 for i in visual}
+    # Numbering is the structure; a line set apart more strongly than any numbered heading before
+    # the first of them titles the document, one after them is a sibling of the outermost, one set
+    # apart as a numbered heading is takes its level, and any other nests under the heading open.
+    first, strongest = min(numbered), max(rank(i) for i in numbered)
+    titles = [i for i in visual if i < first and rank(i) > strongest]
+    title_ranks = sorted({rank(i) for i in titles}, reverse=True)
+    shift = len(title_ranks)
+    levels = {i: title_ranks.index(rank(i)) + 1 for i in titles}
+    open_level = shift
+    for i in sorted({*numbered, *visual} - set(titles)):
+        if i in numbered:
+            levels[i] = open_level = numbered[i] + shift
+        elif rank(i) > strongest:
+            levels[i] = shift + 1
+        else:
+            alike = [j for j in numbered if j < i and cues[j] == cues[i]]
+            levels[i] = levels[max(alike)] if alike else open_level + 1
+    return levels
+
+
+def _sections(lines: Sequence[_Line], *, by_page: bool = False) -> list[Section]:
+    """``lines`` as sections, each heading found by :func:`_levels` opening one; a line that joins
+    the line before it continues its paragraph. A document whose lines show no structure at all is
+    one section, or with ``by_page`` a section to a page."""
+    kept, entries = _left_out(lines)
+    levels = _levels(kept, entries)
+    first_page = kept[0].page if kept else None
+    sections: list[Section] = [Section(heading=None, page=first_page)]
+    headings = _Headings()
+    after_heading = True
+    for i, line in enumerate(kept):
+        if i in levels:
+            heading = _clean(line.text.rstrip(":") if line.lead else line.text)
+            sections.append(
+                Section(
+                    heading=heading or None, page=line.page, path=headings.at(levels[i], heading)
+                )
+            )
+            after_heading = True
+            continue
+        if by_page and not levels and line.page != sections[-1].page:
+            sections.append(Section(heading=None, page=line.page))
+            after_heading = True
+        section = sections[-1]
+        if line.joins and section.paragraphs and not after_heading:
+            section.paragraphs[-1] = f"{section.paragraphs[-1]} {line.text}"
+        else:
+            section.paragraphs.append(line.text)
+        after_heading = False
+    return sections
 
 
 # -- tables (REQ-2389: a row keeps its column names) ---------------------------------------------
@@ -283,14 +780,16 @@ def _md_table(lines: Sequence[str], at: int) -> int:
 
 def _read_markdown(text: str) -> Document:
     """A markdown document by its ``#`` headings, its pipe tables a row to a paragraph. A line of a
-    fenced code block is text: neither a heading nor a table's."""
+    fenced code block is text: neither a heading nor a table's. A paragraph of one line may be a
+    numbered heading (REQ-2389, amended 2026-12-19); a paragraph of several lines (a list) is not."""
     title: str | None = None
-    headings = _Headings()
-    sections: list[Section] = [Section(heading=None, page=None)]
+    found: list[_Line] = []
     prose: list[str] = []
 
     def end_prose() -> None:
-        sections[-1].paragraphs.extend(_blocks("\n".join(prose)))
+        for block in _BLANK_LINES.split("\n".join(prose)):
+            if text := _clean(block):
+                found.append(_Line(text, passage=len(block.strip().splitlines()) > 1))
         prose.clear()
 
     lines = text.splitlines()
@@ -307,7 +806,7 @@ def _read_markdown(text: str) -> Document:
         elif match := _MD_HEADING.match(line):
             end_prose()
             heading, level = _clean(match.group(2)), len(match.group(1))
-            sections.append(Section(heading=heading, page=None, path=headings.at(level, heading)))
+            found.append(_Line(heading, level=level))
             if title is None and level == 1:
                 title = heading
             at += 1
@@ -315,17 +814,26 @@ def _read_markdown(text: str) -> Document:
         elif (end := _md_table(lines, at)) > at:
             end_prose()
             rows = [_md_cells(row) for row in lines[at + 2 : end]]
-            sections[-1].paragraphs.extend(_table_rows([_md_cells(line)], rows))
+            found.extend(_Line(r, passage=True) for r in _table_rows([_md_cells(line)], rows))
             at = end
             continue
         prose.append(line)
         at += 1
     end_prose()
+    sections = _sections(found)
+    if not any(s.paragraphs for s in sections):
+        # A Markdown file whose only text is its headings (an uploaded test.md of "# test") holds
+        # that text: each heading is read as the text of the section it heads.
+        for section in sections:
+            if heading := section.heading:
+                section.paragraphs = [heading]
     return Document(title=title, sections=sections)
 
 
 _HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
 _BLOCKS = frozenset({"p", "li", "pre", "blockquote", "td", "th", "dt", "dd", "figcaption"})
+#: The blocks that are items of a list or cells of a table: never a heading.
+_LIST_BLOCKS = frozenset({"li", "td", "th", "dt", "dd"})
 _DROPPED = frozenset(
     {"script", "style", "noscript", "template", "nav", "header", "footer", "aside", "form"}
 )
@@ -432,8 +940,7 @@ def _read_html(content: bytes, name: str, charset: str | None) -> Document:
         comment.drop_tree()
     titles = root.xpath("//title")
     title = _clean(titles[0].text_content()) if titles else None
-    sections: list[Section] = [Section(heading=None, page=None)]
-    headings = _Headings()
+    found: list[_Line] = []
     read: set[Any] = set()  # the tables read as rows, whose cells are not read again
     body = root.find("body")
     for element in (body if body is not None else root).iter():
@@ -444,11 +951,10 @@ def _read_html(content: bytes, name: str, charset: str | None) -> Document:
             rows = _markup_table(element)
             if rows is not None:
                 read.add(element)
-                sections[-1].paragraphs.extend(rows)
+                found.extend(_Line(r, passage=True) for r in rows)
         elif tag in _HEADINGS:
             heading = _clean(element.text_content())
-            path = headings.at(int(tag[1]), heading)
-            sections.append(Section(heading=heading or None, page=None, path=path))
+            found.append(_Line(heading, level=int(tag[1])))
             if not title and tag == "h1":
                 title = heading
         elif tag in _BLOCKS and not any(
@@ -456,12 +962,349 @@ def _read_html(content: bytes, name: str, charset: str | None) -> Document:
         ):
             text = _clean(element.text_content())
             if text:
-                sections[-1].paragraphs.append(text)
+                found.append(_Line(text, passage=tag in _LIST_BLOCKS))
+    sections = _sections(found)
     return Document(title=title or None, sections=sections)
 
 
+#: A line that is a page number: 7, vii, Page 7, Page 7 of 9, 7 / 9, - 7 -.
+_PAGE_NUMBER = re.compile(
+    r"^[-–\s]*(?:page\s+)?(?:\d{1,4}|[ivxlc]{1,6})(?:\s*(?:of|/)\s*\d{1,4})?[-–\s]*$", re.I
+)
+#: How many lines at a page's head and at its foot may be a running header or footer.
+_EDGE_LINES = 2
+#: A line at the same place at the head or foot of this many pages runs (a chapter's header on
+#: its own pages, a manual's name on every other page), as does one on most pages.
+_RUNNING = 3
+#: A running header stands at the same height on each page, give or take this many points.
+_EDGE_DRIFT = 4
+#: Two lines further apart than this many times their size stand apart: a paragraph break.
+_APART = 1.5
+_SUBSET = re.compile(r"^[A-Z]{6}\+")
+_BOLD_NAME = re.compile(r"bold|black|heavy|semibold|demi", re.I)
+_ITALIC_NAME = re.compile(r"italic|oblique", re.I)
+#: A font descriptor's flag for a bold font, and the weight from which a font is bold.
+_FORCE_BOLD, _BOLD_WEIGHT = 0x40000, 600
+_ITALIC_FLAG = 0x40
+#: What ends a sentence; a page's last line that does not end in one runs on onto the next page.
+_SENTENCE_END = ".!?:;"
+
+
+class _Shown(NamedTuple):
+    """A piece of text a PDF page shows, where it stands and how it is set."""
+
+    x: float
+    y: float
+    text: str
+    size: float
+    font: str | None
+    bold: bool
+    italic: bool
+    colour: str | None
+
+
+def _pdf_font(font: Any) -> tuple[str | None, bool, bool]:
+    """A PDF font's family and whether it is bold and italic, by its name and its descriptor."""
+    if font is None:
+        return None, False, False
+    name = _SUBSET.sub("", str(font.get("/BaseFont", "")).lstrip("/"))
+    family = re.split(r"[-,]", name)[0].lower() or None
+    bold, italic = bool(_BOLD_NAME.search(name)), bool(_ITALIC_NAME.search(name))
+    descriptor = font.get("/FontDescriptor")
+    if descriptor is not None:
+        described = descriptor.get_object()
+        flags = int(described.get("/Flags", 0))
+        weight = described.get("/FontWeight")
+        bold = (
+            bold
+            or bool(flags & _FORCE_BOLD)
+            or (weight is not None and float(weight) >= _BOLD_WEIGHT)
+        )
+        italic = (
+            italic or bool(flags & _ITALIC_FLAG) or float(described.get("/ItalicAngle", 0)) != 0
+        )
+    return family, bold, italic
+
+
+def _colour(operator: bytes, operands: Sequence[Any]) -> str | None:
+    """A fill colour as red, green and blue, from a colour operator (gray, RGB or CMYK)."""
+    values = [float(v) for v in operands if isinstance(v, (int, float))]
+    if operator == b"g" or len(values) == 1:
+        rgb = values * 3 if values else []
+    elif operator == b"k" or len(values) == 4:
+        c, m, y, k = values
+        rgb = [(1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k)]
+    else:
+        rgb = values
+    return " ".join(f"{v:.3f}" for v in rgb) if len(rgb) == 3 else None
+
+
+def _times(a: Sequence[float], b: Sequence[float]) -> list[float]:
+    """The product of two PDF matrices ``[a b c d e f]``."""
+    return [
+        a[0] * b[0] + a[1] * b[2],
+        a[0] * b[1] + a[1] * b[3],
+        a[2] * b[0] + a[3] * b[2],
+        a[2] * b[1] + a[3] * b[3],
+        a[4] * b[0] + a[5] * b[2] + b[4],
+        a[4] * b[1] + a[5] * b[3] + b[5],
+    ]
+
+
+def _shown(page: Any) -> list[_Shown]:
+    """The text a PDF page shows, each piece with its position, size, font and fill colour."""
+    import math
+
+    shown: list[_Shown] = []
+    fills: list[str | None] = [_colour(b"g", [0])]
+    fonts: dict[int, tuple[str | None, bool, bool]] = {}
+
+    def operator(op: bytes, operands: Any, cm: Any, tm: Any) -> None:
+        if op == b"q":
+            fills.append(fills[-1])
+        elif op == b"Q" and len(fills) > 1:
+            fills.pop()
+        elif op in (b"g", b"rg", b"k", b"sc", b"scn"):
+            fills[-1] = _colour(op, operands) or fills[-1]
+
+    def text(words: str, cm: Any, tm: Any, font: Any, size: float) -> None:
+        words = words.replace("\n", " ")
+        if not words.strip():
+            return
+        matrix = _times(tm, cm)
+        if id(font) not in fonts:
+            fonts[id(font)] = _pdf_font(font)
+        family, bold, italic = fonts[id(font)]
+        scale = math.hypot(matrix[2], matrix[3]) or 1.0
+        shown.append(
+            _Shown(matrix[4], matrix[5], words, size * scale, family, bold, italic, fills[-1])
+        )
+
+    page.extract_text(visitor_text=text, visitor_operand_before=operator)
+    return shown
+
+
+def _most(values: Sequence[tuple[Any, int]]) -> Any:
+    counted: collections.Counter[Any] = collections.Counter()
+    for value, weight in values:
+        counted[value] += weight
+    return counted.most_common(1)[0][0]
+
+
+def _pdf_lines(shown: Sequence[_Shown], number: int) -> list[tuple[float, _Line]]:
+    """A page's text as lines, top to bottom, each with its height on the page and the style most
+    of its text is set in (bold or italic only when all of it is)."""
+    rows: list[list[_Shown]] = []
+    # pieces at one height are one line, in the order the page shows them (pypdf spaces them)
+    for piece in sorted(shown, key=lambda s: -s.y):
+        if rows and abs(rows[-1][0].y - piece.y) <= max(2.0, 0.3 * piece.size):
+            rows[-1].append(piece)
+        else:
+            rows.append([piece])
+    lines: list[tuple[float, _Line]] = []
+    for row in rows:
+        text = "".join(p.text for p in row)
+        worded = [p for p in row if any(c.isalpha() for c in p.text)] or row
+        weights = [len(p.text) for p in worded]
+        line = _Line(
+            _clean(text),
+            page=number,
+            size=_most([(round(p.size, 1), w) for p, w in zip(worded, weights)]),
+            bold=all(p.bold for p in worded),
+            italic=all(p.italic for p in worded),
+            font=_most([(p.font, w) for p, w in zip(worded, weights)]),
+            colour=_most([(p.colour, w) for p, w in zip(worded, weights)]),
+        )
+        if line.text:
+            lines.append((row[0].y, line))
+    return lines
+
+
+def _without_running_lines(pages: list[list[tuple[float, _Line]]]) -> None:
+    """Takes out of ``pages`` their page numbers and their running headers and footers: a line
+    repeated at the same place at the head or foot of most pages, or of several (a page number in
+    it read as any number), and any line standing first or last on a page at a place such lines
+    hold (a chapter's header on the one page it heads)."""
+
+    def key(y: float, line: _Line) -> tuple[str, int]:
+        return re.sub(r"\d+", "#", _norm(line.text)), round(y / _EDGE_DRIFT)
+
+    def edges(lines: list[tuple[float, _Line]]) -> list[tuple[float, _Line]]:
+        return [*lines[:_EDGE_LINES], *lines[-_EDGE_LINES:]]
+
+    def runs(count: int) -> bool:
+        return len(pages) > 1 and (count * 2 > len(pages) or count >= _RUNNING)
+
+    counted = collections.Counter(
+        k for lines in pages for k in {key(y, ln) for y, ln in edges(lines)}
+    )
+    repeated = {k for k, c in counted.items() if runs(c)}
+    places: collections.Counter[tuple[str, int]] = collections.Counter()
+    for lines in pages:
+        for end, (y, ln) in (("head", lines[0]), ("foot", lines[-1])) if lines else ():
+            if key(y, ln) in repeated:
+                places[end, key(y, ln)[1]] += 1
+    held = {place for place, c in places.items() if runs(c)}
+    for lines in pages:
+        running = {
+            id(ln)
+            for y, ln in edges(lines)
+            if key(y, ln) in repeated or _PAGE_NUMBER.match(ln.text)
+        }
+        if lines:
+            for end, (y, ln) in (("head", lines[0]), ("foot", lines[-1])):
+                if (end, key(y, ln)[1]) in held:
+                    running.add(id(ln))
+        lines[:] = [(y, ln) for y, ln in lines if id(ln) not in running]
+
+
+def _same_style(a: _Line, b: _Line) -> bool:
+    return (a.size, a.bold, a.italic, a.font) == (b.size, b.bold, b.italic, b.font)
+
+
+def _spaced(pages: list[list[tuple[float, _Line]]]) -> None:
+    """Marks each line that continues the paragraph above it (set alike, close below it, or the
+    run-on of a sentence the page before left open) and each short line standing alone."""
+    previous: _Line | None = None
+    for lines in pages:
+        for k, (y, line) in enumerate(lines):
+            size = line.size or 1.0
+            above = lines[k - 1] if k else None
+            below = lines[k + 1] if k + 1 < len(lines) else None
+            apart_above = above is None or above[0] - y > _APART * max(size, above[1].size or 1.0)
+            apart_below = below is None or y - below[0] > _APART * max(size, below[1].size or 1.0)
+            if above is not None:
+                line.joins = not apart_above and _same_style(above[1], line)
+            elif previous is not None:
+                line.joins = (
+                    previous.text[-1] not in _SENTENCE_END
+                    and line.text[0].islower()
+                    and _same_style(previous, line)
+                )
+            line.alone = apart_above and apart_below and len(line.text) <= _HEADING_CHARS
+            previous = line
+    if previous is not None:
+        previous.alone = False  # the document's last line heads nothing
+
+
+def _pdf_link_rects(page: Any) -> list[tuple[float, float]]:
+    """The heights a page's internal links span, when it holds several: a page of internal links
+    is a table of contents."""
+    spans: list[tuple[float, float]] = []
+    for annotation in page.get("/Annots") or []:
+        link = annotation.get_object()
+        if link.get("/Subtype") != "/Link":
+            continue
+        action = link.get("/A")
+        goes = action is not None and action.get_object().get("/S") == "/GoTo"
+        if link.get("/Dest") is not None or goes:
+            rect = [float(v) for v in link["/Rect"]]
+            spans.append((min(rect[1], rect[3]), max(rect[1], rect[3])))
+    return spans if len(spans) > 1 else []
+
+
+def _bookmarks(reader: Any) -> list[tuple[int, str, int]]:
+    """A PDF's bookmarks in order, each with its depth (1 outermost), title and page (from 1)."""
+    marks: list[tuple[int, str, int]] = []
+
+    def walk(items: Sequence[Any], depth: int) -> None:
+        for item in items:
+            if isinstance(item, list):
+                walk(item, depth + 1)
+                continue
+            page = reader.get_destination_page_number(item)
+            title = _clean(str(item.title or ""))
+            if title and page is not None and page >= 0:
+                marks.append((depth, title, page + 1))
+
+    walk(reader.outline, 1)
+    return marks
+
+
+def _on_or_after(line: _Line, page: int) -> bool:
+    return line.page is not None and line.page >= page
+
+
+def _bookmarked(lines: list[_Line], marks: Sequence[tuple[int, str, int]]) -> list[_Line]:
+    """``lines`` with each bookmark declared: the line on its page that reads its title takes its
+    level; a bookmark no line reads heads its page from the top."""
+    out = list(lines)
+    cursor = 0
+    for depth, title, page in marks:
+        wanted = _norm(title)
+        at = next(
+            (
+                k
+                for k in range(cursor, len(out))
+                if out[k].page == page and _norm(out[k].text) == wanted
+            ),
+            None,
+        )
+        if at is not None:
+            out[at].level = depth
+            out[at].joins = False
+        else:
+            at = next(
+                (k for k in range(cursor, len(out)) if _on_or_after(out[k], page)),
+                len(out),
+            )
+            out.insert(at, _Line(title, page=page, level=depth))
+        cursor = at + 1
+    return out
+
+
+#: A line of = or - characters under a line of text, underlining it (= the stronger).
+_TEXT_RULE = re.compile(r"^\s*(={3,}|-{3,})\s*$")
+
+
+def _indent(row: str) -> int:
+    return len(row) - len(row.lstrip())
+
+
+def _read_plain(text: str) -> Document:
+    """Plain text read like a PDF (REQ-2389, amended 2026-12-19): its heading numbers, then the
+    cues plain text carries -- a short line standing alone between blank lines, all capitals, a
+    line underlined by a row of = or - characters, a line ending in a colon over an indented
+    block -- with its table of contents and index left out; paragraphs are its blank-line runs.
+    Text with no structure is one section, or a section to a page when form feeds break it."""
+    pages = text.split("\f")
+    lines: list[_Line] = []
+    for number, page in enumerate(pages, start=1):
+        for block in _BLANK_LINES.split(page):
+            rows: list[tuple[str, int]] = []  # each line and its underline
+            for row in block.splitlines():
+                rule = _TEXT_RULE.match(row)
+                if rule and rows and not rows[-1][1]:
+                    rows[-1] = (rows[-1][0], 2 if rule.group(1)[0] == "=" else 1)
+                elif row.strip():
+                    rows.append((row, 0))
+            for k, (row, underline) in enumerate(rows):
+                lead = (
+                    row.rstrip().endswith(":")
+                    and k + 1 < len(rows)
+                    and _indent(rows[k + 1][0]) > _indent(row)
+                )
+                lines.append(
+                    _Line(
+                        _clean(row),
+                        page=number if len(pages) > 1 else None,
+                        underline=underline,
+                        alone=len(rows) == 1 and len(_clean(row)) <= _HEADING_CHARS,
+                        lead=lead,
+                        joins=k > 0,
+                    )
+                )
+    if lines:
+        lines[-1].alone = False  # the document's last line heads nothing
+    return Document(title=None, sections=_sections(lines, by_page=len(pages) > 1))
+
+
 def _read_pdf(content: bytes, name: str) -> Document:
-    """A PDF by its pages: each page a section, its paragraphs the page's blank-line runs."""
+    """A PDF by its structure (REQ-2389, amended 2026-12-19): its bookmarks when it has them,
+    else its heading numbers and the lines set apart from its body text (by size, weight, slant,
+    font, colour, or a short line standing alone); its running headers and footers, page numbers,
+    table of contents and index left out. A section runs on across a page break; a PDF with no
+    structure is read a section to a page."""
     import io
 
     from pypdf import PdfReader
@@ -471,17 +1314,23 @@ def _read_pdf(content: bytes, name: str) -> Document:
         reader = PdfReader(io.BytesIO(content))
         if reader.is_encrypted:
             raise UnreadableDocument(f"{name!r} is an encrypted PDF")
-        pages = [page.extract_text() or "" for page in reader.pages]
+        pages: list[list[tuple[float, _Line]]] = []
+        for number, page in enumerate(reader.pages, start=1):
+            lines = _pdf_lines(_shown(page), number)
+            for low, high in _pdf_link_rects(page):
+                for y, line in lines:
+                    if low - 2 <= y <= high + 2:
+                        line.marked = "contents"
+            pages.append(lines)
+        marks = _bookmarks(reader)
         metadata = reader.metadata
     except PdfReadError as exc:
         raise UnreadableDocument(f"{name!r} is not a PDF that can be read: {exc}") from None
-    sections = []
-    for number, text in enumerate(pages, start=1):
-        section = _paragraphs(None, text)
-        section.page = number
-        sections.append(section)
+    _without_running_lines(pages)
+    _spaced(pages)
+    lines = _bookmarked([line for page in pages for _, line in page], marks)
     title = _clean(metadata.title) if metadata is not None and metadata.title else None
-    return Document(title=title or None, sections=sections)
+    return Document(title=title or None, sections=_sections(lines, by_page=True))
 
 
 def _word_rows(table: Any) -> list[str]:
@@ -524,14 +1373,61 @@ def _word_rows(table: Any) -> list[str]:
 _WORD_LEVEL = re.compile(r"^Heading\s+(\d+)")
 
 
+#: Word's styles for a table of contents (TOC 1-9, TOC Heading, Table of Figures) and an index.
+_WORD_CONTENTS = re.compile(r"^(?:toc\b|table of figures)", re.I)
+_WORD_INDEX = re.compile(r"^index\b", re.I)
+#: The field codes of a table of contents (and of figures) and of an index.
+_WORD_FIELDS = {"TOC": "contents", "INDEX": "index"}
+
+
+def _word_field(instruction: str) -> str | None:
+    words = instruction.split()
+    return _WORD_FIELDS.get(words[0].upper()) if words else None
+
+
+def _word_style(
+    paragraph: Any, run_value: Callable[[Any], Any], style_value: Callable[[Any], Any]
+) -> list[Any]:
+    """A styling property of each of ``paragraph``'s runs that holds text: the run's own, else
+    its paragraph style's."""
+    inherited = style_value(paragraph.style.font) if paragraph.style is not None else None
+    values = []
+    for run in paragraph.runs:
+        if run.text.strip():
+            own = run_value(run.font)
+            values.append(inherited if own is None else own)
+    return values
+
+
+def _word_line(paragraph: Any, text: str) -> _Line:
+    """A Word paragraph as a line, with the styling all of its text is set in."""
+    sizes = [
+        s.pt for s in _word_style(paragraph, lambda f: f.size, lambda f: f.size) if s is not None
+    ]
+    fonts = [f for f in _word_style(paragraph, lambda f: f.name, lambda f: f.name) if f]
+    return _Line(
+        text,
+        size=max(sizes) if sizes else None,
+        bold=all(_word_style(paragraph, lambda f: f.bold, lambda f: f.bold) or [False]),
+        italic=all(_word_style(paragraph, lambda f: f.italic, lambda f: f.italic) or [False]),
+        underline=int(
+            all(_word_style(paragraph, lambda f: f.underline, lambda f: f.underline) or [False])
+        ),
+        font=fonts[0] if fonts and len(set(fonts)) == 1 else None,
+    )
+
+
 def _read_word(content: bytes, name: str) -> Document:
     """A Word (.docx) document by its heading styles, its tables where they stand; a ``Title``
-    paragraph titles it when its properties do not."""
+    paragraph titles it when its properties do not. Its table of contents and index (their
+    fields or styles) are left out, and with no heading styles its heading numbers and the
+    paragraphs set apart from its body text are its headings (REQ-2389, amended 2026-12-19)."""
     import io
     import zipfile
 
     import docx
     from docx.opc.exceptions import PackageNotFoundError
+    from docx.oxml.ns import qn
     from docx.table import Table
 
     try:
@@ -541,12 +1437,26 @@ def _read_word(content: bytes, name: str) -> Document:
             f"{name!r} is not a Word document that can be read: {exc}"
         ) from None
     title = _clean(word.core_properties.title or "") or None
-    sections: list[Section] = [Section(heading=None, page=None)]
-    headings = _Headings()
+    found: list[_Line] = []
+    fields: list[str] = []  # the instructions of the fields open where the document is read
     for block in word.iter_inner_content():
         if isinstance(block, Table):
-            sections[-1].paragraphs.extend(_word_rows(block))
+            found.extend(_Line(r, passage=True) for r in _word_rows(block))
             continue
+        within = {_word_field(f) for f in fields} - {None}
+        for element in block._p.iter():
+            if element.tag == qn("w:fldChar"):
+                kind = element.get(qn("w:fldCharType"))
+                if kind == "begin":
+                    fields.append("")
+                elif kind == "end" and fields:
+                    fields.pop()
+            elif element.tag == qn("w:instrText") and fields:
+                fields[-1] += element.text or ""
+                within.add(_word_field(fields[-1]))
+            elif element.tag == qn("w:fldSimple"):
+                within.add(_word_field(element.get(qn("w:instr")) or ""))
+        within.discard(None)
         text = _clean(block.text)
         if not text:
             continue
@@ -558,15 +1468,21 @@ def _read_word(content: bytes, name: str) -> Document:
                     f"a paragraph uses a style with no name ({block.style.style_id!r})"
                 )
             style = block.style.name
-        if style == "Title":
+        line = _word_line(block, text)
+        if within:
+            line.marked = "index" if "index" in within else "contents"
+        elif _WORD_CONTENTS.match(style):
+            line.marked = "contents"
+        elif _WORD_INDEX.match(style):
+            line.marked = "index"
+        elif style == "Title":
             title = title or text
+            continue
         elif style.startswith("Heading"):
             numbered = _WORD_LEVEL.match(style)
-            path = headings.at(int(numbered.group(1)) if numbered else 1, text)
-            sections.append(Section(heading=text, page=None, path=path))
-        else:
-            sections[-1].paragraphs.append(text)
-    return Document(title=title, sections=sections)
+            line.level = int(numbered.group(1)) if numbered else 1
+        found.append(line)
+    return Document(title=title, sections=_sections(found))
 
 
 def _cell_text(value: Any) -> str:
@@ -614,6 +1530,131 @@ def _read_excel(content: bytes, name: str) -> Document:
     finally:
         book.close()
     return Document(title=None, sections=sections)
+
+
+def _open_powerpoint(content: bytes, name: str) -> Any:
+    import io
+    import zipfile
+
+    from pptx import Presentation
+    from pptx.exc import PackageNotFoundError
+
+    try:
+        return Presentation(io.BytesIO(content))
+    except (PackageNotFoundError, zipfile.BadZipFile, KeyError, ValueError) as exc:
+        raise UnreadableDocument(
+            f"{name!r} is not a PowerPoint deck that can be read: {exc}"
+        ) from None
+
+
+def _slide_table_rows(table: Any) -> list[str]:
+    """A slide table's rows, each a paragraph; its first row is its header row when the table's
+    options mark one (``firstRow``), as a new table's do. A merged cell is read once, spanning
+    the columns it covers; a cell a merge covers is not read again."""
+    rows: list[_Row] = []
+    for row in table.rows:
+        cells: _Row = []
+        for column, cell in enumerate(row.cells):
+            if cell.is_spanned:
+                continue
+            span = cell.span_width if cell.is_merge_origin else 1
+            cells.append(_Cell(column, span, _clean(cell.text)))
+        rows.append(cells)
+    marked = 1 if table.first_row and len(rows) > 1 else 0
+    return _table_rows(rows[:marked], rows[marked:])
+
+
+def _in_reading_order(shapes: Any) -> list[Any]:
+    """A slide's shapes top to bottom, then left to right. A shape that states no position (a
+    placeholder whose layout gives none) reads first, as PowerPoint draws it at the top left."""
+    return sorted(shapes, key=lambda shape: (shape.top or 0, shape.left or 0))
+
+
+def _slide_line(paragraph: Any, text: str, number: int) -> _Line:
+    """A slide paragraph as a line, with the styling all of its text is set in where its runs
+    state it (an inherited size or colour is not known here)."""
+    from pptx.enum.dml import MSO_COLOR_TYPE
+
+    fonts = [run.font for run in paragraph.runs if run.text.strip()]
+    sizes = [f.size.pt for f in fonts if f.size is not None]
+    names = {f.name for f in fonts if f.name}
+    colours = {str(f.color.rgb) for f in fonts if f.color.type == MSO_COLOR_TYPE.RGB}
+    return _Line(
+        text,
+        page=number,
+        size=max(sizes) if fonts and len(sizes) == len(fonts) else None,
+        bold=bool(fonts) and all(f.bold for f in fonts),
+        italic=bool(fonts) and all(f.italic for f in fonts),
+        underline=int(bool(fonts) and all(f.underline for f in fonts)),
+        font=names.pop() if len(names) == 1 else None,
+        colour=colours.pop() if len(colours) == 1 else None,
+    )
+
+
+def _slide_lines(shape: Any, number: int) -> list[_Line]:
+    """A slide shape's text as lines: a text frame's paragraphs -- a subtitle's declared a
+    subheader, as is a body paragraph with deeper outline levels under it -- a table's rows (each
+    a passage, labelled by its header), and a group's shapes in reading order."""
+    from pptx.enum.shapes import MSO_SHAPE_TYPE, PP_PLACEHOLDER
+
+    if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
+        return [
+            line
+            for inner in _in_reading_order(shape.shapes)
+            for line in _slide_lines(inner, number)
+        ]
+    if shape.has_table:
+        return [_Line(row, page=number, passage=True) for row in _slide_table_rows(shape.table)]
+    if not shape.has_text_frame:
+        return []
+    kind = shape.placeholder_format.type if shape.is_placeholder else None
+    written = [(p, t) for p in shape.text_frame.paragraphs if (t := _clean(p.text))]
+    lines = []
+    for k, (paragraph, text) in enumerate(written):
+        line = _slide_line(paragraph, text, number)
+        if kind == PP_PLACEHOLDER.SUBTITLE:
+            line.level = 1
+        elif (
+            kind in (PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT)
+            and k + 1 < len(written)
+            and written[k + 1][0].level > paragraph.level
+        ):
+            line.level = paragraph.level + 1
+        lines.append(line)
+    return lines
+
+
+def _read_powerpoint(content: bytes, name: str) -> Document:
+    """A PowerPoint deck (.pptx) by its slides (REQ-2389, amended 2026-12-19): each slide a
+    section on its page (its number) headed by its title, ``Slide N`` without one. Within a slide
+    its subtitle and outline levels are subheaders, else the text boxes set apart from the slide's
+    body text (larger, bold, ...), ranked by size; its shapes read top to bottom, then left to
+    right; a table's rows are passages labelled by its header; its speaker notes are a ``Notes``
+    subsection."""
+    show = _open_powerpoint(content, name)
+    title = _clean(show.core_properties.title or "") or None
+    sections: list[Section] = []
+    for number, slide in enumerate(show.slides, start=1):
+        title_shape = slide.shapes.title
+        heading = (_clean(title_shape.text_frame.text) if title_shape is not None else "") or (
+            f"Slide {number}"
+        )
+        lines = [
+            line
+            for shape in _in_reading_order(slide.shapes)
+            if title_shape is None or shape.shape_id != title_shape.shape_id
+            for line in _slide_lines(shape, number)
+        ]
+        within = _sections(lines)
+        sections.append(Section(heading, number, within[0].paragraphs, (heading,)))
+        for inner in within[1:]:
+            sections.append(
+                Section(inner.heading, number, inner.paragraphs, (heading, *inner.path))
+            )
+        if slide.has_notes_slide and (notes := slide.notes_slide.notes_text_frame) is not None:
+            said = [t for p in notes.paragraphs if (t := _clean(p.text))]
+            sections.append(Section("Notes", number, said, (heading, "Notes")))
+    return Document(title=title, sections=sections)
 
 
 #: eCFR's division elements (title, chapter, part, subpart, section, ...), each with its ``HEAD``.
@@ -786,10 +1827,26 @@ def _word_links(content: bytes) -> list[str]:
     ]
 
 
+def _powerpoint_links(content: bytes, name: str) -> list[str]:
+    """A deck's hyperlinks, slide by slide: those its text and shapes hold, then its notes'."""
+    show = _open_powerpoint(content, name)
+    parts = []
+    for slide in show.slides:
+        parts.append(slide.part)
+        if slide.has_notes_slide:
+            parts.append(slide.notes_slide.part)
+    return [
+        rel.target_ref
+        for part in parts
+        for rel in part.rels.values()
+        if rel.is_external and rel.reltype.endswith("/hyperlink")
+    ]
+
+
 def links(content: bytes, media_type: str, name: str, charset: str | None = None) -> list[str]:
     """The hyperlinks a document holds, as written -- a relative one unresolved -- in the order
     they stand, each once: an HTML document's anchors, a markdown document's link targets, a PDF's
-    link annotations, a Word document's hyperlinks, and in every kind each absolute address its
+    link annotations, a Word document's hyperlinks, a PowerPoint deck's slide hyperlinks, and in every kind each absolute address its
     words write out. ``content`` has been read as a document of ``media_type`` already."""
     if media_type == HTML:
         found = _html_links(content, name, charset)
@@ -800,6 +1857,10 @@ def links(content: bytes, media_type: str, name: str, charset: str | None = None
         found = _pdf_links(content) + _addresses(_words(content, media_type, name, charset))
     elif media_type == WORD:
         found = _word_links(content) + _addresses(_words(content, media_type, name, charset))
+    elif media_type == POWERPOINT:
+        found = _powerpoint_links(content, name) + _addresses(
+            _words(content, media_type, name, charset)
+        )
     else:
         found = _addresses(_words(content, media_type, name, charset))
     return list(dict.fromkeys(f for f in found if f))

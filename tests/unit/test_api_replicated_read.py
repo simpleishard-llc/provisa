@@ -31,6 +31,7 @@ import pytest
 from provisa.api.data import hydration
 from provisa.api_source.models import ApiColumn, ApiColumnType, ApiEndpoint
 from provisa.federation.replica_address import ReplicaRoutes
+from tests.bound_statements import held_remote
 
 pytestmark = pytest.mark.unit
 
@@ -82,7 +83,7 @@ def _state(*, floored: bool, parameterized: bool = False) -> SimpleNamespace:
         hot_manager=None,
         api_endpoints={("test", "beer"): _endpoint()},
         api_sources={"test": SimpleNamespace(base_url="https://query.wikidata.org/sparql")},
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         source_types={"test": "sparql"},
         tables=[_beer(parameterized=parameterized)],
         relationships=[],

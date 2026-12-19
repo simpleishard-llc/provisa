@@ -20,6 +20,7 @@ import pytest
 
 from provisa.api.admin import schema_query
 from provisa.openapi import mapper
+from tests.bound_statements import held_remote
 
 
 def _spec(*operation_ids: str) -> dict:
@@ -56,14 +57,14 @@ def parses(monkeypatch):
         return real(spec, *args, **kwargs)
 
     monkeypatch.setattr(mapper, "parse_spec", counted)
-    state = SimpleNamespace(source_types={"api": "openapi"}, openapi_specs={})
+    state = SimpleNamespace(source_types={"api": "openapi"}, openapi_specs=held_remote({}))
     monkeypatch.setattr(app, "state", state)
     monkeypatch.setattr(schema_query, "_engine_reaches_live", lambda _s, _t: False)
     return SimpleNamespace(calls=calls, state=state)
 
 
 def _load(state, spec: dict) -> None:
-    state.openapi_specs["api"] = {"spec": spec, "base_url": "https://api.test"}
+    state.openapi_specs.hold("api", {"spec": spec, "base_url": "https://api.test"}, version=0)
 
 
 async def test_each_table_read_parses_the_spec_once(parses):

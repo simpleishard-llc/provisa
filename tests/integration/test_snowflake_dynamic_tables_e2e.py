@@ -145,6 +145,7 @@ async def test_a_dynamic_table_and_a_task_are_offered_and_run(seeded, monkeypatc
         user=os.environ["SNOWFLAKE_USER"],
         password=os.environ["SNOWFLAKE_PASSWORD"],
         extra={"account": os.environ["SNOWFLAKE_ACCOUNT"], "warehouse": _WAREHOUSE},
+        made_at=0,
     )
     state = SimpleNamespace(multitenancy=False, source_types={_SID: "snowflake"}, source_pools=pool)
     monkeypatch.setattr("provisa.api.app.state", state)

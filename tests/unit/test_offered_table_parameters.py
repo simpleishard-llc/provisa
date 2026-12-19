@@ -20,6 +20,7 @@ from provisa.api.admin._graphql_table_registration import parameter_columns
 from provisa.api.admin.introspect import native_tables, openapi_parameter_columns
 from provisa.graphql_remote.brands import BRANDS, map_table
 from provisa.openapi.mapper import parse_spec
+from tests.bound_statements import held_remote
 
 
 @pytest.fixture(autouse=True)
@@ -40,7 +41,7 @@ def _shopify_state() -> SimpleNamespace:
         "tables": [],
     }
     return SimpleNamespace(
-        graphql_remote_sources={"my-shop": reg},
+        graphql_remote_sources=held_remote({"my-shop": reg}),
         config=SimpleNamespace(graphql_remote=SimpleNamespace(max_rows=10000)),
     )
 
@@ -119,7 +120,9 @@ _SPEC = {
 
 
 async def test_an_openapi_operation_names_its_path_and_required_query_parameters():
-    state = SimpleNamespace(openapi_specs={"api": {"spec": _SPEC, "base_url": "http://x"}})
+    state = SimpleNamespace(
+        openapi_specs=held_remote({"api": {"spec": _SPEC, "base_url": "http://x"}})
+    )
     offered = await _offered(state, "api", "openapi", "openapi")
     assert offered["getStore"].required_parameters == ["id", "lang"]
     assert offered["listStores"].required_parameters == []

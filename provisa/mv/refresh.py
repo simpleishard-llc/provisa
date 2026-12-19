@@ -876,6 +876,16 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
     from provisa.mv.view_inputs import read_tables  # noqa: PLC0415
 
     inputs = read_tables(mv, state)
+    # REQ-1914: the sources as the model this refresh is governed by was read with them. Its rows
+    # take the place of those every worker reads, so it is refused once one has moved.
+    from provisa.api.org_runtime import sources_of  # noqa: PLC0415
+
+    sources_at_start = sources_of(state)
+
+    def refuse_moved_inputs() -> None:
+        if sources_at_start is not None:
+            sources_at_start.refuse_shared({i.source_id for i in inputs})
+
     try:
         input_signals = await gather_input_signals(engine, inputs)  # REQ-862
     except WatermarkReadError as unread:
@@ -1096,6 +1106,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
             log.warning("MV %s: %s — materialization skipped", mv.id, detail)
             return
 
+        refuse_moved_inputs()
         broker = _mv_store_broker(engine)
         if broker is not None:
             # REQ-1901: the store is an embedded DuckDB file the engine connection never ATTACHes —
@@ -1221,6 +1232,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                 )
             ).rows[0][0]
 
+        refuse_moved_inputs()  # rows read of where one is now are not marked as of this model
         duration = time.time() - start
         if coordinated:
             assert ledger is not None and writer is not None

@@ -37,6 +37,7 @@ from provisa.core.parameter_binding import ParameterByEqualityOnly
 from provisa.core.parameters import parameter_facts
 from provisa.federation.replica_address import ReplicaRoutes
 from tests.role_state import RoleState
+from tests.bound_statements import held_remote
 
 _PARAMETERS = [
     {
@@ -411,7 +412,7 @@ def test_the_spec_names_the_type_of_the_rows_an_operation_returns():
 class _SourceState:
     def __init__(self, tables: list[dict]) -> None:
         self.source_types = {"api": "openapi"}
-        self.openapi_specs = {"api": {"spec": _SPEC}}
+        self.openapi_specs = held_remote({"api": {"spec": _SPEC}})
         self.tables = tables
 
 

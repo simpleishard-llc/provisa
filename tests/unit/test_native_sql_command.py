@@ -25,6 +25,7 @@ import pytest
 from provisa.core.models import Function, FunctionArgument, ProvisaConfig, Source, SourceType
 from provisa.core.native_sql import DIALECTS, NativeSqlRefused, check_on_source, split
 from provisa.executor.result import QueryResult
+from tests.bound_statements import handed
 
 _SQL = (
     "INSERT INTO app.notes (id, body) VALUES ({{id}}, {{body}});\n"
@@ -187,7 +188,7 @@ class _Driver:
 
 
 def _state(driver: _Driver) -> SimpleNamespace:
-    pools = SimpleNamespace(has=lambda sid: sid == "pg", get=lambda _sid: driver)
+    pools = handed(SimpleNamespace(has=lambda sid: sid == "pg", get=lambda _sid: driver))
     return SimpleNamespace(
         udf_trace_sink=None,
         minted_sessions=None,

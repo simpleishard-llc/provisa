@@ -116,10 +116,13 @@ async def _read(
         database=database,
         user=user,
         password=password,
+        made_at=0,
     )
     try:
         # The statement is already written in the source's dialect: read it as that dialect.
-        return (await pool.execute(f"ranges-{source_type}", authored(sql, dialect))).rows
+        return (
+            await pool.now("a test").execute(f"ranges-{source_type}", authored(sql, dialect))
+        ).rows
     finally:
         await pool.close_all()
 

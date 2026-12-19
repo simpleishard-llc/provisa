@@ -34,6 +34,7 @@ from provisa.core.auth_models import ApiAuthBearer
 from provisa.core.models import GraphQLRemoteConfig
 from provisa.executor import source_operation as ops
 from tests.unit.asked_as import PERSON, _a_person_asks  # noqa: F401
+from tests.bound_statements import held_remote
 
 SHOP = "https://shop.example"
 GQL = "https://gql.example/graphql"
@@ -190,31 +191,35 @@ def state(monkeypatch) -> SimpleNamespace:
             "orders": "grpc_remote",
             "pg": "postgresql",
         },
-        openapi_specs={"shop": {"spec": SPEC, "base_url": SHOP}},
+        openapi_specs=held_remote({"shop": {"spec": SPEC, "base_url": SHOP}}),
         # The address and credential a command is called with: the source's stored ones.
         api_sources={
             "shop": ApiSource(
                 id="shop", type="openapi", base_url=SHOP, auth=ApiAuthBearer(token="s3cret")
             )
         },
-        graphql_remote_sources={
-            "gh": {
-                "source_id": "gh",
-                "url": GQL,
-                "namespace": "",
-                "domain_id": "",
-                "auth": {"type": "bearer", "token": "ghp_x"},
-                "tables": [],
-                "schema": _introspected(SDL),
+        graphql_remote_sources=held_remote(
+            {
+                "gh": {
+                    "source_id": "gh",
+                    "url": GQL,
+                    "namespace": "",
+                    "domain_id": "",
+                    "auth": {"type": "bearer", "token": "ghp_x"},
+                    "tables": [],
+                    "schema": _introspected(SDL),
+                }
             }
-        },
-        grpc_remote_sources={
-            "orders": {
-                "server_address": "orders.internal:50051",
-                "pb2": object(),
-                "mutations": [_grpc_mutation("PlaceOrder")],
+        ),
+        grpc_remote_sources=held_remote(
+            {
+                "orders": {
+                    "server_address": "orders.internal:50051",
+                    "pb2": object(),
+                    "mutations": [_grpc_mutation("PlaceOrder")],
+                }
             }
-        },
+        ),
         config=SimpleNamespace(graphql_remote=GraphQLRemoteConfig()),
     )
     monkeypatch.setattr("provisa.api.app.state", st)

@@ -47,8 +47,10 @@ def _block(text: str, header: str) -> str:
 
 
 def _local(name: str) -> str:
-    start = _MAIN.index(f"  {name} = <<-SHELL")
-    return _MAIN[start : _MAIN.index("\n  SHELL", start)]
+    """The heredoc of local ``name``: one, or one per release slot (REQ-2421, slots.tf)."""
+    found = re.search(rf"^  {name} = (?:\{{ for [^\n]* => )?<<-SHELL", _MAIN, re.M)
+    assert found is not None, name
+    return _MAIN[found.start() : _MAIN.index("\n  SHELL", found.start())]
 
 
 def _coordinator() -> str:
@@ -73,7 +75,13 @@ def test_the_disk_is_attached_to_the_coordinator_by_the_device_name_it_is_mounte
     attached = re.findall(
         r"attached_disk \{\n\s*source\s*= (\S+)\n\s*device_name = \"([^\"]+)\"", _coordinator()
     )
-    assert ("google_compute_disk.control_db.id", "provisa-control-db") in attached
+    # A release slot's coordinator is created on the disk's test copy; the base slot's on the
+    # disk itself (slots.tf, REQ-2421).
+    assert ("local.slot_control_db_disk[each.key]", "provisa-control-db") in attached
+    assert (
+        "s.control_db_disk == null ? google_compute_disk.control_db.name"
+        in (_TF / "slots.tf").read_text()
+    )
     assert 'CONTROL_DB_DEVICE="provisa-control-db"' in _LIB
     assert "dev=/dev/disk/by-id/google-provisa-control-db" in _MOUNT.read_text()
 
@@ -114,7 +122,7 @@ def test_the_disk_is_mounted_before_control_db_is_set_up():
     assert (
         coordinator.index("${local.object_store_mount}")
         < coordinator.index("${local.control_db_mount}")
-        < coordinator.index("${local.control_db_setup}")
+        < coordinator.index("${local.control_db_setup[each.key]}")
     )
 
 

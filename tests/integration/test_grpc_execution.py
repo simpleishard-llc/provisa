@@ -46,6 +46,7 @@ from provisa.grpc.server import (  # noqa: E402
     start_grpc_server,
 )
 from tests.role_state import with_surfaces  # noqa: E402
+from tests.bound_statements import handed  # noqa: E402
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -197,7 +198,7 @@ class TestGrpcServerStarts:
         state.contexts = {}
         state.rls_contexts = {}
         state.roles = {}
-        state.source_pools = MagicMock()
+        state.source_pools = handed(MagicMock())
         state.source_types = {}
         state.source_dialects = {}
         state.masking_rules = {}
@@ -245,7 +246,7 @@ class TestGrpcServerStarts:
         state.contexts = {}
         state.rls_contexts = {}
         state.roles = {}
-        state.source_pools = MagicMock()
+        state.source_pools = handed(MagicMock())
         state.source_types = {}
         state.source_dialects = {}
         state.masking_rules = {}
@@ -376,6 +377,7 @@ class TestGrpcQueryExecution:
             # REQ-2387: the source signs in as the source login, not the control plane's.
             user=source_login.USER,
             password=source_login.password(),
+            made_at=0,
         )
 
         # integration: mock-justified — AppState is not a docker-compose service.
@@ -677,7 +679,7 @@ class TestSecuredGrpcRequiresACredential:
         state.contexts = {}
         state.rls_contexts = {}
         state.roles = {}
-        state.source_pools = MagicMock()
+        state.source_pools = handed(MagicMock())
         state.source_types = {}
         state.source_dialects = {}
         state.masking_rules = {}

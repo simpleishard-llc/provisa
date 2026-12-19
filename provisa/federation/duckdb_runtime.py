@@ -59,6 +59,7 @@ from provisa.federation.duckdb_quoting import (
     secret_ddl,
     table_node,
 )
+from provisa.federation.execution_auth import before_kept
 from provisa.federation.file_locks import ReadersWriterGate, ReadHold
 from provisa.executor.drivers.duckdb_arrow import (
     LOSSLESS_ARROW,
@@ -1988,11 +1989,13 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         loop = asyncio.get_event_loop()
         # Read here, on the request's own context: run_in_executor does not carry the contextvar.
         deadline_s = request_deadline.remaining()
+        ask = before_kept()
 
         def _run() -> QueryResult:
             # Read gate: a held file paused under a query already bound to it returns zero rows
             # rather than failing (_CatalogGate).
             with self._catalog_gate.read():
+                ask()  # REQ-1914: a write waited for the gate, past which no attach moves
                 sql, params, live_http = self._prepared(statement, deadline_s=deadline_s)
                 # A PRIVATE cursor, never the shared connection: run() is dispatched to an executor
                 # thread, so two queries overlap routinely. A DuckDB connection holds ONE pending
@@ -2060,6 +2063,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         # The read gate is held until the stream drains, not just past execute(): the rows are pulled
         # from the cursor lazily, so the scan is still live and a rebuild mid-drain would empty it.
         with self._catalog_gate.read() as hold:
+            before_kept()()  # REQ-1914: a write waited for the gate, past which no attach moves
             duck_sql, params, live_http = self._prepared(
                 statement, deadline_s=request_deadline.remaining()
             )

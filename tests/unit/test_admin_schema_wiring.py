@@ -29,6 +29,7 @@ from strawberry.printer import print_schema
 
 from provisa.api.admin.schema_mutation import Mutation
 from provisa.api.admin.schema_query import Query
+from tests.bound_statements import handed
 
 
 def test_refresh_source_statistics_exposed_in_schema():
@@ -53,7 +54,7 @@ async def test_available_schemas_uses_engine_reachable_on_wrapped_engine(monkeyp
     reachable = SimpleNamespace(reachable=lambda source_type: False)
     fake_state = SimpleNamespace(
         source_types={"warehouse": "snowflake"},
-        source_pools=object(),
+        source_pools=handed(SimpleNamespace(has=lambda _source_id: False)),
         federation_engine=SimpleNamespace(engine=reachable),
     )
     fake_pool = SimpleNamespace(acquire=lambda: _FakeAcquire(object()))

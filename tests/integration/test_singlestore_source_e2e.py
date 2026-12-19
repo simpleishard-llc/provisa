@@ -87,6 +87,7 @@ async def pool():
         database=os.environ["SINGLESTORE_DATABASE"],
         user=args["user"],
         password=args["password"],
+        made_at=0,
     )
     try:
         yield p
@@ -102,6 +103,6 @@ async def test_singlestore_source_reads_through_pool(pool, table):
     statement = authored(
         f"SELECT id, name FROM {table} ORDER BY id", "singlestore", pool.bind_style(_SID)
     )
-    result = await pool.execute(_SID, statement)
+    result = await pool.now("a test").execute(_SID, statement)
     assert result.column_names == ["id", "name"]
     assert result.rows == [(1, "a"), (2, "b"), (3, "c")]

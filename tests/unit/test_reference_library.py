@@ -91,7 +91,9 @@ def test_plain_text_is_read_as_paragraphs():
     ("content", "media", "name", "says"),
     [
         (b"x", "application/zip", "a.zip", "does not read application/zip"),
-        (b"\xff\xfe\x00", extract.PLAIN, "a.txt", "is not utf-8 text"),
+        (b"\xff\xff\x00", extract.PLAIN, "a.txt", "is not utf-8 text"),
+        # A UTF-16 byte order mark names the encoding the rest is read in (REQ-2185).
+        (b"\xff\xfe\x00", extract.PLAIN, "a.txt", "is not utf-16 text"),
         (b"<html><body><script>x</script></body></html>", extract.HTML, "a.html", "holds no text"),
     ],
 )
@@ -105,8 +107,9 @@ def test_a_file_is_read_as_its_name_says_and_an_unknown_kind_is_refused():
     assert extract.media_type_of_name("spec.md") == extract.MARKDOWN
     assert extract.media_type_of_name("contract.PDF") == extract.PDF
     assert extract.media_type_of_name("standard.docx") == extract.WORD
-    with pytest.raises(extract.UnreadableDocument, match="'deck.pptx' is not a document"):
-        extract.media_type_of_name("deck.pptx")
+    assert extract.media_type_of_name("deck.pptx") == extract.POWERPOINT  # REQ-2389
+    with pytest.raises(extract.UnreadableDocument, match="'deck.key' is not a document"):
+        extract.media_type_of_name("deck.key")
 
 
 def test_a_response_is_read_as_its_content_type_says():
@@ -727,8 +730,8 @@ async def test_the_admin_api_refuses_by_name(api):
     both = await refused({**_upload("a.txt", b"x"), "url": "https://x/a", "domains": ["*"]})
     # REQ-2185 (amended 2026-12-18): a URL, a file or written Markdown, one of them.
     assert "a URL, a file or its Markdown, one of them" in str(both.detail)
-    unreadable = await refused(_upload("deck.pptx", b"x", domains=["*"]))
-    assert "'deck.pptx' is not a document" in str(unreadable.detail)
+    unreadable = await refused(_upload("deck.key", b"x", domains=["*"]))
+    assert "'deck.key' is not a document" in str(unreadable.detail)
     added = await _added(_upload("policy.html", POLICY, domains=["*"]))
     again = await refused(_upload("policy.html", POLICY, domains=["*"]))
     assert again.status_code == 409 and again.params == {"document_id": added["id"]}

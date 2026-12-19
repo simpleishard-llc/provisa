@@ -34,6 +34,7 @@ from provisa.compiler.directives import NO_CACHE_HINT
 from provisa.pgwire.governed_plan import PlanSlot
 from tests.unit.test_governed_sql_engine_internals import _state as gov_state
 from tests.role_state import RoleState
+from tests.bound_statements import handed
 
 _SQL = "SELECT o.id FROM sales.orders o"
 
@@ -711,7 +712,7 @@ def engine_pipeline(pipeline, monkeypatch):
     unlogged_reports()  # the worker's warm-up reads them before a statement does (REQ-2403)
     cqc.digest_held.cache_clear()  # no digest an earlier test's statement left
     pipeline.state.federation_engine = _Engine()
-    pipeline.state.source_pools = SimpleNamespace(source_ids=["pg"])
+    pipeline.state.source_pools = handed(SimpleNamespace(source_ids=["pg"]))
     pipeline.state.source_catalogs = {"pg": "pg"}
     parses = {"n": 0}
     real_parse = sqlglot.parser.Parser.parse

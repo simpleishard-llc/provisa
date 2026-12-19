@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 from provisa.openapi.servicenow import MAPPING_KEY, companion_id, companion_spec_path
 
 if TYPE_CHECKING:
-    from provisa.core.database import Connection
+    from provisa.core.database import Connection, Database
 
 
 def held(mapping: dict | None) -> dict:
@@ -82,7 +82,10 @@ async def sync_companion(conn: "Connection", source_id: str) -> None:
         conn, cid, {"type": "basic", "username": source.username, "password": source.password}
     )
     from provisa.api.app import state
+    from provisa.api.org_runtime import count_source_moves
 
+    assert state.model_db is not None, "the companion is saved in its org's model"
+    await count_source_moves(state, state.model_db)  # REQ-1914: before its document follows
     # Held by this process as every saved source is, so its operations are offered at once.
     state.source_types[cid] = SourceType.openapi.value
     _forget_spec(cid)
@@ -101,14 +104,30 @@ async def change_companion(conn: "Connection", source_id: str, **changes: Any) -
     await source_repo.upsert(
         conn, source_repo.source_from_row(existing).model_copy(update={"mapping": mapping})
     )
+    from provisa.api.app import state
+    from provisa.api.org_runtime import count_source_moves
+
+    assert state.model_db is not None, "the companion is saved in its org's model"
+    await count_source_moves(state, state.model_db)  # REQ-1914: before its document follows
     _forget_spec(cid)
+
+
+async def _change(pool: "Database", source_id: str, **changes: Any) -> None:
+    """:func:`change_companion`, stored and followed to its end."""
+    from provisa.api.org_runtime import saved_to_its_end
+
+    async def _save() -> None:
+        async with pool.acquire() as conn:
+            await change_companion(conn, source_id, **changes)
+
+    await saved_to_its_end(_save())
 
 
 def _forget_spec(cid: str) -> None:
     """Drop the companion's document from this process, so its next use assembles it afresh."""
     from provisa.api.app import state
 
-    getattr(state, "openapi_specs", {}).pop(cid, None)
+    state.openapi_specs.drop(cid)
 
 
 # -- what the ServiceNow page's APIs section reads and changes ----------------------------------
@@ -164,8 +183,7 @@ async def set_api(source_id: str, namespace: str, name: str, added: bool) -> Non
         [{"namespace": namespace, "name": name, "version": "latest"}] if added else []
     )
     pool = await _get_pool()
-    async with pool.acquire() as conn:
-        await change_companion(conn, source_id, apis=wanted)
+    await _change(pool, source_id, apis=wanted)
 
 
 async def set_import_set(source_id: str, table_name: str, staging: str, added: bool) -> None:
@@ -198,5 +216,4 @@ async def set_import_set(source_id: str, table_name: str, staging: str, added: b
             {"staging": staging, "table": table_name, "columns": [list(c) for c in columns]}
         ]
     pool = await _get_pool()
-    async with pool.acquire() as conn:
-        await change_companion(conn, source_id, import_sets=wanted)
+    await _change(pool, source_id, import_sets=wanted)

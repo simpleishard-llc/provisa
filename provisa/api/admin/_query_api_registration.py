@@ -541,7 +541,9 @@ async def persist_query_api_registration(
             )
     if not isinstance(getattr(state, "api_sources", None), dict):
         state.api_sources = {}
-    state.api_sources[api_source.id] = api_source
+    # REQ-1914: what the model in force reads the source's other tables by stays until the model
+    # read with this table is.
+    state.api_sources.setdefault(api_source.id, api_source)
     from provisa.api_source.endpoints import put_endpoint
 
     put_endpoint(state, endpoint)
@@ -581,6 +583,8 @@ async def _persist_quickbooks_table(conn: "Connection", model: "Table") -> "Muta
         )
     if not isinstance(getattr(state, "api_sources", None), dict):
         state.api_sources = {}
-    state.api_sources[api_source.id] = api_source
+    # REQ-1914: what the model in force reads the source's other tables by stays until the model
+    # read with this table is.
+    state.api_sources.setdefault(api_source.id, api_source)
     put_endpoint(state, endpoint)
     return None

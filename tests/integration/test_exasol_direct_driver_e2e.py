@@ -105,8 +105,9 @@ async def test_exasol_bulk_load_is_whole_or_not_at_all() -> None:  # REQ-586
         _USER,
         _PASSWORD,
         extra={"tls_fingerprint": _served_fingerprint(_HOST, _PORT)},
+        made_at=0,
     )
-    driver = pool.get("exa")
+    driver = pool.now("a test").get("exa")
     try:
         await driver.execute(_exa(f"CREATE SCHEMA IF NOT EXISTS {_SCHEMA}"))
         await driver.execute(

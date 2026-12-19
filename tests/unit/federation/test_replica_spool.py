@@ -38,6 +38,7 @@ from provisa.federation.replica_spool import (
     SpooledDocumentSource,
     sweep,
 )
+from tests.bound_statements import remote_state
 
 
 @pytest.fixture(autouse=True)
@@ -166,7 +167,7 @@ def _graphql():
         }
     }
     reader = sl.make_graphql_remote_loader(
-        registrations, max_rows=500, page_size=100
+        remote_state(graphql_remote_sources=registrations), max_rows=500, page_size=100
     ).replica_source(
         SimpleNamespace(id="g"),
         _table("orders", ("id", "name")),

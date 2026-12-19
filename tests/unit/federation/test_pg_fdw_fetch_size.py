@@ -28,6 +28,7 @@ from provisa.api.admin import settings_catalog_router as catalog
 from provisa.api.errors import ApiError
 from provisa.core import deployment_settings, settings_registry
 from provisa.core.settings_registry import SettingInvalid
+from provisa.federation.file_locks import ReadersWriterGate
 from provisa.federation.pg_runtime import PgFederationRuntime
 from tests.role_state import RoleState
 
@@ -90,6 +91,7 @@ def _runtime(cur: _Cur) -> PgFederationRuntime:
     rt._con = types.SimpleNamespace(cursor=lambda: cur)  # type: ignore[assignment]
     rt._servers = {}
     rt._region_imports = {}
+    rt._attach_gate = ReadersWriterGate()  # as __init__ sets it
     rt.ensure_materialize_attached = lambda: "engine"  # type: ignore[method-assign]
     return rt
 

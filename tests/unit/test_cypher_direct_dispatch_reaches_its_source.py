@@ -29,6 +29,7 @@ import pytest
 from tests.helpers import RendersTrees, stand_in_plan
 from tests.sql_text import entry_statement
 from tests.unit.test_governed_sql_engine_internals import _state as gov_state
+from tests.bound_statements import Handed
 
 pytestmark = pytest.mark.asyncio
 
@@ -62,7 +63,7 @@ class _ControlPlane:
         yield _Conn()
 
 
-class _NoPools:
+class _NoPools(Handed):
     """Connections this node holds: none."""
 
     source_ids: tuple[str, ...] = ()

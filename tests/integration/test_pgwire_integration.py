@@ -53,6 +53,7 @@ from tests.pgwire_describe_parity import describes_as
 from provisa.pgwire.server import ProvisaConnection, ProvisaServer
 from tests.integration.conftest import no_replica_routes
 from tests.helpers import serve_surfaces
+from tests.bound_statements import handed
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -143,7 +144,7 @@ def _make_mock_state(role: str = "admin", provider: str = "simple") -> MagicMock
     state.masking_rules = {}
     state.source_types = {}
     state.source_dialects = {}
-    state.source_pools = MagicMock()
+    state.source_pools = handed(MagicMock())
     state.server_limits = {}
     state.engine_conn = None
     # REQ-2403: governance is kept in the org's plan store, under its schema generation. Left to
@@ -1140,7 +1141,7 @@ class TestPgwireCopyFrom:
             await asyncio.to_thread(self._copy, port, ["5\teast", "6\twest"])
         written.assert_awaited_once()
         assert written.await_args is not None
-        source_id, schema, table, columns, rows = written.await_args.args
+        source_id, schema, table, columns, rows, _versions = written.await_args.args
         assert (source_id, schema, table, columns) == ("pg", "public", "orders", ["id", "region"])
         assert [list(r) for r in rows] == [["5", "east"], ["6", "west"]]
 

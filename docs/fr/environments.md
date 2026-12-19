@@ -167,6 +167,8 @@ Vous pouvez aussi modifier le modèle pendant que le serveur tourne, dans l'inte
 
 Chaque worker de chaque instance a la modification dans l'intervalle de propagation, 2 secondes par défaut. Une requête déjà en cours quand la modification arrive peut se terminer sous le modèle avec lequel elle a commencé.
 
+Une modification de la connexion d'une source attend chaque worker. La nouvelle adresse est lue dès que chaque worker a cessé de répondre depuis l'ancienne, ce qui prend environ une seconde. Un worker qui a planté ne peut pas le signaler : une modification faite dans les 90 secondes qui suivent le plantage attend ce qu'il en reste, quel que soit le nombre de nouvelles tentatives, et une modification ultérieure n'attend rien. Un worker qui ne peut pas joindre le plan de contrôle refuse les lectures fédérées au bout de 80 à 90 secondes, jusqu'à ce qu'il le puisse, de sorte qu'un basculement du plan de contrôle d'environ une minute ne refuse rien.
+
 Pour garantir qu'une modification s'applique partout, redémarrez. Faites-le toujours après avoir restreint un rôle ou ses filtres de lignes. Retirer une attribution, une adhésion, un compte ou un jeton ne demande pas de redémarrage : cela s'applique [dans les 5 secondes](security.md#when-a-change-takes-hold).
 
 Réglez l'intervalle sur la page Paramètres du déploiement, sous Concurrence, avec **Intervalle de rechargement des paramètres**. Le fichier de configuration le prend sous `server.config_reload_interval` :

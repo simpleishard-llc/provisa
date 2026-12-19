@@ -83,18 +83,19 @@ def _outputs(columns: list[dict]) -> list[Any]:
 
 async def read(state: Any, table: dict, given: dict | None) -> Any:
     """Run ``table``'s search with the arguments ``given`` and return its checked rows."""
+    from provisa.api.org_runtime import sources_of
     from provisa.elasticsearch.fetch import ESConnection
-    from provisa.federation.registry_view import registered_sources
+    from provisa.federation.registry_view import registered_source
     from provisa.mongodb.pipeline_rows import project
     from provisa.mongodb.pipeline_table import PipelineRead, landed_columns
 
     name = table["table_name"]
     values = _arguments(table, given)
     outputs = _outputs(table["columns"])
-    found = [s for s in await registered_sources(state) if s.id == table["source_id"]]
-    if not found:
+    source = await registered_source(state, table["source_id"], sources_of(state))
+    if source is None:
         raise ValueError(f"Table {name!r}: its source {table['source_id']!r} is not registered")
-    conn = ESConnection.from_source(found[0])
+    conn = ESConnection.from_source(source)
 
     def _run() -> list[dict]:
         return [

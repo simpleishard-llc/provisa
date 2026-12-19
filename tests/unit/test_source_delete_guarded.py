@@ -42,6 +42,7 @@ from provisa.core.schema_org import (
     tracked_functions,
 )
 from tests.unit.gate_identity import serve_every_column
+from tests.bound_statements import held_remote
 
 
 @pytest.fixture(autouse=True)
@@ -174,7 +175,7 @@ def served(plane, monkeypatch) -> dict[str, list]:
     monkeypatch.setattr(
         schema_mutation, "_drop_source_on_engine", lambda _state, sid: seen["dropped"].append(sid)
     )
-    monkeypatch.setattr(appmod.state, "graphql_remote_sources", {}, raising=False)
+    monkeypatch.setattr(appmod.state, "graphql_remote_sources", held_remote({}), raising=False)
     monkeypatch.setattr(appmod.state, "source_catalogs", {}, raising=False)
     return seen
 

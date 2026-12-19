@@ -29,7 +29,7 @@ from provisa.transpiler.bind_style import BindStyle, BoundStatement
 from provisa.transpiler.catalog_writers import UNLOWERED
 
 if TYPE_CHECKING:
-    from provisa.executor.pool import SourcePool
+    from provisa.executor.pool import SourceHandles
 
 
 def catalog_statement(
@@ -52,7 +52,7 @@ def catalog_statement(
 
 
 def catalog_read(
-    pool: SourcePool,
+    pool: SourceHandles,
     source_id: str,
     pg_sql: str | exp.Expr,
     values: Sequence[object] = (),  # object-ok: the statement's bound values

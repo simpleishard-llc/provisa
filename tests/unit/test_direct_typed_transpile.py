@@ -32,6 +32,7 @@ from provisa.federation.typed_transpile import direct_column_types, source_colum
 from provisa.pgwire import _pipeline, governed_plan
 from provisa.transpiler.router import Route, RouteDecision
 from tests.unit.test_governed_sql_engine_internals import _state as gov_state
+from tests.bound_statements import handed
 
 _REGISTERED = {"id": "integer", "qty": "integer", "s": "smallint", "price": "numeric(10,2)"}
 _SQL = 'SELECT "o"."qty" / "o"."s", CAST("o"."id" AS BIGINT) FROM "sales"."orders" AS "o"'
@@ -59,8 +60,10 @@ def _registered_state(source_type: str) -> Any:
     state.source_types = {"pg": "jdbc" if source_type == "db2" else source_type}
     state.source_dialects = {"pg": source_type}
     state.source_catalogs = {"pg": "pg"}
-    state.source_pools = SimpleNamespace(
-        source_ids=["pg"], has=lambda sid: sid == "pg", vector_capability=lambda sid: None
+    state.source_pools = handed(
+        SimpleNamespace(
+            source_ids=["pg"], has=lambda sid: sid == "pg", vector_capability=lambda sid: None
+        )
     )
     state.response_cache_store = NoopCacheStore()
     state.settings_overrides = {}

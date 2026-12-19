@@ -141,6 +141,7 @@
       "unknown_command": "未知命令 '{{name}}'",
       "write_not_admitted": "角色 '{{role}}' 不能执行此写入：写入需要写入权限、对所写每一列的写入权限，以及该角色的行过滤器允许的行。",
       "write_not_supported": "'{{table}}' 不接受 {{operation}}：其数据源无法执行",
+      "sources_unconfirmed": "服务器无法向其控制平面确认源仍与其所知一致：请稍后重试",
       "source_being_rebuilt": "源 '{{source}}' 已更改，正在据此重建模型：请稍后重试",
       "source_unbound": "源 '{{source}}' 在环境 '{{env}}' 中没有连接：请绑定它，或从父环境重新复制",
       "system_catalog_unavailable": "引擎的目录 '{{catalog}}' 正在注册。请稍后重试。",
@@ -171,10 +172,10 @@
       "parameter_not_written": "关系 {{relationship}} 通过参数 {{parameter}} 连接,语句将该参数绑定到一个值,从不写入它。写入操作不会创建 {{relationship}}。",
       "table_is_withdrawn": "{{table}} 已撤下：在恢复之前不在生产中",
       "view_awaits_rule_rebuild": "由于其输入的行规则发生变更，视图 {{view}} 正在重新构建。该构建发布后，此角色即可读取它。",
-      "view_being_rebuilt": "视图 {{view}} 正在重新构建：自其行构建以来，该视图或其读取的视图已被重新定义。重新构建完成后即可读取。",
       "parameter_required": "表 '{{table}}' 需要参数 {{parameters}}：为每个参数提供一个值（在 SQL 中是对其列的 WHERE 条件，在 GraphQL 中是一个参数）。",
       "parameter_wrong_type": "参数 {{parameter}} 接受 {{type}} 类型的值；'{{value}}' 不是该类型。",
-      "statement_failed": "语句在服务器内失败（{{kind}}）：{{error}}"
+      "statement_failed": "语句在服务器内失败（{{kind}}）：{{error}}",
+      "view_being_rebuilt": "视图 {{view}} 正在重新构建：自其行构建以来，该视图或其读取的视图已被重新定义。重新构建完成后即可读取。"
     },
     "discovery": {
       "adapter_missing_discover_schema": "'{{source_type}}' 的适配器未实现 discover_schema",
@@ -268,9 +269,9 @@
     "ingest": {
       "engine_unavailable": "摄取数据源 '{{source_id}}' 没有可用引擎",
       "invalid_json": "请求正文必须是有效的 JSON",
-      "item_not_object": "请求中的第 {{position}} 项不是 JSON 对象；未保存任何事件",
       "source_not_found": "未找到摄取数据源 '{{source_id}}'",
-      "table_not_found": "数据源 '{{source_id}}' 中未找到摄取表 '{{table}}'"
+      "table_not_found": "数据源 '{{source_id}}' 中未找到摄取表 '{{table}}'",
+      "item_not_object": "请求中的第 {{position}} 项不是 JSON 对象；未保存任何事件"
     },
     "invites": {
       "config_not_loaded": "服务器配置未加载",
@@ -600,9 +601,9 @@
       "column_request_approved": "已在 {{domain}} 中授予 {{roles}} 读取权限",
       "relationship_same_entity_unpaired": "关系 '{{relationship}}' 不能标记为同一实体：列按顺序配对，而 {{source}} 的 {{source_columns}} 与 {{target}} 的 {{target_columns}} 列数不同",
       "declared_size_missing": "列“{{column}}”：声明其大小需要带有精度和小数位数的数值类型",
-      "source_setting_null": "{{setting}} 不能为 null：省略它即可保留数据源的现有值",
       "registration_tag": "列 {{column}}：注册时只能为列添加 natural_language 和 nl_timestamp。请先注册该表，再为其添加“{{tag}}”。",
       "tags_at_registration": "列 {{column}}：标签在注册表时添加。对于已注册的表，请直接添加或移除该标签。",
+      "source_setting_null": "{{setting}} 不能为 null：省略它即可保留数据源的现有值",
       "name_reserved_prefix": "名称 '{{table}}' 为保留名称：以 _provisa_ 开头的名称归 Provisa 专用。请使用其他名称。",
       "source_column_reserved_prefix": "名称 '{{table}}' 为保留名称：以 _provisa_ 开头的名称归 Provisa 专用。要注册该名称的源列，请为该列设置别名。"
     },
@@ -1140,7 +1141,9 @@
     "reference_library": {
       "collection_in_use": "文件夹或存储库 {{collection}} 正被 {{names}} 使用",
       "collection_not_found": "参考库中没有文件夹或存储库 {{collection}}",
-      "scan_running": "{{title}} 正在扫描；请在该扫描结束后重新扫描"
+      "scan_running": "{{title}} 正在扫描；请在该扫描结束后重新扫描",
+      "read_only": "此文档不在此处编辑：{{reason}}",
+      "source_changed": "{{address}} 自打开编辑以来已在源头被更改；未被覆盖：请重新打开以编辑其当前内容"
     }
   }
 }

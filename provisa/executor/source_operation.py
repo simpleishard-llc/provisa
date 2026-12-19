@@ -38,12 +38,16 @@ import json
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from provisa.api.errors import ApiError
+from provisa.api.org_runtime import refuse_moved, sources_of
 from provisa.core.ir_types import bytea_hex
+
+if TYPE_CHECKING:
+    from provisa.executor.pool import SourceHandles
 
 # The schema name a source's operations are registered under, per source type.
 OPERATION_SCHEMA = {
@@ -104,8 +108,8 @@ def _source_type(state, source_id: str) -> str:
 _COMMANDS: dict[str, tuple[dict, dict[str, Any], list[Any]]] = {}
 
 
-def _read_spec(state, source_id: str) -> tuple[dict, dict[str, Any], list[Any]]:
-    spec = state.openapi_specs[source_id]["spec"]
+def _read_spec(spec: dict, source_id: str) -> tuple[dict, dict[str, Any], list[Any]]:
+    """``spec``, ``source_id``'s, with its commands by operation and its queries."""
     held = _COMMANDS.get(source_id)
     if held is None or held[0] is not spec:
         from provisa.openapi.mapper import parse_spec
@@ -115,8 +119,13 @@ def _read_spec(state, source_id: str) -> tuple[dict, dict[str, Any], list[Any]]:
     return held
 
 
+def _offered_spec(state, source_id: str) -> dict:
+    """The spec of ``source_id`` as this process holds it, for what it offers: nothing is called."""
+    return state.openapi_specs[source_id]["spec"]
+
+
 def _commands(state, source_id: str) -> dict[str, Any]:
-    return _read_spec(state, source_id)[1]
+    return _read_spec(_offered_spec(state, source_id), source_id)[1]
 
 
 # An OpenAPI parameter's type as a function's argument type.
@@ -132,7 +141,7 @@ def _openapi_reads(state, source_id: str) -> list[Operation]:
     """REQ-1986: each GET that answers rows and requires a parameter, as the function returning
     the rows of its table (named by its operation id)."""
     found = []
-    for q in _read_spec(state, source_id)[2]:
+    for q in _read_spec(_offered_spec(state, source_id), source_id)[2]:
         params = [*q.path_params, *q.query_params]
         if q.columns_declared or not any(p["required"] for p in params):
             continue
@@ -245,6 +254,11 @@ def _grpc_operations(state, source_id: str) -> list[Operation] | None:
     ]
 
 
+def _handles(state) -> SourceHandles:
+    """The sources as the model this work is governed by was read with them (REQ-1914)."""
+    return state.source_pools.of(sources_of(state))
+
+
 async def _snowflake_operations(state, source_id: str, schema_name: str) -> list[Operation] | None:
     """REQ-2230: what can be run on the Dynamic Tables and Tasks of ``schema_name``; None when the
     source is not connected."""
@@ -254,7 +268,7 @@ async def _snowflake_operations(state, source_id: str, schema_name: str) -> list
 
     return [
         Operation(name=name, comment=statement, arguments=())
-        for name, statement in await operations(state.source_pools, source_id, schema_name)
+        for name, statement in await operations(_handles(state), source_id, schema_name)
     ]
 
 
@@ -276,9 +290,7 @@ async def _spark_operations(state, source_id: str, schema_name: str) -> list[Ope
         return None
     from provisa.executor.spark_objects import runnables
 
-    return [
-        _spark_operation(r) for r in await runnables(state.source_pools, source_id, schema_name)
-    ]
+    return [_spark_operation(r) for r in await runnables(_handles(state), source_id, schema_name)]
 
 
 async def _dbt_operations(state, source_id: str) -> list[Operation] | None:  # REQ-2228
@@ -313,7 +325,7 @@ async def plain_lists(state, source_id: str) -> list[PlainList]:
     if source_type == "openapi" and source_id in (getattr(state, "openapi_specs", None) or {}):
         return [
             PlainList(q.operation_id, q.returns_type)
-            for q in _read_spec(state, source_id)[2]
+            for q in _read_spec(_offered_spec(state, source_id), source_id)[2]
             if not any(p["required"] for p in [*q.path_params, *q.query_params])
         ]
     if source_type == "graphql_remote":
@@ -363,7 +375,7 @@ async def offered_operation(
         from provisa.executor.spark_objects import runnable_named
 
         assert schema_name is not None  # a Spark source's commands are registered under one
-        named = await runnable_named(state.source_pools, source_id, schema_name, name)
+        named = await runnable_named(_handles(state), source_id, schema_name, name)
         offered = [] if named is None else [_spark_operation(named)]
     else:
         offered = await offered_operations(state, source_id, schema_name)
@@ -482,7 +494,10 @@ async def _call_openapi(state, source_id: str, operation: str, args: dict) -> li
     # The address and the credential are the source's stored ones, which its tables are read
     # with too (api_source.loader): a restarted process calls with them as the first did.
     source = state.api_sources[source_id]
-    mutation = _commands(state, source_id)[operation]
+    # REQ-1914: an operation that names a server of its own is called there; its spec is taken for
+    # the version of the model this call is governed by, as the source's address is.
+    spec = state.openapi_specs.of(sources_of(state)).get(source_id)["spec"]
+    mutation = _read_spec(spec, source_id)[1][operation]
     given = dict(args)
     path = _PATH_PARAM.sub(lambda m: str(given.pop(m.group(1))), mutation.path)
     body = given.pop(BODY_ARGUMENT, None)
@@ -566,9 +581,11 @@ def mutation_document(schema: dict, operation: str, given: list[str]) -> str:
 async def _call_graphql(state, source_id: str, operation: str, args: dict) -> list[dict]:
     from provisa.graphql_remote.introspect import _build_headers
 
-    reg = state.graphql_remote_sources[source_id]
     schema = await _graphql_schema(state, source_id)
     assert schema is not None  # the operation was found in it
+    # REQ-1914: taken for the version of the model this call is governed by, after its schema
+    # was read: it may have moved meanwhile.
+    reg = state.graphql_remote_sources.of(sources_of(state)).get(source_id)
     document = mutation_document(schema, operation, list(args))
     headers = {"Content-Type": "application/json", **_build_headers(reg.get("auth"))}
     async with httpx.AsyncClient(timeout=30.0) as client:
@@ -586,7 +603,8 @@ async def _call_graphql(state, source_id: str, operation: str, args: dict) -> li
 async def _call_grpc(state, source_id: str, operation: str, args: dict) -> list[dict]:
     from provisa.grpc_remote.executor import MutationRefused, call_mutation, channel_for
 
-    reg = state.grpc_remote_sources[source_id]
+    # REQ-1914: taken for the version of the model this call is governed by.
+    reg = state.grpc_remote_sources.of(sources_of(state)).get(source_id)
     mutation = next(m for m in reg["mutations"] if grpc_operation_name(m) == operation)
     try:
         answer = await call_mutation(
@@ -609,9 +627,10 @@ async def _call_spark(
     from provisa.executor.spark_objects import run, runnable_named
 
     assert schema_name is not None  # a Spark source's commands are registered under one
-    runnable = await runnable_named(state.source_pools, source_id, schema_name, operation)
+    runnable = await runnable_named(_handles(state), source_id, schema_name, operation)
     if runnable is None:
         raise _not_offered(source_id, operation)
+    refuse_moved(state, [source_id])  # REQ-1914: it may have moved while its catalog was read
     return await run(state, source_id, schema_name, runnable, args)
 
 
@@ -623,11 +642,12 @@ async def call_operation(
     if source_type == "spark" and state.source_pools.has(source_id):  # REQ-2275
         return await _call_spark(state, source_id, operation, args, schema_name)
     await offered_operation(state, source_id, operation, schema_name)
+    refuse_moved(state, [source_id])  # REQ-1914: it may have moved while its offer was read
     if source_type == "snowflake":  # REQ-2230: on the source's own connection, its credential
         from provisa.executor.snowflake_objects import run
 
         assert schema_name is not None  # the operation was offered in it
-        return await run(state.source_pools, source_id, schema_name, operation)
+        return await run(_handles(state), source_id, schema_name, operation)
     if source_type == "openapi":
         return await _call_openapi(state, source_id, operation, args)
     if source_type == "graphql_remote":

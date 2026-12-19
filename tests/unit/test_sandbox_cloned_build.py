@@ -22,11 +22,29 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 
 import pytest
 
 from provisa.api import startup_seed
+from provisa.api.org_runtime import OrgRuntime
+from provisa.executor.pool import RemoteEntries
+
+
+def _holds_registrations(runtime: SimpleNamespace) -> None:
+    """REQ-1914: ``runtime``, a stand-in ``OrgRuntime``, holds remote registrations as one does,
+    and hands them to a cloned environment as one does."""
+    for copied in ("api_sources", "api_endpoints"):  # the env takes copies of PROD's
+        if getattr(runtime, copied, None) is None:
+            setattr(runtime, copied, {})
+    if not hasattr(runtime, "source_versions_now"):
+        runtime.source_versions_now = {}
+    for kind in ("graphql_remote_sources", "openapi_specs", "grpc_remote_sources"):
+        if not isinstance(getattr(runtime, kind, None), RemoteEntries):
+            setattr(runtime, kind, RemoteEntries())
+    for method in ("registrations", "registrations_behind", "take_registrations_of"):
+        setattr(runtime, method, MethodType(getattr(OrgRuntime, method), runtime))
+
 
 _ROW_STEPS = (
     "_seed_tag_param_values",
@@ -285,26 +303,66 @@ class _Row:
 _ENV_STAMPS = {"model": 41, "build": 42, "settings": 7}
 
 
+def _watched_alone(rt: SimpleNamespace):
+    """``OrgRuntime.watch_sources`` of a worker with no other beside it (conftest)."""
+    from provisa.core import source_watch
+
+    return lambda db: source_watch.watch(rt, db)
+
+
+def _version_read(stmt, in_service: list[_Row]) -> SimpleNamespace | None:
+    """What ``source_version.read_on`` is answered: each of ``in_service`` at no version, at the
+    environment's own ``model`` stamp. None for any other statement."""
+    sql = str(stmt)
+    if "FROM config_stamp" in sql:
+        return SimpleNamespace(scalar_one=lambda: _ENV_STAMPS["model"])
+    if "object_versions" not in sql:
+        return None
+    where = str(stmt.whereclause)
+    assert "sources.retired" in where, f"a read of every sources row, retired ones included: {sql}"
+    rows = [(r._mapping["id"], r._mapping.get("binding"), None, None) for r in in_service]
+    return SimpleNamespace(fetchall=lambda: rows)
+
+
+def _publishes(rt: SimpleNamespace):
+    """``OrgRuntime.publish_source_rows`` on a stand-in."""
+
+    def _publish(rows: dict, read_at: int) -> None:
+        rt.runtime_sources, rt.runtime_sources_at = rows, read_at
+
+    return _publish
+
+
 async def _stamp_rows(sql: str) -> list[dict]:
-    """The rows config_stamp.read gets from an environment's schema: its own stamps."""
+    """The rows config_stamp.read gets from an environment's schema: its own stamps. Its API
+    registrations, which the env compares with PROD's (REQ-1895), are none."""
+    if "FROM api_sources" in sql or "FROM api_endpoints" in sql:
+        return []
     assert sql == "SELECT kind, stamp FROM config_stamp", sql
     return [{"kind": kind, "stamp": stamp} for kind, stamp in _ENV_STAMPS.items()]
 
 
 class _ConnClone:
     """DB double for _install_cloned_env_schema: answers the read of the sources in service
-    (SELECT sources WHERE NOT retired, REQ-2248), SELECT … WHERE binding=SYNTHETIC, and the read
-    of the env's own stamps (config_stamp.read)."""
+    (SELECT sources WHERE NOT retired, REQ-2248), that of their versions (REQ-1914), SELECT …
+    WHERE binding=SYNTHETIC, and the read of the env's own stamps (config_stamp.read)."""
 
-    def __init__(self, source_rows: list[_Row]) -> None:
+    def __init__(self, source_rows: list[_Row], api_rows: list[dict] | None = None) -> None:
         self._rows = source_rows
+        self._api_rows = api_rows or []
 
     async def fetch(self, sql: str) -> list[dict]:
+        if "FROM api_sources" in sql:  # the env's own API registrations (REQ-1895)
+            return self._api_rows
         return await _stamp_rows(sql)
 
     async def execute_core(self, stmt):
-        # Both queries in _install_cloned_env_schema read from the sources table.
-        # Distinguish by the column each one's WHERE clause names.
+        # Every query in _install_cloned_env_schema but the stamp's reads the sources table.
+        # The versions' names the table that holds them; the others differ in the column each
+        # one's WHERE clause names.
+        versions = _version_read(stmt, [r for r in self._rows if not r._mapping.get("retired")])
+        if versions is not None:
+            return versions
         if "sources.retired" in str(stmt.whereclause):
             from provisa.core.schema_org import sources
 
@@ -330,12 +388,13 @@ class _ConnClone:
 
 
 class _DbClone:
-    def __init__(self, rows: list[_Row]) -> None:
+    def __init__(self, rows: list[_Row], api_rows: list[dict] | None = None) -> None:
         self._rows = rows
+        self._api_rows = api_rows
 
     @asynccontextmanager
     async def acquire(self):
-        yield _ConnClone(self._rows)
+        yield _ConnClone(self._rows, self._api_rows)
 
 
 #: Every field of an env runtime derived from its sources' bindings: what a full build sets from
@@ -368,6 +427,8 @@ def _run_install_cloned(
     source_rows: list[_Row],
     install_surfaces=lambda rt, surfs: None,
     prod_source_rows: dict | None = None,
+    env_api_rows: list[dict] | None = None,
+    prod_api_sources: dict | None = None,
 ) -> SimpleNamespace:
     """Run _install_cloned_env_schema with minimal mocks; return _rt after the call.
 
@@ -381,8 +442,15 @@ def _run_install_cloned(
     # the assert / async with calls need model_db on it directly (the property getter follows
     # the patched _active_runtime, not the deployment runtime the monkeypatch setter wrote to).
     _rt = SimpleNamespace(
-        env="synthetic", model_db=_DbClone(source_rows), full_builds=[], data_mode=None
+        env="synthetic",
+        model_db=_DbClone(source_rows, env_api_rows),
+        full_builds=[],
+        data_mode=None,
+        source_pools=SimpleNamespace(behind=lambda _versions: set()),
     )
+    _rt.watch_sources = _watched_alone(_rt)
+    _rt.publish_source_rows = _publishes(_rt)
+    _holds_registrations(_rt)
     # prod_rt supplies the PROD-compiled state; keep it simple.
     prod_rt = SimpleNamespace(
         surfaces={},
@@ -418,6 +486,7 @@ def _run_install_cloned(
         mv_registry=None,
         bitemporal_view_reads=None,
         stored_view_reads=None,
+        stored_inputs=frozenset(),
         owned_view_reads=set(),
         class_tables=None,
         refused_classes=None,
@@ -438,8 +507,8 @@ def _run_install_cloned(
         replica_routes=None,
         metrics=None,
         schema_build_cache=None,
-        api_sources=None,
-        api_endpoints=None,
+        api_sources=prod_api_sources or {},
+        api_endpoints={},
         approval_hook=None,
         approval_hook_config=None,
         table_approval_hooks=None,
@@ -447,9 +516,9 @@ def _run_install_cloned(
         pg_enum_types=None,
         pg_source_enums=None,
         pg_enums_by_source=None,
-        graphql_remote_sources=None,
-        openapi_specs=None,
-        grpc_remote_sources=None,
+        graphql_remote_sources=RemoteEntries(),
+        openapi_specs=RemoteEntries(),
+        grpc_remote_sources=RemoteEntries(),
         ingest_engines=None,
         ingest_tables=None,
         websocket_sources=None,
@@ -466,6 +535,7 @@ def _run_install_cloned(
         model_stamp="ms1",
     )
     prod_rt.model = prod_rt  # the stand-in holds its model's parts itself
+    _holds_registrations(prod_rt)
 
     class _SchemaVersionGuard:
         def __enter__(self):
@@ -653,6 +723,29 @@ def test_a_cloned_env_with_a_source_on_another_database_is_built_in_full(monkeyp
     assert _run(UNBOUND, "", "db2") == [], "an unbound source reaches no database"
 
 
+def test_a_cloned_env_whose_api_row_is_not_prods_is_built_in_full(monkeypatch):
+    """REQ-1895: the env takes PROD's API registrations as its own only while its own
+    ``api_sources`` rows call the same place: another base URL is built in full."""
+    from provisa.api_source.models import ApiSource, ApiSourceType
+
+    def _run(env_url: str) -> list[bool]:
+        row = {"id": "petstore", "type": "openapi", "base_url": env_url, "spec_url": None}
+        row |= {"auth": None, "spec_path": None, "source_mapping": None}
+        row |= {"source_username": None, "source_password": None}
+        prods = {
+            "petstore": ApiSource(
+                id="petstore", type=ApiSourceType("openapi"), base_url="https://prod.example"
+            )
+        }
+        sources = [_Row(id="petstore", binding="own")]
+        return _run_install_cloned(
+            monkeypatch, sources, env_api_rows=[row], prod_api_sources=prods
+        ).full_builds
+
+    assert _run("https://prod.example") == []
+    assert _run("https://env.example") == [False]
+
+
 def test_a_cloned_env_reads_its_registry_before_its_first_request(monkeypatch, registry_reads):
     from provisa.api import app
 
@@ -755,6 +848,7 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
         mv_registry=None,
         bitemporal_view_reads=None,
         stored_view_reads=None,
+        stored_inputs=frozenset(),
         owned_view_reads=set(),
         class_tables=None,
         refused_classes=None,
@@ -775,8 +869,8 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
         replica_routes=prod_routes,
         metrics=None,
         schema_build_cache=None,
-        api_sources=None,
-        api_endpoints=None,
+        api_sources={},
+        api_endpoints={},
         approval_hook=None,
         approval_hook_config=None,
         table_approval_hooks=None,
@@ -784,9 +878,9 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
         pg_enum_types=None,
         pg_source_enums=None,
         pg_enums_by_source=None,
-        graphql_remote_sources=None,
-        openapi_specs=None,
-        grpc_remote_sources=None,
+        graphql_remote_sources=RemoteEntries(),
+        openapi_specs=RemoteEntries(),
+        grpc_remote_sources=RemoteEntries(),
         ingest_engines=None,
         ingest_tables=None,
         websocket_sources=None,
@@ -803,9 +897,19 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
         model_stamp="ms2",
     )
     prod_rt.model = prod_rt  # the stand-in holds its model's parts itself
+    _holds_registrations(prod_rt)
 
     db = _DbClone([_Row(id="zoo-db", binding="own")])
-    _rt = SimpleNamespace(env="dev", model_db=db, schema_version=0, data_mode=None)
+    _rt = SimpleNamespace(
+        env="dev",
+        model_db=db,
+        schema_version=0,
+        data_mode=None,
+        source_pools=SimpleNamespace(behind=lambda _versions: set()),
+    )
+    _rt.watch_sources = _watched_alone(_rt)
+    _rt.publish_source_rows = _publishes(_rt)
+    _holds_registrations(_rt)
 
     class _Guard:
         def __enter__(self) -> "_Guard":
@@ -871,6 +975,7 @@ def test_cloned_env_schema_copies_source_catalogs_from_prod(monkeypatch):
         "mv_registry",
         "bitemporal_view_reads",
         "stored_view_reads",
+        "stored_inputs",
         "owned_view_reads",
         "class_tables",
         "refused_classes",
@@ -919,8 +1024,7 @@ def test_cloned_env_schema_copies_source_catalogs_from_prod(monkeypatch):
 
     class _MockConn:
         async def execute_core(self, stmt):
-            del stmt
-            return SimpleNamespace(fetchall=lambda: [])
+            return _version_read(stmt, []) or SimpleNamespace(fetchall=lambda: [])
 
         async def fetch(self, sql: str) -> list[dict]:
             return await _stamp_rows(sql)
@@ -1000,6 +1104,7 @@ def _prod_rt_for_clone_test():
         "mv_registry",
         "bitemporal_view_reads",
         "stored_view_reads",
+        "stored_inputs",
         "owned_view_reads",
         "class_tables",
         "refused_classes",
@@ -1040,6 +1145,7 @@ def _prod_rt_for_clone_test():
     ):
         if not hasattr(prod_rt, _field):
             setattr(prod_rt, _field, None)
+    _holds_registrations(prod_rt)
     return prod_rt
 
 
@@ -1063,8 +1169,7 @@ def test_cloned_env_test_fake_reloads_masking_rules(monkeypatch):
 
     class _MockConn:
         async def execute_core(self, stmt):
-            del stmt
-            return SimpleNamespace(fetchall=lambda: [])
+            return _version_read(stmt, []) or SimpleNamespace(fetchall=lambda: [])
 
         async def fetch(self, sql: str) -> list[dict]:
             return await _stamp_rows(sql)
@@ -1160,8 +1265,7 @@ def test_cloned_env_non_test_fake_does_not_reload_masking_rules(monkeypatch):
 
     class _MockConn:
         async def execute_core(self, stmt):
-            del stmt
-            return SimpleNamespace(fetchall=lambda: [])
+            return _version_read(stmt, []) or SimpleNamespace(fetchall=lambda: [])
 
         async def fetch(self, sql: str) -> list[dict]:
             return await _stamp_rows(sql)

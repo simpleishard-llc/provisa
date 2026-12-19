@@ -26,6 +26,7 @@ from provisa.api.admin import schema_common
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
 from tests.role_state import RoleState
+from tests.bound_statements import held_remote
 
 
 @pytest.fixture
@@ -52,7 +53,7 @@ def fake_state(monkeypatch):
         federation_engine=fed,
         # What a saved view's inputs are checked against (provisa/mv/readable_inputs.py).
         api_endpoints={},
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         # The model those inputs resolve against (provisa/mv/view_inputs.py).
         tables=[
             {"id": 1, "source_id": "s", "schema_name": "public", "table_name": "o"},
