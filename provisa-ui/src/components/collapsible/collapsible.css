@@ -84,3 +84,44 @@
   display: inline-block;
   transform: scaleX(-1);
 }
+
+/* REQ-2277 rule 11: the bar a collapsed detail panel leaves on its edge (EdgeBar), drawn as the
+ * side panel's handle is: the panel's border and surface, the name read down the bar. */
+.provisa-edge-bar {
+  flex: 0 0 auto;
+  width: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  padding-block: 0.5rem;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.provisa-edge-bar:hover,
+.provisa-edge-bar:focus-visible {
+  border-color: var(--primary);
+  color: var(--text);
+}
+.provisa-edge-bar__chevron {
+  font-size: var(--mantine-font-size-md);
+  line-height: 1;
+}
+.provisa-edge-bar__title {
+  writing-mode: vertical-rl;
+  font-size: var(--mantine-font-size-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-height: 0;
+}
+[dir="rtl"] .provisa-edge-bar__chevron {
+  display: inline-block;
+  transform: scaleX(-1);
+}
