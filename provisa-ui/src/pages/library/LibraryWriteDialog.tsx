@@ -14,6 +14,9 @@
 // a written one again indexes it again. The dialog stays open on the saved document, where its tags
 // are put; an uploaded or fetched document is never opened here. A written document's Duplicate
 // opens it as a new one, its Markdown and readers copied and its title marked a copy.
+// (Amended 2026-12-19.) A folder's Markdown file on a mount Provisa writes to opens here too, as
+// its mount holds it now; saving writes it back, and a file changed at its source since it was
+// opened is refused by name rather than overwritten.
 
 // Requirements: REQ-2185
 
@@ -26,6 +29,7 @@ import remarkGfm from "remark-gfm";
 import {
   addLibraryDocument,
   fetchLibraryDocument,
+  fetchLibraryMarkdown,
   renameLibraryDocument,
   saveLibraryMarkdown,
   setLibraryDomains,
@@ -78,17 +82,24 @@ export function LibraryWriteDialog({
   const source = doc ?? copyOf;
   const [held, setHeld] = useState<Draft | null>(source === null ? EMPTY : null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
+  // A folder's file: the stamp it was opened (or last saved) at, which its save is compared with.
+  const [stamp, setStamp] = useState<string | null>(null);
   const [problem, setProblem] = useState("");
   const { options, error: optionsError } = useReaderOptions(held?.domains);
 
   useEffect(() => {
     if (source === null) return;
     let live = true;
-    fetchLibraryDocument(source.id).then(
-      (d) => {
+    Promise.all([fetchLibraryDocument(source.id), fetchLibraryMarkdown(source.id)]).then(
+      ([d, opened]) => {
         if (!live) return;
-        const read = { title: d.title, markdown: d.markdown ?? "", domains: d.domains };
+        if (!opened.editable) {
+          setProblem(opened.reason);
+          return;
+        }
+        const read = { title: d.title, markdown: opened.markdown, domains: d.domains };
         setHeld(read);
+        setStamp(doc === null ? null : opened.stamp);
         setDraft(doc === null ? { ...read, title: `${read.title}-copy` } : read);
       },
       (e: unknown) => live && setProblem(message(e)),
@@ -123,8 +134,11 @@ export function LibraryWriteDialog({
         if (title !== held.title) saved = await renameLibraryDocument(current.id, title);
         if (!sameDomains(draft.domains, held.domains))
           saved = await setLibraryDomains(current.id, draft.domains);
-        if (draft.markdown !== held.markdown)
-          saved = await saveLibraryMarkdown(current.id, draft.markdown);
+        if (draft.markdown !== held.markdown) {
+          const written = await saveLibraryMarkdown(current.id, draft.markdown, stamp);
+          setStamp(written.stamp);
+          saved = written;
+        }
       }
       setCurrent(saved);
       setHeld({ ...draft, title });

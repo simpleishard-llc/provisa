@@ -25,6 +25,7 @@ header row gives its rows' values. A media type this module does not read is ref
 
 from __future__ import annotations
 
+import codecs
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -122,12 +123,31 @@ def media_type_of_response(content_type: str | None, url: str) -> tuple[str, str
     return media_type_of_name(urlsplit(url).path or url), None
 
 
+#: The byte order marks a text file may open with, each with the encoding it names; UTF-32's
+#: before UTF-16's, whose marks begin theirs.
+_BOMS: tuple[tuple[bytes, str], ...] = (
+    (codecs.BOM_UTF32_LE, "utf-32"),
+    (codecs.BOM_UTF32_BE, "utf-32"),
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
+
+
 def _text(content: bytes, charset: str | None, name: str) -> str:
-    encoding = charset or "utf-8"
+    """``content`` as text: in the encoding its byte order mark names (an editor's UTF-8 or UTF-16
+    file), else in ``charset``, else UTF-8. The mark is not part of the text."""
+    encoding = next((enc for bom, enc in _BOMS if content.startswith(bom)), charset or "utf-8")
     try:
         return content.decode(encoding)
     except (UnicodeDecodeError, LookupError) as exc:
         raise UnreadableDocument(f"{name!r} is not {encoding} text: {exc}") from None
+
+
+def markdown_text(content: bytes, name: str) -> str:
+    """A Markdown file's text, as its editor shows it (REQ-2185, amended 2026-12-19): read as
+    :func:`read` reads it, its byte order mark dropped."""
+    return _text(content, None, name)
 
 
 def read(content: bytes, media_type: str, name: str, charset: str | None = None) -> Document:
@@ -321,6 +341,12 @@ def _read_markdown(text: str) -> Document:
         prose.append(line)
         at += 1
     end_prose()
+    if not any(s.paragraphs for s in sections):
+        # A Markdown file whose only text is its headings (an uploaded test.md of "# test") holds
+        # that text: each heading is read as the text of the section it heads.
+        for section in sections:
+            if heading := section.heading:
+                section.paragraphs = [heading]
     return Document(title=title, sections=sections)
 
 
