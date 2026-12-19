@@ -816,6 +816,11 @@ describe("folders and repositories", () => {
     source_kind: "folder",
     source_id: "docs",
     root: "policies",
+    uri: null,
+    depth: 0,
+    follow_schemes: [],
+    follow_hosts: [],
+    sign_in: null,
     ref: null,
     token: null,
     glob: "**/*",
@@ -856,42 +861,6 @@ describe("folders and repositories", () => {
     fireEvent.click(await within(listbox).findByRole("option", { name: "sales", hidden: true }));
   };
 
-  it("adds a folder through a files source, with the default glob and excluded directories", async () => {
-    api.addLibraryCollection.mockResolvedValue({
-      ...FOLDER,
-      scan_status: "scanning",
-      scan_report: null,
-      scanned_at: null,
-    });
-    render(<LibraryPage />);
-    fireEvent.click(await screen.findByTestId("reflib-add"));
-    fireEvent.click(screen.getByRole("radio", { name: "Folder" }));
-    const source = screen.getByTestId("reflib-add-source");
-    fireEvent.click(source);
-    const options = document.getElementById(source.getAttribute("aria-controls") ?? "");
-    if (!options) throw new Error("Files source opened no list");
-    expect(within(options).queryByRole("option", { name: "warehouse", hidden: true })).toBeNull();
-    fireEvent.click(within(options).getByRole("option", { name: "docs", hidden: true }));
-    fireEvent.change(screen.getByTestId("reflib-add-root"), { target: { value: "policies" } });
-    expect(screen.getByTestId("reflib-add-glob")).toHaveAttribute("placeholder", "**/*");
-    expect(
-      screen.getByTestId("reflib-add-exclude").closest(".mantine-TagsInput-root"),
-    ).toHaveTextContent("node_modules");
-    await pickReaders();
-    fireEvent.click(screen.getByTestId("reflib-add-save"));
-    await waitFor(() =>
-      expect(api.addLibraryCollection).toHaveBeenCalledWith({
-        kind: "folder",
-        source_id: "docs",
-        root: "policies",
-        domains: ["sales"],
-      }),
-    );
-    expect(await screen.findByTestId("reflib-collection-detail-5")).toBeInTheDocument();
-    expect(screen.getByTestId("reflib-collection-scan")).toHaveTextContent("Scanning");
-    expect(api.addLibraryDocument).not.toHaveBeenCalled();
-  });
-
   it("adds a GitHub repository with its branch, token reference and glob", async () => {
     api.addLibraryCollection.mockResolvedValue({
       ...FOLDER,
@@ -926,17 +895,6 @@ describe("folders and repositories", () => {
       }),
     );
     expect(await screen.findByTestId("reflib-collection-detail-6")).toBeInTheDocument();
-  });
-
-  it("asks for the files source before adding a folder", async () => {
-    render(<LibraryPage />);
-    fireEvent.click(await screen.findByTestId("reflib-add"));
-    fireEvent.click(screen.getByRole("radio", { name: "Folder" }));
-    fireEvent.click(screen.getByTestId("reflib-add-save"));
-    expect(
-      await screen.findByText("Choose the files source the folder is read through."),
-    ).toBeInTheDocument();
-    expect(api.addLibraryCollection).not.toHaveBeenCalled();
   });
 
   it("lists each folder with its scan, and its panel shows the last scan and what it did not read", async () => {

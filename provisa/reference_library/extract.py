@@ -133,6 +133,14 @@ def _text(content: bytes, charset: str | None, name: str) -> str:
 def read(content: bytes, media_type: str, name: str, charset: str | None = None) -> Document:
     """``content`` read as a document of ``media_type``; ``name`` (its file name or URL) names it
     in a refusal."""
+    document = _document(content, media_type, name, charset)
+    document.sections = [s for s in document.sections if s.paragraphs]
+    if not document.sections:
+        raise UnreadableDocument(f"{name!r} holds no text")
+    return document
+
+
+def _document(content: bytes, media_type: str, name: str, charset: str | None) -> Document:
     if media_type == HTML:
         document = _read_html(content, name, charset)
     elif media_type == MARKDOWN:
@@ -149,9 +157,6 @@ def read(content: bytes, media_type: str, name: str, charset: str | None = None)
         document = Document(title=None, sections=[_paragraphs(None, _text(content, charset, name))])
     else:
         raise UnreadableDocument(f"the library does not read {media_type} documents ({name!r})")
-    document.sections = [s for s in document.sections if s.paragraphs]
-    if not document.sections:
-        raise UnreadableDocument(f"{name!r} holds no text")
     return document
 
 
@@ -718,3 +723,83 @@ def _read_ecfr(content: bytes, name: str) -> Document:
     sections.append(Section(heading=title, page=None, path=top))
     walk(root, title, top)
     return Document(title=title, sections=sections)
+
+
+# -- the links a document holds (REQ-2389, amended 2026-12-18) ---------------------------------
+
+#: An absolute address written out in a document's words, on a scheme a crawl may follow.
+_ADDRESS = re.compile(
+    r"\b(?:https?|file|ftp|sftp|s3a?|onedrive|gdrive|sharepoint)://[^\s<>\"'()\[\]{}]+",
+    re.IGNORECASE,
+)
+#: A markdown link or image's target: ``[words](target "title")``.
+_MD_LINK = re.compile(r"\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^)]*[\"'])?\s*\)")
+#: What ends a sentence after an address written out, which is not part of it.
+_TRAILING = ".,;:!?"
+
+
+def _addresses(text: str) -> list[str]:
+    return [m.group(0).rstrip(_TRAILING) for m in _ADDRESS.finditer(text)]
+
+
+def _words(content: bytes, media_type: str, name: str, charset: str | None) -> str:
+    """Every paragraph of the document; a document that holds links and no words has none."""
+    document = _document(content, media_type, name, charset)
+    return "\n".join(p for s in document.sections for p in s.paragraphs)
+
+
+def _html_links(content: bytes, name: str, charset: str | None) -> list[str]:
+    import lxml.html
+
+    root = (
+        lxml.html.document_fromstring(_text(content, charset, name))
+        if charset
+        else lxml.html.document_fromstring(content)
+    )
+    return [str(h).strip() for h in root.xpath("//a/@href | //area/@href")]
+
+
+def _pdf_links(content: bytes) -> list[str]:
+    import io
+
+    from pypdf import PdfReader
+
+    found: list[str] = []
+    for page in PdfReader(io.BytesIO(content)).pages:
+        for annotation in page.get("/Annots") or []:
+            action = annotation.get_object().get("/A")
+            if action is not None and action.get_object().get("/URI") is not None:
+                found.append(str(action.get_object()["/URI"]))
+    return found
+
+
+def _word_links(content: bytes) -> list[str]:
+    import io
+
+    import docx
+
+    word = docx.Document(io.BytesIO(content))
+    return [
+        rel.target_ref
+        for rel in word.part.rels.values()
+        if rel.is_external and rel.reltype.endswith("/hyperlink")
+    ]
+
+
+def links(content: bytes, media_type: str, name: str, charset: str | None = None) -> list[str]:
+    """The hyperlinks a document holds, as written -- a relative one unresolved -- in the order
+    they stand, each once: an HTML document's anchors, a markdown document's link targets, a PDF's
+    link annotations, a Word document's hyperlinks, and in every kind each absolute address its
+    words write out. ``content`` has been read as a document of ``media_type`` already."""
+    if media_type == HTML:
+        found = _html_links(content, name, charset)
+    elif media_type == MARKDOWN:
+        text = _text(content, charset, name)
+        found = [m.group(1) for m in _MD_LINK.finditer(text)] + _addresses(text)
+    elif media_type == PDF:
+        found = _pdf_links(content) + _addresses(_words(content, media_type, name, charset))
+    elif media_type == WORD:
+        found = _word_links(content) + _addresses(_words(content, media_type, name, charset))
+    else:
+        found = _addresses(_words(content, media_type, name, charset))
+    return list(dict.fromkeys(f for f in found if f))

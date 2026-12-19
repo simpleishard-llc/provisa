@@ -334,6 +334,7 @@ def test_the_hasura_importer_writes_the_related_tables_domain():
     rule = bool_expr_to_sql(
         {"order": {"customer_id": {"_eq": "X-Hasura-User-Id"}}},
         table="order_items",
+        row="order_items",  # REQ-263: the row's side of the join is qualified by its table's name
         relations=relations,
     )
     (table,) = read_rule(rule).find_all(exp.Table)

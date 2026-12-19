@@ -31,6 +31,7 @@ _TYPES = {
     Decimal: "numeric",
     date: "date",
     datetime: "timestamp",
+    dict: "jsonb",  # a JSON document (REQ-151): a column at a path in it is read with ->/->>
 }
 
 
@@ -83,8 +84,15 @@ def _create(conn: Any, tables: dict[str, list[dict[str, Any]]]) -> None:
                     sql.Identifier(*parts),
                     sql.SQL(", ").join(sql.Placeholder() for _ in columns),
                 ),
-                [row[c] for c in columns],
+                [_inserted(row[c]) for c in columns],
             )
+
+
+def _inserted(value: Any) -> Any:
+    """``value`` as it is inserted: a dict as a JSON document."""
+    from psycopg.types.json import Jsonb
+
+    return Jsonb(value) if isinstance(value, dict) else value
 
 
 def _physical(statement: Any, session: dict[str, str] | None, params: list | None) -> str:

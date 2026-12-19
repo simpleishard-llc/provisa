@@ -190,10 +190,25 @@ _RULES += [
 ]  # fmt: skip
 
 
+#: The columns of each table, as the model registers them: a bare name inside a rule's subquery
+#: is read of a relation the model says has it, or of the row (REQ-1676).
+_COLUMNS = {"trips": {"id", "fare"}, "zones": {"id", "name"}}
+
+
+def _columns_of(table: exp.Table) -> set[str] | None:
+    return _COLUMNS.get(table.name) if table.db == "s" else None
+
+
 def _ruled(rule: str) -> exp.Select:
     """The table's rows ``rule`` keeps, the table read under a name of governance's own."""
     row = "_provisa_source"
-    where = qualified_filter(read_rule(rule), row, names=frozenset({"trips", "s.trips"}))
+    where = qualified_filter(
+        read_rule(rule),
+        row,
+        names=frozenset({"trips", "s.trips"}),
+        columns_of=_columns_of,
+        row={name: name for name in _COLUMNS["trips"]},
+    )
     return exp.select("id").from_(f"s.trips AS {row}").where(where).order_by("id")
 
 
