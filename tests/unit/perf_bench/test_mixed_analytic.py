@@ -250,6 +250,15 @@ def test_load_window_with_nothing_ended() -> None:
 # --------------------------------------------------------------------------------------------
 
 
+def test_settled_allows_an_idle_jvm_but_not_a_query() -> None:
+    before = {"engine": 10.0, "provisa": 5.0, tq.SALES: 0.0}
+    # Trino's JVM idles near 0.16 CPU (2026-12-18): settled
+    assert ma.settled(before, {"engine": 10.32, "provisa": 5.0, tq.SALES: 3.0}, 2.0)
+    # a load query keeps the engine busy: not settled
+    assert not ma.settled(before, {"engine": 14.0, "provisa": 5.0, tq.SALES: 0.0}, 2.0)
+    assert not ma.settled(before, {"engine": 10.0, "provisa": 6.2, tq.SALES: 0.0}, 2.0)
+
+
 def test_cpu_ms_a_request() -> None:
     cpu = {"engine": 0.5, "provisa": 0.25, tq.SALES: 0.2, tq.SUPPLY: 0.05}
     assert ma.cpu_total(cpu) == pytest.approx(1.0)

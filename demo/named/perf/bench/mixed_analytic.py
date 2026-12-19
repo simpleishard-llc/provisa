@@ -157,6 +157,9 @@ READ_TIMEOUT_S = 120.0
 LOAD_TIMEOUT_S = 600.0
 #: The X-Trino-Source of the bench's own statements to Trino.
 BENCH_SOURCE = "provisa-bench-mixed"
+#: The engine and Provisa are settled (no query running) under this many CPUs each: a load query
+#: keeps several busy.
+SETTLE_CPU = 0.5
 #: The clients' cores were the limit of a step when busy this share of the time.
 HARNESS_LIMIT = 0.9
 
@@ -931,6 +934,27 @@ def targets(stack: Any) -> dict[str, dict[str, Any]]:
     }
 
 
+def settled(before: Mapping[str, float], after: Mapping[str, float], window_s: float) -> bool:
+    """Whether the engine and Provisa each used under ``SETTLE_CPU`` CPUs between two readings."""
+    return all((after[k] - before[k]) / window_s < SETTLE_CPU for k in ("engine", "provisa"))
+
+
+def settle(stack: Any, engine: str, window_s: float = 2.0, timeout_s: float = 300.0) -> None:
+    """Until no query runs on the engine or Provisa (``settled``). Not engine_bench's settle: its
+    0.1 CPU is under what Trino's JVM uses idle after a spell frozen at scale factor 1 (0.16 CPU,
+    2026-12-18); the idle window measures that floor and the quiet steps take it out."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        before = stack.cpu_seconds(engine)
+        time.sleep(window_s)
+        after = stack.cpu_seconds(engine)
+        if settled(before, after, window_s):
+            return
+        if time.monotonic() > deadline:
+            busy = {k: (after[k] - before[k]) / window_s for k in ("engine", "provisa")}
+            raise RuntimeError(f"{engine} still busy after {timeout_s:g} s: {busy}")
+
+
 def harness_busy(before: str, after: str, cpus: Sequence[int], wall_s: float) -> float:
     """The share of the clients' cores' time they were busy between two /proc/stat readings."""
     import engine_bench as eb
@@ -1006,7 +1030,7 @@ def play_group(
     engine = ENGINE_OF[group]
     where = targets(stack)
     focus(stack, group)
-    stack.settle(engine)
+    settle(stack, engine)
 
     def step(arm: Arm, clients: int, loaded: bool) -> dict[str, Any]:
         stat_before = Path("/proc/stat").read_text()
