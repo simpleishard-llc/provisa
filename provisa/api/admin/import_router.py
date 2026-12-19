@@ -587,6 +587,7 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
         return ImportApplyResponse(
             summary=_summarize(config), dry_run=await _dry_run_report(config)
         )
+    from provisa.compiler.rls_validate import RowRuleRefused
     from provisa.core.config_loader import first_registered, registered_identities
     from provisa.core.domain_policy import (
         PlacedOutsideOneDomain,
@@ -607,11 +608,13 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
         raise ApiError(400, refused.code, str(refused), **refused.params) from refused
     # Refused by name, as its dry run refuses it: the file turns domains off over tables outside
     # the default domain, or states no domain mode and places a table outside the one domain of an
-    # org with domains off (REQ-1919), or relates a column that is not registered (REQ-2400).
+    # org with domains off (REQ-1919), or relates a column that is not registered (REQ-2400), or
+    # carries a row rule or write grant the model does not answer (REQ-1676).
     except (
         PlacedOutsideOneDomain,
         TablesOutsideDefaultDomain,
         ColumnNotRegistered,
+        RowRuleRefused,
     ) as refused:
         raise ApiError(
             400, "import.refused", str(refused), refusal=type(refused).__name__

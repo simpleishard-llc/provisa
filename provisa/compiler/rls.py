@@ -28,6 +28,8 @@ import sqlglot
 from sqlglot import exp
 
 from provisa.compiler.cte_utils import (
+    RULE_NAME_AS_JUDGED,
+    RULE_ROW_NAME,
     ColumnsOf,
     folded_identifier,
     registered_spelling,
@@ -36,6 +38,7 @@ from provisa.compiler.cte_utils import (
     relation_named,
     names_a_cte_in_scope,
     relations_around,
+    table_read,
     unregistered,
 )
 from provisa.core.domain_policy import trusted_mark
@@ -77,6 +80,17 @@ UNRESOLVED = trusted_mark("provisa_rule_table_unresolved")  # REQ-039: keyed
 #: the model (:func:`name_tables_as_registered`): such a rule is named where it is put into a query
 #: (compiler.stage2), whatever put it there -- a role's rule, a region's, an action's, a domain's.
 AS_WRITTEN = trusted_mark("provisa_rule_table_as_written")  # REQ-039: keyed
+
+#: The mark on a column of a rule that governance re-qualifies (:func:`_qualified_predicate`): the
+#: column as the rule's author wrote it, which a refusal quotes (:func:`_said`) -- never the name
+#: of the relation governance reads the row under (REQ-266).
+SAID = trusted_mark("provisa_rule_column_said")  # REQ-039: keyed
+
+#: The mark on a relation of a rule's own that governance reads under another name (the write
+#: route's ``write_admission._own_relations_reserved``): the name its author read it by, which a
+#: refusal quotes and its advice writes (:func:`relation_said`) -- never the reserved name, which
+#: no rule may carry (REQ-266).
+RELATION_SAID = trusted_mark("provisa_rule_relation_said")  # REQ-039: keyed
 
 
 def _rows_function(node: exp.Expr) -> str | None:  # pyright: ignore[reportPrivateImportUsage]
@@ -348,12 +362,127 @@ def refuse_unresolved_tables(rule: Rule) -> None:  # REQ-039, REQ-1366
             raise RuleTableUnresolved(f"Row rule {problem}")
 
 
+def _written(part: exp.Expr) -> str:
+    """One part of a name as the rule's author wrote it: quoted where they quoted it (``"C"``),
+    bare where they did not (``C``), so the text reads the same name to PostgreSQL as theirs --
+    which folds a bare name to lower case and reads a quoted one as written (REQ-266)."""
+    if isinstance(part, exp.Identifier):
+        return exp.to_identifier(part.name, quoted=part.quoted).sql(dialect="postgres")
+    return part.sql(dialect="postgres")
+
+
 def _said(column: exp.Column) -> str:
-    return ".".join(part.name for part in column.parts)
+    """``column`` as the rule's author wrote it (:data:`SAID`, where governance re-qualified it),
+    each part quoted as they quoted it (:func:`_written`)."""
+    if SAID in column.meta:
+        return column.meta[SAID]
+    return ".".join(_written(part) for part in column.parts)
+
+
+def relation_said(item: exp.Expr) -> str:
+    """The name the rule's author read the relation ``item`` by (:data:`RELATION_SAID`, where
+    governance renamed it), quoted as they quoted it (:func:`_written`): written into a rule, it
+    names the same relation (``"C"`` stays ``"C"``; ``C`` reads ``c``, as the alias ``C`` does)."""
+    if RELATION_SAID in item.meta:
+        return item.meta[RELATION_SAID]
+    alias = item.args.get("alias")
+    said = alias.this if isinstance(alias, exp.TableAlias) else alias
+    if said is None and isinstance(item, exp.Table):
+        said = item.this
+    return _written(said) if isinstance(said, exp.Identifier) else item.alias_or_name
+
+
+def _relation_of_said(column: exp.Column) -> str:
+    """The qualifier of ``column`` as its author wrote it: the name of the relation of the rule's
+    own it names, as :func:`relation_said` gives it."""
+    relation = relation_named(column)
+    if relation is not None:
+        return relation_said(relation)
+    return _written(column.args["table"])
+
+
+def _column_written(name: str) -> str:
+    """A stored column ``name`` as a rule writes it to read exactly that column: quoted."""
+    return exp.to_identifier(name, quoted=True).sql(dialect="postgres")
+
+
+class AnyCaseNames(dict[str, str]):  # REQ-263
+    """Each name a registered table's column is answered by where a rule is applied -- its stored
+    name in any letter case, and each name the model publishes it under (the SQL convention's, an
+    alias), which the published-name lowering renames to it -- in lower case, to the stored name.
+    A name matches in any letter case."""
+
+    def __contains__(self, name: object) -> bool:  # object-ok: Container protocol signature
+        return isinstance(name, str) and super().__contains__(name.lower())
+
+    def stored(self, name: str) -> str | None:
+        """The stored column ``name`` answers to, or None."""
+        return self.get(name.lower())
+
+
+def answering_names(stored: Iterable[str], published: Mapping[str, str]) -> AnyCaseNames:
+    """:class:`AnyCaseNames` of a table storing ``stored``, ``published`` each published name of
+    a column, in lower case, to its stored name (``sql_rewrite.published_columns``)."""
+    held = list(stored)
+    return AnyCaseNames(
+        {
+            **{alias: name for alias, name in published.items() if name in held},
+            **{name.lower(): name for name in held},
+        }
+    )
+
+
+def row_names(physical: Iterable[str], published: Mapping[str, str]) -> dict[str, str]:
+    """Each name the model gives a physical column of a rule's row, to the column's physical
+    name: a physical name to itself; the SQL convention's, a published alias and a letter-case
+    variant, in lower case (``published`` as :func:`answering_names` takes it). Only a physical
+    name is the row's to the engine inside a rule's subquery (REQ-263); the others name the
+    column a rule meant."""
+    from provisa.compiler.naming import apply_sql_name
+
+    held = list(physical)
+    served = {
+        **{name.lower(): name for name in held},
+        **{apply_sql_name(name).lower(): name for name in held},
+        **{alias: name for alias, name in published.items() if name in held},
+    }
+    return {**served, **{name: name for name in held}}
+
+
+def model_only_names(
+    computed: Mapping[str, str], parameters: Iterable[str], published: Mapping[str, str]
+) -> dict[str, str]:
+    """Each name the model gives a rule's row that its physical relation does not hold -- a
+    computed column (REQ-2378, ``computed`` its expression over the row's columns), an API
+    parameter (REQ-301) -- as written and in lower case (and each name published for it), to
+    what a rule writes in its place inside a subquery (REQ-263)."""
+    instead = {
+        name: (
+            f"{name!r} is a computed column, which the row does not hold. Write its expression "
+            f"over the row's columns there: {expression}"
+        )
+        for name, expression in computed.items()
+    } | {
+        name: (
+            f"{name!r} is an API input, which the row does not hold. Name a column of the row there"
+        )
+        for name in parameters
+    }
+    from provisa.compiler.naming import apply_sql_name
+
+    variants = {
+        **{name.lower(): why for name, why in instead.items()},
+        **{apply_sql_name(name).lower(): why for name, why in instead.items()},
+        **{alias: instead[name] for alias, name in published.items() if name in instead},
+    }
+    return {**variants, **instead}
 
 
 def unanswered(
-    rule: Rule, own: frozenset[str] = frozenset(), columns_of: ColumnsOf = unregistered
+    rule: Rule,
+    own: frozenset[str] = frozenset(),
+    columns_of: ColumnsOf = unregistered,
+    answers_of: ColumnsOf = unregistered,
 ) -> str | None:  # REQ-039, REQ-1676
     """Why a relation of ``rule``'s own does not answer a column the rule reads of it, or None.
 
@@ -361,7 +490,9 @@ def unanswered(
     where that relation has no such column. An engine that looks further out would find a relation
     of the statement the rule is put into, so the rule is refused: where the relation is known not
     to have the column, and, under one of ``own`` (the names the rule's table goes by), where it
-    is not known to have it, ``columns_of`` the model."""
+    is not known to have it, ``columns_of`` the model. Where the table behind the relation
+    answers the name another way (``answers_of``, :class:`AnyCaseNames`), the reason names the
+    stored column to write (REQ-263)."""
     for column in rule.find_all(exp.Column):
         relation = relation_named(column)
         if relation is None:
@@ -370,31 +501,185 @@ def unanswered(
         if given is False or (
             given is None and columns_of is not unregistered and column.table in own
         ):
-            return f"{_said(column)!r} names a relation the rule reads that has no such column"
+            why = f"{_said(column)!r} names a relation the rule reads that has no such column"
+            stored = _stored_answer(column, answers_of)
+            if stored is not None:
+                why += (
+                    f": its column is {stored!r}. Write it as "
+                    f"{_relation_of_said(column)}.{_column_written(stored)}"
+                )
+            return why
     return None
 
 
+def _stored_answer(column: exp.Column, answers_of: ColumnsOf) -> str | None:
+    """The stored column of the registered table ``column`` is read of that answers its name
+    (:class:`AnyCaseNames`), or None."""
+    table = table_read(column) if column.table else None
+    answers = None if table is None else answers_of(table)
+    return answers.stored(column.name) if isinstance(answers, AnyCaseNames) else None
+
+
+def _folded_name(column: exp.Column) -> str:
+    """The name ``column`` reads, as PostgreSQL folds it: as written when quoted, else lower."""
+    said = column.this
+    return said.name if isinstance(said, exp.Identifier) and said.quoted else said.name.lower()
+
+
+def _rival(column: exp.Column, columns_of: ColumnsOf, answers_of: ColumnsOf) -> exp.Expr | None:
+    """A relation of the rule around the bare ``column`` that answers its name by a name it does
+    not store exactly as written -- a published name the lowering would rename, a letter-case
+    variant an engine binds case-insensitively (DuckDB) -- or None (REQ-263)."""
+    for item in relations_around(column):
+        if relation_gives(item, column, columns_of) is True:
+            continue
+        if relation_gives(item, column, answers_of, any_case=True) is True:
+            return item
+    return None
+
+
+def _refuse_rival(
+    column: exp.Column,
+    item: exp.Expr,
+    answers_of: ColumnsOf,
+    row: Mapping[str, str] | None,
+) -> None:
+    said = _said(column)
+    held = relation_said(item)
+    answers = answers_of(item) if isinstance(item, exp.Table) else None
+    stored = answers.stored(column.name) if isinstance(answers, AnyCaseNames) else None
+    mine = None if row is None else row.get(column.name, row.get(column.name.lower()))
+    instead = f"{held}.{_column_written(stored)}" if stored is not None else f"{held}.<its column>"
+    for_row = (
+        f", or qualify \"{mine}\" with the rule's table name for the row's column"
+        if mine is not None
+        else ""
+    )
+    raise RuleNameUnanswered(
+        f"Row rule: {said!r} inside a subquery is a name {held!r}, a relation the rule reads, "
+        f"answers to{f' (its column {stored!r})' if stored is not None else ''}, so the engine "
+        f"may read it of {held!r} and not of the row. Write {instead} for {held!r}'s "
+        f"column{for_row}"
+    )
+
+
+def _refuse_row_name_in_subquery(
+    column: exp.Column,
+    row: Mapping[str, str] | None,
+    model_only: Mapping[str, str] | None,
+) -> None:
+    """The row's column qualified by the row inside a rule's subquery stands as written there:
+    the lowering renames no name of a rule's subquery (:data:`RULE_NAME_AS_JUDGED`), so only a
+    physical name of the row is read of it (REQ-263)."""
+    name = _folded_name(column)
+    if row is None or row.get(name) == name:
+        return
+    instead = None if model_only is None else model_only.get(name, model_only.get(name.lower()))
+    if instead is not None:
+        raise RuleNameUnanswered(
+            f"Row rule: {_said(column)!r} names no column of the row inside a subquery: {instead}"
+        )
+    physical = row.get(name, row.get(name.lower()))
+    if physical is None:
+        held = ", ".join(f'"{n}"' for n in sorted(set(row.values())))
+        raise RuleNameUnanswered(
+            f"Row rule: {_said(column)!r} names no column of the row inside a subquery. Write "
+            f"one of the row's columns there, as the engine reads it and qualified with the "
+            f"rule's table name: {held}"
+        )
+    raise RuleNameUnanswered(
+        f"Row rule: {_said(column)!r} names no column of the row as the engine reads it "
+        f'inside a subquery: the row\'s column is {physical!r}. Write it as "{physical}", '
+        "qualified with the rule's table name, there"
+    )
+
+
 def _refuse_open_names(
-    rule: Rule, alias: str, whole_row: frozenset[str], columns_of: ColumnsOf
-) -> None:  # REQ-039
-    """The last guard of a rule about to stand in a statement: refused
+    rule: Rule,
+    alias: str,
+    row: Mapping[str, str] | None,
+    columns_of: ColumnsOf,
+    model_only: Mapping[str, str] | None,
+    answers_of: ColumnsOf = unregistered,
+) -> None:  # REQ-039, REQ-1676, REQ-263
+    """The last guard of a rule about to stand in a statement, however the rule got in (a save, a
+    configuration, a deploy, a table that joined its domain later): refused
     (:class:`RuleNameUnanswered`) where it still holds a name the statement's own relations could
-    answer -- a qualifier neither ``alias``, the row's, nor a relation of the rule's, or a name in
-    ``whole_row``, the table's own standing for its row, that no relation of the rule answers."""
+    answer -- a qualifier neither ``alias``, the row's, nor a relation of the rule's; or a bare
+    column, left inside one of the rule's subqueries, that no relation of the rule around it holds
+    and that is no physical column of the row (a column a relation of the rule's qualifies is
+    judged by :func:`unanswered`, with the same ``columns_of``).
+
+    Every relation of the rule's is read as the statement shows it, down to each table the model
+    registers, which holds only its stored columns (``columns_of``), however the rule reaches it:
+    directly, through a derived table, a CTE, a set operation, a LATERAL or a join (REQ-263). The
+    rule's identifiers are quoted as written by then, so a name is held only as stored: the name
+    the SQL convention serves a column by, a published alias or a letter-case variant is not, and
+    a bare one would be read of whatever relation the statement puts around the rule.
+
+    ``row`` maps each physical column name of the row to itself and each other name the model
+    serves the column by (the SQL convention's, a published alias, a letter-case variant), in
+    lower case, to its physical name; None where the model registers none. ``model_only`` maps
+    each name the model gives the row that its physical relation does not hold (a computed
+    column, an API parameter), as written and in lower case, to what to write in its place; None
+    where the model registers none.
+
+    A bare name inside a subquery that a relation of the rule answers by a name it does not store
+    as written (``answers_of``: a published name, which the lowering would rename to the
+    relation's stored column, or a letter-case variant, which DuckDB binds to it) is refused
+    (:func:`_rival`): the rule names ``<alias>.<stored column>`` for the relation's column, or
+    the row's physical column qualified with the rule's table name for the row's. A column
+    qualified by the row inside a subquery is the row's by its physical name alone
+    (:func:`_refuse_row_name_in_subquery`)."""
     for column in rule.find_all(exp.Column):
         if column.table:
-            answered = column.table == alias or relation_named(column) is not None
-        else:
-            name = column.name.lower()
-            answered = name not in whole_row or any(
-                relation_name(item) == name or relation_gives(item, column, columns_of) is not False
-                for item in relations_around(column)
-            )
-        if not answered:
+            if column.table == alias:
+                if column.find_ancestor(exp.Query) is not None and not isinstance(
+                    column.this, exp.Star
+                ):
+                    _refuse_row_name_in_subquery(column, row, model_only)
+                continue
+            if relation_named(column) is not None:
+                continue
             raise RuleNameUnanswered(
                 f"Row rule: {_said(column)!r} names no column of the row and no relation the rule "
-                "reads"
+                f"reads. Qualify the column with an alias the rule's FROM gives, or write it bare "
+                "for the row's own column"
             )
+        name = _folded_name(column)
+        if any(relation_name(item) == name for item in relations_around(column)):
+            continue
+        rival = _rival(column, columns_of, answers_of)
+        if rival is not None:
+            _refuse_rival(column, rival, answers_of, row)
+        if any(
+            relation_gives(item, column, columns_of) is True for item in relations_around(column)
+        ):
+            continue
+        # REQ-263: the name as the engine reads it (quoted as written, so exact) must be a physical
+        # column of the row; a served name or a case variant is read of the relations around.
+        if row is not None and row.get(name) == name:
+            column.meta[RULE_ROW_NAME] = True
+            continue
+        instead = None if model_only is None else model_only.get(name, model_only.get(name.lower()))
+        if instead is not None:
+            raise RuleNameUnanswered(
+                f"Row rule: {_said(column)!r} names no column of the row inside a subquery: "
+                f"{instead}"
+            )
+        physical = None if row is None else row.get(name, row.get(name.lower()))
+        if physical is not None:
+            raise RuleNameUnanswered(
+                f"Row rule: {_said(column)!r} names no column of the row as the engine reads it "
+                f"inside a subquery: the row's column is {physical!r}. Write it as "
+                f'"{physical}" there'
+            )
+        raise RuleNameUnanswered(
+            f"Row rule: {_said(column)!r} names no column of the row and no relation the rule "
+            "reads holds it as its table stores it. Qualify it with the alias of the relation it "
+            f"is read of (for example z.{_said(column)} for FROM ... z), or write a column one of "
+            "them holds, by its stored name"
+        )
 
 
 def read_rule(text: str) -> Rule:  # REQ-913, REQ-266
@@ -705,20 +990,28 @@ def _qualified_predicate(
             inner = relation_named(col)
             if inner is not None and isinstance(inner.args.get("alias"), exp.TableAlias):
                 # Spelled as the subquery's relation is: an engine may tell letter case apart.
+                col.meta.setdefault(SAID, _said(col))
                 col.set("table", inner.args["alias"].this.copy())
             if _reads_own_table(col, names) if col.table else col.find_ancestor(exp.Query) is None:
+                col.meta[SAID] = _said(col)
                 col.set("table", exp.to_identifier(alias, quoted=True))
                 col.set("db", None)
                 col.set("catalog", None)
-                if isinstance(col.this, exp.Identifier):
+                if isinstance(col.this, exp.Identifier) and col.find_ancestor(exp.Query) is None:
                     # Quoted below, the row's column keeps the name it reads: ``REGION`` unquoted
                     # is ``region``, not ``"REGION"``. A name the table does not register (a
                     # published one, lowered later without case) keeps PostgreSQL's reading.
+                    # Inside a subquery of the rule the row's column, qualified or bare, is read
+                    # as written and quoted below, and is the row's only where that is a physical
+                    # name of the row (REQ-263, ``_refuse_open_names``): the two forms never
+                    # differ.
                     col.this.set(
                         "this",
                         registered_spelling(col.this, registered) or folded_identifier(col.this),
                     )
             if isinstance(col.this, exp.Identifier):
+                # A refusal quotes the column as its author wrote it, not as quoted here (REQ-266).
+                col.meta.setdefault(SAID, _said(col))
                 col.this.set("quoted", True)
     return pred
 
@@ -729,7 +1022,9 @@ def qualified_filter(
     column_types: dict[str, str] | None = None,
     names: frozenset[str] = frozenset(),
     columns_of: ColumnsOf = unregistered,
-    whole_row: frozenset[str] = frozenset(),
+    row: Mapping[str, str] | None = None,
+    model_only: Mapping[str, str] | None = None,
+    answers_of: ColumnsOf = unregistered,
 ) -> Rule:  # REQ-913
     """A copy of ``rule`` -- an administrator's rule, read once where it entered -- with its bare
     columns qualified by ``alias``, and so each column it qualifies by one of ``names``, the names
@@ -739,18 +1034,59 @@ def qualified_filter(
     typed column to that column's type (REQ-1686).
 
     Refused (:class:`RuleNameUnanswered`) where a name in it would be left for the statement it
-    stands in to answer (:func:`unanswered`, ``columns_of`` the model; :func:`_refuse_open_names`,
-    ``whole_row`` the names its table goes by that are no column of it).
+    stands in to answer (:func:`unanswered`; :func:`_refuse_open_names`, ``columns_of`` the
+    columns each registered table's stored relation holds, ``row`` the names of its table's
+    physical columns and ``model_only`` those it gives that the physical relation does not hold,
+    see there; ``answers_of`` every name each registered table answers to where it is applied,
+    :class:`AnyCaseNames`). Both judge the rule as it will
+    be written: every identifier quoted as written, and each column of a subquery of the rule
+    marked (:data:`RULE_NAME_AS_JUDGED`) so the published-name lowering leaves it as judged.
+    A save judges a rule here too (``rls_validate.validate_rls_predicate``), so a rule that
+    saves applies (REQ-1676).
     """
     refuse_unresolved_tables(rule)
-    problem = unanswered(rule, names, columns_of)
-    if problem is not None:
-        raise RuleNameUnanswered(f"Row rule: {problem}")
     pred = _qualified_predicate(rule, alias, names, list(column_types or ()))
-    _refuse_open_names(pred, alias, whole_row, columns_of)
+    problem = unanswered(pred, names, columns_of, answers_of)
+    if problem is not None:
+        # REQ-263: a registered table the relation reaches holds only its stored names.
+        advice = (
+            ""
+            if "Write it as" in problem
+            else ". Write a column the relation holds as its table stores it: the stored name, in "
+            "its stored letter case"
+        )
+        raise RuleNameUnanswered(f"Row rule: {problem}{advice}")
+    _refuse_open_names(pred, alias, row, columns_of, model_only, answers_of)
+    _qualify_row_names(pred, alias)
+    for column in pred.find_all(exp.Column):
+        if column.find_ancestor(exp.Query) is not None:
+            column.meta[RULE_NAME_AS_JUDGED] = True
     if column_types:
         cast_session_terms(pred, column_types)
     return pred
+
+
+def _qualify_row_names(pred: Rule, alias: str) -> None:  # REQ-039, REQ-263, REQ-1942
+    """Each bare name inside a subquery of ``pred`` that its guard judged the row's
+    (:data:`RULE_ROW_NAME`), qualified by ``alias``, the relation the rule is applied over, IN
+    PLACE: on every route (the row's read, a change log's version, a member flag, a faked
+    projection, a write). Bare, the engine would read it of the nearest relation holding the name,
+    so where the row's relation lacks it (a change log created before the column was registered)
+    the statement around the rule would answer it. Qualified, a relation lacking it is refused by
+    the engine, and nothing else is read in its place. Refused (:class:`RuleNameUnanswered`) where
+    a relation of the rule around the name goes by ``alias`` itself, in any letter case: there
+    ``alias`` names that relation, not the row, on an engine that matches relation names without
+    case (DuckDB, Trino), quoted or not."""
+    for column in pred.find_all(exp.Column):
+        if not column.meta.get(RULE_ROW_NAME):
+            continue
+        if any(relation_name(item).lower() == alias.lower() for item in relations_around(column)):
+            raise RuleNameUnanswered(
+                f"Row rule: {_said(column)!r} is the row's column, but a relation the rule reads "
+                f"goes by {alias!r}, the name the row is read under, so the row cannot be named "
+                "inside it. Read the table under another alias"
+            )
+        column.set("table", exp.to_identifier(alias, quoted=True))
 
 
 def _qualify_filter(

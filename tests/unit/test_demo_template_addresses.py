@@ -200,7 +200,16 @@ async def _build(plane, machine: Machine, monkeypatch) -> None:
             {"id": "__derived__", "type": "derived", "description": "", "is_system": True},
             update_columns=["type"],
         )
-        await config_loader.rebuild_from_config(seed, conn, None, reset=True)
+        # As the template org's runtime build loads it (app.py, reload_demo): under the runtime
+        # being built (REQ-1266).
+        from provisa.api.app import state
+        from provisa.api.org_runtime import OrgRuntime
+
+        started = state.org_registry.begin_build(org, OrgRuntime(org_id=org))
+        try:
+            await config_loader.rebuild_from_config(seed, conn, None, reset=True)
+        finally:
+            state.org_registry.end_build(started, built=False)
 
 
 def _names(said: str, mark: str) -> bool:

@@ -42,10 +42,22 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
-from provisa.compiler.cte_utils import names_a_cte_in_scope
+from provisa.compiler.cte_utils import (
+    cte_in_scope,
+    names_a_cte_in_scope,
+    relations_around,
+    relations_of,
+)
+from provisa.compiler.governed_relation import SOURCE_NAME
 from provisa.compiler.naming import apply_sql_name, bare_field_name, lowered_catalog
 from provisa.compiler.rls import (
+    AnyCaseNames,
+    RuleNameUnanswered,
+    answering_names,
+    model_only_names,
+    qualified_filter,
     reshaped,
+    row_names,
     rows_functions,
     server_call_problem,
     server_calls,
@@ -55,6 +67,24 @@ from provisa.compiler.rls import (
 )
 from provisa.compiler.stage2 import NamedTable, field_name_forms, rule_table_names
 from provisa.core.domain_policy import ReservedPrefixName, refuse_reserved_names_of
+from provisa.security.domain_tree import descendants
+
+
+class RowRuleRefused(ValueError):  # REQ-1676
+    """A row rule or a write grant's rows a configuration declares that the model does not answer,
+    named with the reason: a load refuses it as a save does."""
+
+    code = "schema.rls_rule_invalid"
+
+
+def domain_rule_targets(  # REQ-1363, REQ-1676
+    domain_id: str, registry: list[dict], parents: dict[str, str | None]
+) -> list[dict]:
+    """The registered rows a rule on ``domain_id`` is applied to: those of the domain and of every
+    domain below it (``parents``, the domain tree), as ``row_filters.resolve_table_rules`` applies
+    a domain's rule to its descendants."""
+    under = {domain_id} | descendants(domain_id, parents)
+    return [t for t in registry if t["domain_id"] in under]
 
 
 @dataclass(frozen=True)
@@ -65,6 +95,22 @@ class _Table:
     names: frozenset[str]  # bare names the rule's own table answers to, lower case
     columns: dict[str, str] = field(default_factory=dict)  # accepted column name → data_type
     boolean_columns: frozenset[str] = frozenset()
+    # REQ-263: as the rule is applied (stage2 ``_own_rule``): the stored columns, each published
+    # name (lower case) to its stored column, the API inputs, and each computed column's
+    # expression over the stored columns.
+    stored: tuple[str, ...] = ()
+    published: dict[str, str] = field(default_factory=dict)
+    parameters: tuple[str, ...] = ()
+    computed: dict[str, str] = field(default_factory=dict)
+
+
+class _AnyCase(frozenset[str]):
+    """Column names, any of which a name matches in any letter case: the names a save admits
+    (every name the model serves a column by). Where the rule is applied, a registered table holds
+    only its stored names, exactly (stage2 ``_stored``, REQ-263)."""
+
+    def __contains__(self, name: object) -> bool:
+        return isinstance(name, str) and super().__contains__(name.lower())
 
 
 @dataclass(frozen=True)
@@ -154,12 +200,47 @@ def _table_from_row(row: Mapping[str, Any]) -> _Table:
             columns[name] = dtype
             if dtype in ("boolean", "bool"):
                 booleans.add(name)
+    cols = row.get("columns") or []
+    stored = tuple(c["column_name"] for c in cols if not c.get("native_filter_type"))
     return _Table(
         label=exposed,
         names=frozenset(names),
         columns=columns,
         boolean_columns=frozenset(booleans),
+        stored=stored,
+        published=_published(cols),
+        parameters=tuple(c["column_name"] for c in cols if c.get("native_filter_type")),
+        computed=_computed(row, stored),
     )
+
+
+def _published(cols: list[dict]) -> dict[str, str]:
+    """Each name a column is published under that is not its stored name, in lower case, to the
+    stored name, as ``sql_rewrite.published_columns`` reads the model: its alias, else the SQL
+    convention's name; one that is another stored column's name names that column."""
+    stored = {c["column_name"].lower() for c in cols}
+    out: dict[str, str] = {}
+    for col in cols:
+        phys = col["column_name"]
+        exposed = col.get("alias") or apply_sql_name(phys)
+        if exposed == phys or (exposed.lower() in stored and exposed.lower() != phys.lower()):
+            continue
+        out[exposed.lower()] = phys
+    return out
+
+
+def _computed(row: Mapping[str, Any], stored: tuple[str, ...]) -> dict[str, str]:
+    """Each computed column of ``row`` (REQ-2378) to its expression over the stored columns, as
+    stage2 expands it."""
+    computed = row.get("computed_columns")
+    if not computed:
+        return {}
+    from provisa.compiler.computed_expand import expanded
+
+    return {
+        name: tree.sql(dialect="postgres")
+        for name, tree in expanded(row.get("table_name", ""), computed, list(stored))
+    }
 
 
 @dataclass(frozen=True)
@@ -210,27 +291,79 @@ def _is_boolean(node: exp.Expression, targets: list[_Table]) -> bool:
     return False
 
 
-def _enclosing_select(node: exp.Expression, root: exp.Expression) -> exp.Select | None:
-    """The nearest SELECT above ``node`` inside the predicate, or None at predicate top level."""
-    parent = node.parent
-    while parent is not None and parent is not root:
-        if isinstance(parent, exp.Select):
-            return parent
-        parent = parent.parent
+def _said_name(item: exp.Expr) -> str | None:
+    """The name, as written, the statement reads the relation ``item`` by: its alias, else a
+    table's own name. None where it is given none."""
+    alias = item.args.get("alias")
+    said = alias.this if isinstance(alias, exp.TableAlias) else alias
+    if said is None and isinstance(item, exp.Table):
+        said = item.this
+    return said.name if isinstance(said, exp.Identifier) else None
+
+
+def _gives(  # allow-cc: one branch per form a relation takes
+    item: exp.Expr, name: str, registry: _Registry, read: frozenset[int]
+) -> bool | None:
+    """Whether the relation ``item`` has a column called ``name``, as written (letter case kept,
+    as a column of a target is matched): a CTE and a derived table by their outputs, a column
+    alias list by its names alone, a registered table by its columns. None where nothing says
+    (a function's rows, an expression given no name, an aliased group). ``read`` holds the CTEs
+    already being read, so a recursive one is read once."""
+    alias = item.args.get("alias")
+    listed = alias.args.get("columns") if isinstance(alias, exp.TableAlias) else None
+    if listed:  # ``z(a, b)``: the relation is read by these names
+        return name in [(c.this if isinstance(c, exp.ColumnDef) else c).name for c in listed]
+    if isinstance(item, exp.Table):
+        cte = cte_in_scope(item)
+        if cte is not None:
+            return None if id(cte) in read else _gives(cte, name, registry, read | {id(cte)})
+        table = registry.resolve(item)
+        return None if table is None else name in table.columns
+    if isinstance(item, (exp.Subquery, exp.CTE, exp.Lateral)) and isinstance(item.this, exp.Query):
+        return _query_gives(item.this, name, registry, read)
     return None
 
 
-def _scope_of(select: exp.Select, registry: _Registry) -> dict[str, _Table]:
-    """Qualifier → table for every relation a subquery SELECT reads."""
-    scope: dict[str, _Table] = {}
-    for ref in select.find_all(exp.Table):
-        if ref.parent_select is not select:
-            continue
-        resolved = registry.resolve(ref)
-        if resolved is None:
-            continue
-        scope[ref.alias or ref.name] = resolved
-    return scope
+def _query_gives(
+    query: exp.Expr, name: str, registry: _Registry, read: frozenset[int]
+) -> bool | None:
+    """Whether an output of ``query`` (a set operation's first branch) is called ``name``; a
+    ``*`` gives what the relations it stands for do."""
+    while isinstance(query, (exp.SetOperation, exp.Subquery)):
+        query = query.this
+    if not isinstance(query, exp.Select):
+        return None
+    unknown = False
+    for projection in query.expressions:
+        star = isinstance(projection, exp.Star) or (
+            isinstance(projection, exp.Column) and isinstance(projection.this, exp.Star)
+        )
+        if star:
+            of = projection.table if isinstance(projection, exp.Column) else ""
+            for item in relations_of(query):
+                if of and _said_name(item) != of:
+                    continue
+                given = _gives(item, name, registry, read)
+                if given:
+                    return True
+                unknown = unknown or given is None
+        elif isinstance(projection, (exp.Alias, exp.Column)):
+            if projection.alias_or_name == name:
+                return True
+        else:
+            unknown = True
+    return None if unknown else False
+
+
+def _registered_behind(item: exp.Expr, registry: _Registry) -> _Table | None:
+    """The registered table ``item`` is, read by a name or an alias of its own; None for a CTE,
+    a derived table, or one with a column alias list."""
+    if not isinstance(item, exp.Table) or cte_in_scope(item) is not None:
+        return None
+    alias = item.args.get("alias")
+    if isinstance(alias, exp.TableAlias) and alias.args.get("columns"):
+        return None
+    return registry.resolve(item)
 
 
 def _target_for_qualifier(qualifier: str, targets: list[_Table]) -> _Table | None:
@@ -247,25 +380,42 @@ def _check_column_in_all(col_name: str, targets: list[_Table]) -> str | None:
     return None
 
 
-def _check_column(  # allow-cc: one branch per scope the column can bind in
-    col: exp.Column,
-    root: exp.Expression,
-    targets: list[_Table],
-    registry: _Registry,
-) -> str | None:
-    select = _enclosing_select(col, root)
-    scope = _scope_of(select, registry) if select is not None else {}
+def _check_column(col: exp.Column, targets: list[_Table], registry: _Registry) -> str | None:
+    """Why ``col`` is not a column the rule can read, or None. A name is looked up as the
+    statement scopes it: through every SELECT around it, nearest first, CTEs, derived tables and
+    column alias lists included; then, for a qualifier no relation of the rule gives, the rule's
+    own table; for a bare name no relation around it has, every row the rule is applied to."""
     name = col.name
     if col.table:
-        bound = scope.get(col.table) or _target_for_qualifier(col.table, targets)
+        relation = next((r for r in relations_around(col) if _said_name(r) == col.table), None)
+        if relation is not None:
+            if _gives(relation, name, registry, frozenset()) is not False:
+                return None
+            table = _registered_behind(relation, registry)
+            if table is not None:
+                return f"column {name!r} is not a column of {table.label!r}"
+            return (
+                f"'{col.table}.{name}' names a relation the rule reads that has no such column; "
+                f"name a column {col.table!r} gives"
+            )
+        bound = _target_for_qualifier(col.table, targets)
         if bound is None:
-            return f"column qualifier {col.table!r} names no table the predicate can see"
+            return (
+                f"column qualifier {col.table!r} names no table the predicate can see; qualify "
+                "it with an alias the rule's FROM gives, or with the rule's table name"
+            )
         if name not in bound.columns:
             return f"column {name!r} is not a column of {bound.label!r}"
         return None
-    if scope and any(name in t.columns for t in scope.values()):
+    if any(_gives(r, name, registry, frozenset()) for r in relations_around(col)):
         return None
-    return _check_column_in_all(name, targets)
+    problem = _check_column_in_all(name, targets)
+    if problem is not None and col.find_ancestor(exp.Query) is not None:
+        return (
+            f"{problem}, nor of a relation its subquery reads; qualify it with the alias of the "
+            "relation it is read of, or name a column one of them has"
+        )
+    return problem
 
 
 def validate_action_rls_predicate(
@@ -332,12 +482,9 @@ def validate_rls_predicate(  # REQ-1676
     target_tables = [_table_from_row(r) for r in targets]
     registry_tables = _Registry.of(registry, source_catalogs, naming)
 
-    if not _is_boolean(tree, target_tables):
-        return (
-            "RLS predicate must be a boolean expression, got "
-            f"{type(_unwrap(tree)).__name__}: {_unwrap(tree).sql(dialect='postgres')}"
-        )
-
+    # REQ-1676, REQ-263 (lead's decision, fix 8): the guard the rule meets where it is applied
+    # cannot see which tables the model registers, so a table it does not register is refused
+    # first, by name.
     for ref in tree.find_all(exp.Table):
         if names_a_cte_in_scope(ref) or isinstance(ref.this, exp.Values):
             continue
@@ -357,14 +504,28 @@ def validate_rls_predicate(  # REQ-1676
                 "has; name it with its domain"
             )
 
+    # REQ-1676, REQ-263 (lead's decision, fix 7): the save gives exactly the apply's refusal, so
+    # the guard the rule meets where it is applied runs next, and a rule it refuses is refused
+    # for its reason, which names the stored column to write.
+    refused = _refused_where_applied(tree, target_tables, registry_tables)
+    if refused is not None:
+        return refused
+
+    if not _is_boolean(tree, target_tables):
+        shown = _unwrap(tree).sql(dialect="postgres", normalize_functions=False)
+        return (
+            f"RLS predicate must be a boolean expression, got {type(_unwrap(tree)).__name__}: "
+            f"{shown}; compare it to make it one, for example {shown} = TRUE"
+        )
+
     for col in tree.find_all(exp.Column):
-        problem = _check_column(col, tree, target_tables, registry_tables)
+        problem = _check_column(col, target_tables, registry_tables)
         if problem is not None:
             return f"RLS predicate: {problem}"
 
-    def columns_of(ref: exp.Table) -> set[str] | None:
+    def columns_of(ref: exp.Table) -> _AnyCase | None:
         table = registry_tables.resolve(ref)
-        return None if table is None else {name.lower() for name in table.columns}
+        return None if table is None else _AnyCase(name.lower() for name in table.columns)
 
     names = {name for table in target_tables for name in table.names}
     # The names the rule's table goes by, as the rule spells them: compared without case.
@@ -372,4 +533,40 @@ def validate_rls_predicate(  # REQ-1676
         names | {c.table for c in tree.find_all(exp.Column) if c.table and c.table.lower() in names}
     )
     problem = unanswered(tree, own, columns_of)
-    return None if problem is None else f"RLS predicate: {problem}"
+    if problem is not None:
+        return f"RLS predicate: {problem}"
+    return None
+
+
+def _refused_where_applied(
+    tree: exp.Expression, targets: list[_Table], registry: _Registry
+) -> str | None:  # REQ-1676, REQ-263
+    """Why the rule is refused where it is applied to one of ``targets``, or None: the guard the
+    rule meets on every read and write of the table (``rls.qualified_filter``, as stage2
+    ``_own_rule`` calls it), judged now, so a rule that saves applies. The reason is the one the
+    apply gives."""
+
+    def stored_of(ref: exp.Table) -> set[str] | None:
+        table = registry.resolve(ref)
+        return None if table is None else set(table.stored)
+
+    def answers_of(ref: exp.Table) -> AnyCaseNames | None:
+        table = registry.resolve(ref)
+        return None if table is None else answering_names(table.stored, table.published)
+
+    qualifiers = {c.table for c in tree.find_all(exp.Column) if c.table}
+    for target in targets:
+        try:
+            qualified_filter(
+                tree,
+                SOURCE_NAME,
+                None,
+                frozenset(q for q in qualifiers if q.lower() in target.names),
+                stored_of,
+                row_names(target.stored, target.published),
+                model_only_names(target.computed, target.parameters, target.published),
+                answers_of,
+            )
+        except RuleNameUnanswered as refused:
+            return str(refused)
+    return None
