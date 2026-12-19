@@ -1,0 +1,22 @@
+{
+  "commandPalette": {
+    "placeholder": "Go to a page or object, or run a command",
+    "pages": "Pages",
+    "commands": "Commands on this page",
+    "objects": "Objects",
+    "searching": "Searching names…",
+    "failed": "The name search failed: {{message}}",
+    "nothing": "Nothing matches. Try part of a name.",
+    "kind": {
+      "source": "Source",
+      "table": "Table",
+      "view": "View",
+      "term": "Term",
+      "metric": "Metric",
+      "product": "Data product",
+      "document": "Document",
+      "role": "Role",
+      "tag": "Tag"
+    }
+  }
+}
