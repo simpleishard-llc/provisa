@@ -14,7 +14,10 @@ run in sequence, no lines set clearly apart -- yet whose headings a reader can t
 out line by line (tests/unit/library_structure_double.pdf) the way such PDFs come: headings a
 shade larger than the body, smaller but bold, numbered as an excerpt whose numbers skip, a table of contents without page numbers, an index without commas; and one letter
 with no headings at all. scripts/eval_pdf_structure.py reads each by the rules and by the org's
-model and scores both against the expected outline."""
+model and scores both against the expected outline. Plain text (.txt) the rules find no structure
+in is read the same way (:func:`text_cases`): headings that open their blocks with no cue the
+rules take (no capitals, no underline, no blank line under them, no colon), numbered as an
+excerpt, a contents block and an index block, and a note with no headings."""
 
 # Requirements: REQ-2389
 
@@ -47,6 +50,8 @@ class Case:
     what: str
     data: bytes
     outline: tuple[tuple[int, str], ...]
+    #: Its media type: a PDF, or plain text (``text/plain``).
+    media_type: str = "application/pdf"
 
 
 @dataclass
@@ -166,4 +171,76 @@ def cases() -> list[Case]:
     found.append(
         Case("titled", "a title over a level of headings, both a shade larger", data, outline)
     )
+    return found
+
+
+# -- plain text ----------------------------------------------------------------------------------
+
+_PLAIN = "text/plain"
+
+
+def _text_block(title: str, width: int = 10) -> str:
+    """A section whose heading opens its block: the heading, then its body lines ``width`` words
+    wide, with no blank line between them."""
+    words = " ".join(_paragraph(title, lines=3)).split()
+    rows = [" ".join(words[k : k + width]) for k in range(0, len(words), width)]
+    return "\n".join([title, *rows]) + "\n"
+
+
+def _text(blocks: Sequence[str]) -> bytes:
+    return "\n".join(blocks).encode()
+
+
+def text_cases() -> list[Case]:
+    """The plain text eval set."""
+    found: list[Case] = []
+
+    titles = ["Client records", "Retention", "Reviews", "Archives", "Disposal"]
+    data = _text([_text_block(t) for t in titles])
+    outline = tuple((1, t) for t in titles)
+    found.append(Case("text-openers", "headings that open their blocks", data, outline, _PLAIN))
+
+    titles = ["Account Opening Rules", "Card Limits", "Wire Cut Off Times", "Statement Dates"]
+    data = _text([_text_block(t, width=6) for t in titles])
+    outline = tuple((1, t) for t in titles)
+    found.append(
+        Case("text-narrow", "headings over body wrapped six words wide", data, outline, _PLAIN)
+    )
+
+    titles = ["4.2 Scope", "4.5 Retention", "7.1 Reviews", "7.4 Disposal"]
+    data = _text([_text_block(t) for t in titles])
+    outline = tuple((1, t) for t in titles)
+    found.append(
+        Case(
+            "text-excerpt",
+            "numbered headings whose numbers skip (an excerpt)",
+            data,
+            outline,
+            _PLAIN,
+        )
+    )
+
+    heads = [(1, "4 Accounts"), (2, "4.2 Opening"), (2, "4.5 Closing"), (1, "7 Payments")]
+    heads += [(2, "7.1 Wires"), (2, "7.3 Cards")]
+    data = _text([_text_block(t) for _, t in heads])
+    found.append(
+        Case("text-two-numbers", "two levels of excerpt numbers", data, tuple(heads), _PLAIN)
+    )
+
+    titles = ["Purpose", "Accounts", "Settlements", "Controls"]
+    contents = "\n".join(["In this policy", *titles]) + "\n"
+    data = _text([contents, *(_text_block(t) for t in titles)])
+    outline = tuple((1, t) for t in titles)
+    found.append(
+        Case("text-contents", "a contents block with no heading or numbers", data, outline, _PLAIN)
+    )
+
+    titles = ["Accounts", "Payments", "Audits"]
+    entries = ["accounts 2", "audits 3", "cards 2", "payments 2", "settlement 3", "wires 2"]
+    data = _text([*(_text_block(t) for t in titles), "\n".join(entries) + "\n"])
+    outline = tuple((1, t) for t in titles)
+    found.append(Case("text-index", "an index block with no heading", data, outline, _PLAIN))
+
+    data = _text([" ".join(_paragraph(seed)) + "\n" for seed in ("Dear client", "your account")])
+    found.append(Case("text-note", "a note with no headings", data, (), _PLAIN))
     return found
