@@ -55,11 +55,11 @@ STATUS_PORT = CFG["status_port"]
 STATUS_TOKEN = CFG["status_token"]
 IDLE_STOP_SECONDS = CFG["idle_stop_minutes"] * 60
 BOOT_GRACE_SECONDS = CFG["boot_grace_seconds"]
-# Whose traffic counts as use of the coordinator. Every spliced connection reset the idle clock,
-# and the shared IP takes unsolicited connections from the internet all day, so the reaper fired
-# twice in a fortnight and a machine meant to scale to zero billed as a 24/7 VM. These are the
-# same CIDRs the firewall admits: a client that is not allowed to reach the coordinator is not
-# allowed to keep it awake either.
+# Whose traffic wakes the coordinator and counts as use of it: the same CIDRs the firewall's
+# protocols rule admits (terraform var.public_cidrs), so a client that is not allowed to reach the
+# coordinator can neither wake it nor keep it awake. cloud.provisa.dev is public (0.0.0.0/0): any
+# visitor wakes it and waits, START_DEBOUNCE_SECONDS bounds the start calls, and the cost guard's
+# daily hours (cost_guard.py) bound the bill.
 ACTIVITY_NETWORKS = [ipaddress.ip_network(c) for c in CFG["activity_cidrs"]]
 TLS_CERT = CFG["tls_cert"]  # path; "" when the deploy runs without TLS material
 TLS_KEY = CFG["tls_key"]
@@ -642,10 +642,9 @@ def _listen_status() -> None:
 
 
 def _handle(client: socket.socket, port: int, peer: str) -> None:
-    # An unsolicited connection from the internet is served whatever is already up and nothing
-    # more: it neither starts the coordinator nor resets its idle clock. Both halves matter --
-    # waking costs an hour of VM time, and the reset is what kept a scale-to-zero box running
-    # all month. counts_as_activity names the CIDRs the firewall admits.
+    # A connection from outside activity_cidrs (the CIDRs the firewall admits) is served whatever
+    # is already up and nothing more: it neither starts the coordinator nor resets its idle clock.
+    # On the public deployment every address is inside, so every visitor wakes it.
     activity = counts_as_activity(peer)
     if PORTS[port]["wake_style"] in ("html", "json"):
         # Readiness on an HTTPS port is /health, not an accept: see _backend_ready. A port that
