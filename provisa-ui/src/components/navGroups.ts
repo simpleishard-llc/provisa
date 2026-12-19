@@ -737,6 +737,8 @@ export interface NavBarLink extends CapabilityRequirement {
   to: string;
   labelKey: string;
   tour: string;
+  // REQ-2259 (amended 2026-12-19): drawn after a vertical divider, shown and hidden with the link.
+  apart?: boolean;
 }
 
 /** A group of the navigation bar. `apart`: drawn set apart at the bar's far right, after a
@@ -763,17 +765,21 @@ function group(id: string): NavGroup {
 export const NAV_BAR: NavBarEntry[] = [
   // REQ-2259 (amended 2026-12-05, TOP BAR ORDER): Data and Context are the providers' workbenches,
   // Explore is the consumers', and Products sits between them because a product has both sides.
-  // Security is set apart at the far right.
+  // Security is set apart at the far right. (Amended 2026-12-19) A divider also stands between
+  // Context and Products.
   { kind: "group", group: group("data") },
   { kind: "group", group: group("context") },
   // REQ-1634: Data Products is a top-level list/detail page. It is its own entry, gated on the data
   // product read right every standard role but platform_admin holds.
+  // REQ-2259 (amended 2026-12-19): a divider before it parts the producers' Data and Context from
+  // Products and Explore.
   {
     kind: "link",
     to: "/data-products",
     labelKey: "navBar.itemDataProducts",
     tour: "nav-data-products",
     capability: "data_product_read",
+    apart: true,
   },
   { kind: "group", group: group("explore") },
   { kind: "group", group: group("security"), apart: true },
