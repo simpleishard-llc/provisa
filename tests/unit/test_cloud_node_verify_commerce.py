@@ -80,9 +80,16 @@ def test_the_assertion_runs_after_the_restart_in_every_deploy_arm():
         # The arms: each runs its steps as one ;-separated line.
         if "; verify_commerce" in line
     ]
-    assert len(arms) >= 4
+    assert len(arms) >= 5
     for arm in arms:
-        assert "restart;" in arm and arm.index("restart;") < arm.index("verify_commerce"), arm
+        # The commerce arm (REQ-2424) restarts through commerce_recreate, and only when a value
+        # changed; with none changed the running stack already holds the values it checks.
+        step = (
+            "commerce_recreate;"
+            if arm.lstrip().startswith("push_commerce_replace;")
+            else "restart;"
+        )
+        assert step in arm and arm.index(step) < arm.index("verify_commerce"), arm
     # A release (REQ-2421): its configure step recreates the new pair's stack, and its verify step,
     # which runs after it, asserts the seam on it.
     text = (scripts / "deploy-cloud.sh").read_text()

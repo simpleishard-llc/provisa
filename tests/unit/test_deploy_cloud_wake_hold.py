@@ -30,7 +30,18 @@ _REPO = Path(__file__).resolve().parents[2]
 _LIB = _REPO / "scripts" / "cloud-node-lib.sh"
 _HOTPATCH = _REPO / "scripts" / "deploy-cloud.sh"
 
-_ARMS = {"ui", "api", "cfg", "all", "reset", "patch", "sandbox", "sandbox-reset", "verify-demos"}
+_ARMS = {
+    "ui",
+    "api",
+    "cfg",
+    "all",
+    "reset",
+    "patch",
+    "sandbox",
+    "sandbox-reset",
+    "verify-demos",
+    "commerce",
+}
 _SANDBOX_ARMS = {"api", "cfg", "all", "patch", "sandbox", "sandbox-reset"}
 # verify-demos deploys nothing, but walks the demos the sandbox VM serves: it holds that VM too.
 _HOLDS_SANDBOX = _SANDBOX_ARMS | {"verify-demos"}
