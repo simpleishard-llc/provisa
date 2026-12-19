@@ -42,7 +42,7 @@ vi.mock("../hooks/useAdminQueries", () => ({
   // REQ-2389: the files sources a folder is read through; a database is not one.
   useSources: () => ({
     sources: [
-      { id: "docs", type: "files", isSystem: false },
+      { id: "docs", type: "files", isSystem: false, path: "s3://corp/docs/*.md" },
       { id: "warehouse", type: "postgresql", isSystem: false },
     ],
   }),
@@ -269,7 +269,27 @@ describe("the Crawler", () => {
     ]);
   });
 
-  it("adds a crawler through a files source, the alternative start", async () => {
+  // Maintainer 2026-12-19: the crawl starts from one field, the folder's address; a saved
+  // connection is a secondary choice that lends its sign-in, and the address stays the one field.
+  it("adds a crawler from the folder's address alone", async () => {
+    api.addLibraryCollection.mockResolvedValue(CRAWL);
+    render(<LibraryPage />);
+    await openCrawler();
+    expect(screen.getByLabelText(/Folder to crawl/)).toBe(screen.getByTestId("reflib-add-uri"));
+    expect(screen.queryByTestId("reflib-add-source")).toBeNull();
+    enterUri("file:///data/docs/");
+    await pickReaders();
+    fireEvent.click(screen.getByTestId("reflib-add-save"));
+    await waitFor(() =>
+      expect(api.addLibraryCollection).toHaveBeenCalledWith({
+        kind: "folder",
+        uri: "file:///data/docs/",
+        domains: ["sales"],
+      }),
+    );
+  });
+
+  it("uses a saved connection's sign-in for the folder's full address", async () => {
     api.addLibraryCollection.mockResolvedValue({
       ...FOLDER,
       scan_status: "scanning",
@@ -278,15 +298,17 @@ describe("the Crawler", () => {
     });
     render(<LibraryPage />);
     await openCrawler();
-    fireEvent.click(screen.getByRole("radio", { name: "A files source" }));
-    expect(screen.queryByTestId("reflib-add-uri")).toBeNull();
+    expect(screen.queryByTestId("reflib-add-root")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Use a saved connection's sign-in"));
     const source = screen.getByTestId("reflib-add-source");
+    expect(source).toHaveAccessibleName(/^Saved connection/);
     fireEvent.click(source);
     const options = document.getElementById(source.getAttribute("aria-controls") ?? "");
-    if (!options) throw new Error("Files source opened no list");
+    if (!options) throw new Error("Saved connection opened no list");
     expect(within(options).queryByRole("option", { name: "warehouse", hidden: true })).toBeNull();
     fireEvent.click(within(options).getByRole("option", { name: "docs", hidden: true }));
-    fireEvent.change(screen.getByTestId("reflib-add-root"), { target: { value: "policies" } });
+    // A full address typed into the one field is not refused: it is read inside the connection.
+    enterUri("s3://corp/docs/policies");
     fireEvent.change(screen.getByTestId("reflib-add-depth"), { target: { value: "1" } });
     await pickReaders();
     fireEvent.click(screen.getByTestId("reflib-add-save"));
@@ -302,21 +324,68 @@ describe("the Crawler", () => {
     expect(await screen.findByTestId("reflib-collection-detail-5")).toBeInTheDocument();
   });
 
-  it("asks for the URI before adding a crawler", async () => {
+  it("takes a folder inside the saved connection, typed as a path", async () => {
+    api.addLibraryCollection.mockResolvedValue(FOLDER);
     render(<LibraryPage />);
     await openCrawler();
+    fireEvent.click(screen.getByLabelText("Use a saved connection's sign-in"));
+    await pickOption("reflib-add-source", "docs");
+    enterUri("policies");
+    await pickReaders();
     fireEvent.click(screen.getByTestId("reflib-add-save"));
-    expect(await screen.findByText("Enter the URI the crawl starts from.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(api.addLibraryCollection).toHaveBeenCalledWith({
+        kind: "folder",
+        source_id: "docs",
+        root: "policies",
+        domains: ["sales"],
+      }),
+    );
+  });
+
+  it("refuses an address outside the saved connection's folder", async () => {
+    render(<LibraryPage />);
+    await openCrawler();
+    fireEvent.click(screen.getByLabelText("Use a saved connection's sign-in"));
+    await pickOption("reflib-add-source", "docs");
+    enterUri("s3://other/docs");
+    await pickReaders();
+    fireEvent.click(screen.getByTestId("reflib-add-save"));
+    expect(
+      await screen.findByText(
+        "This folder is outside the saved connection's folder s3://corp/docs; type a folder inside it.",
+      ),
+    ).toBeInTheDocument();
     expect(api.addLibraryCollection).not.toHaveBeenCalled();
   });
 
-  it("asks for the files source when the crawl starts from one", async () => {
+  it("asks for the folder to crawl, and never mentions a connection that was not chosen", async () => {
     render(<LibraryPage />);
     await openCrawler();
-    fireEvent.click(screen.getByRole("radio", { name: "A files source" }));
+    await pickReaders();
+    fireEvent.click(screen.getByTestId("reflib-add-save"));
+    const asked = await screen.findByText("Type the address of the folder to crawl.");
+    expect(asked).toBeInTheDocument();
+    for (const typed of ["/data/docs", "https://example.com/docs"]) {
+      enterUri(typed);
+      fireEvent.click(screen.getByTestId("reflib-add-save"));
+      await waitFor(() => expect(document.body).not.toHaveTextContent(/files source/i));
+      expect(document.body).not.toHaveTextContent(/saved connection's folder|Choose the saved/i);
+    }
+    expect(api.addLibraryCollection).not.toHaveBeenCalled();
+  });
+
+  it("asks for the saved connection only when that option is chosen", async () => {
+    render(<LibraryPage />);
+    await openCrawler();
+    fireEvent.click(screen.getByLabelText("Use a saved connection's sign-in"));
+    enterUri("policies");
+    await pickReaders();
     fireEvent.click(screen.getByTestId("reflib-add-save"));
     expect(
-      await screen.findByText("Choose the files source the crawl is read through."),
+      await screen.findByText(
+        "Choose the saved connection, or untick Use a saved connection's sign-in.",
+      ),
     ).toBeInTheDocument();
     expect(api.addLibraryCollection).not.toHaveBeenCalled();
   });
@@ -327,7 +396,7 @@ describe("the Crawler", () => {
     enterUri("https://example.com/docs");
     expect(
       await screen.findByText(
-        "https:// is not a crawl transport: a crawl starts from file://, sharepoint://, ftp://, sftp://, onedrive://, gdrive://, s3:// or s3a://.",
+        "The crawl cannot read https:// addresses; type one that starts with file://, s3://, sftp://, ftp://, sharepoint://, onedrive:// or gdrive://.",
       ),
     ).toBeInTheDocument();
     await pickReaders();
@@ -378,7 +447,7 @@ describe("the Crawler", () => {
     await pickReaders();
     fireEvent.click(screen.getByTestId("reflib-add-save"));
     expect(
-      await screen.findByText("Enter the sign-in's tenant id, client id and client secret."),
+      await screen.findByText("Type the tenant ID, client ID and client secret to sign in."),
     ).toBeInTheDocument();
     expect(api.addLibraryCollection).not.toHaveBeenCalled();
   });

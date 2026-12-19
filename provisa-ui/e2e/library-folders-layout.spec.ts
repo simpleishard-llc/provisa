@@ -183,8 +183,8 @@ for (const width of [1280, 1900]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/context/documents");
     await page.getByTestId("reflib-add").click({ timeout: 90_000 });
-    await page.getByTestId("reflib-add-mode").getByText("Folder", { exact: true }).click();
-    await expect(page.getByTestId("reflib-add-source")).toBeVisible();
+    await page.getByTestId("reflib-add-mode").getByText("Crawler", { exact: true }).click();
+    await expect(page.getByTestId("reflib-add-uri")).toBeVisible();
     await expect(page.getByTestId("reflib-add-exclude")).toBeVisible();
     await testInfo.attach(`library-add-folder-${width}.png`, {
       body: await page.screenshot(),
