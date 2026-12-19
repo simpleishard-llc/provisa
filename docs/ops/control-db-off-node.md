@@ -33,8 +33,8 @@ the node if it fills. A disk is never shrunk.
 
 - creates `google_compute_disk.control_db`, named `provisa-saas-control-db`, in the coordinator's
   zone and protected by `prevent_destroy`;
-- attaches it to the coordinator under device name `provisa-control-db`. The google provider
-  attaches a disk to a running instance in place;
+- leaves the coordinator's attached disks alone (`ignore_changes`), so `scripts/move-control-db.sh
+  disk` attaches the disk under device name `provisa-control-db`;
 - adds `control_db_mount` to the coordinator's startup script. It runs
   `terraform/gcp-saas/control-db-mount.sh`, which formats the device only when it holds no
   filesystem and mounts it at `/var/lib/provisa-control-db`;
@@ -59,24 +59,19 @@ engine pods.
 ## Steps
 
 All commands run from a checkout of the release being deployed, with `gcloud` signed in to the
-project. Run them in one sitting: the apply, the check and the move.
+project. Run them in one sitting: the disk, the check and the move.
 
-1. Plan and read the plan. Only the disk, the attachment and the coordinator's metadata change may
-   appear. The coordinator has to be running when the apply attaches the disk, so start it first if
-   it is suspended.
-
-   ```bash
-   cd terraform/gcp-saas
-   terraform plan -out control-db.plan
-   ```
-
-2. Apply it:
+1. Make and attach the disk. `disk` plans `google_compute_disk.control_db` alone in the primary
+   checkout's `terraform/gcp-saas` (`CLOUD_TF_DIR`) and refuses the plan, applying nothing, when it
+   would change any other resource; a refusal names each attribute it would change, live value
+   first. The script then attaches the disk to the coordinator, waking it first. A disk already made
+   and attached is kept as it is. Any failed terraform or gcloud step stops the script.
 
    ```bash
-   terraform apply control-db.plan
+   scripts/move-control-db.sh disk
    ```
 
-3. Check. This reads and changes nothing. control-db must answer with its data on the object-store
+2. Check. This reads and changes nothing. control-db must answer with its data on the object-store
    disk, the installed compose must name that directory, the disk must be attached to the
    coordinator and its device present, and the disk must hold no database yet.
 
@@ -84,7 +79,7 @@ project. Run them in one sitting: the apply, the check and the move.
    scripts/move-control-db.sh check
    ```
 
-4. Move. The site is down from the stop to the start; the dump and restore take most of it.
+3. Move. The site is down from the stop to the start; the dump and restore take most of it.
 
    ```bash
    scripts/move-control-db.sh move
@@ -96,20 +91,22 @@ project. Run them in one sitting: the apply, the check and the move.
    `/var/lib/provisa-control-db/pgdata`, listening on the coordinator's loopback (port 55432). The
    roles (`pg_dumpall --globals-only`) and every database (`pg_dump -Fc`) are dumped to the
    object-store disk, copied to `gs://<project>-control-db-backups/move/` and restored into the second
-   server with owners and grants. Then every table's row count, every schema's objects, the extension
-   list and the roles are read on both servers and compared.
+   server with owners and grants. The second server runs with control-db's `max_connections` and
+   `max_locks_per_transaction`, and the disk must have room for every database first. Then every
+   table's row count (one statement per table, so no statement holds a lock on every table), every
+   schema's objects, the extension list and the roles are read on both servers and compared.
 
    When they match, the second server is removed and the switch follows. The installed control-db
    compose is kept at `/root/.provisa/control-db-moved/docker-compose.control-db.yml`, the compose
    rendered from terraform's template replaces it, and control-db is recreated on the disk. The script
-   checks that control-db's data directory is the disk's, starts both stacks, and checks that the
-   site and `/health` answer.
+   checks that control-db's data directory is the disk's and that its lock settings are no lower than
+   before, starts both stacks, and checks that the site and `/health` answer.
 
    A failure before the switch removes the second server, renames what it wrote to
    `/var/lib/provisa-control-db/pgdata.failed-<time>` and starts the stack again on the object-store
    disk, unchanged. Run `check` and `move` again once the cause is fixed.
 
-5. Verify by hand: sign in with an existing account, open its org, run a query, and walk the demos:
+4. Verify by hand: sign in with an existing account, open its org, run a query, and walk the demos:
 
    ```bash
    scripts/deploy-cloud.sh verify-demos
