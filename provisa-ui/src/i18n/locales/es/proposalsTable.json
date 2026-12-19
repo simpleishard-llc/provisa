@@ -75,7 +75,7 @@
     "hiddenByFilter_one": "El filtro oculta {{count}} fila.",
     "hiddenByFilter_many": "El filtro oculta {{count}} de filas.",
     "hiddenByFilter_other": "El filtro oculta {{count}} filas.",
-    "editAria": "Editar {{name}}",
+    "edit": "Editar",
     "needsColumns": "Su origen no indica columnas: elíjalas en Editar para aceptarla."
   }
 }

@@ -29,7 +29,7 @@ export interface EmptyStateViolation {
 }
 
 /** The index just past the `}` closing the `{` at `open`, skipping strings and template text. */
-function closeBrace(src: string, open: number): number {
+export function closeBrace(src: string, open: number): number {
   let depth = 0;
   for (let i = open; i < src.length; i++) {
     const c = src[i];
@@ -43,7 +43,7 @@ function closeBrace(src: string, open: number): number {
 }
 
 /** The index just past the `>` ending the opening tag that starts at `start`; `selfClosing` if `/>`. */
-function openingTagEnd(src: string, start: number): { end: number; selfClosing: boolean } {
+export function openingTagEnd(src: string, start: number): { end: number; selfClosing: boolean } {
   for (let i = start + 1; i < src.length; i++) {
     const c = src[i];
     if (c === "{") i = closeBrace(src, i) - 1;
@@ -56,7 +56,7 @@ function openingTagEnd(src: string, start: number): { end: number; selfClosing: 
 }
 
 /** The [start, end) spans of every `<Name …>` element, its children included. */
-function elementSpans(src: string, name: string): [number, number][] {
+export function elementSpans(src: string, name: string): [number, number][] {
   const spans: [number, number][] = [];
   const open = new RegExp(`<${name.replace(".", "\\.")}\\b`, "g");
   for (let m = open.exec(src); m !== null; m = open.exec(src)) {
@@ -71,7 +71,7 @@ function elementSpans(src: string, name: string): [number, number][] {
   return spans;
 }
 
-const lineOf = (src: string, index: number) => src.slice(0, index).split("\n").length;
+export const lineOf = (src: string, index: number) => src.slice(0, index).split("\n").length;
 
 /**
  * Whether `expr` (JSX children or a prop's expression) says anything but `EmptyState`s: text,
