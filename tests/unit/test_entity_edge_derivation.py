@@ -335,7 +335,7 @@ def test_one_junction_holding_several_relationships_states_each_from_its_own_row
 def test_a_junctions_domain_governs_its_edges_by_the_columns_they_state():
     from provisa.entities.governance import edge_inputs
 
-    [read] = edge_inputs(stating_rows(_derive([PAID], [PAYS])), ["sales"], {})
+    [read] = edge_inputs(stating_rows(_derive([PAID], [PAYS])), {"sales": 9003}, {})
     assert (read.table_id, read.domain_id, read.columns) == (9, "sales", ("payer", "payee", "id"))
 
 
@@ -467,14 +467,17 @@ def _edge_table():
 
 def test_the_edges_are_served_to_cypher_under_the_alias_alone():
     # REQ-2281 rule 3: served under the term edge's alias; inverse names are retired.
-    from provisa.entities.served import edge_build_rows
+    from provisa.entities.served import EDGES, HUB, edge_relationships
 
     found = _derive([EMPLOYER], [WORKS_FOR])
-    _, rels = edge_build_rows(
+    rows = stating_rows(found)
+    # REQ-2281 (amended 2026-12-01): each hub and edge table a registered view, by its id.
+    ids = {(HUB, "company"): 101, (HUB, "person"): 102}
+    ids |= {(EDGES, d["domain_id"]): 300 + i for i, d in enumerate(rows)}
+    rels = edge_relationships(
         [{"name": "company", "term_id": 1}, {"name": "person", "term_id": 2}],
-        stating_rows(found),
+        rows,
         naming_rules=[],
-        role_ids=["r"],
-        built=lambda t: True,
+        ids=ids,
     )
     assert [(r["cypher_type"], r["via_type_value"]) for r in rels] == [("WORKS_FOR", "WORKS_FOR")]

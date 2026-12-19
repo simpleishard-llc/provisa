@@ -133,7 +133,7 @@ async def _built(control_plane, monkeypatch):
     for plan in plans:
         await refresh_plan(plan, store, book=book, now=at, signals=Signals())
     await refresh_edges(edge_plan, store, book=book, now=at, signals=Signals())
-    served = [hub_table(p.entity.name, p.term_id) for p in plans]
+    served = [hub_table(p.entity.name) for p in plans]
     served += [link_table("crm"), link_table("reference"), edge_table("reference")]
     for t in served:
         stored = store.table(t.schema_name, t.table_name).sql("duckdb")

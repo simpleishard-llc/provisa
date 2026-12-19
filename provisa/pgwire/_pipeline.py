@@ -4054,7 +4054,7 @@ async def _run_keyed_write(plan: "_Plan", state: Any) -> QueryResult:  # REQ-039
     """Read the keys and new values, then write by key through the target's write route: the
     affected count, and the served, masked columns of the rows written when the write returns
     them."""
-    from provisa.pgwire.keyed_writes import writes
+    from provisa.pgwire.keyed_writes import answer, writes
 
     two, read, route_write = plan.keyed_write
     rows = (await _step_rows(plan, read, state)).rows if read else None
@@ -4068,7 +4068,10 @@ async def _run_keyed_write(plan: "_Plan", state: Any) -> QueryResult:  # REQ-039
         returned.extend(result.rows)
         # The write's count, as pgwire's command tag reads it (server._write_tag).
         written += result.rowcount if result.rowcount is not None else len(result.rows)
-    return QueryResult(rows=returned, column_names=two.returned, rowcount=written)
+    # The statement's answer over the rows written: its own query over them, where it reads them
+    # in one (keyed_writes.answer, REQ-039).
+    names, answered = answer(two, returned, plan.exec_params)
+    return QueryResult(rows=answered, column_names=names, rowcount=written)
 
 
 async def _merge_types(read: "_Plan", names: list[str]) -> list[Any]:  # REQ-2001

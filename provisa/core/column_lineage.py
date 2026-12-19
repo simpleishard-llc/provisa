@@ -143,10 +143,14 @@ async def _resolve(conn: "Connection", own_domain: str, db: str, name: str) -> _
     name and its name (as registered or as SQL names it), else an entity's hub; a bare name is a
     relation of the definition's own domain. None when nothing, or more than one table, has it."""
     domain = db or domain_to_sql_name(own_domain)
+    from provisa.entities.served import HUB, view_of
+
     rows = (
         await conn.execute_core(
             select(
                 registered_tables.c.id,
+                registered_tables.c.source_id,
+                registered_tables.c.schema_name,
                 registered_tables.c.domain_id,
                 registered_tables.c.table_name,
                 registered_tables.c.alias,
@@ -154,13 +158,19 @@ async def _resolve(conn: "Connection", own_domain: str, db: str, name: str) -> _
         )
     ).fetchall()
     found = {
-        r.id
+        r.id: r
         for r in rows
         if domain_to_sql_name(r.domain_id) == domain
         and name in {r.table_name, apply_sql_name(r.alias or r.table_name)}
     }
     if len(found) == 1:
-        return _Read(found.pop(), None)
+        [(table_id, row)] = found.items()
+        # REQ-2281 (amended 2026-12-01): an entity's hub is a registered view; a column read
+        # from it traces to its entity's hub, as one read before the hub was registered did.
+        view = view_of(dict(row._mapping))
+        if view is not None and view.kind == HUB:
+            return _Read(None, view.key)
+        return _Read(table_id, None)
     if found or domain != domain_to_sql_name(ENTITIES_DOMAIN_ID):
         return None
     hub = (

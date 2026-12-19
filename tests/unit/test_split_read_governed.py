@@ -507,6 +507,23 @@ _FORMS = {
     "SELECT w.id, (SELECT max(id) FROM {r}) AS m FROM w",
 }
 
+#: The forms whose statement reads, besides the rows the write returns, its CTE ``{n}``.
+_READS_BESIDE = {
+    "insert_returning",
+    "update_returning",
+    "write_in_a_cte",
+    "write_in_a_cte_own_with",
+}
+
+#: The definitions of ``{n}`` that read a table, ``s.zones``.
+_DEFINED_FROM_TABLE = {"plain", "nested", "read_ahead"}
+
+#: How a write to ``near`` in two steps, its statement reading ``s.zones`` too, is refused.
+_BESIDE = (
+    "[V006] a write to 'near' written in two steps is read over the rows it returns alone; "
+    'the statement reads s.zones AS "_provisa_source" besides them'
+)
+
 #: A CTE's name as it is defined and as it is read: a registered table's, one of no registered
 #: table, the written table's, quoted, in other letter case.
 _NAMES = {
@@ -530,14 +547,27 @@ async def test_a_statement_reads_the_same_whatever_its_cte_is_named(
     if whole:
         _whole(model)
 
-    async def answers(name: str, read: str) -> list[tuple]:
+    # Written in two steps, the statement reads a table besides the rows the write returns:
+    # refused by name before anything is written (lead decision 2026-12-19, REQ-039), whatever
+    # its CTE is named. A CTE reading no table is read over those rows.
+    refused = form in _READS_BESIDE and defined in _DEFINED_FROM_TABLE and not whole
+
+    async def answers(name: str, read: str) -> list[tuple] | str:
         sql = (_DEFINED[defined] + _FORMS[form]).format(n=name, r=read)
+        if refused:
+            routed.clear()
+            with pytest.raises(PermissionError) as why:
+                await _pipeline._govern_and_route(sql, "analyst")
+            assert routed == [], [r.sql() for r in routed]
+            return str(why.value)
         statement = await _first(sql, model, routed)
         if isinstance(statement, exp.Merge):
             return []  # its USING is what it is written from, checked above
         return _answers(_read_of(statement))
 
     expected = await answers("plain_name", "plain_name")
+    if refused:
+        assert expected == _BESIDE, expected
     for name, read in _NAMES.items():
         assert await answers(name, read) == expected, name
 
@@ -558,6 +588,16 @@ async def test_a_read_after_a_write_in_a_cte_is_not_of_the_writes_own_cte(model,
     assert isinstance(relation, exp.Subquery), after.sql()  # the table's governed relation
     (table,) = relation.find_all(exp.Table)
     assert not names_a_cte_in_scope(table)
+    if not whole:
+        # Written in two steps, the read of the table people besides the rows the write returns
+        # is refused by name (lead decision 2026-12-19, REQ-039): the table's, not the CTE's.
+        with pytest.raises(
+            PermissionError,
+            match=r"\[V006\] a write to 'near' .* reads people AS \"_provisa_source\" besides",
+        ):
+            await _pipeline._govern_and_route(sql.format(n="people"), "analyst")
+        assert routed == []
+        return
     assert _answers(_read_of(await _first(sql.format(n="people"), model, routed))) == [(2, "own")]
 
 

@@ -27,7 +27,8 @@ from provisa.entities.alias_review import Evidence
 from provisa.entities.build import transpiled
 from provisa.entities.model import Entity
 from tests.unit.test_entities_build import _refresh, blocked, con  # noqa: F401  (fixtures)
-from provisa.entities.served import hub_table_id
+from provisa.core.models import DERIVED_SOURCE_ID
+from provisa.entities.served import HUB, LINKS, hub_table
 from tests.unit.test_entities_router import _create, _request, ground_name, plane, serve_as  # noqa: F401
 
 PARTY = Entity(name="party", fuzzy_threshold=0.8)
@@ -41,6 +42,11 @@ class _DuckStore:
 
     def table(self, schema: str, name: str) -> exp.Table:
         return exp.table_("hub_party" if name == "party" else f"links_{schema}", quoted=True)
+
+    def node(self, view) -> exp.Table:
+        """An entity view (REQ-2281, amended 2026-12-01) at the table the refresh wrote it to."""
+        assert view.kind in (HUB, LINKS)
+        return self.table(view.key, "party" if view.kind == HUB else "entity_links")
 
     async def exists(self, _table) -> bool:
         return True
@@ -137,7 +143,7 @@ def test_a_conflicting_column_alias_offers_each_name_by_how_often_it_is_stated()
 
 async def test_the_builds_fuzzy_candidates_are_suggested(con, blocked):  # noqa: F811
     _refresh(con, blocked, entity=PARTY)
-    evidence = await alias_review.scored_links(_DuckStore(con), PARTY, 7, ["ap", "crm"])
+    evidence = await alias_review.scored_links(_DuckStore(con), PARTY, ["ap", "crm"])
     found = {(e.alias, e.canonical) for e in evidence}
     assert ("Acme Widget", "Acme Widgets") in found
     assert not any("Zenith" in alias for alias, _canonical in found)
@@ -158,7 +164,7 @@ async def test_a_closed_entitys_unmatched_name_is_suggested_when_its_best_candid
 ):
     closed = Entity(name="party", closed=True, canonical=("customers.name",), fuzzy_threshold=0.95)
     _refresh(con, blocked, entity=closed)
-    evidence = await alias_review.scored_links(_DuckStore(con), closed, 7, ["ap"])
+    evidence = await alias_review.scored_links(_DuckStore(con), closed, ["ap"])
     assert {(e.alias, e.canonical) for e in evidence} == {
         ("Acme Widget", "Acme Widgets"),
         ("Acne Widgets", "Acme Widgets"),
@@ -172,7 +178,7 @@ async def test_a_name_found_in_text_near_a_hub_rows_name_is_suggested(con, block
         {"display_value": "Acme Widgets", "confidence": 0.9},  # a hub row's own name: it matches
         {"display_value": "Zephyr Holdings", "confidence": 0.9},  # near none
     ]
-    evidence = await alias_review.near_mentions(_DuckStore(con), PARTY, 7, found)
+    evidence = await alias_review.near_mentions(_DuckStore(con), PARTY, found)
     assert {e.alias for e in evidence} == {"Acme Widgetts"}
     [best] = [e for e in evidence if e.canonical == "Acme Widgets"]
     assert best.kind == "mention"
@@ -193,7 +199,7 @@ def evidence(monkeypatch):
     ]
     refreshed: list[set[str]] = []
 
-    async def alias_evidence(entity, term_id, domains, found):
+    async def alias_evidence(entity, domains, found):
         assert (entity.name, domains, found) == ("party", ["billing", "crm"], [])
         return held
 
@@ -216,8 +222,21 @@ async def test_a_steward_reads_the_review_of_the_domains_it_reaches(plane, evide
     term_id, ids = plane
     await _create(term_id)
     await ground_name(ids["customers"])
-    hub = hub_table_id(term_id)
+    # REQ-2281 (amended 2026-12-01): the party hub is a registered view of the build's tables.
+    hub = 9001
     serve_as(monkeypatch, ids, all_columns={hub: []}, visible_columns={hub: None})
+    view = hub_table("party")
+    appmod.state.tables.append(
+        {
+            "id": hub,
+            "source_id": DERIVED_SOURCE_ID,
+            "schema_name": view.schema_name,
+            "table_name": view.table_name,
+            "alias": view.alias,
+            "domain_id": view.domain_id,
+            "columns": [],
+        }
+    )
     out = await router.review(_request("entity_steward"))  # type: ignore[arg-type]
     assert [s["alias"] for s in out["suggestions"]] == ["Acm", "Acme Inc UK"]
     assert out["hidden_count"] == 1  # Acmee: seen in billing alone, which it does not reach
