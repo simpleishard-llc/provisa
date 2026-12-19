@@ -859,12 +859,25 @@ close_private_site() {
   SITE_CONNECT=""
 }
 
+# Where a node's startup script records the sha256 of the script it ran, as its last line (main.tf
+# base_startup's startup_done): a boot whose metadata script has that sha skips the script.
+STARTUP_DONE="/var/lib/provisa-startup.sha256"
+
 # The node $1's own startup script run to its end: the run records the sha256 of the script it ran
 # as its last line (main.tf base_startup), compared on the node with the sha256 of the script its
 # metadata holds, so none of the script, which carries the deployment's secrets, leaves it. A run
-# that ended without recording is refused with its journal.
+# that ended without recording is refused with its journal. With $2 = stack (REQ-2421, a release's
+# new pair), a run that stopped exactly at the stack's start (startup_stopped_at_stack:
+# first-launch wrote the control-plane compose and provisa.service would not start) is the one end
+# the release goes on from: it pushes the checkout's compose to the coordinator, starts each stack
+# itself, and records each run once its stack is up (STARTUP_AT_STACK, record_startup_run). The 519
+# coordinator's AppImage named MinIO images no registry would serve anonymously (the fix is on
+# main), and its sandbox VM's stack, which reads the coordinator's control DB, failed with it.
+STARTUP_AT_STACK=""
+# Whether node $1's startup script stopped at the stack's start (wait_for_startup stack).
+startup_at_stack() { [[ " $STARTUP_AT_STACK " == *" $1 "* ]]; }
 wait_for_startup() {
-  local name="$1" i state unit started run
+  local name="$1" mode="${2:-}" i state unit started run
   echo "== wait: the startup script of $name"
   for i in $(seq 1 240); do
     # A failed poll (the VM still booting, an ssh hiccup) is asked again. The unit's start time is
@@ -872,7 +885,7 @@ wait_for_startup() {
     state="$(NODE="$name" REMOTE_ATTEMPTS=1 ssh_node "systemctl show -p ActiveState --value google-startup-scripts.service; \
       systemctl show -p ExecMainStartTimestampMonotonic --value google-startup-scripts.service; \
       want=\$(curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/attributes/startup-script | sha256sum | cut -d' ' -f1); \
-      if [ \"\$(sudo cat /var/lib/provisa-startup.sha256 2>/dev/null)\" = \"\$want\" ]; then echo complete; else echo running; fi" \
+      if [ \"\$(sudo cat $STARTUP_DONE 2>/dev/null)\" = \"\$want\" ]; then echo complete; else echo running; fi" \
       2>/dev/null | tr -d '\r' | tr '\n' ' ')" || state=""
     read -r unit started run _ <<<"$state"
     if [ "$run" = complete ]; then
@@ -880,6 +893,11 @@ wait_for_startup() {
       return 0
     fi
     if [ -n "$started" ] && [ "$started" != 0 ] && [ "$unit" != activating ]; then
+      if [ "$mode" = stack ] && startup_stopped_at_stack "$name"; then
+        echo "   $name: startup script stopped at the stack's start (provisa.service); the release pushes its compose and starts it"
+        STARTUP_AT_STACK="$STARTUP_AT_STACK $name"
+        return 0
+      fi
       echo "$name: its startup script ended ($unit) without recording its run; its journal:" >&2
       NODE="$name" ssh_node "sudo journalctl -u google-startup-scripts.service -b -n 60 --no-pager | sed '/BREAK-GLASS ACCOUNT/,+4d'" >&2 || true
       exit 1
@@ -887,6 +905,17 @@ wait_for_startup() {
     [ "$i" = 240 ] && { echo "$name: its startup script still ${unit:-unknown} after 3600s" >&2; exit 1; }
     sleep 15
   done
+}
+
+# Records on node $1 the run of its startup script as the script's own last line does: the sha256
+# of the script its metadata holds, in STARTUP_DONE. Only for a run that stopped at the stack's
+# start (wait_for_startup stack) once the release has started that stack and it is up: what the
+# script had left was that start and the wait for it. A later boot then skips the script, as after
+# any complete run, and does not rerun first-launch over the compose the release pushed.
+record_startup_run() {
+  NODE="$1" ssh_node "set -o pipefail; curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/attributes/startup-script \
+    | sha256sum | cut -d' ' -f1 | sudo tee $STARTUP_DONE >/dev/null"
+  echo "   $1: its startup script's run recorded"
 }
 
 # REQ-1330: the origin invite links are built from. It is not a per-node knob an operator sets — it
