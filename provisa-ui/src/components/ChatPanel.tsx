@@ -62,6 +62,7 @@ import {
   useMcpChat,
 } from "../hooks/useMcpChat";
 import { useSpeechToText } from "../hooks/useSpeechToText";
+import { usePromptHistory } from "../hooks/usePromptHistory";
 import { refreshMvCommand } from "../mcp/refreshMvCommand";
 import { usePolly } from "../context/pollyState";
 import type {
@@ -134,6 +135,8 @@ export function ChatPanel() {
     shownExchange,
   } = usePolly();
   const [draft, setDraft] = useState("");
+  // REQ-1795: the prompts sent, stepped through with Up and Down.
+  const promptHistory = usePromptHistory(draft, setDraft);
 
   // Resizable width (REQ-1795), persisted per browser so it survives closing/reopening the
   // panel and page reloads. Dragged from a handle on the drawer's left edge.
@@ -373,6 +376,7 @@ export function ChatPanel() {
         ? suggestedQuestions[asIndex - 1]
         : draft;
     setDraft("");
+    promptHistory.record(text);
     void send(text);
   };
 
@@ -621,7 +625,10 @@ export function ChatPanel() {
                   justify="flex-start"
                   // Its own width, but never wider than the panel.
                   maw="100%"
-                  onClick={() => void send(q)}
+                  onClick={() => {
+                    promptHistory.record(q);
+                    void send(q);
+                  }}
                   disabled={busy}
                 >
                   {i + 1}. {q}
@@ -681,7 +688,9 @@ export function ChatPanel() {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               onSend();
+              return;
             }
+            promptHistory.onKeyDown(e);
           }}
           disabled={busy}
           autosize
