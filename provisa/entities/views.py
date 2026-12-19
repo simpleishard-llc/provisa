@@ -442,9 +442,21 @@ async def build(state: Any, kind: str, key: str) -> None:
     book.raised.pop(view.mv_id, None)
 
 
+async def _plans(state: Any, book: Any, failing: Sequence[str]) -> list["EntityPlan"]:
+    """Every entity in service as a build reads it now; a model that cannot be read records each
+    of entities ``failing`` as failed with the error."""
+    from provisa.entities.plans import load_plans
+
+    async with state.model_db.acquire() as conn:
+        try:
+            return await load_plans(conn, _physical_node(state))
+        except Exception as exc:
+            _record_failure(book, failing, _now(), exc)
+            raise
+
+
 async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) -> None:
     from provisa.api._entity_tables import ENTITY_LOCKS, bound, held, signals_read
-    from provisa.entities.plans import load_plans
     from provisa.entities.runner import map_broader, refresh_observations, refresh_plan
 
     store = entity_store(state, f"{kind} {key}")
@@ -453,16 +465,9 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
         await _build_edges(state, key, store, book)
         return
     now = _now()
-    async with state.model_db.acquire() as conn:
-        try:
-            plans = await load_plans(conn, _physical_node(state))
-        except Exception as exc:
-            if kind != LINKS:
-                _record_failure(book, [key], now, exc)
-            raise
     if kind == LINKS:
         await _ensure(store, view)
-        for plan in plans:
+        for plan in await _plans(state, book, ()):
             if key not in plan.domains:
                 continue
             name = plan.entity.name
@@ -476,16 +481,19 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
                     _record_failure(book, [name], now, exc)
                     raise
         return
+    await _ensure(store, view)
     if kind == VALUES:
         # Written by its hub's build, which resolves the hub and its values together.
-        await _ensure(store, view)
         return
-    plan = next((p for p in plans if p.entity.name == key), None)
-    await _ensure(store, view)
     await _ensure(store, values_table(key))
-    if plan is None:
-        return
+    # The plan is read once the entity's lock is held: a build that read the model before a
+    # steward's change (an exclusion, say) and waited for another build would otherwise write
+    # what the change withdrew after the build that saw it.
     async with held(ENTITY_LOCKS, (*bound(), key)):
+        plans = await _plans(state, book, [key])
+        plan = next((p for p in plans if p.entity.name == key), None)
+        if plan is None:
+            return
         try:
             signals = await signals_read(state, plan.signalled)
             plan = await _checked(state, plan, book)
