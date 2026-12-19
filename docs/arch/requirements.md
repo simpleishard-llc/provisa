@@ -29041,3 +29041,15 @@ Maintainer 2026-12-18. A feature branch is deleted once its work is on main, by 
 **Code:** —
 
 **Tests:** `tests/unit/test_reap_landed_branches.py`
+
+## 4. Source Connectors
+
+### REQ-2423 · File Sources {#REQ-2423}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-19. A files source finds the tables in a PDF, as it already does in Word, PowerPoint, HTML and Markdown documents: each table a PDF holds (its header row and data rows, a table that continues across pages joined into one) is offered as a table of the source, named by the file and its position, and registered only when a steward registers it. A PDF the HTML crawl links to is read the same way. A scanned PDF with no text layer offers no table and says why. The scanner lives in the file adapter beside the DOCX and PPTX scanners, so every engine reads it the same way.
+
+**Code:** —
+
+**Tests:** —

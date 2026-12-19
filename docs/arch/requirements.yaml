@@ -101823,3 +101823,16 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   tests:
   - tests/unit/test_reap_landed_branches.py
   since: 2026-12
+- id: REQ-2423
+  status: proposed
+  target: "2027-Q1"
+  group: 4. Source Connectors
+  category: File Sources
+  feature: connector-catalog-files-and-lake
+  priority: SHOULD
+  type: behavioral
+  description: 'Maintainer 2026-12-19. A files source finds the tables in a PDF, as it already does in Word, PowerPoint, HTML and Markdown documents: each table a PDF holds (its header row and data rows, a table that continues across pages joined into one) is offered as a table of the source, named by the file and its position, and registered only when a steward registers it. A PDF the HTML crawl links to is read the same way. A scanned PDF with no text layer offers no table and says why. The scanner lives in the file adapter beside the DOCX and PPTX scanners, so every engine reads it the same way.'
+  scenario: 'Given a files source over a folder holding a PDF with two tables, one spanning two pages
+    When the source is crawled
+    Then two tables are offered, the spanning one as a single table with its rows from both pages
+    And neither is registered until a steward registers it'
