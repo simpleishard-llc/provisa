@@ -636,6 +636,10 @@ def test_main_runs_the_fast_checks_and_publishes_the_demos_and_the_site():
         # Keeps the pgwire bundles and the Trino plugins in main's cache scope, only when their pins,
         # their actions or a build input changes: a branch's integration run reads main's entries.
         "pgwire-bundle-cache.yml",
+        # The Cloudflare Worker packages, only when workers/ or the lane changes.
+        "workers.yml",
+        # Deletes the remote branches already on main (scripts/ci/reap_landed_branches.py).
+        "reap-landed-branches.yml",
     }
 
 

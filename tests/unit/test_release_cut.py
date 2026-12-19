@@ -272,6 +272,8 @@ _TRIGGERS = {
     "devcontainer-smoke.yml": ["main", "ci/**"],
     # Publishes a demo and gates no release.
     "demo-bundles.yml": ["main"],
+    # The Cloudflare Worker packages under workers/; gates no release.
+    "workers.yml": ["main", "ci/**"],
 }
 
 
