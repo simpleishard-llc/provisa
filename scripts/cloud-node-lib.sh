@@ -453,7 +453,7 @@ node_vpc_address() {
 # so it is read from the instance.
 render_control_db_compose() {
   local address
-  address="$(node_vpc_address)"
+  address="$(node_vpc_address)" || exit 1
   [ -n "$address" ] || { echo "cannot read $NODE's VPC address" >&2; exit 1; }
   sed -e "s|\${coordinator_internal_address}|$address|g" -e 's|\$\${|${|g' \
     "$REPO/$CONTROL_DB_TEMPLATE" > "$1"
@@ -576,25 +576,37 @@ test_copy_snapshot() {
 
 # A copy of disk $1 (of type $2) as of now, stamped $3: a snapshot and a disk made from it. Prints
 # the copy's name. The snapshot of a disk in use is crash-consistent, which PostgreSQL recovers from
-# as from a power loss.
+# as from a power loss. Its callers read it through $(...), where `set -e` does not reach (bash
+# does not carry errexit into a command substitution): each failure exits here by name, and each
+# caller ends its substitution with `|| exit 1` (the 519 release went on past a snapshot of a disk
+# that did not exist, 2026-12-19). A copy that cannot be made takes its snapshot with it.
 disk_test_copy() {
   local disk="$1" type="$2" stamp="$3" snapshot copy
   snapshot="$disk-$stamp"
   copy="$disk-test-$stamp"
   echo "== $disk: snapshot $snapshot" >&2
-  gce_zonal disks snapshot "$disk" --snapshot-names "$snapshot" --storage-location "$DISK_SNAPSHOT_REGION" >&2
+  gce_zonal disks snapshot "$disk" --snapshot-names "$snapshot" --storage-location "$DISK_SNAPSHOT_REGION" >&2 \
+    || { echo "release: cannot snapshot disk $disk; no copy of it was made" >&2; exit 1; }
   echo "== $disk: test copy $copy" >&2
-  gce_zonal disks create "$copy" --source-snapshot "$snapshot" --type "$type" \
-    --labels project=provisa,deployment=saas >&2
+  if ! gce_zonal disks create "$copy" --source-snapshot "$snapshot" --type "$type" \
+    --labels project=provisa,deployment=saas >&2; then
+    echo "release: cannot make the test copy $copy of disk $disk from $snapshot; deleting what was made" >&2
+    delete_test_copy "$copy" "$snapshot" >&2
+    exit 1
+  fi
   printf '%s\n' "$copy"
 }
 
-# Prints the control DB's test copy and the object store's, one stamp for both, on one line.
+# Prints the control DB's test copy and the object store's, one stamp for both, on one line. When
+# the second cannot be made, the first is deleted: a failed run leaves no copy behind.
 coordinator_test_copies() {
   local stamp ctl obj
   stamp="$(date -u +%Y%m%d%H%M%S)"
-  ctl="$(disk_test_copy "$CONTROL_DB_DISK" "$CONTROL_DB_DISK_TYPE" "$stamp")"
-  obj="$(disk_test_copy "$OBJECT_STORE_DISK" "$OBJECT_STORE_DISK_TYPE" "$stamp")"
+  ctl="$(disk_test_copy "$CONTROL_DB_DISK" "$CONTROL_DB_DISK_TYPE" "$stamp")" || exit 1
+  obj="$(disk_test_copy "$OBJECT_STORE_DISK" "$OBJECT_STORE_DISK_TYPE" "$stamp")" || {
+    delete_test_copy "$ctl" "$CONTROL_DB_DISK-$stamp" >&2
+    exit 1
+  }
   printf '%s %s\n' "$ctl" "$obj"
 }
 
@@ -610,8 +622,8 @@ disk_user() {
 # place of $4's copy $5 when one is given. A disk already on $4 stays; one on any other instance is
 # refused.
 move_disk() {
-  local disk="$1" device="$2" from="$3" to="$4" copy="${5:-}" user
-  user="$(disk_user "$disk")"
+  local disk="$1" device="$2" from="$3" to="$4" copy="${5:-}" user copy_user
+  user="$(disk_user "$disk")" || exit 1
   if [ "$user" = "$to" ]; then
     echo "   $disk is on $to"
     return 0
@@ -622,8 +634,9 @@ move_disk() {
     echo "$disk is attached to $user, neither $from nor $to" >&2
     exit 1
   fi
-  if [ -n "$copy" ] && [ "$(disk_user "$copy")" = "$to" ]; then
-    gce_zonal instances detach-disk "$to" --disk "$copy"
+  if [ -n "$copy" ]; then
+    copy_user="$(disk_user "$copy")" || exit 1
+    [ "$copy_user" != "$to" ] || gce_zonal instances detach-disk "$to" --disk "$copy"
   fi
   gce_zonal instances attach-disk "$to" --disk "$disk" --device-name "$device"
 }
@@ -633,8 +646,8 @@ move_disk() {
 # old instance stays, stopped, for the rollback window.
 coordinator_disks_cutover() {
   local old="$1" new="$2" ctl_copy="$3" obj_copy="$4" ctl_snapshot obj_snapshot
-  ctl_snapshot="$(test_copy_snapshot "$CONTROL_DB_DISK" "$ctl_copy")"
-  obj_snapshot="$(test_copy_snapshot "$OBJECT_STORE_DISK" "$obj_copy")"
+  ctl_snapshot="$(test_copy_snapshot "$CONTROL_DB_DISK" "$ctl_copy")" || exit 1
+  obj_snapshot="$(test_copy_snapshot "$OBJECT_STORE_DISK" "$obj_copy")" || exit 1
   echo "== coordinator disks: cutover $old -> $new"
   gce_zonal instances stop "$new"
   gce_zonal instances stop "$old"
