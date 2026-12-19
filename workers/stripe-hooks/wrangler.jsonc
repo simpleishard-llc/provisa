@@ -1,0 +1,53 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Stripe webhook receiver for cloud (README.md). Not deployed until the maintainer approves
+  // repointing the Stripe endpoint.
+  "name": "provisa-stripe-hooks",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "routes": [{ "pattern": "hooks.provisa.dev", "custom_domain": true }],
+
+  "vars": {
+    // Cloud's webhook route, through the front door on 443.
+    "CLOUD_WEBHOOK_URL": "https://cloud.provisa.dev/billing/webhook",
+    // The front door's authenticated wake/verify API (terraform var front_door_status_port).
+    "FRONT_DOOR_STATUS_URL": "https://cloud.provisa.dev:9443",
+    // Stripe's own tolerance for the signature timestamp.
+    "SIGNATURE_TOLERANCE_SECONDS": "300",
+    // Deliveries of one event before it goes to the dead-letter queue. Equal to the consumer's
+    // max_retries below, so the code decides first and the platform limit is never reached.
+    "MAX_ATTEMPTS": "20",
+    // Backoff 30 s, 60 s, ... capped at 30 min: about 7.5 hours of retries in all.
+    "RETRY_BASE_SECONDS": "30",
+    "RETRY_MAX_SECONDS": "1800",
+    // A wake takes up to WAKE_SECONDS = 300 in the front door; past this the batch is retried.
+    "WAKE_WAIT_SECONDS": "360",
+    "WAKE_POLL_SECONDS": "10",
+    "REQUEST_TIMEOUT_SECONDS": "30"
+  },
+
+  // Secrets, set with `wrangler secret put <NAME>` (never in this file):
+  //   STRIPE_WEBHOOK_SECRET_LIVE  live-mode endpoint signing secret (whsec_...)
+  //   STRIPE_WEBHOOK_SECRET_TEST  test-mode endpoint signing secret (whsec_...)
+  //   FORWARD_SIGNING_SECRET      internal secret; cloud's STRIPE_WEBHOOK_SECRET is set to the same value
+  //   FRONT_DOOR_STATUS_TOKEN     terraform output front_door_status_token
+
+  "queues": {
+    "producers": [
+      { "binding": "STRIPE_EVENTS", "queue": "provisa-stripe-events" },
+      { "binding": "DEAD_LETTERS", "queue": "provisa-stripe-events-dlq" }
+    ],
+    "consumers": [
+      {
+        "queue": "provisa-stripe-events",
+        "max_batch_size": 10,
+        "max_batch_timeout": 5,
+        "max_retries": 20,
+        // Reached only if the consumer throws (a defect): the code dead-letters on its own first.
+        "dead_letter_queue": "provisa-stripe-events-dlq"
+      }
+    ]
+  },
+
+  "observability": { "enabled": true }
+}
