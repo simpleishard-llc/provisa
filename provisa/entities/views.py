@@ -321,13 +321,20 @@ async def sync(conn: "Connection") -> bool:
 # -- the builds --------------------------------------------------------------------------------
 
 
-def view_target(state: Any) -> Any:
-    """Where the bound org environment's materialized views are stored."""
-    from provisa.entities.runner import ViewTarget
-
+def stored_target(state: Any, view: ServedTable) -> tuple[str, str, str]:
+    """Where ``view``'s materialized view is stored, as its build's target: the catalog, schema
+    and table of the derived source's replica address of its registration -- where the entity
+    build writes it (:mod:`provisa.entities.runner`) on every engine, ClickHouse's own tables among
+    them (REQ-2281: identical on every engine). The catalog is the one the engine names its store
+    by; an engine whose SQL names no catalog (REQ-1730: PostgreSQL, ClickHouse) holds its store in
+    its own database, which the target names by the engine and no statement names at all
+    (``mv.models.stored_table``)."""
     runtime = state.federation_engine
-    catalog, schema = runtime.materialize_store_target(state.active_org_id)
-    return ViewTarget(catalog, schema, runtime.engine.catalog_qualified)
+    address = runtime.replica_address(
+        source_id=DERIVED_SOURCE_ID, schema_name=view.schema_name, table_name=view.table_name
+    )
+    catalog = runtime.engine.backend.replica_read_catalog(state)
+    return (runtime.engine.name if catalog is None else catalog), address.schema, address.table
 
 
 def entity_store(state: Any, reason: str) -> "EntityStore":
@@ -336,12 +343,11 @@ def entity_store(state: Any, reason: str) -> "EntityStore":
     from provisa.entities.runner import BrokerStore, EngineStore
 
     runtime = state.federation_engine
-    views = view_target(state)
     broker = runtime.mv_store_broker()
     if broker is not None:
-        return BrokerStore(runtime, views, broker, reason=reason)
+        return BrokerStore(runtime, broker, reason=reason)
     backend = runtime.engine.backend
-    return EngineStore(runtime, views, catalog=backend.replica_read_catalog(state), reason=reason)
+    return EngineStore(runtime, catalog=backend.replica_read_catalog(state), reason=reason)
 
 
 async def _ensure(store: "EntityStore", view: ServedTable) -> None:
@@ -581,10 +587,15 @@ async def _refresh(state: Any, mv: "MVDefinition") -> None:
 
 async def first_builds(state: Any) -> list[str]:
     """Each registered entity view whose stored table does not stand yet, built once through the
-    materialized view machinery, links first. Returns the ids of the builds run."""
+    materialized view machinery, links first. Returns the ids of the builds run. With none
+    registered the store is not asked: an engine with no store of its own (embedded ClickHouse)
+    has none to answer (r516 B3)."""
+    builds = _registered_builds(state)
+    if not builds:
+        return []
     store = entity_store(state, "first builds")
     ran: list[str] = []
-    for view, mv in _registered_builds(state):
+    for view, mv in builds:
         if await store.exists(view):
             continue
         await _refresh(state, mv)
@@ -595,7 +606,8 @@ async def first_builds(state: Any) -> list[str]:
 def _answer(view: ServedTable, mv: "MVDefinition", book: Any) -> None:
     """Raise what the build of ``view`` failed with, as a steward's refresh answers it: a
     hierarchical cycle (``EdgeCycle``) and a store refusal (``EntityRefused``) by their own
-    codes, every other failure as the entity's (or the graph's) failed refresh."""
+    codes, an edge view's other failures as they are (the graph's scan status records them), and
+    every other failure as the entity's failed refresh."""
     from provisa.entities.graph import EdgeCycle
     from provisa.entities.model import EntityRefused
     from provisa.entities.runner import EntityRefreshFailed
@@ -604,6 +616,9 @@ def _answer(view: ServedTable, mv: "MVDefinition", book: Any) -> None:
 
     raised = book.raised.pop(mv.id, None)
     if isinstance(raised, (EdgeCycle, EntityRefused, EntityRefreshFailed)):
+        raise raised
+    if raised is not None and view.kind == EDGES:
+        # The graph's failure is its scan status (``book.edges``), raised as it is.
         raise raised
     failure = refresh_failure(mv) if mv.status == MVStatus.STALE else None
     if raised is None and failure is None:
@@ -618,24 +633,43 @@ async def refresh(state: Any, names: set[str] | None, *, edges: bool) -> set[str
     build's failure is raised as :func:`_answer` answers it. Returns the entities whose hub
     stood in the store for the first time after it."""
     from provisa.api._entity_tables import scan_book
+    from provisa.entities.model import EntityRefused
     from provisa.entities.plans import load_plans
+    from provisa.entities.runner import EntityRefreshFailed
 
+    book = scan_book()
     async with state.model_db.acquire() as conn:
-        plans = await load_plans(conn, semantic_node)
+        try:
+            plans = await load_plans(conn, semantic_node)
+        except Exception as exc:
+            # The entities asked for, each recorded as failed with the error; a store refusal is
+            # answered by its own code.
+            from provisa.entities import store as entity_store_repo
+
+            failing = sorted(
+                names
+                if names is not None
+                else [e["name"] for e in await entity_store_repo.list_entities(conn)]
+            )
+            _record_failure(book, failing, _now(), exc)
+            if isinstance(exc, EntityRefused):
+                raise
+            raise EntityRefreshFailed(", ".join(failing), str(exc)) from exc
     chosen = [p for p in plans if names is None or p.entity.name in names]
     entities = {p.entity.name for p in chosen}
     domains = {d for p in chosen for d in p.domains}
-    book = scan_book()
+    wanted = [
+        (view, mv)
+        for view, mv in _registered_builds(state)
+        if (view.kind == LINKS and view.key in domains)
+        or (view.kind in (HUB, VALUES) and view.key in entities)
+        or (view.kind == EDGES and edges)
+    ]
+    if not wanted:
+        return set()
     store = entity_store(state, "entity refresh")
     newly: set[str] = set()
-    for view, mv in _registered_builds(state):
-        wanted = (
-            (view.kind == LINKS and view.key in domains)
-            or (view.kind in (HUB, VALUES) and view.key in entities)
-            or (view.kind == EDGES and edges)
-        )
-        if not wanted:
-            continue
+    for view, mv in wanted:
         stood = view.kind != HUB or await store.exists(view)
         await _refresh(state, mv)
         _answer(view, mv, book)

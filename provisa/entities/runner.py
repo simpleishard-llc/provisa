@@ -240,39 +240,20 @@ class EntityStore(Protocol):
     async def columns(self, table: Table) -> list[str] | None: ...
 
 
-@dataclass(frozen=True)
-class ViewTarget:
-    """Where the materialized views are stored (``materialize_store_target``): the catalog the
-    engine names the store by, its view schema, and whether the engine's SQL names a catalog."""
-
-    catalog: str
-    schema: str
-    catalog_qualified: bool
-
-
-@dataclass(frozen=True)
-class _Address:
-    schema: str
-    table: str
-
-
 class _Addressed:
-    def __init__(self, runtime: Any, views: ViewTarget) -> None:
+    def __init__(self, runtime: Any) -> None:
         self._runtime = runtime
-        self._views = views
 
     def _address(self, schema_name: str, table_name: str) -> Any:
         return self._runtime.replica_address(
             source_id=DERIVED_SOURCE_ID, schema_name=schema_name, table_name=table_name
         )
 
-    def _located(self, table: Table) -> _Address:
-        """An entity view at its stored table, as the materialized view machinery stores it; a
-        store table at its replica address of the derived source."""
-        if isinstance(table, ServedTable):
-            return _Address(self._views.schema, table.target_table)
-        found = self._address(table.schema_name, table.table_name)
-        return _Address(found.schema, found.table)
+    def _located(self, table: Table) -> Any:
+        """``table`` at its replica address of the derived source: a store table's, and an entity
+        view's stored table, which its materialized view's build targets there
+        (``entities.views.stored_target``) on every engine."""
+        return self._address(table.schema_name, table.table_name)
 
     def _stage(self, entity_name: str) -> Any:
         from provisa.entities.served import ENTITY_SCHEMA
@@ -284,10 +265,8 @@ class EngineStore(_Addressed):
     """The engine writes its store as SQL. ``catalog`` is the catalog the engine names its store
     by (``backend.replica_read_catalog``), None on an engine whose SQL names no catalog."""
 
-    def __init__(
-        self, runtime: Any, views: ViewTarget, *, catalog: str | None, reason: str
-    ) -> None:
-        super().__init__(runtime, views)
+    def __init__(self, runtime: Any, *, catalog: str | None, reason: str) -> None:
+        super().__init__(runtime)
         self._catalog = catalog
         self._reason = f"entity refresh: {reason}"
 
@@ -313,17 +292,7 @@ class EngineStore(_Addressed):
         )
 
     def node(self, table: Table) -> exp.Table:
-        """``table`` as a node (REQ-913): an entity view at its stored table, as the materialized
-        view machinery names it (``mv.models.stored_table``); a store table at its address."""
-        if isinstance(table, ServedTable):
-            from provisa.mv.models import stored_table
-
-            return stored_table(
-                self._views.catalog,
-                self._views.schema,
-                table.target_table,
-                catalog_qualified=self._views.catalog_qualified,
-            )
+        """``table`` (an entity view's stored table or a store table) as a node (REQ-913)."""
         return self.table(table.schema_name, table.table_name)
 
     def schema(self, schema_name: str) -> exp.Table:
@@ -336,12 +305,6 @@ class EngineStore(_Addressed):
         # DATABASE, and refused the PostgreSQL text as a syntax error (r516 B3).
         schema = exp.Table(db=_id(self._stage("_").schema), catalog=self._catalog_id())
         await self.run(exp.Create(this=schema, kind="SCHEMA", exists=True))
-        # The views' schema, where the hub, values, link and edge tables are stored.
-        views = exp.Table(
-            db=_id(self._views.schema),
-            catalog=_id(self._views.catalog) if self._views.catalog_qualified else None,
-        )
-        await self.run(exp.Create(this=views, kind="SCHEMA", exists=True))
 
     async def run(self, statement: exp.Expr) -> None:
         """``statement``, a PostgreSQL-dialect tree, lowered with no text read (REQ-913), off the
@@ -406,8 +369,8 @@ class EngineStore(_Addressed):
 class BrokerStore(_Addressed):
     """An embedded DuckDB-file store, written through its broker (REQ-1901)."""
 
-    def __init__(self, runtime: Any, views: ViewTarget, broker: Any, *, reason: str) -> None:
-        super().__init__(runtime, views)
+    def __init__(self, runtime: Any, broker: Any, *, reason: str) -> None:
+        super().__init__(runtime)
         self._broker = broker
         self._reason = f"entity refresh: {reason}"
 
@@ -432,10 +395,8 @@ class BrokerStore(_Addressed):
         return exp.Table(this=_id(address.table), db=_id(address.schema), catalog=self._alias())
 
     def node(self, table: Table) -> exp.Table:
-        """``table`` as a node (REQ-913): an entity view at its stored table in the store's view
-        schema, where its materialized view build lands it; a store table at its address."""
-        address = self._located(table)
-        return exp.Table(this=_id(address.table), db=_id(address.schema), catalog=self._alias())
+        """``table`` (an entity view's stored table or a store table) as a node (REQ-913)."""
+        return self.table(table.schema_name, table.table_name)
 
     def schema(self, schema_name: str) -> exp.Table:
         """The store schema the tables of ``schema_name`` are written in, as a schema name node."""
@@ -448,9 +409,8 @@ class BrokerStore(_Addressed):
         return transpile(statement, "duckdb", generated=False)
 
     async def prepare(self) -> None:
-        for name in (self._stage("_").schema, self._views.schema):
-            schema = exp.Table(db=_id(name), catalog=self._alias())
-            await self.run(exp.Create(this=schema, kind="SCHEMA", exists=True))
+        schema = exp.Table(db=_id(self._stage("_").schema), catalog=self._alias())
+        await self.run(exp.Create(this=schema, kind="SCHEMA", exists=True))
 
     async def run(self, statement: exp.Expr) -> None:
         """``statement``, a PostgreSQL-dialect tree, written as DuckDB SQL with no text read, off

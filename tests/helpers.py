@@ -761,15 +761,6 @@ def store_ref(store: Any, table: Any) -> str:
     return store.node(table).sql(dialect="duckdb")
 
 
-def entity_views_target(schema: str = "views", catalog: str = "store") -> Any:
-    """Where a test's entity store keeps the entity views (REQ-2281, amended 2026-12-01: each is
-    a registered materialized view, stored in the store's view schema): an engine whose SQL names
-    no catalog, as a test's DuckDB engine is."""
-    from provisa.entities.runner import ViewTarget
-
-    return ViewTarget(catalog, schema, False)
-
-
 def build_of_table(ids: Any, name: str) -> str:
     """Of the build ids ``ids``, the one of the registered view of table name ``name``, whatever
     schema it is registered under (provisa.core.view_builds)."""

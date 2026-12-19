@@ -719,7 +719,6 @@ async def _prepare(
     from provisa.api.demo_region_seed import regional
     from provisa.api.demo_replicas import (
         bitemporal_view_tables,
-        built_entity_tables,
         built_library_tables,
         built_view_tables,
         copy_built_views_to_sandbox,
@@ -736,11 +735,7 @@ async def _prepare(
     # REQ-2006: and its views' built rows with their records, as its replicas are carried.
     built: list[dict] = []
     if not regional():  # REQ-2068: copied with each region's replicas (copy_to_sandbox)
-        views = (
-            built_view_tables(seed)
-            | await built_library_tables(demo.template_org)
-            | await built_entity_tables(demo.template_org)
-        )
+        views = built_view_tables(seed) | await built_library_tables(demo.template_org)
         async with _stage(org_id, demo.name, "the template's built views"):
             built = await copy_built_views_to_sandbox(demo.template_org, org_id, views)
     if environments_rows:

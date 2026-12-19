@@ -177,7 +177,7 @@ async def test_gleifs_parents_walk_hsbc_bank_usa_up_its_chain(monkeypatch, contr
         # REQ-913: the store names its table as a node; DuckDB reads it as its text.
         return store.table(served.schema_name, served.table_name).sql("duckdb")
 
-    hub = stored(hub_table("customer", customer.term_id))
+    hub = stored(hub_table("customer"))
     name = dict(con.execute(f"SELECT hub_key, display_name FROM {hub}").fetchall())
     parent = {
         a: b

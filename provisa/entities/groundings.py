@@ -1152,10 +1152,16 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
         # REQ-2281 (amended 2026-12-16): a library documents or sections table is never a source
         # of an entity's canonical record, whatever reaches it.
         library = await library_tables(conn, ids)
+        # REQ-2281 (amended 2026-12-01): an entity's hub, values, link or edge view is built from
+        # the entities' sources, so it is never one of them, whatever term it is a Class of.
+        built = await entity_view_tables(conn, ids)
         keyed = [
             g
             for g in held
-            if keys[g["table_id"]] and g["table_id"] not in needing and g["table_id"] not in library
+            if keys[g["table_id"]]
+            and g["table_id"] not in needing
+            and g["table_id"] not in library
+            and g["table_id"] not in built
         ]
         locators = await row_locators(conn, keyed)
         suggested = await suggested_locators(conn, keyed)
@@ -1386,6 +1392,25 @@ async def library_tables(conn: "Connection", table_ids: list[int]) -> dict[int, 
         )
     ).fetchall()
     return {int(r.id): str(r.table_name) for r in rows if owned_kind(dict(r._mapping)) is not None}
+
+
+async def entity_view_tables(conn: "Connection", table_ids: list[int]) -> set[int]:
+    """REQ-2281 (amended 2026-12-01): those of ``table_ids`` that are an entity's hub or values
+    view or a domain's link or edge view (:func:`provisa.entities.served.is_entity_view`)."""
+    from provisa.entities.served import is_entity_view
+
+    if not table_ids:
+        return set()
+    rows = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.id,
+                registered_tables.c.source_id,
+                registered_tables.c.schema_name,
+            ).where(registered_tables.c.id.in_(sorted(set(table_ids))))
+        )
+    ).fetchall()
+    return {int(r.id) for r in rows if is_entity_view(dict(r._mapping))}
 
 
 async def refuse_library_table(conn: "Connection", table_id: int, column_name: str) -> None:

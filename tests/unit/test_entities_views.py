@@ -215,7 +215,7 @@ def _entity_mv(**kw) -> MVDefinition:
         source_tables=[],
         target_catalog="store",
         target_schema="views_store",
-        target_table=served.hub_table("party").target_table,
+        target_table="entity_views_hub_party",
         sql="SELECT 1",
         **kw,
     )
@@ -278,7 +278,7 @@ def _view_mv(view: served.ServedTable, sql: str) -> MVDefinition:
         source_tables=[],
         target_catalog="mat_store",
         target_schema="views_store",
-        target_table=view.target_table,
+        target_table=f"store_{view.table_name}",
         sql=sql,
         view_schema=view.schema_name,
         view_table=view.table_name,

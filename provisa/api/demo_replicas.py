@@ -400,8 +400,7 @@ async def copy_entities_to_sandbox(template_org: str, org_id: str) -> None:
     """The entity tables the template built (REQ-2281: hubs, values, links, edges and what they are
     resolved from), into a sandbox's own store: for a demo that reads nothing from a replica,
     whose other tables there are no copy a sandbox is given. They are the replicas schema's tables
-    of the derived source (``entities.runner``'s store tables), and no record is kept of them; the
-    entity views themselves are carried as built views (:func:`built_entity_tables`)."""
+    of the derived source (entities.served), and no record is kept of them."""
     from provisa.core.models import DERIVED_SOURCE_ID
     from provisa.federation.materialize_broker import copy_schema, get_broker
 
@@ -494,38 +493,6 @@ async def built_library_tables(template_org: str) -> dict[str, str]:
             continue
         schema, table = view.split(".", 1)
         if schema == VIEW_SCHEMA and table.startswith((f"{DOCUMENTS}__", f"{SECTIONS}__")):
-            out[mv_id] = view_table_name(schema, table)
-    return out
-
-
-async def built_entity_tables(template_org: str) -> dict[str, str]:
-    """The stored tables, by build id, of the template's entity views it holds built (REQ-2281,
-    amended 2026-12-01): each entity's hub and values view and each domain's link and edge view,
-    which its model's entities register and no configuration names."""
-    from sqlalchemy import select
-
-    from provisa.core.schema_org import mv_build_state
-    from provisa.core.view_builds import built_view
-    from provisa.entities.served import VIEW_SCHEMA
-    from provisa.federation.replica_address import view_table_name
-
-    async with _state_db(template_org).acquire() as conn:
-        ids = (
-            (
-                await conn.execute_core(
-                    select(mv_build_state.c.mv_id).where(mv_build_state.c.status == "fresh")
-                )
-            )
-            .scalars()
-            .all()
-        )
-    out = {}
-    for mv_id in ids:
-        view = built_view(mv_id)
-        if view is None:
-            continue
-        schema, table = view.split(".", 1)
-        if schema == VIEW_SCHEMA:
             out[mv_id] = view_table_name(schema, table)
     return out
 

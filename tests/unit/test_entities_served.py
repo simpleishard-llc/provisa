@@ -32,7 +32,6 @@ from provisa.entities.served import (
     values_table,
     view_of,
 )
-from provisa.federation.replica_address import view_table_name
 
 DECLARED = [
     {
@@ -101,8 +100,7 @@ def test_the_hub_is_a_table_of_the_entities_domain_keyed_by_hub_key():
         "retired",
         "excluded",
     }
-    # Stored as every registered view is, its build registered under its view's build id.
-    assert hub.target_table == view_table_name(VIEW_SCHEMA, hub.table_name)
+    # Its build registered under its view's build id, as every registered view's is.
     assert hub.mv_id == view_build_id(VIEW_SCHEMA, hub.table_name)
 
 

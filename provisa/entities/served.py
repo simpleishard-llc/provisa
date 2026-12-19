@@ -17,9 +17,9 @@ source (``registered_tables``) under the schema :data:`VIEW_SCHEMA`, registered 
 set by :mod:`provisa.entities.views`, listed on the Tables page and in the SQL explorer like any
 table, governed by ordinary domain and table rights, and built, refreshed, scheduled, signalled and
 reported by the materialized view machinery, whose build of it is the entity build
-(:mod:`provisa.entities.views`). Each is stored as a materialized view is: at its view's stored
-table (``replica_address.view_table_name``) in the materialize store's view schema, where the
-entity build writes it (:mod:`provisa.entities.runner`).
+(:mod:`provisa.entities.views`). Its build's stored table is the derived source's replica address
+of its registration (``views.stored_target``), where the entity build writes it
+(:mod:`provisa.entities.runner`) on every engine.
 
 Each is registered under a stored name unique in the environment (``entity_<kind>__<slug>``) and
 served under its model name, its alias: the entity's name for a hub, ``<entity>__values`` for a
@@ -143,14 +143,6 @@ class ServedTable:
         from provisa.core.view_builds import view_build_id
 
         return view_build_id(VIEW_SCHEMA, self.table_name)
-
-    @property
-    def target_table(self) -> str:
-        """The table it is stored in, in the materialize store's view schema, as every
-        registered view's is (``app_rebuild``)."""
-        from provisa.federation.replica_address import view_table_name
-
-        return view_table_name(VIEW_SCHEMA, self.table_name)
 
 
 def hub_table(entity_name: str) -> ServedTable:

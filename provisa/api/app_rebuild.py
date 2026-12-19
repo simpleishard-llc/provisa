@@ -71,6 +71,20 @@ def compile_registry_mvs_to_physical(mv_registry, ctx) -> None:
             lower_mv_to_physical(mv, ctx)
 
 
+def _stored_target(state: Any, row: dict) -> tuple[str, str, str]:
+    """Where the registered view ``row``'s build stores it: the store the active engine
+    materializes into, under the view's one stored name (``view_table_name``); an entity view
+    (REQ-2281, amended 2026-12-01) where the entity build writes it (``views.stored_target``)."""
+    from provisa.entities.served import view_of
+    from provisa.entities.views import stored_target
+
+    entity = view_of(row)
+    if entity is not None:
+        return stored_target(state, entity)
+    catalog, schema = state.federation_engine.materialize_store_target(state.active_org_id)
+    return catalog, schema, view_table_name(row["schema_name"], row["table_name"])
+
+
 def lower_mv_to_physical(mv, ctx) -> None:
     """Lower ``mv``'s SQL to a physical plan in place, keeping the plan's tree on the view
     (``MVDefinition.lower``, REQ-913): its readers read that tree, never its text again."""
@@ -305,13 +319,11 @@ async def _register_user_views_in_state(
                 # it reads.
                 from provisa.mv.models import stored_table_ref
 
-                _tgt_cat, _tgt_schema = state.federation_engine.materialize_store_target(
-                    state.active_org_id
-                )
+                _tgt_cat, _tgt_schema, _tgt_table = _stored_target(state, _vr)
                 _stored = stored_table_ref(
                     _tgt_cat,
                     _tgt_schema,
-                    view_table_name(_vr["schema_name"], _vr["table_name"]),
+                    _tgt_table,
                     catalog_qualified=state.federation_engine.engine.catalog_qualified,
                 )
                 _vr["materialize"] = True  # landed, declared or not
@@ -345,9 +357,7 @@ async def _register_user_views_in_state(
                 if _existing is None:
                     # Target the store the ACTIVE engine materializes into (DuckDB attaches its store
                     # as ``mat_store``, not ``postgresql``), matching _sync_view_mv.
-                    _tgt_cat, _tgt_schema = state.federation_engine.materialize_store_target(
-                        state.active_org_id
-                    )
+                    _tgt_cat, _tgt_schema, _tgt_table = _stored_target(state, _vr)
                     # A saved view coming back into memory, not a save: registered as it is.
                     # If an input has since stopped being readable (a table switched to
                     # row-level replication) its refresh fails with that reason, shown as the
@@ -362,7 +372,7 @@ async def _register_user_views_in_state(
                             target_catalog_qualified=(
                                 state.federation_engine.engine.catalog_qualified
                             ),
-                            target_table=view_table_name(_vr["schema_name"], _vr["table_name"]),
+                            target_table=_tgt_table,
                             refresh_interval=int(_vr.get("mv_refresh_interval") or _mv_default_ttl),
                             # REQ-1921: a withdrawn view's build is kept, unscheduled.
                             enabled=not _vr["withdrawn"],

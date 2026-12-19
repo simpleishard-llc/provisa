@@ -116,6 +116,28 @@ _ADOPTER = {
 }
 
 
+class _Built:
+    """The entity store, whose views stand built or not."""
+
+    def __init__(self, stands: bool) -> None:
+        self._stands = stands
+
+    async def exists(self, _table) -> bool:
+        return self._stands
+
+
+def _view_row(view: Any, table_id: int) -> dict:
+    return {
+        "id": table_id,
+        "source_id": DERIVED_SOURCE_ID,
+        "schema_name": view.schema_name,
+        "table_name": view.table_name,
+        "alias": view.alias,
+        "domain_id": view.domain_id,
+        "columns": [],
+    }
+
+
 @pytest.fixture
 async def adopting(plane, monkeypatch):  # noqa: F811
     """Entity party, its hub and values table served; a registration records what it is given."""
@@ -124,10 +146,18 @@ async def adopting(plane, monkeypatch):  # noqa: F811
     monkeypatch.setattr(appmod.state, "roles", {**ROLES, "adopter": _ADOPTER}, raising=False)
     monkeypatch.setattr("provisa.core.request_context.require_current_org", lambda: "acme")
     monkeypatch.setattr("provisa.core.request_context.active_env", lambda: "prod")
-    monkeypatch.setitem(
-        served._SERVED,
-        ("acme", "prod"),
-        (served.hub_table("party", term_id), served.values_table("party", term_id)),
+    # REQ-2281 (amended 2026-12-01): its hub and values views registered and built.
+    monkeypatch.setattr(
+        appmod.state,
+        "tables",
+        [
+            _view_row(served.hub_table("party"), 9001),
+            _view_row(served.values_table("party"), 9002),
+        ],
+        raising=False,
+    )
+    monkeypatch.setattr(
+        "provisa.api._entity_tables.entity_store", lambda _state, _reason: _Built(True)
     )
     registered: list[tuple[Any, dict]] = []
 
@@ -205,7 +235,9 @@ async def test_an_adoption_is_refused_by_name(adopting, change, code):
 
 
 async def test_an_entity_with_no_records_yet_is_refused_by_name(adopting, monkeypatch):
-    monkeypatch.setitem(served._SERVED, ("acme", "prod"), ())
+    monkeypatch.setattr(
+        "provisa.api._entity_tables.entity_store", lambda _state, _reason: _Built(False)
+    )
     with pytest.raises(ApiError) as refused:
         await _adopt(_BODY)
     assert (refused.value.status_code, refused.value.code) == (409, "entity.not_built")

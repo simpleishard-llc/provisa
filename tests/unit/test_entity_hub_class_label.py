@@ -139,7 +139,7 @@ def _resolved(label_map, *labels: str):
 
 
 def test_the_hub_and_the_class_are_each_their_own_node(label_map):
-    hub = _node_of(label_map, hub_table("customer", CUSTOMER).id)
+    hub = _node_of(label_map, hub_table("customer").id)
     klass = _node_of(label_map, class_table_id(CUSTOMER))
     assert hub.type_name != klass.type_name
     assert "hub_key" in hub.properties.values()
@@ -147,7 +147,7 @@ def test_the_hub_and_the_class_are_each_their_own_node(label_map):
 
 def test_entities_customer_is_the_hub(label_map):
     nm = _resolved(label_map, "Entities", "Customer")
-    assert nm.table_id == hub_table("customer", CUSTOMER).id
+    assert nm.table_id == hub_table("customer").id
     assert nm.label == "Entities:Customer"
 
 
