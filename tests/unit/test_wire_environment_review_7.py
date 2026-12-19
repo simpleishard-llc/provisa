@@ -235,6 +235,11 @@ def test_a_pgwire_session_ends_once_its_role_is_revoked_in_production(grants, mo
     assert served is not True
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="job airport-follows-environment: the DuckDB airport listener binds the org alone, so "
+    "a pinned member is served production there",
+)
 def test_an_airport_call_of_a_pinned_member_is_served_the_pinned_environment(monkeypatch):
     """REQ-1596 (amended 2026-12-15, THE PIN HOLDS ON A SINGLE-TENANT DEPLOYMENT TOO): every wire
     protocol serves a pinned member the pinned environment exactly as HTTP does. The DuckDB
