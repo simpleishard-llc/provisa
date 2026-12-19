@@ -547,7 +547,10 @@ def _redacted_by(state: _State, text: str, org_id: str | None, named: bool) -> s
                 (start, end, name)
                 for start, end, value in _held_found(text, read, indexes)
                 if (name := name_of(value)) is not None
-            ],
+            ]
+            # Read before any rule replaces the key an engine's error names (REQ-2087, amended
+            # 2026-12-16 after review 22).
+            + [(*span, CREDENTIAL_FIELD.name) for span in _engine_echoes(text)],
             named,
         ),
     )
@@ -614,6 +617,72 @@ def _echoes_hidden(source: str, text: str) -> list[tuple[int, int]]:
             found.append((start, end))
         i += 1
     return found
+
+
+#: PostgreSQL's unique and foreign-key detail: ``Key (<column>[, ...])=(<value>[, ...])``, the
+#: value running to the close before what PostgreSQL writes after it, or to the end of its line.
+_KEY_DETAIL = re.compile(
+    r"(?m)Key \((?P<columns>[^()\n]*+)\)=\((?P<values>[^\n]*?)\)"
+    r"(?= already exists| is not present in table| is still referenced from table"
+    r"| conflicts with existing key|\.?$)"
+)
+#: MySQL's duplicate-entry error, however it is wrapped (``(1062, "Duplicate entry '<value>' for
+#: key '<table>.<key>'")``): the text inside is the same.
+_DUPLICATE_ENTRY = re.compile(r"Duplicate entry '(?P<value>[^'\n]*+)' for key '(?P<key>[^'\n]*+)'")
+#: SQL Server's duplicate-key value; the constraint or index it names stands before it on its line.
+_DUPLICATE_KEY_VALUE = re.compile(r"The duplicate key value is \((?P<value>[^\n]*)\)")
+_NAMED_KEY = re.compile(r"(?:constraint|index) '(?P<key>[^'\n]*+)'")
+
+
+def _key_detail_values(columns: str, start: int, values: str) -> list[tuple[int, int]]:
+    """Where the values of a PostgreSQL key detail paired with a credential column stand, ``start``
+    where ``values`` begins in the text. Where the values do not split into one per column (a value
+    holding ``, ``), which value is the credential's is not known, so all of them are hidden, as a
+    statement that does not lex names nothing (REQ-2087, amended 2026-12-16 after review 22)."""
+    names = [name.strip().strip('"') for name in columns.split(",")]
+    if not any(_names_credential(name) for name in names):
+        return []
+    parts = values.split(", ")
+    if len(parts) != len(names):
+        return [(start, start + len(values))]
+    found = []
+    at = start
+    for name, part in zip(names, parts):
+        if _names_credential(name):
+            found.append((at, at + len(part)))
+        at += len(part) + 2
+    return found
+
+
+def _engine_echoes(text: str) -> list[tuple[int, int]]:
+    """Where a database error repeats a value it names a credential column or key for (REQ-2087,
+    amended 2026-12-16 after review 22): PostgreSQL's ``Key (column)=(value)`` detail, MySQL's
+    ``Duplicate entry 'value' for key '...'`` however it is wrapped, and SQL Server's ``The
+    duplicate key value is (value)`` after a constraint or index whose name holds a credential
+    word. Each pattern reads forward once, within a line: linear."""
+    found: list[tuple[int, int]] = []
+    if "Key (" in text:
+        for m in _KEY_DETAIL.finditer(text):
+            found += _key_detail_values(m.group("columns"), m.start("values"), m.group("values"))
+    if "Duplicate entry '" in text:
+        found += [
+            m.span("value")
+            for m in _DUPLICATE_ENTRY.finditer(text)
+            if _names_credential(m.group("key"))
+        ]
+    if "The duplicate key value is (" in text:
+        keys = list(_NAMED_KEY.finditer(text))
+        key_ends = [key.end() for key in keys]
+        for m in _DUPLICATE_KEY_VALUE.finditer(text):
+            i = bisect_right(key_ends, m.start()) - 1
+            line_start = text.rfind("\n", 0, m.start()) + 1
+            if i >= 0 and keys[i].start() >= line_start and _names_credential(keys[i]["key"]):
+                found.append(m.span("value"))
+    return [
+        (start, end)
+        for start, end in found
+        if start < end and not credential_positions.is_stand_in(text[start:end])
+    ]
 
 
 def _within_dollar_quotes(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:

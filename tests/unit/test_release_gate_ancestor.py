@@ -419,18 +419,25 @@ def test_a_run_on_the_release_branch_it_was_started_from_is_accepted(release, tm
     assert "Known failures" not in listing
 
 
-def test_a_run_on_a_branch_that_is_not_a_release_branch_is_not_accepted(release, tmp_path):
+def test_a_run_on_a_branch_that_is_not_a_release_branch_at_another_commit_is_not_accepted(
+    release, tmp_path
+):
+    # REQ-1989 (amended 2026-12-18): a run on any ref counts at a commit in this release's history;
+    # one at a commit outside it proves nothing here.
     release.tip_red.add("unit-tests.yml")
+    _git(release.repo, "checkout", "-q", "-b", "side")
+    other = _commit(release.repo, "other", app__other_py="z = 1\n")
+    _git(release.repo, "checkout", "-q", "release/v")
     for branch in ("main", "feature/x", "nightly/main"):
-        release.green_on[("unit-tests.yml", branch)] = [release.base]
-        release.publish(branch)
+        release.green_on[("unit-tests.yml", branch)] = [other]
+        release.publish(branch, other)
     _commit(release.repo, "docs", docs__a_md="a\n")
     code, out = release.cut(_ALPHA, tmp_path)
     listing = out.read_text()
     assert "Runs accepted" not in listing
     assert "no green run on an ancestor" in listing
-    # Another ref's run counts only for the same code (git tree): an ancestor's is looked for on
-    # the release branches and the version's tag alone (None is the lookup on any ref).
+    # Runs are looked for by name on the release branches and the version's tag, and on any ref
+    # (None) for the rest.
     assert set(release.listed_branches) == {"release/v", _ALPHA, None}
 
 
@@ -574,3 +581,56 @@ def test_the_cut_commit_is_looked_up_on_any_ref_by_its_sha(release, tmp_path):
     release.gate.successful_runs = spy
     release.cut(_ALPHA, tmp_path)
     assert (None, release.base) in asked
+
+
+# ── REQ-1989 (amended 2026-12-18): a green run on any ref at an ancestor commit counts ──────────
+# 519 (cut run 50413525117): the packaging dry run ran green on fix/519-packaging at 4edb0c7697
+# (run 50370823850), the first parent of the cut commit 714d4420f8, and the gate refused it because
+# the run was on a ref other than a release branch or the tag, though its commit is in the release.
+
+
+def test_a_run_on_a_fix_branch_at_an_ancestor_commit_is_taken(release, tmp_path):
+    release.tip_red.add("build-dmg.yml")
+    release.green_any["build-dmg.yml"] = [(release.base, "fix/p-packaging")]
+    docs = _commit(release.repo, "docs", docs__a_md="a\n")
+    code, out = release.cut(_ALPHA, tmp_path)
+    assert code == 0
+    listing = out.read_text()
+    assert f"`build-dmg.yml`: http://any/0 on `{release.base[:10]}` of `fix/p-packaging`" in listing
+    assert f"`{docs[:10]}`: documentation only" in listing
+    assert "Known failures" not in listing
+
+
+def test_a_fix_branch_run_at_an_ancestor_with_unlisted_code_after_it_is_refused(
+    release, tmp_path, capsys
+):
+    # The commits after the ancestor are still judged one by one.
+    release.tip_red.add("build-dmg.yml")
+    release.green_any["build-dmg.yml"] = [(release.base, "fix/p-packaging")]
+    code_commit = _commit(release.repo, "code", app__core_py="x = 3\n")
+    code, _ = release.cut(_ALPHA, tmp_path)
+    assert code == 2
+    printed = capsys.readouterr().out
+    assert "::error::build-dmg.yml" in printed
+    assert f"{code_commit[:10]} changes code and is not listed" in printed
+
+
+def test_a_run_on_another_ref_at_a_non_ancestor_is_not_taken(release, tmp_path, capsys):
+    release.tip_red.add("build-dmg.yml")
+    _git(release.repo, "checkout", "-q", "-b", "fix/p-packaging")
+    other = _commit(release.repo, "other", app__other_py="z = 1\n")
+    _git(release.repo, "checkout", "-q", "release/v")
+    release.green_any["build-dmg.yml"] = [(other, "fix/p-packaging")]
+    _commit(release.repo, "docs", docs__a_md="a\n")
+    code, _ = release.cut(_ALPHA, tmp_path)
+    assert code == 2
+    assert "no green run on an ancestor" in capsys.readouterr().out
+
+
+def test_the_release_branchs_own_ancestor_run_wins_a_tie_with_another_ref(release, tmp_path):
+    release.suites_ran_on_base("build-dmg.yml")
+    release.green_any["build-dmg.yml"] = [(release.base, "fix/p-packaging")]
+    _commit(release.repo, "docs", docs__a_md="a\n")
+    code, out = release.cut(_ALPHA, tmp_path)
+    assert code == 0
+    assert f"http://run/build-dmg.yml/0 on `{release.base[:10]}` of `release/v`" in out.read_text()

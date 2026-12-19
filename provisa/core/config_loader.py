@@ -1326,7 +1326,13 @@ async def _upsert_tables(  # REQ-013, REQ-016, REQ-251
     # from the source as written: a credential in its address stays a reference.
     written_by_id = {src.id: src for src in config.written.sources}
     pending = [t for t in config.tables if _profile_result_pending(t)]
-    for tbl in [t for t in config.tables if not _profile_result_pending(t)]:
+    ready = [t for t in config.tables if not _profile_result_pending(t)]
+    # REQ-2141 (A view registered before its source is resynced after it) and REQ-1919 (a model
+    # is the same after every load): the views register after every other table, whatever order
+    # the file lists them in -- an export lists the derived source's views first -- so a keyed
+    # view's Class is derived against the terms its sources' columns already hold, as a file's
+    # views: block (appended after its tables) always has it.
+    for tbl in [t for t in ready if t.view_sql is None] + [t for t in ready if t.view_sql]:
         src = written_by_id.get(tbl.source_id)
         await _upsert_single_table(
             conn,

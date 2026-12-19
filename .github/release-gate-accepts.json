@@ -223,6 +223,48 @@
         48872221424
       ],
       "reason": "canary stamps for the publish_from_run files: workflow structure, publish_from_run, staging, spaCy model and release integrity unit tests"
+    },
+    "714d4420f8a0c05dd8682c50f471b8c20ef7ef26": {
+      "tested_sha": "714d4420f8a0c05dd8682c50f471b8c20ef7ef26",
+      "runs": [
+        50412666964
+      ],
+      "reason": "merge of the v0.1.0-alpha.518 tag the cut requires; brings 518's UI build heap test and smoke check"
+    },
+    "d63ab7c8476629f3e0650bc6316cc887142bcaf2": {
+      "tested_sha": "0f4f53b9148ca76e4669f70b961d22da9f33dc36",
+      "runs": [
+        50162155132
+      ],
+      "reason": "518 release commit the v0.1.0-alpha.518 tag merge brings in; proved by 518's packaging dry run (build-dmg.yml, installed-host smoke check included) on 0f4f53b914: smoke SPARQL check reads pets.name under the pet term's IRI"
+    },
+    "909e166b338a5de408614f1e3867c925ba5628a4": {
+      "tested_sha": "0f4f53b9148ca76e4669f70b961d22da9f33dc36",
+      "runs": [
+        50162155132
+      ],
+      "reason": "518 release commit the v0.1.0-alpha.518 tag merge brings in; proved by 518's packaging dry run (build-dmg.yml, installed-host smoke check included) on 0f4f53b914: macOS UI build gets a 4 GB Node heap, with its unit test"
+    },
+    "928a8032a56a5b41c90fe2a7132e6fe020f33c9a": {
+      "tested_sha": "0f4f53b9148ca76e4669f70b961d22da9f33dc36",
+      "runs": [
+        50162155132
+      ],
+      "reason": "518 release commit the v0.1.0-alpha.518 tag merge brings in; proved by 518's packaging dry run (build-dmg.yml, installed-host smoke check included) on 0f4f53b914: canary stamp on the macOS UI heap test"
+    },
+    "01b0278b9c5cda4bfb59cd6e1e236dc38b3a1a24": {
+      "tested_sha": "0f4f53b9148ca76e4669f70b961d22da9f33dc36",
+      "runs": [
+        50162155132
+      ],
+      "reason": "518 release commit the v0.1.0-alpha.518 tag merge brings in; proved by 518's packaging dry run (build-dmg.yml, installed-host smoke check included) on 0f4f53b914: smoke SPARQL check reads pets.species"
+    },
+    "151c3e5b109f783b4b2c3631933725e3359687d4": {
+      "tested_sha": "151c3e5b109f783b4b2c3631933725e3359687d4",
+      "runs": [
+        50415688489
+      ],
+      "reason": "release gate takes a green run on any ref at an ancestor commit (fix/release-gate-ancestor-any-ref): release gate ancestor, release cut and release lines unit tests"
     }
   }
 }
