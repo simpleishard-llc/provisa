@@ -191,6 +191,13 @@ for (const width of [1280, 1900]) {
       contentType: "image/png",
     });
     await noWiderThanTheWindow(page);
+    await page.getByTestId("reflib-add-use-connection").check();
+    await expect(page.getByTestId("reflib-add-source")).toBeVisible();
+    await testInfo.attach(`library-add-folder-connection-${width}.png`, {
+      body: await page.screenshot(),
+      contentType: "image/png",
+    });
+    await noWiderThanTheWindow(page);
     await page
       .getByTestId("reflib-add-mode")
       .getByText("GitHub repository", { exact: true })
