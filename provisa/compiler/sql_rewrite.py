@@ -1098,7 +1098,11 @@ def rename_write_columns(
                 ident.set("this", physical)
                 ident.set("quoted", True)
     for col in tree.find_all(exp.Column):
-        if col.find_ancestor(exp.Subquery, exp.Select) is not None:
+        # The column's own scope: the write's, or a query inside it. Searched only up to the
+        # write -- a write inside a CTE (WITH d AS (DELETE ... RETURNING ...) SELECT ...) sits
+        # under the outer query, which is not the column's scope (REQ-039, REQ-263).
+        scope = col.find_ancestor(exp.Subquery, exp.Select, exp.Insert, exp.Update, exp.Delete)
+        if scope is not tree:
             continue
         if col.table and col.table.lower() not in names:
             continue
