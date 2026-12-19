@@ -126,6 +126,8 @@
     "edit": "编辑",
     "fieldMarkdown": "Markdown",
     "writePreview": "预览",
+    "writeTab": "编写",
+    "writeNewWhat": "新文档",
     "writePreviewEmpty": "预览按阅读时的样子显示文档。",
     "writeTitleHelp": "文档的标题，也是文档文件的名称 <title>.md。",
     "writeMarkdownHelp": "用 Markdown 编写。每个 # 标题开始一个章节，与上传的 .md 文件相同。",

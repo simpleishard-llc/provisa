@@ -12680,5 +12680,7 @@
   "hi/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "hi/yourData.json::yourData.rest": "REST",
   "hi/yourData.json::yourData.sql": "SQL",
-  "hi/yourData.json::yourData.title": "Your data"
+  "hi/yourData.json::yourData.title": "Your data",
+  "hi/referenceLibrary.json::referenceLibrary.writeTab": "Write",
+  "hi/referenceLibrary.json::referenceLibrary.writeNewWhat": "the new document"
 }

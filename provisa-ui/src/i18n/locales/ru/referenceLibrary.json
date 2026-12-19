@@ -126,6 +126,8 @@
     "edit": "Изменить",
     "fieldMarkdown": "Markdown",
     "writePreview": "Предпросмотр",
+    "writeTab": "Написать",
+    "writeNewWhat": "новый документ",
     "writePreviewEmpty": "Предпросмотр показывает документ так, как он читается.",
     "writeTitleHelp": "Название документа. Оно же даёт имя файлу документа, <title>.md.",
     "writeMarkdownHelp": "Пишите в Markdown. Каждый заголовок # начинает раздел, как в загруженном файле .md.",

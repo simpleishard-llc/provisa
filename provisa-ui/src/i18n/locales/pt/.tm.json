@@ -12680,5 +12680,7 @@
   "pt/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "pt/yourData.json::yourData.rest": "REST",
   "pt/yourData.json::yourData.sql": "SQL",
-  "pt/yourData.json::yourData.title": "Your data"
+  "pt/yourData.json::yourData.title": "Your data",
+  "pt/referenceLibrary.json::referenceLibrary.writeTab": "Write",
+  "pt/referenceLibrary.json::referenceLibrary.writeNewWhat": "the new document"
 }

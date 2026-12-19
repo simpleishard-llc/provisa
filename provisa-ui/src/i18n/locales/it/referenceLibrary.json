@@ -126,6 +126,8 @@
     "edit": "Modifica",
     "fieldMarkdown": "Markdown",
     "writePreview": "Anteprima",
+    "writeTab": "Scrivi",
+    "writeNewWhat": "il nuovo documento",
     "writePreviewEmpty": "L'anteprima mostra il documento come si legge.",
     "writeTitleHelp": "Il titolo del documento. Dà anche il nome al file del documento, <title>.md.",
     "writeMarkdownHelp": "Scrivi in Markdown. Ogni intestazione # apre una sezione, come in un file .md caricato.",

@@ -126,6 +126,8 @@
     "edit": "עריכה",
     "fieldMarkdown": "Markdown",
     "writePreview": "תצוגה מקדימה",
+    "writeTab": "כתיבה",
+    "writeNewWhat": "המסמך החדש",
     "writePreviewEmpty": "התצוגה המקדימה מציגה את המסמך כפי שהוא נקרא.",
     "writeTitleHelp": "כותרת המסמך. היא גם נותנת שם לקובץ של המסמך, <title>.md.",
     "writeMarkdownHelp": "כתבו ב-Markdown. כל כותרת # פותחת מקטע, כמו בקובץ .md שהועלה.",

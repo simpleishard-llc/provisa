@@ -126,6 +126,8 @@
     "edit": "संपादित करें",
     "fieldMarkdown": "Markdown",
     "writePreview": "पूर्वावलोकन",
+    "writeTab": "लिखें",
+    "writeNewWhat": "नया दस्तावेज़",
     "writePreviewEmpty": "पूर्वावलोकन दस्तावेज़ को वैसा दिखाता है जैसा वह पढ़ा जाता है।",
     "writeTitleHelp": "दस्तावेज़ का शीर्षक। यही दस्तावेज़ की फ़ाइल का नाम भी है, <title>.md।",
     "writeMarkdownHelp": "Markdown में लिखें। हर # शीर्षक एक अनुभाग शुरू करता है, जैसे अपलोड की गई .md फ़ाइल में।",

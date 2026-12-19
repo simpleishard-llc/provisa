@@ -13,8 +13,12 @@
 // from its Markdown. Only the library-editing right writes one. (Amended 2026-12-19.) A folder's
 // Markdown file on a mount Provisa writes to is edited in the same editor and saved with the stamp
 // it was opened at; one that is not says why, and a save refused for a conflict says so.
+// (Amended 2026-12-19.) The editor is inline in the panel, not a dialog: Edit turns the document's
+// Overview into the form, Write document opens it in the add panel, Save and Cancel are in the
+// panel's head; editor and preview side by side when the panel is wide (or expanded), Write and
+// Preview tabs when it is narrow; leaving with changes asks first.
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "../test-utils/render";
 
 const api = vi.hoisted(() => ({
@@ -67,6 +71,7 @@ vi.mock("../hooks/useCapability", () => ({ useCapability: () => rights.canEdit }
 
 import { LibraryPage } from "../pages/library/LibraryPage";
 import { editorOf, languageOf, typeInto } from "../test-utils/codeEditor";
+import { IS_MAC } from "../components/modal/modalKeys";
 
 const URL_DOC = {
   id: 3,
@@ -132,8 +137,10 @@ describe("writing a document in Markdown", () => {
   it("opens the code editor in Markdown mode with the rendered preview beside it", async () => {
     render(<LibraryPage />);
     fireEvent.click(await screen.findByTestId("reflib-write"));
-    const dialog = await screen.findByTestId("reflib-write-dialog");
-    expect(dialog).toHaveTextContent("Write a document");
+    const form = await screen.findByTestId("reflib-write-form");
+    expect(screen.getByTestId("reflib-split-panel")).toContainElement(form);
+    expect(screen.getByTestId("reflib-split-title")).toHaveTextContent("Write a document");
+    expect(screen.queryByRole("dialog")).toBeNull();
     const view = editorOf("reflib-write-markdown");
     expect(languageOf(view)).toBe("markdown");
     act(() => typeInto(view, TEXT));
@@ -148,7 +155,7 @@ describe("writing a document in Markdown", () => {
     api.addLibraryDocument.mockResolvedValue({ ...WRITTEN, index_status: "indexing" });
     render(<LibraryPage />);
     fireEvent.click(await screen.findByTestId("reflib-write"));
-    await screen.findByTestId("reflib-write-dialog");
+    await screen.findByTestId("reflib-write-form");
     fireEvent.change(screen.getByTestId("reflib-write-title"), {
       target: { value: "Client rules" },
     });
@@ -162,7 +169,10 @@ describe("writing a document in Markdown", () => {
         domains: ["sales"],
       }),
     );
-    expect(await screen.findByTestId("reflib-write-dialog")).toHaveTextContent("Edit Client rules");
+    await waitFor(() =>
+      expect(screen.getByTestId("reflib-split-title")).toHaveTextContent("Edit Client rules"),
+    );
+    expect(screen.getByTestId("reflib-write-form")).toBeInTheDocument();
     expect(screen.queryByTestId("reflib-write-tags-after-save")).toBeNull();
     expect(screen.getByTestId("reflib-row-12")).toBeInTheDocument();
   });
@@ -170,7 +180,7 @@ describe("writing a document in Markdown", () => {
   it("asks for the title and the text before saving", async () => {
     render(<LibraryPage />);
     fireEvent.click(await screen.findByTestId("reflib-write"));
-    await screen.findByTestId("reflib-write-dialog");
+    await screen.findByTestId("reflib-write-form");
     fireEvent.click(screen.getByTestId("reflib-write-save"));
     expect(await screen.findByText("Enter the document's title.")).toBeInTheDocument();
     fireEvent.change(screen.getByTestId("reflib-write-title"), {
@@ -220,8 +230,8 @@ describe("writing a document in Markdown", () => {
     fireEvent.click(await screen.findByTestId("reflib-row-12"));
     await screen.findByTestId("reflib-detail-12");
     fireEvent.click(await screen.findByTestId("reflib-duplicate"));
-    const dialog = await screen.findByTestId("reflib-write-dialog");
-    expect(dialog).toHaveTextContent("Write a document");
+    await screen.findByTestId("reflib-write-form");
+    expect(screen.getByTestId("reflib-split-title")).toHaveTextContent("Write a document");
     await waitFor(() =>
       expect(screen.getByTestId("reflib-write-title")).toHaveValue("Client rules-copy"),
     );
@@ -294,7 +304,9 @@ describe("editing a folder's Markdown file on its mount", () => {
     expect(screen.queryByTestId("reflib-duplicate")).toBeNull();
     fireEvent.click(await screen.findByTestId("reflib-edit"));
     await screen.findByTestId("reflib-write-title");
-    expect(screen.getByTestId("reflib-write-dialog")).toHaveTextContent("Edit Client policy");
+    expect(screen.getByTestId("reflib-detail-20")).toContainElement(
+      screen.getByTestId("reflib-write-form"),
+    );
     const view = editorOf("reflib-write-markdown");
     expect(view.state.doc.toString()).toBe(TEXT);
     const first = "# Client policy\n\nA Client settles.\n";
@@ -333,5 +345,210 @@ describe("editing a folder's Markdown file on its mount", () => {
     fireEvent.click(screen.getByTestId("reflib-write-save"));
     expect(await screen.findByText(conflict)).toBeInTheDocument();
     expect(view.state.doc.toString()).toBe(edited);
+  });
+});
+
+describe("the editor inline in the panel", () => {
+  const WRITTEN = {
+    ...URL_DOC,
+    id: 12,
+    title: "Client rules",
+    source_kind: "file",
+    source: "Client rules.md",
+    media_type: "text/markdown",
+    authored: true,
+  };
+  const TEXT = "# Client policy\n\nA **Client** holds an account.\n";
+
+  // The width the Markdown area is laid out at: jsdom lays nothing out, so a case sets it. An
+  // expanded panel (data-alone) has the whole row. `relayout` is the browser's resize report.
+  const laidOut = (normal: number, expanded = 1100) => {
+    const real = Element.prototype.getBoundingClientRect;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: Element,
+    ) {
+      if (this.getAttribute("data-testid") !== "reflib-write-text") return real.call(this);
+      const width = this.closest("[data-alone]") ? expanded : normal;
+      return {
+        width,
+        height: 600,
+        top: 0,
+        left: 0,
+        right: width,
+        bottom: 600,
+        x: 0,
+        y: 0,
+      } as DOMRect;
+    });
+    const watching = new Set<ResizeObserverCallback>();
+    class Watcher {
+      private readonly callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+      }
+      observe() {
+        watching.add(this.callback);
+      }
+      unobserve() {}
+      disconnect() {
+        watching.delete(this.callback);
+      }
+    }
+    vi.stubGlobal("ResizeObserver", Watcher);
+    return () => act(() => watching.forEach((callback) => callback([], {} as ResizeObserver)));
+  };
+
+  const openEditor = async () => {
+    render(<LibraryPage />);
+    fireEvent.click(await screen.findByTestId("reflib-row-12"));
+    await screen.findByTestId("reflib-detail-12");
+    fireEvent.click(await screen.findByTestId("reflib-edit"));
+    await screen.findByTestId("reflib-write-title");
+    return editorOf("reflib-write-markdown");
+  };
+
+  beforeEach(() => {
+    api.fetchLibrary.mockResolvedValue([WRITTEN, URL_DOC]);
+    api.fetchLibraryDocument.mockResolvedValue({ ...WRITTEN, passage_list: [], markdown: TEXT });
+    api.fetchLibraryMarkdown.mockResolvedValue(opened(TEXT, null));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("turns the document's Overview into the form, with Save and Cancel in the panel's head", async () => {
+    await openEditor();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const form = screen.getByTestId("reflib-write-form");
+    expect(screen.getByTestId("reflib-detail-12")).toContainElement(form);
+    expect(screen.getByTestId("reflib-tab-overview")).toHaveAttribute("aria-selected", "true");
+    const head = screen.getByTestId("reflib-split-actions");
+    expect(head).toContainElement(screen.getByTestId("reflib-write-save"));
+    expect(head).toContainElement(screen.getByTestId("reflib-write-cancel"));
+    // The read view's own actions give the head to the form while it is open.
+    expect(screen.queryByTestId("reflib-edit")).toBeNull();
+    expect(screen.queryByTestId("reflib-remove")).toBeNull();
+    // Title, Readers and Tags, then the Markdown.
+    const order = ["reflib-write-title", "reflib-write-domains", "reflib-write-markdown"].map(
+      (id) => screen.getByTestId(id),
+    );
+    expect(
+      order[0].compareDocumentPosition(order[1]) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      order[1].compareDocumentPosition(order[2]) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(within(form).getByTestId("tag-control-document-12")).toBeInTheDocument();
+  });
+
+  it("Cancel goes back to the read view without saving or asking", async () => {
+    const view = await openEditor();
+    act(() => typeInto(view, "# Changed\n"));
+    fireEvent.click(screen.getByTestId("reflib-write-cancel"));
+    await waitFor(() => expect(screen.queryByTestId("reflib-write-form")).toBeNull());
+    expect(screen.queryByTestId("discard-changes")).toBeNull();
+    expect(await screen.findByTestId("reflib-read-12")).toBeInTheDocument();
+    expect(screen.getByTestId("reflib-edit")).toBeInTheDocument();
+    expect(api.saveLibraryMarkdown).not.toHaveBeenCalled();
+  });
+
+  it("saves on the submit shortcut and stays in the form", async () => {
+    api.saveLibraryMarkdown.mockResolvedValue({ ...WRITTEN, replaced_at: "2026-12-19T10:00:00Z" });
+    const view = await openEditor();
+    const edited = "# Client policy\n\nA Client settles.\n";
+    act(() => typeInto(view, edited));
+    fireEvent.keyDown(view.contentDOM, { key: "Enter", ctrlKey: !IS_MAC, metaKey: IS_MAC });
+    await waitFor(() => expect(api.saveLibraryMarkdown).toHaveBeenCalledWith(12, edited, null));
+    expect(screen.getByTestId("reflib-write-form")).toBeInTheDocument();
+  });
+
+  it("asks before Escape or the panel's close drops unsaved changes", async () => {
+    const view = await openEditor();
+    act(() => typeInto(view, "# Changed\n"));
+    fireEvent.keyDown(view.contentDOM, { key: "Escape" });
+    await screen.findByTestId("discard-changes-confirm");
+    const ask = screen.getByRole("dialog");
+    expect(ask).toHaveTextContent("Client rules");
+    fireEvent.click(within(ask).getByRole("button", { name: /cancel/i }));
+    await waitFor(() => expect(screen.queryByTestId("discard-changes")).toBeNull());
+    expect(view.state.doc.toString()).toBe("# Changed\n");
+    fireEvent.click(screen.getByTestId("reflib-split-close"));
+    fireEvent.click(await screen.findByTestId("discard-changes-confirm"));
+    await waitFor(() => expect(screen.queryByTestId("reflib-detail-12")).toBeNull());
+    expect(api.saveLibraryMarkdown).not.toHaveBeenCalled();
+  });
+
+  it("leaves on Escape at once when nothing has changed", async () => {
+    const view = await openEditor();
+    fireEvent.keyDown(view.contentDOM, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("reflib-write-form")).toBeNull());
+    expect(screen.queryByTestId("discard-changes")).toBeNull();
+    expect(screen.getByTestId("reflib-detail-12")).toBeInTheDocument();
+  });
+
+  it("puts the editor and the preview side by side in a wide panel", async () => {
+    laidOut(900);
+    await openEditor();
+    const panes = await screen.findByTestId("reflib-write-panes");
+    expect(panes).toContainElement(screen.getByTestId("reflib-write-markdown"));
+    expect(panes).toContainElement(screen.getByTestId("reflib-write-preview"));
+    expect(screen.queryByTestId("reflib-write-tabs")).toBeNull();
+  });
+
+  it("puts them on Write and Preview tabs in a narrow panel, and side by side once expanded", async () => {
+    const relayout = laidOut(520);
+    const view = await openEditor();
+    const tabs = await screen.findByTestId("reflib-write-tabs");
+    expect(screen.queryByTestId("reflib-write-panes")).toBeNull();
+    expect(within(tabs).getByRole("tab", { name: "Write" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    act(() => typeInto(view, TEXT));
+    fireEvent.click(within(tabs).getByRole("tab", { name: "Preview" }));
+    const preview = await screen.findByTestId("reflib-write-preview");
+    expect(within(preview).getByRole("heading", { level: 1 })).toHaveTextContent("Client policy");
+
+    fireEvent.click(screen.getByTestId("reflib-split-expand"));
+    relayout();
+    const panes = await screen.findByTestId("reflib-write-panes");
+    expect(panes).toContainElement(screen.getByTestId("reflib-write-preview"));
+    expect(screen.queryByTestId("reflib-write-tabs")).toBeNull();
+    // The text typed before the layout changed is still the editor's.
+    expect(editorOf("reflib-write-markdown").state.doc.toString()).toBe(TEXT);
+  });
+
+  it("writes a new document in the add panel, and opens it when the panel is closed after saving", async () => {
+    api.addLibraryDocument.mockResolvedValue({ ...WRITTEN, id: 14, index_status: "indexing" });
+    render(<LibraryPage />);
+    fireEvent.click(await screen.findByTestId("reflib-write"));
+    const form = await screen.findByTestId("reflib-write-form");
+    expect(screen.getByTestId("reflib-split-actions")).toContainElement(
+      screen.getByTestId("reflib-write-save"),
+    );
+    expect(form).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("reflib-write-title"), {
+      target: { value: "Client rules" },
+    });
+    act(() => typeInto(editorOf("reflib-write-markdown"), TEXT));
+    // An unsaved new document asks before another row is opened.
+    fireEvent.click(screen.getByTestId("reflib-row-3"));
+    await screen.findByTestId("discard-changes-confirm");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /cancel/i }));
+    await waitFor(() => expect(screen.queryByTestId("discard-changes")).toBeNull());
+    const field = screen.getByTestId("reflib-write-domains");
+    fireEvent.click(field);
+    const listbox = document.getElementById(field.getAttribute("aria-controls") ?? "");
+    if (!listbox) throw new Error("Readers opened no list");
+    fireEvent.click(await within(listbox).findByRole("option", { name: "sales", hidden: true }));
+    fireEvent.click(screen.getByTestId("reflib-write-save"));
+    await waitFor(() => expect(api.addLibraryDocument).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getByTestId("reflib-split-title")).toHaveTextContent("Edit Client rules"),
+    );
+    fireEvent.click(screen.getByTestId("reflib-write-cancel"));
+    expect(await screen.findByTestId("reflib-detail-14")).toBeInTheDocument();
   });
 });

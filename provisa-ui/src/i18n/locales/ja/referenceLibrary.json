@@ -126,6 +126,8 @@
     "edit": "編集",
     "fieldMarkdown": "Markdown",
     "writePreview": "プレビュー",
+    "writeTab": "書く",
+    "writeNewWhat": "新しいドキュメント",
     "writePreviewEmpty": "プレビューには、読まれるとおりのドキュメントが表示されます。",
     "writeTitleHelp": "ドキュメントのタイトル。ドキュメントのファイル名 <title>.md にもなります。",
     "writeMarkdownHelp": "Markdown で書きます。アップロードした .md ファイルと同じく、# の見出しごとにセクションが始まります。",

@@ -126,6 +126,8 @@
     "edit": "Modifier",
     "fieldMarkdown": "Markdown",
     "writePreview": "Aperçu",
+    "writeTab": "Rédiger",
+    "writeNewWhat": "le nouveau document",
     "writePreviewEmpty": "L'aperçu montre le document tel qu'il se lit.",
     "writeTitleHelp": "Le titre du document. Il nomme aussi le fichier du document, <title>.md.",
     "writeMarkdownHelp": "Rédigez en Markdown. Chaque titre # commence une section, comme dans un fichier .md téléversé.",

@@ -126,6 +126,8 @@
     "edit": "Bewerken",
     "fieldMarkdown": "Markdown",
     "writePreview": "Voorbeeld",
+    "writeTab": "Schrijven",
+    "writeNewWhat": "het nieuwe document",
     "writePreviewEmpty": "Het voorbeeld toont het document zoals het leest.",
     "writeTitleHelp": "De titel van het document. Die geeft ook het bestand van het document zijn naam, <title>.md.",
     "writeMarkdownHelp": "Schrijf in Markdown. Elke #-kop begint een sectie, zoals in een geüpload .md-bestand.",

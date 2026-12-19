@@ -126,6 +126,8 @@
     "edit": "Edit",
     "fieldMarkdown": "Markdown",
     "writePreview": "Preview",
+    "writeTab": "Write",
+    "writeNewWhat": "the new document",
     "writePreviewEmpty": "The preview shows the document as it reads.",
     "writeTitleHelp": "The document's title. It also names the document's file, <title>.md.",
     "writeMarkdownHelp": "Write in Markdown. Each # heading starts a section, as in an uploaded .md file.",
