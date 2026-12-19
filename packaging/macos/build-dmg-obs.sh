@@ -10,11 +10,9 @@ DMG_NAME="Provisa-Obs.dmg"
 DMG_PATH="${OUT_DIR}/${DMG_NAME}"
 
 OBS_IMAGES=(
-  # Docker Hub's minio/minio repo now denies anonymous pulls ("pull access denied ... may
-  # require 'docker login'") — verified live, and CI's "UI e2e (Trino lane)" has failed on this
-  # exact error since at least 2026-09-12. quay.io/minio/minio is MinIO's own current public
-  # distribution (verified pullable).
-  "quay.io/minio/minio:latest"
+  # REQ-1837: quay.io/minio/minio and docker.io/minio/minio deny anonymous pulls on every tag.
+  # bitnamilegacy/minio is the anonymous mirror, the image docker-compose.core.yml's minio names.
+  "bitnamilegacy/minio:latest"
   "ghcr.io/smithclay/otlp2parquet:0.12.0"
   "otel/opentelemetry-collector-contrib:0.99.0"
   "prom/prometheus:v2.51.2"
