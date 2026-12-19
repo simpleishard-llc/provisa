@@ -39,7 +39,7 @@ import {
   snapshotFields,
 } from "./loadReadFields";
 import { viewMetricsFields } from "./queryReadFields";
-import { QueryLinkRow } from "../../components/relationships/RelationshipQueryLinks";
+import { QueryItLinks } from "../../components/QueryIt";
 import { useRelationshipSurfaces } from "../../components/relationships/useRelationshipSurfaces";
 import { tableAggregateLinks, tableQueryLinks } from "../../components/relationships/tableQueries";
 import { checkersField, uniquesField, useContractFields } from "./qualityReadFields";
@@ -213,7 +213,7 @@ export function IdentityRead({
   ];
   return (
     <>
-      <QueryLinkRow
+      <QueryItLinks
         links={queryLinks}
         labelOf={(surface) => t(`relationshipRow.queryLinks.${surface}`, { name: table.tableName })}
         heading={t("relationshipRow.queryLinks.heading")}
@@ -415,7 +415,7 @@ export function QueryRead({
   ];
   return (
     <>
-      <QueryLinkRow
+      <QueryItLinks
         links={aggregateLinks}
         labelOf={(surface) =>
           t(`relationshipRow.queryLinks.aggregate.${surface}`, { name: table.tableName })
