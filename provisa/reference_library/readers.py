@@ -41,6 +41,7 @@ a source's sign-in and the egress rule.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import posixpath
@@ -51,6 +52,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import quote, urlsplit
 
+from provisa.core.url_redaction import shown_address  # REQ-1575
 from provisa.reference_library import extract, library
 
 if TYPE_CHECKING:
@@ -546,6 +548,138 @@ class Crawl(Folder):
             # PermissionError (the egress rule, the org's folder) is an OSError. The reason is
             # reported on the collection by the document's address (folders._take).
             raise ReadRefused(f"{address} could not be read: {exc}") from None
+
+
+# -- a Markdown file written back (REQ-2185, amended 2026-12-19) -----------------------------------
+
+#: The transports a file is never written back on: the drives are opened with a read-only sign-in
+#: and a read-only filesystem (provisa.file_source.cloud_drive).
+READ_ONLY_SCHEMES = frozenset({"onedrive", "gdrive", "sharepoint"})
+
+
+@dataclass(frozen=True)
+class Opened:
+    """A mount's file as its editor opens it: its bytes; the stamp a save compares, which is its
+    store's version or, for a store that reports none, its content's digest (a save then compares
+    what the file holds); and its store's version (None: none reported), which its document keeps
+    as the stamp a rescan compares (:func:`compare`)."""
+
+    data: bytes
+    stamp: str
+    version: str | None
+
+
+def _opened(version: str | None, data: bytes) -> Opened:
+    return Opened(data, version or f"sha256:{hashlib.sha256(data).hexdigest()}", version)
+
+
+class Mount(Crawl):
+    """A folder's files as its documents' editor reaches them: read and written at their address
+    through the folder's transport, sign-in and egress rule (:class:`Crawl`)."""
+
+    def address_of(self, path: str) -> str:
+        return path if is_address(path) else self.uri(path)
+
+    def read_only_reason(self, path: str) -> str | None:
+        """Why the file at ``path`` is not written back, or None when it may be: a store whose
+        writes are not known before one is tried (s3, sftp, ftp) says why when it refuses it."""
+        address = self.address_of(path)
+        scheme = scheme_of(address)
+        if scheme in WEB_SCHEMES:
+            return f"{shown_address(address)} is a fetched web page: it is read, not written"
+        if scheme in READ_ONLY_SCHEMES:
+            return f"{scheme}:// is read with a read-only sign-in: its files are not written back"
+        if scheme == FILE:
+            try:
+                local = self._local(path)
+            except (OSError, ValueError) as exc:
+                return f"{shown_address(address)} cannot be written: {exc}"
+            if os.path.exists(local) and not os.access(local, os.W_OK):
+                return f"{shown_address(address)} cannot be written: Provisa may only read it"
+        return None
+
+    def _local(self, path: str) -> str:
+        from provisa.core import org_files
+
+        if is_address(path):
+            return org_files.resolve_path(path.split("://", 1)[1], self.org_id)
+        return os.path.join(self.root, *path.split("/"))
+
+    def _target(self, path: str) -> tuple[Any, str]:
+        """Where ``path`` is opened: no filesystem and its local path, or its fsspec filesystem
+        and its path there. A linked file is held to the egress rule and signed in for itself."""
+        from provisa.file_source.files_glob import remote_fs
+        from provisa.security import sandbox_egress
+
+        if scheme_of(self.address_of(path)) == FILE:
+            return None, self._local(path)
+        if is_address(path):
+            sandbox_egress.require_source_allowed({"path": path}, self.org_id)
+            return remote_fs(path, self.storage(path))
+        fs, base = self._fs()
+        return fs, f"{base.rstrip('/')}/{path}"
+
+    def _current(self, fs: Any, at: str) -> Opened:
+        """The file now. Its version is taken before its bytes, so a change between the two is
+        seen as a change by the save that compares it, never missed."""
+        if fs is None:
+            st = os.stat(at)
+            with open(at, "rb") as f:
+                return _opened(f"{st.st_mtime_ns}:{st.st_size}", f.read())
+        version = _stamp_of(fs.info(at))
+        return _opened(version, bytes(fs.cat_file(at)))
+
+    async def open_file(self, path: str) -> Opened:
+        return await asyncio.to_thread(self._open_file, path)
+
+    def _open_file(self, path: str) -> Opened:
+        try:
+            fs, at = self._target(path)
+            return self._current(fs, at)
+        except (OSError, ValueError) as exc:
+            raise ReadRefused(
+                f"{shown_address(self.address_of(path))} could not be read: {exc}"
+            ) from None
+
+    async def write_back(self, path: str, data: bytes, stamp: str) -> Opened:
+        """Write ``data`` to the file at ``path`` if it is as it was when opened at ``stamp``
+        (else :class:`library.SourceChanged`, and nothing is written); the file as written."""
+        return await asyncio.to_thread(self._write_back, path, data, stamp)
+
+    def _write_back(self, path: str, data: bytes, stamp: str) -> Opened:
+        address = self.address_of(path)
+        reason = self.read_only_reason(path)
+        if reason is not None:
+            raise library.NotEditable(reason)
+        try:
+            fs, at = self._target(path)
+        except (OSError, ValueError) as exc:
+            # PermissionError (the egress rule, the org's folder) is an OSError.
+            raise library.NotEditable(
+                f"{shown_address(address)} cannot be written: {exc}"
+            ) from None
+        try:
+            now = self._current(fs, at)
+        except (OSError, ValueError) as exc:
+            raise ReadRefused(f"{shown_address(address)} could not be read: {exc}") from None
+        if now.stamp != stamp:
+            raise library.SourceChanged(address)
+        try:
+            if fs is None:
+                with open(at, "wb") as f:
+                    f.write(data)
+            else:
+                fs.pipe_file(at, data)
+        except (OSError, ValueError) as exc:
+            raise library.NotEditable(
+                f"{shown_address(address)} cannot be written: {exc}"
+            ) from None
+        try:
+            return self._current(fs, at)
+        except (OSError, ValueError) as exc:
+            raise ReadRefused(
+                f"{shown_address(address)} was written but could not be read again: {exc}"
+            ) from None
 
 
 def check_relative(raw: Any, what: str) -> str:
