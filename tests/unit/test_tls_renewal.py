@@ -214,7 +214,10 @@ def test_every_vm_installs_it_from_secret_manager_and_the_front_door_renews_it()
     for name in ("provisa-tls-cert", "provisa-tls-key", "provisa-cloudflare-dns-token"):
         assert f'"{name}"' in secrets
     # The coordinator and the sandbox VM boot from base_startup; the front door from its own.
-    base = main[main.index("base_startup = <<-SHELL") :]
+    # One per release slot (REQ-2421, slots.tf).
+    base = main[
+        main.index("base_startup = { for k, version in local.slot_version : k => <<-SHELL") :
+    ]
     assert "${local.node_tls_sync}" in base[: base.index("\n  SHELL\n")]
     door = main[main.index('resource "google_compute_instance" "front_door"') :]
     assert "${local.front_door_tls_sync}" in door and "${local.front_door_tls_renew}" in door

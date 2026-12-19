@@ -24,11 +24,12 @@ def test_the_sandbox_vm_runs_the_tier_alone_against_the_coordinator():
     sandbox = (_TF / "sandbox.tf").read_text()
     for line in (
         "export COMPOSE_PROFILES=sandbox",
-        'export CONFIG_DB_HOST="${local.coordinator_ip}"',
-        'export PROVISA_REDIS_HOST="${local.coordinator_ip}"',
-        'export PROVISA_MINIO_HOST="${local.coordinator_ip}"',
-        'export PROVISA_SANDBOX_PUBLISH="${var.sandbox_internal_ip}:8000"',
-        'export PROVISA_SANDBOX_INSTANCE="${local.sandbox_instance_path}"',
+        # Its own slot's coordinator and its own address (REQ-2421, slots.tf).
+        'export CONFIG_DB_HOST="${google_compute_address.coordinator_internal[each.key].address}"',
+        'export PROVISA_REDIS_HOST="${google_compute_address.coordinator_internal[each.key].address}"',
+        'export PROVISA_MINIO_HOST="${google_compute_address.coordinator_internal[each.key].address}"',
+        'export PROVISA_SANDBOX_PUBLISH="${google_compute_address.sandbox_internal[each.key].address}:8000"',
+        'export PROVISA_SANDBOX_INSTANCE="${local.sandbox_path[each.key]}"',
         'export PROVISA_SANDBOX_IDLE_STOP_SECONDS="${var.sandbox_idle_stop_minutes * 60}"',
         "--role control-plane",
         # Started now, not only at the next boot: a unit enabled while the VM boots does not start
@@ -52,7 +53,7 @@ def test_the_sandbox_disk_grows_without_replacing_the_vm():
     variables = (_TF / "variables.tf").read_text()
     instance = sandbox[sandbox.index('resource "google_compute_instance" "sandbox"') :]
     instance = instance[: instance.index('resource "google_project_iam_custom_role"')]
-    assert "ignore_changes = [boot_disk[0].initialize_params[0].size]" in instance
+    assert "ignore_changes = [boot_disk[0].initialize_params[0].size, metadata]" in instance
     declared = variables[variables.index('variable "sandbox_disk_gb"') :]
     declared = declared[: declared.index("\n}\n")]
     assert "default     = 100" in declared
@@ -62,17 +63,18 @@ def test_the_sandbox_disk_grows_without_replacing_the_vm():
 def test_the_coordinator_hands_the_tier_over_only_when_asked():
     sandbox = (_TF / "sandbox.tf").read_text()
     main = (_TF / "main.tf").read_text()
-    assert "${local.coordinator_sandbox_exports}" in main
+    assert "${local.coordinator_sandbox_exports[each.key]}" in main
     assert (
-        "coordinator_sandbox_exports    = var.sandbox_vm ? local.coordinator_sandbox_vm_exports "
-        ": local.sandbox_tier_exports" in sandbox
+        "coordinator_sandbox_exports = { for k in keys(local.slots) : k => var.sandbox_vm ? "
+        "local.coordinator_sandbox_vm_exports[k] : local.sandbox_tier_exports }" in sandbox
     )
     for line in (
         "export COMPOSE_PROFILES=control",
-        'export PROVISA_SANDBOX_SUPERVISOR_URL="https://${var.sandbox_internal_ip}:8000"',
+        # Each slot's coordinator, its own slot's sandbox VM (REQ-2421, slots.tf).
+        'export PROVISA_SANDBOX_SUPERVISOR_URL="https://${google_compute_address.sandbox_internal[k].address}:8000"',
         # REQ-2068: the regions sandbox tier's nodes, on the same VM.
-        'export PROVISA_SANDBOX_REGIONS_NODES="us=https://${var.sandbox_internal_ip}:8100,'
-        'warehouse=https://${var.sandbox_internal_ip}:8101"',
+        'export PROVISA_SANDBOX_REGIONS_NODES="us=https://${google_compute_address.sandbox_internal[k].address}:8100,'
+        'warehouse=https://${google_compute_address.sandbox_internal[k].address}:8101"',
     ):
         assert line in sandbox, line
     variables = (_TF / "variables.tf").read_text()
@@ -113,7 +115,7 @@ def test_the_vm_may_be_started_and_stopped_by_the_node_account_and_on_it_alone()
     for permission in ("start", "stop", "resume", "get"):
         assert f'"compute.instances.{permission}"' in role
     assert 'resource "google_compute_instance_iam_member" "sandbox_power"' in sandbox
-    assert "instance_name = google_compute_instance.sandbox[0].name" in sandbox
+    assert "instance_name = google_compute_instance.sandbox[each.key].name" in sandbox
 
 
 def test_the_vm_runs_the_regions_demos_stores():
@@ -134,9 +136,12 @@ def test_the_vm_runs_the_regions_demos_stores():
     spec.loader.exec_module(staging)
     assert lists / "regions-tier-bundles" in staging.TIER_LISTS
     # Each node published on the VM's VPC address, where the coordinator reaches it.
-    assert 'export PROVISA_SANDBOX_REGIONS_PUBLISH="${var.sandbox_internal_ip}:8100"' in sandbox
     assert (
-        'export PROVISA_SANDBOX_REGIONS_WAREHOUSE_PUBLISH="${var.sandbox_internal_ip}:8101"'
+        'export PROVISA_SANDBOX_REGIONS_PUBLISH="${google_compute_address.sandbox_internal[each.key].address}:8100"'
+        in sandbox
+    )
+    assert (
+        'export PROVISA_SANDBOX_REGIONS_WAREHOUSE_PUBLISH="${google_compute_address.sandbox_internal[each.key].address}:8101"'
         in sandbox
     )
 
