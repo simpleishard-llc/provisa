@@ -755,9 +755,19 @@ def addressed_sql(pg_sql: str, routes) -> str:
 
 
 def store_ref(store: Any, table: Any) -> str:
-    """Entity store table ``table`` (a ``ServedTable``) as DuckDB SQL names it, for a test's own
-    read of the store: the store hands the engine trees (``EntityStore.table``), never text."""
-    return store.table(table.schema_name, table.table_name).sql(dialect="duckdb")
+    """Entity store table ``table`` (an entity view, ``ServedTable``, stored as its materialized
+    view is, or a store table) as DuckDB SQL names it, for a test's own read of the store: the
+    store hands the engine trees (``EntityStore.node``), never text."""
+    return store.node(table).sql(dialect="duckdb")
+
+
+def entity_views_target(schema: str = "views", catalog: str = "store") -> Any:
+    """Where a test's entity store keeps the entity views (REQ-2281, amended 2026-12-01: each is
+    a registered materialized view, stored in the store's view schema): an engine whose SQL names
+    no catalog, as a test's DuckDB engine is."""
+    from provisa.entities.runner import ViewTarget
+
+    return ViewTarget(catalog, schema, False)
 
 
 def build_of_table(ids: Any, name: str) -> str:
