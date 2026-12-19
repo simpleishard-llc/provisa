@@ -141,6 +141,7 @@
       "unknown_command": "Onbekende opdracht '{{name}}'",
       "write_not_admitted": "De rol '{{role}}' mag deze schrijfbewerking niet uitvoeren: een schrijfbewerking vereist het schrijfrecht, schrijftoegang tot elke kolom die wordt geschreven en rijen die het rijfilter van de rol toelaat.",
       "write_not_supported": "'{{table}}' accepteert geen {{operation}}: de bron kan het niet uitvoeren",
+      "sources_unconfirmed": "De server kan bij zijn besturingslaag niet bevestigen dat zijn bronnen zijn zoals hij ze kent: probeer het zo meteen opnieuw",
       "source_being_rebuilt": "Bron '{{source}}' is gewijzigd en het model wordt ermee opnieuw opgebouwd: probeer het zo meteen opnieuw",
       "source_unbound": "Bron '{{source}}' heeft geen verbinding in omgeving '{{env}}': bind deze of kopieer deze opnieuw vanuit de bovenliggende omgeving",
       "system_catalog_unavailable": "De catalogus '{{catalog}}' van de engine wordt geregistreerd. Probeer het zo opnieuw.",
@@ -171,10 +172,10 @@
       "parameter_not_written": "De relatie {{relationship}} koppelt op de parameter {{parameter}}, die een statement aan een waarde bindt en nooit schrijft. Een schrijfactie maakt {{relationship}} niet aan.",
       "table_is_withdrawn": "{{table}} is teruggetrokken: buiten productie tot hij wordt teruggezet",
       "view_awaits_rule_rebuild": "De view {{view}} wordt opnieuw opgebouwd vanwege een wijziging in de rijregels op de invoer. Deze rol kan hem lezen zodra die build is gepubliceerd.",
-      "view_being_rebuilt": "De view {{view}} wordt opnieuw opgebouwd: deze, of een view die hij leest, is opnieuw gedefinieerd sinds de rijen zijn gebouwd. Hij kan worden gelezen zodra die build klaar is.",
       "parameter_required": "Tabel '{{table}}' vereist de parameter(s) {{parameters}}: geef elk een waarde (een WHERE-voorwaarde op de kolom in SQL, een argument in GraphQL).",
       "parameter_wrong_type": "De parameter {{parameter}} neemt een waarde van type {{type}}; '{{value}}' is dat niet.",
-      "statement_failed": "De instructie is mislukt binnen de server ({{kind}}): {{error}}"
+      "statement_failed": "De instructie is mislukt binnen de server ({{kind}}): {{error}}",
+      "view_being_rebuilt": "De view {{view}} wordt opnieuw opgebouwd: deze, of een view die hij leest, is opnieuw gedefinieerd sinds de rijen zijn gebouwd. Hij kan worden gelezen zodra die build klaar is."
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter voor '{{source_type}}' implementeert discover_schema niet",
@@ -268,9 +269,9 @@
     "ingest": {
       "engine_unavailable": "Geen engine beschikbaar voor ingest-bron '{{source_id}}'",
       "invalid_json": "Aanvraagbody moet geldige JSON zijn",
-      "item_not_object": "Item {{position}} van de aanvraag is geen JSON-object; er is geen gebeurtenis opgeslagen",
       "source_not_found": "Ingest-bron '{{source_id}}' niet gevonden",
-      "table_not_found": "Ingest-tabel '{{table}}' niet gevonden voor bron '{{source_id}}'"
+      "table_not_found": "Ingest-tabel '{{table}}' niet gevonden voor bron '{{source_id}}'",
+      "item_not_object": "Item {{position}} van de aanvraag is geen JSON-object; er is geen gebeurtenis opgeslagen"
     },
     "invites": {
       "config_not_loaded": "Serverconfiguratie is niet geladen",
@@ -600,9 +601,9 @@
       "column_request_approved": "Leestoegang verleend aan {{roles}} in {{domain}}",
       "relationship_same_entity_unpaired": "Relatie '{{relationship}}' kan niet als dezelfde entiteit worden gemarkeerd: de kolommen worden op volgorde gekoppeld, en {{source_columns}} van {{source}} en {{target_columns}} van {{target}} zijn niet evenveel kolommen",
       "declared_size_missing": "Kolom '{{column}}': om de grootte te declareren is een numeriek type met precisie en schaal nodig",
-      "source_setting_null": "{{setting}} kan niet null zijn: laat het weg om de waarde van de bron te behouden",
       "registration_tag": "Kolom {{column}}: een registratie zet alleen natural_language en nl_timestamp op een kolom. Registreer de tabel en zet daarna '{{tag}}' erop.",
       "tags_at_registration": "Kolom {{column}}: tags worden gezet wanneer een tabel wordt geregistreerd. Zet of verwijder bij een geregistreerde tabel de tag zelf.",
+      "source_setting_null": "{{setting}} kan niet null zijn: laat het weg om de waarde van de bron te behouden",
       "name_reserved_prefix": "De naam '{{table}}' is gereserveerd: namen die met _provisa_ beginnen zijn van Provisa zelf. Gebruik een andere naam.",
       "source_column_reserved_prefix": "De naam '{{table}}' is gereserveerd: namen die met _provisa_ beginnen zijn van Provisa zelf. Geef de kolom een alias om een bronkolom met die naam te registreren."
     },
@@ -1140,8 +1141,8 @@
     "reference_library": {
       "collection_in_use": "Map of repository {{collection}} wordt gebruikt door {{names}}",
       "collection_not_found": "De referentiebibliotheek bevat geen map of repository {{collection}}",
-      "read_only": "Dit document wordt hier niet bewerkt: {{reason}}",
       "scan_running": "{{title}} wordt nu gescand; scan het opnieuw zodra die scan is afgelopen",
+      "read_only": "Dit document wordt hier niet bewerkt: {{reason}}",
       "source_changed": "{{address}} is bij de bron gewijzigd sinds het voor bewerking werd geopend; het is niet overschreven: open het opnieuw om te bewerken wat het nu bevat"
     }
   }

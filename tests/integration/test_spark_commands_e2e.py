@@ -126,7 +126,7 @@ def iceberg_cluster(tmp_path_factory):
 async def _source(address: str, monkeypatch) -> SimpleNamespace:
     """A process holding one Spark source on the cluster at ``address``."""
     pool = SourcePool()
-    await pool.add(_SRC, "spark", "", 0, "", "", "", extra={"cluster": address})
+    await pool.add(_SRC, "spark", "", 0, "", "", "", extra={"cluster": address}, made_at=0)
     state = SimpleNamespace(
         multitenancy=False,
         source_types={_SRC: "spark"},
@@ -147,7 +147,7 @@ async def _source(address: str, monkeypatch) -> SimpleNamespace:
 
 
 async def _sql(state, sql: str) -> list[tuple]:
-    result = await state.source_pools.execute(_SRC, BoundStatement(sql, (), None))
+    result = await state.source_pools.now("a test").execute(_SRC, BoundStatement(sql, (), None))
     return [tuple(row) for row in result.rows]
 
 
@@ -218,7 +218,7 @@ async def test_deltas_statements_are_offered_and_run_on_a_delta_table(delta_clus
         await invoke_tracked_function("restore", {"version": 1}, state, "steward")
         assert await _ids(state, "orders") == [1]
 
-        history = await state.source_pools.execute(
+        history = await state.source_pools.now("a test").execute(
             _SRC, BoundStatement(f"DESCRIBE HISTORY {_DB}.orders", (), None)
         )
         done = {row[history.column_names.index("operation")] for row in history.rows}
@@ -297,7 +297,7 @@ async def test_a_statement_runs_as_the_caller(delta_cluster, monkeypatch):
     they made is there for their next statement and not for the source's."""
     state = await _source(delta_cluster, monkeypatch)
     try:
-        driver = state.source_pools.get(_SRC)
+        driver = state.source_pools.now("a test").get(_SRC)
         mine = BoundStatement("CREATE TEMPORARY VIEW mine AS SELECT 7 AS n", (), None)
         await driver.execute_as(mine, "ana@example.com")
         read = BoundStatement("SELECT n FROM mine", (), None)

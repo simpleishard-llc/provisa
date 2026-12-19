@@ -579,7 +579,10 @@ async def _read_chosen(
     chosen: Callable[[str], bool],
     quieted: set[str] | frozenset[str] = frozenset(),
 ) -> None:
+    from provisa.api.org_runtime import sources_of
+
     use = runtime.source_indexes.use
+    handles = state.source_pools.of(sources_of(state))
     present: set[str] = set()
     taken: set[str] = set()
     found: dict[str, Indexes] = {}
@@ -597,7 +600,7 @@ async def _read_chosen(
         taken.add(source_id)
         use.answered.discard(source_id)
         try:
-            required[source_id] = await read_required(state.source_pools.get(source_id), dialect)
+            required[source_id] = await read_required(handles.get(source_id), dialect)
         except Exception as error:  # allow-ble: REQ-2404 keeps the nulls' key for such a source, with the reason logged
             required_failed[source_id] = str(error) or type(error).__name__
             if runtime.source_indexes.required_unread.get(source_id) != required_failed[source_id]:
@@ -616,7 +619,7 @@ async def _read_chosen(
         taken.add(source_id)
         use.answered.discard(source_id)
         try:
-            driver = state.source_pools.get(source_id)
+            driver = handles.get(source_id)
             found[source_id], values[source_id] = (
                 await driver.fetch_indexes(),
                 await driver.fetch_values(),

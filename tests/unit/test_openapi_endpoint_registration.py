@@ -27,6 +27,7 @@ from provisa.api_source.caller import answer_rows, call_api
 from provisa.core.models import Column, Source, Table
 from provisa.core.paging import PaginationConfig
 from provisa.core.schema_org import api_endpoints, api_sources, domains, registered_tables, sources
+from tests.bound_statements import held_remote
 
 
 @pytest.fixture(autouse=True)
@@ -99,7 +100,9 @@ async def org_db(control_plane):
 
 def _state():
     return SimpleNamespace(
-        openapi_specs={"petstore": {"spec": SPEC, "base_url": BASE, "auth_config": None}},
+        openapi_specs=held_remote(
+            {"petstore": {"spec": SPEC, "base_url": BASE, "auth_config": None}}
+        ),
         api_endpoints={},
         api_sources={},
     )
@@ -368,7 +371,9 @@ async def test_a_second_source_registering_a_table_of_the_same_name_keeps_the_fi
     state = _state()
     await _register_in_the_admin(org_db, state, _table(max_pages=10))
     copy_base = "https://copy.test"
-    state.openapi_specs["copy"] = {"spec": SPEC, "base_url": copy_base, "auth_config": None}
+    state.openapi_specs.hold(
+        "copy", {"spec": SPEC, "base_url": copy_base, "auth_config": None}, version=0
+    )
     copy_table = _table(max_pages=10).model_copy(update={"source_id": "copy", "domain_id": "e"})
     async with org_db.acquire() as conn:
         await conn.execute_core(insert(domains).values(id="e"))

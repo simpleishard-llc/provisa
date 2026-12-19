@@ -41,6 +41,7 @@ from provisa.core.schema_org import (
     tracked_functions,
 )
 from tests.unit.gate_identity import serve_every_column
+from tests.bound_statements import held_remote
 
 
 def _rows(ref: str) -> dict:
@@ -124,7 +125,7 @@ _SPEC = {
 class _State:
     def __init__(self, model_db=None) -> None:
         self.source_types = {"api": "openapi"}
-        self.openapi_specs = {"api": {"spec": dict(_SPEC)}}
+        self.openapi_specs = held_remote({"api": {"spec": dict(_SPEC)}})
         self.tables: list[dict] = []
         self.model_db = model_db
         # Read by client_text when a refusal's text is shaped for the client: no runtime here.

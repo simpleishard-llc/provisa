@@ -20,6 +20,7 @@ from provisa.events.source_loader import (
     make_openapi_loader,
 )
 from provisa.executor.result import QueryResult
+from tests.bound_statements import remote_state
 
 
 @pytest.fixture(autouse=True)
@@ -225,7 +226,9 @@ async def test_make_graphql_remote_loader_forwards_query(monkeypatch):
             ],
         }
     }
-    load = make_graphql_remote_loader(gql_sources, max_rows=500, page_size=100)
+    load = make_graphql_remote_loader(
+        remote_state(graphql_remote_sources=gql_sources), max_rows=500, page_size=100
+    )
     rows = await load(_src("gql", "graphql_remote"), _tbl("default", "orders"))
     assert rows == [{"id": 1}, {"id": 2}]
     assert captured["rows_path"] is None  # not a connection table
@@ -237,7 +240,9 @@ async def test_make_graphql_remote_loader_forwards_query(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_make_graphql_remote_loader_missing_registration_raises():
-    load = make_graphql_remote_loader({}, max_rows=500, page_size=100)
+    load = make_graphql_remote_loader(
+        remote_state(graphql_remote_sources={}), max_rows=500, page_size=100
+    )
     with pytest.raises(UnsupportedSourceFetch, match="no matching"):
         await load(_src("gql", "graphql_remote"), _tbl("default", "orders"))
 
@@ -291,7 +296,9 @@ async def test_a_connection_tables_replica_source_reads_it_a_page_at_a_time(monk
             ],
         }
     }
-    load = make_graphql_remote_loader(gql_sources, max_rows=500, page_size=100)
+    load = make_graphql_remote_loader(
+        remote_state(graphql_remote_sources=gql_sources), max_rows=500, page_size=100
+    )
     source = load.replica_source(
         _src("gql", "graphql_remote"), _tbl("default", "issues"), [("id", "bigint")]
     )
@@ -333,7 +340,9 @@ async def test_a_connection_table_is_read_up_to_its_own_bound_when_it_sets_one(m
             ],
         }
     }  # fmt: skip
-    load = make_graphql_remote_loader(gql_sources, max_rows=500, page_size=100)
+    load = make_graphql_remote_loader(
+        remote_state(graphql_remote_sources=gql_sources), max_rows=500, page_size=100
+    )
     own = _tbl("default", "issues", PaginationConfig(max_rows=20))
     await load(_src("gql", "graphql_remote"), own)
     await load(_src("gql", "graphql_remote"), _tbl("default", "issues"))

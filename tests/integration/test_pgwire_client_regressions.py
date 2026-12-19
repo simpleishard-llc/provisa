@@ -57,6 +57,7 @@ import provisa.pgwire.server as _srv  # noqa: E402
 from tests.pgwire_describe_parity import describes_as  # noqa: E402
 from tests.integration.conftest import no_replica_routes  # noqa: E402
 from tests.role_state import with_surfaces  # noqa: E402
+from tests.bound_statements import handed  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -96,7 +97,7 @@ def _make_mock_state(role: str = "admin", provider: str = "none") -> MagicMock:
     state.masking_rules = {}
     state.source_types = {}
     state.source_dialects = {}
-    state.source_pools = MagicMock()
+    state.source_pools = handed(MagicMock())
     state.server_limits = {}
     state.engine_conn = None
     return state

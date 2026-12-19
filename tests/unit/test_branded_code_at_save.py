@@ -38,7 +38,9 @@ from provisa.api.admin.graphql_remote_router import (
     GraphQLRemoteSourceRequest,
     register_graphql_remote_source,
 )
+from provisa.api.org_runtime import OrgRuntime
 from provisa.core.schema_org import sources
+from tests.bound_statements import held_remote
 
 pytestmark = pytest.mark.unit
 
@@ -117,11 +119,13 @@ async def org(control_plane, tmp_path, monkeypatch):
     async def prepare(source_id, source_type, mapping, ctx):
         return None
 
+    runtime = OrgRuntime(org_id=ORG)
     state = SimpleNamespace(
+        _active_runtime=lambda: runtime,
         model_db=control_plane.org(),
         admin_db=admin,
         active_org_id=ORG,
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         multitenancy=False,
         config=SimpleNamespace(graphql_remote=GraphQLRemoteConfig()),
     )

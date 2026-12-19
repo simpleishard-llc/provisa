@@ -782,9 +782,11 @@ def _preset_odata_brand_if_needed(input: SourceInput) -> Optional[MutationResult
 
 async def _upsert_source_with_domains(
     pool, model, input: SourceInput, *, create: bool = False
-) -> None:
+) -> int:
     """Write the source model -- a new one (``create``: refused when its id was taken meanwhile,
-    ``SourceIdTaken``) or a replacement -- and its allowed_domains."""
+    ``SourceIdTaken``) or a replacement -- and its allowed_domains. The ``model`` stamp it is
+    stored at."""
+    from provisa.core import config_stamp
     from provisa.core.repositories import source as source_repo
 
     async with pool.acquire() as conn:
@@ -797,6 +799,7 @@ async def _upsert_source_with_domains(
             from provisa.core.repositories import source as source_repo
 
             await source_repo.update_values(conn, input.id, {"allowed_domains": _domains})
+        return (await config_stamp.read_on(conn))[config_stamp.MODEL]
 
 
 def sandbox_destination_refusal(input: SourceInput) -> "MutationResult | None":
@@ -866,6 +869,7 @@ async def _add_source_pool(state, input: SourceInput) -> None:
         user=input.username,
         password=resolve_secrets(input.password, credential=True),
         extra=resolve_secret_fields(hints),
+        made_at=0,  # REQ-1914: not stored yet; it serves no statement until it is (``stored``)
     )
 
 
@@ -1101,7 +1105,7 @@ def _fire_catalog_indexing(state, pool, input: SourceInput) -> None:
             input.id,
             pool,
             state.federation_engine,
-            state.source_pools,
+            state.source_pools.now("the catalog index"),
             state.source_types,
             state,
         ),

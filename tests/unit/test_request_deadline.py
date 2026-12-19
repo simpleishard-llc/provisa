@@ -364,3 +364,95 @@ def test_timing_out_still_ends_a_request_at_its_deadline():
 
     with pytest.raises(TimeoutError):
         asyncio.run(run())
+
+
+@pytest.mark.parametrize("how", ["limit", "client"])
+def test_work_run_to_its_end_outlasts_the_request_it_is_part_of(how):
+    """REQ-1914: a statement of it is not cancelled, no raise lands in it, and the request is
+    told once it is done."""
+    done: list[str] = []
+
+    async def _work(dl: request_deadline.Deadline) -> None:
+        if how == "client":
+            dl.expire("the client left")
+        done.append(_BlockingStatement(0.4).execute())
+        with request_deadline.cancel_on_deadline(lambda: done.append("cancelled")):
+            time.sleep(0.4)
+        await asyncio.sleep(0.4)
+        request_deadline.check()
+        done.append("followed")
+
+    async def _request(dl: request_deadline.Deadline) -> None:
+        await request_deadline.to_its_end(_work(dl))
+        request_deadline.check()
+
+    with pytest.raises(TimeoutError):
+        with request_deadline.within(30 if how == "client" else 0.2) as dl:
+            asyncio.run(_request(dl))
+    assert done == ["done", "followed"]
+
+
+def test_work_run_to_its_end_outlasts_a_cancelled_wait():
+    done: list[str] = []
+
+    async def _work() -> None:
+        await asyncio.sleep(0.3)
+        done.append("followed")
+
+    async def _request() -> None:
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(request_deadline.to_its_end(_work()), 0.05)
+        assert done == ["followed"]
+
+    asyncio.run(_request())
+
+
+def test_work_run_to_its_end_waits_once_under_a_cancelled_scope(monkeypatch):
+    """The scope Starlette and MCP run a request in cancels a wait again at each turn of the loop:
+    this one is out of its reach, and the scope is told once the work is done."""
+    import anyio
+
+    done: list[str] = []
+    waits: list[None] = []
+    real = asyncio.wait
+
+    async def _counted(*args, **kwargs):
+        waits.append(None)
+        return await real(*args, **kwargs)
+
+    async def _work() -> None:
+        await asyncio.sleep(0.3)
+        done.append("followed")
+
+    async def _request() -> None:
+        with anyio.move_on_after(0.05) as scope:
+            await request_deadline.to_its_end(_work())
+            await asyncio.sleep(0)
+            done.append("went on")
+        assert scope.cancelled_caught
+
+    monkeypatch.setattr(asyncio, "wait", _counted)
+    asyncio.run(_request())
+    assert (done, len(waits)) == (["followed"], 1)
+
+
+def test_work_run_to_its_end_answers_or_fails_as_it_does():
+    async def _work(value: int) -> int:
+        return 10 // value
+
+    async def _run() -> None:
+        assert await request_deadline.to_its_end(_work(2)) == 5
+        with pytest.raises(ZeroDivisionError):
+            await request_deadline.to_its_end(_work(0))
+
+    asyncio.run(_run())
+
+
+def test_a_wait_with_a_limit_of_its_own_leaves_the_request_its_time():
+    async def _run() -> str:
+        await request_deadline.to_its_end(asyncio.sleep(0.5), uncharged=5.0)
+        request_deadline.check()
+        return "answered"
+
+    with request_deadline.within(0.3):
+        assert asyncio.run(_run()) == "answered"

@@ -131,23 +131,23 @@ async def write_pool(endpoint):
     against the live server."""
     from types import SimpleNamespace
 
-    from provisa.api.admin import schema_query
     from provisa.api.data.pgwire_write import ensure_write_pool
     from provisa.executor.pool import SourcePool
+    from provisa.federation import registry_view
 
     del endpoint
     state = SimpleNamespace(source_types={_source_id(): "salesforce"}, source_pools=SourcePool())
 
-    async def _registered(source_id: str):
+    async def _registered(_state, _source_id, _versions):
         return _source()
 
-    original = schema_query._source_for_introspection
-    schema_query._source_for_introspection = _registered
+    original = registry_view.registered_source
+    registry_view.registered_source = _registered
     try:
-        await ensure_write_pool(state, _source_id())
+        await ensure_write_pool(state, _source_id(), None)
         yield state.source_pools
     finally:
-        schema_query._source_for_introspection = original
+        registry_view.registered_source = original
         await state.source_pools.close_all()
 
 
@@ -185,7 +185,8 @@ def _own_account_name() -> str:
 async def _run(pool, sql: str, values: list[str]):
     """``sql`` (PostgreSQL, its values ``$1`` ...) run as the write route runs it: written for the
     source's driver from its tree (REQ-913)."""
-    return await pool.execute(_source_id(), pool.bound(_source_id(), sql, values))
+    handles = pool.now("a test")
+    return await handles.execute(_source_id(), handles.bound(_source_id(), sql, values))
 
 
 async def _industry(pool, name: str) -> list[str]:

@@ -134,11 +134,18 @@ async def _ensure_openapi_spec(source_id: str) -> bool:
     pool = await _get_pool()
     if not pool:
         return False
+    from provisa.core import source_version
+
     async with pool.acquire() as conn:
+        before = (await source_version.read_on(conn, [source_id]))[source_id]
         result = await conn.execute_core(
-            select(sources.c.type, sources.c.path, sources.c.mapping, sources.c.brand_setup).where(
-                sources.c.id == source_id
-            )
+            select(
+                sources.c.id,
+                sources.c.type,
+                sources.c.path,
+                sources.c.mapping,
+                sources.c.brand_setup,
+            ).where(sources.c.id == source_id)
         )
         _r = result.fetchone()
         row = dict(_r._mapping) if _r is not None else None
@@ -148,37 +155,16 @@ async def _ensure_openapi_spec(source_id: str) -> bool:
         from provisa.api_source.openapi_endpoint import stored_openapi_auth
 
         auth = await stored_openapi_auth(conn, source_id)
-    from provisa.core.secrets import resolve_secrets as _resolve_secrets
-    from provisa.openapi.exclusions import load_source_spec
+        # REQ-1914: held at the version of the source's connection the row was read at; read
+        # before and after it, as every loader of a registration reads it.
+        after = (await source_version.read_on(conn, [source_id]))[source_id]
+    if after != before:
+        from provisa.api.errors import SourceBeingRebuilt
 
-    resolved_path = _resolve_secrets(row["path"])
-    # REQ-1957: without what the source's own exclusions name.
-    spec = load_source_spec(resolved_path, row["mapping"], source_id=source_id, auth=auth)
-    servers = spec.get("servers", [])
-    base_url = servers[0].get("url", "") if servers else ""
-    if (
-        base_url
-        and not base_url.startswith(("http://", "https://"))
-        and resolved_path.startswith(("http://", "https://"))
-    ):
-        from urllib.parse import urljoin
+        raise SourceBeingRebuilt(source_id)  # moved while it was read: asked again, it is read
+    from provisa.api.app_loaders import openapi_entry
 
-        base_url = urljoin(resolved_path, base_url)
-    if not hasattr(state, "openapi_specs"):
-        state.openapi_specs = {}
-    from provisa.api_source.openapi_endpoint import TABLE_SPECS_KEY
-
-    state.openapi_specs[source_id] = {
-        "spec_path": row["path"],
-        "spec": spec,
-        "base_url": base_url,
-        "domain_id": "",
-        "cache_ttl": 300,
-        "setup": row["brand_setup"],  # REQ-2265: what a brand's setup was given
-        # REQ-2100: what each registered table is read by, kept on the source's row; a source
-        # with no mapping, or no table registered, keeps none (held_key_fetches reads it so).
-        TABLE_SPECS_KEY: (row["mapping"] or {}).get(TABLE_SPECS_KEY),
-    }
+    state.openapi_specs.hold(source_id, openapi_entry(row, auth), version=before)
     return True
 
 

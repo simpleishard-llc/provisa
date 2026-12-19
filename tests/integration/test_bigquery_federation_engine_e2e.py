@@ -457,18 +457,19 @@ async def test_a_bulk_load_of_the_bigquery_source_is_whole_or_not_at_all(runtime
         rows=[{"id": "1", "region": "west"}],
     )
     pool = SourcePool()
-    await pool.add("bq", "bigquery", "", 0, _PROJ, "", "")
+    await pool.add("bq", "bigquery", "", 0, _PROJ, "", "", made_at=0)
+    handles = pool.now("a test")
     rows = [[str(n), f"r{n}"] for n in range(1500)]
     try:
         # A date where the column is text: BigQuery refuses the statement that holds it.
         refused = [[date(2026, 1, 1), "x"]] * 1000
         with pytest.raises(Exception) as failed:
-            await pool.load("bq", _DS, "bulk", ["id", "region"], [*rows[:1000], *refused])
+            await handles.load("bq", _DS, "bulk", ["id", "region"], [*rows[:1000], *refused])
         assert "may remain" not in str(failed.value)
         counted = pool.bound("bq", f'SELECT COUNT(*) AS n FROM "{_DS}"."bulk"', ())
-        assert [tuple(r) for r in (await pool.execute("bq", counted)).rows] == [(1,)]
-        await pool.load("bq", _DS, "bulk", ["id", "region"], rows)
-        assert [tuple(r) for r in (await pool.execute("bq", counted)).rows] == [(1501,)]
+        assert [tuple(r) for r in (await handles.execute("bq", counted)).rows] == [(1,)]
+        await handles.load("bq", _DS, "bulk", ["id", "region"], rows)
+        assert [tuple(r) for r in (await handles.execute("bq", counted)).rows] == [(1501,)]
     finally:
         await pool.close_all()
 

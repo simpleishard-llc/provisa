@@ -30,6 +30,7 @@ from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
+from tests.bound_statements import handed
 
 # asyncio_mode = "auto" (pyproject.toml) picks up async defs automatically.
 
@@ -153,7 +154,7 @@ async def sql_client(monkeypatch):
             ],
         }
     ]
-    app_mod.state.source_pools = MagicMock()
+    app_mod.state.source_pools = handed(MagicMock())
     # REQ-913: the pg source's driver binds as psycopg does.
     app_mod.state.source_pools.bind_style = lambda _source_id: PYFORMAT
     app_mod.state.view_sql_map = {}

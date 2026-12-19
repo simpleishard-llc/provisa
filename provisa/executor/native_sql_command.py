@@ -65,6 +65,7 @@ _RUNNERS: dict[
 async def run(state: Any, fn: dict, args: dict) -> ResultStream:
     """Run the native SQL command ``fn`` with ``args`` (by argument name) on its source, and
     return the last statement's result."""
+    from provisa.api.org_runtime import sources_of
     from provisa.core.parameter_values import convert
 
     name = fn["name"]
@@ -88,4 +89,5 @@ async def run(state: Any, fn: dict, args: dict) -> ResultStream:
     # A command declared as a query reads: its transaction is READ ONLY, so the source itself
     # stops a write in its text. One declared as a mutation runs read-write.
     reads = classify_kind(fn.get("kind")) is MutationKind.READ
-    return await _RUNNERS[source_type](state.source_pools.get(source_id), statements, values, reads)
+    driver = state.source_pools.of(sources_of(state)).get(source_id)
+    return await _RUNNERS[source_type](driver, statements, values, reads)

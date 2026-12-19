@@ -29,6 +29,7 @@ from provisa.mv.readable_inputs import ViewInputNotReadable
 from provisa.mv.registry import MVRegistry
 from tests.helpers import RendersTrees, build_through_a_stand_in_pipeline
 from tests.role_state import RoleState
+from tests.bound_statements import held_remote
 
 
 def _endpoint(table: str, path: str, *columns: ApiColumn) -> ApiEndpoint:
@@ -64,14 +65,16 @@ def state(monkeypatch):
                 "countries", "/countries", _col("region", ParamType.query)
             ),
         },
-        graphql_remote_sources={
-            "gh": {
-                "tables": [
-                    {"sql_name": "repository", "required_args": ["owner", "name"]},
-                    {"sql_name": "licenses", "required_args": []},
-                ]
+        graphql_remote_sources=held_remote(
+            {
+                "gh": {
+                    "tables": [
+                        {"sql_name": "repository", "required_args": ["owner", "name"]},
+                        {"sql_name": "licenses", "required_args": []},
+                    ]
+                }
             }
-        },
+        ),
         mv_registry=MVRegistry(),
         # The bound org's runtime: it keeps no materialization store of its own (REQ-1048).
         org_registry=SimpleNamespace(get=lambda _org_id: SimpleNamespace(storage_url=None)),

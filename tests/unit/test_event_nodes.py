@@ -32,6 +32,7 @@ from provisa.federation.engine import build_duckdb_engine
 from provisa.mv.readable_inputs import ViewInputNotReadable, require_readable_inputs
 from tests.helpers import DsnEngine
 from tests.role_state import RoleState
+from tests.bound_statements import held_remote
 
 pytestmark = pytest.mark.unit
 
@@ -87,8 +88,8 @@ def _model(views=(), rows=None):
         contexts={},
         mv_registry=_Registry(views),
         api_endpoints={},
-        graphql_remote_sources={},
-        grpc_remote_sources={},
+        graphql_remote_sources=held_remote({}),
+        grpc_remote_sources=held_remote({}),
     )
 
 

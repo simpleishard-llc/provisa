@@ -143,7 +143,9 @@ def _driver(token, send_updates: bool, also_attending: str | None = None) -> Mai
                 graph = Graph(_also_attended(http_send(client), also_attending), token)
             yield GraphWriter(graph, ADA, send_updates)
 
-    return MailWriteDriver(cm.MICROSOFT, accounts, writer_for)
+    return MailWriteDriver(
+        cm.MICROSOFT, accounts, writer_for, lambda _versions: _driver(token, send_updates)
+    )
 
 
 def _run(

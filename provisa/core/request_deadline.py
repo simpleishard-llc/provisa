@@ -93,8 +93,11 @@ import threading
 import time
 import traceback
 import weakref
-from collections.abc import AsyncGenerator, Callable, Generator
+from collections.abc import AsyncGenerator, Callable, Coroutine, Generator
 from types import FrameType, ModuleType, TracebackType
+from typing import Any
+
+import anyio
 
 log = logging.getLogger(__name__)
 
@@ -1112,6 +1115,36 @@ def clock_stopped(at_most: float) -> Generator[None]:
     finally:
         for held, left in stopped:
             held._restart_clock(left)  # noqa: SLF001
+
+
+async def to_its_end[T](work: Coroutine[Any, Any, T], *, uncharged: float = 0.0) -> T:
+    """Run ``work`` until it is done, whatever becomes of the request it is part of: for a change
+    and what must follow it, which stopped half-way would leave connections made of what was
+    there before. The request's deadline, its client's leaving and a cancelled wait end none of it:
+    it runs under no deadline, in one section of its thread that no raise interrupts
+    (:func:`shielded`), and they are told once it is done. ``uncharged``: how long of it is a wait
+    with a limit of its own (:func:`clock_stopped`)."""
+    context = contextvars.copy_context()
+    context.run(unbind)
+    given_up: asyncio.CancelledError | None = None
+    shield = shielded()
+    with clock_stopped(uncharged), shield.lock:
+        shield.settle()
+        task = asyncio.get_running_loop().create_task(work, context=context)
+        while not task.done():
+            try:
+                # anyio (Starlette, MCP) cancels the waits of a cancelled scope again at every
+                # turn of the loop, for as long as one is open: this one is out of its reach, and
+                # the scope is told at the caller's next wait.
+                with anyio.CancelScope(shield=True):
+                    await asyncio.wait({task})
+            except asyncio.CancelledError as left:
+                given_up = left
+    if given_up is None:
+        return task.result()
+    if not task.cancelled() and (failed := task.exception()) is not None:
+        log.error("work whose caller had given up failed", exc_info=failed)
+    raise given_up
 
 
 @contextlib.asynccontextmanager

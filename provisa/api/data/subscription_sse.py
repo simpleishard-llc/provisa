@@ -33,6 +33,7 @@ from provisa.api.data.stream_end import graphql_stream_error, new_subscription_i
 from provisa.core.operator_floor import OperatorFloorError
 from provisa.api.engine_error_names import client_text, client_value
 from provisa.api.json_response import dumps, loads
+from provisa.api.org_runtime import sources_of
 
 log = logging.getLogger(__name__)
 
@@ -280,7 +281,7 @@ async def handle_subscription_sse(  # REQ-219, REQ-258, REQ-260, REQ-282
             elif source_type == "postgresql" and state.tenant_db:
                 provider_config["pool"] = state.tenant_db
             elif source_type == "mongodb":
-                source_pool = state.source_pools.get(source_id) if state.source_pools else None
+                source_pool = state.source_pools.of(sources_of(state)).get(source_id)
                 provider_config["database"] = source_pool
 
             try:
@@ -618,7 +619,7 @@ async def _launch_kafka_sink(  # REQ-812, REQ-286
                 if source_type == "postgresql" and state.tenant_db:
                     provider_config["pool"] = state.tenant_db
                 elif source_type == "mongodb":
-                    source_pool = state.source_pools.get(source_id) if state.source_pools else None
+                    source_pool = state.source_pools.of(sources_of(state)).get(source_id)
                     provider_config["database"] = source_pool
                 provider = get_provider(source_type, provider_config)
         except Exception as exc:

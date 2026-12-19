@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import types
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -24,8 +25,9 @@ from provisa.discovery.catalog_cache import (
     write_cache,
 )
 from provisa.transpiler.bind_style import BoundStatement
-from tests.bound_statements import Binds
+from tests.bound_statements import Binds, handed
 from tests.helpers import RendersTrees
+from tests.bound_statements import held_remote
 
 
 def _pool_with_conn(conn) -> MagicMock:
@@ -873,7 +875,7 @@ async def test_a_search_before_the_index_lists_an_attached_source_through_the_se
     monkeypatch.setattr(catalog_cache, "_seam_bound", _no_binding, raising=False)
     state = SimpleNamespace(
         source_types={"test": "govdata"},
-        source_pools=None,
+        source_pools=handed(SimpleNamespace(has=lambda _source_id: False)),
         federation_engine=_AttachingEngine(lambda schema_name: ["financial_facts", "filings"]),
     )
 
@@ -1034,7 +1036,7 @@ async def test_selecting_a_table_fetches_its_columns_live_with_the_cache_empty(s
     state = SimpleNamespace(
         tenant_db=tenant_db,
         source_types={"test": "govdata"},
-        source_pools=None,
+        source_pools=handed(SimpleNamespace(has=lambda _source_id: False)),
         federation_engine=SimpleNamespace(
             engine=SimpleNamespace(native_store="duckdb", dialect="duckdb"),
             introspect_columns=_describe,
@@ -1455,7 +1457,9 @@ _PETSTORE = {
 def _openapi_state():
     from types import SimpleNamespace
 
-    return SimpleNamespace(openapi_specs={"petstore": {"spec": _PETSTORE, "base_url": "http://x"}})
+    return SimpleNamespace(
+        openapi_specs=held_remote({"petstore": {"spec": _PETSTORE, "base_url": "http://x"}})
+    )
 
 
 @pytest.mark.asyncio
@@ -1485,7 +1489,9 @@ async def test_a_grpc_query_methods_fields_are_read_from_the_registered_proto():
         columns=[ColumnDef(name="id", type="integer"), ColumnDef(name="species", type="text")],
         input_fields=[ColumnDef(name="zone", type="text")],
     )
-    state = SimpleNamespace(grpc_remote_sources={"zoo": {"namespace": "zoo", "queries": [query]}})
+    state = SimpleNamespace(
+        grpc_remote_sources=held_remote({"zoo": {"namespace": "zoo", "queries": [query]}})
+    )
     fields = await specification_columns("zoo", "grpc_remote", "grpc_remote", state)
     listed = await native_tables("zoo", "grpc_remote", "grpc_remote", None, None, state)  # type: ignore[arg-type]
     assert listed is not None and len(listed) == 1
@@ -1510,7 +1516,9 @@ async def test_a_graphql_tables_fields_are_read_from_the_schema_held_and_never_f
         "offered_columns_of_every_table",
         lambda offer, reg: {"repos": [("id", "text", None), ("stars", "integer", None)]},
     )
-    held = SimpleNamespace(graphql_remote_sources={"gh": {"schema": {"types": []}, "url": "u"}})
+    held = SimpleNamespace(
+        graphql_remote_sources=held_remote({"gh": {"schema": {"types": []}, "url": "u"}})
+    )
     assert await specification_columns("gh", "graphql_remote", "graphql", held) == {
         "repos": ["id", "stars"]
     }
@@ -1519,7 +1527,9 @@ async def test_a_graphql_tables_fields_are_read_from_the_schema_held_and_never_f
         raise AssertionError("the source's schema was fetched for the index")
 
     monkeypatch.setattr(reg_mod, "source_offer", _would_call_the_source)
-    not_read_yet = SimpleNamespace(graphql_remote_sources={"gh": {"schema": None, "url": "u"}})
+    not_read_yet = SimpleNamespace(
+        graphql_remote_sources=held_remote({"gh": {"schema": None, "url": "u"}})
+    )
     assert await specification_columns("gh", "graphql_remote", "graphql", not_read_yet) is None
 
 
@@ -1535,7 +1545,11 @@ async def test_a_specification_this_process_does_not_hold_has_no_fields_and_make
 
     from provisa.api.admin.introspect import specification_columns
 
-    state = SimpleNamespace(openapi_specs={}, grpc_remote_sources={}, graphql_remote_sources={})
+    state = SimpleNamespace(
+        openapi_specs=held_remote({}),
+        grpc_remote_sources=held_remote({}),
+        graphql_remote_sources=held_remote({}),
+    )
     assert await specification_columns("absent", kind, schema, state) is None
     assert await specification_columns("absent", "postgresql", "public", state) is None
 
@@ -1590,7 +1604,7 @@ async def test_a_search_before_the_index_reads_an_openapi_sources_fields_from_it
     monkeypatch.setattr(schema, "_get_pool", _get_pool)
     state = _openapi_state()
     state.source_types = {"petstore": "openapi"}
-    state.source_pools = None
+    state.source_pools = handed(types.SimpleNamespace(has=lambda _source_id: False))
     found = await table_search_router._candidates_live("petstore", "openapi", state)
     assert {c.name: c.columns for c in found} == {
         "listPets": ["id", "name", "breed", "_nf_status"],

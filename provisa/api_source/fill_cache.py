@@ -160,11 +160,22 @@ def source_cache_location(state: Any, source_id: str, api_source: Any) -> CacheL
     )
 
 
+def source_version(state: Any, source_id: str) -> int:
+    """REQ-1914: the version of the source's connection as the model this work is governed by reads
+    it (``SourcesRead.version_of``); refused once the source has moved past that model."""
+    from provisa.api.org_runtime import sources_of
+
+    read = sources_of(state)
+    return 0 if read is None else read.version_of(source_id)
+
+
 def fill_table(state: Any, endpoint: ApiEndpoint, api_source: Any) -> FillTable:
     """The fill table of ``endpoint``'s API table: named for the source and the table, in the
-    org's API cache schema."""
+    org's API cache schema. A source whose connection has changed has a table of each version: an
+    answer of the remote it was at is none of the one it is at now."""
     from provisa.federation.replica_address import replica_table_name
 
+    version = source_version(state, endpoint.source_id)
     columns = [
         _Column(c.name, c.type.value if hasattr(c.type, "value") else str(c.type))
         for c in endpoint.columns
@@ -174,7 +185,9 @@ def fill_table(state: Any, endpoint: ApiEndpoint, api_source: Any) -> FillTable:
     return FillTable(
         loc=source_cache_location(state, endpoint.source_id, api_source),
         # The joined name, cut to the store's identifier limit with a digest when it is long.
-        name=replica_table_name(endpoint.source_id, "fills", endpoint.table_name),
+        name=replica_table_name(
+            endpoint.source_id, f"fills_{version}" if version else "fills", endpoint.table_name
+        ),
         columns=tuple(columns),
     )
 

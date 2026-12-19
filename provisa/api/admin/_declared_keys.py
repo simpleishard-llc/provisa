@@ -30,5 +30,9 @@ async def registration_keys(model: Any) -> DeclaredKeys | None:
     if canonical is not None:
         return canonical
     return await declared_keys(
-        state.source_pools, source_type, model.source_id, model.schema_name, model.table_name
+        state.source_pools.now("registration reads declared keys"),
+        source_type,
+        model.source_id,
+        model.schema_name,
+        model.table_name,
     )

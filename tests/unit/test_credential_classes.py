@@ -399,7 +399,9 @@ def _by_pool() -> None:
     )
     with patch.object(pool, "create_driver", lambda *_a, **_kw: driver):
         with pytest.raises(ConnectionError):
-            asyncio.run(pool.SourcePool().add("orders", "postgresql", "", 0, "", LOGIN, LOGIN))
+            asyncio.run(
+                pool.SourcePool().add("orders", "postgresql", "", 0, "", LOGIN, LOGIN, made_at=0)
+            )
 
 
 @pytest.mark.parametrize(

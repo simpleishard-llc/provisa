@@ -251,7 +251,11 @@ async def fetch_schema_columns(
     pool = await _get_pool()
     async with pool.acquire() as config_conn:
         listed = await native_schema_columns(
-            source_id, source_type, schema_name, state.source_pools, config_conn
+            source_id,
+            source_type,
+            schema_name,
+            state.source_pools.now("the catalog index"),
+            config_conn,
         )
     if listed is not None:
         return listed
@@ -267,7 +271,7 @@ async def fetch_schema_columns(
                     source_type,
                     schema_name,
                     table.table_name,
-                    state.source_pools,
+                    state.source_pools.now("the catalog index"),
                     config_conn,
                 )
             if native is not None:

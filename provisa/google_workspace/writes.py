@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
@@ -27,17 +27,24 @@ from provisa.google_workspace.gmail import WAIT_SECONDS
 from provisa.google_workspace.loader import make_connect, source_settings
 from provisa.google_workspace.workspace_api import WorkspaceApi
 
+if TYPE_CHECKING:
+    from provisa.executor.pool import SourceVersions
 
-def write_driver(state: Any, current: Callable[[], Awaitable[Any]]) -> MailWriteDriver:
-    """``current`` answers the source as it stands now."""
+
+def write_driver(
+    state: Any,
+    current: Callable[[SourceVersions | None], Awaitable[Any]],
+    versions: SourceVersions | None,
+) -> MailWriteDriver:
+    """``current`` answers the source as it stands now, for writes compiled under ``versions``."""
     connect = make_connect(state)
 
     async def accounts() -> tuple[str, ...]:
-        return (await connect(await current())).accounts
+        return (await connect(await current(versions))).accounts
 
     @asynccontextmanager
     async def writer_for(account: str) -> AsyncIterator[GoogleWriter]:
-        source = await current()
+        source = await current(versions)
         reading = await connect(source)
 
         async def token() -> str:
@@ -54,4 +61,6 @@ def write_driver(state: Any, current: Callable[[], Awaitable[Any]]) -> MailWrite
             )
             yield GoogleWriter(api, source_settings(source).send_updates)
 
-    return MailWriteDriver(cm.GOOGLE, accounts, writer_for)
+    return MailWriteDriver(
+        cm.GOOGLE, accounts, writer_for, lambda of: write_driver(state, current, of)
+    )

@@ -23,6 +23,13 @@ from provisa.core.models import Source, SourceType, Table
 from provisa.federation import registry_view
 
 
+class _NoApiRows:
+    """A connection that holds no ``api_sources`` row (registry_view._attach_api_places)."""
+
+    async def execute_core(self, _stmt):
+        return SimpleNamespace(fetchall=lambda: [])
+
+
 class _Acquire:
     def __init__(self, conn):
         self._conn = conn
@@ -35,7 +42,7 @@ class _Acquire:
 
 
 def _state(config_sources, config_tables, rows, registered):
-    conn = object()
+    conn = _NoApiRows()
     db = SimpleNamespace(acquire=lambda: _Acquire(conn))
     return (
         SimpleNamespace(

@@ -107,6 +107,7 @@ async def type_imported_columns(
     if not wanted and not functions:
         return
     pool = pool_factory()
+    reads = pool.now("an import types the columns it left untyped")
     reachable: set[str] = set()
     try:
         for sid in {t.source_id for t in wanted} | {
@@ -124,6 +125,7 @@ async def type_imported_columns(
                     resolve_secrets(src.password, credential=True),
                     1,
                     1,
+                    made_at=0,  # the import's own pool: no model's statement is sent through it
                 )
                 reachable.add(sid)
             except Exception as exc:  # allow-blind-except: the reason is reported, not swallowed
@@ -135,7 +137,7 @@ async def type_imported_columns(
         for t in wanted:
             if t.source_id not in reachable:
                 continue
-            found = await _discover(pool, by_source[t.source_id], t.schema_name, t.table_name)
+            found = await _discover(reads, by_source[t.source_id], t.schema_name, t.table_name)
             if not found:
                 collector.warn(
                     "tables",
@@ -180,7 +182,7 @@ async def type_imported_columns(
             ):
                 collector.pending_function_to_redo(pending)
                 continue
-            fn = await _discover_function(pool, pending, config, collector)
+            fn = await _discover_function(reads, pending, config, collector)
             if fn is not None:
                 config.functions.append(fn)
     finally:

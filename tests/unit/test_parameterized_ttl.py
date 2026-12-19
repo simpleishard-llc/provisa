@@ -47,6 +47,7 @@ from tests.unit.test_api_fill_cache import (  # noqa: F401 -- store, _clean: its
     _registered,
     store,
 )
+from tests.bound_statements import held_remote
 
 pytestmark = pytest.mark.asyncio
 
@@ -245,7 +246,7 @@ def _gql_state():
     from tests.unit.test_materialization_api import _fake_isolated_sync
 
     return SimpleNamespace(
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         org_id="default",
         source_cache={"ghsrc": {"cache_ttl": 600}},
         response_cache_default_ttl=300,

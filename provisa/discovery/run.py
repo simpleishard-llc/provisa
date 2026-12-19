@@ -564,7 +564,7 @@ async def perform(
                 else prepared.source_ids
             )
             fk_found = await collect_fk_for_tables(
-                state.source_pools,
+                state.source_pools.now("relationship discovery"),
                 state.source_types,
                 conn,
                 declaring,

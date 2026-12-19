@@ -31,6 +31,7 @@ from provisa.federation.connector import Capability
 from provisa.mv.registry import MVRegistry
 from provisa.security.masking import MaskingRule, MaskType
 from tests.helpers import RendersTrees
+from tests.bound_statements import held_remote
 
 pytestmark = pytest.mark.unit
 
@@ -322,9 +323,9 @@ def _remote_state(**more: Any) -> SimpleNamespace:
         ],
         source_types={"pg": "postgresql", "gql-crm": "graphql_remote"},
         source_catalogs={"pg": "pg", "gql-crm": "acme_crm"},
-        graphql_remote_sources={
-            "gql-crm": {"tables": [{"sql_name": "customer", "required_args": [], "columns": []}]}
-        },
+        graphql_remote_sources=held_remote(
+            {"gql-crm": {"tables": [{"sql_name": "customer", "required_args": [], "columns": []}]}}
+        ),
         hot_manager=None,
         api_endpoints={},
         **more,

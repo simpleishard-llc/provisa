@@ -27,6 +27,7 @@ from provisa.events.processor import SourceTableProcessor
 from provisa.federation import replica_builds, replica_state
 from provisa.federation.data_replicator import BuildOutcome
 from provisa.federation.replica_state import RetryPolicy
+from tests.bound_statements import handed
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
@@ -450,7 +451,7 @@ async def test_a_probe_reads_the_source_where_the_loader_reads_it(
         engine=SimpleNamespace(catalog_qualified=qualified), execute_native=through_driver
     )
     source = SimpleNamespace(id="shop-pg", replicate=0 if floored else None, load_protected=False)
-    state = SimpleNamespace(source_pools=SimpleNamespace(has=lambda _id: True))
+    state = SimpleNamespace(source_pools=handed(SimpleNamespace(has=lambda _id: True)))
     token = set_current_org("acme")
     try:
         scalar = app_wiring.make_probe_scalar(state, engine)(source, None)

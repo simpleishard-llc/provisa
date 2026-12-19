@@ -58,8 +58,24 @@ def db(monkeypatch) -> _Db:
     return control_plane
 
 
+@pytest.fixture
+def counted(monkeypatch) -> list[str | None]:
+    """The address the model in force reads the source at as each change of one is counted."""
+    from provisa.api import org_runtime
+
+    found: list[str | None] = []
+
+    async def _count(_state, db, *_known) -> None:
+        assert db is _state.model_db
+        source = next(iter(_state.api_sources.values()), None)
+        found.append(source and source.base_url)
+
+    monkeypatch.setattr(org_runtime, "count_source_moves", _count)
+    return found
+
+
 @pytest.mark.asyncio
-async def test_neo4j_register_persists_into_the_provisa_control_plane(db, monkeypatch):
+async def test_neo4j_register_persists_into_the_provisa_control_plane(db, counted, monkeypatch):
     persisted: list[tuple[object, str]] = []
 
     async def _persist(conn, api_source):
@@ -93,7 +109,7 @@ async def test_neo4j_preview_runs_on_the_provisa_control_plane(db, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_sparql_register_persists_into_the_provisa_control_plane(db, monkeypatch):
+async def test_sparql_register_persists_into_the_provisa_control_plane(db, counted, monkeypatch):
     persisted: list[tuple[object, str]] = []
 
     async def _persist(conn, api_source):
@@ -107,3 +123,34 @@ async def test_sparql_register_persists_into_the_provisa_control_plane(db, monke
     assert result["source_id"] == "wiki"
     assert persisted == [(db.conn, "wiki")]
     assert state.api_sources["wiki"].id == "wiki"
+    assert counted == [None]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["neo4j", "sparql"])
+async def test_a_source_registered_at_another_address_is_counted_before_its_reads_go_there(
+    db, counted, monkeypatch, kind
+):
+    """REQ-1914: until then the model in force reads it where its rules were written for."""
+
+    async def _persist(_conn, _api_source) -> None:
+        return None
+
+    for module in (neo4j_router, sparql_router):
+        monkeypatch.setattr(module, "persist_api_source", _persist)
+
+    async def _register(host: str) -> None:
+        if kind == "neo4j":
+            body = neo4j_router.Neo4jSourceRequest(source_id="s", host=host)
+            await neo4j_router.register_neo4j_source(body, _request())
+        else:
+            asked = sparql_router.SparqlSourceRequest(
+                source_id="s", endpoint_url=f"https://{host}.example.org/sparql"
+            )
+            await sparql_router.register_sparql_source(asked, _request())
+
+    await _register("first")
+    first = state.api_sources["s"].base_url
+    await _register("second")
+    assert counted == [None, first]
+    assert state.api_sources["s"].base_url != first

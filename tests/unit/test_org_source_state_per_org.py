@@ -30,9 +30,6 @@ pytestmark = pytest.mark.unbound
 _KEYED = {
     "table_approval_hooks": 7,
     "source_approval_hooks": "sales-pg",
-    "graphql_remote_sources": "graphql-demo",
-    "openapi_specs": "petstore-api",
-    "grpc_remote_sources": "grpc-demo",
     "websocket_sources": "ticker",
     "rss_sources": "news",
     "cdc_sources": "sales-pg",
@@ -47,6 +44,12 @@ _KEYED = {
     "table_watermarks": "orders",
 }
 _SETS = {"pg_notify_tables": "orders"}
+# REQ-1914: a remote's registration is held at the version of its source (``pool.RemoteEntries``).
+_HELD = {
+    "graphql_remote_sources": "graphql-demo",
+    "openapi_specs": "petstore-api",
+    "grpc_remote_sources": "grpc-demo",
+}
 
 
 @pytest.fixture
@@ -88,3 +91,17 @@ def test_a_member_one_org_recorded_is_not_another_orgs(state, name, member):
     _in("globex", lambda: getattr(state, name).add(member))
     assert _in("acme", lambda: member in getattr(state, name)) is False
     assert _in("globex", lambda: member in getattr(state, name)) is True
+
+
+@pytest.mark.parametrize(("name", "key"), sorted(_HELD.items()))
+def test_each_org_reads_the_registrations_it_holds(state, name, key):
+    _in("acme", lambda: getattr(state, name).hold(key, {"of": "acme"}, version=0))
+    _in("globex", lambda: getattr(state, name).hold(key, {"of": "globex"}, version=0))
+    assert _in("acme", lambda: getattr(state, name)[key]) == {"of": "acme"}
+    assert _in("globex", lambda: getattr(state, name)[key]) == {"of": "globex"}
+
+
+@pytest.mark.parametrize(("name", "key"), sorted(_HELD.items()))
+def test_an_org_finds_no_registration_another_holds(state, name, key):
+    _in("globex", lambda: getattr(state, name).hold(key, {"of": "globex"}, version=0))
+    assert _in("acme", lambda: key in getattr(state, name)) is False

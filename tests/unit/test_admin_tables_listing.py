@@ -35,6 +35,7 @@ from provisa.core.schema_org import (
     table_columns,
     table_write_grants,
 )
+from tests.bound_statements import held_remote
 
 _TABLES = 70
 
@@ -129,9 +130,9 @@ def plane(control_plane, tmp_path, monkeypatch):
     from provisa.federation.engine import build_engine
 
     for name, value in (
-        ("openapi_specs", {}),
+        ("openapi_specs", held_remote({})),
         ("api_endpoints", {}),
-        ("graphql_remote_sources", {}),
+        ("graphql_remote_sources", held_remote({})),
         ("federation_engine", types.SimpleNamespace(engine=build_engine("duckdb"))),
         ("config", types.SimpleNamespace(graphql_remote=types.SimpleNamespace(max_rows=1000))),
     ):

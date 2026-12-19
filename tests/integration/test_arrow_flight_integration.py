@@ -42,6 +42,7 @@ from provisa.api.flight.server import ProvisaFlightServer  # noqa: E402
 from tests import source_login  # noqa: E402
 from tests.integration.conftest import no_replica_routes  # noqa: E402
 from tests.helpers import serve_surfaces  # noqa: E402
+from tests.bound_statements import handed  # noqa: E402
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -106,7 +107,7 @@ def _make_minimal_state():
     state.contexts = {}
     state.rls_contexts = {}
     state.roles = {}
-    state.source_pools = MagicMock()
+    state.source_pools = handed(MagicMock())
     state.source_types = {}
     state.source_dialects = {}
     state.masking_rules = {}
@@ -320,6 +321,7 @@ class TestFlightDoGetWithRealData:
                 # REQ-2387: the source signs in as the source login, not the control plane's.
                 user=source_login.USER,
                 password=source_login.password(),
+                made_at=0,
             ),
             main_loop,
         ).result(timeout=15)

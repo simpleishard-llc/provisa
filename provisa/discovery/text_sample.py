@@ -119,7 +119,7 @@ async def read_sample(
     source = pinned_source(source)
     engine = state.federation_engine
     read = statement(columns)
-    pools = state.source_pools
+    pools = state.source_pools.now("registration samples a text column")
     if pools.has(source.id) and pools.bind_style(source.id) is not TREE:
         from provisa.events.source_loader import direct_statement
 

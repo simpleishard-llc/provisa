@@ -72,6 +72,23 @@ class SourceBeingRebuilt(ApiError):
         return str(self.detail)
 
 
+class SourcesUnconfirmed(ApiError):
+    """REQ-1914: a read of what the workers share, on one that has not been able to ask the control
+    plane lately whether a source's connection has changed. Another worker may have moved one
+    since, so nothing is read until it has asked (``core.source_watch``)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            503,
+            "data.sources_unconfirmed",
+            "the server cannot confirm with its control plane that its sources are as it knows "
+            "them: try again in a moment",
+        )
+
+    def __str__(self) -> str:
+        return str(self.detail)
+
+
 class RowLevelFilterNotPushable(ApiError):
     """REQ-1915: a row-level table was read through a filter its source cannot apply itself.
 

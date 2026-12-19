@@ -56,7 +56,7 @@ from provisa.entities.prose import (
     SHORT_TYPE,
     SampledColumn,
 )
-from provisa.executor.pool import SourcePool
+from provisa.executor.pool import SourceHandles, SourcePool
 from provisa.federation.engine import build_duckdb_engine
 from provisa.federation.runtime import EngineRuntime
 from tests import source_login
@@ -199,18 +199,25 @@ async def _assert_bounded(db: _Database) -> None:
     """One statement through the database's own driver: its first rows, each text cut there."""
     pools = SourcePool()
     await pools.add(
-        "src", db.kind, db.host, db.port, db.database, db.username, db.password, max_size=2
+        "src",
+        db.kind,
+        db.host,
+        db.port,
+        db.database,
+        db.username,
+        db.password,
+        max_size=2,
+        made_at=0,
     )
     state = types.SimpleNamespace(source_pools=pools)
     state.federation_engine = EngineRuntime(build_duckdb_engine(), state)
     sent: list[Any] = []
-    execute = pools.execute
+    execute = SourceHandles.execute
 
-    async def counted(source_id: str, bound: Any) -> Any:
+    async def counted(handles: SourceHandles, source_id: str, bound: Any) -> Any:
         sent.append(bound)
-        return await execute(source_id, bound)
+        return await execute(handles, source_id, bound)
 
-    pools.execute = counted
     source = Source(
         id="src",
         type=db.kind,
@@ -227,7 +234,9 @@ async def _assert_bounded(db: _Database) -> None:
         SampledColumn(db.spelled("updated_at"), "timestamp"),
     ]
     try:
-        got = await read_sample(state, source, db.schema, db.spelled("tickets"), columns)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(SourceHandles, "execute", counted)
+            got = await read_sample(state, source, db.schema, db.spelled("tickets"), columns)
     finally:
         await pools.close_all()
     assert got is not None and len(sent) == 1, sent

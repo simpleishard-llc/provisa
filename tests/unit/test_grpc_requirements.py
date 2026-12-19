@@ -20,7 +20,7 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.schema_gen import SchemaInput
 from provisa.grpc.proto_gen import generate_proto
 from provisa.grpc.server import ProvisaServicer, _rpc_role
-from tests.bound_statements import authored
+from tests.bound_statements import authored, handed
 from tests.role_state import RoleState
 from tests.helpers import stand_in_plan
 
@@ -348,7 +348,7 @@ class TestREQ617RoleSelectionViaMetadata:
             contexts={"admin": MagicMock()},
             rls_contexts={"admin": RLSContext.empty()},
             roles={"admin": {"id": "admin", "capabilities": []}},
-            source_pools=MagicMock(),
+            source_pools=handed(MagicMock()),
             source_types={},
             source_dialects={},
             masking_rules={},

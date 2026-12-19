@@ -31,11 +31,12 @@ from provisa.executor.result import QueryResult
 from provisa.otel_compat import MemoryUdfTraceSink
 from tests.served_names import served_names
 from tests.helpers import stand_in_plan
+from tests.bound_statements import Handed
 
 pytestmark = pytest.mark.unit
 
 
-class _Pools:
+class _Pools(Handed):
     def __init__(self):
         self.calls: list = []
 

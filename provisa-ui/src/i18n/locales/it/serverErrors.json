@@ -141,6 +141,7 @@
       "unknown_command": "Comando '{{name}}' sconosciuto",
       "write_not_admitted": "Il ruolo '{{role}}' non può eseguire questa scrittura: una scrittura richiede il diritto di scrittura, l'accesso in scrittura a ogni colonna scritta e righe ammesse dal filtro di riga del ruolo.",
       "write_not_supported": "'{{table}}' non accetta {{operation}}: la sua origine non può eseguirlo",
+      "sources_unconfirmed": "Il server non può confermare con il suo piano di controllo che le sue origini siano come le conosce: riprova tra un momento",
       "source_being_rebuilt": "L'origine '{{source}}' è cambiata e il modello è in fase di ricostruzione con essa: riprova tra un momento",
       "source_unbound": "L'origine '{{source}}' non ha una connessione nell'ambiente '{{env}}': collegala o copiala di nuovo dall'ambiente padre",
       "system_catalog_unavailable": "Il catalogo '{{catalog}}' del motore è in fase di registrazione. Riprova tra poco.",
@@ -171,10 +172,10 @@
       "parameter_not_written": "La relazione {{relationship}} si unisce sul parametro {{parameter}}, che un'istruzione associa a un valore e non scrive mai. Una scrittura non crea {{relationship}}.",
       "table_is_withdrawn": "{{table}} è ritirata: fuori produzione finché non viene ripristinata",
       "view_awaits_rule_rebuild": "La vista {{view}} è in fase di ricostruzione per una modifica alle regole di riga sui suoi input. Questo ruolo potrà leggerla quando quella build sarà pubblicata.",
-      "view_being_rebuilt": "La vista {{view}} è in fase di ricostruzione: essa, o una vista che legge, è stata ridefinita dopo la costruzione delle sue righe. Potrà essere letta al termine della ricostruzione.",
       "parameter_required": "La tabella '{{table}}' richiede il parametro o i parametri {{parameters}}: dai un valore a ciascuno (una condizione WHERE sulla sua colonna in SQL, un argomento in GraphQL).",
       "parameter_wrong_type": "Il parametro {{parameter}} accetta un valore di tipo {{type}}; '{{value}}' non lo è.",
-      "statement_failed": "L'istruzione è fallita all'interno del server ({{kind}}): {{error}}"
+      "statement_failed": "L'istruzione è fallita all'interno del server ({{kind}}): {{error}}",
+      "view_being_rebuilt": "La vista {{view}} è in fase di ricostruzione: essa, o una vista che legge, è stata ridefinita dopo la costruzione delle sue righe. Potrà essere letta al termine della ricostruzione."
     },
     "discovery": {
       "adapter_missing_discover_schema": "L'adattatore per '{{source_type}}' non implementa discover_schema",
@@ -268,9 +269,9 @@
     "ingest": {
       "engine_unavailable": "Nessun motore disponibile per l'origine di ingestione '{{source_id}}'",
       "invalid_json": "Il corpo della richiesta deve essere JSON valido",
-      "item_not_object": "L'elemento {{position}} della richiesta non è un oggetto JSON; nessun evento è stato salvato",
       "source_not_found": "Origine di ingestione '{{source_id}}' non trovata",
-      "table_not_found": "Tabella di ingestione '{{table}}' non trovata per l'origine '{{source_id}}'"
+      "table_not_found": "Tabella di ingestione '{{table}}' non trovata per l'origine '{{source_id}}'",
+      "item_not_object": "L'elemento {{position}} della richiesta non è un oggetto JSON; nessun evento è stato salvato"
     },
     "invites": {
       "config_not_loaded": "La configurazione del server non è caricata",
@@ -600,9 +601,9 @@
       "column_request_approved": "Lettura concessa a {{roles}} in {{domain}}",
       "relationship_same_entity_unpaired": "La relazione '{{relationship}}' non può essere marcata come stessa entità: le colonne vengono abbinate in ordine, e {{source_columns}} di {{source}} e {{target_columns}} di {{target}} non sono lo stesso numero di colonne",
       "declared_size_missing": "Colonna '{{column}}': per dichiararne la dimensione serve un tipo numerico con precisione e scala",
-      "source_setting_null": "{{setting}} non può essere null: omettilo per mantenere il valore dell'origine",
       "registration_tag": "Colonna {{column}}: una registrazione mette solo natural_language e nl_timestamp su una colonna. Registri la tabella, poi vi metta '{{tag}}'.",
       "tags_at_registration": "Colonna {{column}}: i tag si mettono quando si registra una tabella. Su una tabella registrata, metta o tolga invece il singolo tag.",
+      "source_setting_null": "{{setting}} non può essere null: omettilo per mantenere il valore dell'origine",
       "name_reserved_prefix": "Il nome '{{table}}' è riservato: i nomi che iniziano con _provisa_ sono di Provisa. Usa un altro nome.",
       "source_column_reserved_prefix": "Il nome '{{table}}' è riservato: i nomi che iniziano con _provisa_ sono di Provisa. Per registrare una colonna di origine con quel nome, assegna un alias alla colonna."
     },
@@ -1140,8 +1141,8 @@
     "reference_library": {
       "collection_in_use": "La cartella o il repository {{collection}} è usato da {{names}}",
       "collection_not_found": "La libreria di riferimento non contiene alcuna cartella o repository {{collection}}",
-      "read_only": "Questo documento non si modifica qui: {{reason}}",
       "scan_running": "{{title}} è in fase di scansione; ripeti la scansione al termine di quella in corso",
+      "read_only": "Questo documento non si modifica qui: {{reason}}",
       "source_changed": "{{address}} è cambiato alla fonte da quando è stato aperto per la modifica; non è stato sovrascritto: riaprilo per modificare ciò che contiene ora"
     }
   }

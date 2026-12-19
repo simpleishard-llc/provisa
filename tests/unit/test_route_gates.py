@@ -21,6 +21,7 @@ import pytest
 
 from provisa.federation.colocation import colocation_key
 from provisa.transpiler.router import GATES, Route, decide_route
+from tests.bound_statements import handed
 
 _TYPES = {
     "pg": "postgresql",
@@ -150,7 +151,7 @@ async def test_qdrant_plans_a_complete_dataset_for_what_its_api_states_exactly(m
             return self.why
 
     def _state(why):
-        return SimpleNamespace(source_pools=SimpleNamespace(get=lambda _sid: _Driver(why)))
+        return SimpleNamespace(source_pools=handed(SimpleNamespace(get=lambda _sid: _Driver(why))))
 
     read = Read(
         table={"table_name": "docs"},
@@ -186,7 +187,7 @@ async def test_qdrant_plans_from_a_copy_of_the_callers_tree(monkeypatch):
             seen.append(tree)
             return None
 
-    state = SimpleNamespace(source_pools=SimpleNamespace(get=lambda _sid: _Driver()))
+    state = SimpleNamespace(source_pools=handed(SimpleNamespace(get=lambda _sid: _Driver())))
     tree = sqlglot.parse_one('SELECT "id" FROM "docs" LIMIT 2', read="postgres")
     kept = tree.copy()
 

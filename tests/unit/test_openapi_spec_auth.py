@@ -28,6 +28,7 @@ import respx
 from provisa.api.admin import openapi_router
 from provisa.api.admin.openapi_router import OpenAPIPreviewRequest, OpenAPIRegisterRequest
 from provisa.api_source import openapi_endpoint
+from tests.bound_statements import held_remote
 
 pytestmark = pytest.mark.unit
 
@@ -145,6 +146,7 @@ async def test_a_reload_reads_the_spec_with_the_stored_credential(monkeypatch):
 
     source_row = SimpleNamespace(
         _mapping={
+            "id": "cat",
             "type": "openapi",
             "path": "https://cat.example.com/openapi.json",
             "mapping": {},
@@ -170,7 +172,12 @@ async def test_a_reload_reads_the_spec_with_the_stored_credential(monkeypatch):
     monkeypatch.setattr(schema_helpers, "_get_pool", _pool)
     from provisa.api.app import state
 
-    monkeypatch.setattr(state, "openapi_specs", {}, raising=False)
+    monkeypatch.setattr(state, "openapi_specs", held_remote({}), raising=False)
+
+    async def _versions(_conn, known):  # REQ-1914: a source that never moved
+        return dict.fromkeys(known, 0)
+
+    monkeypatch.setattr("provisa.core.source_version.read_on", _versions)
     seen: list[object] = []
 
     def load_source_spec(spec_path, mapping, *, source_id, auth):

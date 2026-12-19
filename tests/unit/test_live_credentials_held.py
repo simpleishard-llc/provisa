@@ -239,7 +239,15 @@ def _pool(monkeypatch: pytest.MonkeyPatch, driver: _Driver) -> Any:
 
 async def _add(pool: Any) -> None:
     await pool.add(
-        "orders", "postgresql", "", 0, "", "", PW, extra={"client_secret": "in-a-hint-q7"}
+        "orders",
+        "postgresql",
+        "",
+        0,
+        "",
+        "",
+        PW,
+        extra={"client_secret": "in-a-hint-q7"},
+        made_at=0,
     )
 
 

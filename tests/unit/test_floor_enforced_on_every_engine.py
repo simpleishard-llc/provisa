@@ -93,16 +93,8 @@ def _registered(source_id: str, schema_name: str, table_name: str) -> dict:
     }
 
 
-class _Acquire:
-    async def __aenter__(self):
-        return object()
-
-    async def __aexit__(self, *exc):
-        return False
-
-
 def _state(
-    monkeypatch, engine, source, registered: list[dict], *, catalog: str, plane=None
+    monkeypatch, engine, source, registered: list[dict], *, catalog: str, plane
 ) -> SimpleNamespace:
     """An org's state as the routes are published from it: the registry holds ``registered``."""
 
@@ -131,9 +123,9 @@ def _state(
     return SimpleNamespace(
         org_id=_ORG,
         config=SimpleNamespace(sources=[source], tables=[]),
-        # The engine attaches the control plane its walk reads (REQ-2014): a real one where the
-        # engine is a running DuckDB, else a stand-in that is only acquired.
-        model_db=(_one_db := plane.org() if plane else SimpleNamespace(acquire=lambda: _Acquire())),
+        # The org's control plane, a real one: the registry read takes each source's API place
+        # from its ``api_sources`` rows there (REQ-1895), and the engine attaches it (REQ-2014).
+        model_db=(_one_db := plane.org()),
         tenant_db=_one_db,
         federation_engine=SimpleNamespace(engine=engine),
         source_catalogs={source.id: catalog},
@@ -203,7 +195,7 @@ def test_trino_registers_the_catalog_of_a_source_it_reads_live(monkeypatch):
 
 @_FLOORS
 async def test_trino_reads_a_floored_source_at_the_address_its_replica_is_written(
-    settings, monkeypatch
+    settings, monkeypatch, control_plane
 ):
     """Trino has no view layer between a read and the store, so the name a read is given and the
     name the copy is written to must be one address — in the replicas schema."""
@@ -211,7 +203,12 @@ async def test_trino_reads_a_floored_source_at_the_address_its_replica_is_writte
     monkeypatch.setattr(type(engine), "materialize_store", lambda _self: "postgresql:///store")
     source = _postgres_source(**settings)
     state = _state(
-        monkeypatch, engine, source, [_registered("src", "public", "orders")], catalog="src"
+        monkeypatch,
+        engine,
+        source,
+        [_registered("src", "public", "orders")],
+        catalog="src",
+        plane=control_plane,
     )
 
     routes = await replica_routes(state)
@@ -227,7 +224,7 @@ async def test_trino_reads_a_floored_source_at_the_address_its_replica_is_writte
     assert (written.schema, written.table) != ("public", "orders")  # not the registered address
 
 
-async def test_trino_reads_an_unfloored_source_through_its_own_catalog(monkeypatch):
+async def test_trino_reads_an_unfloored_source_through_its_own_catalog(monkeypatch, control_plane):
     """The control: a source Trino reads live is left exactly as the statement names it."""
     engine = build_engine("trino")
     monkeypatch.setattr(type(engine), "materialize_store", lambda _self: "postgresql:///store")
@@ -237,6 +234,7 @@ async def test_trino_reads_an_unfloored_source_through_its_own_catalog(monkeypat
         _postgres_source(),
         [_registered("src", "public", "orders")],
         catalog="src",
+        plane=control_plane,
     )
     sql = 'SELECT "o"."id" FROM "src"."public"."orders" AS "o"'
     assert address_replicas(sql, await replica_routes(state)) == sql
@@ -247,7 +245,7 @@ async def test_trino_reads_an_unfloored_source_through_its_own_catalog(monkeypat
 
 @_FLOORS
 async def test_pg_reads_a_floored_source_at_its_replica_not_at_the_live_views_name(
-    settings, monkeypatch
+    settings, monkeypatch, control_plane
 ):
     """The engine's live view of the table stands at ``"<catalog>_<schema>"."<table>"`` — over a
     foreign table, so a write to that name is a write into the source. The replica has another
@@ -256,7 +254,12 @@ async def test_pg_reads_a_floored_source_at_its_replica_not_at_the_live_views_na
     monkeypatch.setattr(type(engine), "materialize_store", lambda _self: "postgresql:///engine")
     source = _postgres_source(**settings)
     state = _state(
-        monkeypatch, engine, source, [_registered("src", "public", "orders")], catalog="src"
+        monkeypatch,
+        engine,
+        source,
+        [_registered("src", "public", "orders")],
+        catalog="src",
+        plane=control_plane,
     )
 
     routes = await replica_routes(state)

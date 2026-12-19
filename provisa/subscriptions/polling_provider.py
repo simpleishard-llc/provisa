@@ -24,7 +24,7 @@ from typing import Protocol, runtime_checkable
 import sqlglot.expressions as exp
 
 from provisa.core.database import Database
-from provisa.executor.pool import SourcePool
+from provisa.executor.pool import SourceHandles
 from provisa.subscriptions.base import ChangeEvent, NotificationProvider
 
 log = logging.getLogger(__name__)
@@ -55,9 +55,11 @@ class DatabaseRowSource:
 class SourcePoolRowSource:
     """Polls a table's own registered source via ``SourcePool`` (REQ-052) — the control
     plane holds domain/table metadata, not business data, for any source that isn't
-    itself the org's self-hosted PostgreSQL."""
+    itself the org's self-hosted PostgreSQL. ``source_pool``: the sources as the model the
+    subscription is governed by was read with them (REQ-1914). It ends when its source moves, and
+    its client subscribes again under the model in force."""
 
-    def __init__(self, source_pool: SourcePool, source_id: str) -> None:
+    def __init__(self, source_pool: SourceHandles, source_id: str) -> None:
         self._source_pool = source_pool
         self._source_id = source_id
 

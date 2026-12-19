@@ -31,6 +31,7 @@ from provisa.graphql_remote.brands import BRANDS, SHOPIFY_API_VERSION
 # the vault and the org's state as the save reads them, as the code-at-save tests set them up.
 from tests.unit.test_branded_code_at_save import a_master_key  # noqa: F401  (autouse)
 from tests.unit.test_branded_code_at_save import org as saving_org  # noqa: F401, F811
+from tests.bound_statements import held_remote
 
 SHOPIFY = BRANDS["shopify"]
 STORE_URL = f"https://acme.myshopify.com/admin/api/{SHOPIFY_API_VERSION}/graphql.json"
@@ -80,7 +81,7 @@ async def test_a_reloaded_shopify_source_shows_its_setup_to_the_edit_form(org):
     from provisa.api.app_loaders import _load_graphql_remote_sources_from_db
 
     await _save()
-    org.state.graphql_remote_sources = {}  # a restarted process: nothing but the store
+    org.state.graphql_remote_sources = held_remote({})  # a restarted process: nothing but the store
     await _load_graphql_remote_sources_from_db()
 
     reg = org.state.graphql_remote_sources["my-shop"]

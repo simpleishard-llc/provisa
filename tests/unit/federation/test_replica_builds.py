@@ -29,6 +29,7 @@ from provisa.federation.data_replicator import (
 from provisa.federation.replica_address import ReplicaAddress, replica_table_name
 from provisa.scheduler.executor import PER_WORKER_JOB_IDS, runs_in_every_worker
 from provisa.transpiler.bind_style import DOLLAR
+from tests.bound_statements import handed
 
 pytestmark = pytest.mark.unit
 
@@ -244,7 +245,9 @@ async def test_a_build_reads_the_table_and_replaces_its_replica_at_the_replicas_
     # how it copies is recorded as it starts; what it was built from goes with its completion
     assert wiring["started"] == (("s1", "public", "events"), "stream_batches", "bulk_stream")
     assert outcome.built_columns == [["id", "bigint"], ["status", "text"]]
-    assert outcome.definition_hash and len(outcome.definition_hash) == 64
+    # REQ-1914: the digest of its source's place, then of all it was built from
+    place, _, digest = (outcome.definition_hash or "").partition(":")
+    assert (len(place), len(digest)) == (64, 64)
     # REQ-1912: the org's replicas schema, under the one replica name — on every engine
     target = backend.target
     assert (target.address.schema, target.address.table) == (
@@ -355,7 +358,9 @@ async def test_a_gated_probe_reads_a_source_the_engine_does_not_attach_through_i
     source = _source()
     source.type, source.change_signal, source.freshness_gate = "postgresql", "probe", True
     state = _state(_Backend(), sources=[source])
-    state.source_pools = SimpleNamespace(has=lambda _id: True)
+    # REQ-1914: a source is reached through the handles of the model's version (SourcePool.of).
+    handles = SimpleNamespace(has=lambda _id: True)
+    state.source_pools = SimpleNamespace(of=lambda _read: handles)
     state.federation_engine.execute_native = through_driver
     assert await source_token(state, source, state.config.tables[0], [source]) == "7"
     assert ran == [("s1", 'SELECT COUNT(*) FROM "public"."events"')]
@@ -631,6 +636,150 @@ async def test_a_table_deleted_while_its_build_runs_is_not_swapped_in(wiring):
     assert "swap" not in backend.log and backend.log[-1] == "abort"
 
 
+class _Watch:
+    """What the control plane holds of each source's version, and whether this worker's word
+    counts."""
+
+    def __init__(self):
+        self.stored: dict[str, int] = {}
+        self.counts = True
+
+    def in_force(self):
+        return self.counts
+
+    async def stored_versions(self, known):
+        return {sid: self.stored.get(sid, 0) for sid in known}
+
+
+@pytest.fixture
+def watched(monkeypatch):
+    """A build's worker, its model read at stamp 5: its runtime, what its control plane holds,
+    and the replicas a build left to be built whole."""
+    from provisa.api import org_runtime
+
+    rt = org_runtime.OrgRuntime(org_id="default")
+    rt.sources_watch = _Watch()  # type: ignore[assignment]
+    monkeypatch.setattr(
+        org_runtime, "sources_of", lambda _state: org_runtime.SourcesRead(rt, 5, frozenset())
+    )
+    distrusted: list = []
+
+    async def _distrust(_conn, key, *, now):
+        distrusted.append(key)
+
+    monkeypatch.setattr("provisa.federation.replica_state.distrust", _distrust)
+    return SimpleNamespace(rt=rt, watch=rt.sources_watch, distrusted=distrusted)
+
+
+async def test_a_move_this_worker_has_not_heard_of_attaches_and_swaps_nothing(wiring, watched):
+    """REQ-1914: stored after the build's model was read, before the worker's next poll."""
+    from provisa.api.errors import SourceBeingRebuilt
+
+    key = ("s1", "public", "events")
+    backend = _Backend()
+    parties: list = []
+    makes = backend.replica_engine
+
+    def _engine(*args, **named):
+        parties.append("engine")
+        return makes(*args, **named)
+
+    backend.replica_engine = _engine  # type: ignore[method-assign]
+    watched.watch.stored["s1"] = 6
+    with pytest.raises(SourceBeingRebuilt):
+        await replica_builds.build_replica(_state(backend), key, _noop)
+    assert (backend.log, parties, wiring["read_columns"]) == ([], [], None)
+    assert watched.distrusted == [key]
+    watched.watch.stored["s1"] = 5  # as its model was read with it
+    await replica_builds.build_replica(_state(backend), key, _noop)
+    assert "swap" in backend.log and watched.distrusted == [key]
+
+
+@pytest.mark.parametrize("step", ["write", "swap"])
+async def test_a_move_stored_as_the_build_writes_fails_it(wiring, watched, monkeypatch, step):
+    """REQ-1914: before the swap it swaps nothing; while the swap runs the build is failed."""
+    from provisa.api.errors import SourceBeingRebuilt
+
+    key = ("s1", "public", "events")
+    backend = _Backend()
+    does = getattr(_Target, step)
+
+    async def _then_moved(self, *args):
+        await does(self, *args)
+        watched.watch.stored["s1"] = 6
+
+    monkeypatch.setattr(_Target, step, _then_moved)
+    with pytest.raises(SourceBeingRebuilt):
+        await replica_builds.build_replica(_state(backend), key, _noop)
+    assert ("swap" in backend.log) == (step == "swap")
+    assert watched.distrusted == [key]
+
+
+async def test_the_engines_own_copy_attaches_nothing_of_a_moved_source(
+    wiring, watched, monkeypatch
+):
+    """REQ-1914: an engine's own copy points the server the workers share at the source."""
+    from provisa.api.errors import SourceBeingRebuilt
+    from provisa.federation.data_replicator import BuildOutcome, EngineRun
+
+    copied: list = []
+
+    class _CopyingEngine:
+        caps = EngineCaps(reaches_source=True, runs=frozenset({EngineRun.STATEMENT}))
+
+        async def copy(self, prior_hash):
+            copied.append(prior_hash)
+            return BuildOutcome(rows_copied=1, method="engine_statement")
+
+        async def after_swap(self):
+            return None
+
+    class _StatementTarget(_Target):
+        caps = TargetCaps(
+            frozenset({TargetWrite.COPY_STREAM, TargetWrite.STATEMENT_COPY}),
+            True,
+            TargetLoad.BULK_STREAM,
+        )
+
+    backend = _Backend()
+    backend.replica_engine = lambda state, source, table, *, address, args: _CopyingEngine()
+    backend.replica_target = lambda state, *, address, args, engine: _StatementTarget(
+        backend.log, address, args
+    )
+
+    async def _started_as_it_moved(_conn, _key, **_named):
+        watched.watch.stored["s1"] = 6
+
+    monkeypatch.setattr("provisa.federation.replica_state.record_started", _started_as_it_moved)
+    with pytest.raises(SourceBeingRebuilt):
+        await replica_builds.build_replica(_state(backend), ("s1", "public", "events"), _noop)
+    assert copied == []
+
+
+@pytest.mark.parametrize("known", [False, True])
+async def test_a_source_moved_while_its_build_runs_is_not_swapped_in(
+    wiring, watched, monkeypatch, known
+):
+    """REQ-1914: the replica is every worker's, and the rows are of where the source was, or is
+    now under the rules of the model before. Nor from a worker that cannot tell (REQ-2404)."""
+    from provisa.api.errors import SourceBeingRebuilt, SourcesUnconfirmed
+
+    backend = _Backend()
+    real_write = _Target.write
+
+    async def write_then_move(self, batch, rows):
+        await real_write(self, batch, rows)
+        if known:
+            watched.rt.raise_source_versions({"s1": 6})
+        else:
+            watched.watch.counts = False
+
+    monkeypatch.setattr(_Target, "write", write_then_move)
+    with pytest.raises(SourceBeingRebuilt if known else SourcesUnconfirmed):
+        await replica_builds.build_replica(_state(backend), ("s1", "public", "events"), _noop)
+    assert "swap" not in backend.log and backend.log[-1] == "abort"
+
+
 class _Queue:
     def __init__(self):
         self.refreshes: list = []
@@ -766,14 +915,17 @@ def _delta_state(backend):
         config=SimpleNamespace(sources=[source], tables=[_delta_table()]),
         federation_engine=SimpleNamespace(engine=eng),
         tenant_db=_Db(),
-        source_pools=SimpleNamespace(bind_style=lambda _sid: DOLLAR, has=lambda _id: True),
+        source_pools=handed(SimpleNamespace(bind_style=lambda _sid: DOLLAR, has=lambda _id: True)),
     )
 
 
 async def test_a_delta_table_with_a_cursor_applies_the_delta_and_advances_it(wiring, monkeypatch):
     captured: dict = {}
 
-    async def _apply(state, engine, source, table, args, address, cursor, store_dsn):
+    async def _apply(
+        state, engine, source, table, args, address, cursor, store_dsn, *, still_wanted
+    ):
+        await still_wanted()  # the table is declared still, its source where it was
         captured["cursor"] = cursor
         captured["store_dsn"] = store_dsn
         captured["address"] = (address.schema, address.table)
