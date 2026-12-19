@@ -210,6 +210,10 @@ def _run_release_arm(tmp_path: Path, fail: str) -> tuple[subprocess.CompletedPro
             ),
             "slot_coordinator() { echo coordinator-$1; }",
             "slot_sandbox() { echo sandbox-$1; }",
+            # release_verify reads the new coordinator's private address (a GCE read) before it
+            # opens the site there; its failure stops the run, so the read is stood in for too.
+            _function("slot_coordinator_address"),
+            'slot_address() { echo "slot_address $1" >> "$LOG"; echo 10.128.0.9; }',
             _assignment("RELEASE_KEYS"),
             _assignment("RELEASE_PHASES"),
             f'RELEASE_DIR="{tmp_path}" RELEASE_STATE="{tmp_path}/state"',
@@ -247,6 +251,9 @@ def test_every_verify_passed_reaches_the_cutover(tmp_path):
     done, log = _run_release_arm(tmp_path, "")
     assert done.returncode == 0, done.stderr
     assert log.index("verify_sandbox_demos") < log.index("release_cutover")
+    # The site opens on the new slot's coordinator address, read first.
+    read = f"slot_address provisa-saas-coordinator-internal-{_SLOT}"
+    assert log.index(read) < log.index("open_private_site") < log.index("verify")
     assert "PHASE=verified" in (tmp_path / "state").read_text()
 
 
