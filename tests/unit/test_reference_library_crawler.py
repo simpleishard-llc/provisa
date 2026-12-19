@@ -36,6 +36,7 @@ from provisa.core.schema_org import domains
 from provisa.file_source import files_glob
 from provisa.file_source.files_glob import transport_url
 from provisa.reference_library import extract, folders, library, readers, store
+from tests.unit.library_documents_double import deck, pdf_with_link
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -390,6 +391,28 @@ async def test_a_linked_file_the_egress_rule_refuses_is_reported_not_read(
     [skipped] = done.skipped
     assert skipped["path"] == "s3://private-bucket/secret.md"
     assert "could not be read" in skipped["reason"]
+
+
+@pytest.mark.parametrize(
+    ("name", "document"),
+    [
+        ("index.pdf", lambda target: pdf_with_link("Start at the policy.", target)),
+        ("index.pptx", deck),
+    ],
+)
+async def test_a_crawled_pdf_or_deck_is_read_and_its_link_is_followed(db, tmp_path, name, document):
+    """REQ-2389 (amended 2026-12-19): a PDF and a PowerPoint deck are read by the Crawler, and the
+    links each holds (a PDF's link annotation, a slide's hyperlink) are followed."""
+    _write(tmp_path, "pages/a.md", "# A\n\nThe linked policy.")
+    (tmp_path / name).write_bytes(document(f"file://{tmp_path}/pages/a.md"))
+    async with db.acquire() as conn:
+        cid = await _new(conn, f"file://{tmp_path}", 1)
+    glob = f"*{Path(name).suffix}"
+    crawl = _crawl(str(tmp_path), 1, glob=glob)
+    done = await folders.scan(db, cid, crawl)
+    assert done is not None and done.skipped == []
+    held = await _members(db, cid)
+    assert sorted(held) == [name, "pages/a.md"]
 
 
 # -- each transport -----------------------------------------------------------------------------
