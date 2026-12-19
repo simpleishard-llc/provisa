@@ -583,15 +583,21 @@ def _registered_builds(state: Any) -> list[tuple[ServedTable, "MVDefinition"]]:
 
 
 async def _refresh(state: Any, mv: "MVDefinition") -> None:
+    """``mv`` refreshed by the materialized view machinery, one refresh of it at a time in this
+    process: a second (a steward's, while the build a registration started runs) waits for the
+    first and then finds the view current, rather than losing the refresh's claim to it and
+    returning with nothing built (``mv.coordination.claim_refresh``)."""
+    from provisa.api._entity_tables import ENTITY_LOCKS, bound, held
     from provisa.mv.refresh import refresh_mv
 
-    await refresh_mv(
-        state.federation_engine,
-        mv,
-        state.mv_registry,
-        store=state.model_db,
-        ledger=state.tenant_db,
-    )
+    async with held(ENTITY_LOCKS, (*bound(), mv.id)):
+        await refresh_mv(
+            state.federation_engine,
+            mv,
+            state.mv_registry,
+            store=state.model_db,
+            ledger=state.tenant_db,
+        )
 
 
 async def first_builds(state: Any) -> list[str]:

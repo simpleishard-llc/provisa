@@ -875,7 +875,11 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
     # the REQ-879 claim dedup key (the REQ-862 stamp of the source state being materialized).
     from provisa.mv.view_inputs import read_tables  # noqa: PLC0415
 
-    inputs = read_tables(mv, state)
+    # REQ-2281 (amended 2026-12-01): an entity view's build reads its domains' signals itself and
+    # rebuilds what moved (``entities.runner``); its hub, links and edges also follow the
+    # steward's exclusions and the other views' builds, which no input signal reports. Its
+    # refresh is never skipped as already current.
+    inputs = [] if mv.entity_view is not None else read_tables(mv, state)
     try:
         input_signals = await gather_input_signals(engine, inputs)  # REQ-862
     except WatermarkReadError as unread:

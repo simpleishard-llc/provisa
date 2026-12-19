@@ -202,6 +202,8 @@ async def _register_user_views_in_state(
                         _registered_tables_t.c.domain_id,  # REQ-2282: an owned library view
                         _registered_tables_t.c.schema_name,
                         _registered_tables_t.c.table_name,
+                        # REQ-2281: an entity view's hub and values are named by their alias.
+                        _registered_tables_t.c.alias,
                         _registered_tables_t.c.view_sql,
                         _registered_tables_t.c.materialize,
                         _registered_tables_t.c.mv_refresh_interval,
