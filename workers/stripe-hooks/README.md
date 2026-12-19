@@ -108,3 +108,7 @@ npx tsc --noEmit
 
 The tests run inside workerd through `@cloudflare/vitest-plugin` (Miniflare). Every outbound `fetch` is stubbed,
 and an unstubbed URL fails the test, so the tests never contact cloud or Stripe.
+
+In CI the Workers workflow (`.github/workflows/workers.yml`) runs the same three commands on the repository's
+Node (`.nvmrc`): on a push to `main` that changes `workers/`, and on a dispatch naming the package
+(`ci-test.sh <branch> workers stripe-hooks`).
