@@ -68,6 +68,7 @@ async def register_neo4j_source(body: Neo4jSourceRequest, request: Request):  # 
     # provisa's attributes, so `model_db` was always missing and every call answered 503). Provisa's
     # app-state singleton is imported directly, as grpc_remote_router does since REQ-1742.
     from provisa.api.app import state
+    from provisa.api.org_runtime import count_source_moves, saved_to_its_end
 
     cfg = Neo4jSourceConfig(
         source_id=body.source_id,
@@ -77,12 +78,20 @@ async def register_neo4j_source(body: Neo4jSourceRequest, request: Request):  # 
         use_https=body.use_https,
     )
     api_source = build_api_source(cfg)
-    # REQ-1668: the source is a control-plane row, not a process-lifetime dict entry.
-    async with _control_plane(state).acquire() as conn:
-        await persist_api_source(conn, api_source)
-    state.api_sources[api_source.id] = api_source
-    log.info("Registered Neo4j source %s at %s:%d", body.source_id, body.host, body.port)
-    return {"source_id": api_source.id, "base_url": api_source.base_url}
+
+    async def _save() -> dict[str, str]:
+        """Store the source, and have this worker follow it."""
+        # REQ-1668: the source is a control-plane row, not a process-lifetime dict entry.
+        async with _control_plane(state).acquire() as conn:
+            await persist_api_source(conn, api_source)
+        # REQ-1914: a source registered again at another address is refused to the model in force
+        # before its reads go there, and until the model read with it is.
+        await count_source_moves(state, _control_plane(state))
+        state.api_sources[api_source.id] = api_source
+        log.info("Registered Neo4j source %s at %s:%d", body.source_id, body.host, body.port)
+        return {"source_id": api_source.id, "base_url": api_source.base_url}
+
+    return await saved_to_its_end(_save())
 
 
 @router.post("/{source_id}/preview")

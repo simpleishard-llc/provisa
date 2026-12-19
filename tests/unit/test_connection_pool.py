@@ -20,6 +20,11 @@ from provisa.executor.pool import SourcePool
 from provisa.executor.result import QueryResult
 
 
+def _hold(pool: SourcePool, source_id: str, driver) -> None:
+    pool._drivers[source_id] = driver
+    pool._made_at[source_id] = 0
+
+
 class _FakeDriver(DirectDriver):
     """Stand-in for DirectDriver — no network I/O."""
 
@@ -57,34 +62,34 @@ class TestSourcePoolPureLogic:
 
     def test_get_raises_key_error_for_unknown(self):
         with pytest.raises(KeyError):
-            SourcePool().get("nonexistent")
+            SourcePool().now("a test").get("nonexistent")
 
     def test_source_ids_empty_initially(self):
         assert SourcePool().source_ids == []
 
     def test_source_ids_after_inject(self):
         sp = SourcePool()
-        sp._drivers["alpha"] = _FakeDriver()
-        sp._drivers["beta"] = _FakeDriver()
+        _hold(sp, "alpha", _FakeDriver())
+        _hold(sp, "beta", _FakeDriver())
         assert set(sp.source_ids) == {"alpha", "beta"}
 
     def test_has_returns_true_after_inject(self):
         sp = SourcePool()
-        sp._drivers["src"] = _FakeDriver()
+        _hold(sp, "src", _FakeDriver())
         assert sp.has("src")
 
     def test_get_returns_injected_driver(self):
         sp = SourcePool()
         drv = _FakeDriver()
-        sp._drivers["src"] = drv
-        assert sp.get("src") is drv
+        _hold(sp, "src", drv)
+        assert sp.now("a test").get("src") is drv
 
     @pytest.mark.asyncio
     async def test_close_all_clears_drivers_and_calls_close(self):
         sp = SourcePool()
         drv1, drv2 = _FakeDriver(), _FakeDriver()
-        sp._drivers["a"] = drv1
-        sp._drivers["b"] = drv2
+        _hold(sp, "a", drv1)
+        _hold(sp, "b", drv2)
         await sp.close_all()
         assert sp.source_ids == []
         assert drv1.close_called
@@ -94,7 +99,7 @@ class TestSourcePoolPureLogic:
     async def test_close_single_removes_driver_and_calls_close(self):
         sp = SourcePool()
         drv = _FakeDriver()
-        sp._drivers["src"] = drv
+        _hold(sp, "src", drv)
         await sp.close("src")
         assert not sp.has("src")
         assert drv.close_called
@@ -103,7 +108,7 @@ class TestSourcePoolPureLogic:
     async def test_close_nonexistent_is_noop(self):
         sp = SourcePool()
         drv = _FakeDriver()
-        sp._drivers["other"] = drv
+        _hold(sp, "other", drv)
         await sp.close("nonexistent")  # must not raise
         assert sp.has("other")
         assert not drv.close_called

@@ -1269,6 +1269,42 @@ def _freshness_state(record: Any, store: str) -> dict | None:
     }
 
 
+def row_cache_address(
+    state: Any, backend: Any, *, source_id: str, schema_name: str, table_name: str, version: int
+) -> Any:
+    """REQ-1914: where the row cache of ``source_id``'s table is kept for ``version`` of its
+    source's connection: the table's replica address, under its name for that version
+    (``replica_address.row_cache_table_name``). The reads of a model are routed to it
+    (``replica_routing.replica_routes``) and its rows are landed in it (:func:`row_cache_version`)."""
+    from provisa.federation.replica_address import ReplicaAddress, row_cache_table_name
+
+    address = backend.replica_address(
+        state, source_id=source_id, schema_name=schema_name, table_name=table_name
+    )
+    return ReplicaAddress(address.schema, row_cache_table_name(address.table, version))
+
+
+def row_cache_version(state: Any, source_id: str) -> int:
+    """REQ-1914: the version of ``source_id``'s connection the rows this work lands or reads are of:
+    as the model it is governed by reads it (``SourcesRead.version_of``), refused once the source
+    has moved past that model. 0 for work under no model (``api_source.fill_cache`` likewise)."""
+    from provisa.api.org_runtime import sources_of
+
+    read = sources_of(state)
+    return 0 if read is None else read.version_of(source_id)
+
+
+def row_cache_version_known(state: Any, source_id: str) -> int:
+    """REQ-1914: the version of ``source_id``'s connection this worker knows, for the routes of the
+    model being built (which reads its sources once this worker knows their versions,
+    ``OrgRuntime.take_source_rows``): the version :func:`row_cache_version` gives the model's work.
+    0 for a state under no model, as :func:`row_cache_version`."""
+    from provisa.api.org_runtime import sources_of
+
+    read = sources_of(state)
+    return 0 if read is None else read.runtime.source_versions_now.get(source_id, 0)
+
+
 async def active_row_materialize_tables(state: Any) -> list[Any]:
     """The registered tables row_materialize APPLIES to (REQ-1865, amended 2026-09-30): the flag is
     set AND the bound engine declares it cannot direct-attach the table's source type.
@@ -1495,6 +1531,7 @@ async def pushdown_row_materialize(
         build_keyed_adapter_loaders,
         build_keyed_arrow_loaders,
     )
+    from provisa.api.org_runtime import refuse_moved
     from provisa.events.source_loader import SourceRowLoader
     from provisa.federation.registry_view import registered_sources
 
@@ -1509,8 +1546,13 @@ async def pushdown_row_materialize(
     # REQ-1912: ``physical`` addresses a row-level table at its replica, so a join is matched
     # to its table by the replica's name.
     tables_by_name = {
-        backend.replica_address(
-            state, source_id=t.source_id, schema_name=t.schema_name, table_name=t.table_name
+        row_cache_address(
+            state,
+            backend,
+            source_id=t.source_id,
+            schema_name=t.schema_name,
+            table_name=t.table_name,
+            version=row_cache_version(state, t.source_id),
         ).table: t
         for t in row_level
     }
@@ -1548,8 +1590,13 @@ async def pushdown_row_materialize(
             raise LookupError(
                 f"{table.table_name}: row-level replica's source {table.source_id!r} is not registered"
             )
-        address = backend.replica_address(
-            state, source_id=source.id, schema_name=table.schema_name, table_name=table.table_name
+        address = row_cache_address(
+            state,
+            backend,
+            source_id=source.id,
+            schema_name=table.schema_name,
+            table_name=table.table_name,
+            version=row_cache_version(state, source.id),
         )
         await _ensure_row_cache_table(
             engine,
@@ -1631,11 +1678,13 @@ async def pushdown_row_materialize(
             args = resolve_landing_args_for(source, table, backend.dialect)
             reader_ttl, reap_horizon = _row_cache_ttls(table, source, reader_role)
             change_fed = change_signal_of(table, source) in _PUSH_SIGNALS
-            address = backend.replica_address(
+            address = row_cache_address(
                 state,
+                backend,
                 source_id=source.id,
                 schema_name=table.schema_name,
                 table_name=table.table_name,
+                version=row_cache_version(state, source.id),
             )
             schema, cache_name = address.schema, address.table
             # REQ-1865 (amended): a coarse "does this table hold ANY fresh row" gate used to
@@ -1682,6 +1731,7 @@ async def pushdown_row_materialize(
                 [(v,) for v in stale_or_missing],
                 admit=fetch_predicate(state, table),
             )
+            refuse_moved(state, [source.id])  # REQ-1914: its rows of another place are not kept
             fetched = admit_rows(state, table, fetched)
             if fetched.num_rows == 0:
                 landed_this_call.add(name)
@@ -2043,6 +2093,7 @@ async def ensure_rows_resident(
 
     from provisa.events.app_wiring import build_adapter_loaders, build_keyed_adapter_loaders
     from provisa.events.row_lock import row_lock
+    from provisa.api.org_runtime import refuse_moved
     from provisa.events.source_loader import SourceRowLoader
     from provisa.federation.registry_view import registered_sources
     from provisa.federation.residency import resolve_landing_args
@@ -2088,11 +2139,13 @@ async def ensure_rows_resident(
         reader_ttl, reap_horizon = _row_cache_ttls(table, source, reader_role)
         change_fed = change_signal_of(table, source) in _PUSH_SIGNALS
 
-        address = backend.replica_address(
+        address = row_cache_address(
             state,
+            backend,
             source_id=source.id,
             schema_name=table.schema_name,
             table_name=table.table_name,
+            version=row_cache_version(state, source.id),
         )
         schema, name = address.schema, address.table
         # The table's node — the key its row lock is taken under here and by the row-refresh
@@ -2146,6 +2199,7 @@ async def ensure_rows_resident(
             fetched = await loader.load_keys(
                 source, table, pk_columns, still_needed, admit=fetch_predicate(state, table)
             )
+            refuse_moved(state, [source.id])  # REQ-1914: its rows of another place are not kept
             fetched = admit_row_dicts(state, table, fetched)
             fetched_keys = {tuple(row.get(pk) for pk in pk_columns) for row in fetched}
             # Tombstone: a requested key the source returned no row for (section 6a) -- deleted

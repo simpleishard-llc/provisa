@@ -31,6 +31,7 @@ from provisa.executor.declared_rows import engine_rows
 from provisa.executor.function_dispatch import dispatch_function
 from provisa.executor.result import QueryResult
 from tests.helpers import stand_in_plan
+from tests.bound_statements import handed
 
 _NAN, _INF = float("nan"), float("inf")
 
@@ -47,7 +48,7 @@ def _state(value: Any, kind: str, contexts: dict | None = None) -> SimpleNamespa
         udf_trace_sink=None,
         minted_sessions=None,
         source_types={"pg": "postgresql"},
-        source_pools=SimpleNamespace(has=lambda _s: True, get=lambda _s: driver),
+        source_pools=handed(SimpleNamespace(has=lambda _s: True, get=lambda _s: driver)),
         contexts=contexts or {},
     )
 

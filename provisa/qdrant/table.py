@@ -348,7 +348,8 @@ async def read(state: Any, table: dict, given: dict | None) -> Any:
     first."""
     import asyncio
 
-    from provisa.federation.registry_view import registered_sources
+    from provisa.api.org_runtime import sources_of
+    from provisa.federation.registry_view import registered_source
     from provisa.mongodb.pipeline_rows import OutputColumn, project
     from provisa.mongodb.pipeline_table import PipelineRead, landed_columns
     from provisa.qdrant.fetch import QdrantConnection, search, vectors_read
@@ -360,10 +361,10 @@ async def read(state: Any, table: dict, given: dict | None) -> Any:
         for c in table["columns"]
         if c["native_filter_type"] is None
     ]
-    found = [s for s in await registered_sources(state) if s.id == table["source_id"]]
-    if not found:
+    source = await registered_source(state, table["source_id"], sources_of(state))
+    if source is None:
         raise ValueError(f"Table {name!r}: its source {table['source_id']!r} is not registered")
-    conn = QdrantConnection.from_source(found[0])
+    conn = QdrantConnection.from_source(source)
     vectors = vectors_read([o.path or o.name for o in outputs])
 
     def _run() -> list[dict]:
@@ -430,8 +431,9 @@ async def read_each(
     them to the row they were searched for by that value."""
     import asyncio
 
+    from provisa.api.org_runtime import sources_of
     from provisa.core.ir_types import landing_type
-    from provisa.federation.registry_view import registered_sources
+    from provisa.federation.registry_view import registered_source
     from provisa.mongodb.pipeline_rows import OutputColumn, project
     from provisa.mongodb.pipeline_table import PipelineRead, landed_columns
     from provisa.qdrant.fetch import QdrantConnection, search_each, vectors_read
@@ -456,10 +458,10 @@ async def read_each(
         _bound_request(table, given, vector)
         for given, vector in zip(argument_sets, vectors, strict=True)
     ]
-    found = [s for s in await registered_sources(state) if s.id == table["source_id"]]
-    if not found:
+    source = await registered_source(state, table["source_id"], sources_of(state))
+    if source is None:
         raise ValueError(f"Table {name!r}: its source {table['source_id']!r} is not registered")
-    conn = QdrantConnection.from_source(found[0])
+    conn = QdrantConnection.from_source(source)
     with_vectors = vectors_read([o.path or o.name for o in outputs])
 
     def _run() -> list[list[dict]]:

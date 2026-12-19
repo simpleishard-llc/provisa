@@ -577,9 +577,11 @@ class Observed:
     def keep(self, raw_request: Request, state: Any, request: Any, response: Any) -> None:
         """Keep the read just answered with ``response``, when another request of it is decided
         the same way."""
+        from provisa.api.errors import SourceBeingRebuilt
+
         try:
             self._keep(raw_request, state, request, response)
-        except _Pythons as why:
+        except (_Pythons, SourceBeingRebuilt) as why:  # REQ-1914: its source has moved since
             log.debug("a GraphQL read is not kept: %s", why)
 
     def _keep(self, raw_request: Request, state: Any, request: Any, response: Any) -> None:
@@ -646,7 +648,8 @@ class Observed:
             # REQ-2404: read on a connection the engine's read pool lends, as Python read it.
             pool, source_id = state.federation_engine.lent_pool().pool_name, ""
         else:
-            pool, source_id = state.source_pools.get(plan.source_id).pool_name, plan.source_id
+            source_id = plan.source_id
+            pool = plan.handles(state).get(source_id).pool_name
         until = [f.plan.replicas_fresh_until for f in self.fields]
         valid_until = min((u.timestamp() for u in until if u is not None), default=None)
         return (binding.names, fields), {
@@ -928,7 +931,7 @@ def _check_plan(answered: Any, state: Any) -> None:
     elif plan.route != Route.DIRECT or plan.direct is None or plan.direct_explain is not None:
         raise _Pythons(f"its route is {plan.route}")
     else:
-        pools = state.source_pools
+        pools = plan.handles(state)  # REQ-1914: refused a source moved since the plan's model
         if not pools.has(plan.source_id):
             raise _Pythons("its source is not open")
         driver = pools.get(plan.source_id)
@@ -956,7 +959,7 @@ def _check_cut(fields: list[Any], state: Any) -> None:
         if compiled.single_row or (compiled.is_aggregate and not compiled.has_nodes):
             continue
         if f.plan.route != Route.ENGINE and _run_by_python(
-            state.source_pools.get(f.plan.source_id)
+            f.plan.handles(state).get(f.plan.source_id)
         ):
             most = _stated_bound(f.plan.direct.tree, f.plan.exec_params or [])
         else:
@@ -971,7 +974,7 @@ def _bound_statement(plan: Any, state: Any) -> Any:  # noqa: ANN401 -- a BoundSt
         from provisa.pgwire._pipeline import engine_statement
 
         return engine_statement(plan, state.federation_engine)
-    return plan.bound_statement(state.source_pools)
+    return plan.bound_statement(plan.handles(state))  # REQ-1914
 
 
 def _stated_bound(tree: Any, values: list[Any]) -> int | None:  # noqa: ANN401 -- a lowered tree
@@ -1207,7 +1210,7 @@ def _kept_field(
         lender = state.federation_engine.lent_pool().lender
     else:
         written = plan.direct.numbered(len(values)).compiled
-        lender = state.source_pools.get(plan.source_id).lender
+        lender = plan.handles(state).get(plan.source_id).lender  # REQ-1914
     slots: list[tuple[Any, ...]] = [
         ("variable", variables[at], [], binding.types[variables[at]])
         if at in variables
@@ -1227,13 +1230,14 @@ def _kept_field(
     kind = "aggregate" if compiled.is_aggregate else "one" if compiled.single_row else "rows"
     to_one = {path: dumps(to_one_truncated(path).as_dict()).decode() for path in nested}
     cut_at = None if plan.row_limit is None else plan.row_limit.limit
-    driver = None if plan.route == Route.ENGINE else state.source_pools.get(plan.source_id)
-    if driver is not None and _run_by_python(driver):
+    handles = None if plan.route == Route.ENGINE else plan.handles(state)  # REQ-1914
+    driver = None if handles is None else handles.get(plan.source_id)
+    if handles is not None and _run_by_python(driver):
         assert _serving is not None  # _keep()
         read = _DriverRead(
             driver,
             plan.direct,
-            state.source_pools.bind_style(plan.source_id),
+            handles.bind_style(plan.source_id),
             compiled.columns,
             written_by(plan),
             kind,

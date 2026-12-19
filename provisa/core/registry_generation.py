@@ -34,8 +34,9 @@ from __future__ import annotations
 
 import threading
 
-#: The control-plane tables ``registered_sources`` and ``registered_tables`` are read from.
-TABLES: frozenset[str] = frozenset({"sources", "registered_tables", "table_columns"})
+#: The control-plane tables ``registered_sources`` and ``registered_tables`` are read from
+#: (``api_sources``: each source's ``api_place``, REQ-1895).
+TABLES: frozenset[str] = frozenset({"sources", "api_sources", "registered_tables", "table_columns"})
 
 _lock = threading.Lock()
 _generation = 0

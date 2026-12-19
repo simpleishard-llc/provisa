@@ -480,3 +480,32 @@ class TestRefreshMV:
         await refresh_mv(engine, mv, registry)
 
         assert MVStatus.REFRESHING in statuses_seen
+
+    @pytest.mark.parametrize("seen_at", ["SELECT", "INSERT INTO"])
+    async def test_rows_read_as_their_source_moves_are_not_held_as_the_views(
+        self, monkeypatch, seen_at
+    ):
+        """REQ-1914: a view's stored rows are every worker's, and a worker whose model is the one
+        before reads its source as that model has it. Seen before the rows are read, nothing is
+        replaced; seen as they are, they are not marked as the view's."""
+        from provisa.api import org_runtime
+
+        rt = org_runtime.OrgRuntime(org_id="default")
+        monkeypatch.setattr(
+            org_runtime, "sources_of", lambda _s: org_runtime.SourcesRead(rt, 5, frozenset())
+        )
+        mv = _jp_mv()
+        registry = MVRegistry()
+        registry.register(mv)
+
+        def _moves(sql):
+            if seen_at in sql:
+                rt.raise_source_versions({"src": 6})
+
+        engine = _FakeEngine(count=100, side_effect=_moves)
+        await refresh_mv(engine, mv, registry)
+
+        assert mv.status == MVStatus.STALE
+        assert "src" in mv.last_error
+        replaced = [c for c in engine.sqls if c.startswith(("DELETE", "INSERT", "CREATE"))]
+        assert bool(replaced) is (seen_at == "INSERT INTO")

@@ -530,13 +530,14 @@ async def run(
     """Run ``runnable`` with ``args`` on the cluster as the caller, its answer as the rows a command
     returns. A statement the cluster refuses comes back as it stated it. What follows a write to a
     registered table follows this one: a restore or a rollback changes its rows."""
+    from provisa.api.org_runtime import sources_of
     from provisa.audit.context import current_audit_identity
     from provisa.executor.drivers.spark_connect import SparkStatementFailed
     from provisa.executor.serialize import result_records
     from provisa.executor.source_operation import _refused, written_table
     from provisa.transpiler.catalog_read import catalog_read
 
-    pool = state.source_pools
+    pool = state.source_pools.of(sources_of(state))
     bound = catalog_read(pool, source_id, statement(schema_name, runnable, args))
     caller = current_audit_identity()
     try:

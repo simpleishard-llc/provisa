@@ -150,6 +150,8 @@ provisa env merge --org acme --from dev --into prod --message "Mask customer ema
 
 每个实例的每个 worker 都会在传播间隔内获得更改，默认为 2 秒。更改到达时已在运行的请求，可能会以其开始时的模型完成。
 
+更改数据源的连接会等待每个 worker。每个 worker 都停止通过旧地址应答后，才会读取新地址，这大约需要一秒。崩溃的 worker 无法告知这一点：在崩溃后 90 秒内做出的更改会等待剩下的 worker，无论重试多少次；之后的更改则不等待任何 worker。无法连接控制平面的 worker 会在 80 到 90 秒后拒绝联邦读取，直到能够连接为止，因此大约一分钟的控制平面故障转移不会拒绝任何请求。
+
 要确保更改对一切生效，请重启。收窄角色或其行过滤器后，务必重启。收回授予、成员资格、账户或令牌无需重启：它[在 5 秒内](security.md#when-a-change-takes-hold)生效。
 
 请在“部署设置”页面的“并发”之下，通过**设置重新加载间隔**设置此间隔。在配置文件中，它是 `server.config_reload_interval`：

@@ -33,6 +33,7 @@ from provisa.federation.replica_address import ReplicaRoutes
 from provisa.mongodb.pipeline_table import PipelineRead
 from tests.governed_pg import assert_same_answer, governed_database
 from tests.helpers import governed_for_role
+from tests.bound_statements import held_remote
 
 pytestmark = pytest.mark.unit
 
@@ -125,7 +126,7 @@ def _state(target_column: str = "_nf_query") -> SimpleNamespace:
     return SimpleNamespace(
         hot_manager=None,
         api_endpoints={},
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         source_types={"vectors": "qdrant", "pg": "postgresql"},
         replica_routes=ReplicaRoutes(),
         tables=[_lines_table(), _search_table()],

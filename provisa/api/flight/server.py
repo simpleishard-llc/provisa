@@ -2581,7 +2581,7 @@ class ProvisaFlightServer(
                     def _open_rows():
                         _slot_releases.append(self._acquire_stream_slot())
                         return self._state.federation_engine.execute_native_stream(
-                            self._state.source_pools,
+                            plan.handles(self._state),
                             plan.source_id,
                             plan.bound_statement(self._state.source_pools),
                             run=current_connection_loop().run,
@@ -2650,7 +2650,7 @@ class ProvisaFlightServer(
         try:
             pools = self._state.source_pools
             return await self._state.federation_engine.execute_native(
-                pools, plan.source_id, plan.bound_statement(pools, params)
+                plan.handles(self._state), plan.source_id, plan.bound_statement(pools, params)
             )
         finally:
             release()

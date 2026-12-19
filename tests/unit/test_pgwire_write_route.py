@@ -14,6 +14,7 @@ engine; a files or Splunk source, which has such a server too, is not written.""
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 import sqlglot
@@ -37,7 +38,7 @@ from provisa.federation.engine import (
 )
 from provisa.transpiler.bind_style import DOLLAR, PYFORMAT
 from provisa.transpiler.router import Route, decide_route
-from tests.bound_statements import Binds, authored
+from tests.bound_statements import Binds, authored, handed
 from tests.write_governance import grants_over
 from tests.helpers import stand_in_plan
 
@@ -145,7 +146,7 @@ class _Pools(Binds):
     def has(self, source_id: str) -> bool:
         return any(a["source_id"] == source_id for a in self.added)
 
-    async def add_driver(self, source_id: str, driver, dialect: str) -> None:
+    async def add_driver(self, source_id: str, driver, dialect: str, *, made_at: int) -> None:
         self.added.append(
             {
                 "source_id": source_id,
@@ -168,17 +169,18 @@ def _no_real_connection(monkeypatch):
 
 
 def _state(source_type: str = "salesforce") -> SimpleNamespace:
-    return SimpleNamespace(source_types={"sf-sales": source_type}, source_pools=_Pools())
+    return SimpleNamespace(
+        source_types={"sf-sales": source_type}, source_pools=_Pools(), model_db=None
+    )
 
 
 @pytest.fixture
 def registered(monkeypatch):
-    from provisa.api.admin import schema_query
-
-    async def _source(source_id: str):
+    async def _source(_state, source_id: str, _versions):
         return _salesforce() if source_id == "sf-sales" else None
 
-    monkeypatch.setattr(schema_query, "_source_for_introspection", _source)
+    monkeypatch.setattr("provisa.federation.registry_view.registered_source", _source)
+    monkeypatch.setattr("provisa.api.org_runtime.count_source_moves", AsyncMock())
 
 
 @_aio
@@ -186,7 +188,7 @@ async def test_the_pool_is_the_postgresql_driver_on_the_servers_endpoint(monkeyp
     ports = pr.PortPair(pgwire_port=5999, calcite_child_host="127.0.0.1", calcite_child_port=6099)
     monkeypatch.setattr(pr, "ensure_endpoint_for_discovery", lambda source: ports)
     state = _state()
-    await pgwire_write.ensure_write_pool(state, "sf-sales")
+    await pgwire_write.ensure_write_pool(state, "sf-sales", None)
     assert state.source_pools.added == [
         {
             "source_id": "sf-sales",
@@ -208,8 +210,8 @@ async def test_an_open_pool_is_kept(monkeypatch, registered):
 
     monkeypatch.setattr(pr, "ensure_endpoint_for_discovery", _endpoint)
     state = _state()
-    await pgwire_write.ensure_write_pool(state, "sf-sales")
-    await pgwire_write.ensure_write_pool(state, "sf-sales")
+    await pgwire_write.ensure_write_pool(state, "sf-sales", None)
+    await pgwire_write.ensure_write_pool(state, "sf-sales", None)
     assert calls == ["sf-sales"]
     assert len(state.source_pools.added) == 1
 
@@ -222,7 +224,7 @@ async def test_a_write_while_the_server_starts_is_answered_not_held(monkeypatch,
     monkeypatch.setattr(pr, "ensure_endpoint_for_discovery", _starting)
     state = _state()
     with pytest.raises(pr.SourceStillStartingError, match="STARTING:"):
-        await pgwire_write.ensure_write_pool(state, "sf-sales")
+        await pgwire_write.ensure_write_pool(state, "sf-sales", None)
     assert state.source_pools.added == []
 
 
@@ -234,7 +236,7 @@ async def test_no_pool_is_opened_for_any_other_type(monkeypatch, source_type):
 
     monkeypatch.setattr(pr, "ensure_endpoint_for_discovery", _never)
     state = _state(source_type)
-    await pgwire_write.ensure_write_pool(state, "sf-sales")
+    await pgwire_write.ensure_write_pool(state, "sf-sales", None)
     assert state.source_pools.added == []
 
 
@@ -335,7 +337,9 @@ async def test_a_copy_opens_the_pool_before_its_first_insert(monkeypatch, regist
 
     monkeypatch.setattr(PgwireServerDriver, "execute", _execute)
     monkeypatch.setattr(copy_handler, "state", state)
-    inserted = await copy_handler._insert_rows("sf-sales", "sf_sales", "Account", ["Name"], [["a"]])
+    inserted = await copy_handler._insert_rows(
+        "sf-sales", "sf_sales", "Account", ["Name"], [["a"]], None
+    )
     assert inserted == 1
     assert ran == [(True, 'INSERT INTO "sf_sales"."Account" ("Name") VALUES (%(p1)s)', ("a",))]
 
@@ -346,7 +350,7 @@ async def test_the_direct_terminal_opens_the_pool_for_a_write(monkeypatch):
 
     opened: list[str] = []
 
-    async def _ensure(state, source_id):
+    async def _ensure(state, source_id, versions):
         opened.append(source_id)
 
     monkeypatch.setattr(pgwire_write, "ensure_write_pool", _ensure)
@@ -358,7 +362,9 @@ async def test_the_direct_terminal_opens_the_pool_for_a_write(monkeypatch):
     state = SimpleNamespace(
         federation_engine=_Engine(),
         source_types={"sf-sales": "salesforce"},
-        source_pools=SimpleNamespace(bind_style=lambda _sid: DOLLAR, has=lambda source_id: True),
+        source_pools=handed(
+            SimpleNamespace(bind_style=lambda _sid: DOLLAR, has=lambda source_id: True)
+        ),
     )
 
     def _plan(writes: bool):
@@ -569,9 +575,9 @@ async def test_the_pool_holds_a_given_driver_once():
             self.closed = True
 
     pool, first, second = SourcePool(), _Driver(), _Driver()
-    await pool.add_driver("sf-sales", first, "postgres")  # pyright: ignore[reportArgumentType]
-    await pool.add_driver("sf-sales", second, "postgres")  # pyright: ignore[reportArgumentType]
-    assert pool.get("sf-sales") is first
+    await pool.add_driver("sf-sales", first, "postgres", made_at=0)  # pyright: ignore[reportArgumentType]
+    await pool.add_driver("sf-sales", second, "postgres", made_at=0)  # pyright: ignore[reportArgumentType]
+    assert pool.now("a test").get("sf-sales") is first
     assert pool.dialect_for("sf-sales") == "postgres"
     assert pool.supports_stream("sf-sales") is False
     assert second.closed and not first.closed
@@ -699,5 +705,5 @@ async def test_a_synthetic_bound_salesforce_source_has_no_pgwire_write_server_or
 
     monkeypatch.setattr(pr, "ensure_endpoint_for_discovery", _never)
     state = _state(source.type.value)
-    await pgwire_write.ensure_write_pool(state, "sf-sales")
+    await pgwire_write.ensure_write_pool(state, "sf-sales", None)
     assert state.source_pools.added == []

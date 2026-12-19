@@ -180,8 +180,15 @@ async def reap_expired_rows(
     from provisa.federation.residency import resolve_landing_args
 
     args = resolve_landing_args(source, table, platform=backend.dialect)
-    address = backend.replica_address(
-        state, source_id=source.id, schema_name=schema_name, table_name=table_name
+    from provisa.federation.query_residency import row_cache_address, row_cache_version
+
+    address = row_cache_address(
+        state,
+        backend,
+        source_id=source.id,
+        schema_name=schema_name,
+        table_name=table_name,
+        version=row_cache_version(state, source.id),
     )
     schema, name = address.schema, address.table
     cache_table = build_row_cache_table(

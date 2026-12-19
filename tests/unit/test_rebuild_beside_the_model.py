@@ -367,9 +367,9 @@ async def test_a_source_that_loses_its_connection_is_refused_before_its_pool_goe
     found: list[Any] = []
     removes = rt.source_pools.remove
 
-    async def _remove(source_id: str) -> None:
-        found.append((source_id, _request(state, _reached)))
-        await removes(source_id)
+    async def _remove(*source_ids: str) -> None:
+        found.append((*source_ids, _request(state, _reached)))
+        await removes(*source_ids)
 
     monkeypatch.setattr(rt.source_pools, "remove", _remove)
     await _build(state, masked=True, then=_bind("unbound"))
@@ -906,10 +906,10 @@ async def test_a_source_bound_to_a_synthetic_store_is_left_before_its_pool_goes(
     as_it_went: list[str] = []
     removes = rt.source_pools.remove
 
-    async def _remove(source_id: str) -> None:
-        assert source_id == "crm"
+    async def _remove(*source_ids: str) -> None:
+        assert source_ids == ("crm",)
         as_it_went.append(await asyncio.to_thread(_read, state, "ssn, id"))
-        await removes(source_id)
+        await removes(*source_ids)
 
     monkeypatch.setattr(rt.source_pools, "remove", _remove)
     if build == "never ends well":
@@ -1140,6 +1140,7 @@ _BY_ITSELF = {
     "table_watermarks": "the column a subscription resumes by",
     "table_cache": "how long an answer is kept, under its model's key",
     "runtime_sources": "the connections the engine attaches",
+    "runtime_sources_at": "the model stamp those were read after",
     "source_rows": "what the next build compares the connections with",
     "view_registration_failure": "why a view is missing, for the boot's report",
     "wire_proto": "names and numbers of the wire format, no data",
@@ -1226,13 +1227,23 @@ def sent(monkeypatch) -> list[Sent]:
     return found
 
 
-async def _connected(state: Any) -> None:
-    """The pools this worker's boot made of the rows it was built from."""
+async def _connected(state: Any, built_at: int | None = None) -> None:
+    """The pools this worker's boot made of the rows it was built from, as the model in force
+    read them unless ``built_at`` is given."""
     from provisa.cache.store import NoopCacheStore
 
     state.response_cache_store = NoopCacheStore()  # AppState always holds a store
     for source_id in ("crm", "erp"):
-        await state.source_pools.add(source_id, "postgresql", "h", 5432, "d", "u", "")
+        await state.source_pools.add(
+            source_id,
+            "postgresql",
+            "h",
+            5432,
+            "d",
+            "u",
+            "",
+            made_at=state._active_runtime().sources_at if built_at is None else built_at,
+        )
 
 
 def _on_a_thread(state: Any, work: Callable[[], Any]) -> Any:
@@ -1314,7 +1325,9 @@ async def test_a_repointed_source_is_not_read_under_the_masks_of_the_model_befor
         state, _both, lambda: _build(state, masked=True, then=_unchanged, database="elsewhere")
     )
     assert _asked(state, ORDERS, sent) == ("elsewhere", True)
-    in_order: list[Any] = [("d", False), REFUSED, ("elsewhere", True)]
+    # Refused from the first step: the request reads the registry again for the model being built,
+    # where the source is stored as changed (``registry_view.registered_sources``).
+    in_order: list[Any] = [REFUSED, ("elsewhere", True)]
     of_crm = [crm for crm, _ in answers]
     assert set(of_crm) == set(in_order)
     assert of_crm == sorted(of_crm, key=in_order.index)
@@ -1373,37 +1386,46 @@ async def test_a_command_of_a_repointed_source_is_refused_until_the_swap(state, 
     rows = {sid: dict(row) for sid, row in rt.runtime_sources.items()}
     rows["crm"]["database"] = "elsewhere"
     with rt.building():
-        rt.take_source_rows(rows)
+        stamp = rt.sources_at
+        await rt.take_source_rows(rows, {"crm": stamp + 1})
         assert (_called("crm"), _called("erp")) == (True, False)
+        rt.sources_at = stamp + 1
+        await state.source_pools.remove("crm")
+        await _connected(state)
         rt.publish_model()
     assert (_called("crm"), _called("erp")) == (False, False)
     assert sent
 
 
+@pytest.mark.parametrize("state", ["prod"], indirect=True)
 @pytest.mark.parametrize(
     ("column", "value", "refused"),
     [
         ("database", "e", True),
         ("mapping", {"k": "v"}, True),
-        ("binding", "own", True),
+        ("binding", "unbound", True),
         ("binding", "synthetic", False),
         ("pool_max", 9, False),
     ],
 )
 async def test_a_source_is_refused_for_a_change_of_what_a_read_reaches(
-    column, value, refused
+    state, column, value, refused
 ) -> None:
-    from provisa.api.org_runtime import _READS_FROM, OrgRuntime, SourcesRead
+    from sqlalchemy import update
 
-    rt = OrgRuntime(org_id="default")
-    row: dict[str, Any] = {**dict.fromkeys(_READS_FROM), "binding": "unbound", "pool_max": 5}
-    with rt.building():
-        rt.take_source_rows({"crm": row})
-        rt.publish_model()
-    read = SourcesRead(rt, rt.served_model.source_moves)
-    with rt.building():
-        rt.take_source_rows({"crm": {**row, column: value}})
+    from provisa.api.org_runtime import SourcesRead, count_source_moves
+    from provisa.core.schema_org import sources
+
+    await _build(state, masked=False, then=_unchanged)
+    rt = state._active_runtime()
+    read = SourcesRead(rt, rt.served_model.sources_at)
+    async with state.model_db.acquire() as conn:
+        await conn.execute_core(
+            update(sources).where(sources.c.id == "crm").values({column: value})
+        )
+    await count_source_moves(state, state.model_db)
     assert _refuses(lambda: read.refuse_moved(["crm"])) is refused
+    assert not _refuses(lambda: read.refuse_moved(["erp"]))
 
 
 # -- a code source whose code is pinned once the server has started (REQ-1914, REQ-2098) ------------
@@ -1478,7 +1500,7 @@ async def test_a_code_source_is_not_refused_for_its_code_being_pinned(
 
     rt = state._active_runtime()
     await _build(state, masked=False, then=_code_saved(language, "u1"))
-    at_start = SourcesRead(rt, rt.served_model.source_moves)
+    at_start = SourcesRead(rt, rt.served_model.sources_at)
     await _pinned(pins)
     seen = await _seen(state, lambda: _code_refused(state), lambda: _rebuilt(state))
     assert rt.runtime_sources[CODE]["mapping"]["content_hash"] == "hash-of-u1"
@@ -1496,7 +1518,7 @@ async def test_a_code_source_given_other_code_is_refused_until_the_model_read_wi
 
     rt = state._active_runtime()
     await _build(state, masked=False, then=_code_saved(language, "u1", "hash-of-u1"))
-    before = SourcesRead(rt, rt.served_model.source_moves)
+    before = SourcesRead(rt, rt.served_model.sources_at)
     change = _code_saved(language, "u2", saved_hash)
     seen = await _seen(
         state,
@@ -1510,31 +1532,52 @@ async def test_a_code_source_given_other_code_is_refused_until_the_model_read_wi
     assert _refuses(lambda: before.refuse_moved([CODE]))
 
 
-@pytest.mark.parametrize("language", ["node", "python"])
+_WRITTEN = {"code": {"kind": "builtin"}, "secrets": ["KEY"], "content_hash": "1"}
+
+
 @pytest.mark.parametrize(
-    ("was", "now", "refused"),
+    ("source_type", "was", "now", "changed"),
     [
-        ({"code": "a"}, {"code": "a", "content_hash": "1"}, False),
-        ({"code": "a", "content_hash": "1"}, {"code": "a"}, False),
-        ({"code": "a", "content_hash": "1"}, {"code": "a", "content_hash": "2"}, True),
-        ({"code": "a"}, {"code": "b", "content_hash": "1"}, True),
-        ({"code": "a"}, {"code": "a", "content_hash": "1", "settings": {"s": 1}}, True),
+        *(
+            (language, was, now, changed)
+            for language in ("node", "python", "go", "rust")
+            for was, now, changed in (
+                ({"code": "a"}, {"code": "a", "content_hash": "1"}, False),
+                ({"code": "a", "content_hash": "1"}, {"code": "a"}, False),
+                ({"code": "a", "content_hash": "1"}, {"code": "a", "content_hash": "2"}, True),
+                ({"code": "a"}, {"code": "b", "content_hash": "1"}, True),
+                ({"code": "a"}, {"code": "a", "content_hash": "1", "settings": {"s": 1}}, True),
+            )
+        ),
+        *(
+            (builtin, was, now, changed)
+            for builtin in ("openapi", "graphql_remote", "odata")
+            for was, now, changed in (
+                ({"path": "a"}, {"path": "a", **_WRITTEN}, False),
+                (None, _WRITTEN, False),
+                ({"path": "a"}, {"path": "b", **_WRITTEN}, True),
+                ({"path": "a", **_WRITTEN}, {"path": "a", **_WRITTEN, "content_hash": "2"}, True),
+                ({"path": "a", **_WRITTEN}, {"path": "a"}, True),
+            )
+        ),
+        ("sqlite", {"code": "a"}, {"code": "a", "content_hash": "1"}, True),
     ],
 )
-async def test_a_recorded_hash_alone_is_no_change_of_a_code_source(
-    language, was, now, refused
+async def test_a_record_of_a_sources_code_alone_is_no_change_of_it(
+    control_plane, source_type, was, now, changed
 ) -> None:
-    from provisa.api.org_runtime import _READS_FROM, OrgRuntime, SourcesRead
+    """A configuration's code is pinned once its model is built, and a built-in source's is written
+    when its service first answers: what a read of the source reaches is what it was."""
+    from sqlalchemy import insert, update
 
-    rt = OrgRuntime(org_id="default")
-    row: dict[str, Any] = {**dict.fromkeys(_READS_FROM), "binding": "own", "type": language}
-    with rt.building():
-        rt.take_source_rows({CODE: {**row, "mapping": was}})
-        rt.publish_model()
-    read = SourcesRead(rt, rt.served_model.source_moves)
-    with rt.building():
-        rt.take_source_rows({CODE: {**row, "mapping": now}})
-    assert _refuses(lambda: read.refuse_moved([CODE])) is refused
+    from provisa.core import source_version
+    from provisa.core.schema_org import sources
+
+    async with control_plane.org().acquire() as conn:
+        await conn.execute_core(insert(sources).values(id=CODE, type=source_type, mapping=was))
+        before = (await source_version.read_on(conn))[CODE]
+        await conn.execute_core(update(sources).where(sources.c.id == CODE).values(mapping=now))
+        assert ((await source_version.read_on(conn))[CODE] > before) is changed
 
 
 # -- an environment's source pointed at another database (REQ-1914, REQ-1942) ----------------------
@@ -1647,7 +1690,7 @@ async def test_a_source_whose_old_pool_does_not_close_is_refused_until_a_try_end
     await _own_at_h1(state)
     with monkeypatch.context() as broken:
 
-        async def _refuses_to_close(_source_id: str) -> None:
+        async def _refuses_to_close(*_source_ids: str) -> None:
             raise OSError("not closed")
 
         broken.setattr(state.source_pools, "remove", _refuses_to_close)
@@ -1670,7 +1713,7 @@ async def test_the_first_change_of_a_cloned_environments_source_is_followed(stat
     state.org_registry.set(runtime_key("default", ENV), clone)
     token = set_current_env(ENV)
     try:
-        await _connected(state)  # the pools its build made of the rows
+        await _connected(state, prod.sources_at)  # the pools its build made of the rows
         await app_module._install_cloned_env_schema(prod)
         assert _asked(state, ORDERS, sent) == ("d", False)
         await _write(state, _pointed_at("h2"), None)

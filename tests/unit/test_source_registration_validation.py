@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from provisa.api.admin.schema_common import _add_source_pool
+from tests.bound_statements import Handed
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session")]
 
@@ -24,7 +25,7 @@ def _input(type_: str = "postgresql", **overrides: Any) -> Any:
     return types.SimpleNamespace(**base)
 
 
-class _RaisingPools:
+class _RaisingPools(Handed):
     async def add(self, **kwargs):
         raise ConnectionError("could not connect")
 

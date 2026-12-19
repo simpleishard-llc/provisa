@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
@@ -27,17 +27,24 @@ from provisa.microsoft365.calendar_write import GraphWriter
 from provisa.microsoft365.graph import WAIT_SECONDS, Graph, http_send
 from provisa.microsoft365.loader import make_connect
 
+if TYPE_CHECKING:
+    from provisa.executor.pool import SourceVersions
 
-def write_driver(state: Any, current: Callable[[], Awaitable[Any]]) -> MailWriteDriver:
-    """``current`` answers the source as it stands now."""
+
+def write_driver(
+    state: Any,
+    current: Callable[[SourceVersions | None], Awaitable[Any]],
+    versions: SourceVersions | None,
+) -> MailWriteDriver:
+    """``current`` answers the source as it stands now, for writes compiled under ``versions``."""
     connect = make_connect(state)
 
     async def accounts() -> tuple[str, ...]:
-        return (await connect(await current())).accounts
+        return (await connect(await current(versions))).accounts
 
     @asynccontextmanager
     async def writer_for(account: str) -> AsyncIterator[GraphWriter]:
-        source = await current()
+        source = await current(versions)
         reading = await connect(source)
         settings = m365.parse(dict(getattr(source, "mapping", None) or {}))
         with httpx.Client() as client:
@@ -45,4 +52,6 @@ def write_driver(state: Any, current: Callable[[], Awaitable[Any]]) -> MailWrite
             graph = Graph(http_send(client), reading.token, wait_seconds=WAIT_SECONDS)
             yield GraphWriter(graph.for_mailbox(account), account, settings.send_updates)
 
-    return MailWriteDriver(cm.MICROSOFT, accounts, writer_for)
+    return MailWriteDriver(
+        cm.MICROSOFT, accounts, writer_for, lambda of: write_driver(state, current, of)
+    )

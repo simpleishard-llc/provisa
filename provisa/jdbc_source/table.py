@@ -145,10 +145,11 @@ async def read(state: Any, table: dict, given: dict | None, tree: exp.Expr) -> A
     """Read ``table`` through its source's driver with the arguments ``given``: its rows, as
     they land. ``tree`` is the statement the read is for (the caller's, REQ-913), which may set
     its row limit: read before the first await, so a later change to it cannot reach the read."""
+    from provisa.api.org_runtime import sources_of
     from provisa.mongodb.pipeline_table import PipelineRead, landed_columns
 
     source_id = table["source_id"]
-    driver = state.source_pools.get(source_id)
+    driver = state.source_pools.of(sources_of(state)).get(source_id)
     limit = row_limit(tree, table["table_name"])
     bound = statement(table, given, state.source_dialects[source_id], driver.bind_style)
     outputs = output_columns(table)

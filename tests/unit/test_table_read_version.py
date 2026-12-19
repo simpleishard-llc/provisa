@@ -263,9 +263,10 @@ async def test_of_two_saves_at_once_one_is_stored(plane):  # noqa: F811
 async def test_a_removed_table_leaves_no_versions(plane):  # noqa: F811
     assert (await _register(write_grants=[_grant()])).success
     async with plane.acquire() as conn:
-        assert (await conn.execute_core(select(object_versions))).fetchall()
+        of_tables = select(object_versions).where(object_versions.c.kind == TABLE)
+        assert (await conn.execute_core(of_tables)).fetchall()
         await conn.execute_core(delete(registered_tables))
-        assert (await conn.execute_core(select(object_versions))).fetchall() == []
+        assert (await conn.execute_core(of_tables)).fetchall() == []
 
 
 async def test_what_the_caller_may_not_read_is_not_named(plane, monkeypatch):  # noqa: F811

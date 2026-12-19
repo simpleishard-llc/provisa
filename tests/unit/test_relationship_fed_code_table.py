@@ -35,6 +35,7 @@ from provisa.transpiler.transpile import transpile
 from provisa.security.masking import MaskingRule, MaskType
 from tests.governed_pg import assert_same_answer, governed_database
 from tests.helpers import governed_for_role
+from tests.bound_statements import held_remote
 
 pytestmark = pytest.mark.unit
 
@@ -111,7 +112,7 @@ def _state() -> SimpleNamespace:
     return SimpleNamespace(
         hot_manager=None,
         api_endpoints={},
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         source_types={"model": "python", "pg": "postgresql"},
         replica_routes=ReplicaRoutes(),
         tables=[_risk_table()],

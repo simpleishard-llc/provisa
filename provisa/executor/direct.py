@@ -20,7 +20,7 @@ import logging
 import random
 from collections.abc import Sequence
 
-from provisa.executor.pool import SourcePool
+from provisa.executor.pool import SourceHandles
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import BoundStatement
 from provisa.otel_compat import get_tracer as _get_tracer
@@ -43,7 +43,7 @@ def _retry_budget() -> float:
 
 
 async def execute_direct(  # REQ-027, REQ-031
-    pool: SourcePool,
+    pool: SourceHandles,
     source_id: str,
     statement: BoundStatement,
     span_attrs: dict[str, str] | None = None,
@@ -53,7 +53,8 @@ async def execute_direct(  # REQ-027, REQ-031
     """Execute a statement directly against a source via its driver.
 
     Args:
-        pool: SourcePool managing all source drivers.
+        pool: the sources at the version the statement was compiled under (``SourcePool.of``); each
+            attempt takes the source's driver there again (REQ-1914).
         source_id: Target source identifier.
         statement: the statement written for the source's driver (REQ-913: its dialect and bind
             style, at the one render).
@@ -120,14 +121,14 @@ async def execute_direct(  # REQ-027, REQ-031
 
 
 async def load_direct(  # REQ-586
-    pool: SourcePool,
+    pool: SourceHandles,
     source_id: str,
     schema: str,
     table: str,
     columns: Sequence[str],
     rows: Sequence[Sequence[object]],  # object-ok: the rows' values
 ) -> None:
-    """Write ``rows`` into a source's table in bulk through its driver (:meth:`SourcePool.load`).
+    """Write ``rows`` into a source's table in bulk through its driver (:meth:`SourceHandles.load`).
     Never tried again: a write is sent once."""
     with _stage(_tracer, "direct.load", name="execute") as span:
         span.set_attribute("db.source_id", source_id)
@@ -144,7 +145,7 @@ async def load_direct(  # REQ-586
 
 
 async def open_direct_stream(  # REQ-1190
-    pool: SourcePool,
+    pool: SourceHandles,
     source_id: str,
     statement: BoundStatement,
 ):

@@ -49,6 +49,7 @@ from provisa.core.schema_org import (
     table_columns as _table_columns_t,
     tracked_functions as _tracked_functions_t,
 )
+from provisa.core import source_version
 from provisa.core.secrets import resolve_secret_fields, resolve_secrets
 from provisa.api._meta_views import _OPS_LOG_TABLE_ALIAS  # REQ-884
 from provisa.api._ontology_views import ONTOLOGY_TABLE_ALIAS  # REQ-2163
@@ -443,7 +444,7 @@ def takes_pool(source: Source) -> bool:
 
 
 async def _build_source_pools_and_enums(
-    config: ProvisaConfig, extra_sources: list[Source] | None = None
+    config: ProvisaConfig, extra_sources: list[Source] | None = None, *, made_at: int
 ) -> None:  # REQ-012, REQ-221, REQ-1730
     """Build direct source connection pools, register websocket/rss sources, and fetch enum types.
 
@@ -455,6 +456,9 @@ async def _build_source_pools_and_enums(
     catalog attach succeeded, but the query still failed with a raw asyncpg/SQLAlchemy error
     naming a table that plainly existed, because the actual read path for these types is this
     pool, not the engine's ATTACH.
+
+    ``made_at`` (REQ-1914): the ``model`` stamp these sources were read after, or stored at
+    (``SourcePool.add``).
     """
     from provisa.api.app import state
     from provisa.api.data.pgwire_write import start_write_server
@@ -531,6 +535,7 @@ async def _build_source_pools_and_enums(
                         # Warehouse connection extras (Databricks http_path, Snowflake account/
                         # warehouse, ClickHouse scheme) the standard args can't carry (REQ-986/987/988).
                         extra=resolve_secret_fields(src.federation_hints),
+                        made_at=made_at,
                     )
 
     # WebSocket + RSS sources — register for SSE subscription dispatch
@@ -557,7 +562,7 @@ async def _read_source_enums(sources: Iterable[Source]) -> None:  # REQ-221, REQ
     rt = state._active_runtime()
     for src in sources:
         if src.type.value == "postgresql" and state.source_pools.has(src.id):
-            driver = state.source_pools.get(src.id)
+            driver = state.source_pools.now("the enum types it declares").get(src.id)
             if hasattr(driver, "fetch_enums"):
                 # Swallowing here silently mistypes enum columns — propagate.
                 rt.pg_enums_by_source[src.id] = (
@@ -599,7 +604,8 @@ async def apply_configuration(
     among them, and the configuration is registered under it."""
     from provisa.api.app import _rebuild_schemas, state
     from provisa.api.startup_seed import _resolve_pk_from_sources, _track_config_foreign_keys
-    from provisa.core import domain_policy
+    from provisa.api.org_runtime import count_source_moves, saved_to_its_end
+    from provisa.core import config_stamp, domain_policy
     from provisa.core.config_loader import apply_config, register_sources
     from provisa.core.org_settings import (
         declared_org_naming,
@@ -611,40 +617,87 @@ async def apply_configuration(
     model_db = state.model_db
     assert model_db is not None, "the caller refuses a request with no org bound"
     _populate_source_catalog_names(config)
+
     # REQ-1327: the mode an apply registers under is its transaction's alone. Once it has committed,
     # the org's mode is read from its settings, here as on every other worker.
-    async with model_db.acquire() as conn:
-        with domain_policy.trial():
-            await apply_config(config, conn, state.federation_engine, naming_by=applied_by)
-    if declared_org_naming(config) is not None:
-        state.settings_overrides = await read_org_overrides(model_db)
-        domain_policy.configure(*own_domain_policy(state.settings_overrides))
-    async with bound_to_request_org():
-        register_sources(state.federation_engine, list(config.sources), state.source_catalogs)
-    await _build_source_pools_and_enums(config)
-    await _resolve_pk_from_sources()
-    await _track_config_foreign_keys(config)  # REQ-2400
-    await _rebuild_schemas()
-    # REQ-2282: its natural_language columns can be searched from now on, and are embedded in the
-    # background.
-    from provisa.vector import text_runtime
+    async def _save() -> None:
+        """Store it, and have this worker and its engine follow it."""
+        async with model_db.acquire() as conn:
+            with domain_policy.trial():
+                await apply_config(config, conn, state.federation_engine, naming_by=applied_by)
+            made_at = (await config_stamp.read_on(conn))[config_stamp.MODEL]
+        # REQ-1914: the changed sources are refused before the catalogs and pools below follow them.
+        await count_source_moves(state, model_db)
+        if declared_org_naming(config) is not None:
+            state.settings_overrides = await read_org_overrides(model_db)
+            domain_policy.configure(*own_domain_policy(state.settings_overrides))
+        async with bound_to_request_org():
+            register_sources(state.federation_engine, list(config.sources), state.source_catalogs)
+        await _build_source_pools_and_enums(config, made_at=made_at)
+        await _resolve_pk_from_sources()
+        await _track_config_foreign_keys(config)  # REQ-2400
+        await _rebuild_schemas()
+        # REQ-2282: its natural_language columns can be searched from now on, and are embedded in the
+        # background.
+        from provisa.vector import text_runtime
 
-    if await text_runtime.configuration_applied(state):
-        text_runtime.start(state, None)
-    # REQ-2185 (TERMS ARE EMBEDDED AS THEY CHANGE): the glossary terms the configuration declared,
-    # approved, retired or redefined are embedded in the background.
-    from provisa.api.admin.glossary_router import embed_terms
-    from provisa.core.request_context import require_current_org
+        if await text_runtime.configuration_applied(state):
+            text_runtime.start(state, None)
+        # REQ-2185 (TERMS ARE EMBEDDED AS THEY CHANGE): the glossary terms the configuration declared,
+        # approved, retired or redefined are embedded in the background.
+        from provisa.api.admin.glossary_router import embed_terms
+        from provisa.core.request_context import require_current_org
 
-    await embed_terms(require_current_org())
+        await embed_terms(require_current_org())
+
+    await saved_to_its_end(_save())
+
+
+def openapi_entry(row: dict, auth: Any) -> dict:  # REQ-316, REQ-1957, REQ-2265
+    """The registration of an OpenAPI source as a process holds it (``state.openapi_specs``), from
+    its ``sources`` row (``path``, ``mapping``, ``brand_setup``): its spec, read with ``auth``, the
+    credential its calls carry, without what the source's own exclusions name, and the base URL
+    its calls go to."""
+    from urllib.parse import urljoin
+
+    from provisa.api_source.openapi_endpoint import TABLE_SPECS_KEY
+    from provisa.core.secrets import resolve_secrets
+    from provisa.openapi.exclusions import load_source_spec
+
+    resolved_path = resolve_secrets(row["path"])
+    spec = load_source_spec(resolved_path, row["mapping"], source_id=row["id"], auth=auth)
+    servers = spec.get("servers", [])
+    base_url = servers[0].get("url", "") if servers else ""
+    if (
+        base_url
+        and not base_url.startswith(("http://", "https://"))
+        and resolved_path.startswith(("http://", "https://"))
+    ):
+        base_url = urljoin(resolved_path, base_url)
+    return {
+        "spec_path": row["path"],
+        "spec": spec,
+        "base_url": base_url,
+        "domain_id": "",
+        "cache_ttl": 300,
+        "setup": row["brand_setup"],  # REQ-2265: what a brand's setup was given
+        # REQ-2100: what each registered table is read by, kept on the source's row; a source
+        # with no mapping, or no table registered, keeps none (held_key_fetches reads it so).
+        TABLE_SPECS_KEY: (row["mapping"] or {}).get(TABLE_SPECS_KEY),
+    }
 
 
 async def _load_openapi_specs() -> None:
-    """Reload OpenAPI specs from DB into state (survives hot reloads and restarts)."""
+    """Hold each OpenAPI source's registration at the version of its connection it was read at
+    (REQ-1914), on every build: one held at the version its source is at now is kept, one not held
+    or moved since is read again. One that moved while it was read is left to the build its change
+    starts. A removed source's leaves with its other state (``model_reload``)."""
     from provisa.api.app import state
 
     assert state.model_db is not None
+    held = state.openapi_specs
     async with state.model_db.acquire() as conn:
+        before = await source_version.read_on(conn)
         openapi_rows = [
             dict(_r._mapping)
             for _r in (
@@ -662,15 +715,22 @@ async def _load_openapi_specs() -> None:
                 )
             ).fetchall()
         ]
+        # A source not in service (retired, withdrawn) holds no registration.
+        openapi_rows = [
+            _r
+            for _r in openapi_rows
+            if _r["id"] in before
+            and (_r["id"] not in held or held.version(_r["id"]) != before[_r["id"]])
+        ]
         # REQ-2265: each spec is re-read with the credential its source's calls carry.
         from provisa.api_source.openapi_endpoint import stored_openapi_auth
 
         _auth_of = {_r["id"]: await stored_openapi_auth(conn, _r["id"]) for _r in openapi_rows}
-    from provisa.openapi.exclusions import (
-        covered_registrations,
-        load_source_spec,
-        source_excluded_operations,
-    )
+        after = await source_version.read_on(conn)
+    openapi_rows = [_r for _r in openapi_rows if after[_r["id"]] == before[_r["id"]]]
+    if not openapi_rows:
+        return
+    from provisa.openapi.exclusions import covered_registrations, source_excluded_operations
     from provisa.core.secrets import resolve_secrets as _resolve_secrets
 
     # REQ-1957: what is registered from each source, to name anything an exclusion now covers.
@@ -690,18 +750,13 @@ async def _load_openapi_specs() -> None:
         ).fetchall():
             _commands_of.setdefault(_r.source_id, []).append(_r.function_name)
 
-    state.openapi_specs = {}
     for _row in openapi_rows:
         # Best-effort: a malformed or unreachable spec must not abort startup.
         with tolerate_startup_failure(f"OpenAPI spec for {_row['id']!r}"):
-            _resolved_path = _resolve_secrets(_row["path"])
-            # REQ-1957: without what the source's own exclusions name.
-            _spec = load_source_spec(
-                _resolved_path, _row["mapping"], source_id=_row["id"], auth=_auth_of[_row["id"]]
-            )
+            _entry = openapi_entry(_row, _auth_of[_row["id"]])
             for _gone in covered_registrations(
                 source_excluded_operations(
-                    _resolved_path,
+                    _resolve_secrets(_row["path"]),
                     _row["mapping"],
                     source_id=_row["id"],
                     auth=_auth_of[_row["id"]],
@@ -716,29 +771,7 @@ async def _load_openapi_specs() -> None:
                     _row["id"],
                     _gone,
                 )
-            _servers = _spec.get("servers", [])
-            _base_url = _servers[0].get("url", "") if _servers else ""
-            if (
-                _base_url
-                and not _base_url.startswith(("http://", "https://"))
-                and _resolved_path.startswith(("http://", "https://"))
-            ):
-                from urllib.parse import urljoin
-
-                _base_url = urljoin(_resolved_path, _base_url)
-            from provisa.api_source.openapi_endpoint import TABLE_SPECS_KEY
-
-            state.openapi_specs[_row["id"]] = {
-                "spec_path": _row["path"],
-                "spec": _spec,
-                "base_url": _base_url,
-                "domain_id": "",
-                "cache_ttl": 300,
-                "setup": _row["brand_setup"],  # REQ-2265: what a brand's setup was given
-                # REQ-2100: what each registered table is read by, kept on the source's row; a source
-                # with no mapping, or no table registered, keeps none (held_key_fetches reads it so).
-                TABLE_SPECS_KEY: (_row["mapping"] or {}).get(TABLE_SPECS_KEY),
-            }
+            held.hold(_row["id"], _entry, version=before[_row["id"]])
 
 
 def _config_identities(raw_config: dict) -> dict[str, list[TableIdentity]]:
@@ -1287,8 +1320,14 @@ async def _load_graphql_remote_sources_from_db() -> None:
         return
     # Best-effort: a DB/spec failure here must not abort startup — the server
     # comes up without the graphql_remote sources and logs why.
+    held = state.graphql_remote_sources
     with tolerate_startup_failure("graphql_remote sources from DB", exc_info=True):
+        made: list[tuple[str, dict]] = []
         async with state.model_db.acquire() as _conn:
+            # REQ-1914: the versions read before and after the rows: a registration is held at the
+            # version its rows are of, and one that moved while they were read is left to the
+            # build its change starts.
+            before = await source_version.read_on(_conn)
             src_rows = [
                 dict(_r._mapping)
                 for _r in (
@@ -1312,12 +1351,19 @@ async def _load_graphql_remote_sources_from_db() -> None:
                 url = resolve_secrets(src["path"] or "")
                 hints = src["federation_hints"] or {}
                 brand = brand_of(hints)
+                if source_id not in before:
+                    continue  # not in service (retired, withdrawn): it holds no registration
                 # A plain source's entry is kept up to date in this process as its tables are
                 # registered (admin/_graphql_table_registration.remember_table), and holds the
                 # schema read from its endpoint; it is loaded here only when this process never
-                # saw it. A branded source's entry is rebuilt from the registry every time: how
-                # its tables are read comes from the brand's shipped schema (REQ-1923).
-                if brand is None and source_id in getattr(state, "graphql_remote_sources", {}):
+                # saw it, or its connection has moved since it was made (REQ-1914). A branded
+                # source's entry is rebuilt from the registry every time: how its tables are read
+                # comes from the brand's shipped schema (REQ-1923).
+                if (
+                    brand is None
+                    and source_id in held
+                    and held.version(source_id) == before[source_id]
+                ):
                     continue
                 # How each table a plain source registered one at a time is read, as stored
                 # with the source when it was registered (REQ-308).
@@ -1398,9 +1444,7 @@ async def _load_graphql_remote_sources_from_db() -> None:
 
                     schema = await introspect_schema(url, await _graphql_remote_auth(state, src))
                     _give_cursor_types(tables, schema)
-                if not hasattr(state, "graphql_remote_sources"):
-                    state.graphql_remote_sources = {}
-                state.graphql_remote_sources[source_id] = {
+                entry = {
                     **({"schema": schema} if schema is not None else {}),
                     "source_id": source_id,
                     "url": url,
@@ -1421,9 +1465,17 @@ async def _load_graphql_remote_sources_from_db() -> None:
                         else {}
                     ),
                 }
-                log.warning(
-                    "[GQL REMOTE] Loaded source %s from DB (%d tables)", source_id, len(tables)
-                )
+                made.append((source_id, entry))
+            after = await source_version.read_on(_conn)
+        for source_id, entry in made:
+            if after[source_id] != before[source_id]:
+                continue
+            held.hold(source_id, entry, version=before[source_id])
+            log.warning(
+                "[GQL REMOTE] Loaded source %s from DB (%d tables)",
+                source_id,
+                len(entry["tables"]),
+            )
 
 
 async def _load_grpc_remote_sources_from_db() -> None:  # REQ-1730
@@ -1439,13 +1491,15 @@ async def _load_grpc_remote_sources_from_db() -> None:  # REQ-1730
     registration to read from — verified live: the query hangs waiting on results that never land,
     with no error surfaced anywhere.
 
-    Reuses ``_load_and_register`` (the exact logic the original POST ran) rather than duplicating
-    it — its own upserts into ``sources``/``registered_tables``/``table_columns`` are already
-    idempotent (ON CONFLICT DO UPDATE), so replaying it is safe. ``proto_path``/``namespace``/
+    Builds each registration as the original POST did (``grpc_remote_router.grpc_remote_entry``)
+    and stores nothing: the rows it is read from are the store's. ``proto_path``/``namespace``/
     ``tls``/``import_paths``/``cache_ttl`` are read back from ``sources.path`` and
     ``sources.federation_hints`` (written by the original registration); ``auth_config``,
-    ``method_overrides``, and ``relationships`` are not persisted and are not reconstructed here —
-    best-effort, matching the reload's own framing elsewhere in this module."""
+    ``method_overrides``, and ``relationships`` are not persisted and are not reconstructed here.
+
+    REQ-1914: each is held at the version of its source's connection it was made from, and made
+    again on every build once that version moves: on every worker, the one that saved the change
+    among them."""
     from provisa.api.app import state
 
     if state.model_db is None:
@@ -1453,6 +1507,9 @@ async def _load_grpc_remote_sources_from_db() -> None:  # REQ-1730
         return
     with tolerate_startup_failure("grpc_remote sources from DB", exc_info=True):
         async with state.model_db.acquire() as _conn:
+            # REQ-1914: the versions read before and after the rows, as the GraphQL loader reads
+            # them: one that moved while they were read is left to the build its change starts.
+            before = await source_version.read_on(_conn)
             src_rows = [
                 dict(_r._mapping)
                 for _r in (
@@ -1466,10 +1523,15 @@ async def _load_grpc_remote_sources_from_db() -> None:  # REQ-1730
                     )
                 ).fetchall()
             ]
+            after = await source_version.read_on(_conn)
+        src_rows = [src for src in src_rows if after.get(src["id"]) == before.get(src["id"])]
+        held = state.grpc_remote_sources
         for src in src_rows:
             source_id = src["id"]
-            if source_id in getattr(state, "grpc_remote_sources", {}):
-                continue
+            if source_id not in before:
+                continue  # not in service (retired, withdrawn): it holds no registration
+            if source_id in held and held.version(source_id) == before[source_id]:
+                continue  # made from its connection as it is now (REQ-1914)
             # The row holds what was written: a reference is resolved here, at its use.
             proto_path = resolve_secrets(src["path"] or "")
             server_address = resolve_secrets(src["host"] or "")
@@ -1480,20 +1542,20 @@ async def _load_grpc_remote_sources_from_db() -> None:  # REQ-1730
             tls = hints.get("tls") == "true"
             import_paths = [p for p in (hints.get("import_paths") or "").split(",") if p]
             cache_ttl = int(hints.get("cache_ttl") or 300)
-            from provisa.api.admin.grpc_remote_router import _load_and_register
+            from provisa.api.admin import grpc_remote_router
 
-            await _load_and_register(
+            entry = await grpc_remote_router.grpc_remote_entry(
                 source_id,
                 proto_path,
                 server_address,
-                namespace,
-                "",
-                import_paths,
-                tls,
-                None,
-                cache_ttl,
-                state,
+                namespace=namespace,
+                domain_id="",
+                import_paths=import_paths,
+                tls=tls,
+                auth_config=None,
+                cache_ttl=cache_ttl,
             )
+            held.hold(source_id, entry, version=before[source_id])
             log.warning("[GRPC REMOTE] Loaded source %s from DB", source_id)
 
 

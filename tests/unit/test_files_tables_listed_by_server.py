@@ -23,6 +23,7 @@ import pytest
 
 from provisa.api.admin import introspect
 from provisa.federation import pgwire_replica
+from tests.bound_statements import handed
 
 pytestmark = pytest.mark.asyncio
 
@@ -49,7 +50,7 @@ def server(monkeypatch):
 
 
 # No direct connection to the source: what is not listed natively falls to the engine.
-_NO_POOL = SimpleNamespace(has=lambda _source_id: False)
+_NO_POOL = handed(SimpleNamespace(has=lambda _source_id: False))
 
 
 def _state(engine):

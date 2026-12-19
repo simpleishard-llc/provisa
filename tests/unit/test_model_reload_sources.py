@@ -46,6 +46,7 @@ from provisa.core.models import Source, SourceType
 from provisa.core.repositories import source as source_repo
 from provisa.core.repositories.retirement import RETIRED_MARK
 from provisa.core.schema_org import sources
+from tests.bound_statements import held_remote
 
 
 def _row(sid: str, host: str = "db1") -> dict:
@@ -77,7 +78,7 @@ def _row(sid: str, host: str = "db1") -> dict:
 def worker(monkeypatch):
     """A worker's state with one runtime, and the pool builder recorded instead of dialled."""
     runtime = OrgRuntime(org_id="acme")
-    runtime.source_pools = SimpleNamespace(remove=AsyncMock())
+    runtime.source_pools = SimpleNamespace(remove=AsyncMock(), behind=lambda _versions: set())
     attached: list[tuple[str, str | None]] = []
     released: list[tuple[str, str]] = []
     engine = SimpleNamespace(
@@ -91,12 +92,14 @@ def worker(monkeypatch):
         source_pools=runtime.source_pools,
         source_catalogs=runtime.source_catalogs,
         federation_engine=engine,
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
+        openapi_specs=held_remote({}),
+        grpc_remote_sources=held_remote({}),
         config=None,
     )
     built: list[list[Source]] = []
 
-    async def _build(config, extra_sources=None):
+    async def _build(config, extra_sources=None, *, made_at):
         assert list(config.sources) == []
         built.append(list(extra_sources or []))
         # As the build publishes them (_populate_source_catalog_names).
@@ -261,7 +264,7 @@ def test_a_source_another_worker_deleted_loses_its_pool_and_entries(worker):
     _reconcile([_row("a"), _row("b")])
     worker.runtime.source_types.update(a="postgresql", b="postgresql")
     worker.runtime.source_catalogs.update(a="a", b="b")
-    worker.state.graphql_remote_sources["b"] = object()
+    worker.state.graphql_remote_sources.hold("b", {}, version=0)
     worker.runtime.pg_enums_by_source.update(a=({"mood": ["sad"]}, {}), b=({"size": ["s"]}, {}))
     _reconcile([_row("a")])
     worker.runtime.source_pools.remove.assert_awaited_once_with("b")
@@ -357,7 +360,7 @@ def test_a_source_the_config_declares_is_built_from_its_row(worker):
 def test_a_failure_to_build_source_state_does_not_stop_the_schema_build(
     worker, monkeypatch, caplog
 ):
-    async def _refused(config, extra_sources=None):
+    async def _refused(config, extra_sources=None, *, made_at):
         raise RuntimeError("the vault could not be opened")
 
     monkeypatch.setattr("provisa.api.app_loaders._build_source_pools_and_enums", _refused)
@@ -521,7 +524,11 @@ def kept(worker, monkeypatch):
     async def _acquire():
         yield object()
 
+    async def _stamps(_conn):
+        return {"model": 1}
+
     monkeypatch.setattr(model_reload, "registered_source_rows", _rows)
+    monkeypatch.setattr("provisa.core.config_stamp.read_on", _stamps)
     worker.state.model_db = SimpleNamespace(acquire=_acquire)
     worker.state.source_pools.has = lambda sid: any(
         s.id == sid for batch in worker.built for s in batch

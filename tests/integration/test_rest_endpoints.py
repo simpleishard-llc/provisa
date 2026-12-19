@@ -414,6 +414,7 @@ class TestRestEndpointsHTTP:
             # REQ-2387: the source signs in as the source login, not the control plane's.
             user=source_login.USER,
             password=source_login.password(),
+            made_at=0,
         )
 
         app_state = AppState()

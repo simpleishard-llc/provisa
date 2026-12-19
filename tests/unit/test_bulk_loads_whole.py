@@ -133,11 +133,11 @@ def _load(
 
     async def _run() -> int:
         pools = SourcePool()
-        await pools.add_driver("src", await source.driver(), source.dialect)
+        await pools.add_driver("src", await source.driver(), source.dialect, made_at=0)
         state = SimpleNamespace(source_pools=pools, source_types={"src": "postgresql"})
         monkeypatch.setattr(copy_handler, "state", state)
         try:
-            return await copy_handler._insert_rows("src", source.schema, table, columns, rows)
+            return await copy_handler._insert_rows("src", source.schema, table, columns, rows, None)
         finally:
             await pools.close_all()
 
@@ -224,11 +224,11 @@ def test_a_column_postgresql_numbers_itself_is_refused_a_value_and_left_to_it(_c
 def test_a_connection_whose_load_failed_writes_the_next_one(pg):
     async def _run() -> None:
         pools = SourcePool()
-        await pools.add_driver("src", await pg.driver(), "postgres")  # one connection
+        await pools.add_driver("src", await pg.driver(), "postgres", made_at=0)  # one connection
         try:
             with pytest.raises(Exception, match="not a number"):
-                await pools.load("src", "public", "bulk_load", _COLUMNS, _BAD)
-            await pools.load("src", "public", "bulk_load", _COLUMNS, _GOOD)
+                await pools.now("a test").load("src", "public", "bulk_load", _COLUMNS, _BAD)
+            await pools.now("a test").load("src", "public", "bulk_load", _COLUMNS, _GOOD)
         finally:
             await pools.close_all()
 
@@ -258,8 +258,8 @@ def _through_its_server(rows: list[list], refused_from: int) -> tuple[list[int],
 
     async def _run() -> None:
         pools = SourcePool()
-        await pools.add_driver("sf", _Server(), "postgres")
-        await pools.load("sf", "sf_sales", "Account", _COLUMNS, rows)
+        await pools.add_driver("sf", _Server(), "postgres", made_at=0)
+        await pools.now("a test").load("sf", "sf_sales", "Account", _COLUMNS, rows)
 
     with pytest.raises(Exception) as failed:
         asyncio.run(_run())
@@ -344,8 +344,8 @@ def _rust_load(mode: str, *, kept: bool = False) -> tuple[_Lent, BaseException]:
 
     async def _run() -> None:
         pools = SourcePool()
-        await pools.add_driver("my", driver, "mysql")
-        await pools.load("my", "provisa", "bulk_load", _COLUMNS, _BAD)
+        await pools.add_driver("my", driver, "mysql", made_at=0)
+        await pools.now("a test").load("my", "provisa", "bulk_load", _COLUMNS, _BAD)
 
     with pytest.raises(Exception) as failed:
         asyncio.run(_run())

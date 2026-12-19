@@ -25,6 +25,8 @@ if TYPE_CHECKING:
 
     import pyarrow as pa
 
+    from provisa.executor.pool import SourceVersions
+
 # Requirements: REQ-027, REQ-052, REQ-586
 
 
@@ -211,3 +213,14 @@ class DirectDriver(ABC):  # REQ-027, REQ-052
     @abstractmethod
     def is_connected(self) -> bool:
         """Whether the driver has an active connection."""
+
+
+class RegistryDriver(DirectDriver):  # REQ-1914
+    """A driver which holds no connection of its source: each statement finds the source in the
+    registry and dials what its row says. The registry is read anew at any time, so the version
+    the statement was compiled under goes with it."""
+
+    @abstractmethod
+    def reading_as(self, versions: SourceVersions | None) -> DirectDriver:
+        """This driver for statements of ``versions``, refused the source when its row is newer.
+        None: as the source stands."""

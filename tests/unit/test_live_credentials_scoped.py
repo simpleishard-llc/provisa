@@ -533,7 +533,13 @@ def test_a_driver_replaced_while_the_old_one_closes_keeps_its_claim(monkeypatch)
     async def run():
         pool = pool_module.SourcePool()
         given = dict(
-            source_id="s", source_type="postgresql", host="h", port=1, database="d", user="u"
+            source_id="s",
+            source_type="postgresql",
+            host="h",
+            port=1,
+            database="d",
+            user="u",
+            made_at=0,
         )
         await pool.add(password="Oldpass7Qwx", **given)
         made[0].gate = asyncio.Event()

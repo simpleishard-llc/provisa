@@ -43,6 +43,7 @@ def _runtime(org_id: str, tenant_db) -> SimpleNamespace:
         isolated_engine=False,
         let_go=lambda: None,
         json_form_change=change_in_force(),
+        sources_watch=None,
     )
 
 

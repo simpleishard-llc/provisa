@@ -65,6 +65,7 @@ async def pool():
         database="provisa",
         user="root",
         password="provisa",
+        made_at=0,
     )
     try:
         yield p
@@ -75,7 +76,7 @@ async def pool():
 
 async def test_mariadb_source_reads_through_pool(pool):
     assert pool.dialect_for(_SID) == "mysql"
-    result = await pool.execute(
+    result = await pool.now("a test").execute(
         _SID, pool.bound(_SID, "SELECT id, name FROM widgets ORDER BY id", ())
     )
     assert result.column_names == ["id", "name"]
@@ -102,9 +103,10 @@ async def test_a_bulk_load_with_no_strict_mode_refuses_what_a_row_alone_is_refus
     a statement, as an empty string, and refuses it in a statement of its own."""
     await _seed(["ALTER TABLE widgets MODIFY name VARCHAR(64) NOT NULL"])
     # The pool's idle connections are a stack: the load is lent the one given back here.
-    with pool.get(_SID)._borrow() as lent:
+    handles = pool.now("a test")
+    with handles.get(_SID)._borrow() as lent:
         lent.query(b"SET SESSION sql_mode = ''")
     with pytest.raises(Exception, match="cannot be null"):
-        await pool.load(_SID, "provisa", "widgets", ("id", "name"), [["7", "a"], ["8", None]])
-    result = await pool.execute(_SID, pool.bound(_SID, "SELECT COUNT(*) FROM widgets", ()))
+        await handles.load(_SID, "provisa", "widgets", ("id", "name"), [["7", "a"], ["8", None]])
+    result = await handles.execute(_SID, pool.bound(_SID, "SELECT COUNT(*) FROM widgets", ()))
     assert result.rows == [(3,)]

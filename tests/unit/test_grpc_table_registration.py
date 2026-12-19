@@ -23,6 +23,7 @@ import pytest
 from provisa.api.admin import _table_ops
 from provisa.api.admin import grpc_remote_router as router
 from provisa.core.models import Column, Table
+from tests.bound_statements import held_remote
 
 
 def _field(name: str, type_: str) -> SimpleNamespace:
@@ -177,10 +178,10 @@ def _state(conn: _Conn, monkeypatch) -> None:
     state = SimpleNamespace(
         model_db=db,
         tenant_db=db,
-        grpc_remote_sources={
-            "g": {"namespace": "ns", "queries": [_query("ListOrders"), _query("GetOrder")]}
-        },
-        graphql_remote_sources={},
+        grpc_remote_sources=held_remote(
+            {"g": {"namespace": "ns", "queries": [_query("ListOrders"), _query("GetOrder")]}}
+        ),
+        graphql_remote_sources=held_remote({}),
         org_registry={},
     )
     monkeypatch.setattr("provisa.api.app.state", state)
@@ -265,7 +266,13 @@ async def test_a_registered_table_is_read_by_calling_its_method(monkeypatch):
         output_message="Res",
         server_streaming=True,
     )
-    load = make_grpc_remote_loader({"g": {"namespace": "ns", "pb2": object(), "queries": [query]}})
+    load = make_grpc_remote_loader(
+        SimpleNamespace(
+            grpc_remote_sources=held_remote(
+                {"g": {"namespace": "ns", "pb2": object(), "queries": [query]}}
+            )
+        )
+    )
     table = SimpleNamespace(
         table_name="ns__OrderService__ListOrders",
         columns=[
@@ -282,6 +289,8 @@ async def test_a_registered_table_is_read_by_calling_its_method(monkeypatch):
 async def test_a_table_no_method_registers_as_is_not_read():
     from provisa.events.source_loader import UnsupportedSourceFetch, make_grpc_remote_loader
 
-    load = make_grpc_remote_loader({"g": {"namespace": "ns", "queries": []}})
+    load = make_grpc_remote_loader(
+        SimpleNamespace(grpc_remote_sources=held_remote({"g": {"namespace": "ns", "queries": []}}))
+    )
     with pytest.raises(UnsupportedSourceFetch):
         await load(SimpleNamespace(id="g"), SimpleNamespace(table_name="nope", columns=[]))

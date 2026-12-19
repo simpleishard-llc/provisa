@@ -109,10 +109,11 @@ async def test_snowflake_named_source_reads_through_source_pool(seeded):
             "account": os.environ["SNOWFLAKE_ACCOUNT"],
             "warehouse": os.environ.get("SNOWFLAKE_WAREHOUSE", "COMPUTE_WH"),
         },
+        made_at=0,
     )
     assert pool.has(_SID)
     assert pool.dialect_for(_SID) == "snowflake"
-    driver = pool.get(_SID)
+    driver = pool.now("a test").get(_SID)
     # The test's own Snowflake SQL, written from its tree for the driver (REQ-913). Snowflake is
     # written with every identifier quoted, so the names are spelled as Snowflake folded them.
     result = await driver.execute(
@@ -230,6 +231,7 @@ async def test_a_bulk_load_is_whole_or_not_at_all(seeded):  # REQ-586
             "account": os.environ["SNOWFLAKE_ACCOUNT"],
             "warehouse": os.environ.get("SNOWFLAKE_WAREHOUSE", "COMPUTE_WH"),
         },
+        made_at=0,
     )
     try:
         await load_and_fail(

@@ -25,6 +25,7 @@ import sqlglot
 from provisa.api.data import materialization
 from provisa.compiler import nf_extractor
 from provisa.federation.replica_address import ReplicaRoutes
+from tests.bound_statements import held_remote
 
 _TABLES = 290
 _TRIPS = 7
@@ -56,8 +57,8 @@ def _state(tables: list[dict]) -> SimpleNamespace:
         api_endpoints={},
         source_types={"postgres": "postgresql"},
         replica_routes=ReplicaRoutes(),
-        graphql_remote_sources={},
-        grpc_remote_sources={},
+        graphql_remote_sources=held_remote({}),
+        grpc_remote_sources=held_remote({}),
     )
 
 

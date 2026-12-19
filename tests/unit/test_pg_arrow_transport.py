@@ -30,6 +30,7 @@ import types
 
 import pytest
 
+from provisa.federation.file_locks import ReadersWriterGate
 from tests.bound_statements import pg
 
 
@@ -124,6 +125,8 @@ def _runtime(dsn="postgresql://provisa@localhost:5432/warehouse"):
     # REQ-1867: __init__ also sets the in-place Databricks relations each read re-points.
     runtime._dbx_relations = {}  # pyright: ignore[reportAttributeAccessIssue]
     runtime._dbx_lock = threading.Lock()  # pyright: ignore[reportAttributeAccessIssue]
+    # REQ-1895: __init__ also sets the gate every statement holds while it runs (_write_held).
+    runtime._attach_gate = ReadersWriterGate()  # pyright: ignore[reportAttributeAccessIssue]
     return runtime
 
 

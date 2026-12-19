@@ -31,6 +31,7 @@ import pytest
 from provisa.api.data.materialization import _mat_gql_remote_table
 from provisa.graphql_remote.executor import RemoteAnswer
 from tests.unit.test_materialization_api import _statement_hot
+from tests.bound_statements import held_remote, remote_state
 
 pytestmark = pytest.mark.unit
 
@@ -66,15 +67,17 @@ _REGISTERED = {
 
 def _state():
     return SimpleNamespace(
-        graphql_remote_sources={
-            "graphql-demo": {
-                "source_id": "graphql-demo",
-                "tables": [
-                    _INTROSPECTED,
-                    {"sql_name": "employees", "gql_type_name": "Employee", "columns": []},
-                ],
+        graphql_remote_sources=held_remote(
+            {
+                "graphql-demo": {
+                    "source_id": "graphql-demo",
+                    "tables": [
+                        _INTROSPECTED,
+                        {"sql_name": "employees", "gql_type_name": "Employee", "columns": []},
+                    ],
+                }
             }
-        },
+        ),
         org_id="default",
         federation_engine=SimpleNamespace(
             materialize_store_dsn=lambda: "sqlite:///x.db", cache_catalog=lambda: "cat"
@@ -211,7 +214,9 @@ async def test_the_landing_reads_a_registered_column_through_its_selection(monke
         "graphql-demo": {"url": "https://example.test/graphql", "tables": [_INTROSPECTED]}
     }
     (table,) = _build_registered_tables([_registry_row()])
-    load = make_graphql_remote_loader(gql_sources, max_rows=500, page_size=100)
+    load = make_graphql_remote_loader(
+        remote_state(graphql_remote_sources=gql_sources), max_rows=500, page_size=100
+    )
     source = SimpleNamespace(id="graphql-demo", type=SimpleNamespace(value="graphql_remote"))
     await load(source, table)
     assert "employee_id: employee { id }" in asked[0]

@@ -31,6 +31,7 @@ from provisa.core.models import Column, Table
 from provisa.cosmosdb.fetch import CosmosConnection, CosmosSourceInvalid, iter_query_batches
 from provisa.cosmosdb.table import CosmosTableRefused, check_table, plan
 from tests.helpers import engine_state
+from tests.bound_statements import held_remote
 
 _ENDPOINT = "https://acct.documents.azure.com:443/"
 
@@ -288,7 +289,7 @@ async def test_a_required_partition_key_left_out_is_refused_before_any_read():
     state = SimpleNamespace(
         hot_manager=None,
         api_endpoints={},
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         source_types={"cosmos": "cosmosdb"},
         replica_routes=ReplicaRoutes(),
         tables=[table],
@@ -316,7 +317,7 @@ async def test_a_parameterized_cosmos_table_with_a_ttl_of_its_own_is_landed():
     state = SimpleNamespace(
         hot_manager=None,
         api_endpoints={},
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         source_types={"cosmos": "cosmosdb"},
         replica_routes=ReplicaRoutes(),
         tables=[table],
@@ -355,7 +356,7 @@ async def test_a_parameterized_cosmos_table_with_no_ttl_of_its_own_is_read_per_s
     state = SimpleNamespace(
         hot_manager=None,
         api_endpoints={},
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         source_types={"cosmos": "cosmosdb"},
         replica_routes=ReplicaRoutes(),
         tables=[table],

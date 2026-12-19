@@ -32,6 +32,7 @@ from fastapi.responses import StreamingResponse
 from provisa.api.data.stream_end import ending_by_name, new_subscription_id
 from provisa.api.errors import ApiError
 from provisa.api.json_response import dumps_plain
+from provisa.api.org_runtime import sources_of
 from provisa.api.request_timeout import outlive_deadline
 from provisa.core import request_deadline
 from provisa.kafka.avro_registry import RegistrySettings, SchemaRegistry, SchemaRegistryRefusal
@@ -72,7 +73,7 @@ def _build_postgresql_config(state) -> dict:
 
 
 def _build_mongodb_config(state, source_id: str) -> dict:
-    source_pool = state.source_pools.get(source_id) if state.source_pools else None
+    source_pool = state.source_pools.of(sources_of(state)).get(source_id)
     return {"database": source_pool}
 
 
@@ -154,7 +155,9 @@ def _build_websocket_config(state, source_id: str) -> dict:  # REQ-338, REQ-341
 def _build_fallback_config(state, source_id: str, tbl_meta) -> dict:
     from provisa.subscriptions.polling_provider import SourcePoolRowSource
 
-    config: dict = {"row_source": SourcePoolRowSource(state.source_pools, source_id)}
+    config: dict = {
+        "row_source": SourcePoolRowSource(state.source_pools.of(sources_of(state)), source_id)
+    }
     if tbl_meta is not None:
         wc = getattr(tbl_meta, "watermark_column", None)
         if wc:

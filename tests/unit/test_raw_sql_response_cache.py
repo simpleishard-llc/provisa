@@ -698,7 +698,7 @@ def test_a_column_transform_plan_streams_its_rows_transformed_and_keeps_them(bou
         def columns(self, function, batch, names, *, schema):
             return [{"label": f"#{value}"} for value in batch[0]]
 
-    async def prepared(_state, _source_id):
+    async def prepared(_state, _source_id, _versions):
         return SimpleNamespace(manifest=None, workers=2, worker=lambda slot: _Worker())
 
     monkeypatch.setattr(columns_mod, "_prepared", prepared)

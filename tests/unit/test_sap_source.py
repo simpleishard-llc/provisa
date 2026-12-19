@@ -320,7 +320,7 @@ async def test_an_insert_fetches_a_csrf_token_and_sends_it_with_the_write(
     )
     before = len(gateway.requests)
     write = await writes.plan(state, 7, tree, None)
-    assert await writes.run(state, write, None) == 1
+    assert await writes.run(state, write, None, None) == 1
     fetch, post = gateway.requests[before:]
     assert fetch["method"] == "GET" and fetch["headers"].get("X-CSRF-Token") == "Fetch"
     assert fetch["options"].get("sap-client") == "100"
@@ -357,7 +357,7 @@ async def test_a_write_whose_token_expired_fetches_a_new_one_and_is_sent_again(
 
     monkeypatch.setattr(gateway, "_service_document", _expiring)
     before = len(gateway.requests)
-    assert await writes.run(state, write, None) == 1
+    assert await writes.run(state, write, None, None) == 1
     methods = [
         (r["method"], r["headers"].get("X-CSRF-Token") == "Fetch")
         for r in gateway.requests[before:]
@@ -382,7 +382,7 @@ async def test_an_update_and_a_delete_name_the_row_by_its_key(saving, monkeypatc
     )
     before = len(gateway.requests)
     # The key read answers the key and the SET value, as the pipeline's read of it would.
-    assert await writes.run(state, update, [("1", "TA")]) == 1
+    assert await writes.run(state, update, [("1", "TA")], None) == 1
     sent = gateway.requests[before:][-1]
     assert sent["method"] == "MERGE" and sent["path"].endswith("/A_SalesOrder('1')")
     assert json.loads(sent["body"]) == {"SalesOrderType": "TA"}
@@ -393,7 +393,7 @@ async def test_an_update_and_a_delete_name_the_row_by_its_key(saving, monkeypatc
     delete = await writes.plan(
         state, 7, parse_one("DELETE FROM A_SalesOrder WHERE SalesOrder = '2'"), None
     )
-    assert await writes.run(state, delete, [("2",)]) == 1
+    assert await writes.run(state, delete, [("2",)], None) == 1
     sent = gateway.requests[-1]
     assert sent["method"] == "DELETE" and sent["path"].endswith("/A_SalesOrder('2')")
     assert not any(r["SalesOrder"] == "2" for r in gateway.rows["A_SalesOrder"])
@@ -425,7 +425,7 @@ async def test_a_write_gateway_refuses_fails_with_its_own_error(saving, monkeypa
     tree = parse_one("INSERT INTO A_SalesOrder (SoldToParty) VALUES ('17100001')", read="postgres")
     write = await writes.plan(state, 7, tree, None)
     with pytest.raises(Exception, match="The key of A_SalesOrder is not given"):
-        await writes.run(state, write, None)
+        await writes.run(state, write, None, None)
 
 
 # -- SAP's other auth: basic, and OAuth client credentials -----------------------------------------

@@ -71,6 +71,57 @@ async def test_a_completed_replica_stays_readable_while_its_refresh_is_requested
     assert record.exists and record.build_state == "failed" and record.last_error == "boom"
 
 
+async def test_a_replica_whose_source_moved_as_it_was_built_is_built_again_whole(conn):
+    """REQ-1914: the build is recorded as failed, and what it is to be built from is asked anew
+    by the next one, though nothing a definition is made of changed."""
+    from provisa.federation import delta
+
+    now, retry = datetime.now(UTC), RetryPolicy(60, 3600)
+    await build_state.request_build(conn, KEY, build_state.REASON_MODEL)
+    await build_state.claim(conn, KEY, holder="h:1", retry=retry, now=now)
+    await build_state.record_completed(
+        conn,
+        KEY,
+        rows_copied=100,
+        method="stream_batches",
+        content_hash="abc",
+        store="store-a",
+        definition_hash="def",
+        built_columns=[["id", "bigint"]],
+        next_refresh_at=None,
+        now=now,
+        kept_for_good=False,
+    )
+    await build_state.record_delta_applied(conn, KEY, cursor=7)
+    await build_state.request_build(conn, KEY, build_state.REASON_REFRESH, now=now)
+    await build_state.claim(conn, KEY, holder="h:1", retry=retry, now=now)
+    # The model read with the change converges before the build has ended: nothing is asked.
+    assert not await build_state.request_build(conn, KEY, build_state.REASON_DEFINITION)
+    await build_state.distrust(conn, KEY, now=now)
+    await build_state.record_failed(conn, KEY, error="moved", now=now)
+    record = await build_state.read(conn, KEY)
+    assert (record.build_state, record.last_error) == ("failed", "moved")
+    assert record.exists_in("store-a") and record.built_columns
+    assert (record.definition_hash, record.content_hash) == (None, None)
+    reason = delta.delta_build_reason(
+        has_delta=True,
+        has_cursor=record.delta_cursor is not None,
+        reason=record.requested_reason,
+        definition_changed=False,
+        store_applies_delta=True,
+        rebuild_due=False,
+        has_key=True,
+    )
+    assert reason is not None
+    # It is made though nobody asks again, and at once when the convergence does.
+    later = now + timedelta(seconds=61)
+    assert await build_state.candidates(conn, now=now, limit=5, retry=retry) == []
+    assert await build_state.candidates(conn, now=later, limit=5, retry=retry) == [KEY]
+    assert await build_state.request_build(
+        conn, KEY, build_state.REASON_DEFINITION, unless_built=("store-a", "def")
+    )
+
+
 async def test_a_read_does_not_ask_again_inside_the_retry_interval(conn):
     failed_at = datetime.now(UTC)
     await build_state.request_build(conn, KEY, build_state.REASON_MODEL)

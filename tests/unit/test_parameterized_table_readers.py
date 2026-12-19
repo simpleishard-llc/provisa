@@ -28,6 +28,7 @@ import pytest
 
 from provisa.core.parameters import RequiresParameters, parameter_facts
 from provisa.profiler.run import PROFILE_ROLE
+from tests.bound_statements import held_remote
 
 PARAMETERIZED, ORDINARY = 1, 2
 REASON = "cannot be counted or profiled: it requires orderId"
@@ -151,7 +152,7 @@ def state(monkeypatch) -> SimpleNamespace:
         contexts={PROFILE_ROLE: ctx},
         view_context=ctx,
         tables=list(_REGISTERED.values()),
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         schema_build_cache={
             "column_types": {
                 tid: [

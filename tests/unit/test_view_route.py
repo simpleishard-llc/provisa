@@ -35,6 +35,7 @@ from provisa.mv.registry import MVRegistry
 from provisa.transpiler.bind_style import DOLLAR
 from provisa.transpiler.router import Route
 from tests.unit.test_buffered_auto_threshold import _decision, _Source
+from tests.bound_statements import handed
 
 pytestmark = pytest.mark.asyncio
 
@@ -90,8 +91,10 @@ def _state(*, kept: bool) -> SimpleNamespace:
     state.role_build_inputs = {"withdrawn_tables": []}
     state.source_dialects = {"pg": "postgres"}
     state.source_catalogs = {"pg": "pg"}
-    state.source_pools = SimpleNamespace(
-        source_ids=["pg"], bind_style=lambda _sid: DOLLAR, has=lambda sid: sid == "pg"
+    state.source_pools = handed(
+        SimpleNamespace(
+            source_ids=["pg"], bind_style=lambda _sid: DOLLAR, has=lambda sid: sid == "pg"
+        )
     )
     state.federation_engine = _Source(lambda sql, params: [])
     return state

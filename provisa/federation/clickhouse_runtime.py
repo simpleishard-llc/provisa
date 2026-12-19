@@ -54,9 +54,17 @@ from provisa.core.session_time_zone import clickhouse_spelling, told_as
 import sqlglot.expressions as exp
 from sqlglot.dialects.clickhouse import ClickHouse
 
-from provisa.federation.attach_connection import AttachedElsewhere, connection_mark, is_prods
+from provisa.federation.attach_connection import (
+    AttachedElsewhere,
+    connection_mark,
+    is_prods,
+    one_at_a_time,
+    refuse_moved_on,
+)
 from provisa.federation.clickhouse_quoting import bind_table, ch_ident, ch_lit
 from provisa.federation.clickhouse_store import drop_table_ddl, system_rows
+from provisa.federation.execution_auth import kept_write, write_held
+from provisa.federation.file_locks import ReadersWriterGate
 from provisa.federation.sql_nodes import insert_select, select_all
 from provisa.federation.sql_nodes import table as table_node
 from provisa.federation.land_guard import LandGuard
@@ -665,6 +673,9 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         self._made: dict[tuple[str, str], set[tuple[str, tuple[str, ...]]]] = {}
         # REQ-1914: the mark of the connection each of those was made of.
         self._marks: dict[tuple[str, str], str] = {}
+        # REQ-1895: no attach of this process moves while a governed write runs (write_held);
+        # another worker's waits for this one to record the move (``core.admitted_writes``).
+        self._attach_gate = ReadersWriterGate()
 
     # -- backend selection (REQ-912) -------------------------------------------
 
@@ -765,7 +776,17 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         route's SQL names it by on this catalog-incapable engine (``catalog_folded_into_schema``,
         REQ-1730), and a name carrying the source's org and environment (its catalog name,
         REQ-1266/1529), as every database the engine keeps for the source does.
+
+        REQ-1914: ClickHouse has no lock to offer, and what it made is found and replaced in
+        several statements: the workers take turns by a lock of their control plane, and whether
+        this one's connection is the source's still is asked inside it. Not while a governed
+        write of this process runs (``write_held``).
         """
+        with self._attach_gate.write(), one_at_a_time(source.catalog):
+            refuse_moved_on(source.id)
+            self._attach(source, columns)
+
+    def _attach(self, source: Any, columns: list[tuple[str, str]] | None) -> None:
         from provisa.compiler.naming import live_view_schema
         from provisa.federation.replica_guard import refuse_live_in_write_surface
 
@@ -870,24 +891,28 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
     def drop_source(self, source_id: str) -> None:
         """Drop what attach_source made for ``source_id``: a deleted source's, or one whose
         server is gone for good (REQ-2267: a dev-mode code source's sidecar stopped), so the next
-        attach mounts the source as it is then."""
-        with self._made_lock:
-            keys = [key for key in self._made if key[0] == source_id]
-        for key in keys:
-            self._drop_made(key)
+        attach mounts the source as it is then. Not while a governed write runs, and one worker
+        at a time in each catalog it was made under (``one_at_a_time``)."""
+        with self._attach_gate.write():
+            with self._made_lock:
+                keys = [key for key in self._made if key[0] == source_id]
+            for key in keys:
+                with one_at_a_time(key[1]):
+                    self._drop_made(key)
 
     def release_source(self, source_id: str, catalog: str) -> None:
         """REQ-1914: drop what attach_source made for ``source_id`` under ``catalog``, whose
         connection has changed -- unless another process has made it again since, of the new
-        connection."""
+        connection. Not while a governed write of this process runs (``write_held``)."""
         key = (source_id, catalog)
-        with self._made_lock:
-            made, mark = set(self._made.get(key, ())), self._marks.get(key)
-        mounted = [self._mark_held(kind, parts) for kind, parts in made if kind != "view"]
-        if any(held is not None and held != mark for held in mounted):
-            self._forget_made(key)
-            return
-        self._drop_made(key)
+        with self._attach_gate.write(), one_at_a_time(catalog):
+            with self._made_lock:
+                made, mark = set(self._made.get(key, ())), self._marks.get(key)
+            mounted = [self._mark_held(kind, parts) for kind, parts in made if kind != "view"]
+            if any(held is not None and held != mark for held in mounted):
+                self._forget_made(key)
+                return
+            self._drop_made(key)
 
     def _drop_made(self, key: tuple[str, str]) -> None:
         """Its views first, then its staged tables, then the databases its relational engine
@@ -1078,7 +1103,12 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         STREAM it.
 
         Built on the lazy ``query_arrow_stream`` terminal (``run_arrow_stream``) so the pgwire ENGINE
-        route stays memory-bounded — no full ``QueryResult`` materialization (REQ-1217, Defect 3)."""
+        route stays memory-bounded — no full ``QueryResult`` materialization (REQ-1217, Defect 3).
+        A governed write is read whole, inside its hold (``write_held``)."""
+        ask = kept_write()
+        if ask is not None:
+            with write_held(self._attach_gate, ask):
+                return self._whole(*self._driven(statement))
         schema, batches = self.run_arrow_stream(statement)
         return stream_rows_from_arrow(
             *bytes_stream(schema, batches),
@@ -1096,21 +1126,35 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
 
     async def run(self, statement: BoundStatement) -> QueryResult:
         sql, params = self._driven(statement)
-        return await run_async_materialized(self._whole, sql, params)
+        ask = kept_write()  # on the request's own context: the executor thread has another
+
+        def _held(sql: str, params: dict | None) -> ResultStream:
+            # REQ-1895: a governed write is asked again once it has its turn on the executor.
+            with write_held(self._attach_gate, ask):
+                return self._whole(sql, params)
+
+        return await run_async_materialized(_held, sql, params)
 
     def run_arrow(self, statement: BoundStatement) -> pa.Table:
         """Execute a ClickHouse-dialect statement and return a native Arrow table — the ENGINE
         ARROW terminal the Flight server calls (REQ-986). Mirrors run_sync but keeps results
         columnar end-to-end; its values go as typed server-side parameters
         (:data:`TYPED_PARAMETERS`), by name."""
-        return self._backend.query_arrow(*self._driven(statement))
+        with write_held(self._attach_gate, kept_write()):
+            return self._backend.query_arrow(*self._driven(statement))
 
     def run_arrow_stream(
         self, statement: BoundStatement
     ) -> tuple[pa.Schema, Iterator[pa.RecordBatch]]:
         """Execute a ClickHouse-dialect statement and return ``(schema, lazy RecordBatch
-        iterator)`` — the ENGINE ARROW_STREAM terminal for the Flight server (REQ-986)."""
-        return self._backend.query_arrow_stream(*self._driven(statement))
+        iterator)`` — the ENGINE ARROW_STREAM terminal for the Flight server (REQ-986). A
+        governed write is read whole, inside its hold (``write_held``)."""
+        ask = kept_write()
+        if ask is None:
+            return self._backend.query_arrow_stream(*self._driven(statement))
+        with write_held(self._attach_gate, ask):
+            table = self._backend.query_arrow(*self._driven(statement))
+        return table.schema, iter(table.to_batches())
 
     @property
     def connection(self):
@@ -1230,8 +1274,12 @@ def driver_errors() -> tuple[tuple[type[BaseException], ...], tuple[type[BaseExc
 
 def attach_errors() -> tuple[type[BaseException], ...]:
     """What an attach this engine could not make raises (``NativeEngineBackend._attach_errors``):
-    the error of each of the three ways it is reached."""
+    the error of each of the three ways it is reached, and of the control plane whose lock the
+    workers take turns by (``attach_connection.one_at_a_time``)."""
     from clickhouse_connect.driver.exceptions import ClickHouseError
     from clickhouse_driver.errors import Error
+    from sqlalchemy.exc import DBAPIError
 
-    return ClickHouseError, Error, ChdbRefused
+    from provisa.core.database import AdvisoryLockTimeout, PoolBusy
+
+    return ClickHouseError, Error, ChdbRefused, DBAPIError, AdvisoryLockTimeout, PoolBusy

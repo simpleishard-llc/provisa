@@ -30,12 +30,16 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from typing import Any
+from copy import copy
+from typing import TYPE_CHECKING, Any
 
 from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import TREE, BoundStatement
-from provisa.executor.drivers.base import DirectDriver
+from provisa.executor.drivers.base import RegistryDriver
 from provisa.executor.result import QueryResult
+
+if TYPE_CHECKING:
+    from provisa.executor.pool import SourceVersions
 
 #: The dialect the router gives a code source: its statement is DuckDB's, run over the rows.
 DIALECT = "duckdb"
@@ -83,7 +87,7 @@ def parameters(state: Any, table_ids: Any, tree: Any) -> set[str]:
     }
 
 
-class CodeDriver(DirectDriver):  # REQ-2100
+class CodeDriver(RegistryDriver):  # REQ-2100
     """A code source's DIRECT driver: its tables' functions called, the statement applied to
     their rows."""
 
@@ -93,6 +97,12 @@ class CodeDriver(DirectDriver):  # REQ-2100
 
     def __init__(self) -> None:
         self._source_id: str | None = None
+        self._versions: SourceVersions | None = None
+
+    def reading_as(self, versions: SourceVersions | None) -> CodeDriver:
+        reading = copy(self)
+        reading._versions = versions
+        return reading
 
     def bind_source(self, source_id: str) -> None:
         self._source_id = source_id
@@ -121,7 +131,7 @@ class CodeDriver(DirectDriver):  # REQ-2100
 
         assert self._source_id is not None  # bound when the pool was built (SourcePool.add)
         tree, values = statement.read_tree(self.bind_style)
-        answer = await read(state, self._source_id, with_values(tree, values or []))
+        answer = await read(state, self._source_id, with_values(tree, values or []), self._versions)
         columns = [c.to_pylist() for c in answer.columns]
         return QueryResult(rows=list(zip(*columns)), column_names=answer.column_names)
 
@@ -148,23 +158,23 @@ def with_values(tree: Any, values: list[object]) -> Any:  # object-ok: the bound
     return written
 
 
-async def read(state: Any, source_id: str, tree: Any) -> Any:
+async def read(state: Any, source_id: str, tree: Any, versions: SourceVersions | None) -> Any:
     """The statement ``tree`` -- a SQLGlot statement over tables of the code source
     ``source_id``, read and never changed (REQ-913) -- answered from their functions' rows, each
     called with the arguments the statement gives it, the rest applied by DuckDB. An Arrow
-    table."""
+    table. ``versions``: the sources as the statement was compiled under them, which the source's
+    row as it is now must be of (REQ-1914)."""
     from sqlglot import exp
 
     from provisa.codehost import residual
     from provisa.codesource.source import context_for, prepare
     from provisa.codesource.worker import duckdb_bounds
     from provisa.core.org_files import data_dir
-    from provisa.federation.registry_view import registered_sources
+    from provisa.federation.registry_view import registered_source
 
-    found = [s for s in await registered_sources(state) if s.id == source_id]
-    if not found:
+    source = await registered_source(state, source_id, versions)
+    if source is None:
         raise ValueError(f"source {source_id!r} is not registered")
-    source = found[0]
     named = {t.name for t in tree.find_all(exp.Table)}
     tables = [
         t

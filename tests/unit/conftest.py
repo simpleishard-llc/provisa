@@ -47,6 +47,7 @@ from tests.stand_in_state import pytest_runtest_teardown  # noqa: F401
 
 
 import sys  # noqa: E402
+from contextlib import nullcontext  # noqa: E402
 
 import pytest  # noqa: E402
 
@@ -184,6 +185,7 @@ def model_builds(monkeypatch, rebuild_recorder):
                     },
                     read={k: stamps[k] for k in (config_stamp.MODEL, config_stamp.BUILD)},
                 )
+        runtime.publish_model()  # what is set from here on is the model in force's
         runtime.model_stamp = stamps[config_stamp.MODEL]
         runtime.build_stamp = stamps[config_stamp.BUILD]
         after = build_after_answer.Pass(
@@ -219,6 +221,11 @@ def pytest_configure(config: pytest.Config) -> None:
         "markers",
         "unbound: run with no org bound -- for the entrypoints that bind one themselves and for "
         "the refusal of work bound to none (REQ-1266)",
+    )
+    config.addinivalue_line(
+        "markers",
+        "source_watch: watch the control plane for changed sources as a worker does "
+        "(provisa.core.source_watch), not as the only one of its control plane",
     )
     config.addinivalue_line(
         "markers",
@@ -342,6 +349,70 @@ def _redactor_forgets_what_a_test_resolved():
     before = redaction._state
     yield
     redaction._state = before
+
+
+@pytest.fixture(autouse=True)
+def _a_worker_forgets_the_source_versions_of_a_tests_control_plane():
+    """REQ-1914: a source's version on this worker only rises, as its control plane's does. Each
+    test has a control plane of its own and they share the process's runtimes, so a source saved
+    in one test would stay ahead of the model of every later one. A test's are forgotten when it
+    ends."""
+
+    def _runtimes() -> list:
+        app = sys.modules.get("provisa.api.app")
+        return [] if app is None else list(app.state.org_registry._runtimes.values())
+
+    before = {id(rt): (rt.source_versions_now, rt.sources_watch) for rt in _runtimes()}
+    yield
+    for rt in _runtimes():
+        rt.source_versions_now, rt.sources_watch = before.get(id(rt), ({}, None))
+
+
+@pytest.fixture(autouse=True)
+def _the_one_worker_of_its_control_plane(request):
+    """REQ-1914: a worker watches its control plane for the sources another one moves, on a thread
+    of its own (``core.source_watch``). A unit test's control plane has one worker, or is no
+    database: here every change is known as this worker makes it.
+    ``@pytest.mark.source_watch`` watches for real."""
+    if request.node.get_closest_marker("source_watch") is not None:
+        from provisa.core import source_watch
+
+        yield
+        source_watch.stop()
+        return
+
+    class _Alone:
+        def __init__(self) -> None:
+            self.readers: list = []
+
+        def of(self, reader, _db) -> "_Alone":
+            if not any(r is reader for r in self.readers):
+                self.readers.append(reader)
+            return self
+
+        def raise_versions(self, versions) -> None:
+            for reader in self.readers:
+                reader.raise_source_versions(versions)
+
+        def in_force(self) -> bool:
+            return True
+
+        def retire(self, _reader) -> None:
+            return None
+
+        async def until_known(self, _version) -> None:
+            return None
+
+        async def stored_versions(self, _known) -> dict:
+            return {}
+
+        def one_at_a_time(self, _name):
+            return nullcontext()
+
+    patcher = pytest.MonkeyPatch()
+    patcher.setattr("provisa.core.source_watch.watch", _Alone().of)
+    yield
+    patcher.undo()
 
 
 @pytest.fixture(autouse=True)

@@ -1640,9 +1640,9 @@ async def graphql_client(docker_postgres):
     pool = _Database(_tenant_engine, name="org", search_path=f"org_{org_id}")
     from unittest.mock import AsyncMock, MagicMock
 
-    from provisa.executor.pool import SourcePool
+    from tests.bound_statements import mock_pool
 
-    _sp = MagicMock(spec=SourcePool)
+    _sp = mock_pool()
     _sp.has.return_value = False
     _sp.get.side_effect = KeyError
     _sp.dialect_for.return_value = None
@@ -1685,10 +1685,10 @@ def test_client(docker_postgres):  # pyright: ignore[reportUnusedParameter]
 
     import provisa.api.app as app_mod
     from provisa.api.app import create_app
-    from provisa.executor.pool import SourcePool
+    from tests.bound_statements import mock_pool
     from starlette.testclient import TestClient
 
-    _sp = MagicMock(spec=SourcePool)
+    _sp = mock_pool()
     _sp.has.return_value = False
     _sp.get.side_effect = KeyError
     _sp.dialect_for.return_value = None
