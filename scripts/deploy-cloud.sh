@@ -118,9 +118,9 @@ TARGET="${1:-}"
 # The tag a release deploys (release <tag>).
 RELEASE_TAG="${2:-}"
 case "$TARGET" in
-  ui|api|cfg|all|reset|patch|sandbox|sandbox-reset|verify-demos|release-rollback|release-finish) ;;
+  ui|api|cfg|all|reset|patch|sandbox|sandbox-reset|verify-demos|commerce|release-rollback|release-finish) ;;
   release) [ -n "$RELEASE_TAG" ] || { echo "usage: $(basename "$0") release <tag, e.g. v0.1.0-alpha.519>" >&2; exit 2; } ;;
-  *) echo "usage: $(basename "$0") {ui|api|cfg|all|reset|patch|sandbox|sandbox-reset|verify-demos|release <tag>|release-rollback|release-finish}" >&2; exit 2 ;;
+  *) echo "usage: $(basename "$0") {ui|api|cfg|all|reset|patch|sandbox|sandbox-reset|verify-demos|commerce|release <tag>|release-rollback|release-finish}" >&2; exit 2 ;;
 esac
 
 # Runs one local build command in the machine-wide slot (heavy.sh), which every local build, test and
@@ -313,6 +313,16 @@ restart() {
   echo "== restarting"
   ssh_node "${switch}sudo docker restart $containers"
   drop_previous_tree
+}
+
+# REQ-2424: the commerce arm's recreate, made only when push_commerce_replace wrote a value: an arm
+# that found every value in place changes nothing on the node.
+commerce_recreate() {
+  if [ -z "$RECREATE" ]; then
+    echo "== commerce: no value changed; nothing recreated"
+    return 0
+  fi
+  restart
 }
 
 # The remote command that puts the next tree, and the overlay push_overlay staged with it, in the
@@ -1856,7 +1866,8 @@ STATE_ROOT="${DEPLOY_STATE_ROOT:-$HOME/.provisa-agent/deploy-cloud}"
 RESUME_CHECKS="sandbox_on_own_vm preflight_sandbox_ai preflight_engine plan_commerce_env \
 stage_commerce_compose preflight_commerce preflight_inputs preflight_plugin preflight_sandbox_tier \
 preflight_release stage_tree_builds"
-RESUME_STEPS="build_ui build_api build_deps build_cfg push_commerce_env push_engine_env seed_overlay \
+RESUME_STEPS="build_ui build_api build_deps build_cfg push_commerce_env push_commerce_replace commerce_recreate \
+push_engine_env seed_overlay \
 push_ui push_api push_plugin_tree push_cfg push_deps clear_dead_engine_files push_store_env push_app \
 push_sandbox_route_env push_cp_compose push_unit_restart push_mail_env push_askamerica_env push_obs \
 push_obs_config push_demo push_demo_stores push_overlay push_control_db reset_state restart \
@@ -2560,7 +2571,7 @@ release_rollback() {
 # to it (deploy_sandbox_vm: api, cfg, all, patch, sandbox, sandbox-reset) or walks its demos (verify-demos),
 # woken and held until exit.
 case "$TARGET" in
-  ui | reset) wake_and_hold "$NODE" ;;
+  ui | reset | commerce) wake_and_hold "$NODE" ;;
   api | cfg | all | patch | sandbox | sandbox-reset | verify-demos)
     if sandbox_on_own_vm; then wake_and_hold "$NODE" "$SANDBOX_NODE"; else wake_and_hold "$NODE"; fi ;;
 esac
@@ -2608,6 +2619,11 @@ case "$TARGET" in
     # verify_demo is skipped, not weakened: it asserts zero accounts, which is a statement
     # about the reset, and 'patch' exists precisely to keep the accounts that are there.
     { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; plan_commerce_env; stage_commerce_compose rendered; preflight_commerce; preflight_inputs; preflight_release; build_ui; build_api; build_deps; build_cfg; push_commerce_env; push_engine_env; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+  commerce)
+    # REQ-2424: the node's STRIPE_ values brought to the deployment's .env (a Stripe account move),
+    # nothing else: each differing value replaced, the stack recreated only if one was, then the
+    # running container's settings and the commercial seam checked. Any failure stops the run.
+    push_commerce_replace; commerce_recreate; verify_api; stage_commerce_compose running; preflight_commerce; verify_commerce ;;
   verify-demos)
     # No build, push or restart: the cloud as it is now, its demos walked as a deploy's last step
     # walks them (verify_sandbox_demos), each failed demo named.
