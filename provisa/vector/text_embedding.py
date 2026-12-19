@@ -46,7 +46,7 @@ from array import array
 from collections.abc import AsyncIterator, Iterable, Sequence
 from dataclasses import dataclass
 from itertools import accumulate
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Protocol
 
 from sqlglot import exp
@@ -275,13 +275,22 @@ def _vector(vector: Sequence[float]) -> exp.Cast:
     )
 
 
+def _offsets(lengths: Iterable[int]) -> pa.Buffer:
+    """The int32 offsets of values of ``lengths`` laid end to end, as a buffer."""
+    import pyarrow as pa
+
+    return pa.py_buffer(array("i", accumulate(lengths, initial=0)))
+
+
 def _vector_column(made: Sequence[tuple[str, str, list[float]]]) -> pa.Array:
     """The vectors of ``made`` as one Arrow column. Each is packed on its own: Arrow reads a whole
     batch's lists in one call that lets no other thread run, the event loop's included."""
     import pyarrow as pa
 
     packed = [array("f", vector) for _, _, vector in made]
-    offsets = pa.array(list(accumulate((len(p) for p in packed), initial=0)), pa.int32())
+    offsets = pa.Array.from_buffers(
+        pa.int32(), len(packed) + 1, [None, _offsets(len(p) for p in packed)]
+    )
     numbers = b"".join(packed)
     values = pa.Array.from_buffers(
         pa.float32(), len(numbers) // array("f").itemsize, [None, pa.py_buffer(numbers)]
@@ -289,18 +298,34 @@ def _vector_column(made: Sequence[tuple[str, str, list[float]]]) -> pa.Array:
     return pa.ListArray.from_arrays(offsets, values)
 
 
-def _batch(made: Sequence[tuple[str, str, list[float]]], model_id: str, now: str) -> pa.RecordBatch:
-    """``made``, the vectors ``model_id`` made at ``now``, as the companion's columns."""
+def _text_column(texts: Sequence[str]) -> pa.Array:
+    """``texts`` as one Arrow string column, built from its buffers."""
     import pyarrow as pa
 
-    stamp = datetime.fromisoformat(now)
+    encoded = [text.encode() for text in texts]
+    return pa.StringArray.from_buffers(
+        len(encoded), _offsets(len(e) for e in encoded), pa.py_buffer(b"".join(encoded))
+    )
+
+
+def _batch(made: Sequence[tuple[str, str, list[float]]], model_id: str, now: str) -> pa.RecordBatch:
+    """``made``, the vectors ``model_id`` made at ``now``, as the companion's columns.
+
+    Every column is built from its buffers, never converted from Python objects: Arrow's first
+    conversion in a process imports pandas, and an import holds the interpreter, the event loop's
+    thread included, for as long as it takes (REQ-2282: the loop answers while a batch is stored).
+    """
+    import pyarrow as pa
+
+    stamp = (datetime.fromisoformat(now) - datetime(1970, 1, 1)) // timedelta(microseconds=1)
+    stamps = pa.py_buffer(array("q", [stamp]) * len(made))
     return pa.RecordBatch.from_arrays(
         [
-            pa.array([k for k, _, _ in made], pa.string()),
+            _text_column([k for k, _, _ in made]),
             _vector_column(made),
-            pa.array([h for _, h, _ in made], pa.string()),
-            pa.array([model_id] * len(made), pa.string()),
-            pa.array([stamp] * len(made), pa.timestamp("us")),
+            _text_column([h for _, h, _ in made]),
+            _text_column([model_id] * len(made)),
+            pa.Array.from_buffers(pa.timestamp("us"), len(made), [None, stamps]),
         ],
         names=[name for name, _ in COMPANION_IR],
     )
