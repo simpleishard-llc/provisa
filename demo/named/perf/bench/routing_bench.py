@@ -70,6 +70,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import lzma
 import math
 import multiprocessing
 import os
@@ -1140,6 +1141,13 @@ def run_all(args: argparse.Namespace) -> int:
     return 0
 
 
+def read_result(path: Path) -> dict[str, Any]:
+    """A run's JSON, or the ``.json.xz`` a results page keeps."""
+    if path.suffix == ".xz":
+        return json.loads(lzma.decompress(path.read_bytes()))
+    return json.loads(path.read_text())
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1165,7 +1173,7 @@ def main() -> int:
     args = parser.parse_args()
     if args.command == "run":
         return run_all(args)
-    result = json.loads(args.result.read_text())
+    result = read_result(args.result)
     print("\n".join(tables(result)))
     if args.chart:
         args.chart.write_text(json.dumps(chart(result), indent=1) + "\n")
