@@ -361,6 +361,49 @@ def test_a_cancel_ends_the_worker_of_a_check_that_never_reads(held_org):
     assert time.monotonic() - started < 5.0
 
 
+def test_a_cancel_ends_the_worker_even_when_its_release_is_slow(held_org, monkeypatch):
+    """The deadline raises again every ``_RAISE_AGAIN_S`` until its scope ends: a thread held up
+    on its way from the cancel to the kill (a loaded machine) takes that second raise. The kill is
+    the first thing the release does, inside the thread's shield, so the second raise cannot cut
+    it short."""
+    import contextlib
+    import time
+
+    from provisa.codesource import worker as worker_mod
+    from provisa.core import request_deadline
+    from provisa.mv import preflight_confined
+
+    class _SlowSpan:
+        """A span whose last attribute takes longer to set than the deadline waits to raise again."""
+
+        def set_attribute(self, key: str, value: object) -> None:
+            if key == "codesource.batches":
+                time.sleep(request_deadline._RAISE_AGAIN_S * 3)
+
+    @contextlib.contextmanager
+    def slow_stage(tracer: object, name: str):
+        yield _SlowSpan()
+
+    monkeypatch.setattr(worker_mod, "stage", slow_stage)
+    process = preflight_confined.worker("acme", "a test")._process
+    assert process is not None
+    with pytest.raises(TimeoutError):
+        with request_deadline.within(0.5):
+            preflight_confined._ask(
+                "acme",
+                _SPINS,
+                preflight_confined._ctx_fields(_ctx()),
+                {"orders": _ROWS},
+                "table orders",
+                (),
+                preflight_confined.CODE,
+            )
+    until = time.monotonic() + 5.0
+    while process.poll() is None and time.monotonic() < until:
+        time.sleep(0.02)
+    assert process.poll() is not None, "the check runs on in its worker after the cancel"
+
+
 @pytest.mark.asyncio
 async def test_after_a_cancel_the_next_check_runs_in_a_new_worker(held_org):
     from provisa.core import request_deadline
