@@ -83,7 +83,9 @@ resource "google_compute_firewall" "protocols" {
     ports    = local.protocol_ports
   }
 
-  source_ranges = var.client_cidrs
+  # Public: cloud.provisa.dev and its demos are for anyone (maintainer 2026-12-19). Admin access
+  # (ssh, the front door's status port) has rules of its own.
+  source_ranges = var.public_cidrs
   target_tags   = ["provisa-saas-node"]
 }
 
@@ -130,6 +132,11 @@ resource "google_compute_firewall" "control_db_from_pods" {
   target_tags   = ["provisa-saas-node"]
 }
 
+locals {
+  # Google's published source range for IAP TCP forwarding.
+  iap_tcp_forwarding_cidr = "35.235.240.0/20"
+}
+
 resource "google_compute_firewall" "ssh" {
   count   = var.ssh_public_key != "" && var.admin_cidr != "" ? 1 : 0
   name    = "provisa-saas-allow-ssh"
@@ -140,7 +147,8 @@ resource "google_compute_firewall" "ssh" {
     ports    = ["22"]
   }
 
-  source_ranges = [var.admin_cidr]
+  # IAP TCP forwarding (gcloud compute ssh --tunnel-through-iap) and the admin's own address.
+  source_ranges = [local.iap_tcp_forwarding_cidr, var.admin_cidr]
   target_tags   = ["provisa-saas-node"]
 }
 
@@ -738,7 +746,9 @@ resource "google_compute_firewall" "front_door_status" {
     ports    = [tostring(var.front_door_status_port)]
   }
 
-  source_ranges = var.client_cidrs
+  # The admin, and the Stripe Worker (workers/stripe-hooks), whose requests leave from
+  # Cloudflare's ranges. The port is the bearer-token wake/verify API, never public.
+  source_ranges = concat(compact([var.admin_cidr]), var.cloudflare_cidrs)
   target_tags   = ["provisa-saas-node"]
 }
 
@@ -804,11 +814,10 @@ locals {
       }
     }
     idle_stop_minutes = var.idle_stop_minutes
-    # Whose traffic counts as use. An unsolicited connection from the internet reaches the
-    # splice like any other and reset the idle clock there, so the reaper almost never fired
-    # and the coordinator billed as a 24/7 VM. Scoping activity to the same CIDRs the firewall
-    # admits means a port scan can neither wake the box nor keep it up.
-    activity_cidrs     = var.client_cidrs
+    # Whose traffic wakes the coordinator and counts as use: the same CIDRs the protocols rule
+    # admits, so every visitor the firewall lets in is woken for and kept up for. Public by
+    # default; what bounds the bill is the cost guard's daily hours (cost_guard_config), not this.
+    activity_cidrs     = var.public_cidrs
     boot_grace_seconds = var.front_door_boot_grace_minutes * 60
     status_port        = var.front_door_status_port
     status_token       = random_password.front_door_token.result

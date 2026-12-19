@@ -132,14 +132,27 @@ if program == "pg_restore":
     save()
     sys.exit(0)
 assert program == "psql", program
+restored = db in side["restored"] or side.get("is_source")
+tables = [line.split("\t") for line in side["rows"].splitlines()] if restored else []
 if "-f" in rest:
-    side["globals"] = open(local(opt("-f"))).read()
-    save()
+    script = open(local(opt("-f"))).read()
+    if "count(*)" not in script:
+        side["globals"] = script
+        save()
+        sys.exit(0)
+    # A count script: one statement per line, each its own transaction (autocommit), so each
+    # locks one table.
+    counts = dict(tables)
+    for statement in script.splitlines():
+        name = statement.split("'")[1]
+        assert statement == f"SELECT '{name}', count(*) FROM {name};", statement
+        print(f"{name}\t{counts[name]}")
     sys.exit(0)
 sql = opt("-c")
-restored = db in side["restored"] or side.get("is_source")
 if sql == "SELECT 1":
     print(1)
+elif "pg_database_size" in sql:
+    print(side.get("kib", 1))
 elif "FROM pg_database WHERE NOT datistemplate" in sql:
     print("\n".join(side["dbs"]))
 elif "FROM pg_database WHERE datname =" in sql:
@@ -158,7 +171,17 @@ elif "FROM pg_roles" in sql:
 elif "pg_stat_activity" in sql:
     print(side.get("clients", 0))
 elif "query_to_xml" in sql:
+    # One statement counting every table holds a lock on each at once.
+    if len(tables) > side.get("lock_slots", len(tables)):
+        print("ERROR:  out of shared memory", file=sys.stderr)
+        print("HINT:  You might need to increase max_locks_per_transaction.", file=sys.stderr)
+        sys.exit(1)
     sys.stdout.write(side["rows"] if restored else "")
+elif "format('SELECT %L, count(*) FROM %I.%I;'" in sql:
+    for name, _ in tables:
+        print(f"SELECT '{name}', count(*) FROM {name};")
+elif "current_setting('max_connections')" in sql:
+    print(f"{side.get('max_connections', 2000)}\t{side.get('max_locks', 64)}")
 elif "GROUP BY 1, 2" in sql:
     sys.stdout.write(_INV if restored else "")
 elif "SELECT count(*) FROM pg_class" in sql:
@@ -342,11 +365,50 @@ def test_the_target_is_control_dbs_image_on_the_new_disk_on_loopback(tmp_path):
         "listen_addresses=127.0.0.1",
         "-c",
         "port=55432",
+        "-c",
+        "max_connections=2000",
+        "-c",
+        "max_locks_per_transaction=64",
     ]
     # Its sign-in comes by file, as control-db's own does.
     assert not [c for c in calls if "s3cret" in json.dumps(c)]
     assert not (tmp_path / "move" / "target.env").exists()
     assert f"target: answering on {_DST}" in done.stdout
+
+
+def test_the_targets_lock_table_is_control_dbs_not_postgres_defaults(tmp_path):
+    """PostgreSQL's defaults (100 connections x 64 locks) ran out on 6,510 tables; the target takes
+    control-db's own max_connections and max_locks_per_transaction."""
+    state = _state(src={"max_connections": 1440, "max_locks": 256})
+    done, calls = _run_remote(tmp_path, "target-up", state)
+    assert done.returncode == 0, done.stderr
+    run = next(c for c in calls if c[:2] == ["docker", "run"])
+    assert run[-4:] == ["-c", "max_connections=1440", "-c", "max_locks_per_transaction=256"]
+
+
+def test_a_disk_without_room_for_the_databases_is_refused_naming_what_is_set_aside(tmp_path):
+    """The disk the 519 move left holds that move's partial data, set aside by abandon: a disk too
+    full for control-db's databases is refused before the target starts, naming it."""
+    node = _Node(tmp_path)
+    aside = node.new.parent / "pgdata.failed-20261219T170000Z"
+    aside.mkdir()
+    done, calls = _run_remote(tmp_path, "target-up", _state(src={"kib": 10**15}), node)
+    assert done.returncode != 0
+    assert "KiB free; control-db's databases take 1000000000000000 KiB" in done.stderr
+    assert str(aside) in done.stderr
+    assert not [c for c in calls if c[:2] == ["docker", "run"]]
+    assert not node.new.exists()
+
+
+def test_check_accepts_the_disk_an_earlier_failed_move_left(tmp_path):
+    """The 519 move made, attached, mounted and filled the disk, then failed and set its data
+    aside: the next check passes on that disk."""
+    node = _Node(tmp_path)
+    aside = node.new.parent / "pgdata.failed-20261219T170000Z"
+    aside.mkdir()
+    (aside / "PG_VERSION").write_text("16\n")
+    done, _ = _run_remote(tmp_path, "check", _state(), node)
+    assert done.returncode == 0, done.stderr
 
 
 def test_a_target_that_never_answers_fails_with_its_log(tmp_path):
@@ -399,6 +461,29 @@ def test_copy_moves_roles_then_every_database_and_reads_back_equal(tmp_path):
     assert "provisa: 3 tables, row counts equal" in done.stdout
 
 
+def test_row_counts_never_lock_every_table_in_one_statement(tmp_path):
+    """The 519 move's read-back counted every table of every org schema in one statement, which
+    locks them all at once: out of shared memory on the target. Each table is counted in its own
+    statement, so the lock table never holds more than one table's."""
+    state = _state(src={"lock_slots": 1}, dst={"lock_slots": 1})
+    done, calls = _run_remote(tmp_path, "copy", state)
+    assert done.returncode == 0, done.stderr
+    assert "out of shared memory" not in done.stderr
+    assert "provisa: 3 tables, row counts equal" in done.stdout
+    for side in ("src", "dst"):
+        script = (tmp_path / "move" / f"provisa.counts.{side}.sql").read_text().splitlines()
+        assert sorted(script) == [
+            "SELECT 'org_root.user_role_assignments', count(*) FROM org_root.user_role_assignments;",
+            "SELECT 'public.orgs', count(*) FROM public.orgs;",
+            "SELECT 'public.user_profiles', count(*) FROM public.user_profiles;",
+        ]
+    # Run as a script of separate statements, never in one transaction.
+    scripts = [c for c in _psql(calls) if "-f" in c and c[c.index("-f") + 1].endswith(".sql")]
+    counted = [c for c in scripts if ".counts." in c[c.index("-f") + 1]]
+    assert len(counted) == 2
+    assert not [c for c in counted if "-1" in c or "--single-transaction" in c]
+
+
 def test_copy_refuses_a_target_that_already_holds_relations(tmp_path):
     done, calls = _run_remote(tmp_path, "copy", _state(dst={"relations": {"provisa": 5}}))
     assert done.returncode != 0
@@ -416,7 +501,7 @@ def test_a_failed_restore_stops_before_the_comparison(tmp_path):
     done, calls = _run_remote(tmp_path, "copy", _state(fail_restore=True))
     assert done.returncode != 0
     assert "row counts equal" not in done.stdout
-    assert not [c for c in _psql(calls) if "query_to_xml" in c[-1]]
+    assert not [c for c in _psql(calls) if "count(*) FROM %I.%I" in c[-1]]
 
 
 def test_a_row_count_that_differs_after_the_restore_fails_the_move(tmp_path):
@@ -476,6 +561,9 @@ _DRIVER_FUNCTIONS = (
     "require_control_db_data",
     "kept_compose",
     "wake",
+    "lock_settings",
+    "require_lock_settings",
+    "do_disk",
     "do_move",
     "do_rollback",
 )
@@ -488,6 +576,8 @@ def _run_move(
     users: str = "https://www.googleapis.com/compute/v1/projects/p/zones/z/instances/provisa-saas-coordinator",
     kept: str = "no",
     data_after: str = _NEW,
+    locks_after: str = "2000\\t64",
+    tf_fails: bool = False,
 ) -> tuple[subprocess.CompletedProcess, list[str]]:
     """``entry`` run with gcloud and ssh stubbed: the disk's users are ``users``, the pre-move
     compose is kept on the node or not (``kept``), and control-db, once recreated, runs on
@@ -506,6 +596,7 @@ NODE=provisa-saas-coordinator COORDINATOR=provisa-saas-coordinator SANDBOX_NODE=
 {_assignment(lib, "CONTROL_DB_YML")}
 {_assignment(lib, "CONTROL_DB_DATA")}
 {_assignment(lib, "CONTROL_DB_DISK")}
+{_assignment(lib, "CONTROL_DB_DEVICE")}
 {_assignment(text, "OLD_DATA")}
 {_assignment(text, "MOVED_EXT_DIR")}
 {_assignment(text, "KEPT_COMPOSE")}
@@ -528,6 +619,13 @@ gce_zonal() {{ say "gce $*"; echo "{users}"; }}
 on_coordinator() {{
   say "remote $1 $2 $3"
   [ "$1" != "{fail_phase}" ] || {{ echo "remote $1 failed" >&2; return 1; }}
+  if [ "$1" = locks ]; then
+    if [ "$DATA" = {_NEW} ]; then printf '{locks_after}\\n'; else printf '2000\\t64\\n'; fi
+  fi
+}}
+tf_apply() {{
+  say "tf_apply $*"
+  [ -z "{"yes" if tf_fails else ""}" ] || {{ echo "terraform: plan failed:" >&2; exit 1; }}
 }}
 scp_node() {{
   say "scp $NODE: $1 $2"
@@ -543,6 +641,7 @@ ssh_node() {{
   esac
 }}
 {_function(lib, "render_control_db_compose")}
+{_function(lib, "disk_user")}
 {functions}
 trap on_exit EXIT
 {entry}
@@ -574,6 +673,8 @@ def test_the_move_checks_stops_copies_switches_then_starts(tmp_path):
         _at(lines, f"remote copy {_SRC} {_DST}"),
         _at(lines, f"remote target-down {_SRC} {_DST}"),
         _at(lines, "sudo cp /tmp/docker-compose.control-db.yml"),
+        _at(lines, "docker inspect"),
+        len(lines) - 1 - lines[::-1].index(f"remote locks {_SRC} {_DST}"),
         _at(lines, "ssh provisa-saas-coordinator: sudo systemctl start provisa"),
         _at(lines, "ssh provisa-saas-sandbox: sudo systemctl start provisa"),
         _at(lines, "verify"),
@@ -590,6 +691,70 @@ def test_the_move_checks_stops_copies_switches_then_starts(tmp_path):
     # Recreated on the disk before the stack starts.
     recreates = [i for i, line in enumerate(lines) if "recreate control-db" in line]
     assert len(recreates) == 2 and recreates[1] > order[12], lines
+    # control-db's lock table is read before the stack stops, and again on the disk.
+    locks = [i for i, line in enumerate(lines) if line.startswith("remote locks")]
+    assert len(locks) == 2 and locks[0] < order[3], lines
+    assert "max_connections, max_locks_per_transaction = 2000, 64" in done.stdout
+
+
+def test_a_control_db_on_the_disk_with_a_smaller_lock_table_is_refused_before_the_stack_starts(
+    tmp_path,
+):
+    done, lines = _run_move(tmp_path, locks_after="2000\\t32")
+    assert done.returncode != 0
+    assert "= 2000, 32, lower than 2000, 64" in done.stderr
+    assert not [line for line in lines if "systemctl start provisa" in line]
+
+
+# ── disk: terraform's disk, made and attached ───────────────────────────────────
+
+_ON_COORDINATOR = (
+    "https://www.googleapis.com/compute/v1/projects/p/zones/z/instances/provisa-saas-coordinator"
+)
+
+
+def test_disk_plans_only_the_control_db_disk_then_attaches_it(tmp_path):
+    done, lines = _run_move(tmp_path, entry="do_disk", users="")
+    assert done.returncode == 0, done.stderr
+    applies = [line for line in lines if line.startswith("tf_apply ")]
+    # Only the disk is planned, and only its creation is allowed: the 519 run's targets took in the
+    # base coordinator, whose stale machine_type GCE refused to change on a running instance.
+    assert applies == [
+        "tf_apply ^google_compute_disk\\.control_db create$ google_compute_disk.control_db"
+    ]
+    attach = _at(
+        lines,
+        "gce instances attach-disk provisa-saas-coordinator --disk provisa-saas-control-db "
+        "--device-name provisa-control-db",
+    )
+    assert _at(lines, "tf_apply ") < attach
+    assert _at(lines, "wake provisa-saas-coordinator") < _at(lines, "tf_apply ")
+
+
+def test_disk_keeps_a_disk_already_made_and_attached_to_the_coordinator(tmp_path):
+    """The 519 run made the disk and attached it: the next run plans a no-op and attaches nothing."""
+    done, lines = _run_move(tmp_path, entry="do_disk", users=_ON_COORDINATOR)
+    assert done.returncode == 0, done.stderr
+    assert "provisa-saas-control-db is attached to provisa-saas-coordinator" in done.stdout
+    assert not [line for line in lines if "attach-disk" in line]
+
+
+def test_disk_refuses_a_disk_attached_to_another_instance(tmp_path):
+    users = _ON_COORDINATOR.replace("provisa-saas-coordinator", "provisa-saas-coordinator-v519")
+    done, lines = _run_move(tmp_path, entry="do_disk", users=users)
+    assert done.returncode != 0
+    assert (
+        "is attached to provisa-saas-coordinator-v519, not provisa-saas-coordinator" in done.stderr
+    )
+    assert not [line for line in lines if "attach-disk" in line]
+
+
+def test_a_failed_terraform_step_stops_the_disk_step(tmp_path):
+    """The 519 wrapper piped terraform into tail and ran on past a failed apply."""
+    done, lines = _run_move(tmp_path, entry="do_disk", users="", tf_fails=True)
+    assert done.returncode != 0
+    assert "terraform: plan failed" in done.stderr
+    assert not [line for line in lines if "attach-disk" in line or "disks describe" in line]
 
 
 @pytest.mark.parametrize("phase", ["check", "quiet", "target-up", "copy", "target-down"])
