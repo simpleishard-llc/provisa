@@ -29,7 +29,7 @@ server:
   limits:
     default_row_limit: 100
     request_timeout: 60
-    trino_query_timeout: 120
+    engine_query_timeout: 120
 federation_engine: duckdb
 domains:
 - description: Pet store — its pets, vets, visits and playgroups, and its customers' inquiries, two

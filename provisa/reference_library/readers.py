@@ -22,6 +22,14 @@ A repository is read through the GitHub REST API by an ``httpx`` client whose ev
 org's egress rule checks. Its first scan lists the tree at the head of its branch; a rescan asks
 GitHub for the files changed between the last commit read and the head, and reads only those.
 
+A crawl (REQ-2389, amended 2026-12-18) is a folder named by its URI -- ``file://``, ``ftp://``,
+``sftp://``, ``s3://``, ``s3a://`` (read as ``s3://``), ``onedrive://``, ``gdrive://`` or
+``sharepoint://`` -- with no files source registered first, read with the crawl's own sign-in on the
+same transports. It may follow the hyperlinks its documents hold to a depth (:class:`Crawl`, 0 is the
+matched files only): a link to a file on a transport or to a web page is a document of the same
+collection, keyed by its address, read once however many links reach it; a link outside the crawl's
+schemes and hosts (:class:`Follow`) is not followed.
+
 The listing walk, its default excluded directories and the repository's compare-since-a-commit are
 borrowed from chonk (``DirectoryCrawler``, ``GitHubCrawler``), rewritten onto Provisa's own
 transports: chonk's are synchronous and read credentials from the environment, which would bypass
@@ -43,10 +51,14 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import quote, urlsplit
 
-from provisa.reference_library import extract
+from provisa.reference_library import extract, library
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import httpx
+
+    from provisa.file_source.files_glob import StorageOptions
 
 #: The directories a folder or repository is read without, unless its own list is given: version
 #: control, dependency and tool caches (chonk's DirectoryCrawler's set, widened).
@@ -286,9 +298,32 @@ class Folder:
             raise ReadRefused(f"{path!r} could not be read: {exc}") from None
 
     def address(self, path: str) -> str:
+        if is_address(path):  # a document a link reached (Crawl), keyed by its address
+            return path
         if _is_uri(self.root):
             return f"{self.root.rstrip('/')}/{path}"
         return os.path.join(self.root, *path.split("/"))
+
+    def uri(self, path: str) -> str:
+        """The address of ``path`` (``''``: the folder itself), as a link to it resolves: a local
+        file's is its ``file://`` address, an ``s3a://`` one its ``s3://`` one."""
+        from provisa.file_source.files_glob import transport_url
+
+        if _is_uri(self.root):
+            base = transport_url(self.root).rstrip("/")
+        else:
+            base = f"file://{os.path.abspath(self.root).rstrip(os.sep)}"
+        return f"{base}/{path}" if path else base
+
+    def member(self, address: str) -> str | None:
+        """``address`` as a path of this folder, when it is a file under it; else None."""
+        prefix = f"{self.uri('')}/"
+        if not address.startswith(prefix):
+            return None
+        rel = address[len(prefix) :]
+        if not rel or ".." in rel.split("/"):
+            return None
+        return rel
 
 
 def folder_root(source_path: str, root: str) -> str:
@@ -302,6 +337,215 @@ def folder_root(source_path: str, root: str) -> str:
     if _is_uri(base):
         return f"{base.rstrip('/')}/{root}"
     return os.path.join(base, *root.split("/"))
+
+
+# -- a crawl ------------------------------------------------------------------------------------
+
+FILE = "file"
+#: The schemes a crawl starts from: the files-source transports, and sharepoint:// and s3a://.
+CRAWL_SCHEMES: tuple[str, ...] = (
+    FILE,
+    "ftp",
+    "sftp",
+    "s3",
+    "s3a",
+    "onedrive",
+    "gdrive",
+    "sharepoint",
+)
+WEB_SCHEMES: tuple[str, ...] = ("http", "https")
+#: The schemes a crawl's links may be followed on.
+FOLLOW_SCHEMES: tuple[str, ...] = (*CRAWL_SCHEMES, *WEB_SCHEMES)
+#: The deepest a crawl follows links.
+MAX_DEPTH = 10
+#: The schemes whose address names a server, which may carry a user and a port.
+_SERVER_SCHEMES = frozenset({"ftp", "sftp", *WEB_SCHEMES})
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+
+
+def is_address(path: str) -> bool:
+    """Whether a document's path in its collection is an address (a document a link reached)
+    rather than a path under the folder."""
+    return "://" in path
+
+
+def scheme_of(address: str) -> str:
+    return address.split("://", 1)[0].lower()
+
+
+def host_of(address: str) -> str:
+    """The host a crawl's rule checks for ``address``: a server's name (without its user and
+    port), a bucket, a drive's owner or folder, a SharePoint host; '' for a local file."""
+    scheme = scheme_of(address)
+    if scheme == FILE:
+        return ""
+    if scheme in WEB_SCHEMES:
+        return (urlsplit(address).hostname or "").lower()
+    netloc = address.split("://", 1)[1].split("/", 1)[0]
+    if scheme in _SERVER_SCHEMES:
+        netloc = netloc.rsplit("@", 1)[-1].split(":", 1)[0]
+    return netloc.lower()
+
+
+def _has_password(address: str) -> bool:
+    """Whether a server's ``address`` carries a password (``user:password@host``)."""
+    if scheme_of(address) not in _SERVER_SCHEMES:
+        return False
+    netloc = address.split("://", 1)[1].split("/", 1)[0]
+    return "@" in netloc and ":" in netloc.rsplit("@", 1)[0]
+
+
+def crawl_uri(raw: Any) -> str:
+    """``raw`` as the URI a crawl starts from: one of :data:`CRAWL_SCHEMES`, naming where it is
+    (a host, bucket, drive or folder; a local path), with no password in it -- a crawl's
+    credentials are secret references of its sign-in, never part of its address."""
+    if not isinstance(raw, str) or "://" not in raw.strip():
+        raise ReadRefused(
+            f"a crawl starts from a URI, such as s3://bucket/docs; its schemes are "
+            f"{', '.join(f'{s}://' for s in CRAWL_SCHEMES)}"
+        )
+    uri = raw.strip()
+    scheme = scheme_of(uri)
+    if scheme not in CRAWL_SCHEMES:
+        raise ReadRefused(
+            f"a crawl does not read {scheme}://; its schemes are "
+            f"{', '.join(f'{s}://' for s in CRAWL_SCHEMES)}"
+        )
+    rest = uri.split("://", 1)[1]
+    if scheme == FILE:
+        if not rest:
+            raise ReadRefused("a file:// crawl names its directory, such as file:///data/docs")
+        return f"{FILE}://{rest}"
+    netloc = rest.split("/", 1)[0]
+    if not netloc:
+        raise ReadRefused(f"{scheme}:// names where it reads, such as {scheme}://<host>/<path>")
+    if _has_password(uri):
+        raise ReadRefused(
+            "a crawl's URI carries no password; its sign-in holds it as a secret reference"
+        )
+    return f"{scheme}://{rest}"
+
+
+def resolve_link(base: str, link: str) -> str | None:
+    """The address ``link``, as written in the document at ``base``, points to; None for a link
+    that points to no document (a fragment of the same page, ``mailto:``, ``javascript:`` and
+    the like) or that carries a password. A file's address keeps no query or fragment, and an
+    ``s3a://`` one is its ``s3://`` one."""
+    from urllib.parse import unquote, urljoin
+
+    from provisa.file_source.files_glob import transport_url
+
+    link = link.strip()
+    if not link or link.startswith("#"):
+        return None
+    if _SCHEME.match(link) and "://" not in link:
+        return None
+    if "://" in link:
+        address = link
+    elif scheme_of(base) in WEB_SCHEMES:
+        address = urljoin(base, link)
+    else:
+        scheme, rest = base.split("://", 1)
+        if link.startswith("//"):
+            address = f"{scheme}:{link}"
+        else:
+            netloc, _, path = ("", "", rest) if scheme.lower() == FILE else rest.partition("/")
+            path = path if scheme.lower() == FILE else f"/{path}"
+            target = link if link.startswith("/") else posixpath.join(posixpath.dirname(path), link)
+            address = f"{scheme}://{netloc}{posixpath.normpath(target)}"
+    scheme = scheme_of(address)
+    if scheme not in FOLLOW_SCHEMES:
+        return None
+    if scheme in WEB_SCHEMES:
+        parts = urlsplit(address)
+        if parts.password is not None or not parts.hostname:
+            return None
+        return parts._replace(fragment="").geturl()
+    address = unquote(address.split("#", 1)[0].split("?", 1)[0])
+    if _has_password(address):
+        return None
+    return transport_url(address)
+
+
+@dataclass(frozen=True)
+class Follow:
+    """Which links a crawl follows: to ``depth`` links from a matched file (0: none), only on
+    ``schemes`` and, on a scheme with a host, only to ``hosts``."""
+
+    depth: int
+    schemes: frozenset[str]
+    hosts: frozenset[str]
+
+    def allows(self, address: str) -> bool:
+        scheme = scheme_of(address)
+        if scheme not in self.schemes:
+            return False
+        return scheme == FILE or host_of(address) in self.hosts
+
+
+def _followable(address: str) -> bool:
+    """Whether the library could read what ``address`` is: a web page says by what it serves; a
+    file by its name."""
+    if scheme_of(address) in WEB_SCHEMES:
+        return True
+    return PurePosixPath(address.split("://", 1)[1]).suffix.lower() in extract.EXTENSIONS
+
+
+class Crawl(Folder):
+    """A folder whose documents' links are followed by its :class:`Follow`. A linked file is
+    opened with ``storage(address)`` (the crawl's sign-in for that address) and held to the org's
+    egress rule; a linked page is fetched as a URL document is (``library.fetch``)."""
+
+    def __init__(
+        self,
+        root: str,
+        storage_options: Mapping[str, Any] | None,
+        selection: Selection,
+        follow: Follow,
+        storage: Callable[[str], StorageOptions],
+        org_id: str | None,
+    ) -> None:
+        super().__init__(root, storage_options, selection)
+        self.follow = follow
+        self.storage = storage
+        self.org_id = org_id
+
+    def links_in(self, base: str, content: library.Content) -> list[str]:
+        """The addresses the document at ``base`` links to that this crawl follows, in order."""
+        found: list[str] = []
+        for link in extract.links(content.data, content.media_type, content.name, content.charset):
+            address = resolve_link(base, link)
+            if address is not None and self.follow.allows(address) and _followable(address):
+                found.append(address)
+        return list(dict.fromkeys(found))
+
+    async def read_address(self, address: str) -> library.Content:
+        """The document at ``address``, a link reached."""
+        if scheme_of(address) in WEB_SCHEMES:
+            return await library.fetch(address, self.org_id)
+        data = await asyncio.to_thread(self._read_address, address)
+        name = address.split("://", 1)[1]
+        return library.Content(data, extract.media_type_of_name(name), None, address)
+
+    def _read_address(self, address: str) -> bytes:
+        import httpx
+
+        from provisa.core import org_files
+        from provisa.file_source.files_glob import remote_fs
+        from provisa.security import sandbox_egress
+
+        try:
+            if scheme_of(address) == FILE:
+                path = org_files.resolve_path(address.split("://", 1)[1], self.org_id)
+                with open(path, "rb") as f:
+                    return f.read()
+            sandbox_egress.require_source_allowed({"path": address}, self.org_id)
+            fs, path = remote_fs(address, self.storage(address))
+            return bytes(fs.cat_file(path))
+        except (OSError, ValueError, httpx.HTTPError) as exc:
+            # PermissionError (the egress rule, the org's folder) is an OSError. The reason is
+            # reported on the collection by the document's address (folders._take).
+            raise ReadRefused(f"{address} could not be read: {exc}") from None
 
 
 def check_relative(raw: Any, what: str) -> str:

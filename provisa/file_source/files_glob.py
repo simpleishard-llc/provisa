@@ -16,7 +16,7 @@ refused by name, never silently null-filled. Discovery proposes such a group (fi
 source's path that share a column set); registration is where the operator accepts it.
 """
 
-# Requirements: REQ-788, REQ-2234
+# Requirements: REQ-788, REQ-2234, REQ-2389
 
 from __future__ import annotations
 
@@ -171,13 +171,22 @@ def split_source_path(source_path: str) -> tuple[str, str | None]:
 StorageOptions = Mapping[str, Any] | None
 
 
+#: REQ-2389 (amended 2026-12-18): Hadoop's name for S3, read as s3://.
+S3A_PREFIX = "s3a://"
+
+
+def transport_url(url: str) -> str:
+    """``url`` as its transport opens it: an ``s3a://`` address is the ``s3://`` one (REQ-2389)."""
+    return f"s3://{url[len(S3A_PREFIX) :]}" if url.startswith(S3A_PREFIX) else url
+
+
 def remote_fs(url: str, storage_options: StorageOptions) -> tuple[Any, str]:
     """The fsspec filesystem and path ``url`` names, opened with ``storage_options``."""
     import fsspec
 
-    import provisa.file_source.cloud_drive  # noqa: F401  registers onedrive:// and gdrive://
+    import provisa.file_source.cloud_drive  # noqa: F401  registers the drive transports
 
-    return fsspec.core.url_to_fs(url, **(storage_options or {}))
+    return fsspec.core.url_to_fs(transport_url(url), **(storage_options or {}))
 
 
 def _glob_paths(base: str, pattern: str, storage_options: StorageOptions = None) -> list[str]:

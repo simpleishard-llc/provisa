@@ -476,7 +476,7 @@ server:
   limits:
     default_row_limit: 100
     request_timeout: 60
-    trino_query_timeout: 120
+    engine_query_timeout: 120
 sources:
 # REQ-1443: the demo's data-quality checker. Great Expectations, not Soda: Apache 2.0 carries no
 # hosted-service bar, so the same demo config is valid in the cloud plane. The checker connects back
