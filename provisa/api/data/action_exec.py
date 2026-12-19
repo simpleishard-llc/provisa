@@ -17,11 +17,14 @@ Authorizes by contract (REQ-869) then hands off to the extensible-function dispa
 
 from __future__ import annotations
 
+from typing import Any
+
 import httpx
 
 from provisa.api.data.action_governance import ActionEnforcement, govern_action_rows
 from provisa.api.data.argument_literals import UnknownLiteral, read_literal
 from provisa.api.errors import ApiError
+from provisa.core import identity_caches
 from provisa.core.pg_error import PostgresError
 from provisa.core.secrets import resolve_secrets
 from provisa.executor.function_dispatch import dispatch_function
@@ -197,23 +200,61 @@ def _recorded(value):
     return value
 
 
+# id(state.tracked_functions) -> (that registry, {(id(role), id(webhooks), webhooks, language,
+# single_domain): (role, webhooks, commands)}). A model change replaces its lists and role maps,
+# never edits them (core/identity_caches, REQ-2149), so the objects a role's commands were read
+# from are the version the answer is for; each entry holds them, so no id is reused while it
+# answers. REQ-2403: the SQL surfaces ask on every statement (function_call.standalone_call).
+_USABLE: dict[int, tuple[Any, dict[tuple[Any, ...], tuple[Any, Any, dict[str, dict]]]]] = (
+    identity_caches.registered({})
+)
+_MAX_REGISTRIES = 64
+_MAX_PER_REGISTRY = 1024
+
+
 def usable_commands(
     state, role_id: str, *, webhooks: bool = True, language: str = "sql"
 ) -> dict[str, dict]:
     """The commands ``role_id`` may call, by their command binding in ``language`` (REQ-2168):
     assigned to it, in a domain it reaches, and offered in the language. A surface that
     recognizes a command by its name in the statement (SQL, Cypher) recognizes only these, so a
-    command the role may not use reads exactly like a name that was never registered."""
-    from provisa.compiler.operation_function import offers_sql_form
-    from provisa.core.command_bindings import bound
-    from provisa.security.mutation_authz import command_reachable
+    command the role may not use reads exactly like a name that was never registered.
+
+    Worked out once per role and model (REQ-2403) and shared: a caller reads it, never changes it."""
+    from provisa.core import domain_policy
 
     role = (getattr(state, "roles", None) or {}).get(role_id)
     if role is None:
         return {}
-    pools = [getattr(state, "tracked_functions", None) or {}]
-    if webhooks:
-        pools.append(getattr(state, "tracked_webhooks", None) or {})
+    # The model's own objects, by identity: an empty list read as ``or {}`` would be a new one on
+    # every call.
+    functions = getattr(state, "tracked_functions", None)
+    hooks = getattr(state, "tracked_webhooks", None) if webhooks else None
+    key = (id(role), id(hooks), webhooks, language, domain_policy.single_domain())
+    held = _USABLE.get(id(functions))
+    if held is not None and held[0] is functions:
+        kept = held[1].get(key)
+        if kept is not None and kept[0] is role and kept[1] is hooks:
+            return kept[2]
+    commands = _usable_commands(role, functions, hooks, language)
+    if held is None or held[0] is not functions:
+        if len(_USABLE) >= _MAX_REGISTRIES:
+            _USABLE.pop(next(iter(_USABLE)), None)
+        held = (functions, {})
+        identity_caches.keep(_USABLE, functions, held)
+    if len(held[1]) >= _MAX_PER_REGISTRY:
+        held[1].pop(next(iter(held[1])), None)
+    held[1][key] = (role, hooks, commands)
+    return commands
+
+
+def _usable_commands(
+    role: dict, functions: dict[str, dict] | None, hooks: dict[str, dict] | None, language: str
+) -> dict[str, dict]:
+    from provisa.compiler.operation_function import offers_sql_form
+    from provisa.core.command_bindings import bound
+
+    pools = [functions or {}, hooks or {}]
     return bound(
         (
             command

@@ -3265,10 +3265,15 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         ``defer_to_drain``: the result is a stream the client has not read yet — the row is
         written when its drain ends (see ``ProvisaQueryResult``), with the rows delivered."""
         from provisa.core.connection_loop import run_on_connection_loop
-        from provisa.pgwire._pipeline import _Plan, finalize_audit
+        from provisa.pgwire._pipeline import _Plan, finalize_audit, finalize_deferred_read
 
         if not isinstance(governed, _Plan):
             return  # a registered-function call carries no plan
+        if defer_to_drain and status_code == 200 and not governed.writes_tables:  # noqa: PLR2004
+            # A read's record is built here, on this thread under the session's org (_with_org):
+            # it awaits nothing, so it takes no run of the loop (REQ-2403).
+            finalize_deferred_read(governed)
+            return
         run_on_connection_loop(
             _run_with_org(
                 self, finalize_audit(governed, status_code, defer_to_drain=defer_to_drain)
@@ -4806,7 +4811,10 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
                         raise Exception("Unknown method: " + str(method))
                     query_result = extension.apply(req.get("params"), ctx.session)
                 else:
-                    query_result = ctx.execute_sql(stmt)
+                    # The simple protocol answers every column in text: its result format is format
+                    # 0, stated, so a Postgres source's own DataRows are forwarded as they are on
+                    # an Execute that asks for text (REQ-1863), not decoded and encoded again.
+                    query_result = ctx.execute_sql(stmt, None, [0])
             except PermissionError as exc:
                 self._send_pg_error("ERROR", "42501", str(exc))
                 ctx.mark_error()

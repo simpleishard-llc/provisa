@@ -120,15 +120,21 @@ def test_a_prose_value_in_another_clause_stays():
 
 
 def _timed(texts: list[str]) -> list[float]:
+    """The CPU time this thread spends hiding each text: the work done, not the wall clock, which
+    counts the time other workers and processes on a loaded runner take from it (review 15's
+    doubling check failed in Unit run 50422645674 on a load spike). A first, short text compiles
+    the patterns, so the first measured text pays no setup."""
     took = []
+    redaction.redact_statement(texts[0][:1_000], "acme", "sql")
+    redaction.redact(texts[0][:1_000], "acme")
     gc.collect()
     gc.freeze()
     try:
         for text in texts:
-            start = time.perf_counter()
+            start = time.thread_time()
             redaction.redact_statement(text, "acme", "sql")
             redaction.redact(text, "acme")
-            took.append(time.perf_counter() - start)
+            took.append(time.thread_time() - start)
     finally:
         gc.unfreeze()
     return took

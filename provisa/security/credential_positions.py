@@ -84,9 +84,11 @@ _REMOTE = re.compile(
 #: ClickHouse's ``s3(path, access_key_id, secret_access_key, ...)``: its third argument is the
 #: secret unless its second is a format (``s3(path, 'CSV', 'structure')``). The functions that take
 #: s3's arguments read the same: ``gcs``, ``iceberg``, ``icebergS3``, ``deltaLake`` and ``hudi``, and
-#: their ``...Cluster`` forms with the cluster's name first (REQ-2087, amended 2026-12-16).
+#: their ``...Cluster`` forms with the cluster's name first (REQ-2087, amended 2026-12-16). A fourth
+#: argument after the secret that is no format is s3's ``session_token``: ``s3(path, key, secret,
+#: session_token, format)`` (REQ-2087, amended 2026-12-19).
 _S3 = re.compile(
-    rf"(?i)(?:\b(?:s3|iceberg(?:s3)?|deltalake|hudi)cluster\s{{0,4}}\(\s{{0,4}}{_ARGUMENT}\s{{0,4}},"
+    rf"(?i)(?:\b(?:s3|gcs|iceberg(?:s3)?|deltalake|hudi)cluster\s{{0,4}}\(\s{{0,4}}{_ARGUMENT}\s{{0,4}},"
     rf"|\b(?:s3|gcs|iceberg(?:s3)?|deltalake|hudi)\s{{0,4}}\()"
     rf"\s{{0,4}}{_LITERAL}\s{{0,4}},\s{{0,4}}[A-Za-z]{{0,2}}'(?P<second>[^'\n]{{0,256}})'"
     rf"\s{{0,4}},\s{{0,4}}"
@@ -94,9 +96,10 @@ _S3 = re.compile(
 #: ClickHouse's ``azureBlobStorage(storage_account_url, container, blobpath, account_name,
 #: account_key, ...)``: its fifth argument is the account's key unless its fourth is a format, as
 #: where its first is a connection string (``azureBlobStorage(connection_string, container,
-#: blobpath, format, compression)``). ``azureBlobStorageCluster`` takes the cluster's name first.
+#: blobpath, format, compression)``). ``icebergAzure`` and ``deltaLakeAzure`` take its arguments
+#: (REQ-2087, amended 2026-12-19), and each ``...Cluster`` form the cluster's name first.
 _AZURE_BLOB = re.compile(
-    rf"(?i)\bazureblobstorage(?:cluster\s{{0,4}}\(\s{{0,4}}{_ARGUMENT}\s{{0,4}},|\s{{0,4}}\()"
+    rf"(?i)\b(?:azureblobstorage|icebergazure|deltalakeazure)(?:cluster\s{{0,4}}\(\s{{0,4}}{_ARGUMENT}\s{{0,4}},|\s{{0,4}}\()"
     rf"\s{{0,4}}(?:{_LITERAL}\s{{0,4}},\s{{0,4}}){{3}}"
     rf"[A-Za-z]{{0,2}}'(?P<fourth>[^'\n]{{0,256}})'\s{{0,4}},\s{{0,4}}"
 )
@@ -106,6 +109,8 @@ _REDIS = re.compile(
     rf"(?i)\bredis\s{{0,4}}\(\s{{0,4}}(?:{_LITERAL}\s{{0,4}},\s{{0,4}}){{3}}"
     rf"(?:\d{{1,10}}|{_LITERAL})\s{{0,4}},\s{{0,4}}"
 )
+#: What separates one argument from the next.
+_COMMA = re.compile(r"\s{0,4},\s{0,4}")
 #: A text holding none of these in lower case calls none of ClickHouse's functions read here.
 _CLICKHOUSE_MARKS = (
     "remote",
@@ -318,10 +323,13 @@ def _in_addresses(text: str) -> Iterator[_Found]:
 
 def _clickhouse(text: str) -> Iterator[_Span]:
     """The password of ClickHouse's ``remote`` and ``redis``, the secret of its ``s3`` and the
-    functions taking s3's arguments, and the account key of its ``azureBlobStorage``, where each
-    stands in the function's documented signature (REQ-2087, amended 2026-12-15 and 2026-12-16)."""
+    functions taking s3's arguments with s3's session token, and the account key of its
+    ``azureBlobStorage`` and the functions taking its arguments, where each stands in the
+    function's documented signature (REQ-2087, amended 2026-12-15, 2026-12-16 and 2026-12-19)."""
     calls: list[re.Match[str]] = [*_REMOTE.finditer(text), *_REDIS.finditer(text)]
-    calls += [call for call in _S3.finditer(text) if call["second"].strip().lower() not in _FORMATS]
+    for call in _S3.finditer(text):
+        if call["second"].strip().lower() not in _FORMATS:
+            yield from _s3_secrets(text, call.end())
     calls += [
         call
         for call in _AZURE_BLOB.finditer(text)
@@ -331,6 +339,21 @@ def _clickhouse(text: str) -> Iterator[_Span]:
         span = _quoted(text, call.end())
         if span is not None:
             yield span
+
+
+def _s3_secrets(text: str, at: int) -> Iterator[_Span]:
+    """The secret of an s3 call its arguments reach at ``at``, and the ``session_token`` after it
+    where the argument there is no format (REQ-2087, amended 2026-12-19)."""
+    secret = _quoted(text, at)
+    if secret is None:
+        return
+    yield secret
+    comma = _COMMA.match(text, secret[1] + 1)
+    if comma is None:
+        return
+    token = _quoted(text, comma.end())
+    if token is not None and text[token[0] : token[1]].strip().lower() not in _FORMATS:
+        yield token
 
 
 def _in_base64(text: str, lowered: str) -> Iterator[_Span]:

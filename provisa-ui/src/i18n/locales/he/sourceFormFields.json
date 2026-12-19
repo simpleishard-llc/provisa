@@ -106,6 +106,19 @@
     "draftTable": "להגדיר את הטבלה שלו עכשיו, כטיוטה",
     "draftTableHint": "עם השם והסוגים ש-Register Table היה מציע מהקובץ, ומחוץ לשירות עד ש-steward מוציא אותה מטיוטה.",
     "draftTableDomain": "הדומיין של הטבלה שלו",
-    "fileMode": "הקובץ שלו"
+    "fileMode": "הקובץ שלו",
+    "uri": "URI",
+    "uriHint": "הדביקו את URI החיבור של המקור; ביציאה מהשדה יתמלאו השדות שלמטה.",
+    "uriNotUri": "אינו URI: ‏URI של {{type}} מתחיל ב-{{schemes}}.",
+    "uriScheme": "{{scheme}} אינו URI של {{type}}: ‏URI של {{type}} מתחיל ב-{{schemes}}.",
+    "uriNoHost": "ה-URI אינו מציין מארח.",
+    "uriEscape": "ה-URI מכיל רצף בריחה % פגום.",
+    "uriFragment": "ל-URI של מקור אין מקטע: הסירו את {{fragment}}.",
+    "uriPathExtra": "ל-URI של {{type}} אין חלק נתיב {{extra}}.",
+    "uriOption": "מקור {{type}} אינו מקבל את האפשרות {{option}}; האפשרויות שהוא מקבל הן {{options}}.",
+    "uriNoOptions": "מקור {{type}} אינו מקבל אפשרויות: הסירו את {{option}}.",
+    "uriPort": "הפורט {{port}} אינו מספר בין 1 ל-65535.",
+    "uriNoPort": "מקור {{type}} אינו מקבל פורט: הסירו את :{{port}}.",
+    "uriNoSignIn": "מקור {{type}} אינו מקבל שם משתמש או סיסמה ב-URI שלו."
   }
 }

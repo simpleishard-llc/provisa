@@ -130,3 +130,83 @@ def test_redis_hides_the_password(sql: str) -> None:
 def test_format_forms_keep_their_arguments(sql: str) -> None:
     for out in _every_reading(sql):
         assert out == sql, out
+
+
+# s3's session_token: s3(url, key, secret, session_token, format), and the same position in s3Cluster
+# after the cluster's name and in the functions that take s3's arguments (REQ-2087, amended
+# 2026-12-19).
+
+SESSION = "FwoGZXIvYXdzEJrSessionTok"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        f"SELECT * FROM s3('{URL}', 'keyIdReader', '{TYPED}', '{SESSION}', 'CSV')",
+        f"SELECT * FROM s3('{URL}', 'keyIdReader', '{TYPED}', '{SESSION}')",
+        f"SELECT * FROM s3Cluster('default', '{URL}', 'keyIdReader', '{TYPED}', '{SESSION}', 'CSV')",
+        f"SELECT * FROM s3Cluster(default, '{URL}', 'keyIdReader', '{TYPED}', '{SESSION}')",
+        f"SELECT * FROM icebergS3('{URL}', 'keyIdReader', '{TYPED}', '{SESSION}', 'Parquet')",
+        f"SELECT * FROM deltaLake('{URL}', 'keyIdReader', '{TYPED}', '{SESSION}')",
+        f"select * from S3 ( '{URL}' , 'keyIdReader' , '{TYPED}' , '{SESSION}' , 'CSV' )",
+    ],
+    ids=[
+        "s3_with_format",
+        "s3_without_format",
+        "s3cluster_quoted",
+        "s3cluster_bare",
+        "icebergS3",
+        "deltaLake",
+        "spaced_upper",
+    ],
+)
+def test_s3_session_token_is_hidden(sql: str) -> None:
+    for out in _every_reading(sql):
+        assert SESSION not in out, out
+        assert TYPED not in out, out
+        assert "keyIdReader" in out, out
+
+
+def test_s3_format_after_the_secret_stays() -> None:
+    sql = f"SELECT * FROM s3('{URL}', 'keyIdReader', '{TYPED}', 'CSV', 'a String')"
+    for out in _every_reading(sql):
+        assert TYPED not in out, out
+        assert "'CSV', 'a String')" in out, out
+
+
+# gcsCluster takes the cluster's name first and then gcs's arguments; icebergAzure and
+# deltaLakeAzure take azureBlobStorage's.
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        f"SELECT * FROM gcsCluster('default', '{URL}', 'GOOG1EKEYID', '{TYPED}', 'CSV')",
+        "SELECT * FROM icebergAzure('https://acct.blob.core.windows.net', 'cont', 'x/',"
+        f" 'acct', '{TYPED}', 'Parquet')",
+        "SELECT * FROM deltaLakeAzure('https://acct.blob.core.windows.net', 'cont', 'x/',"
+        f" 'acct', '{TYPED}')",
+        "SELECT * FROM icebergAzureCluster('default', 'https://acct.blob.core.windows.net',"
+        f" 'cont', 'x/', 'acct', '{TYPED}')",
+    ],
+    ids=["gcsCluster", "icebergAzure", "deltaLakeAzure", "icebergAzureCluster"],
+)
+def test_remaining_variants_hide_the_credential(sql: str) -> None:
+    for out in _every_reading(sql):
+        assert TYPED not in out, out
+        assert "'acct'" in out or "GOOG1EKEYID" in out, out
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        f"SELECT * FROM s3('{URL}', 'CSV', 'a String, b UInt32', 'gzip')",
+        f"SELECT * FROM gcsCluster('default', '{URL}', 'CSV', 'a String')",
+        "SELECT * FROM icebergAzure('DefaultEndpointsProtocol=https', 'cont', 'x/', 'Parquet')",
+        "SELECT * FROM deltaLakeAzure('https://acct.blob.core.windows.net', 'cont', 'x/')",
+    ],
+    ids=["s3_format", "gcscluster_format", "icebergazure_format", "deltalakeazure_no_key"],
+)
+def test_variant_credential_free_forms_unchanged(sql: str) -> None:
+    for out in _every_reading(sql):
+        assert out == sql, out
