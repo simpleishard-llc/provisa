@@ -362,26 +362,48 @@ def refuse_unresolved_tables(rule: Rule) -> None:  # REQ-039, REQ-1366
             raise RuleTableUnresolved(f"Row rule {problem}")
 
 
+def _written(part: exp.Expr) -> str:
+    """One part of a name as the rule's author wrote it: quoted where they quoted it (``"C"``),
+    bare where they did not (``C``), so the text reads the same name to PostgreSQL as theirs --
+    which folds a bare name to lower case and reads a quoted one as written (REQ-266)."""
+    if isinstance(part, exp.Identifier):
+        return exp.to_identifier(part.name, quoted=part.quoted).sql(dialect="postgres")
+    return part.sql(dialect="postgres")
+
+
 def _said(column: exp.Column) -> str:
-    """``column`` as the rule's author wrote it (:data:`SAID`, where governance re-qualified it)."""
+    """``column`` as the rule's author wrote it (:data:`SAID`, where governance re-qualified it),
+    each part quoted as they quoted it (:func:`_written`)."""
     if SAID in column.meta:
         return column.meta[SAID]
-    return ".".join(part.name for part in column.parts)
+    return ".".join(_written(part) for part in column.parts)
 
 
 def relation_said(item: exp.Expr) -> str:
     """The name the rule's author read the relation ``item`` by (:data:`RELATION_SAID`, where
-    governance renamed it)."""
+    governance renamed it), quoted as they quoted it (:func:`_written`): written into a rule, it
+    names the same relation (``"C"`` stays ``"C"``; ``C`` reads ``c``, as the alias ``C`` does)."""
     if RELATION_SAID in item.meta:
         return item.meta[RELATION_SAID]
-    return item.alias_or_name
+    alias = item.args.get("alias")
+    said = alias.this if isinstance(alias, exp.TableAlias) else alias
+    if said is None and isinstance(item, exp.Table):
+        said = item.this
+    return _written(said) if isinstance(said, exp.Identifier) else item.alias_or_name
 
 
 def _relation_of_said(column: exp.Column) -> str:
     """The qualifier of ``column`` as its author wrote it: the name of the relation of the rule's
     own it names, as :func:`relation_said` gives it."""
     relation = relation_named(column)
-    return column.table if relation is None else relation_said(relation)
+    if relation is not None:
+        return relation_said(relation)
+    return _written(column.args["table"])
+
+
+def _column_written(name: str) -> str:
+    """A stored column ``name`` as a rule writes it to read exactly that column: quoted."""
+    return exp.to_identifier(name, quoted=True).sql(dialect="postgres")
 
 
 class AnyCaseNames(dict[str, str]):  # REQ-263
@@ -484,7 +506,7 @@ def unanswered(
             if stored is not None:
                 why += (
                     f": its column is {stored!r}. Write it as "
-                    f'{_relation_of_said(column)}."{stored}"'
+                    f"{_relation_of_said(column)}.{_column_written(stored)}"
                 )
             return why
     return None
@@ -527,7 +549,7 @@ def _refuse_rival(
     answers = answers_of(item) if isinstance(item, exp.Table) else None
     stored = answers.stored(column.name) if isinstance(answers, AnyCaseNames) else None
     mine = None if row is None else row.get(column.name, row.get(column.name.lower()))
-    instead = f'{held}."{stored}"' if stored is not None else f"{held}.<its column>"
+    instead = f"{held}.{_column_written(stored)}" if stored is not None else f"{held}.<its column>"
     for_row = (
         f", or qualify \"{mine}\" with the rule's table name for the row's column"
         if mine is not None
