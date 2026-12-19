@@ -1,7 +1,8 @@
 name: Set up the UI toolchain
 description: >-
   Node at the repository's pin (.nvmrc), the UI's locked dependencies (`npm ci` in provisa-ui) and, when asked, Playwright's
-  Chromium. THE one place a job gets its UI toolchain.
+  Chromium. THE one place a job gets its UI toolchain, and the one place any npm package in the
+  repository is installed (a Cloudflare Worker package under workers/ included).
 inputs:
   install:
     description: >-
@@ -18,6 +19,11 @@ inputs:
       carries Chromium's shared libraries and fonts. `--with-deps` is not offered: it runs a full
       apt update, which fails (apt exit 100) or stalls when an Ubuntu mirror is unreachable.
     default: none
+  workers-package:
+    description: >-
+      A package under workers/ (a Cloudflare Worker, its own locked package): `npm ci` in
+      workers/<name>. Empty: none.
+    default: ""
 runs:
   using: composite
   steps:
@@ -28,6 +34,7 @@ runs:
         cache-dependency-path: |
           provisa-ui/package-lock.json
           provisa-ui/graph-render/package-lock.json
+          workers/*/package-lock.json
 
     - name: Install UI deps
       if: inputs.install == 'true'
@@ -46,3 +53,9 @@ runs:
       shell: bash
       working-directory: provisa-ui
       run: npx playwright install chromium
+
+    - name: Install a Workers package's deps
+      if: inputs.workers-package != ''
+      shell: bash
+      working-directory: workers/${{ inputs.workers-package }}
+      run: npm ci

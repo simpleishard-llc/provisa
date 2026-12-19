@@ -1,0 +1,79 @@
+name: Workers
+
+# The Cloudflare Worker packages under workers/: each one's type check and its vitest suite (run
+# inside workerd by @cloudflare/vitest-plugin), on the repository's Node (.nvmrc). No server, no
+# containers, no secrets. Before this workflow a package under workers/ had no CI run.
+#
+# It runs on a push to main that changes a package or the lane, on a push to a ci/** proving
+# branch (a dispatch reaches only a workflow already on main, so a change to the lane itself is
+# proven there), and on a dispatch naming packages (ci-test.sh's `workers` kind).
+
+on:
+  push:
+    branches: [main, 'ci/**']
+    paths:
+      - "workers/**"
+      - ".github/workflows/workers.yml"
+      - ".github/actions/setup-ui/**"
+      - "scripts/ci/workers_packages.py"
+  workflow_dispatch:
+    inputs:
+      package:
+        description: "Space-separated packages under workers/ (empty: every package)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+# As the unit workflows: a newer push supersedes the run before it, except on main and release/*.
+concurrency:
+  group: workers-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release/') }}
+
+jobs:
+  # The packages this run tests: the dispatched ones, else every package under workers/.
+  list:
+    name: list packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      packages: ${{ steps.list.outputs.packages }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: List the packages
+        id: list
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          packages=$(python3 scripts/ci/workers_packages.py "$PACKAGE")
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
+          echo "packages: $packages"
+
+  package:
+    name: ${{ matrix.package }}
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.list.outputs.packages) }}
+    defaults:
+      run:
+        working-directory: workers/${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node and the package's locked dependencies
+        uses: ./.github/actions/setup-ui
+        with:
+          install: "false"
+          workers-package: ${{ matrix.package }}
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Unit tests
+        run: npx vitest run
