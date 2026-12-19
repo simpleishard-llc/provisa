@@ -47,15 +47,9 @@ import { Pencil, X } from "lucide-react";
 import type { DiscoveryKind, RunProposal } from "../../api/admin";
 import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
 import { BreakableName } from "../list/BreakableName";
-import {
-  ListActions,
-  ListActionsHead,
-  ListHead,
-  ListPager,
-  ListRow,
-  ListTable,
-} from "../list/ListTable";
+import { ListActionsHead, ListHead, ListPager, ListRow, ListTable } from "../list/ListTable";
 import type { ListSelection } from "../list/listSelection";
+import { RowMenu } from "../list/RowMenu";
 import { useListSortGroup, type ListColumn } from "../list/useListSortGroup";
 import { ColumnFilterMenu } from "../../pages/sql/ColumnFilterMenu";
 import { describeFilter } from "../../pages/sql/columnFilterLabel";
@@ -595,19 +589,23 @@ export function ProposalsTable({
                     <Table.Td>{t(`proposalsTable.kind.${p.kind}`)}</Table.Td>
                     <Table.Td>{reasoning(p)}</Table.Td>
                     <Table.Td>{note(p)}</Table.Td>
-                    <ListActions>
-                      {p.acceptable && (
-                        <ActionIcon
-                          size="sm"
-                          variant="subtle"
-                          aria-label={t("proposalsTable.editAria", { name })}
-                          data-testid={`proposal-edit-${p.id}`}
-                          onClick={() => setEditing(p)}
-                        >
-                          <Pencil size={14} />
-                        </ActionIcon>
-                      )}
-                    </ListActions>
+                    <RowMenu
+                      name={name}
+                      testId={`proposal-menu-${p.id}`}
+                      actions={
+                        p.acceptable
+                          ? [
+                              {
+                                id: "edit",
+                                label: t("proposalsTable.edit"),
+                                icon: <Pencil size={14} />,
+                                testId: `proposal-edit-${p.id}`,
+                                onSelect: () => setEditing(p),
+                              },
+                            ]
+                          : []
+                      }
+                    />
                   </ListRow>
                 );
               })}

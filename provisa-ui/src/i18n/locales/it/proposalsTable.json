@@ -75,7 +75,7 @@
     "hiddenByFilter_one": "{{count}} riga è nascosta dal filtro.",
     "hiddenByFilter_many": "{{count}} di righe sono nascoste dal filtro.",
     "hiddenByFilter_other": "{{count}} righe sono nascoste dal filtro.",
-    "editAria": "Modifica {{name}}",
+    "edit": "Modifica",
     "needsColumns": "La sua origine non indica colonne: sceglile in Modifica per accettarla."
   }
 }
