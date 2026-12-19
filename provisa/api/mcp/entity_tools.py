@@ -105,12 +105,20 @@ def _keys_in(column: str, keys: list[str]) -> exp.Expr:
     return exp.In(this=exp.column(column), expressions=[exp.Literal.string(k) for k in keys])
 
 
-def _built(table_name: str) -> set[str]:
-    """The domains whose ``table_name`` (link or edge table) stands built and served."""
-    from provisa.api._entity_tables import _bound
-    from provisa.entities.served import served
+async def _built(state: Any, kind: str) -> set[str]:
+    """The domains whose ``kind`` view (``served.LINKS`` or ``served.EDGES``) the schema serves,
+    a registered entity view of the build's tables (REQ-2281, amended 2026-12-01), and whose
+    stored table stands built."""
+    from provisa.api._entity_tables import entity_store
+    from provisa.entities.served import view_of
 
-    return {t.domain_id for t in served(*_bound()) if t.table_name == table_name}
+    store = entity_store(state, f"built {kind} views")
+    out: set[str] = set()
+    for row in state.tables:
+        view = view_of(row)
+        if view is not None and view.kind == kind and await store.exists(view):
+            out.add(view.key)
+    return out
 
 
 def _readable(allowed: frozenset[str] | None, domain_id: str) -> bool:
@@ -430,7 +438,7 @@ async def _hidden_links(state: Any, entity: str, hub_key: str, domains: list[str
         [(found,)] = await writer.read(
             select(
                 [count()],
-                writer.table(table.schema_name, table.table_name),
+                writer.node(table),
                 where=and_all(
                     [eq(col("hub_key"), lit(hub_key)), paren(or_all([of_entity, mention]))]
                 ),
@@ -461,7 +469,7 @@ async def entity_references(state: Any, role: str, request: Any, entity: str, hu
     from provisa.api.errors import ApiError
     from provisa.entities import store
     from provisa.entities.references import link_of, references
-    from provisa.entities.served import LINK_TABLE
+    from provisa.entities.served import LINKS
 
     _require_reader(request)
     allowed = allowed_domains_request(request)
@@ -471,7 +479,7 @@ async def entity_references(state: Any, role: str, request: Any, entity: str, hu
         raise ApiError(404, "entity.not_found", f"No entity {entity!r}", name=entity)
     # Every built link table: a value link stands in a grounding's domain, a mention in the domain
     # of the text it was found in.
-    domains = sorted(_built(LINK_TABLE))
+    domains = sorted(await _built(state, LINKS))
     readable = [d for d in domains if _readable(allowed, d)]
     sees = _input_judge(request)
     links: list[Link] = []
@@ -615,7 +623,7 @@ async def _hidden_edges(
         rows = await writer.read(
             select(
                 [col("from_key"), col("type"), col("to_key")],
-                writer.table(table.schema_name, table.table_name),
+                writer.node(table),
                 where=and_all([paren(touching), in_values(col("type"), listed(type_names))]),
             )
         )
@@ -715,7 +723,7 @@ async def entity_neighbors(
     from provisa.api.admin.entities_router import _require_reader
     from provisa.api.errors import ApiError
     from provisa.entities import mention_edges, store
-    from provisa.entities.served import EDGE_TABLE
+    from provisa.entities.served import EDGES
 
     _require_reader(request)
     if isinstance(depth, bool) or int(depth) < 1:
@@ -731,7 +739,7 @@ async def entity_neighbors(
     disclosed = described["disclosure"] == "count"
     by_name, directions = _walked_types(types, rel_type)
     type_names = sorted({name for name, _ in directions})
-    domains = sorted(_built(EDGE_TABLE))
+    domains = sorted(await _built(state, EDGES))
     readable = [d for d in domains if _readable(allowed, d)]
     hidden_domains = [d for d in domains if d not in readable]
     reached: dict[str, _Reached] = {hub_key: _Reached(entity, 0, 1.0)}

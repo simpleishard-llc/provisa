@@ -184,13 +184,20 @@ async def _require_free(conn: "Connection", name: str, domain_id: str) -> None:
         )
 
 
-def _require_built(entity: dict) -> None:
-    """The record view reads the entity's hub and values table, which its first refresh builds."""
-    from provisa.core.request_context import active_env, require_current_org
-    from provisa.entities.served import hub_table_id, served, values_table_id
+async def _require_built(entity: dict) -> None:
+    """The record view reads the entity's hub and values table, which its first refresh builds:
+    each a registered view (REQ-2281, amended 2026-12-01) whose stored table stands."""
+    from provisa.api._entity_tables import entity_store
+    from provisa.api.app import state
+    from provisa.entities.served import HUB, VALUES, hub_table, served_ids, values_table
 
-    standing = {t.id for t in served(require_current_org(), active_env())}
-    if not {hub_table_id(entity["term_id"]), values_table_id(entity["term_id"])} <= standing:
+    name = entity["name"]
+    registered = served_ids(state.tables)
+    store = entity_store(state, f"records of {name}")
+    built = (HUB, name) in registered and (VALUES, name) in registered
+    for view in (hub_table(name), values_table(name)) if built else ():
+        built = built and await store.exists(view)
+    if not built:
         raise ApiError(
             409,
             "entity.not_built",
@@ -223,7 +230,7 @@ async def adopt_golden_records(request: Request, name: str) -> dict:
             raise ApiError(
                 404, "entity.golden_domain_not_found", f"No domain {domain_id!r}", domain=domain_id
             )
-        _require_built(entity)
+        await _require_built(entity)
         await _require_free(c, view, domain_id)
         try:
             columns = golden.record_columns(name, await groundings.entity_sources(c, name))

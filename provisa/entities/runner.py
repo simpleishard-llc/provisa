@@ -115,41 +115,55 @@ Signals = Callable[
 ]
 
 
-def obs_table(domain_id: str) -> ServedTable:
+@dataclass(frozen=True)
+class StoreTable:
+    """A table the build keeps in the store and never serves: an observation, veto, weights,
+    blocks, column alias or mentions table, at its replica address of the derived source
+    (``replica_address``)."""
+
+    schema_name: str
+    table_name: str
+
+
+#: A table a refresh reads or writes: an entity view (stored as its view is) or a store table.
+Table = ServedTable | StoreTable
+
+
+def obs_table(domain_id: str) -> StoreTable:
     """Domain ``domain_id``'s observation table: a store table, never served."""
-    return ServedTable(0, domain_id, domain_id, OBS_TABLE, (), None, "", None)
+    return StoreTable(domain_id, OBS_TABLE)
 
 
-def veto_table(domain_id: str) -> ServedTable:
+def veto_table(domain_id: str) -> StoreTable:
     """REQ-2373: domain ``domain_id``'s veto table: a store table, never served."""
-    return ServedTable(0, domain_id, domain_id, VETO_TABLE, (), None, "", None)
+    return StoreTable(domain_id, VETO_TABLE)
 
 
-def weights_table(domain_id: str) -> ServedTable:
+def weights_table(domain_id: str) -> StoreTable:
     """REQ-2372: domain ``domain_id``'s name weights table: a store table, never served."""
-    return ServedTable(0, domain_id, domain_id, WEIGHTS_TABLE, (), None, "", None)
+    return StoreTable(domain_id, WEIGHTS_TABLE)
 
 
-def blocks_table(domain_id: str) -> ServedTable:
+def blocks_table(domain_id: str) -> StoreTable:
     """REQ-2374: domain ``domain_id``'s blocks table: a store table, never served."""
-    return ServedTable(0, domain_id, domain_id, BLOCKS_TABLE, (), None, "", None)
+    return StoreTable(domain_id, BLOCKS_TABLE)
 
 
-def aliases_table(domain_id: str) -> ServedTable:
+def aliases_table(domain_id: str) -> StoreTable:
     """REQ-2281 (amended 2026-12-03): domain ``domain_id``'s column alias table: a store table,
     never served."""
-    return ServedTable(0, domain_id, domain_id, ALIASES_TABLE, (), None, "", None)
+    return StoreTable(domain_id, ALIASES_TABLE)
 
 
-def edge_obs_table(domain_id: str) -> ServedTable:
+def edge_obs_table(domain_id: str) -> StoreTable:
     """Domain ``domain_id``'s edge observation table: a store table, never served."""
-    return ServedTable(0, domain_id, domain_id, EDGE_OBS_TABLE, (), None, "", None)
+    return StoreTable(domain_id, EDGE_OBS_TABLE)
 
 
-def mentions_table(domain_id: str) -> ServedTable:
+def mentions_table(domain_id: str) -> StoreTable:
     """REQ-2281 rule 13: domain ``domain_id``'s scanned mentions table: a store table, never
     served."""
-    return ServedTable(0, domain_id, domain_id, MENTIONS_TABLE, (), None, "", None)
+    return StoreTable(domain_id, MENTIONS_TABLE)
 
 
 def _id(name: str) -> exp.Identifier:
@@ -195,12 +209,14 @@ class EntityLinksNotBuilt(RuntimeError):
 
 
 class EntityStore(Protocol):
-    """Where a refresh writes the hub and the link tables."""
+    """Where a refresh writes the hub, values, link and edge tables (each stored as its registered
+    view is) and the store tables it resolves them from."""
 
     @property
     def matches_fuzzy(self) -> bool: ...
     def stage_table(self, entity_name: str) -> exp.Table: ...
     def table(self, schema_name: str, table_name: str) -> exp.Table: ...
+    def node(self, table: Table) -> exp.Table: ...
     def schema(self, schema_name: str) -> exp.Table: ...
     async def prepare(self) -> None: ...
     async def run(self, statement: exp.Expr) -> None: ...
@@ -216,22 +232,47 @@ class EntityStore(Protocol):
     ) -> None: ...
     async def write(
         self,
-        table: ServedTable,
+        table: StoreTable,
         statements: Callable[[exp.Query | None], list[exp.Expr]],
         select: exp.Query | None,
     ) -> None: ...
-    async def exists(self, table: ServedTable) -> bool: ...
-    async def columns(self, table: ServedTable) -> list[str] | None: ...
+    async def exists(self, table: Table) -> bool: ...
+    async def columns(self, table: Table) -> list[str] | None: ...
+
+
+@dataclass(frozen=True)
+class ViewTarget:
+    """Where the materialized views are stored (``materialize_store_target``): the catalog the
+    engine names the store by, its view schema, and whether the engine's SQL names a catalog."""
+
+    catalog: str
+    schema: str
+    catalog_qualified: bool
+
+
+@dataclass(frozen=True)
+class _Address:
+    schema: str
+    table: str
 
 
 class _Addressed:
-    def __init__(self, runtime: Any) -> None:
+    def __init__(self, runtime: Any, views: ViewTarget) -> None:
         self._runtime = runtime
+        self._views = views
 
     def _address(self, schema_name: str, table_name: str) -> Any:
         return self._runtime.replica_address(
             source_id=DERIVED_SOURCE_ID, schema_name=schema_name, table_name=table_name
         )
+
+    def _located(self, table: Table) -> _Address:
+        """An entity view at its stored table, as the materialized view machinery stores it; a
+        store table at its replica address of the derived source."""
+        if isinstance(table, ServedTable):
+            return _Address(self._views.schema, table.target_table)
+        found = self._address(table.schema_name, table.table_name)
+        return _Address(found.schema, found.table)
 
     def _stage(self, entity_name: str) -> Any:
         from provisa.entities.served import ENTITY_SCHEMA
@@ -243,8 +284,10 @@ class EngineStore(_Addressed):
     """The engine writes its store as SQL. ``catalog`` is the catalog the engine names its store
     by (``backend.replica_read_catalog``), None on an engine whose SQL names no catalog."""
 
-    def __init__(self, runtime: Any, *, catalog: str | None, reason: str) -> None:
-        super().__init__(runtime)
+    def __init__(
+        self, runtime: Any, views: ViewTarget, *, catalog: str | None, reason: str
+    ) -> None:
+        super().__init__(runtime, views)
         self._catalog = catalog
         self._reason = f"entity refresh: {reason}"
 
@@ -269,6 +312,20 @@ class EngineStore(_Addressed):
             this=_id(address.table), db=_id(address.schema), catalog=self._catalog_id()
         )
 
+    def node(self, table: Table) -> exp.Table:
+        """``table`` as a node (REQ-913): an entity view at its stored table, as the materialized
+        view machinery names it (``mv.models.stored_table``); a store table at its address."""
+        if isinstance(table, ServedTable):
+            from provisa.mv.models import stored_table
+
+            return stored_table(
+                self._views.catalog,
+                self._views.schema,
+                table.target_table,
+                catalog_qualified=self._views.catalog_qualified,
+            )
+        return self.table(table.schema_name, table.table_name)
+
     def schema(self, schema_name: str) -> exp.Table:
         """The store schema the tables of ``schema_name`` are written in, as a schema name node
         (``CREATE SCHEMA``'s): the address's schema does not depend on the table's name."""
@@ -279,6 +336,12 @@ class EngineStore(_Addressed):
         # DATABASE, and refused the PostgreSQL text as a syntax error (r516 B3).
         schema = exp.Table(db=_id(self._stage("_").schema), catalog=self._catalog_id())
         await self.run(exp.Create(this=schema, kind="SCHEMA", exists=True))
+        # The views' schema, where the hub, values, link and edge tables are stored.
+        views = exp.Table(
+            db=_id(self._views.schema),
+            catalog=_id(self._views.catalog) if self._views.catalog_qualified else None,
+        )
+        await self.run(exp.Create(this=views, kind="SCHEMA", exists=True))
 
     async def run(self, statement: exp.Expr) -> None:
         """``statement``, a PostgreSQL-dialect tree, lowered with no text read (REQ-913), off the
@@ -312,7 +375,7 @@ class EngineStore(_Addressed):
 
     async def write(
         self,
-        table: ServedTable,
+        table: StoreTable,
         statements: Callable[[exp.Query | None], list[exp.Expr]],
         select: exp.Query | None,
     ) -> None:
@@ -321,18 +384,18 @@ class EngineStore(_Addressed):
         for statement in statements(select):
             await self.run(statement)
 
-    async def exists(self, table: ServedTable) -> bool:
-        address = self._address(table.schema_name, table.table_name)
+    async def exists(self, table: Table) -> bool:
+        address = self._located(table)
         return await self._runtime.landed_table_exists(schema=address.schema, table=address.table)
 
-    async def columns(self, table: ServedTable) -> list[str] | None:
+    async def columns(self, table: Table) -> list[str] | None:
         """``table``'s column names, None where it does not stand: what the engine answers to a
         read of it that returns no row."""
         if not await self.exists(table):
             return None
         probe = exp.Select(
             expressions=[exp.Star()],
-            from_=exp.From(this=self.table(table.schema_name, table.table_name)),
+            from_=exp.From(this=self.node(table)),
         ).limit(0)
         result = await run_as_system(
             self._runtime, self._runtime.engine_physical(probe), self._reason
@@ -343,8 +406,8 @@ class EngineStore(_Addressed):
 class BrokerStore(_Addressed):
     """An embedded DuckDB-file store, written through its broker (REQ-1901)."""
 
-    def __init__(self, runtime: Any, broker: Any, *, reason: str) -> None:
-        super().__init__(runtime)
+    def __init__(self, runtime: Any, views: ViewTarget, broker: Any, *, reason: str) -> None:
+        super().__init__(runtime, views)
         self._broker = broker
         self._reason = f"entity refresh: {reason}"
 
@@ -368,6 +431,12 @@ class BrokerStore(_Addressed):
         address = self._address(schema_name, table_name)
         return exp.Table(this=_id(address.table), db=_id(address.schema), catalog=self._alias())
 
+    def node(self, table: Table) -> exp.Table:
+        """``table`` as a node (REQ-913): an entity view at its stored table in the store's view
+        schema, where its materialized view build lands it; a store table at its address."""
+        address = self._located(table)
+        return exp.Table(this=_id(address.table), db=_id(address.schema), catalog=self._alias())
+
     def schema(self, schema_name: str) -> exp.Table:
         """The store schema the tables of ``schema_name`` are written in, as a schema name node."""
         return exp.Table(db=_id(self._address(schema_name, "_").schema), catalog=self._alias())
@@ -379,8 +448,9 @@ class BrokerStore(_Addressed):
         return transpile(statement, "duckdb", generated=False)
 
     async def prepare(self) -> None:
-        schema = exp.Table(db=_id(self._stage("_").schema), catalog=self._alias())
-        await self.run(exp.Create(this=schema, kind="SCHEMA", exists=True))
+        for name in (self._stage("_").schema, self._views.schema):
+            schema = exp.Table(db=_id(name), catalog=self._alias())
+            await self.run(exp.Create(this=schema, kind="SCHEMA", exists=True))
 
     async def run(self, statement: exp.Expr) -> None:
         """``statement``, a PostgreSQL-dialect tree, written as DuckDB SQL with no text read, off
@@ -409,7 +479,7 @@ class BrokerStore(_Addressed):
 
     async def write(
         self,
-        table: ServedTable,
+        table: StoreTable,
         statements: Callable[[exp.Query | None], list[exp.Expr]],
         select: exp.Query | None,
     ) -> None:
@@ -442,13 +512,13 @@ class BrokerStore(_Addressed):
             if close is not None:
                 close()
 
-    async def exists(self, table: ServedTable) -> bool:
-        address = self._address(table.schema_name, table.table_name)
+    async def exists(self, table: Table) -> bool:
+        address = self._located(table)
         columns = await asyncio.to_thread(self._broker.table_columns, address.schema, address.table)
         return columns is not None
 
-    async def columns(self, table: ServedTable) -> list[str] | None:
-        address = self._address(table.schema_name, table.table_name)
+    async def columns(self, table: Table) -> list[str] | None:
+        address = self._located(table)
         return await asyncio.to_thread(self._broker.table_columns, address.schema, address.table)
 
 
@@ -487,6 +557,10 @@ class ScanBook:
     #: REQ-2281 (amended 2026-12-03, ONE-TO-ONE CHECK IS INCREMENTAL): what the data check of each
     #: relationship feeding attributes last found.
     checks: dict[tuple, CheckState] = field(default_factory=dict)
+    #: REQ-2281 (amended 2026-12-01): what each entity view's last build failed with, by its
+    #: build's id, kept for the refresh that asked for it (``views.refresh``): the materialized
+    #: view machinery records only the error's text.
+    raised: dict[str, Exception] = field(default_factory=dict)
 
     def status(self, entity_name: str) -> ScanStatus:
         return self.statuses.get(entity_name, NEVER)
@@ -515,17 +589,16 @@ def _fingerprint(plan: EntityPlan, domain_id: str) -> str:
     return hashlib.sha256(repr(parts).encode()).hexdigest()
 
 
-def targets_of(store: EntityStore, plan_terms: dict[str, int]) -> BuildTargets:
-    """Where ``store`` keeps each table a refresh reads and writes; ``plan_terms`` names each
-    entity's term (which numbers its hub and values tables)."""
+def targets_of(store: EntityStore) -> BuildTargets:
+    """Where ``store`` keeps each table a refresh reads and writes."""
     return BuildTargets(
         obs_ref=lambda d: _node(store, obs_table(d)),
         veto_ref=lambda d: _node(store, veto_table(d)),
         aliases_ref=lambda d: _node(store, aliases_table(d)),
-        hub_table=lambda n: _node(store, hub_table(n, plan_terms[n])),
+        hub_table=lambda n: _node(store, hub_table(n)),
         link_table=lambda d: _node(store, link_table(d)),
         stage_table=store.stage_table,
-        values_table=lambda n: _node(store, values_table(n, plan_terms[n])),
+        values_table=lambda n: _node(store, values_table(n)),
         weights_table=lambda d: _node(store, weights_table(d)),
         blocks_table=lambda d: _node(store, blocks_table(d)),
     )
@@ -536,7 +609,7 @@ async def _run(store: EntityStore, statements: Iterable[exp.Expr]) -> None:
         await store.run(statement)
 
 
-async def missing_link_columns(store: EntityStore, table: ServedTable) -> list[str] | None:
+async def missing_link_columns(store: EntityStore, table: Table) -> list[str] | None:
     """The columns a build writes (:data:`LINK_COLUMNS`) that link table ``table`` standing in the
     store lacks; None where it does not stand."""
     standing = await store.columns(table)
@@ -571,6 +644,32 @@ async def _resolve(resolution: Resolution, store: EntityStore) -> None:
     await _run(store, resolution.finish())
 
 
+async def refresh_observations(
+    plan: EntityPlan, store: EntityStore, domain_id: str, *, book: ScanBook, signals: Signals
+) -> bool:
+    """Domain ``domain_id``'s observations of ``plan``'s entity, rebuilt when its signal moved or
+    what they are built from changed (and on every call when a grounded table has no signal):
+    the part of a refresh that reads the domain's sources. True when they were rebuilt."""
+    entity = plan.entity
+    grounded = [g for g in plan.signalled if g.domain_id == domain_id]
+    signal = await signals(domain_id, grounded)
+    token = None if signal is None else f"{_fingerprint(plan, domain_id)}|{signal}"
+    key = (entity.name, domain_id)
+    if token is not None and book.tokens.get(key) == token:
+        return False
+    obs = obs_table(domain_id)
+    await store.write(
+        obs,
+        lambda fresh, node=_node(store, obs): observation_store_statements(entity, node, fresh),
+        observation_select(entity, plan.groundings, domain_id, plan.alias_lists),
+    )
+    if token is None:
+        book.tokens.pop(key, None)
+    else:
+        book.tokens[key] = token
+    return True
+
+
 async def refresh_plan(
     plan: EntityPlan, store: EntityStore, *, book: ScanBook, now: str, signals: Signals
 ) -> RefreshResult:
@@ -578,7 +677,7 @@ async def refresh_plan(
     resolution of every feeding domain's observations into links, the hub and its values."""
     entity = plan.entity
     name = entity.name
-    hub = hub_table(name, plan.term_id)
+    hub = hub_table(name)
     book.statuses[name] = ScanStatus(
         "running", book.status(name).refreshed_at, (), None, book.status(name).built_at
     )
@@ -595,27 +694,11 @@ async def refresh_plan(
         feeding = plan.domains
         stale = sorted(book.fed.get(name, set()) - feeding)
         await _replace_outdated_links(store, feeding | set(stale))
-        rebuilt: list[str] = []
-        for domain_id in sorted(feeding):
-            grounded = [g for g in plan.signalled if g.domain_id == domain_id]
-            signal = await signals(domain_id, grounded)
-            token = None if signal is None else f"{_fingerprint(plan, domain_id)}|{signal}"
-            key = (name, domain_id)
-            if token is not None and book.tokens.get(key) == token:
-                continue
-            obs = obs_table(domain_id)
-            await store.write(
-                obs,
-                lambda fresh, node=_node(store, obs): observation_store_statements(
-                    entity, node, fresh
-                ),
-                observation_select(entity, plan.groundings, domain_id, plan.alias_lists),
-            )
-            if token is None:
-                book.tokens.pop(key, None)
-            else:
-                book.tokens[key] = token
-            rebuilt.append(domain_id)
+        rebuilt = [
+            d
+            for d in sorted(feeding)
+            if await refresh_observations(plan, store, d, book=book, signals=signals)
+        ]
         for domain_id in stale:
             # The domain grounds the entity no more: its observations and links of it go.
             obs = obs_table(domain_id)
@@ -637,7 +720,7 @@ async def refresh_plan(
             entity,
             plan.groundings,
             plan.exclusions,
-            targets_of(store, {name: plan.term_id}),
+            targets_of(store),
             feeding,
             now=now,
             found=plan.found,
@@ -650,13 +733,17 @@ async def refresh_plan(
     return RefreshResult(newly_built=newly_built)
 
 
-async def map_broader(plans: list[EntityPlan], store: EntityStore) -> None:
+async def map_broader(
+    plans: list[EntityPlan], store: EntityStore, *, only: str | None = None
+) -> None:
     """REQ-2281 (amended 2026-12-01): each narrower entity's hub rows mapped to the hub rows of
-    every broader entity they resolve to, once every entity is refreshed."""
+    every broader entity they resolve to, once every entity is refreshed; ``only``: that
+    narrower entity's alone."""
     by_name = {p.entity.name: p for p in plans}
-    terms = {p.entity.name: p.term_id for p in plans}
-    targets = targets_of(store, terms)
+    targets = targets_of(store)
     for plan in plans:
+        if only is not None and plan.entity.name != only:
+            continue
         for broader in plan.broader:
             other = by_name.get(broader)
             if other is None:
@@ -668,9 +755,9 @@ async def map_broader(plans: list[EntityPlan], store: EntityStore) -> None:
             )
 
 
-def _node(store: EntityStore, table: ServedTable) -> exp.Table:
-    """Store table ``table`` as the node a statement built as a tree names it by (REQ-913)."""
-    return store.table(table.schema_name, table.table_name)
+def _node(store: EntityStore, table: Table) -> exp.Table:
+    """``table`` as the node a statement built as a tree names it by (REQ-913)."""
+    return store.node(table)
 
 
 async def _replace_outdated_edges(store: EntityStore, tables: Iterable[ServedTable]) -> None:
@@ -697,7 +784,13 @@ def _edge_fingerprint(plan: EdgePlan, domain_id: str) -> str:
 
 
 async def refresh_edges(
-    plan: EdgePlan, store: EntityStore, *, book: ScanBook, now: str, signals: Signals
+    plan: EdgePlan,
+    store: EntityStore,
+    *,
+    book: ScanBook,
+    now: str,
+    signals: Signals,
+    only: str | None = None,
 ) -> RefreshResult:
     """REQ-2281 (amended 2026-11-30): refresh each source domain's entity edge table from its
     declarations: its edge observations where its signal moved, then its edges from them and the
@@ -705,11 +798,13 @@ async def refresh_edges(
     that declares none any more has its declared edges removed. A
     hierarchical type whose edges, across every domain's edge table, form a cycle is refused by
     name: the edges of that type the domains just rebuilt are removed, and the refresh fails with
-    :class:`EdgeCycle`."""
+    :class:`EdgeCycle`. ``only``: domain ``only``'s edge table alone (its registered view's build,
+    :mod:`provisa.entities.views`); the cycle is still judged across every domain's edges."""
     book.edges = ScanStatus("running", book.edges.refreshed_at, (), None, book.edges.built_at)
     rebuilt: list[str] = []
+    building = plan.domains if only is None else plan.domains & {only}
     try:
-        tables = [edge_table(d) for d in sorted(plan.domains | book.edge_fed)]
+        tables = [edge_table(d) for d in sorted(building | book.edge_fed)]
         newly_built = False
         for table in tables:
             newly_built = newly_built or not await store.exists(table)
@@ -722,7 +817,7 @@ async def refresh_edges(
                 for d in sorted(domains)
                 if await store.exists(link_table(d))
             ]
-        for domain_id in sorted(plan.domains):
+        for domain_id in sorted(building):
             mine = [d for d in plan.signalled if d.domain_id == domain_id]
             signal = await signals(domain_id, mine)
             token = None if signal is None else f"{_edge_fingerprint(plan, domain_id)}|{signal}"
@@ -762,7 +857,8 @@ async def refresh_edges(
                 hub_exclusions=plan.hub_exclusions,
             ):
                 await store.run(statement)
-        for domain_id in sorted(book.edge_fed - plan.domains):
+        gone = book.edge_fed - plan.domains if only is None else set()
+        for domain_id in sorted(gone):
             table = edge_table(domain_id)
             if await store.exists(table):
                 await store.run(declared_edges_delete(_node(store, table)))
@@ -776,7 +872,7 @@ async def refresh_edges(
                 ):
                     await store.run(statement)
             book.edge_tokens.pop(domain_id, None)
-        book.edge_fed = set(plan.domains)
+        book.edge_fed = set(plan.domains) if only is None else (book.edge_fed | building)
         await _refuse_cycles(plan, store, book, rebuilt)
     except Exception as exc:
         book.edges = ScanStatus(
@@ -820,7 +916,7 @@ def _of_entity(entity_name: str) -> exp.Expr:
 
 def _store_read(
     store: EntityStore,
-    table: ServedTable,
+    table: Table,
     columns: Iterable[str],
     where: exp.Expr,
     order: Iterable[str] = (),

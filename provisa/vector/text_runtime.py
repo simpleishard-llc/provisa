@@ -86,14 +86,6 @@ _DOING: dict[tuple[str, str], threading.Lock] = {}
 FULL_CHECK_AGAIN_S = 60.0
 
 
-@dataclass(frozen=True)
-class _StoreTable:
-    """A store table by the names it is looked up by."""
-
-    schema_name: str
-    table_name: str
-
-
 class MaterializationStore:
     """The org's materialization store, as the entity hubs and link tables are written to it
     (``provisa.api._entity_tables.entity_store``): each statement a tree (REQ-913).
@@ -120,7 +112,9 @@ class MaterializationStore:
 
     async def exists(self, schema_name: str, table_name: str) -> bool:
         """Whether the store holds the table, from its own catalog."""
-        return await self._inner.exists(_StoreTable(schema_name, table_name))
+        from provisa.entities.runner import StoreTable
+
+        return await self._inner.exists(StoreTable(schema_name, table_name))
 
     @property
     def takes_arrow(self) -> bool:
@@ -620,10 +614,21 @@ def _semantic_table(meta: Any) -> exp.Table:
 
 def _link_ref(ctx: Any, metas: dict[int, Any], domain_id: str) -> Any:
     """The domain's link table as the caller reads it, or None when the caller reads none of it."""
-    from provisa.entities.served import link_table_id
+    from provisa.entities.served import VIEW_SCHEMA, link_table
     from provisa.vector.text_search import LinkRef
 
-    meta = metas.get(link_table_id(domain_id))
+    # REQ-2281 (amended 2026-12-01): the domain's link view, by its registration.
+    stored = link_table(domain_id).table_name
+    meta = next(
+        (
+            m
+            for m in metas.values()
+            if m.schema_name == VIEW_SCHEMA
+            and stored in (m.table_name, m.original_table_name)
+            and m.domain_id == domain_id
+        ),
+        None,
+    )
     if meta is None:
         return None
     names = {}
