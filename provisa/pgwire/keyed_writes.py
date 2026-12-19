@@ -34,7 +34,15 @@ held columns no longer match what the key read judged is not written.
 
 The two steps are not one transaction: a row can change between them. The second step carries
 the grant's rows, the role's read row rule and its U or D rule in its WHERE, so it never writes a
-row the role may not both read and write, whatever the first step read."""
+row the role may not both read and write, whatever the first step read.
+
+A statement that reads the rows the write returns (``WITH w AS (<write> RETURNING ..) SELECT ..
+FROM w``) is answered as PostgreSQL answers it (lead decision 2026-12-19): a list over ``w`` alone
+is the write's own RETURNING (:func:`_returns_as_asked`); any other query over ``w`` -- a filter,
+a grouping, an aggregate, a window, an order, a limit, a rename of its columns -- is read in this
+process over the rows the write returned (:func:`answer`), each of them already in its served,
+masked form and inside the role's row rules. A query that reads any relation besides ``w`` and
+CTEs over it alone is refused by name (V006): its other rows are not here to read."""
 
 # Requirements: REQ-039
 from __future__ import annotations
@@ -47,6 +55,18 @@ import sqlglot.expressions as exp
 
 from provisa.codesource.mutations import BATCH, key_select
 from provisa.core.domain_policy import trusted_mark
+
+
+@dataclass
+class RowsRead:
+    """The statement's own query over the rows a write in two steps returns (:func:`answer`)."""
+
+    #: The query, the write's CTE taken out of its WITH: ``name`` reads the rows written.
+    query: exp.Query
+    #: The name the query reads the rows written by (the write's CTE's).
+    name: str
+    #: The names of the columns of the rows written, in order, as the query reads them.
+    columns: list[str]
 
 
 @dataclass
@@ -65,6 +85,9 @@ class TwoStepWrite:
     #: The target columns the terms :func:`kept_where` took out read, in order: the key read gives
     #: each one's value after the new values, and the write by key holds the live row to it.
     held: list[str] = field(default_factory=list)
+    #: The statement's query over the rows written, read over them in this process
+    #: (:func:`answer`). None: what the write returns is the statement's answer.
+    over: RowsRead | None = None
 
     @property
     def returned(self) -> list[str]:
@@ -97,19 +120,18 @@ def _reads(node: exp.Expr, name: str) -> bool:
 
 
 def split(tree: exp.Expr, key: list[str] | None = None) -> TwoStepWrite:
-    """:func:`_split`, a write carried across sources by its keys (given the target's ``key``)
-    returning what the statement asked for: where ``tree`` is the wrapped form of a write's
-    RETURNING (``WITH .., <w> AS (<write> RETURNING <served>) SELECT <list> FROM <w>``), the write
-    by key returns ``<list>`` (:func:`_returns_as_asked`, REQ-1366). A write led by WITH that its
-    source cannot run (REQ-039, no ``key``) returns its target's served columns, as it always has,
-    where the statement reads them as a list; any other read of them is refused by name (V006).
-    ``tree`` is not changed."""
+    """:func:`_split`, the write returning what the statement asked for (REQ-1366, REQ-039): where
+    ``tree`` reads the rows the write returns (``WITH .., <w> AS (<write> RETURNING <served>)
+    SELECT .. FROM <w>``), a list over ``<w>`` alone is what the write returns, and any other
+    query over ``<w>`` is read over the rows it returns (:func:`_returns_as_asked`). ``tree`` is
+    not changed."""
     from provisa.compiler.write_admission import the_write
 
     found = the_write(tree)  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
     two = _split(tree, key)
     if found is not None and found is not tree:
-        _returns_as_asked(tree, found, two.write, as_asked=key is not None)
+        _returns_as_asked(tree, found, two)
+        check_over(two)
     return two
 
 
@@ -146,22 +168,19 @@ def _returned_name(item: exp.Expr) -> str:
     return item.alias_or_name
 
 
-def _returns_as_asked(tree: exp.Expr, found: exp.Expr, write: exp.Expr, as_asked: bool) -> None:
-    """REQ-1366: give ``write`` -- the write cut from ``found``, the write ``tree`` holds,
-    returning the target's served, masked columns -- the RETURNING list ``tree`` reads over those
-    rows, in place, each column of the rows written in its served, masked form: what the
-    statement reads, read on the rows it writes. A column of them the role is not served is
-    refused (V003), as it is not there to read. The list reads no CTE of the statement (refused):
-    the write by key is led by none.
+def _returns_as_asked(tree: exp.Expr, found: exp.Expr, two: TwoStepWrite) -> None:
+    """REQ-1366, REQ-039 (lead decision 2026-12-19: as PostgreSQL answers it): ``tree`` reads the
+    rows ``found`` -- the write in its CTE, cut to ``two.write``, returning its served, masked
+    columns -- returns. Where it reads them as a list over the write's CTE alone (renamed by its
+    alias or not), ``two.write`` returns that list in place, each column of the rows written in
+    its served, masked form: what the statement reads, read on the rows it writes. A column of
+    them the role is not served is refused (V003), as it is not there to read.
 
-    Where ``tree`` reads the rows in a query of its own -- more than a list over the write's CTE
-    (a join, a filter, a grouping, DISTINCT, an order, a limit, a set operation, a derived table,
-    or no read of the CTE at all) -- the write in two steps, by key or not, cannot answer that
-    query: it is refused by name (V006, the maintainer's decision), never answered with the
-    target's served set. So is a list no write returns row by row (an aggregate or a window over
-    the rows written), and a list over the CTE renamed by its alias (``FROM w AS x(a, b)``). A
-    list a write not carried across sources by its keys answers (not ``as_asked``) is left as it
-    is: the target's served columns."""
+    Any other read of them -- a filter, a grouping, DISTINCT, an order, a limit, a set operation,
+    a derived table, an aggregate or a window, a CTE over the write's, or no read of it at all --
+    is the statement's own query, read in this process over the rows the write returns
+    (``two.over``, :func:`answer`). A query that reads a relation besides the write's CTE and
+    CTEs over it alone is refused by name (V006, :func:`_rows_read`)."""
     from provisa.compiler.cte_utils import (
         cte_in_scope,
         folded_identifier,
@@ -171,47 +190,36 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, write: exp.Expr, as_asked
         unregistered,
     )
 
+    write = two.write
     returning = write.args.get("returning")
     if returning is None:
         return
     name = write.this.name
+    columns = _columns_read(found, returning)
     if not _reads_its_rows_alone(tree, found):
-        raise PermissionError(
-            f"[V006] a write to {name!r} written in two steps returns a list of the columns of "
-            "the rows it writes; the statement reads those rows in a query of its own (a join, a "
-            "filter, a grouping, DISTINCT, an order, a limit, a set operation, a derived table or "
-            "no read of them), which a write in two steps cannot answer"
-        )
+        two.over = _rows_read(tree, found, name, columns)
+        return
     assert isinstance(tree, exp.Select)
     asked = tree.copy()
     rows = asked.args["from_"].this
     alias = rows.args.get("alias")
-    if isinstance(alias, exp.TableAlias) and alias.columns:
-        raise PermissionError(
-            f"[V006] the statement reads the rows a write to {name!r} returns as "
-            f"{rows.sql(dialect='postgres')}, renaming their columns; a write in two steps "
-            "returns them under the names its RETURNING gives, so the renames are not read"
+    renamed = list(alias.columns) if isinstance(alias, exp.TableAlias) else []
+    if (
+        len(renamed) > len(columns)
+        or any(item.find(exp.AggFunc, exp.Window) is not None for item in asked.expressions)
+        or any(
+            cte_in_scope(t) is not None
+            for item in asked.expressions
+            for t in item.find_all(exp.Table)
         )
-    for item in asked.expressions:
-        if item.find(exp.AggFunc, exp.Window) is not None:
-            raise PermissionError(
-                f"[V006] the RETURNING of a write to {name!r} written in two steps holds "
-                f"{item.sql(dialect='postgres')}, an aggregate or a window over the rows it "
-                "writes; a write returns its rows one by one, so it returns no aggregate or "
-                "window over all of them"
-            )
-    if not as_asked:
+    ):
+        # Over every row written at once, or reading a CTE of the statement: read over the rows.
+        two.over = _rows_read(tree, found, name, columns)
         return
-    served = {
-        _returned_name(e): e.this if isinstance(e, exp.Alias) else e for e in returning.expressions
-    }
-    for table in (t for item in asked.expressions for t in item.find_all(exp.Table)):
-        if cte_in_scope(table) is not None:
-            raise PermissionError(
-                f"[V006] the RETURNING of a write to {name!r} reads {table.name!r}, a CTE of the "
-                "statement; a write carried across sources by its keys returns what it reads of "
-                "the rows it writes and its target's source, not a CTE"
-            )
+    # ``FROM w AS x(a, b)`` reads w's first columns as a and b (PostgreSQL), the rest as named.
+    columns = [folded_identifier(c) for c in renamed] + columns[len(renamed) :]
+    values = [e.this if isinstance(e, exp.Alias) else e for e in returning.expressions]
+    served = dict(zip(columns, values, strict=True))
 
     def in_place(column: exp.Column) -> None:
         said = folded_identifier(column.this)
@@ -243,7 +251,10 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, write: exp.Expr, as_asked
             and relation_named(item) is rows
         )
         if star:
-            listed.extend(e.copy() for e in returning.expressions)
+            listed.extend(
+                exp.alias_(value.copy(), column, quoted=True)
+                for column, value in zip(columns, values, strict=True)
+            )
             continue
         # A bare column is named as PostgreSQL names it, in its served, masked form too.
         said = (
@@ -257,6 +268,148 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, write: exp.Expr, as_asked
         value = asked.expressions[at]
         listed.append(exp.alias_(value, said, quoted=True) if said is not None else value)
     write.set("returning", exp.Returning(expressions=listed))
+
+
+def _columns_read(found: exp.Expr, returning: exp.Returning) -> list[str]:
+    """The names the statement reads the columns of the rows ``found`` returns by, in order: its
+    RETURNING's (:func:`_returned_name`), the first renamed by its CTE's column list where it
+    has one (``WITH w(a, b) AS (..)``), as PostgreSQL names them."""
+    from provisa.compiler.cte_utils import folded_identifier
+
+    columns = [_returned_name(e) for e in returning.expressions]
+    cte = found.parent
+    assert isinstance(cte, exp.CTE), "a write read by its statement stands in a CTE"
+    alias = cte.args.get("alias")
+    renamed = (
+        [folded_identifier(c) for c in alias.columns] if isinstance(alias, exp.TableAlias) else []
+    )
+    if len(renamed) > len(columns):
+        raise PermissionError(
+            f"[V006] the CTE {cte.alias!r} names {len(renamed)} columns; the write in it returns "
+            f"{len(columns)}"
+        )
+    return renamed + columns[len(renamed) :]
+
+
+def _within(node: exp.Expr, ancestor: exp.Expr) -> bool:
+    parent = node.parent
+    while parent is not None:
+        if parent is ancestor:
+            return True
+        parent = parent.parent
+    return False
+
+
+def _rows_read(tree: exp.Expr, found: exp.Expr, name: str, columns: list[str]) -> RowsRead:
+    """``tree``'s query over the rows ``found``, the write in its CTE, returns: ``tree`` without
+    the write's CTE, the CTEs it does not read, or the WITH where none is left, the write's CTE's
+    name reading the rows written (:func:`answer`). Every relation it reads is the write's CTE or
+    a CTE reading only that in turn: one that reads anything else -- a table, a view, a CTE over
+    one -- is refused by name (V006), its rows not being here; so is a second write."""
+    from provisa.compiler.cte_utils import cte_in_scope, folded_identifier
+
+    written = found.parent
+    assert isinstance(written, exp.CTE)
+    with_ = tree.args.get("with_")
+    if not isinstance(tree, exp.Query) or not isinstance(with_, exp.With):
+        raise PermissionError(
+            f"[V006] a write to {name!r} written in two steps is read by a statement that is not "
+            "a query over the rows it returns"
+        )
+    kept: list[exp.CTE] = []
+    pending = [t for t in tree.find_all(exp.Table) if not _within(t, with_)]
+    while pending:
+        table = pending.pop()
+        cte = cte_in_scope(table)
+        if cte is written:
+            continue
+        if cte is None:
+            raise PermissionError(
+                f"[V006] a write to {name!r} written in two steps is read over the rows it returns "
+                f"alone; the statement reads {table.sql(dialect='postgres')} besides them"
+            )
+        if cte.parent is not with_ or any(cte is k for k in kept):
+            continue
+        if cte.this.find(exp.Insert, exp.Update, exp.Delete, exp.Merge) is not None:
+            raise PermissionError(
+                f"[V006] a write to {name!r} written in two steps is read by a statement holding "
+                f"a second write, in {cte.alias!r}"
+            )
+        kept.append(cte)
+        pending.extend(cte.this.find_all(exp.Table))
+    at = [i for i, c in enumerate(with_.expressions) if any(c is k for k in kept)]
+    query = tree.copy()
+    own = query.args["with_"]
+    ctes = [own.expressions[i] for i in at]
+    query.set(
+        "with_",
+        exp.With(expressions=ctes, recursive=own.args.get("recursive")) if ctes else None,
+    )
+    return RowsRead(
+        query=query, name=folded_identifier(written.args["alias"].this), columns=columns
+    )
+
+
+def answer(
+    two: TwoStepWrite, rows: list[tuple], params: list | None
+) -> tuple[list[str], list[tuple]]:
+    """The statement's answer, its column names and rows, over ``rows``, the rows the write
+    returned: those rows, where the write's RETURNING is the answer; else the statement's query
+    over them (``two.over``), read in this process with its ``$n`` bound to ``params``."""
+    if two.over is None:
+        return two.returned, rows
+    return _read_over(two.over, rows, params)
+
+
+def check_over(two: TwoStepWrite) -> None:
+    """Refuse by name (V006), before anything is written, a statement whose query over the rows
+    the write returns cannot be read over them: a column they do not have, a function the reader
+    lacks. It is read over no rows, each of its columns and parameters of no type yet."""
+    if two.over is None:
+        return
+    import duckdb
+
+    try:
+        _read_over(two.over, [], None)
+    except duckdb.Error as refused:
+        raise PermissionError(
+            f"[V006] the statement's query over the rows a write to {two.write.this.name!r} "
+            f"written in two steps returns cannot be read over them: {refused}"
+        ) from refused
+
+
+def _read_over(
+    over: RowsRead, rows: list[tuple], params: list | None
+) -> tuple[list[str], list[tuple]]:
+    """``over``'s query read over ``rows`` in an in-memory DuckDB of this process, under the
+    deployment's cap (core.engine_memory). ``params`` None binds each ``$n`` as NULL: the
+    query is only being checked (:func:`check_over`)."""
+    import pyarrow as pa
+
+    from provisa.core.engine_memory import connect
+    from provisa.transpiler.transpile import duckdb_lowered, written
+
+    query = over.query.copy()
+    for node in list(query.find_all(exp.Parameter)):
+        if params is None:
+            node.replace(exp.null())
+            continue
+        index = int(node.name) - 1
+        assert 0 <= index < len(params), f"${index + 1} is not bound"
+        node.replace(exp.convert(params[index]))
+    table = pa.Table.from_arrays(
+        [pa.array([row[at] for row in rows]) for at in range(len(over.columns))],
+        names=over.columns,
+    )
+    con = connect()
+    try:
+        con.register(over.name, table)
+        # REQ-913: the one render of the lowered tree, for this process's DuckDB.
+        cursor = con.execute(written(duckdb_lowered(query, generated=False), "duckdb"))
+        names = [d[0] for d in cursor.description or []]
+        return names, [tuple(r) for r in cursor.fetchall()]
+    finally:
+        con.close()
 
 
 def _split(tree: exp.Expr, key: list[str] | None = None) -> TwoStepWrite:
