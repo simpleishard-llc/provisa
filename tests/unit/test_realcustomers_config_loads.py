@@ -134,9 +134,11 @@ async def test_the_crm_relates_to_the_customer_through_its_name_not_its_lei(
         await apply_config(parse_config_dict(read_config_with_includes(CONFIG)), conn)
         held = await groundings.entity_sources(conn)
         listed = await store.list_entities(conn)
-    _, rels = served.build_rows(
-        listed, held, registered=[], naming_rules=[], role_ids=[], built=lambda _t: True
-    )
+    # REQ-2281 (amended 2026-12-01): each hub and link table a registered view, by its id.
+    views = [served.hub_table(e["name"]) for e in listed]
+    views += [served.link_table(d) for d in sorted({c["domain_id"] for c in held})]
+    ids = {(v.kind, v.key): 1000 + i for i, v in enumerate(views)}
+    rels = served.relationships(listed, held, registered=[], naming_rules=[], ids=ids)
     by_table = {
         r["via_type_value"].split(".")[0]: r["via_type_value"]
         for r in rels

@@ -467,14 +467,17 @@ def _edge_table():
 
 def test_the_edges_are_served_to_cypher_under_the_alias_alone():
     # REQ-2281 rule 3: served under the term edge's alias; inverse names are retired.
-    from provisa.entities.served import edge_build_rows
+    from provisa.entities.served import EDGES, HUB, edge_relationships
 
     found = _derive([EMPLOYER], [WORKS_FOR])
-    _, rels = edge_build_rows(
+    rows = stating_rows(found)
+    # REQ-2281 (amended 2026-12-01): each hub and edge table a registered view, by its id.
+    ids = {(HUB, "company"): 101, (HUB, "person"): 102}
+    ids |= {(EDGES, d["domain_id"]): 300 + i for i, d in enumerate(rows)}
+    rels = edge_relationships(
         [{"name": "company", "term_id": 1}, {"name": "person", "term_id": 2}],
-        stating_rows(found),
+        rows,
         naming_rules=[],
-        role_ids=["r"],
-        built=lambda t: True,
+        ids=ids,
     )
     assert [(r["cypher_type"], r["via_type_value"]) for r in rels] == [("WORKS_FOR", "WORKS_FOR")]

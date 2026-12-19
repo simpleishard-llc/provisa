@@ -20,7 +20,15 @@ from __future__ import annotations
 import pytest
 
 from provisa.compiler.ontology_classes import class_table_id, class_tables
-from provisa.entities.served import build_rows, hub_table
+from provisa.entities.served import (
+    HUB,
+    LINKS,
+    VALUES,
+    hub_table,
+    link_table,
+    relationships,
+    values_table,
+)
 from tests.unit.test_ontology_classes import (
     CUSTOMER,
     CUSTOMERS,
@@ -37,6 +45,9 @@ _DOMAINS = ["sales", "crm", "ontology", "entities"]
 
 #: The customer entity, declared on the customer term, grounded in sales.customers' names.
 _ENTITIES = [{"name": "customer", "term_id": CUSTOMER}]
+#: Its hub, values and link views, registered (REQ-2281, amended 2026-12-01) under these ids.
+_IDS = {(HUB, "customer"): 9101, (VALUES, "customer"): 9102, (LINKS, "sales"): 9201}
+_HUB = _IDS[(HUB, "customer")]
 _DECLARED = [
     {
         "entity": "customer",
@@ -73,14 +84,13 @@ def label_map(request, monkeypatch):
     )
     monkeypatch.setattr(state, "source_catalogs", {"pg": "pg"}, raising=False)
     tables = _tables()
-    entity_tables, entity_rels = build_rows(
-        _ENTITIES,
-        _DECLARED,
-        registered=tables,
-        naming_rules=[],
-        role_ids=[_ROLE],
-        built=lambda _t: True,
-    )
+    from tests.unit._entity_view_rows import view_row
+
+    entity_tables = [
+        view_row(v, _IDS[(v.kind, v.key)], [_ROLE])
+        for v in (hub_table("customer"), values_table("customer"), link_table("sales"))
+    ]
+    entity_rels = relationships(_ENTITIES, _DECLARED, registered=tables, naming_rules=[], ids=_IDS)
     classes, refused = class_tables(tables, _GROUNDINGS, _TERMS, _REFS)
     assert refused == {}
     tables = [*tables, *entity_tables, *classes]
@@ -139,7 +149,7 @@ def _resolved(label_map, *labels: str):
 
 
 def test_the_hub_and_the_class_are_each_their_own_node(label_map):
-    hub = _node_of(label_map, hub_table("customer").id)
+    hub = _node_of(label_map, _HUB)
     klass = _node_of(label_map, class_table_id(CUSTOMER))
     assert hub.type_name != klass.type_name
     assert "hub_key" in hub.properties.values()
@@ -147,7 +157,7 @@ def test_the_hub_and_the_class_are_each_their_own_node(label_map):
 
 def test_entities_customer_is_the_hub(label_map):
     nm = _resolved(label_map, "Entities", "Customer")
-    assert nm.table_id == hub_table("customer").id
+    assert nm.table_id == _HUB
     assert nm.label == "Entities:Customer"
 
 

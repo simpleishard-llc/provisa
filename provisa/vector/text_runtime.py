@@ -612,23 +612,13 @@ def _semantic_table(meta: Any) -> exp.Table:
     return exp.table_(semantic_table_name(meta), db=domain_to_sql_name(meta.domain_id), quoted=True)
 
 
-def _link_ref(ctx: Any, metas: dict[int, Any], domain_id: str) -> Any:
-    """The domain's link table as the caller reads it, or None when the caller reads none of it."""
-    from provisa.entities.served import VIEW_SCHEMA, link_table
+def _link_ref(ctx: Any, metas: dict[int, Any], link_id: int | None) -> Any:
+    """The domain's link table (``link_id``: its registered view's id, REQ-2281 amended
+    2026-12-01; None while it is not registered) as the caller reads it, or None when the caller
+    reads none of it."""
     from provisa.vector.text_search import LinkRef
 
-    # REQ-2281 (amended 2026-12-01): the domain's link view, by its registration.
-    stored = link_table(domain_id).table_name
-    meta = next(
-        (
-            m
-            for m in metas.values()
-            if m.schema_name == VIEW_SCHEMA
-            and stored in (m.table_name, m.original_table_name)
-            and m.domain_id == domain_id
-        ),
-        None,
-    )
+    meta = None if link_id is None else metas.get(link_id)
     if meta is None:
         return None
     names = {}
@@ -734,6 +724,7 @@ async def _searchable(
     from provisa.api.catalog_commands import _role_governance
     from provisa.compiler.naming import domain_to_sql_name
     from provisa.compiler.sql_rewrite import semantic_table_name
+    from provisa.entities.served import LINKS, served_ids
     from provisa.entities.text.scope import load_targets
     from provisa.security.selected_domains import admits, wildcard_admits
     from provisa.vector.text_search import NotSearched, SearchColumn
@@ -749,6 +740,8 @@ async def _searchable(
     ctx = state.contexts[role]
     gov = _role_governance(state, role)
     metas = {m.table_id: m for m in ctx.tables.values() if admits(m.domain_id)}
+    # REQ-2281 (amended 2026-12-01): each domain's link view, by its registration's id.
+    link_ids = served_ids(state.tables)
     columns: list[Searched] = []
     skipped: list[tuple[ScanTarget, NotSearched]] = []
     for target in targets:
@@ -799,7 +792,7 @@ async def _searchable(
                     # no vector model set (REQ-2282, amended 2026-12-17).
                     state="faked" if state_of == "faked" or target in untagged else "plain",
                     source=None if target.sections else target.source_id,
-                    link=_link_ref(ctx, metas, target.domain_id),
+                    link=_link_ref(ctx, metas, link_ids.get((LINKS, target.domain_id))),
                 ),
             )
         )

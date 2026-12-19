@@ -238,12 +238,18 @@ async def declared(conn: "Connection") -> list[Declared]:
     return out
 
 
-def _registration(view: ServedTable, sql: str) -> Any:
-    """The registration of ``view``. Its columns are granted to the org's default read roles, as
-    any registration's are (REQ-2365); a steward changes the grant, masks and row rules as on any
-    table of the domain."""
+async def _role_ids(conn: "Connection") -> list[str]:
+    """Every role of the org: each column of a view is granted to all of them, so who reads it is
+    who reaches its domain, as for any domain-scoped column (``rights.column_served``); a steward
+    narrows it as on any table."""
+    from provisa.core.schema_org import roles
+
+    return sorted(r.id for r in (await conn.execute_core(sa_select(roles.c.id))).fetchall())
+
+
+def _registration(view: ServedTable, sql: str, role_ids: list[str]) -> Any:
+    """The registration of ``view``, each column granted to every role of ``role_ids``."""
     from provisa.core.models import Column, Table
-    from provisa.security.default_grant import default_read_roles
 
     return Table(
         source_id=DERIVED_SOURCE_ID,
@@ -256,7 +262,7 @@ def _registration(view: ServedTable, sql: str) -> Any:
             Column(
                 name=name,
                 data_type=registered_type(kind),
-                visible_to=default_read_roles(),
+                visible_to=list(role_ids),
                 is_primary_key=name == view.primary,
             )
             for name, kind in view.columns
@@ -296,6 +302,7 @@ async def sync(conn: "Connection") -> bool:
 
     wanted = {d.view.table_name: d for d in await declared(conn)}
     held = await registered(conn)
+    role_ids: list[str] | None = None
     changed = False
     for name in sorted(wanted):
         d = wanted[name]
@@ -310,7 +317,9 @@ async def sync(conn: "Connection") -> bool:
             and row["domain_id"] == d.view.domain_id
         ):
             continue
-        await table_repo.upsert(conn, _registration(d.view, d.sql))
+        if role_ids is None:
+            role_ids = await _role_ids(conn)
+        await table_repo.upsert(conn, _registration(d.view, d.sql, role_ids))
         changed = True
     for name in sorted(set(held) - set(wanted)):
         await table_repo.discard(conn, held[name]["id"])
