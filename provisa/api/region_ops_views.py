@@ -56,7 +56,7 @@ STATE = "state"
 
 @cache
 def _views() -> dict[str, tuple[str, frozenset[str], exp.Expr]]:
-    """Every ops view's DDL, the relations it reads and its CREATE VIEW tree, by the view's name,
+    """Every ops view's DDL, the relations it reads and its parsed view tree, by the view's name,
     in the order the model's seed creates them: each DDL parsed once, here; every reader takes the
     tree. Shared: a reader that changes a tree copies it first."""
     from provisa.api._meta_views import (
