@@ -128,9 +128,9 @@ def test_a_row_rule_through_a_relationship_becomes_an_exists_on_its_table(conver
         r for r in config.rls_rules if r.table_id == "order_items" and r.role_id == "customer"
     ]
     # REQ-039: the related table by its domain-qualified name, which no CTE or temporary table
-    # of the caller's can take.
+    # of the caller's can take; REQ-263: the row's side by the table's own name.
     assert rule.filter.startswith(
-        'EXISTS (SELECT 1 FROM "default".orders AS _r1 WHERE _r1.id = order_id'
+        'EXISTS (SELECT 1 FROM "default".orders AS _r1 WHERE _r1.id = order_items.order_id'
     )
     assert "current_setting('provisa.hasura_user_id')" in rule.filter
     assert "unsupported" not in rule.filter

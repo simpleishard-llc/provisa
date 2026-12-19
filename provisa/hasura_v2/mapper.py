@@ -367,11 +367,11 @@ def _fk_targets(hs: HasuraSource) -> dict[tuple[str, str, str], tuple[str, str]]
 
 
 def _predicate(
-    expr: dict[str, Any] | None, table: str = "", relations: Relations | None = None
+    expr: dict[str, Any] | None, table: str, row: str, relations: Relations | None
 ) -> str:
     """A Hasura boolean expression as the SQL predicate a write grant states; an empty one (no
-    restriction) is every row."""
-    return bool_expr_to_sql(expr or {}, table=table, relations=relations)
+    restriction) is every row. ``row`` is the table's own name (bool_expr_to_sql)."""
+    return bool_expr_to_sql(expr or {}, table=table, row=row, relations=relations)
 
 
 def _presets(set_: dict[str, Any]) -> list[ColumnPreset]:
@@ -408,7 +408,7 @@ def _write_grants(
                 role=perm.role,
                 operation="insert",
                 columns=_cols(perm),
-                check=_predicate(perm.check, tid, relations),
+                check=_predicate(perm.check, tid, ht.name, relations),
                 presets=_presets(perm.set),
             )
         )
@@ -418,15 +418,17 @@ def _write_grants(
                 role=perm.role,
                 operation="update",
                 columns=_cols(perm),
-                rows=_predicate(perm.filter, tid, relations),
-                check=_predicate(perm.check, tid, relations),
+                rows=_predicate(perm.filter, tid, ht.name, relations),
+                check=_predicate(perm.check, tid, ht.name, relations),
                 presets=_presets(perm.set),
             )
         )
     for perm in ht.delete_permissions:
         grants.append(
             WriteGrant(
-                role=perm.role, operation="delete", rows=_predicate(perm.filter, tid, relations)
+                role=perm.role,
+                operation="delete",
+                rows=_predicate(perm.filter, tid, ht.name, relations),
             )
         )
     grants += [
@@ -592,7 +594,7 @@ def _map_table(
     rls_rules: list[RLSRule] = []
     for perm in ht.select_permissions:
         if perm.filter:
-            sql_filter = bool_expr_to_sql(perm.filter, table=tid, relations=relations)
+            sql_filter = bool_expr_to_sql(perm.filter, table=tid, row=ht.name, relations=relations)
             if sql_filter != "TRUE":
                 rls_rules.append(
                     RLSRule(

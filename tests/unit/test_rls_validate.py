@@ -97,11 +97,22 @@ class TestAccepted:
         )
 
     def test_exists_subquery_over_registered_table(self):
+        # REQ-263: inside a subquery the row's column is read by its stored name.
+        pred = (
+            'EXISTS (SELECT 1 FROM customers c WHERE c.id = "custId" '
+            "AND c.tier = current_setting('provisa.tier'))"
+        )
+        assert validate_rls_predicate(pred, [ORDERS], REGISTRY, naming=PLAIN_NAMING) is None
+
+    def test_the_rows_published_name_inside_a_subquery_is_refused_naming_its_stored_column(self):
+        # REQ-1676, REQ-263: the rule's application reads it of the relations around the row,
+        # so the save refuses it, for the application's reason.
         pred = (
             "EXISTS (SELECT 1 FROM customers c WHERE c.id = customer_id "
             "AND c.tier = current_setting('provisa.tier'))"
         )
-        assert validate_rls_predicate(pred, [ORDERS], REGISTRY, naming=PLAIN_NAMING) is None
+        msg = validate_rls_predicate(pred, [ORDERS], REGISTRY, naming=PLAIN_NAMING)
+        assert msg is not None and "'custId'" in msg, msg
 
     def test_in_subquery_domain_qualified_table(self):
         pred = "id IN (SELECT order_id FROM sales.shipments)"
@@ -140,12 +151,26 @@ class TestRefused:
         assert msg == "RLS predicate: column 'regon' is not a column of 'orders'"
 
     def test_unknown_qualifier(self):
+        # REQ-263, REQ-1676 (lead's decision, fix 7): the save gives exactly the apply's refusal.
         msg = validate_rls_predicate("o.region = 'east'", [ORDERS], REGISTRY, naming=PLAIN_NAMING)
-        assert msg == "RLS predicate: column qualifier 'o' names no table the predicate can see"
+        assert msg == (
+            "Row rule: 'o.region' names no column of the row and no relation the rule reads. "
+            "Qualify the column with an alias the rule's FROM gives, or write it bare for the "
+            "row's own column"
+        )
 
     def test_unregistered_table_in_subquery(self):
+        # REQ-263, REQ-1676 (lead's decision, fix 8): registration is checked before the apply
+        # guard, which cannot see it, so a table the model does not register is named as such.
         msg = validate_rls_predicate(
             "id IN (SELECT order_id FROM invoices)", [ORDERS], REGISTRY, naming=PLAIN_NAMING
+        )
+        assert msg == "RLS predicate reads table 'invoices', which the model does not register"
+
+    def test_unregistered_table_the_apply_admits_is_refused_by_registration(self):
+        # REQ-1676: what the apply admits, the save's own checks still judge.
+        msg = validate_rls_predicate(
+            "id IN (SELECT id FROM invoices)", [ORDERS], REGISTRY, naming=PLAIN_NAMING
         )
         assert msg == "RLS predicate reads table 'invoices', which the model does not register"
 
@@ -156,7 +181,11 @@ class TestRefused:
             REGISTRY,
             naming=PLAIN_NAMING,
         )
-        assert msg == "RLS predicate: column 'tiers' is not a column of 'customers'"
+        # REQ-263, REQ-1676 (lead's decision, fix 7): the save gives exactly the apply's refusal.
+        assert msg == (
+            "Row rule: 'c.tiers' names a relation the rule reads that has no such column. Write a column the relation holds as its table "
+            "stores it: the stored name, in its stored letter case"
+        )
 
     def test_domain_rule_column_missing_on_one_table(self):
         msg = validate_rls_predicate(
