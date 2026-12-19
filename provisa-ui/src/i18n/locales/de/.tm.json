@@ -12686,5 +12686,10 @@
   "de/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "de/yourData.json::yourData.rest": "REST",
   "de/yourData.json::yourData.sql": "SQL",
-  "de/yourData.json::yourData.title": "Your data"
+  "de/yourData.json::yourData.title": "Your data",
+  "de/countStrip.json::countStrip.label": "Counts",
+  "de/countStrip.json::countStrip.all": "All",
+  "de/countStrip.json::countStrip.status": "status",
+  "de/countStrip.json::countStrip.trend": "Trend",
+  "de/sourcesPage.json::sourcesPage.active": "Active"
 }

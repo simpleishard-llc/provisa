@@ -470,3 +470,45 @@ describe("a remote schema's refresh in the panel's head", () => {
     await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent("Refresh Schema"));
   });
 });
+
+// REQ-2277 rule 12: the count strip above the Sources list counts its sources by status, and a
+// status chip narrows the list to that status.
+describe("the Sources count strip", () => {
+  beforeEach(() => {
+    SOURCES = [
+      source({}),
+      source({ id: "events", type: "kafka", withdrawn: true }),
+      source({ id: "shop-api", type: "openapi", host: "", port: 0, database: "" }),
+    ];
+  });
+
+  it("counts all sources, the active and the withdrawn", async () => {
+    render(<SourcesPage />);
+    const strip = await screen.findByTestId("sources-counts");
+    expect(within(strip).getByTestId("sources-counts-total")).toHaveTextContent("All3");
+    expect(within(strip).getByTestId("sources-counts-active")).toHaveTextContent("Active2");
+    expect(within(strip).getByTestId("sources-counts-withdrawn")).toHaveTextContent("Withdrawn1");
+  });
+
+  it("lists only the withdrawn sources once its chip is clicked, and all again on All", async () => {
+    render(<SourcesPage />);
+    await screen.findByTestId("sources-row-shop-api");
+    await userEvent.click(screen.getByRole("checkbox", { name: /Withdrawn/ }));
+    await waitFor(() => expect(screen.queryByTestId("sources-row-shop-api")).toBeNull());
+    expect(screen.queryByTestId("sources-row-sales-pg")).toBeNull();
+    expect(screen.getByTestId("sources-row-events")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("checkbox", { name: /All/ }));
+    expect(await screen.findByTestId("sources-row-shop-api")).toBeInTheDocument();
+  });
+
+  it("opens narrowed to the status a link names, counting under the search", async () => {
+    render(<SourcesPage />, { initialEntries: ["/sources?status=active&search=sales"] });
+    await screen.findByTestId("sources-row-sales-pg");
+    expect(screen.queryByTestId("sources-row-events")).toBeNull();
+    expect(screen.queryByTestId("sources-row-shop-api")).toBeNull();
+    // "sales" is the database of the withdrawn "events" too: counted, though its status hides it.
+    expect(screen.getByTestId("sources-counts-total")).toHaveTextContent("All2");
+    expect(screen.getByTestId("sources-counts-withdrawn")).toHaveTextContent("Withdrawn1");
+    expect(screen.getByRole("checkbox", { name: /Active/ })).toBeChecked();
+  });
+});

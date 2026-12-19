@@ -48,6 +48,7 @@
     "registrationMissing": "{{list}} enthält keine Registrierung für die Quelle {{source}}.",
     "duplicateCredentialsNote": "Die Anmeldedaten von {{source}} werden nicht kopiert: Geben Sie sie hier ein oder eine Referenz auf ein Secret.",
     "withdrawn": "Zurückgezogen",
-    "withdrawnTitle": "Außer Betrieb: Keine ihrer Tabellen bedient eine Rolle, bis sie zurückgeholt wird"
+    "withdrawnTitle": "Außer Betrieb: Keine ihrer Tabellen bedient eine Rolle, bis sie zurückgeholt wird",
+    "active": "Aktiv"
   }
 }
