@@ -1,0 +1,22 @@
+{
+  "commandPalette": {
+    "placeholder": "Zu einer Seite oder einem Objekt wechseln oder einen Befehl ausführen",
+    "pages": "Seiten",
+    "commands": "Befehle auf dieser Seite",
+    "objects": "Objekte",
+    "searching": "Namen werden gesucht…",
+    "failed": "Die Namenssuche ist fehlgeschlagen: {{message}}",
+    "nothing": "Keine Treffer. Versuchen Sie einen Teil eines Namens.",
+    "kind": {
+      "source": "Quelle",
+      "table": "Tabelle",
+      "view": "Sicht",
+      "term": "Begriff",
+      "metric": "Metrik",
+      "product": "Datenprodukt",
+      "document": "Dokument",
+      "role": "Rolle",
+      "tag": "Tag"
+    }
+  }
+}
