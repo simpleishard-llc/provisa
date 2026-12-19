@@ -264,8 +264,8 @@ def check_sign_in(raw: Any) -> dict | None:
     ):
         if value is not None and _SECRET_PATTERN.fullmatch(value.strip()) is None:
             raise library.LibraryRefused(
-                f"a crawl's sign-in {name} is a secret reference, such as ${{secret:NAME}}; "
-                f"the credential itself is never stored"
+                f"a crawl's sign-in {name} is a secret reference, such as "
+                + "${secret:NAME}; the credential itself is never stored"
             )
     return dict(raw)
 

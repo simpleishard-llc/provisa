@@ -106,6 +106,19 @@
     "draftTable": "立即將其資料表設定為草稿",
     "draftTableHint": "按 Register Table 根據檔案提出的名稱和類型命名，在 steward 取消草稿之前不提供服務。",
     "draftTableDomain": "其資料表的網域",
-    "fileMode": "其檔案"
+    "fileMode": "其檔案",
+    "uri": "URI",
+    "uriHint": "貼上數據來源的連接 URI；離開該欄位時會填入下方欄位。",
+    "uriNotUri": "不是 URI：{{type}} URI 以 {{schemes}} 開頭。",
+    "uriScheme": "{{scheme}} 不是 {{type}} URI：{{type}} URI 以 {{schemes}} 開頭。",
+    "uriNoHost": "URI 未指定主機。",
+    "uriEscape": "URI 含有格式錯誤的 % 轉義。",
+    "uriFragment": "數據來源 URI 不含片段：請刪除 {{fragment}}。",
+    "uriPathExtra": "{{type}} URI 不含路徑部分 {{extra}}。",
+    "uriOption": "{{type}} 數據來源不接受選項 {{option}}；它接受的選項為 {{options}}。",
+    "uriNoOptions": "{{type}} 數據來源不接受選項：請刪除 {{option}}。",
+    "uriPort": "端口 {{port}} 不是 1 至 65535 之間的數字。",
+    "uriNoPort": "{{type}} 數據來源不接受端口：請刪除 :{{port}}。",
+    "uriNoSignIn": "{{type}} 數據來源的 URI 中不接受用戶名或密碼。"
   }
 }
