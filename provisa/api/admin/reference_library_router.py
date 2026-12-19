@@ -51,7 +51,15 @@ from provisa.api.admin.capabilities import (
 )
 from provisa.api.errors import ApiError
 from provisa.core.connection_loop import spawn_background
-from provisa.reference_library import citations, domain_tables, folders, library, readers, store
+from provisa.reference_library import (
+    citations,
+    domain_tables,
+    extract,
+    folders,
+    library,
+    readers,
+    store,
+)
 from provisa.reference_library import terms
 from provisa.security.rights import Capability
 
@@ -98,6 +106,10 @@ async def _readable_terms(
     return {t for t in term_ids if readable_term(scope, frozenset(held.get(t, set())))}
 
 
+def _org_of(request: Request) -> str:
+    return require_active_org_id(request)
+
+
 def _acting_role(request: Request) -> str:
     return acting_role_of_request(request)
 
@@ -119,6 +131,8 @@ def _refused(exc: library.LibraryRefused) -> ApiError:
     elif isinstance(exc, folders.CollectionInUse):
         params["collection"] = exc.collection_id
         params["names"] = exc.names
+    elif isinstance(exc, library.SourceChanged):
+        params["address"] = exc.address
     return ApiError(exc.status, exc.code, str(exc), **params)
 
 
@@ -312,17 +326,58 @@ async def _read_document(
     return found
 
 
+async def _mount_file(
+    conn: Connection, found: store.DocumentRow, org_id: str | None
+) -> tuple[readers.Mount, str]:
+    """REQ-2185 (amended 2026-12-19): the folder a document's Markdown file is edited on, and its
+    path there; refused naming why for a document that is not one (library.NotEditable)."""
+    path = library.require_mount_markdown(found)
+    assert found.collection_id is not None
+    held = await folders.collection(conn, found.collection_id)
+    if held.source_kind != folders.FOLDER:
+        raise library.NotEditable(
+            f"{held.title!r} is a GitHub repository, read through GitHub's API: its files are "
+            f"not written back"
+        )
+    return await _folder(conn, held, org_id), path
+
+
+#: What keeps a mount's file from being written back, said as its read-only reason: a refusal
+#: of the library or of the reader (both ValueErrors), a folder's source or sign-in that cannot be
+#: opened (ValueError), the egress rule or the org's folder (PermissionError).
+_UNWRITABLE = (ValueError, PermissionError)
+
+
+async def _read_only_reason(
+    conn: Connection, found: store.DocumentRow, org_id: str | None
+) -> str | None:
+    """Why the document's text is not edited in its editor, or None when it is (REQ-2185): a
+    written document is; a folder's Markdown file is where its mount is written to."""
+    if found.authored:
+        return None
+    try:
+        mount, path = await _mount_file(conn, found, org_id)
+    except _UNWRITABLE as exc:
+        return str(exc)
+    return mount.read_only_reason(path)
+
+
 @router.get("/documents/{document_id}")
 async def get_document(document_id: int, request: Request) -> dict:
     scope = _read_scope(request)
+    org_id = _org_of(request)
     async with _pool().acquire() as conn:
         found = await _read_document(conn, document_id, scope)
         passages = await store.passages(conn, document_id)
         # REQ-2185 (amended 2026-12-18): a written document's Markdown, for its editor.
         markdown = await store.markdown(conn, document_id) if found.authored else None
+        reason = await _read_only_reason(conn, found, org_id)
     return {
         **_document(found),
         "markdown": markdown,
+        # REQ-2185 (amended 2026-12-19): whether its editor saves it, and why not.
+        "editable": reason is None,
+        "read_only_reason": reason,
         "passage_list": [
             {
                 "ordinal": p.ordinal,
@@ -717,25 +772,82 @@ async def run_find_terms(
     await finding.find_terms_in(pool, document, role, started_by)
 
 
+@router.get("/documents/{document_id}/markdown")
+async def open_markdown(document_id: int, request: Request) -> dict:
+    """The Markdown a document's editor opens (REQ-2185): a written document's text; a folder's
+    Markdown file as its mount holds it now, with the ``stamp`` its save is compared with
+    (amended 2026-12-19). A document that is not edited here gives its ``reason``."""
+    scope = _read_scope(request)
+    org_id = _org_of(request)
+
+    def closed(reason: str) -> dict:
+        return {"editable": False, "reason": reason, "markdown": None, "stamp": None}
+
+    async with _pool().acquire() as conn:
+        found = await _read_document(conn, document_id, scope)
+        if found.authored:
+            text = await store.markdown(conn, document_id)
+            return {"editable": True, "reason": None, "markdown": text, "stamp": None}
+        try:
+            mount, path = await _mount_file(conn, found, org_id)
+        except _UNWRITABLE as exc:
+            return closed(str(exc))
+    reason = mount.read_only_reason(path)
+    if reason is not None:
+        return closed(reason)
+    try:
+        opened = await mount.open_file(path)
+        text = extract.markdown_text(opened.data, path)
+    except (readers.ReadRefused, extract.UnreadableDocument) as exc:
+        return closed(str(exc))
+    return {"editable": True, "reason": None, "markdown": text, "stamp": opened.stamp}
+
+
+def _stamp(body: dict) -> str:
+    stamp = body.get("stamp")
+    if not isinstance(stamp, str) or not stamp:
+        raise library.LibraryRefused(
+            "a folder's file is saved with the stamp its editor opened it at (GET .../markdown)"
+        )
+    return stamp
+
+
 @router.put("/documents/{document_id}/markdown")
 async def edit_markdown(document_id: int, body: dict, request: Request) -> dict:
-    """Save a document written in Provisa again with its edited ``markdown``: it is indexed again
-    at once, and its terms are looked for in the background. An uploaded or fetched document is
-    not edited in place (REQ-2185, amended 2026-12-18)."""
-    _guard(request)
+    """Save a document's edited ``markdown``: it is indexed again at once, and its terms are looked
+    for in the background (REQ-2185, amended 2026-12-18). A document written in Provisa keeps its
+    text; a folder's Markdown file (amended 2026-12-19) is written back to its address through
+    its mount's transport, sign-in and egress rule, if the file is still as it was when its editor
+    opened it at ``stamp`` -- else the save is refused naming the conflict and nothing is written.
+    An uploaded or fetched document is not edited in place."""
+    org_id = _guard(request)
     pool = _pool()
+    stamp: str | None = None
     try:
         async with pool.acquire() as conn:
             held = await _held_domains(conn, document_id)
             _require_writes(request, held)
-            await library.rewrite(conn, document_id, body.get("markdown"))
+            document = await store.document(conn, document_id)
+            assert document is not None
+            if document.authored:
+                await library.rewrite(conn, document_id, body.get("markdown"))
+            else:
+                mount, path = await _mount_file(conn, document, org_id)
+                edit = await library.prepare_mount_edit(conn, document_id, body.get("markdown"))
+                written = await mount.write_back(path, edit.content.data, _stamp(body))
+                await library.finish_mount_edit(conn, edit, written.version)
+                stamp = written.stamp
             found = await store.document(conn, document_id)
     except library.LibraryRefused as exc:
         raise _refused(exc) from None
+    except readers.ReadRefused as exc:
+        raise ApiError(409, "reference_library.unreadable", str(exc)) from None
+    except PermissionError as exc:  # the folder's source refused by the egress rule (_folder)
+        raise _refused(library.NotEditable(str(exc))) from None
     assert found is not None
     await domain_tables.refresh_document(document_id, held)  # REQ-2282
     _launch(run_find_terms(pool, found, _acting_role(request), _user_id(request)))
-    return _document(found)
+    return {**_document(found), "stamp": stamp}
 
 
 @router.post("/documents/{document_id}/retry")
@@ -904,13 +1016,14 @@ def _collection(c: folders.CollectionRow) -> dict[str, Any]:
 
 async def _folder(
     conn: Connection, held: folders.CollectionRow, org_id: str | None
-) -> readers.Folder:
+) -> readers.Mount:
     """A folder as it is reached, a crawl whose links are followed by its rule (REQ-2389): a
     files source's folder through the source's path, its secrets resolved and an org token placed
     in the org's folder, held to the org's egress rule, and opened with the source's own sign-in
     (the files source crawler's opener, REQ-2280, REQ-2006); a crawl's URI (amended 2026-12-18)
     the same way with no source, with its own sign-in. A linked file is opened with the same
-    sign-in for its own address."""
+    sign-in for its own address. The same folder writes a document's Markdown file back
+    (readers.Mount, REQ-2185 amended 2026-12-19)."""
     from provisa.core import org_files
     from provisa.core.repositories import source as source_repo
     from provisa.core.secrets import resolve_secrets
@@ -943,7 +1056,7 @@ async def _folder(
     def storage(address: str) -> Any:
         return drive_storage_options({**signs_in, "path": address})
 
-    return readers.Crawl(
+    return readers.Mount(
         root,
         storage(root),
         readers.Selection(held.glob, held.exclude_dirs),

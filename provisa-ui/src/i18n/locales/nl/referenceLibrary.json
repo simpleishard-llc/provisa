@@ -12,6 +12,7 @@
     "indexFailed": "Mislukt",
     "retry": "Opnieuw proberen",
     "fieldIndex": "Indexstatus",
+    "fieldReadOnly": "Alleen-lezen",
     "fieldIndexError": "Reden van mislukking",
     "fieldTermsNote": "Termen niet gezocht",
     "fieldReaders": "Lezers",

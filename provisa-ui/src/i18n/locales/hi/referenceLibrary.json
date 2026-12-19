@@ -12,6 +12,7 @@
     "indexFailed": "विफल",
     "retry": "फिर से प्रयास करें",
     "fieldIndex": "इंडेक्स स्थिति",
+    "fieldReadOnly": "केवल पढ़ने के लिए",
     "fieldIndexError": "विफलता का कारण",
     "fieldTermsNote": "शब्द नहीं खोजे गए",
     "fieldReaders": "पाठक",

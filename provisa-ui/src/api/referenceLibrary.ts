@@ -71,7 +71,18 @@ export interface LibraryDocumentDetail extends LibraryDocument {
   passage_list: LibraryPassage[];
   /** A written document's Markdown; null for any other. */
   markdown: string | null;
+  /** REQ-2185 (amended 2026-12-19): whether its editor saves it -- a written document, or a
+   * folder's Markdown file on a mount Provisa writes to -- and, when not, why. */
+  editable: boolean;
+  read_only_reason: string | null;
 }
+
+/** The Markdown a document's editor opens: a written document's text, or a folder's Markdown
+ * file as its mount holds it now with the stamp its save is compared with (null for a written
+ * one); `reason` says why a document is not edited here. */
+export type OpenedMarkdown =
+  | { editable: true; reason: null; markdown: string; stamp: string | null }
+  | { editable: false; reason: string; markdown: null; stamp: null };
 
 /** A document to add: by its URL, by a file, or written here in Markdown with its title. */
 export type NewDocument =
@@ -210,9 +221,21 @@ export async function requestLibraryDomains(
   );
 }
 
-/** REQ-2185 (amended 2026-12-18): a written document saved again with its edited Markdown. */
-export async function saveLibraryMarkdown(id: number, markdown: string): Promise<LibraryDocument> {
-  return ok(await fetch(`${BASE}/${id}/markdown`, send("PUT", { markdown })), "Save document");
+/** REQ-2185 (amended 2026-12-19): the Markdown a document's editor opens. */
+export async function fetchLibraryMarkdown(id: number): Promise<OpenedMarkdown> {
+  return ok(await fetch(`${BASE}/${id}/markdown`), "Open document");
+}
+
+/** REQ-2185 (amended 2026-12-18): a document saved again with its edited Markdown. A folder's
+ * file (amended 2026-12-19) is written back if it is as it was when opened at `stamp`; the reply
+ * carries the stamp it is at now (null for a written document). */
+export async function saveLibraryMarkdown(
+  id: number,
+  markdown: string,
+  stamp: string | null = null,
+): Promise<LibraryDocument & { stamp: string | null }> {
+  const body = stamp === null ? { markdown } : { markdown, stamp };
+  return ok(await fetch(`${BASE}/${id}/markdown`, send("PUT", body)), "Save document");
 }
 
 /** A document's new title. */

@@ -6766,6 +6766,7 @@
   "nl/referenceLibrary.json::referenceLibrary.fieldLastScan": "Last scan",
   "nl/referenceLibrary.json::referenceLibrary.fieldMarkdown": "Markdown",
   "nl/referenceLibrary.json::referenceLibrary.fieldPassages": "Passages",
+  "nl/referenceLibrary.json::referenceLibrary.fieldReadOnly": "Read-only",
   "nl/referenceLibrary.json::referenceLibrary.fieldReaders": "Readers",
   "nl/referenceLibrary.json::referenceLibrary.fieldRef": "Branch or tag",
   "nl/referenceLibrary.json::referenceLibrary.fieldRefreshed": "Last refreshed",

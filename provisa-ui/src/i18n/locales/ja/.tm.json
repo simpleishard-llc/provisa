@@ -6766,6 +6766,7 @@
   "ja/referenceLibrary.json::referenceLibrary.fieldLastScan": "Last scan",
   "ja/referenceLibrary.json::referenceLibrary.fieldMarkdown": "Markdown",
   "ja/referenceLibrary.json::referenceLibrary.fieldPassages": "Passages",
+  "ja/referenceLibrary.json::referenceLibrary.fieldReadOnly": "Read-only",
   "ja/referenceLibrary.json::referenceLibrary.fieldReaders": "Readers",
   "ja/referenceLibrary.json::referenceLibrary.fieldRef": "Branch or tag",
   "ja/referenceLibrary.json::referenceLibrary.fieldRefreshed": "Last refreshed",

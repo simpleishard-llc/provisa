@@ -12,6 +12,7 @@
     "indexFailed": "נכשל",
     "retry": "ניסיון חוזר",
     "fieldIndex": "מצב האינדקס",
+    "fieldReadOnly": "קריאה בלבד",
     "fieldIndexError": "סיבת הכשל",
     "fieldTermsNote": "מונחים לא חופשו",
     "fieldReaders": "קוראים",

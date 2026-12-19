@@ -12,6 +12,7 @@
     "indexFailed": "Fehlgeschlagen",
     "retry": "Erneut versuchen",
     "fieldIndex": "Indexstatus",
+    "fieldReadOnly": "Schreibgeschützt",
     "fieldIndexError": "Fehlergrund",
     "fieldTermsNote": "Begriffe nicht gesucht",
     "fieldReaders": "Leser",

@@ -12,6 +12,7 @@
     "indexFailed": "失敗",
     "retry": "再試行",
     "fieldIndex": "インデックスの状態",
+    "fieldReadOnly": "読み取り専用",
     "fieldIndexError": "失敗の理由",
     "fieldTermsNote": "用語の検索は未実施",
     "fieldReaders": "閲覧者",

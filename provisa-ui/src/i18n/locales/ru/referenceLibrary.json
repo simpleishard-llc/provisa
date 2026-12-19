@@ -12,6 +12,7 @@
     "indexFailed": "Ошибка",
     "retry": "Повторить",
     "fieldIndex": "Статус индекса",
+    "fieldReadOnly": "Только чтение",
     "fieldIndexError": "Причина ошибки",
     "fieldTermsNote": "Термины не искались",
     "fieldReaders": "Читатели",

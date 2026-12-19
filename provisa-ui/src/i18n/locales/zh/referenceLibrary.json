@@ -12,6 +12,7 @@
     "indexFailed": "失败",
     "retry": "重试",
     "fieldIndex": "索引状态",
+    "fieldReadOnly": "只读",
     "fieldIndexError": "失败原因",
     "fieldTermsNote": "未查找术语",
     "fieldReaders": "读者",

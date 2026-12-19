@@ -100,6 +100,30 @@ class NotReady(LibraryRefused):
     status = 409
 
 
+class NotEditable(LibraryRefused):
+    """REQ-2185 (amended 2026-12-19): a document whose text is not edited here, said naming why:
+    a file on a mount Provisa does not write to, a fetched web page, a repository's file, a file
+    that is not Markdown."""
+
+    code = "reference_library.read_only"
+    status = 409
+
+
+class SourceChanged(LibraryRefused):
+    """REQ-2185 (amended 2026-12-19): a mount's file that changed at its source since its editor
+    opened it; the save is refused rather than overwrite that change."""
+
+    code = "reference_library.source_changed"
+    status = 409
+
+    def __init__(self, address: str) -> None:
+        super().__init__(
+            f"{shown_address(address)} changed at its source since it was opened for editing; it "
+            f"was not overwritten: open it again to edit what it holds now"
+        )
+        self.address = address
+
+
 class NotFailed(LibraryRefused):
     code = "reference_library.not_failed"
     status = 409
@@ -173,9 +197,13 @@ def written_title(title: Any) -> str:
 def written_content(title: str, text: Any) -> Content:
     """REQ-2185 (amended 2026-12-18): a document written in Provisa, as the uploaded Markdown file
     ``<title>.md`` it is read and indexed as."""
+    return file_content(f"{title}.md", _markdown(text).encode("utf-8"))
+
+
+def _markdown(text: Any) -> str:
     if not isinstance(text, str) or not text.strip():
         raise LibraryRefused("a document written here has Markdown text")
-    return file_content(f"{title}.md", text.encode("utf-8"))
+    return text
 
 
 def _readable(read: Callable[[], Any]) -> Any:
@@ -535,19 +563,67 @@ async def new_version(conn: Connection, document_id: int, content: Content) -> N
 
 async def rewrite(conn: Connection, document_id: int, text: Any) -> None:
     """REQ-2185 (amended 2026-12-18): a document written in Provisa saved again with its edited
-    Markdown, read and indexed as its ``<title>.md`` file is. An uploaded or fetched document, or
-    a folder's or repository's file, is not edited in place."""
+    Markdown, read and indexed as its ``<title>.md`` file is. An uploaded or fetched document is
+    not edited in place; a folder's Markdown file is edited on its mount (amended 2026-12-19,
+    :func:`prepare_mount_edit`)."""
     held = await _ready(conn, document_id)
     if not held.authored:
-        raise LibraryRefused(
-            f"document {document_id} was not written in Provisa: it is not edited in place"
-        )
+        raise _not_written_here(document_id)
     content = written_content(held.title, text)
     read = await _read(content)
     other = await store.find_content(conn, read.sha256)
     if other is not None and other != document_id:
         raise AlreadyInLibrary(other, f"the content of {content.name!r}")
     await _replace(conn, held, content, read, source=content.name, refreshed=False, markdown=text)
+
+
+def _not_written_here(document_id: int) -> LibraryRefused:
+    return LibraryRefused(
+        f"document {document_id} was not written in Provisa: it is not edited in place"
+    )
+
+
+def require_mount_markdown(held: store.DocumentRow) -> str:
+    """REQ-2185 (amended 2026-12-19): the path in its folder of a document whose Markdown is
+    edited on its mount; refused naming why for any other document not written in Provisa."""
+    if held.collection_id is None or held.member_path is None:
+        raise _not_written_here(held.id)
+    if held.media_type != extract.MARKDOWN:
+        raise NotEditable(
+            f"{held.member_path!r} is not a Markdown file: only a Markdown file is edited here"
+        )
+    return held.member_path
+
+
+@dataclass(frozen=True)
+class MountEdit:
+    """A mount's Markdown file as its edit will index it, read before the file is written: its
+    content and what it reads into."""
+
+    held: store.DocumentRow
+    content: Content
+    read: _Read
+
+
+async def prepare_mount_edit(conn: Connection, document_id: int, text: Any) -> MountEdit:
+    """REQ-2185 (amended 2026-12-19): the edited Markdown of a mount's file, read and checked
+    before anything is written: it is text, it reads, and no other document holds it."""
+    held = await _ready(conn, document_id)
+    path = require_mount_markdown(held)
+    content = Content(_markdown(text).encode("utf-8"), extract.MARKDOWN, None, path)
+    read = await _read(content)
+    other = await store.find_content(conn, read.sha256)
+    if other is not None and other != document_id:
+        raise AlreadyInLibrary(other, f"the content of {path!r}")
+    return MountEdit(held, content, read)
+
+
+async def finish_mount_edit(conn: Connection, edit: MountEdit, stamp: str | None) -> None:
+    """The mount's file written back: its document indexed again as a written document's is
+    saved, at ``stamp``, the version its store gives the file now."""
+    await _replace(
+        conn, edit.held, edit.content, edit.read, source=None, refreshed=False, stamp=stamp
+    )
 
 
 async def keep(conn: Connection, document_id: int) -> None:

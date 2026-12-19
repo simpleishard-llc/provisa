@@ -12,6 +12,7 @@
     "indexFailed": "Failed",
     "retry": "Retry",
     "fieldIndex": "Index status",
+    "fieldReadOnly": "Read-only",
     "fieldIndexError": "Why it failed",
     "fieldTermsNote": "Terms not looked for",
     "fieldReaders": "Readers",
