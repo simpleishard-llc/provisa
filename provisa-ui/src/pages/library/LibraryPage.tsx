@@ -62,7 +62,7 @@ import { PageLoading } from "../../components/PageLoading";
 import { PageTitle } from "../../components/PageTitle";
 import { useCapability } from "../../hooks/useCapability";
 import { documentMark } from "../../lib/documentMark";
-import { IndexBadge, ReaderBadges, StatusBadge } from "./LibraryBadges";
+import { DocumentStatusBadge, IndexBadge, ReaderBadges } from "./LibraryBadges";
 import { LibraryAddForm } from "./LibraryAddForm";
 import { LibraryCollectionList, LibraryCollectionPanel } from "./LibraryCollections";
 import { LibraryDetail } from "./LibraryDetail";
@@ -444,7 +444,7 @@ export function LibraryPage() {
                             <Text size="sm" fw={600}>
                               {d.title}
                             </Text>
-                            {d.status === "proposed" && <StatusBadge status={d.status} />}
+                            {d.status === "proposed" && <DocumentStatusBadge status={d.status} />}
                           </Group>
                         </Table.Td>
                         <Table.Td>

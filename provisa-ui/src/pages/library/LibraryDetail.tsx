@@ -57,7 +57,7 @@ import { detailHref } from "../../components/list/useDetailParam";
 import { Link, useSearchParams } from "react-router-dom";
 import { sectionMark } from "../../lib/entityHref";
 import { Tip } from "../../components/Tip";
-import { IndexBadge, ReaderBadges, StatusBadge } from "./LibraryBadges";
+import { DocumentStatusBadge, IndexBadge, ReaderBadges } from "./LibraryBadges";
 import { ACCEPT, useReaderOptions, when } from "./libraryParts";
 
 function message(e: unknown): string {
@@ -738,7 +738,7 @@ export function LibraryDetail({
                 : []),
               {
                 label: t("referenceLibrary.fieldStatus"),
-                value: <StatusBadge status={doc.status} />,
+                value: <DocumentStatusBadge status={doc.status} />,
               },
               // REQ-2208: the registry's tags on the document, the chip every taggable object has.
               {
