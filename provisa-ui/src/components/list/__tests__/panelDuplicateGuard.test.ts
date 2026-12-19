@@ -85,13 +85,16 @@ export function heads(text: string): string[] {
 /** Whether the file's detail panel offers Edit in its head. */
 export function offersEdit(text: string): boolean {
   if (heads(text).some((head) => /<Pencil\b/.test(head))) return true;
+  // A head drawn from the object's one action list (PanelRowActions, REQ-2277 rule 13): a pencil
+  // among the list's actions.
+  if (/<PanelRowActions\b/.test(text) && /<Pencil\b/.test(text)) return true;
   // A detail whose actions are not portalled into a head: Edit beside the detail's Delete.
   return /<PanelDelete\b/.test(text) && /<Pencil\b|leftSection=\{<Pencil\b/.test(text);
 }
 
-/** Whether the file's detail panel offers Duplicate. */
+/** Whether the file's detail panel offers Duplicate: PanelDuplicate, or its action list's item. */
 export function offersDuplicate(text: string): boolean {
-  return /<PanelDuplicate\b/.test(text);
+  return /<PanelDuplicate\b|\bduplicateAction\(/.test(text);
 }
 
 describe("the rule itself", () => {
@@ -111,6 +114,14 @@ describe("the rule itself", () => {
         `<Button leftSection={<Pencil size={14} />}>Edit</Button><PanelDelete itemKey={x} />`,
       ),
     ).toBe(true);
+  });
+
+  it("finds Edit and Duplicate in a head drawn from the object's action list", () => {
+    const page = `const actionsOf = (r) => [{ id: "edit", icon: <Pencil size={14} /> }];
+      <PanelRowActions itemKey={k} actions={actionsOf(open)} />`;
+    expect(offersEdit(page)).toBe(true);
+    expect(offersDuplicate(page)).toBe(false);
+    expect(offersDuplicate(page.replace("];", ", duplicateAction(t, copy)];"))).toBe(true);
   });
 
   it("does not take a pencil outside a detail's head for its Edit", () => {

@@ -75,7 +75,7 @@
     "hiddenByFilter_one": "שורה {{count}} מוסתרת על ידי המסנן.",
     "hiddenByFilter_two": "{{count}} שורות מוסתרות על ידי המסנן.",
     "hiddenByFilter_other": "{{count}} שורות מוסתרות על ידי המסנן.",
-    "editAria": "עריכת {{name}}",
+    "edit": "עריכה",
     "needsColumns": "המקור שלה אינו מציין עמודות: בחרו אותן בעריכה כדי לקבל אותה."
   }
 }

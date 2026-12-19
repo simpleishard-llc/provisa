@@ -75,7 +75,7 @@
     "hiddenByFilter_one": "{{count}} ligne est masquée par le filtre.",
     "hiddenByFilter_many": "{{count}} de lignes sont masquées par le filtre.",
     "hiddenByFilter_other": "{{count}} lignes sont masquées par le filtre.",
-    "editAria": "Modifier {{name}}",
+    "edit": "Modifier",
     "needsColumns": "Sa source ne nomme aucune colonne : choisissez-les dans Modifier pour l'accepter."
   }
 }

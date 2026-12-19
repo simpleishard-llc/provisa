@@ -20,6 +20,7 @@ import gc
 import logging
 import threading
 import time
+import types
 from typing import Any
 
 import pytest
@@ -292,7 +293,16 @@ async def test_a_source_removed_is_newer_than_every_model_that_read_it(db) -> No
 async def test_a_replaced_model_is_told_while_it_answers_and_holds_up_no_one_after(
     db, monkeypatch
 ) -> None:
-    monkeypatch.setattr(source_watch, "LEASE_S", 3.0)
+    # The watch's clocks run on from the real ones until the lease is passed by hand: how long the
+    # steps between take (a full collection in a long-lived process) decides nothing.
+    ahead = [0.0]
+    monkeypatch.setattr(
+        source_watch,
+        "time",
+        types.SimpleNamespace(
+            monotonic=lambda: time.monotonic() + ahead[0], time=lambda: time.time() + ahead[0]
+        ),
+    )
     watch, replaced = _worker(db, "b")
     serving = _Model("crm", "erp")
     assert watch.add(serving) and not watch.add(serving)
@@ -306,7 +316,7 @@ async def test_a_replaced_model_is_told_while_it_answers_and_holds_up_no_one_aft
     watch.retire(serving)
     assert watch.poll()  # what it knows counts still: its row stays
     assert set(await _recorded(db)) == {"b"}
-    await asyncio.sleep(3.1)
+    ahead[0] = source_watch.LEASE_S + 0.1
     assert not watch.poll()
     assert await _recorded(db) == {}
 

@@ -87,6 +87,9 @@ vi.mock("../components/lineage/LineageDag", () => ({
 
 import { LineagePage } from "../pages/LineagePage";
 
+// The page is mounted at its own route: its header reads the breadcrumb from it (REQ-2277 rule 15).
+const LINEAGE = ["/lineage"];
+
 describe("LineagePage — REQ-1160/1161", () => {
   beforeEach(() => {
     fetchLineageGraph.mockClear();
@@ -96,7 +99,7 @@ describe("LineagePage — REQ-1160/1161", () => {
 
   it("gives the query and button panels a proportional share with a floor each, wrapping below both", () => {
     // jsdom does no layout: this proves the style contract, not how the page looks when narrow.
-    render(<LineagePage />);
+    render(<LineagePage />, { initialEntries: LINEAGE });
     const editor = screen.getByTestId("lineage-editor-panel");
     const controls = screen.getByTestId("lineage-controls-panel");
     expect(editor.style.flexGrow).toBe("3");
@@ -109,21 +112,33 @@ describe("LineagePage — REQ-1160/1161", () => {
   });
 
   it("builds a statement graph and renders the DAG", async () => {
-    render(<LineagePage />);
+    render(<LineagePage />, { initialEntries: LINEAGE });
     fireEvent.click(screen.getByTestId("lineage-build"));
     await waitFor(() => expect(fetchLineageGraph).toHaveBeenCalled());
     expect(await screen.findByTestId("lineage-dag-stub")).toBeInTheDocument();
   });
 
+  // REQ-2277 rule 15: the work-surface header carries the trace as its primary action and says
+  // what the surface shows in its status chip.
+  it("heads the page with the work-surface header: the trace at the right, its state as a chip", async () => {
+    render(<LineagePage />, { initialEntries: LINEAGE });
+    const header = screen.getByTestId("work-surface-header");
+    expect(header).toContainElement(screen.getByTestId("lineage-build"));
+    expect(screen.getByTestId("work-surface-status")).toHaveTextContent("Not analyzed");
+    fireEvent.click(screen.getByTestId("lineage-build"));
+    await screen.findByTestId("lineage-dag-stub");
+    expect(screen.getByTestId("work-surface-status")).toHaveTextContent("Statement Lineage");
+  });
+
   it("characterizes a boundary-less cycle as an error", async () => {
-    render(<LineagePage />);
+    render(<LineagePage />, { initialEntries: LINEAGE });
     fireEvent.click(screen.getByTestId("lineage-build"));
     expect(await screen.findByText(/no materialization boundary/i)).toBeInTheDocument();
     expect(screen.getByText("error")).toBeInTheDocument();
   });
 
   it("loads the federation graph on demand, through the picked role", async () => {
-    render(<LineagePage />);
+    render(<LineagePage />, { initialEntries: LINEAGE });
     fireEvent.click(screen.getByTestId("lineage-federation"));
     // REQ-1625: the role is the analytic lens, so it travels with the request. It opens on the
     // user's own role and is changed with the page's own picker.
@@ -135,7 +150,7 @@ describe("LineagePage — REQ-1160/1161", () => {
   });
 
   it("offers every role in the org as a lineage perspective, not only the held ones", async () => {
-    render(<LineagePage />);
+    render(<LineagePage />, { initialEntries: LINEAGE });
     await waitFor(() => expect(fetchOrgRoles).toHaveBeenCalledWith("acme"));
     fireEvent.click(screen.getByTestId("lineage-roles"));
     // REQ-1628: "vet" is a role the user does not hold; analysing its lineage is the point.
@@ -145,7 +160,7 @@ describe("LineagePage — REQ-1160/1161", () => {
   it("withholds the perspective controls from a caller without view_governance", async () => {
     auth.capabilities = [];
     try {
-      render(<LineagePage />);
+      render(<LineagePage />, { initialEntries: LINEAGE });
       expect(screen.queryByTestId("lineage-roles")).not.toBeInTheDocument();
       expect(screen.queryByTestId("lineage-federation")).not.toBeInTheDocument();
     } finally {
@@ -154,7 +169,7 @@ describe("LineagePage — REQ-1160/1161", () => {
   });
 
   it("collapses every relation when the federation loads, and expands on demand", async () => {
-    render(<LineagePage />);
+    render(<LineagePage />, { initialEntries: LINEAGE });
     fireEvent.click(screen.getByTestId("lineage-federation"));
     // REQ-1627: a federation arrives collapsed — one node per relation, not one per column.
     expect(await screen.findByText("orders")).toBeInTheDocument();
@@ -165,7 +180,7 @@ describe("LineagePage — REQ-1160/1161", () => {
   });
 
   it("opens the near-fullscreen view over the same graph", async () => {
-    render(<LineagePage />);
+    render(<LineagePage />, { initialEntries: LINEAGE });
     fireEvent.click(screen.getByTestId("lineage-build"));
     await screen.findByTestId("lineage-dag-stub");
     expect(screen.getAllByTestId("lineage-dag-stub")).toHaveLength(1);
