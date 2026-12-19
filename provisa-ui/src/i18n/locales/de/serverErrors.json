@@ -1141,7 +1141,9 @@
     "reference_library": {
       "collection_in_use": "Ordner oder Repository {{collection}} wird von {{names}} verwendet",
       "collection_not_found": "Die Referenzbibliothek enthält keinen Ordner und kein Repository {{collection}}",
-      "scan_running": "{{title}} wird gerade gescannt; scannen Sie es erneut, sobald dieser Scan beendet ist"
+      "scan_running": "{{title}} wird gerade gescannt; scannen Sie es erneut, sobald dieser Scan beendet ist",
+      "read_only": "Dieses Dokument wird hier nicht bearbeitet: {{reason}}",
+      "source_changed": "{{address}} wurde an der Quelle geändert, seit es zum Bearbeiten geöffnet wurde; es wurde nicht überschrieben: Öffnen Sie es erneut, um den aktuellen Inhalt zu bearbeiten"
     }
   }
 }

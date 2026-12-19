@@ -36,6 +36,7 @@ from provisa.core.models import (
     FunctionArgument,
     STORED_MODEL,
     ProvisaConfig,
+    RLSRule,
     Source,
     GlossaryTermConfig,
     Table,
@@ -69,6 +70,7 @@ from provisa.core.repositories import (
 )
 
 if TYPE_CHECKING:
+    from provisa.compiler.rls_validate import RuleNaming
     from provisa.core.database import Connection
 
 log = logging.getLogger(__name__)
@@ -1851,6 +1853,138 @@ async def _upsert_column_rules(conn: "Connection", config: ProvisaConfig) -> Non
         await column_rule_repo.upsert(conn, rule)
 
 
+async def _row_rule_targets(  # REQ-1676, REQ-1384, REQ-1679
+    conn: "Connection", rule: RLSRule, registry: list[dict]
+) -> list[dict]:
+    """The registered rows (with ``columns``) the row rule ``rule`` is applied to: its table, every
+    table of its domain and of the domains below it (REQ-1363) or carrying its tag, or its action's
+    rows as its output contract declares them."""
+    if rule.action_name:
+        from provisa.api.data.action_governance import contract_columns
+
+        action = await function_repo.get_function(
+            conn, rule.action_name
+        ) or await function_repo.get_webhook(conn, rule.action_name)
+        if action is None:
+            raise ValueError(
+                f"row rule of role {rule.role_id!r} names action {rule.action_name!r}, which is "
+                "not registered"
+            )
+        contract = contract_columns(action)
+        if contract is None:
+            raise ValueError(
+                f"row rule of role {rule.role_id!r} is on action {rule.action_name!r}, which "
+                "declares no output columns for it to read"
+            )
+        return [
+            {
+                "table_name": rule.action_name,
+                "domain_id": action["domain_id"],
+                "columns": [{"column_name": c["name"], "data_type": c["type"]} for c in contract],
+            }
+        ]
+    if rule.tag_id:
+        from provisa.security.row_filters import tagged_table_ids
+
+        carrying = tagged_table_ids(await tag_repo.list_assignments(conn)).get(rule.tag_id, set())
+        return [t for t in registry if t["id"] in carrying]
+    if rule.domain_id:
+        from provisa.compiler.rls_validate import domain_rule_targets
+        from provisa.security.domain_tree import parent_map
+
+        parents = parent_map(await domain_repo.list_all(conn))
+        return domain_rule_targets(rule.domain_id, registry, parents)
+    assert rule.table_id is not None  # rls_repo.upsert has refused a rule with no target
+    named = await rls_repo.rule_table(conn, rule)
+    assert named is not None  # rls_repo.upsert has refused a table that is not registered
+    table = await table_repo.get(conn, named["id"])
+    assert table is not None
+    return [table]
+
+
+async def _rule_naming(
+    conn: "Connection",
+) -> "tuple[RuleNaming, dict[str, str]]":  # REQ-1676, REQ-1366
+    """How the model this apply builds names its tables' fields, and each source's catalog, read
+    in the apply's transaction as the schema build reads them (api.apply_dry_run): a row rule the
+    configuration declares names a table by exactly the names its save and its queries do."""
+    from provisa.api.app import _load_build_domains, state
+    from provisa.api.app_loaders import catalog_name_for_source
+    from provisa.api.app_schema_build import org_domain_prefix
+    from provisa.api.model_reload import registered_source_rows
+    from provisa.compiler.rls_validate import RuleNaming
+
+    rules = [
+        dict(r._mapping)
+        for r in (
+            await conn.execute_core(
+                select(naming_rules.c.pattern, naming_rules.c.replacement).order_by(
+                    naming_rules.c.id
+                )
+            )
+        ).fetchall()
+    ]
+    sources = await registered_source_rows(conn)
+    inputs = {
+        "naming_rules": rules,
+        "domain_prefix": org_domain_prefix(),
+        "domains": await _load_build_domains(conn),
+    }
+    catalogs = {
+        **state.source_catalogs,
+        **{
+            sid: catalog_name_for_source(state, row["type"], sid)
+            for sid, row in sources.items()
+            if row.get("type")
+        },
+    }
+    return RuleNaming.of(inputs, sources), catalogs
+
+
+async def _check_row_predicates(  # REQ-1676, REQ-2074
+    conn: "Connection", config: ProvisaConfig
+) -> None:
+    """Hold each row rule and each write grant's rows and check that the config declares to what
+    the admin surface holds one to when it is saved (:func:`validate_rls_predicate`): every name in
+    it is one of the model's. Run once the tables, tags and commands are in place, in the apply's
+    transaction, so a refusal leaves nothing of the configuration behind."""
+    from provisa.compiler.rls_validate import RowRuleRefused, validate_rls_predicate
+
+    granted = [t for t in config.tables if any(g.rows or g.check for g in t.write_grants)]
+    if not config.rls_rules and not granted:
+        return
+    registry = await table_repo.list_all(conn)
+    naming, catalogs = await _rule_naming(conn)
+    for rule in config.rls_rules:
+        targets = await _row_rule_targets(conn, rule, registry)
+        if rule.action_name:
+            # An action's rule reads its action's rows alone, as it is saved (REQ-1366).
+            from provisa.compiler.rls_validate import validate_action_rls_predicate
+
+            (target,) = targets
+            problem = validate_action_rls_predicate(rule.filter, target, catalogs)
+        else:
+            problem = validate_rls_predicate(
+                rule.filter, targets, registry, catalogs, naming=naming
+            )
+        if problem is not None:
+            on = rule.table_id or rule.domain_id or rule.action_name or rule.tag_id
+            raise RowRuleRefused(f"row rule of role {rule.role_id!r} on {on!r}: {problem}")
+    for tbl in granted:
+        held = await table_repo.get_by_name(conn, tbl.source_id, tbl.schema_name, tbl.table_name)
+        assert held is not None  # _upsert_tables has registered it
+        for grant in tbl.write_grants:
+            for stated in (grant.rows, grant.check):
+                if stated is None:
+                    continue
+                problem = validate_rls_predicate(stated, [held], registry, catalogs, naming=naming)
+                if problem is not None:
+                    raise RowRuleRefused(
+                        f"{grant.operation} grant for {grant.role!r} on "
+                        f"{tbl.alias or tbl.table_name!r}: {problem}"
+                    )
+
+
 async def _load_after_tables(  # REQ-1919
     conn: "Connection", config: ProvisaConfig, *, refs_before: Any, defer_unregistered: bool
 ) -> None:
@@ -1861,11 +1995,20 @@ async def _load_after_tables(  # REQ-1919
     # by a relationship (REQ-2141, amended 2026-12-07: a tag the config sets is kept over the
     # derived key). System tags are code-defined intrinsics (models.SYSTEM_TAGS) and never
     # stored, so a config naming one upserts nothing.
-    from provisa.core.models import SYSTEM_TAG_IDS, base_tag_id
+    from provisa.core.models import SYSTEM_TAG_IDS, TAG_PARAM_SEPARATOR, base_tag_id
 
     for tg in config.tags:
-        # base id: a config naming "entity:customer" still names the code-defined `entity`
-        # tag, and storing it would shadow the intrinsic with a user row (REQ-1467).
+        # REQ-1467: a registry id is a base id, refused here as the admin save refuses it: one
+        # with the separator parses as a tag carrying a value, so nothing would ever match it.
+        if TAG_PARAM_SEPARATOR in tg.id:
+            base, _, value = tg.id.partition(TAG_PARAM_SEPARATOR)
+            raise ValueError(
+                f"Tag id {tg.id!r} may not contain {TAG_PARAM_SEPARATOR!r} — the separator "
+                f"introduces a parameter value on an assignment; declare the tag as {base!r} "
+                f"and assign it as {tg.id!r} to carry the value {value!r}"
+            )
+        # A config naming a system tag (`entity`) names the code-defined one, and storing it
+        # would shadow the intrinsic with a user row (REQ-1467).
         if base_tag_id(tg.id) in SYSTEM_TAG_IDS:
             continue
         await tag_repo.upsert(conn, tg)
@@ -1886,7 +2029,17 @@ async def _load_after_tables(  # REQ-1919
         await tag_repo.assign(conn, await _resolve_tag_assignment_table(conn, ta))
 
     # 7. RLS rules (tables + roles must exist first)
+    from provisa.compiler.rls_validate import RowRuleRefused
+
     for rule in config.rls_rules:
+        if rule.tag_id and TAG_PARAM_SEPARATOR in rule.tag_id:
+            # REQ-1467: a rule is on a tag's base id, as tags are matched; on a value it would
+            # never be applied.
+            raise RowRuleRefused(
+                f"row rule of role {rule.role_id!r} on tag {rule.tag_id!r}: a row rule is on a "
+                "tag, not on one of its values; write tag_id: "
+                f"{rule.tag_id.partition(TAG_PARAM_SEPARATOR)[0]!r}"
+            )
         await rls_repo.upsert(conn, rule)
 
     # 7.1 Tags on row rules (REQ-2208), once every rule is in place.
@@ -1912,6 +2065,9 @@ async def _load_after_tables(  # REQ-1919
     for wh in config.written.webhooks:  # as written: a credential in its URL stays a reference
         await function_repo.upsert_webhook(conn, wh)
         await cr_repo.ensure_executed(conn, "webhook", wh.name, "config")
+
+    # 9a. Row rules and write grants (REQ-1676), judged once all they may name is registered.
+    await _check_row_predicates(conn, config)
 
     # 9b. Scheduled triggers (REQ-1003): the file's are the loading org's -- at boot, the
     # deployment org's -- written to its model store, never scheduled from the file. Its own

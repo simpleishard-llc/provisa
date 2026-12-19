@@ -571,7 +571,10 @@ def test_a_node_without_fuser_is_refused_by_name(tmp_path):
 
 def test_the_nodes_startup_script_waits_for_apt_before_every_apt_get():
     main = (_REPO / "terraform" / "gcp-saas" / "main.tf").read_text()
-    base = main[main.index("base_startup = <<-SHELL") :]
+    # One per release slot (REQ-2421, slots.tf).
+    base = main[
+        main.index("base_startup = { for k, version in local.slot_version : k => <<-SHELL") :
+    ]
     base = base[: base.index("\n  SHELL\n")]
     assert 'DPkg::Lock::Timeout "900";' in base
     assert "apt_get() { apt_idle && apt-get" in base

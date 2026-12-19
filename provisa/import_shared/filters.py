@@ -22,7 +22,7 @@ from typing import Any, Mapping, NamedTuple
 from sqlglot import exp
 from sqlglot.dialects.dialect import Dialect
 
-from provisa.compiler.naming import domain_to_sql_name
+from provisa.compiler.naming import apply_sql_name, domain_to_sql_name
 from provisa.core import source_registry
 from provisa.import_shared.refused import FilterOperatorRefused, FilterValueRefused
 from provisa.pgcatalog_core.pg17_overloads import PG_KEYWORDS
@@ -118,13 +118,15 @@ def _keywords() -> frozenset[str]:
     return frozenset(words)
 
 
-def sql_identifier(name: str) -> str:
+def sql_identifier(name: str) -> str:  # REQ-263
     """A column, table or schema name as sqlglot renders it: as written when it is a plain
-    identifier, quoted otherwise. A keyword (``_keywords``) is always quoted: bare,
-    ``current_user`` reads the engine's login role and ``from`` does not parse."""
+    identifier that PostgreSQL's letter-case folding leaves as it is, quoted otherwise -- so
+    ``custId`` is ``"custId"``, the name the source stores, never ``custid``. A keyword
+    (``_keywords``) is always quoted: bare, ``current_user`` reads the engine's login role and
+    ``from`` does not parse."""
     if not isinstance(name, str) or not name:
         raise FilterValueRefused(name)
-    quoted = True if name.lower() in _keywords() else None
+    quoted = True if name != name.lower() or name.lower() in _keywords() else None
     return exp.to_identifier(name, quoted=quoted).sql(dialect=_DIALECT)
 
 
@@ -177,20 +179,22 @@ def bool_expr_to_sql(
     table_alias: str = "",
     *,
     table: str = "",
+    row: str = "",
     relations: Relations | None = None,
-) -> str:  # REQ-041, REQ-040
+) -> str:  # REQ-041, REQ-040, REQ-263
     """Convert a Hasura boolean expression to a SQL WHERE clause.
 
     A key naming one of ``table``'s relationships (``relations``) filters through it: the rows
     whose related row matches, as an EXISTS over the related table aliased ``_r1``, ``_r2`` ...
-    by depth. Inside one, a session variable is compared with a column as text: the related
+    by depth, whose join to the row qualifies the row's side by ``row``, the table's own name
+    (REQ-263: the name a rule's qualifier is resolved by wherever the rule is applied). Inside one, a session variable is compared with a column as text: the related
     column's type is not this table's to cast it to (REQ-1686 casts this table's own).
 
     Returns the SQL WHERE clause (without the WHERE keyword).
     """
     if not expr:
         return "TRUE"
-    return _convert_node(expr, table_alias, table=table, relations=relations, depth=0)
+    return _convert_node(expr, table_alias, table=table, row=row, relations=relations, depth=0)
 
 
 def _is_operator_map(value: Any) -> bool:
@@ -208,11 +212,12 @@ def _convert_node(
     table_alias: str,
     *,
     table: str = "",
+    row: str = "",
     relations: Relations | None = None,
     depth: int = 0,
 ) -> str:
     parts: list[str] = []
-    inner = {"table": table, "relations": relations, "depth": depth}
+    inner = {"table": table, "row": row, "relations": relations, "depth": depth}
 
     for key, value in node.items():
         if key == "_and":
@@ -260,16 +265,26 @@ def _convert_node(
             and (hop := relations(table, key)) is not None
         ):
             alias = f"_r{depth + 1}"
+            # REQ-1676, REQ-263: the row's own side is qualified -- at the top by ``row``, the
+            # table's own name, which every rule's qualifier resolves by wherever it is applied --
+            # since a bare name inside the EXISTS is read of the related table first wherever that
+            # table has a column of the name.
+            outer = table_alias or row
+            if not outer:
+                raise ValueError(f"relationship filter {key!r} on {table!r} names no row to join")
             joined = " AND ".join(
-                f"{_col_ref(theirs, alias)} = {_col_ref(ours, table_alias)}"
-                for ours, theirs in hop.pairs
+                f"{_col_ref(theirs, alias)} = {_col_ref(ours, outer)}" for ours, theirs in hop.pairs
             )
             where = _convert_node(
                 value, alias, table=hop.target, relations=relations, depth=depth + 1
             )
             condition = joined if where == "TRUE" else f"{joined} AND {where}"
+            # REQ-039, REQ-1366: by its semantic domain name -- the SQL convention's form of the
+            # name the model gives it (a custom name is its alias) -- the name every rule's table
+            # is resolved by (stage2.rule_table_names); ``domain.CustomName`` names no table.
             target = (
-                f"{sql_identifier(domain_to_sql_name(hop.domain))}.{sql_identifier(hop.target)}"
+                f"{sql_identifier(domain_to_sql_name(hop.domain))}."
+                f"{sql_identifier(apply_sql_name(hop.target))}"
             )
             parts.append(f"EXISTS (SELECT 1 FROM {target} AS {alias} WHERE {condition})")
         else:

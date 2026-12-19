@@ -20,8 +20,10 @@ No VM runs past its hours. Idle suspends decide whether a VM is in use; this doe
 run so many hours in any 24; past it, it is suspended, and suspended again on every later run until
 enough of those hours are more than 24 old. A request may wake it in between, for at most one
 interval. Any other VM of the project, whoever made it, is stopped once it has been up for
-``other_max_hours`` in one go. Never touched: the front door this runs on, and GKE's nodes, which
-its autoscaler would only make again.
+``other_max_hours`` in one go. Never touched: the front door this runs on, GKE's nodes, which
+its autoscaler would only make again, and a benchmark VM that ends itself (maintainer 2026-12-19): one
+named ``provisa-bench-*``, labelled ``purpose=bench``, whose GCE max run duration deletes it, so it
+still cannot outlive a limit of its own.
 
 Run by provisa-cost-guard.timer on the front door, apart from the proxy, so a fault in either leaves
 the other working. ``--dry-run`` says what it would do and changes nothing.
@@ -128,12 +130,25 @@ def record(state: dict, name: str, up: float, now: float) -> list[list[float]]:
     return spans
 
 
+def self_deleting_bench(vm: dict) -> bool:
+    """A benchmark VM that GCE deletes at its own max run duration (maintainer 2026-12-19)."""
+    scheduling = vm.get("scheduling", {})
+    return (
+        vm["name"].startswith("provisa-bench-")
+        and vm.get("labels", {}).get("purpose") == "bench"
+        and int(scheduling.get("maxRunDuration", {}).get("seconds", 0)) > 0
+        and scheduling.get("instanceTerminationAction") == "DELETE"
+    )
+
+
 def decide(
     vm: dict, config: dict, state: dict, now: float, coordinator_down: bool
 ) -> tuple[str, str] | None:
     """What to do with a running VM: (Compute API verb, why), or None to leave it."""
     name = vm["name"]
     if name == config["front_door"] or "goog-gke-node" in vm.get("labels", {}):
+        return None
+    if self_deleting_bench(vm):
         return None
     up = uptime(vm, now)
     if name in config["daily_max_hours"]:

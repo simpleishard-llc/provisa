@@ -1141,7 +1141,9 @@
     "reference_library": {
       "collection_in_use": "資料夾或存放庫 {{collection}} 正被 {{names}} 使用",
       "collection_not_found": "參考庫中沒有資料夾或存放庫 {{collection}}",
-      "scan_running": "{{title}} 正在掃描；請在該掃描結束後重新掃描"
+      "scan_running": "{{title}} 正在掃描；請在該掃描結束後重新掃描",
+      "read_only": "此文件不在此處編輯：{{reason}}",
+      "source_changed": "{{address}} 自開啟編輯以來已在來源被更改；未被覆寫：請重新開啟以編輯其目前內容"
     }
   }
 }

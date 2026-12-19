@@ -1141,7 +1141,9 @@
     "reference_library": {
       "collection_in_use": "文件夹或存储库 {{collection}} 正被 {{names}} 使用",
       "collection_not_found": "参考库中没有文件夹或存储库 {{collection}}",
-      "scan_running": "{{title}} 正在扫描；请在该扫描结束后重新扫描"
+      "scan_running": "{{title}} 正在扫描；请在该扫描结束后重新扫描",
+      "read_only": "此文档不在此处编辑：{{reason}}",
+      "source_changed": "{{address}} 自打开编辑以来已在源头被更改；未被覆盖：请重新打开以编辑其当前内容"
     }
   }
 }

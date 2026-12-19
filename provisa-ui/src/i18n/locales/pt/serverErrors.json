@@ -1141,7 +1141,9 @@
     "reference_library": {
       "collection_in_use": "A pasta ou repositório {{collection}} é usado por {{names}}",
       "collection_not_found": "A biblioteca de referência não tem nenhuma pasta ou repositório {{collection}}",
-      "scan_running": "{{title}} está sendo verificado agora; verifique-o novamente quando essa verificação terminar"
+      "scan_running": "{{title}} está sendo verificado agora; verifique-o novamente quando essa verificação terminar",
+      "read_only": "Este documento não é editado aqui: {{reason}}",
+      "source_changed": "{{address}} mudou na origem desde que foi aberto para edição; não foi substituído: abra-o novamente para editar o que contém agora"
     }
   }
 }

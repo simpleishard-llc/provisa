@@ -1141,7 +1141,9 @@
     "reference_library": {
       "collection_in_use": "התיקייה או המאגר {{collection}} בשימוש על ידי {{names}}",
       "collection_not_found": "בספריית העיון אין תיקייה או מאגר {{collection}}",
-      "scan_running": "{{title}} נסרק כעת; סרקו אותו מחדש לאחר שהסריקה תסתיים"
+      "scan_running": "{{title}} נסרק כעת; סרקו אותו מחדש לאחר שהסריקה תסתיים",
+      "read_only": "מסמך זה אינו נערך כאן: {{reason}}",
+      "source_changed": "{{address}} השתנה במקור מאז שנפתח לעריכה; הוא לא נדרס: פתחו אותו שוב כדי לערוך את מה שהוא מכיל כעת"
     }
   }
 }

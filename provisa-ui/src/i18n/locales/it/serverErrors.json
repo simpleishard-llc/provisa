@@ -1141,7 +1141,9 @@
     "reference_library": {
       "collection_in_use": "La cartella o il repository {{collection}} è usato da {{names}}",
       "collection_not_found": "La libreria di riferimento non contiene alcuna cartella o repository {{collection}}",
-      "scan_running": "{{title}} è in fase di scansione; ripeti la scansione al termine di quella in corso"
+      "scan_running": "{{title}} è in fase di scansione; ripeti la scansione al termine di quella in corso",
+      "read_only": "Questo documento non si modifica qui: {{reason}}",
+      "source_changed": "{{address}} è cambiato alla fonte da quando è stato aperto per la modifica; non è stato sovrascritto: riaprilo per modificare ciò che contiene ora"
     }
   }
 }

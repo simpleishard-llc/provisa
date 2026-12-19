@@ -29,7 +29,12 @@ from typing import TYPE_CHECKING, Any, cast
 import sqlglot
 import sqlglot.expressions as exp
 
-from provisa.compiler.cte_utils import is_write_target, lead_with, names_a_cte_in_scope
+from provisa.compiler.cte_utils import (
+    RULE_NAME_AS_JUDGED,
+    is_write_target,
+    lead_with,
+    names_a_cte_in_scope,
+)
 from provisa.compiler.governed_relation import RULE_NAME, ReadThrough, read_name, read_through
 from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
@@ -1029,6 +1034,10 @@ def _lower_column_aliases(tree: exp.Expression, ctx: CompilationContext) -> None
             continue
         renamed: dict[int, str] = {}
         for col in scope.columns:
+            if col.meta.get(RULE_NAME_AS_JUDGED):
+                # REQ-263: a row rule's subquery is read as its guard judged it, by the names
+                # it writes (rls.qualified_filter).
+                continue
             published = col.name
             key = published.lower()
             if col.table:
@@ -2025,6 +2034,27 @@ def _scope_physical_tables(select: exp.Select) -> dict[str, tuple[str, str, str]
     }
 
 
+def _scope_relation_names(select: exp.Select) -> frozenset[str]:
+    """Each name (lowercased) a relation of this SELECT's own FROM and JOIN goes by, of any kind."""
+    from_ = select.args.get("from_")
+    items = [from_.this] if from_ is not None else []
+    items += [j.this for j in select.args.get("joins") or []]
+    return frozenset(item.alias_or_name.lower() for item in items if item.alias_or_name)
+
+
+def _qualifier_scope(col: exp.Column, select: exp.Select) -> exp.Select:
+    """The SELECT whose own relation ``col``'s qualifier names: ``select``, the nearest, or the
+    nearest enclosing one where a subquery reads the row correlated (a row rule's EXISTS, REQ-039)
+    and no nearer relation goes by that name; ``select`` where none does."""
+    name = col.table.lower()
+    scope: exp.Select | None = select
+    while scope is not None:
+        if name in _scope_relation_names(scope):
+            return scope
+        scope = scope.parent.find_ancestor(exp.Select) if scope.parent is not None else None
+    return select
+
+
 def _document_path(qualifier: str, path: str) -> exp.Expr:
     """The value at ``path`` (``field.key...``) of the document read under ``qualifier``: its
     top-level field, then each key's field of the ROW it holds."""
@@ -2058,15 +2088,18 @@ def read_document_paths(tree: exp.Expr, paths: DocumentPaths) -> bool:  # REQ-03
         select = col.find_ancestor(exp.Select)
         if select is None:
             continue
-        tables = scopes.setdefault(id(select), _scope_physical_tables(select))
         if col.table:
-            physical = tables.get(col.table.lower())
+            # A row's column read correlated inside a subquery is the row's document too.
+            owner = _qualifier_scope(col, select)
+            physical = scopes.setdefault(id(owner), _scope_physical_tables(owner)).get(
+                col.table.lower()
+            )
             qualifier = col.table
-        elif len(tables) == 1:
-            (physical,) = tables.values()
-            qualifier = next(iter(tables))
         else:
-            continue
+            tables = scopes.setdefault(id(select), _scope_physical_tables(select))
+            if len(tables) != 1:
+                continue
+            ((qualifier, physical),) = tables.items()
         path = (paths.get(physical) or {}).get(col.name.lower()) if physical else None
         if path is None:
             continue

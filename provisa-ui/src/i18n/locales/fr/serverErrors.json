@@ -1141,7 +1141,9 @@
     "reference_library": {
       "collection_in_use": "Le dossier ou dépôt {{collection}} est utilisé par {{names}}",
       "collection_not_found": "La bibliothèque de référence ne contient aucun dossier ni dépôt {{collection}}",
-      "scan_running": "{{title}} est en cours d'analyse ; relancez l'analyse une fois celle-ci terminée"
+      "scan_running": "{{title}} est en cours d'analyse ; relancez l'analyse une fois celle-ci terminée",
+      "read_only": "Ce document n'est pas modifié ici : {{reason}}",
+      "source_changed": "{{address}} a changé à sa source depuis son ouverture pour modification ; il n'a pas été écrasé : rouvrez-le pour modifier ce qu'il contient maintenant"
     }
   }
 }

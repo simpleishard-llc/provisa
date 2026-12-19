@@ -320,6 +320,24 @@ def test_the_tables_show_each_group_and_each_added_time() -> None:
     assert "provisa: ENGINE, provisa_hot: DIRECT" in text
 
 
+@pytest.mark.parametrize("name", ["routing-sf1.json", "routing-sf1.json.xz"])
+def test_the_tables_command_reads_a_run_or_the_xz_a_results_page_keeps(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+    import lzma
+
+    text = json.dumps(_result())
+    path = tmp_path / name
+    if name.endswith(".xz"):
+        path.write_bytes(lzma.compress(text.encode()))
+    else:
+        path.write_text(text)
+    monkeypatch.setattr(sys, "argv", ["routing_bench.py", "tables", str(path)])
+    assert rb.main() == 0
+    assert capsys.readouterr().out.strip() == "\n".join(rb.tables(_result()))
+
+
 # ---- the servers and the stack
 
 
