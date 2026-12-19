@@ -35,26 +35,30 @@ def test_a_pptx_file_is_a_document_the_library_reads():
 def test_a_deck_is_read_a_slide_to_a_section_with_its_tables_and_notes():
     document = extract.read(deck(), extract.POWERPOINT, "client.pptx")
     assert document.title == "Client deck"
+    # REQ-2389 (amended 2026-12-19): speaker notes are a Notes subsection of their slide, and a
+    # slide with no title is headed Slide N
     assert [(s.heading, s.page, s.path, s.paragraphs) for s in document.sections] == [
         (
             "Client policy",
             1,
             ("Client policy",),
-            [
-                "A Client holds an account.",
-                "Accounts are reviewed yearly.",
-                "Mention the review cadence.",
-            ],
+            ["A Client holds an account.", "Accounts are reviewed yearly."],
         ),
+        ("Notes", 1, ("Client policy", "Notes"), ["Mention the review cadence."]),
         (
             "Retention limits",
             2,
             ("Retention limits",),
             ["Region: EU · Limit: 500", "Region: US · Limit: 250"],
         ),
-        (None, 3, (), ["See the retention schedule."]),
+        ("Slide 3", 3, ("Slide 3",), ["See the retention schedule."]),
     ]
-    assert [p.section for p in cut(document)] == ["Client policy", "Retention limits", None]
+    assert [p.section for p in cut(document)] == [
+        "Client policy",
+        "Notes",
+        "Retention limits",
+        "Slide 3",
+    ]
 
 
 def test_a_deck_gives_its_slide_hyperlinks_to_the_crawler():

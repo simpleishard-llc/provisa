@@ -14,11 +14,15 @@ A section is a run of paragraphs under one heading, or on one page, so a passage
 cites where it sits. A section keeps its full heading path (REQ-2389): the headings it sits under,
 outermost first, its own last. HTML is read by its headings (``h1``-``h6``), markdown by its ``#`` headings,
 a Word document by its heading styles (python-docx), an Excel workbook by its worksheets
-(openpyxl), a PowerPoint deck by its slides (python-pptx), a PDF by its pages (pypdf), plain text as
-paragraphs, and eCFR's XML (its API's ``DIV`` sections) by its sections and their paragraph
-headings. A table is read a row to a paragraph, each row written ``Label: value`` with its table's
-header row (REQ-2389), so a row keeps its column names wherever the text is cut; a table with no
-header row gives its rows' values. A media type this module does not read is refused by name.
+(openpyxl), a PowerPoint deck by its slides (python-pptx), a PDF by its bookmarks or its layout
+(pypdf), plain text by its layout, and eCFR's XML (its API's ``DIV`` sections) by its sections and
+their paragraph headings. Every reader but Excel's and eCFR's builds its sections through one
+helper (REQ-2389, amended 2026-12-19): what the author declared first, then heading numbers that
+run in sequence, then lines set apart from the body text, then the page; a table of contents and
+a back-of-book index are left out. A table is read a row to a paragraph, each row written
+``Label: value`` with its table's header row (REQ-2389), so a row keeps its column names wherever
+the text is cut; a table with no header row gives its rows' values. A media type this module does
+not read is refused by name.
 """
 
 # Requirements: REQ-2185, REQ-2389
@@ -191,14 +195,6 @@ _SPACE = re.compile(r"\s+")
 
 def _clean(text: str) -> str:
     return _SPACE.sub(" ", text).strip()
-
-
-def _blocks(text: str) -> list[str]:
-    return [p for p in (_clean(b) for b in _BLANK_LINES.split(text)) if p]
-
-
-def _paragraphs(heading: str | None, text: str) -> Section:
-    return Section(heading=heading, page=None, paragraphs=_blocks(text))
 
 
 class _Headings:
@@ -1225,6 +1221,10 @@ def _bookmarks(reader: Any) -> list[tuple[int, str, int]]:
     return marks
 
 
+def _on_or_after(line: _Line, page: int) -> bool:
+    return line.page is not None and line.page >= page
+
+
 def _bookmarked(lines: list[_Line], marks: Sequence[tuple[int, str, int]]) -> list[_Line]:
     """``lines`` with each bookmark declared: the line on its page that reads its title takes its
     level; a bookmark no line reads heads its page from the top."""
@@ -1245,11 +1245,7 @@ def _bookmarked(lines: list[_Line], marks: Sequence[tuple[int, str, int]]) -> li
             out[at].joins = False
         else:
             at = next(
-                (
-                    k
-                    for k in range(cursor, len(out))
-                    if (out[k].page or 0) >= page  # a PDF's lines each carry their page
-                ),
+                (k for k in range(cursor, len(out)) if _on_or_after(out[k], page)),
                 len(out),
             )
             out.insert(at, _Line(title, page=page, level=depth))
@@ -1568,38 +1564,96 @@ def _slide_table_rows(table: Any) -> list[str]:
     return _table_rows(rows[:marked], rows[marked:])
 
 
-def _shape_paragraphs(shape: Any) -> list[str]:
-    """A slide shape's text: a text frame's paragraphs, a table's rows, and a group's shapes in
-    the order they stand."""
-    from pptx.enum.shapes import MSO_SHAPE_TYPE
+def _in_reading_order(shapes: Any) -> list[Any]:
+    """A slide's shapes top to bottom, then left to right. A shape that states no position (a
+    placeholder whose layout gives none) reads first, as PowerPoint draws it at the top left."""
+    return sorted(shapes, key=lambda shape: (shape.top or 0, shape.left or 0))
+
+
+def _slide_line(paragraph: Any, text: str, number: int) -> _Line:
+    """A slide paragraph as a line, with the styling all of its text is set in where its runs
+    state it (an inherited size or colour is not known here)."""
+    from pptx.enum.dml import MSO_COLOR_TYPE
+
+    fonts = [run.font for run in paragraph.runs if run.text.strip()]
+    sizes = [f.size.pt for f in fonts if f.size is not None]
+    names = {f.name for f in fonts if f.name}
+    colours = {str(f.color.rgb) for f in fonts if f.color.type == MSO_COLOR_TYPE.RGB}
+    return _Line(
+        text,
+        page=number,
+        size=max(sizes) if fonts and len(sizes) == len(fonts) else None,
+        bold=bool(fonts) and all(f.bold for f in fonts),
+        italic=bool(fonts) and all(f.italic for f in fonts),
+        underline=int(bool(fonts) and all(f.underline for f in fonts)),
+        font=names.pop() if len(names) == 1 else None,
+        colour=colours.pop() if len(colours) == 1 else None,
+    )
+
+
+def _slide_lines(shape: Any, number: int) -> list[_Line]:
+    """A slide shape's text as lines: a text frame's paragraphs -- a subtitle's declared a
+    subheader, as is a body paragraph with deeper outline levels under it -- a table's rows (each
+    a passage, labelled by its header), and a group's shapes in reading order."""
+    from pptx.enum.shapes import MSO_SHAPE_TYPE, PP_PLACEHOLDER
 
     if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
-        return [p for inner in shape.shapes for p in _shape_paragraphs(inner)]
+        return [
+            line
+            for inner in _in_reading_order(shape.shapes)
+            for line in _slide_lines(inner, number)
+        ]
     if shape.has_table:
-        return _slide_table_rows(shape.table)
-    if shape.has_text_frame:
-        return [t for p in shape.text_frame.paragraphs if (t := _clean(p.text))]
-    return []
+        return [_Line(row, page=number, passage=True) for row in _slide_table_rows(shape.table)]
+    if not shape.has_text_frame:
+        return []
+    kind = shape.placeholder_format.type if shape.is_placeholder else None
+    written = [(p, t) for p in shape.text_frame.paragraphs if (t := _clean(p.text))]
+    lines = []
+    for k, (paragraph, text) in enumerate(written):
+        line = _slide_line(paragraph, text, number)
+        if kind == PP_PLACEHOLDER.SUBTITLE:
+            line.level = 1
+        elif (
+            kind in (PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT)
+            and k + 1 < len(written)
+            and written[k + 1][0].level > paragraph.level
+        ):
+            line.level = paragraph.level + 1
+        lines.append(line)
+    return lines
 
 
 def _read_powerpoint(content: bytes, name: str) -> Document:
     """A PowerPoint deck (.pptx) by its slides (REQ-2389, amended 2026-12-19): each slide a
-    section on its page (its number), headed by its title; its text frames' paragraphs, its
-    tables' rows and its speaker notes are the section's paragraphs, in the order they stand."""
+    section on its page (its number) headed by its title, ``Slide N`` without one. Within a slide
+    its subtitle and outline levels are subheaders, else the text boxes set apart from the slide's
+    body text (larger, bold, ...), ranked by size; its shapes read top to bottom, then left to
+    right; a table's rows are passages labelled by its header; its speaker notes are a ``Notes``
+    subsection."""
     show = _open_powerpoint(content, name)
     title = _clean(show.core_properties.title or "") or None
     sections: list[Section] = []
     for number, slide in enumerate(show.slides, start=1):
         title_shape = slide.shapes.title
-        heading = _clean(title_shape.text_frame.text) if title_shape is not None else ""
-        section = Section(heading=heading or None, page=number, path=(heading,) if heading else ())
-        for shape in slide.shapes:
-            if title_shape is not None and shape.shape_id == title_shape.shape_id:
-                continue
-            section.paragraphs.extend(_shape_paragraphs(shape))
+        heading = (_clean(title_shape.text_frame.text) if title_shape is not None else "") or (
+            f"Slide {number}"
+        )
+        lines = [
+            line
+            for shape in _in_reading_order(slide.shapes)
+            if title_shape is None or shape.shape_id != title_shape.shape_id
+            for line in _slide_lines(shape, number)
+        ]
+        within = _sections(lines)
+        sections.append(Section(heading, number, within[0].paragraphs, (heading,)))
+        for inner in within[1:]:
+            sections.append(
+                Section(inner.heading, number, inner.paragraphs, (heading, *inner.path))
+            )
         if slide.has_notes_slide and (notes := slide.notes_slide.notes_text_frame) is not None:
-            section.paragraphs.extend(t for p in notes.paragraphs if (t := _clean(p.text)))
-        sections.append(section)
+            said = [t for p in notes.paragraphs if (t := _clean(p.text))]
+            sections.append(Section("Notes", number, said, (heading, "Notes")))
     return Document(title=title, sections=sections)
 
 
