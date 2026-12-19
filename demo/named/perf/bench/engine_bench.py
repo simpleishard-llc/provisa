@@ -619,6 +619,17 @@ def answer_difference(want: Sequence[Sequence[Any]], got: Sequence[Sequence[Any]
 # --------------------------------------------------------------------------------------------
 
 
+def unfinished_work(rows: Iterable[Sequence[Any]]) -> list[str]:
+    """Of (id, state, sender, text) rows from Trino's system.runtime.queries or the PostgreSQL
+    engine's pg_stat_activity, those still running: not finished, failed or idle."""
+    done = {"FINISHED", "FAILED", "idle"}
+    return [
+        f"{ident} {state} from {sender or '-'}: {' '.join(str(text).split())[:300]}"
+        for ident, state, sender, text in rows
+        if state not in done
+    ]
+
+
 def stream_order(queries: Sequence[int], seed: int, round_: int, client: int) -> list[int]:
     """The order client ``client`` runs ``queries`` in, in round ``round_``: the same for both
     engines."""
@@ -1516,16 +1527,42 @@ class Stack:
 
     def settle(self, engine: str, window_s: float = 2.0, timeout_s: float = 300.0) -> None:
         """Until the engine and its server use under a tenth of a CPU each."""
+        import competitor_limits as cl
+
+        def each() -> dict[str, float]:
+            # the engine's containers one by one (Trino and Zaychik), for the message below
+            return {s: cl.Cgroup(s, self.cgroup(s)).read().cpu_s for s in ENGINE_CONTAINERS[engine]}
+
         deadline = time.monotonic() + timeout_s
         while True:
-            before = self.cpu_seconds(engine)
+            before, parts = self.cpu_seconds(engine), each()
             time.sleep(window_s)
-            after = self.cpu_seconds(engine)
+            after, parts_after = self.cpu_seconds(engine), each()
             busy = {k: (after[k] - before[k]) / window_s for k in ("engine", "provisa")}
             if all(v < 0.1 for v in busy.values()):
                 return
             if time.monotonic() > deadline:
-                raise RuntimeError(f"{engine} still busy after {timeout_s:g} s: {busy}")
+                containers = {s: (parts_after[s] - parts[s]) / window_s for s in parts}
+                raise RuntimeError(
+                    f"{engine} still busy after {timeout_s:g} s: {busy}, by container "
+                    f"{containers}; unfinished on the engine: {self.unfinished(engine)}"
+                )
+
+    def unfinished(self, engine: str) -> list[str]:
+        """What the engine is still running: Trino's queries not finished or failed, the
+        PostgreSQL engine's backends not idle; each with who sent it (Trino's source, the
+        backend's application) and the start of its text."""
+        if engine == "trino":
+            rows = trino_rows(
+                self.ports["trino"],
+                "SELECT query_id, state, source, query FROM system.runtime.queries",
+            )
+        else:
+            rows = self.engine_sql(
+                "SELECT pid::text, state, application_name, query FROM pg_stat_activity "
+                "WHERE state IS NOT NULL AND pid <> pg_backend_pid()"
+            )
+        return unfinished_work(rows)
 
     # ---- reading how each engine reads
     def engine_sql(self, sql: str) -> list[tuple[Any, ...]]:

@@ -812,3 +812,17 @@ def test_both_engines_run_under_the_same_query_timeout() -> None:
         limits = eb.provisa_config(perf, engine, _columns(), 300.0)["server"]["limits"]
         assert {("server", "limits", k) for k in limits} <= paths
         assert limits["engine_query_timeout"] == limits["request_timeout"] == 600
+
+
+def test_an_engine_that_does_not_settle_names_what_it_still_runs() -> None:
+    rows = [
+        ("q1", "FINISHED", "provisa", "SELECT 1"),
+        ("q2", "RUNNING", "provisa-scheduler", "SELECT l_comment\n  FROM lineitem"),
+        ("q3", "FAILED", None, "SELECT 2"),
+        ("101", "idle", "psql", "SELECT 3"),
+        ("102", "active", None, "SELECT * FROM fdw_tpch_supply.lineitem"),
+    ]
+    assert eb.unfinished_work(rows) == [
+        "q2 RUNNING from provisa-scheduler: SELECT l_comment FROM lineitem",
+        "102 active from -: SELECT * FROM fdw_tpch_supply.lineitem",
+    ]
