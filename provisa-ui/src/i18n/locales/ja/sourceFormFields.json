@@ -106,6 +106,19 @@
     "draftTable": "テーブルを今すぐ下書きとして設定する",
     "draftTableHint": "Register Table がファイルから提案するとおりの名前と型を付け、steward が下書きを解除するまでサービス外になります。",
     "draftTableDomain": "テーブルのドメイン",
-    "fileMode": "ファイル"
+    "fileMode": "ファイル",
+    "uri": "URI",
+    "uriHint": "データソースの接続 URI を貼り付けてください。フィールドを離れると下のフィールドに入力されます。",
+    "uriNotUri": "URI ではありません。{{type}} の URI は {{schemes}} で始まります。",
+    "uriScheme": "{{scheme}} は {{type}} の URI ではありません。{{type}} の URI は {{schemes}} で始まります。",
+    "uriNoHost": "URI にホストが指定されていません。",
+    "uriEscape": "URI に不正な % エスケープがあります。",
+    "uriFragment": "データソース URI にフラグメントは指定できません。{{fragment}} を削除してください。",
+    "uriPathExtra": "{{type}} の URI にパス部分 {{extra}} は指定できません。",
+    "uriOption": "{{type}} データソースはオプション {{option}} を受け付けません。受け付けるオプションは {{options}} です。",
+    "uriNoOptions": "{{type}} データソースはオプションを受け付けません。{{option}} を削除してください。",
+    "uriPort": "ポート {{port}} は 1 から 65535 までの数値ではありません。",
+    "uriNoPort": "{{type}} データソースはポートを受け付けません。:{{port}} を削除してください。",
+    "uriNoSignIn": "{{type}} データソースは URI にユーザー名やパスワードを受け付けません。"
   }
 }
