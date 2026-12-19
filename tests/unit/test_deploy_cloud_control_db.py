@@ -91,7 +91,8 @@ def _templatefile(text: str, variables: dict[str, str]) -> str:
 
 def _control_db_setup() -> str:
     main = (_TF / "main.tf").read_text()
-    start = main.index("  control_db_setup = <<-SHELL")
+    # One per release slot (REQ-2421, slots.tf).
+    start = main.index("  control_db_setup = { for k in keys(local.slots) : k => <<-SHELL")
     return main[start : main.index("\n  SHELL", start)]
 
 
@@ -102,7 +103,7 @@ def test_terraform_writes_the_node_file_from_the_template_deploy_cloud_renders()
     assert written.group(1) == _NODE_FILE == _assignment("CONTROL_DB_YML")
     assert written.group(2) == (
         '${trimsuffix(templatefile("${path.module}/control-db.compose.yml.tftpl", '
-        "{ coordinator_internal_address = google_compute_address.coordinator_internal.address }"
+        "{ coordinator_internal_address = google_compute_address.coordinator_internal[k].address }"
         '), "\\n")}'
     )
     assert _REPO / _assignment("CONTROL_DB_TEMPLATE") == _TEMPLATE

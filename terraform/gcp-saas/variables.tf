@@ -528,3 +528,29 @@ variable "control_db_disk_gb" {
   type        = number
   default     = 10
 }
+
+# ── Release slots (REQ-2421: a release deploys blue/green to new instances) ─────
+variable "coordinator_slots" {
+  description = <<-EOT
+    The coordinator and sandbox VM pairs, one per release slot (slots.tf), keyed by slot. Written by
+    scripts/deploy-cloud.sh release into blue-green.auto.tfvars.json beside the state; never by hand.
+    Empty means the pair built before blue/green alone, the slot "base" (provisa-saas-coordinator,
+    provisa-saas-sandbox, on provisa_version). A release adds its own slot (named for its tag:
+    v0.1.0-alpha.519 is v0-1-0-alpha-519), tests it, makes it active_slot and deletes the old one.
+    A field left out takes the module's own: provisa_version, and the control DB's and the object
+    store's real disks. A release slot names the test copies it is created on instead; the disks
+    themselves move to it at cutover (scripts/cloud-node-lib.sh coordinator_disks_cutover).
+  EOT
+  type = map(object({
+    provisa_version   = optional(string)
+    control_db_disk   = optional(string)
+    object_store_disk = optional(string)
+  }))
+  default = {}
+}
+
+variable "active_slot" {
+  description = "The slot of coordinator_slots the front door sends every request to (REQ-2421)."
+  type        = string
+  default     = "base"
+}

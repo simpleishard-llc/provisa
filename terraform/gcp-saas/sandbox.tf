@@ -14,20 +14,19 @@
 # account, on this instance only.
 
 locals {
-  sandbox_instance_name = "provisa-saas-sandbox"
-  sandbox_instance_path = "projects/${var.project}/zones/${var.zone}/instances/${local.sandbox_instance_name}"
-  coordinator_ip        = google_compute_address.coordinator_internal.address
 
   # With the sandbox VM, the coordinator runs the control plane alone and its UI server sends
   # the tier's requests there, starting the VM when it finds it down. Without it the coordinator
   # runs both profiles, as it always has, and is given what the tier is (sandbox_tier_exports).
-  coordinator_sandbox_exports    = var.sandbox_vm ? local.coordinator_sandbox_vm_exports : local.sandbox_tier_exports
-  coordinator_sandbox_vm_exports = <<-SHELL
+  # Each slot's coordinator hands the tier to its own slot's sandbox VM (slots.tf).
+  coordinator_sandbox_exports = { for k in keys(local.slots) : k => var.sandbox_vm ? local.coordinator_sandbox_vm_exports[k] : local.sandbox_tier_exports }
+  coordinator_sandbox_vm_exports = { for k in keys(var.sandbox_vm ? local.slots : {}) : k => <<-SHELL
     export COMPOSE_PROFILES=control
-    export PROVISA_SANDBOX_SUPERVISOR_URL="https://${var.sandbox_internal_ip}:8000"
-    export PROVISA_SANDBOX_REGIONS_NODES="us=https://${var.sandbox_internal_ip}:8100,warehouse=https://${var.sandbox_internal_ip}:8101"
-    export PROVISA_SANDBOX_INSTANCE="${local.sandbox_instance_path}"
+    export PROVISA_SANDBOX_SUPERVISOR_URL="https://${google_compute_address.sandbox_internal[k].address}:8000"
+    export PROVISA_SANDBOX_REGIONS_NODES="us=https://${google_compute_address.sandbox_internal[k].address}:8100,warehouse=https://${google_compute_address.sandbox_internal[k].address}:8101"
+    export PROVISA_SANDBOX_INSTANCE="${local.sandbox_path[k]}"
   SHELL
+  }
 
   # What the sandbox tier itself is given, wherever it runs: on the sandbox VM, or on the
   # coordinator when it runs both profiles. REQ-2379: the live govdata demos' AskAmerica key,
@@ -50,21 +49,23 @@ locals {
   # extensions/*/docker-compose.*.yml), which each boot rewrites for the release installed. A
   # deploy of source (scripts/deploy-cloud.sh) names its commit's demo image in its overlay
   # extension, read after this one, and a release install removes that overlay.
-  sandbox_demo_image         = "ghcr.io/simpleishard-llc/provisa-demo:${var.provisa_version}"
+  # One per release slot (slots.tf), for the release it runs.
+  sandbox_demo_image         = { for k, version in local.slot_version : k => "ghcr.io/simpleishard-llc/provisa-demo:${version}" }
   sandbox_demo_image_ext     = "/root/.provisa/extensions/demo-image/docker-compose.demo-image.yml"
-  sandbox_demo_image_install = <<-SHELL
-    docker pull --quiet ${local.sandbox_demo_image}
+  sandbox_demo_image_install = { for k in keys(local.slots) : k => <<-SHELL
+    docker pull --quiet ${local.sandbox_demo_image[k]}
     install -d ${dirname(local.sandbox_demo_image_ext)}
     cat > ${local.sandbox_demo_image_ext} <<'YAML'
     services:
       provisa-sandbox:
-        image: ${local.sandbox_demo_image}
+        image: ${local.sandbox_demo_image[k]}
       provisa-sandbox-regions:
-        image: ${local.sandbox_demo_image}
+        image: ${local.sandbox_demo_image[k]}
       provisa-sandbox-regions-warehouse:
-        image: ${local.sandbox_demo_image}
+        image: ${local.sandbox_demo_image[k]}
     YAML
   SHELL
+  }
 
   sandbox_demo_stores = <<-SHELL
     install -d /root/.provisa/bin
@@ -78,17 +79,20 @@ locals {
 }
 
 resource "google_compute_address" "sandbox_internal" {
-  count        = var.sandbox_vm ? 1 : 0
-  name         = "provisa-saas-sandbox-internal"
+  # One per release slot (slots.tf), as the coordinator's.
+  for_each     = var.sandbox_vm ? local.slots : {}
+  name         = each.key == "base" ? "provisa-saas-sandbox-internal" : "provisa-saas-sandbox-internal-${each.key}"
   region       = var.region
   subnetwork   = google_compute_subnetwork.nodes.id
   address_type = "INTERNAL"
-  address      = var.sandbox_internal_ip
+  # The base slot's is pinned (sandbox_internal_ip); a release slot's is a free one GCE picks.
+  address = each.key == "base" ? var.sandbox_internal_ip : null
 }
 
 resource "google_compute_instance" "sandbox" {
-  count        = var.sandbox_vm ? 1 : 0
-  name         = local.sandbox_instance_name
+  # One per release slot (slots.tf): each slot's tier against its own slot's coordinator.
+  for_each     = var.sandbox_vm ? local.slots : {}
+  name         = local.sandbox_name[each.key]
   machine_type = var.sandbox_machine_type
   zone         = var.zone
   # The coordinator's tag: intra_cluster admits each to the other (the database, redis and minio
@@ -106,7 +110,7 @@ resource "google_compute_instance" "sandbox" {
 
   network_interface {
     subnetwork = google_compute_subnetwork.nodes.id
-    network_ip = google_compute_address.sandbox_internal[0].address
+    network_ip = google_compute_address.sandbox_internal[each.key].address
     # Outbound only: the demo stores' images are pulled from their registries. Nothing
     # outside the VPC reaches it; every request comes through the coordinator's UI server.
     access_config {}
@@ -125,34 +129,36 @@ resource "google_compute_instance" "sandbox" {
 
   lifecycle {
     # The provider forces a new VM for any change of this size: sandbox_disk_gb (variables.tf).
-    ignore_changes = [boot_disk[0].initialize_params[0].size]
+    # REQ-2421: a slot's instance is what its release created; a changed startup script reaches the
+    # deployment as the next release's slot (slots.tf), never as an update to a live one.
+    ignore_changes = [boot_disk[0].initialize_params[0].size, metadata]
   }
 
   metadata = merge(local.metadata_ssh, {
     startup-script = <<-SHELL
-      ${local.base_startup}
+      ${local.base_startup[each.key]}
       ${local.external_db_exports}
       ${local.store_credential_exports}
-      ${local.engine_cluster_exports}
+      ${local.engine_cluster_exports[each.key]}
       ${local.sandbox_tier_exports}
       # The sandbox tier alone, against the coordinator's control plane.
       export COMPOSE_PROFILES=sandbox
-      export CONFIG_DB_HOST="${local.coordinator_ip}"
-      export PROVISA_REDIS_HOST="${local.coordinator_ip}"
-      export PROVISA_MINIO_HOST="${local.coordinator_ip}"
+      export CONFIG_DB_HOST="${google_compute_address.coordinator_internal[each.key].address}"
+      export PROVISA_REDIS_HOST="${google_compute_address.coordinator_internal[each.key].address}"
+      export PROVISA_MINIO_HOST="${google_compute_address.coordinator_internal[each.key].address}"
       # Interpolated by the compose for the control profile's minio, which does not run here.
       export PROVISA_OBJECT_STORE_DIR=/var/lib/provisa-object-store
       # The tier's port on this VM's VPC address, where the coordinator's UI server reaches it.
-      export PROVISA_SANDBOX_PUBLISH="${var.sandbox_internal_ip}:8000"
+      export PROVISA_SANDBOX_PUBLISH="${google_compute_address.sandbox_internal[each.key].address}:8000"
       # Its children's ports (a process per template and per sandbox), likewise.
-      export PROVISA_SANDBOX_BIND_IP="${var.sandbox_internal_ip}"
+      export PROVISA_SANDBOX_BIND_IP="${google_compute_address.sandbox_internal[each.key].address}"
       # REQ-2068: the regions sandbox tier's, likewise.
-      export PROVISA_SANDBOX_REGIONS_PUBLISH="${var.sandbox_internal_ip}:8100"
-      export PROVISA_SANDBOX_REGIONS_WAREHOUSE_PUBLISH="${var.sandbox_internal_ip}:8101"
-      export PROVISA_SANDBOX_INSTANCE="${local.sandbox_instance_path}"
+      export PROVISA_SANDBOX_REGIONS_PUBLISH="${google_compute_address.sandbox_internal[each.key].address}:8100"
+      export PROVISA_SANDBOX_REGIONS_WAREHOUSE_PUBLISH="${google_compute_address.sandbox_internal[each.key].address}:8101"
+      export PROVISA_SANDBOX_INSTANCE="${local.sandbox_path[each.key]}"
       export PROVISA_SANDBOX_IDLE_STOP_SECONDS="${var.sandbox_idle_stop_minutes * 60}"
       ${local.sandbox_demo_stores}
-      ${local.sandbox_demo_image_install}
+      ${local.sandbox_demo_image_install[each.key]}
       /opt/Provisa.AppImage \
         --non-interactive \
         --role control-plane \
@@ -178,10 +184,11 @@ resource "google_project_iam_custom_role" "sandbox_power" {
 }
 
 resource "google_compute_instance_iam_member" "sandbox_power" {
-  count         = var.sandbox_vm ? 1 : 0
+  # Each slot's sandbox VM, on it alone.
+  for_each      = var.sandbox_vm ? local.slots : {}
   project       = var.project
   zone          = var.zone
-  instance_name = google_compute_instance.sandbox[0].name
+  instance_name = google_compute_instance.sandbox[each.key].name
   role          = google_project_iam_custom_role.sandbox_power[0].id
   member        = "serviceAccount:${google_service_account.provisa.email}"
 }
