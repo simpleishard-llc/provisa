@@ -1082,7 +1082,10 @@ export function QueryPage() {
           fetcher={fetcher}
           plugins={plugins}
           forcedTheme={graphiqlTheme}
-          schema={domainSchema ?? undefined}
+          // The checked domains' schema, or none while it loads or when it failed. Never undefined:
+          // GraphiQL would then introspect through the fetcher, which answers with the role's
+          // whole schema, every domain the navbar's Domains filter left out included.
+          schema={domainSchema}
           visiblePlugin={initialVisiblePlugin}
           onTogglePluginVisibility={onPluginVisibilityChange}
           defaultEditorToolsVisibility={initialEditorTab}
