@@ -43,7 +43,7 @@
 # stack again on the object-store disk, unchanged. control-db's data on the object-store disk is
 # left in place: rollback starts it again.
 #
-# Env overrides (beyond cloud-node-lib.sh's): BACKUP_BUCKET.
+# Env overrides (beyond cloud-node-lib.sh's): BACKUP_BUCKET, CLOUD_TF_DIR.
 
 set -Eeuo pipefail
 
@@ -53,6 +53,9 @@ STAGE="$(mktemp -d)"
 . "$REPO/scripts/cloud-node-lib.sh"
 
 BACKUP_BUCKET="${BACKUP_BUCKET:-$PROJECT-control-db-backups}"
+# Where the deployment's terraform is applied from (as scripts/deploy-cloud.sh): its
+# terraform.tfvars, state and initialised providers, in the primary checkout. disk plans there.
+CLOUD_TF_DIR="${CLOUD_TF_DIR:-$(git -C "$REPO" worktree list --porcelain | sed -n '1s/^worktree //p')/terraform/gcp-saas}"
 # Where control-db's data is before the move (the template's volume until REQ-2421).
 OLD_DATA="/var/lib/provisa-object-store/control-db"
 # On the object-store disk: a dump of every org's schemas does not belong on the boot disk.

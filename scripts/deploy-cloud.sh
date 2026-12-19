@@ -2045,6 +2045,9 @@ stage_tree_builds() {
 # that stopped it. Run from a checkout of the tag: the verifies are this checkout's. Never run
 # against cloud-dev without the maintainer's go.
 GITHUB_REPO="${GITHUB_REPO:-simpleishard-llc/provisa}"
+# Where the deployment is applied from (as scripts/deploy-cloud-release.sh): its terraform.tfvars,
+# state and initialised providers, in the primary checkout.
+CLOUD_TF_DIR="${CLOUD_TF_DIR:-$(git -C "$REPO" worktree list --porcelain | sed -n '1s/^worktree //p')/terraform/gcp-saas}"
 # var.coordinator_slots and var.active_slot, which only this script writes.
 SLOTS_FILE="$CLOUD_TF_DIR/blue-green.auto.tfvars.json"
 ROLLBACK_WINDOW_SECONDS="${ROLLBACK_WINDOW_SECONDS:-7200}"

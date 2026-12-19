@@ -610,11 +610,7 @@ coordinator_test_copies() {
   printf '%s %s\n' "$ctl" "$obj"
 }
 
-# Where the deployment is applied from (as scripts/deploy-cloud-release.sh): its terraform.tfvars,
-# state and initialised providers, in the primary checkout.
-CLOUD_TF_DIR="${CLOUD_TF_DIR:-$(git -C "$REPO" worktree list --porcelain | sed -n '1s/^worktree //p')/terraform/gcp-saas}"
-
-# A terraform apply in CLOUD_TF_DIR of the targets $2..., refused before anything changes when the
+# A terraform apply in CLOUD_TF_DIR (the caller's) of the targets $2..., refused before anything changes when the
 # plan would change anything but what $1 allows: a jq regex over "<address> <actions>" lines. A
 # refused update names each attribute it would change, live value first: the 519 move's plan
 # would have changed the base coordinator's machine_type (e2-standard-4 -> e2-standard-2, a stale
