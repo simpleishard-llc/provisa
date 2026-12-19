@@ -8,14 +8,14 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2281: the entity hubs and link tables in the runtime -- served by every schema build once
-built, refreshed on the serving engine, and the schema rebuilt when a refresh first builds a hub.
+"""REQ-2281: the entity views in the runtime -- each entity's hub and values view and each
+domain's link and edge view, registered materialized views (:mod:`provisa.entities.views`).
 
-* :func:`register_entity_tables` -- the schema build's step: each built hub and link table is added
-  to the build's tables, and each generated relationship to its relationships, before the schema
-  is built from them; the routes that read them from the store are published with the build's.
-* :func:`refresh_entities` -- one refresh of every entity in service (or the ones named), on the
-  bound org environment's engine (:mod:`provisa.entities.runner`).
+* :func:`register_entity_tables` -- the schema build's step: the relationships the entities'
+  groundings and edge declarations generate between the build's tables and the registered views,
+  and the governance inputs each link and edge view's rules are derived from.
+* :func:`refresh_entities` -- a refresh of the entities in service (or the ones named) through
+  the materialized view machinery, the registrations brought up to date first.
 """
 
 # Requirements: REQ-2281
@@ -28,23 +28,12 @@ import contextlib
 import logging
 import threading
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from provisa.core import request_deadline
-from provisa.entities.runner import (
-    BrokerStore,
-    EngineStore,
-    EntityRefreshFailed,
-    EntityStore,
-    ScanBook,
-    ScanStatus,
-)
+from provisa.entities.runner import EntityStore, ScanBook
 
 if TYPE_CHECKING:
-    from sqlglot import exp
-
     from provisa.core.database import Connection
     from provisa.entities.alias_review import Evidence
     from provisa.entities.model import Entity
@@ -55,7 +44,6 @@ if TYPE_CHECKING:
         ListedTable,
         LookedUpTable,
     )
-    from provisa.entities.served import ServedTable
     from provisa.entities.references import Link
     from provisa.entities.weights import NameWeight
 
@@ -63,10 +51,10 @@ log = logging.getLogger(__name__)
 
 #: Each org environment's refresh record, by (org, env).
 _BOOKS: dict[tuple[str, str], ScanBook] = {}
-#: One refresh of an entity at a time in this process, by (org, env, entity): two would interleave
-#: their link and hub statements (a tag change's refresh and a steward's, say). A thread lock, not
+#: One build of an entity at a time in this process, by (org, env, entity): two would interleave
+#: their link and hub statements (a link view's build and its hub's, say). A thread lock, not
 #: an asyncio one: the two run on different event loops (a request's, a background worker's).
-_LOCKS: dict[tuple[str, str, str], threading.Lock] = {}
+ENTITY_LOCKS: dict[tuple[str, str, str], threading.Lock] = {}
 
 
 class _Held:
@@ -112,7 +100,7 @@ def held(
     return _Held(locks.setdefault(key, threading.Lock()))
 
 
-def _bound() -> tuple[str, str]:
+def bound() -> tuple[str, str]:
     from provisa.core.request_context import active_env, require_current_org
 
     return require_current_org(), active_env()
@@ -120,45 +108,26 @@ def _bound() -> tuple[str, str]:
 
 def scan_book() -> ScanBook:
     """The bound org environment's refresh record."""
-    return _BOOKS.setdefault(_bound(), ScanBook())
+    return _BOOKS.setdefault(bound(), ScanBook())
 
 
 def entity_store(state: Any, reason: str) -> EntityStore:
-    """Where the bound org environment's hubs and link tables are written: through the store broker
-    for an embedded DuckDB-file store, else as the engine's SQL into its store."""
-    runtime = state.federation_engine
-    broker = runtime.mv_store_broker()
-    if broker is not None:
-        return BrokerStore(runtime, broker, reason=reason)
-    backend = runtime.engine.backend
-    return EngineStore(runtime, catalog=backend.replica_read_catalog(state), reason=reason)
+    """Where the bound org environment's entity views and store tables are written."""
+    from provisa.entities.views import entity_store as _store
+
+    return _store(state, reason)
 
 
-@dataclass(frozen=True)
-class EntityRows:
-    """What the entities add to a schema build: the table and relationship rows, and the served
-    tables and declarations they came from (for the routes and the governance inputs)."""
-
-    entities: list[dict]
-    tables: list[dict]
-    relationships: list[dict]
-    served: "list[ServedTable]"
-    declared: list[dict]
-    declarations: list[dict]
-    links: "list[ServedTable]"
-    edges: "list[ServedTable]"
-
-
-async def entity_rows(
+async def entity_relationships(
     conn: "Connection",
     relationships: list[dict],
     naming_rules: list[dict],
-    role_ids: list[str],
-    built: "Callable[[ServedTable], bool]",
-) -> EntityRows:
-    """Each hub, values, link and edge table ``built`` holds, and each relationship the entities'
-    groundings and edge declarations generate, as ``conn`` reads the model. Publishes nothing:
-    the schema build's step (:func:`register_entity_tables`) and its dry run
+    ids: dict[tuple[str, str], int],
+) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+    """The relationships the entities' groundings and edge declarations generate between the
+    build's tables and the registered entity views ``ids`` (``served.served_ids``), as ``conn``
+    reads the model; with the entities, groundings and declarations they came from. Publishes
+    nothing: the schema build's step (:func:`register_entity_tables`) and its dry run
     (``apply_dry_run.check_model_build``) read the same rows."""
     from provisa.entities import served, store
     from provisa.entities.mention_edges import stating
@@ -168,47 +137,28 @@ async def entity_rows(
 
     with one_reading(conn):
         entities = await store.list_entities(conn)
-        # REQ-2282 (amended 2026-12-02): each built-in text entity's hub and values tables are
-        # served in the Entities domain like any entity's, once built; it has no groundings, so no
-        # relationship is generated to a source table.
+        # REQ-2282 (amended 2026-12-02): each built-in text entity's hub and values views are
+        # registered in the Entities domain like any entity's once it holds a name; it has no
+        # groundings, so no relationship is generated to a source table.
         with_builtin = [*entities, *served_rows()]
         declared = await entity_sources(conn)
-        hubs, links = await _candidates(conn, with_builtin, declared)
-        # REQ-2281 (amended 2026-11-30): what states each built edge table's edges, and the
+        # REQ-2281 (amended 2026-11-30): what states each edge view's edges, and the
         # relationships between hubs (below).
         declarations = await stating(conn)
-    rows, rels = served.build_rows(
+    rels = served.relationships(
         with_builtin,
         declared,
         registered=relationships,
         naming_rules=naming_rules,
-        role_ids=role_ids,
-        built=built,
+        ids=ids,
     )
-    # REQ-2282: a domain whose only inputs are scanned text columns has a link table too.
-    listed = {r["id"] for r in rows}
-    rows.extend(t.row(role_ids) for t in links if built(t) and t.id not in listed)
-    # REQ-2281 (amended 2026-11-30): each built edge table, and the relationships between hubs
-    # its stating relationships yield (amended 2026-12-01: edges follow from the kind), and (rule
-    # 13) from each document entity's hub to the hubs its texts mention, a built-in one included.
-    edge_rows, edge_rels = served.edge_build_rows(
-        with_builtin,
-        declarations,
-        naming_rules=naming_rules,
-        role_ids=role_ids,
-        built=built,
+    # REQ-2281 (amended 2026-11-30): the relationships between hubs each edge view's stating
+    # relationships yield (amended 2026-12-01: edges follow from the kind), and (rule 13) from
+    # each document entity's hub to the hubs its texts mention, a built-in one included.
+    rels += served.edge_relationships(
+        with_builtin, declarations, naming_rules=naming_rules, ids=ids
     )
-    edges = served.served_edge_candidates(declarations)
-    return EntityRows(
-        entities=entities,
-        tables=[*rows, *edge_rows],
-        relationships=[*rels, *edge_rels],
-        served=[t for t in [*hubs, *links, *edges] if built(t)],
-        declared=declared,
-        declarations=declarations,
-        links=[t for t in links if built(t)],
-        edges=[t for t in edges if built(t)],
-    )
+    return rels, entities, declared, declarations
 
 
 async def register_entity_tables(
@@ -216,61 +166,47 @@ async def register_entity_tables(
     tables: list[dict],
     relationships: list[dict],
     naming_rules: list[dict],
-    role_ids: list[str],
 ) -> None:
-    """Add each built hub, values and link table to ``tables``, and each relationship the entities'
-    groundings generate to ``relationships``; publish them for the replica routes."""
+    """Add each relationship the entities generate between the build's ``tables`` and its
+    registered entity views to ``relationships``, and publish the governance inputs of each link
+    and edge view."""
     from provisa.api.app import state
     from provisa.entities import served
     from provisa.entities.governance import edge_inputs, link_inputs, value_inputs, views_behind
     from provisa.entities.reading import one_reading
+    from provisa.entities.served import EDGES, LINKS, served_ids
     from provisa.entities.text.builtin import served_rows
     from provisa.entities.text.scope import link_input_rows, load_targets
 
-    # What is built and what is served are both derived from what feeds the entities, which this
-    # build reads once.
+    ids = served_ids(tables)
+    # What feeds the entities, which this build reads once.
     with one_reading(conn):
-        stood = await _built_ids(state, conn)
-        found = await entity_rows(
-            conn, relationships, naming_rules, role_ids, lambda t: t.id in stood
+        rels, entities, declared, declarations = await entity_relationships(
+            conn, relationships, naming_rules, ids
         )
         targets = await load_targets(conn)
-    tables.extend(found.tables)
-    relationships.extend(found.relationships)
-    org_id, env = _bound()
-    served.publish(org_id, env, found.served, found.declarations)
-    # REQ-2281 GOVERNANCE: the inputs each served link and edge table draws on, which its row
-    # rules and masks are derived from once the build's own are resolved. REQ-2282: each scanned
-    # text column is an input of its domain's link table, so its mentions are governed by the text.
+    relationships.extend(rels)
+    org_id, env = bound()
+    served.publish(org_id, env, declarations)
+    # REQ-2281 GOVERNANCE: the inputs each link and edge view draws on, which its row rules and
+    # masks are derived from once the build's own are resolved. REQ-2282: each scanned text
+    # column is an input of its domain's link view, so its mentions are governed by the text.
     behind = views_behind(tables, state.source_catalogs)
     state.entity_link_inputs = [
         *link_inputs(
-            [*found.declared, *link_input_rows(targets)],
-            [t.domain_id for t in found.links],
+            [*declared, *link_input_rows(targets)],
+            {key: i for (kind, key), i in ids.items() if kind == LINKS},
             behind,
         ),
-        *edge_inputs(found.declarations, [t.domain_id for t in found.edges], behind),
+        *edge_inputs(
+            declarations, {key: i for (kind, key), i in ids.items() if kind == EDGES}, behind
+        ),
     ]
     # REQ-203: what the approval hook is asked for with each of them, and with each hub and
-    # values table.
+    # values view.
     state.entity_value_inputs = value_inputs(
-        found.entities, found.declared, served_rows(), [t.table_id for t in targets]
+        entities, declared, served_rows(), [t.table_id for t in targets], ids
     )
-
-
-async def _candidates(
-    conn: "Connection", entities: list[dict], declared: list[dict]
-) -> "tuple[list[ServedTable], list[ServedTable]]":
-    """Every hub and values table, and the link table of every domain with a grounding of an
-    entity (``groundings.entity_sources`` rows) or (REQ-2282) a scanned text column, built or
-    not."""
-    from provisa.entities import served
-    from provisa.entities.text.scope import load_targets
-
-    hubs, links = served.served_candidates(entities, declared)
-    held = {t.domain_id for t in links}
-    text_domains = sorted({t.domain_id for t in await load_targets(conn)} - held)
-    return hubs, [*links, *(served.link_table(d) for d in text_domains)]
 
 
 async def _signal(
@@ -288,7 +224,7 @@ async def _signal(
     return input_token(await gather_input_signals(state.federation_engine, inputs), inputs)
 
 
-async def _signals_read(
+async def signals_read(
     state: Any,
     tagged: "Sequence[GroundedColumn | ListedTable | LookedUpTable | DeclaredEdges | DocumentTexts]",
 ) -> "Callable[[str, Any], Awaitable[str | None]]":
@@ -304,152 +240,38 @@ async def _signals_read(
     return signal
 
 
-async def _built_ids(state: Any, conn: "Connection") -> set[int]:
-    """The ids of the hubs, values, link and edge tables standing in the store now, of the
-    entities in service: each listed entity and each built-in text entity holding an approved name
-    (``plans.builtin_plans``, the ones a refresh builds). With none of them, no link domain and no
-    edge declaration there is nothing to look for, and the store is not asked (r516 B3)."""
-    from provisa.entities import served, store
-    from provisa.entities.mention_edges import stating
-    from provisa.entities.groundings import entity_sources
-    from provisa.entities.plans import builtin_plans
-    from provisa.entities.reading import one_reading
-
-    with one_reading(conn):
-        builtins = [
-            {"name": p.entity.name, "term_id": p.term_id} for p in await builtin_plans(conn)
-        ]
-        hubs, links = await _candidates(
-            conn, [*await store.list_entities(conn), *builtins], await entity_sources(conn)
-        )
-        edges = served.served_edge_candidates(await stating(conn))
-    candidates = [*hubs, *links, *edges]
-    if not candidates:
-        return set()
-    writer = entity_store(state, "built tables")
-    return {t.id for t in candidates if await writer.exists(t)}
-
-
-def _record_failure(book: ScanBook, names: "Sequence[str]", now: str, exc: BaseException) -> None:
-    """Each of entities ``names``' scan status: this refresh, failed with ``exc``; the last
-    build's time stands."""
-    for name in names:
-        book.statuses[name] = ScanStatus("failed", now, (), str(exc), book.status(name).built_at)
-
-
 async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | None = None) -> bool:
-    """Refresh every entity in service (or those ``names``) on the bound org environment's engine,
-    and the entity graph's edge tables when ``edges`` (None: when every entity is refreshed).
-    Rebuilds the schema when the hubs, link and edge tables standing in the store are no longer
-    those it serves (a refresh built a hub, or a domain's first link or edge table), so it serves
-    them; True then.
+    """Refresh every entity in service (or those ``names``) and, when ``edges`` (None: when every
+    entity is refreshed), every edge view, through the materialized view machinery. The views'
+    registrations are brought up to date first; when they changed the schema is rebuilt, so it
+    serves them: True then. Each materialized view adopting the records of an entity whose hub
+    the refresh built (or registered) is built then (:func:`build_golden_records`).
 
-    A refresh that fails records each entity it was refreshing as failed with the error (its scan
+    A build that fails records each entity it was building as failed with the error (its scan
     status), and raises :class:`EntityRefreshFailed` naming the entity; a store refusal
-    (``EntityRefused``, answered by its own code) is recorded the same way and raised as it is."""
-    from provisa.core import settings_registry
-    from provisa.entities.attribute_checks import checked
-    from provisa.entities.model import EntityRefused
-    from provisa.federation.execution_auth import run_as_system
-    from provisa.scheduler.relationship_checks import SETTING as CHECK_INTERVAL
+    (``EntityRefused``, answered by its own code) and a hierarchical cycle (``EdgeCycle``) are
+    raised as they are (``views.refresh``)."""
     from provisa.api.app import _rebuild_schemas, state
-    from provisa.entities.plans import load_edge_plan, load_plans
-    from provisa.entities.runner import map_broader, refresh_edges, refresh_plan
-    from provisa.mv.input_signals import WatermarkReadError
-    from provisa.mv.models import TableIdentity
-
-    runtime = state.federation_engine
-
-    async def table_node(column: dict) -> "exp.Table":
-        # REQ-913: the observation and edge statements are built as trees, naming their source
-        # table as a node.
-        return await runtime.read_table(
-            TableIdentity(column["source_id"], column["schema_name"], column["table_name"])
-        )
-
-    async def source_rows(statement: "exp.Expr") -> list[tuple]:
-        found = await run_as_system(
-            runtime, runtime.engine_physical(statement), "entity attribute check"
-        )
-        return [tuple(r) for r in found.rows]
+    from provisa.entities import views
 
     assert state.model_db is not None, "an org's entities are its model"
-    with_edges = names is None if edges is None else edges
-    book = scan_book()
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     async with state.model_db.acquire() as conn:
-        try:
-            plans = await load_plans(conn, table_node)
-        except Exception as exc:
+        async with conn.transaction():
+            changed = await views.sync(conn)
+    if changed:
+        await _rebuild_schemas()
+    with_edges = names is None if edges is None else edges
+    golden = await views.refresh(state, names, edges=with_edges)
+    if changed:
+        if names is None:
             from provisa.entities import store
 
-            failing = sorted(
-                names if names is not None else [e["name"] for e in await store.list_entities(conn)]
-            )
-            _record_failure(book, failing, now, exc)
-            if isinstance(exc, EntityRefused):
-                raise
-            raise EntityRefreshFailed(", ".join(failing), str(exc)) from exc
-    chosen = [p for p in plans if names is None or p.entity.name in names]
-    for plan in chosen:
-        name = plan.entity.name
-        writer = entity_store(state, name)
-        async with held(_LOCKS, (*_bound(), name)):
-            try:
-                signals = await _signals_read(state, plan.signalled)
-                # REQ-2281: a table whose data breaks a relationship feeding attributes
-                # contributes none to this build.
-                plan = await checked(
-                    plan,
-                    book.checks,
-                    source_rows,
-                    now=datetime.now(timezone.utc),
-                    full_every=int(settings_registry.value(CHECK_INTERVAL)),
-                )
-                await refresh_plan(plan, writer, book=book, now=now, signals=signals)
-            except Exception as exc:
-                # refresh_plan recorded its own failure; one before it (a watermark that cannot be
-                # read, WatermarkReadError, with no domain's observations written) is recorded
-                # here, so the scan status is this refresh's, never an earlier one's.
-                _record_failure(book, [name], now, exc)
-                raise EntityRefreshFailed(name, str(exc)) from exc
-    # REQ-2281 (amended 2026-12-01): a narrower entity's hub rows mapped to its broader
-    # entities', once both are refreshed.
-    if chosen:
-        async with held(_LOCKS, (*_bound(), "")):
-            try:
-                await map_broader(plans, entity_store(state, "broader entities"))
-            except Exception as exc:
-                mapped = sorted(p.entity.name for p in chosen if p.broader)
-                _record_failure(book, mapped, now, exc)
-                raise EntityRefreshFailed(", ".join(mapped), str(exc)) from exc
-    if with_edges:
-        async with state.model_db.acquire() as conn:
-            edge_plan = await load_edge_plan(conn, table_node)
-        # REQ-2281 (amended 2026-11-30): an edge's ends are hub rows the links resolve, so the
-        # edges are refreshed after the hubs, from their own declarations.
-        async with held(_LOCKS, (*_bound(), "")):
-            try:
-                edge_signals = await _signals_read(state, edge_plan.signalled)
-            except WatermarkReadError as unread:
-                book.edges = ScanStatus("failed", now, (), str(unread), book.edges.built_at)
-                raise
-            await refresh_edges(
-                edge_plan,
-                entity_store(state, "entity graph"),
-                book=book,
-                now=now,
-                signals=edge_signals,
-            )
-    from provisa.entities import served
-
-    async with state.model_db.acquire() as conn:
-        built = await _built_ids(state, conn)
-    if built == {t.id for t in served.served(*_bound())}:
-        return False
-    await _rebuild_schemas()
-    await build_golden_records({p.entity.name for p in chosen})
-    return True
+            async with state.model_db.acquire() as conn:
+                names = {e["name"] for e in await store.list_entities(conn)}
+        golden |= names
+    if golden:
+        await build_golden_records(golden)
+    return changed
 
 
 async def build_golden_records(names: set[str]) -> None:
@@ -587,7 +409,7 @@ async def column_aliases(name: str, domains: list[str]) -> list[dict]:
 
 
 async def alias_evidence(
-    entity: "Entity", term_id: int, domains: list[str], found: list[dict]
+    entity: "Entity", domains: list[str], found: list[dict]
 ) -> "list[Evidence]":
     """REQ-2281 rule 12: what suggests aliases of ``entity`` (``alias_review``): the build's scored
     candidates and its conflicting column aliases in ``domains``, and the approved names ``found``
@@ -597,8 +419,8 @@ async def alias_evidence(
 
     store = entity_store(state, f"alias suggestions of {entity.name}")
     return [
-        *await alias_review.scored_links(store, entity, term_id, domains),
-        *await alias_review.near_mentions(store, entity, term_id, found),
+        *await alias_review.scored_links(store, entity, domains),
+        *await alias_review.near_mentions(store, entity, found),
         *alias_review.conflicting(await column_aliases(entity.name, domains)),
     ]
 

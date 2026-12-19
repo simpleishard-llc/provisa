@@ -131,7 +131,7 @@ async def _attribute_values(con, plan) -> set[tuple]:
 
     built = EngineStore(FakeRuntime(con), catalog=None, reason="test")
     await refresh_plan(plan, built, book=ScanBook(), now="2026-12-12 09:00:00", signals=Signals())
-    served = values_table(plan.entity.name, plan.term_id)
+    served = values_table(plan.entity.name)
     table = built.table(served.schema_name, served.table_name).sql("duckdb")
     return {
         tuple(r)
