@@ -75,14 +75,14 @@ function resized(width: number) {
 const SURFACES: QuerySurface[] = ["sql", "graphql", "cypher", "sparql", "rest"];
 const onChoose = vi.fn();
 
-function renderRow(width: number, heading: string | undefined = "Query it") {
+function renderRow(width: number, { named = true } = {}) {
   row.width = width;
   renderWithProviders(
     <QueryIt
       surfaces={SURFACES}
       onChoose={onChoose}
       labelOf={(s) => `Read t in ${s}`}
-      heading={heading}
+      heading={named ? "Query it" : undefined}
       testIdPrefix="t"
     />,
   );
@@ -143,12 +143,12 @@ describe("QueryIt", () => {
   });
 
   it("overflows an icon row without a heading the same way, named in the menu", () => {
-    renderRow(200, undefined);
+    renderRow(200, { named: false });
     // Without a heading every child is a link or the (...): 2 links (160px) and the (...) fit.
     expect(inRow()).toEqual(["t-query-sql", "t-query-graphql"]);
     fireEvent.click(screen.getByTestId("t-query-more"));
-    expect(within(screen.getByTestId("t-query-menu")).getByTestId("t-query-rest")).toHaveTextContent(
-      "REST",
-    );
+    expect(
+      within(screen.getByTestId("t-query-menu")).getByTestId("t-query-rest"),
+    ).toHaveTextContent("REST");
   });
 });
