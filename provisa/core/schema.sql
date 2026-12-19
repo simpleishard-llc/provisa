@@ -3511,6 +3511,11 @@ CREATE TABLE IF NOT EXISTS reference_collections (
     scan_progress_at TIMESTAMPTZ,
     scanned_at       TIMESTAMPTZ,
     scan_report      JSONB,
+    -- REQ-2389: a crawl's link depth, the schemes and hosts it follows, its own sign-in
+    depth            INTEGER NOT NULL DEFAULT 0,
+    follow_schemes   JSONB NOT NULL DEFAULT '[]',
+    follow_hosts     JSONB NOT NULL DEFAULT '[]',
+    sign_in          JSONB,
     tenant_id        UUID
 );
 

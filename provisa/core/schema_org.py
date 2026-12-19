@@ -3224,8 +3224,9 @@ reference_collections = Table(
     Column("id", Integer, primary_key=True, autoincrement=True),
     Column("title", Text, nullable=False),
     Column("source_kind", Text, nullable=False),  # folder | github
-    Column("source_id", Text, nullable=True),  # a folder's files source
-    Column("root", Text, nullable=False),  # a folder's path under its source; a repository's URL
+    Column("source_id", Text, nullable=True),  # a folder's files source; none for a crawl's URI
+    # a folder's path under its source, or its URI; a repository's URL
+    Column("root", Text, nullable=False),
     Column("ref", Text, nullable=True),  # a repository's branch or tag
     Column("token", Text, nullable=True),  # a repository's token, a secret reference
     Column("glob", Text, nullable=False),
@@ -3241,6 +3242,14 @@ reference_collections = Table(
     Column("scanned_at", DateTime(timezone=True), nullable=True),
     # none_as_null: a collection not yet scanned (None) is SQL NULL, never the JSON value null.
     Column("scan_report", JSON(none_as_null=True), nullable=True),
+    # REQ-2389 (amended 2026-12-18): a folder is a crawl. ``root`` is its URI when it names no
+    # files source; its documents' links are followed ``depth`` links deep (0: none), only on
+    # ``follow_schemes`` and to ``follow_hosts``; ``sign_in`` is its own credentials for a drive
+    # (a files source's fields: database, username, password, mapping), secret references only.
+    Column("depth", Integer, nullable=False, server_default="0"),
+    Column("follow_schemes", JSON, nullable=False, default=list, server_default="[]"),
+    Column("follow_hosts", JSON, nullable=False, default=list, server_default="[]"),
+    Column("sign_in", JSON(none_as_null=True), nullable=True),
     Column("tenant_id", Uuid),
     CheckConstraint("source_kind IN ('folder', 'github')", name="reference_collections_kind_check"),
 )

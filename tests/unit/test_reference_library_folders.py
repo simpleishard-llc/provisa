@@ -516,7 +516,7 @@ def api(db, monkeypatch, tmp_path):
 
     monkeypatch.setattr(term_finding_router, "find_terms_in", terms)
 
-    async def folder(conn, held):
+    async def folder(conn, held, org_id):
         assert held.source_id == "docs"
         return readers.Folder(
             readers.folder_root(str(tmp_path), held.root),

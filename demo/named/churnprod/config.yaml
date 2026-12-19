@@ -55,7 +55,7 @@ server:
     # Every current customer in one read: the at-risk list ranks them all.
     default_row_limit: 2000
     request_timeout: 120
-    trino_query_timeout: 120
+    engine_query_timeout: 120
 sources:
 - id: churn-db
   type: postgresql
