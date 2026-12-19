@@ -48,6 +48,7 @@
     "registrationMissing": "{{list}} non contiene alcuna registrazione per la sorgente {{source}}.",
     "duplicateCredentialsNote": "Le credenziali di {{source}} non vengono copiate: inseriscile qui, oppure un riferimento a un segreto.",
     "withdrawn": "Ritirata",
-    "withdrawnTitle": "Fuori produzione: nessuna delle sue tabelle serve alcun ruolo finché non viene ripristinata"
+    "withdrawnTitle": "Fuori produzione: nessuna delle sue tabelle serve alcun ruolo finché non viene ripristinata",
+    "active": "Attiva"
   }
 }
