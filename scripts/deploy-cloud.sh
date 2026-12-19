@@ -2045,9 +2045,6 @@ stage_tree_builds() {
 # that stopped it. Run from a checkout of the tag: the verifies are this checkout's. Never run
 # against cloud-dev without the maintainer's go.
 GITHUB_REPO="${GITHUB_REPO:-simpleishard-llc/provisa}"
-# Where the deployment is applied from (as scripts/deploy-cloud-release.sh): its terraform.tfvars,
-# state and initialised providers, in the primary checkout.
-CLOUD_TF_DIR="${CLOUD_TF_DIR:-$(git -C "$REPO" worktree list --porcelain | sed -n '1s/^worktree //p')/terraform/gcp-saas}"
 # var.coordinator_slots and var.active_slot, which only this script writes.
 SLOTS_FILE="$CLOUD_TF_DIR/blue-green.auto.tfvars.json"
 ROLLBACK_WINDOW_SECONDS="${ROLLBACK_WINDOW_SECONDS:-7200}"
@@ -2154,32 +2151,6 @@ with open(path + ".new", "w", encoding="utf-8") as fh:
     fh.write("\n")
 os.replace(path + ".new", path)
 PY
-}
-
-# A terraform apply in CLOUD_TF_DIR of the targets $2..., refused before anything changes when the
-# plan would change anything but what $1 allows: a jq regex over "<address> <actions>" lines.
-tf_apply() {
-  local allowed="$1" plan="$STAGE/release.tfplan" args=() t bad
-  shift
-  for t in "$@"; do args+=("-target=$t"); done
-  [ -f "$CLOUD_TF_DIR/terraform.tfstate" ] || { echo "terraform: no terraform.tfstate in $CLOUD_TF_DIR (CLOUD_TF_DIR)" >&2; exit 1; }
-  (cd "$CLOUD_TF_DIR" && terraform plan -input=false -no-color -out="$plan" "${args[@]}") > "$STAGE/tf-plan.log" 2>&1 \
-    || { echo "terraform: plan failed:" >&2; grep -A12 '^Error' "$STAGE/tf-plan.log" >&2; exit 1; }
-  (cd "$CLOUD_TF_DIR" && terraform show -json "$plan") > "$STAGE/tf-plan.json" \
-    || { echo "terraform: cannot read the plan" >&2; exit 1; }
-  bad="$(jq -r --arg allowed "$allowed" '.resource_changes[]
-    | "\(.address) \(.change.actions | join(","))"
-    | select((endswith(" no-op") or endswith(" read")) | not)
-    | select(test($allowed) | not)' "$STAGE/tf-plan.json")"
-  if [ -n "$bad" ]; then
-    echo "terraform: refused, nothing applied; the plan would also change:" >&2
-    sed 's/^/   /' <<<"$bad" >&2
-    exit 1
-  fi
-  jq -r '.resource_changes[] | "\(.address) \(.change.actions | join(","))"
-    | select((endswith(" no-op") or endswith(" read")) | not) | "   \(.)"' "$STAGE/tf-plan.json"
-  (cd "$CLOUD_TF_DIR" && terraform apply -input=false -no-color "$plan") > "$STAGE/tf-apply.log" 2>&1 \
-    || { echo "terraform: apply failed:" >&2; grep -A12 '^Error' "$STAGE/tf-apply.log" >&2; exit 1; }
 }
 
 # The per-slot resources (slots.tf). Targeted whole, not by key, while the base pair's moved blocks

@@ -12,6 +12,10 @@
 # which creates and attaches the disk and changes only the startup script the coordinator runs at
 # its next full boot.
 #
+#   scripts/move-control-db.sh disk       # terraform's google_compute_disk.control_db made (only
+#                                         # it: a plan that would change anything else is refused)
+#                                         # and attached to the coordinator; a disk already made and
+#                                         # attached is kept as it is
 #   scripts/move-control-db.sh check      # read-only: the disk attached, control-db answering on
 #                                         # the object-store disk, the new disk holding no database
 #   scripts/move-control-db.sh move       # stop the stack, dump, restore, compare, switch, start
@@ -27,10 +31,12 @@
 #   4. the roles (pg_dumpall --globals-only) and every database (pg_dump -Fc) dumped to the
 #      object-store disk and copied to the backups bucket under move/, then restored into the new
 #      server (pg_restore --exit-on-error, owners and grants kept).
-#   5. read back: every table's row count, every schema's object inventory, the extensions and the
-#      roles, read on both servers and compared; any difference stops the move.
+#   5. read back: every table's row count (one statement per table), every schema's object
+#      inventory, the extensions and the roles, read on both servers and compared; any difference
+#      stops the move.
 #   6. switched: the second server removed, the control-db compose from terraform's template (data
-#      on the disk) installed, the old one kept for rollback, control-db recreated on the disk.
+#      on the disk) installed, the old one kept for rollback, control-db recreated on the disk, and
+#      its max_connections and max_locks_per_transaction no lower than they were on the old disk.
 #   7. provisa.service started on both VMs; control-db must run on the disk and the site and the
 #      API must answer.
 # A failure in 2-5 removes the second server, sets its partial data aside on the disk and starts the
@@ -69,7 +75,7 @@ SWITCHED=""
 COORDINATOR="$NODE"
 
 usage() {
-  echo "usage: $0 check | move | rollback --discard-writes-since-move" >&2
+  echo "usage: $0 disk | check | move | rollback --discard-writes-since-move" >&2
   exit 2
 }
 
@@ -97,14 +103,26 @@ trap 'rm -f "$move_dir/pg.env" "$move_dir/target.env"' EXIT
 pg() { docker run --rm -i --network host --env-file "$move_dir/pg.env" -v "$move_dir:/work" "$image" "$@"; }
 # $1 is host:port.
 q() { pg psql -h "${1%:*}" -p "${1##*:}" -d "$2" -XAtq -v ON_ERROR_STOP=1 -F $'\t' -c "$3"; }
+# Every table's row count on side $1 (host:port) in database $2, one statement per table ($counts),
+# the statements written to $move_dir/$3.
+rows() {
+  q "$1" "$2" "$counts" > "$move_dir/$3"
+  pg psql -h "${1%:*}" -p "${1##*:}" -d "$2" -XAtq -v ON_ERROR_STOP=1 -F $'\t' -f "/work/$3"
+}
+# The server settings that size its lock table (max_connections x max_locks_per_transaction), on
+# side $1, tab-separated.
+locks="SELECT current_setting('max_connections'), current_setting('max_locks_per_transaction')"
 
 user_dbs="SELECT datname FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres' ORDER BY 1"
 user_rels="FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_toast'"
 inventory="SELECT n.nspname, c.relkind, count(*) $user_rels GROUP BY 1, 2 ORDER BY 1, 2"
-rows="SELECT format('%I.%I', n.nspname, c.relname),
-  (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', n.nspname, c.relname), false, true, '')))[1]::text
-  $user_rels AND c.relkind IN ('r', 'p') ORDER BY 1"
+# One count statement per table, in table order: psql runs each in its own transaction, so no
+# statement locks more than one table and its indexes. One statement counting every table locked
+# all of them at once, and a target with 6,510 tables ran out of max_locks_per_transaction ("out of
+# shared memory") in it.
+counts="SELECT format('SELECT %L, count(*) FROM %I.%I;', format('%I.%I', n.nspname, c.relname), n.nspname, c.relname)
+  $user_rels AND c.relkind IN ('r', 'p') ORDER BY format('%I.%I', n.nspname, c.relname)"
 extensions="SELECT extname FROM pg_extension WHERE extname <> 'plpgsql' ORDER BY 1"
 roles="SELECT rolname, rolsuper, rolinherit, rolcreaterole, rolcreatedb, rolcanlogin FROM pg_roles WHERE rolname !~ '^pg_' ORDER BY 1"
 
@@ -135,14 +153,29 @@ quiet() {
 }
 
 # The second server, control-db's own image, initialised on the new disk with control-db's sign-in.
+# Its lock table is control-db's: the same max_connections and max_locks_per_transaction, so a
+# restore or a read that control-db can hold the locks of, it can too (PostgreSQL's defaults, 100
+# and 64, ran out on 6,510 tables). The disk must have room for every database control-db holds;
+# an earlier failed move's data, set aside on it (abandon), is named when it does not.
 target_up() {
-  local i
+  local i settings need free
   [ ! -e "$new_data/PG_VERSION" ] || { echo "$new_data already holds a database" >&2; return 1; }
+  need="$(q "$src" "$db" "SELECT (sum(pg_database_size(datname)) / 1024)::bigint FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres'")"
+  free="$(df -Pk "$(dirname "$new_data")" | awk 'NR == 2 { print $4 }')"
+  [[ "$need" =~ ^[0-9]+$ ]] && [[ "$free" =~ ^[0-9]+$ ]] \
+    || { echo "cannot compare the disk's free space ('$free' KiB) with control-db's databases ('$need' KiB)" >&2; return 1; }
+  if [ "$free" -le "$need" ]; then
+    echo "the disk at $(dirname "$new_data") has ${free} KiB free; control-db's databases take ${need} KiB. Set aside there:" >&2
+    ls -d "$new_data".* >&2 2>/dev/null || echo "   nothing" >&2
+    return 1
+  fi
+  settings="$(q "$src" "$db" "$locks")"
   install -d -m 700 "$new_data"
   printf 'POSTGRES_USER=%s\nPOSTGRES_PASSWORD=%s\nPOSTGRES_DB=%s\n' "$user" "$pw" "$db" > "$move_dir/target.env"
   docker run -d --name "$target" --network host --env-file "$move_dir/target.env" \
     -v "$new_data:/var/lib/postgresql/data" "$server_image" \
-    postgres -c listen_addresses="${dst%:*}" -c port="${dst##*:}" >/dev/null
+    postgres -c listen_addresses="${dst%:*}" -c port="${dst##*:}" \
+    -c max_connections="${settings%%$'\t'*}" -c max_locks_per_transaction="${settings##*$'\t'}" >/dev/null
   for i in $(seq 1 60); do
     if docker exec "$target" pg_isready -h "${dst%:*}" -p "${dst##*:}" -U "$user" -d "$db" >/dev/null 2>&1; then
       echo "   target: answering on $dst, data in $new_data"
@@ -200,7 +233,11 @@ compare() {
   for d in $(q "$src" "$db" "$user_dbs"); do
     for what in rows inventory extensions roles; do
       for side in src dst; do
-        q "${!side}" "$d" "${!what}" > "$move_dir/$d.$what.$side"
+        if [ "$what" = rows ]; then
+          rows "${!side}" "$d" "$d.counts.$side.sql" > "$move_dir/$d.$what.$side"
+        else
+          q "${!side}" "$d" "${!what}" > "$move_dir/$d.$what.$side"
+        fi
       done
       if ! diff -u "$move_dir/$d.$what.src" "$move_dir/$d.$what.dst" > "$move_dir/$d.$what.diff"; then
         echo "$d: $what differ:" >&2
@@ -230,6 +267,8 @@ case "$phase" in
     copy
     compare ;;
   target-down) target_down ;;
+  # control-db's lock table settings ($locks), read from the source address.
+  locks) q "$src" "$db" "$locks" ;;
   # A failed move: the target removed and what it wrote set aside, so check passes on the next try.
   abandon)
     target_down
@@ -320,6 +359,47 @@ wake() {
   wake_and_hold $(db_nodes)
 }
 
+# control-db's lock table on the coordinator: max_connections and max_locks_per_transaction,
+# tab-separated, read at $SRC.
+lock_settings() {
+  on_coordinator locks "$SRC" "$DST" | tr -d '\r'
+}
+
+# control-db's lock table now ($2) holds what it held before the move ($1): neither setting lower.
+# A restore or a dump of every org's schemas takes a lock on each of their tables at once.
+require_lock_settings() {
+  local before="$1" now="$2" v
+  for v in "${before%%$'\t'*}" "${before##*$'\t'}" "${now%%$'\t'*}" "${now##*$'\t'}"; do
+    [[ "$v" =~ ^[0-9]+$ ]] || { echo "cannot read control-db's lock settings (before: '$before', now: '$now')" >&2; exit 1; }
+  done
+  if [ "${now%%$'\t'*}" -lt "${before%%$'\t'*}" ] || [ "${now##*$'\t'}" -lt "${before##*$'\t'}" ]; then
+    echo "control-db on $CONTROL_DB_DATA runs with max_connections, max_locks_per_transaction = ${now/$'\t'/, }, lower than ${before/$'\t'/, } on $OLD_DATA: raise them in $CONTROL_DB_TEMPLATE, then rollback --discard-writes-since-move (nothing was written: the stack is stopped) and move again" >&2
+    exit 1
+  fi
+  echo "== control-db's lock table: max_connections, max_locks_per_transaction = ${now/$'\t'/, }"
+}
+
+# The control DB's disk, terraform's google_compute_disk.control_db, made by a plan of that resource
+# alone (tf_apply refuses one that would change anything else, and every terraform failure stops
+# here) and attached to the coordinator under the device name control-db-mount.sh mounts. A disk
+# terraform already made is a no-op plan; one already on the coordinator stays; one on any other
+# instance is refused. terraform never attaches it: the coordinator ignores changes to its attached
+# disks (main.tf).
+do_disk() {
+  local user
+  wake
+  echo "== control-db disk: $CONTROL_DB_DISK (google_compute_disk.control_db)"
+  tf_apply '^google_compute_disk\.control_db create$' google_compute_disk.control_db
+  user="$(disk_user "$CONTROL_DB_DISK")"
+  case "$user" in
+    "$COORDINATOR") echo "   $CONTROL_DB_DISK is attached to $COORDINATOR" ;;
+    "")
+      gce_zonal instances attach-disk "$COORDINATOR" --disk "$CONTROL_DB_DISK" --device-name "$CONTROL_DB_DEVICE"
+      echo "   $CONTROL_DB_DISK attached to $COORDINATOR as $CONTROL_DB_DEVICE" ;;
+    *) echo "$CONTROL_DB_DISK is attached to $user, not $COORDINATOR" >&2; exit 1 ;;
+  esac
+}
+
 do_check() {
   local src
   wake
@@ -331,7 +411,7 @@ do_check() {
 }
 
 do_move() {
-  local src dst
+  local src dst locks now
   wake
   require_attached
   src="$(node_vpc_address)"
@@ -346,6 +426,8 @@ do_move() {
   esac
   echo "== check: control-db on $COORDINATOR ($OLD_DATA) -> $CONTROL_DB_DISK ($CONTROL_DB_DATA)"
   on_coordinator check "$src" "$dst"
+  locks="$(lock_settings)"
+  require_lock_settings "$locks" "$locks"
 
   STOPPED=yes
   stop_stack
@@ -372,6 +454,8 @@ do_move() {
     sudo cp /tmp/docker-compose.control-db.yml $CONTROL_DB_YML"
   NODE="$COORDINATOR" recreate_control_db
   require_control_db_data "$CONTROL_DB_DATA"
+  now="$(lock_settings)"
+  require_lock_settings "$locks" "$now"
   start_stack
   verify
   verify_api
@@ -405,6 +489,7 @@ do_rollback() {
 }
 
 case "${1:-}" in
+  disk) do_disk ;;
   check) do_check ;;
   move) do_move ;;
   rollback)
