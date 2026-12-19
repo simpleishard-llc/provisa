@@ -239,12 +239,41 @@ async def declared(conn: "Connection") -> list[Declared]:
 
 
 async def _role_ids(conn: "Connection") -> list[str]:
-    """Every role of the org: each column of a view is granted to all of them, so who reads it is
-    who reaches its domain, as for any domain-scoped column (``rights.column_served``); a steward
-    narrows it as on any table."""
+    """Every data-plane role of the org: each column of a view is granted to all of them, so who
+    reads it is who reaches its domain, as for any domain-scoped column (``rights.column_served``);
+    a steward narrows it as on any table. A control-plane role (``cross_org``) holds no column
+    grant (REQ-1337)."""
     from provisa.core.schema_org import roles
+    from provisa.security.rights import Capability
 
-    return sorted(r.id for r in (await conn.execute_core(sa_select(roles.c.id))).fetchall())
+    rows = (await conn.execute_core(sa_select(roles.c.id, roles.c.capabilities))).fetchall()
+    return sorted(r.id for r in rows if Capability.CROSS_ORG.value not in (r.capabilities or []))
+
+
+async def _regrant(conn: "Connection", table_id: int, role_ids: list[str]) -> bool:
+    """REQ-2281 (amended 2026-12-19): view ``table_id``'s columns granted to the org's role set as
+    it is now, its definition unchanged. A role the view's columns name none of (one created since)
+    is granted every column; a role gone is taken off each; a column a steward narrowed stays
+    narrowed to the roles still there. True when a grant changed."""
+    from provisa.core.repositories import table as table_repo
+    from provisa.core.schema_org import table_columns
+
+    rows = (
+        await conn.execute_core(
+            sa_select(table_columns.c.id, table_columns.c.visible_to).where(
+                table_columns.c.table_id == table_id
+            )
+        )
+    ).fetchall()
+    wanted = set(role_ids)
+    granted = {role for r in rows for role in (r.visible_to or [])}
+    if granted == wanted:
+        return False
+    new = wanted - granted
+    await table_repo.set_column_readers(
+        conn, {r.id: sorted((set(r.visible_to or []) & wanted) | new) for r in rows}
+    )
+    return True
 
 
 def _registration(view: ServedTable, sql: str, role_ids: list[str]) -> Any:
@@ -296,13 +325,14 @@ async def registered(conn: "Connection") -> dict[str, dict]:
 
 async def sync(conn: "Connection") -> bool:
     """Register each entity view the model declares, and remove each it no longer declares. A
-    view registered with the same definition, alias and domain is left as it is. True when a
-    registration changed."""
+    view registered with the same definition, alias and domain keeps its registration, its grants
+    brought to the org's role set (:func:`_regrant`). True when a registration or a grant
+    changed."""
     from provisa.core.repositories import table as table_repo
 
     wanted = {d.view.table_name: d for d in await declared(conn)}
     held = await registered(conn)
-    role_ids: list[str] | None = None
+    role_ids = await _role_ids(conn)
     changed = False
     for name in sorted(wanted):
         d = wanted[name]
@@ -316,9 +346,8 @@ async def sync(conn: "Connection") -> bool:
             and row["alias"] == d.view.alias
             and row["domain_id"] == d.view.domain_id
         ):
+            changed = await _regrant(conn, row["id"], role_ids) or changed
             continue
-        if role_ids is None:
-            role_ids = await _role_ids(conn)
         await table_repo.upsert(conn, _registration(d.view, d.sql, role_ids))
         changed = True
     for name in sorted(set(held) - set(wanted)):
