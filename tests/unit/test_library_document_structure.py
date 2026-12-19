@@ -248,6 +248,53 @@ def test_a_pdfs_table_of_contents_and_index_are_left_out_and_its_glossary_stays(
     assert "Contents" not in words and "....." not in words and "accounts, 2" not in words
 
 
+def _leaders(term: str, page: int) -> str:
+    return f"{term} {'. ' * 12}{page}"
+
+
+def test_a_two_column_pdf_index_is_left_out_with_its_letter_headings():
+    # an index set in two columns: each line holds an entry (or a letter heading) from each
+    # column, merged; an entry too long for its column wraps onto the next line
+    def row(y: float, left: str, right: str, size: float = 9, font: str = "R") -> list[Text]:
+        return [Text(left, y, size, font), Text(right, y, size, font, x=320)]
+
+    data = pdf(
+        [
+            [
+                Text("Retention", 740, 14, "B"),
+                Text("Records are kept seven years after the account closes.", 720),
+                Text("Archived records move to cold storage each quarter.", 706),
+            ],
+            [
+                Text("Index", 740, 17, "B"),
+                *row(712, "A", "C", 14, "B"),
+                *row(698, _leaders("accounts", 1), _leaders("closing", 1)),
+                *row(686, _leaders("archives", 1), _leaders("cold storage", 1)),
+                Text("audit of records held (by region, by year, by owner)", 674, 9),
+                *row(662, _leaders("", 1), _leaders("custody", 1)),
+                *row(640, "K", "R", 14, "B"),
+                *row(626, _leaders("keeping", 1), _leaders("records", 1)),
+                *row(614, _leaders("kept records", 1), _leaders("retention", 1)),
+            ],
+            [
+                *row(740, "S", "Y", 14, "B"),
+                *row(726, _leaders("storage", 1), _leaders("years", 1)),
+                *row(714, _leaders("suspension", 1), _leaders("yearly review", 1)),
+            ],
+        ]
+    )
+    document = extract.read(data, extract.PDF, "manual.pdf")
+    assert _tree(document) == [
+        (
+            ("Retention",),
+            [
+                "Records are kept seven years after the account closes. "
+                "Archived records move to cold storage each quarter."
+            ],
+        )
+    ]
+
+
 def test_a_pdf_page_of_internal_links_is_a_table_of_contents():
     intro, retention = Text("Introduction", 700), Text("Retention", 680)
     data = pdf(
@@ -514,7 +561,7 @@ def test_a_deck_is_read_by_its_subtitle_outline_levels_and_bold_text_boxes():
             [
                 "A regulator may extend the period.",
                 "Requests are logged.",
-                "Region: EU · Limit: 500",
+                "Region | Limit\nRegion: EU · Limit: 500",
             ],
         ),
         (("Slide 4",), 4, ["See the retention schedule."]),

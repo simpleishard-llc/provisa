@@ -163,26 +163,31 @@ def test_a_sentence_longer_than_a_passage_is_cut_between_its_words():
     assert " ".join(p.text for p in passages) == sentence
 
 
-# -- table rows keep their column names (9) ------------------------------------------------------
+# -- a table is one passage, its header with its rows, each row keeping its column names (9) -------
+# (REQ-2389, amended 2026-12-19: a table is its own passage with its header)
 
-ROWS = ["Region: EU · Limit: 500", "Region: US · Limit: 250"]
+TABLE = "Region | Limit\nRegion: EU · Limit: 500\nRegion: US · Limit: 250"
 
 
-def test_a_markdown_tables_rows_are_labelled_by_its_header():
+def test_a_markdown_table_is_one_paragraph_of_its_header_and_labelled_rows():
     document = extract.read(
         b"# Limits\nBy region:\n| Region | Limit |\n|---|--:|\n| EU | 500 |\n| US | 250 |\nEnd.\n",
         extract.MARKDOWN,
         "l.md",
     )
-    assert document.sections[0].paragraphs == ["By region:", *ROWS, "End."]
+    assert document.sections[0].paragraphs == ["By region:", TABLE, "End."]
+    # its own passage: the short paragraphs around it are not gathered into it
+    assert [p.text for p in cut(document)] == ["By region:", TABLE, "End."]
 
 
-def test_an_html_tables_rows_are_labelled_by_its_header():
+def test_an_html_table_is_one_paragraph_of_its_header_and_labelled_rows():
     html = (
-        b"<h1>Limits</h1><table><tr><th>Region</th><th>Limit</th></tr>"
-        b"<tr><td>EU</td><td>500</td></tr><tr><td>US</td><td>250</td></tr></table>"
+        b"<h1>Limits</h1><p>By region:</p><table><tr><th>Region</th><th>Limit</th></tr>"
+        b"<tr><td>EU</td><td>500</td></tr><tr><td>US</td><td>250</td></tr></table><p>End.</p>"
     )
-    assert extract.read(html, extract.HTML, "l.html").sections[0].paragraphs == ROWS
+    document = extract.read(html, extract.HTML, "l.html")
+    assert document.sections[0].paragraphs == ["By region:", TABLE, "End."]
+    assert [p.text for p in cut(document)] == ["By region:", TABLE, "End."]
 
 
 def test_an_html_tables_spanning_cells_label_and_stand_in_each_row_they_cover():
@@ -193,16 +198,18 @@ def test_an_html_tables_spanning_cells_label_and_stand_in_each_row_they_cover():
         b"<tr><td colspan=3>All figures in EUR</td></tr></tbody></table>"
     )
     assert extract.read(html, extract.HTML, "l.html").sections[0].paragraphs == [
-        "Limits",
-        "Region: EU · 2026 Q1: 1 · 2026 Q2: 2",
-        "Region: EU · 2026 Q1: 3 · 2026 Q2: 4",
-        "All figures in EUR",
+        "Limits\n"
+        "Region | 2026 Q1 | 2026 Q2\n"
+        "Region: EU · 2026 Q1: 1 · 2026 Q2: 2\n"
+        "Region: EU · 2026 Q1: 3 · 2026 Q2: 4\n"
+        "All figures in EUR"
     ]
 
 
 def test_an_html_table_with_no_header_row_gives_its_values():
-    html = b"<table><tr><td>EU</td><td>500</td></tr></table>"
-    assert extract.read(html, extract.HTML, "l.html").sections[0].paragraphs == ["EU | 500"]
+    html = b"<table><tr><td>EU</td><td>500</td></tr><tr><td>US</td><td>250</td></tr></table>"
+    paragraphs = extract.read(html, extract.HTML, "l.html").sections[0].paragraphs
+    assert paragraphs == ["EU | 500\nUS | 250"]
 
 
 def _fill(table, rows):
@@ -211,12 +218,16 @@ def _fill(table, rows):
             cell.text = value
 
 
-def test_a_word_tables_rows_are_labelled_by_its_header():
+def test_a_word_table_is_one_paragraph_of_its_header_and_labelled_rows():
     def build(word):
         word.add_heading("Limits", 1)
+        word.add_paragraph("By region:")
         _fill(word.add_table(3, 2), [["Region", "Limit"], ["EU", "500"], ["US", "250"]])
+        word.add_paragraph("End.")
 
-    assert _word(build).sections[0].paragraphs == ROWS
+    document = _word(build)
+    assert document.sections[0].paragraphs == ["By region:", TABLE, "End."]
+    assert [p.text for p in cut(document)] == ["By region:", TABLE, "End."]
 
 
 def test_a_word_table_said_to_have_no_header_row_gives_its_values():
@@ -228,27 +239,91 @@ def test_a_word_table_said_to_have_no_header_row_gives_its_values():
         look = table._tbl.tblPr.find(qn("w:tblLook"))
         look.set(qn("w:firstRow"), "0")
 
-    assert _word(build).sections[0].paragraphs == ["Owner | Legal", "Reviewer | Risk"]
+    assert _word(build).sections[0].paragraphs == ["Owner | Legal\nReviewer | Risk"]
 
 
-def test_an_ecfr_tables_rows_are_labelled_by_its_header():
+def test_a_pdf_table_is_one_paragraph_of_its_bold_header_and_labelled_rows():
+    from tests.unit.library_structure_double import Text, pdf
+
+    data = pdf(
+        [
+            [
+                Text("Limits", 740, 14, "B"),
+                Text("The limits below apply to every client account we hold.", 712),
+                Text("Region", 690, font="B"),
+                Text("Limit", 690, font="B", x=250),
+                Text("EU", 676),
+                Text("500", 676, x=250),
+                Text("US", 662),
+                Text("250", 662, x=250),
+                Text("They are reviewed each year by the compliance team.", 634),
+            ]
+        ]
+    )
+    document = extract.read(data, extract.PDF, "l.pdf")
+    assert [(s.path, s.paragraphs) for s in document.sections] == [
+        (
+            ("Limits",),
+            [
+                "The limits below apply to every client account we hold.",
+                TABLE,
+                "They are reviewed each year by the compliance team.",
+            ],
+        )
+    ]
+    assert [p.text for p in cut(document)] == document.sections[0].paragraphs
+
+
+def test_a_pdf_page_set_in_two_columns_of_prose_holds_no_table():
+    from tests.unit.library_structure_double import Text, pdf
+
+    left = [
+        "Records are kept for seven years after the account closes for good.",
+        "Archived records move to cold storage at the end of each quarter.",
+        "A litigation hold suspends deletion until counsel lifts it in writing.",
+        "Requests from a regulator are logged and answered within ten days.",
+    ]
+    right = [
+        "Each client is reviewed once a year by the compliance team on site.",
+        "A review that finds a gap opens a remediation plan with a deadline.",
+        "Plans are tracked to closure and reported to the board every month.",
+        "Exceptions need the written approval of the chief risk officer first.",
+    ]
+    lines = [
+        Text(words, 700 - 14 * k, 9, x=x)
+        for k, pair in enumerate(zip(left, right))
+        for words, x in zip(pair, (40, 320))
+    ]
+    document = extract.read(pdf([lines]), extract.PDF, "columns.pdf")
+    assert not any(isinstance(p, extract.Table) for s in document.sections for p in s.paragraphs)
+
+
+def test_an_ecfr_table_is_one_paragraph_of_its_header_and_labelled_rows():
     xml = b"""<DIV8><HEAD>Limits</HEAD><GPOTABLE><BOXHD><CHED H="1">Region</CHED>
-    <CHED H="1">Limit</CHED></BOXHD><ROW><ENT>EU</ENT><ENT>500</ENT></ROW></GPOTABLE>
+    <CHED H="1">Limit</CHED></BOXHD><ROW><ENT>EU</ENT><ENT>500</ENT></ROW>
+    <ROW><ENT>US</ENT><ENT>250</ENT></ROW></GPOTABLE>
     <DIV class="gpotbl_div"><TABLE><TR><TH>Region</TH><TH>Limit</TH></TR>
-    <TR><TD>US</TD><TD>250</TD></TR></TABLE></DIV></DIV8>"""
-    assert extract.read(xml, extract.XML, "t.xml").sections[0].paragraphs == ROWS
+    <TR><TD>EU</TD><TD>500</TD></TR><TR><TD>US</TD><TD>250</TD></TR></TABLE></DIV></DIV8>"""
+    assert extract.read(xml, extract.XML, "t.xml").sections[0].paragraphs == [TABLE, TABLE]
 
 
-def test_a_row_cut_off_from_its_table_keeps_its_column_names():
+def test_a_table_longer_than_a_passage_is_cut_between_its_rows_each_part_with_its_header():
     rows = "".join(f"| Region {i} | {i} |\n" for i in range(120))
     document = extract.read(
         f"# Limits\n\n| Region | Limit |\n|---|---|\n{rows}".encode(), extract.MARKDOWN, "l.md"
     )
     passages = cut(document)
     assert len(passages) > 1
+    assert [p.continues for p in passages] == [False] + [True] * (len(passages) - 1)
+    written = []
     for passage in passages:
-        for row in passage.text.split("\n\n"):
+        assert len(passage.text) <= LIMIT
+        header, *held = passage.text.split("\n")
+        assert header == "Region | Limit" and held
+        for row in held:
             assert re.fullmatch(r"Region: Region \d+ · Limit: \d+", row)
+        written.extend(held)
+    assert written == [f"Region: Region {i} · Limit: {i}" for i in range(120)]
 
 
 # -- held, cited and searched --------------------------------------------------------------------
@@ -375,7 +450,9 @@ async def test_the_same_content_read_again_keeps_its_current_citations(db):
             )
         )
         await library.new_version(conn, d, library.file_content("manual.md", table))
-        assert [p.text for p in await store.passages(conn, d)] == ["Region: EU · Limit: 500"]
+        assert [p.text for p in await store.passages(conn, d)] == [
+            "Region | Limit\nRegion: EU · Limit: 500"
+        ]
         states = {c.tag_id: c.state for c in await citations.citing(conn, d)}
         assert states == {"pii": citations.CURRENT, "finance": citations.DRIFTED}
 
