@@ -366,8 +366,17 @@ export interface LibraryCollection {
   source_kind: "folder" | "github";
   /** A folder's files source, and its path under the source's directory. */
   source_id: string | null;
-  /** A folder's path under its source; a repository's address. */
+  /** A folder's path under its source; a repository's address; a crawl's URI. */
   root: string;
+  /** REQ-2389 (amended 2026-12-18): the URI a crawl starts from, read with no files source. */
+  uri: string | null;
+  /** How many links deep a crawl follows; 0 reads the matched files only. */
+  depth: number;
+  /** The schemes and hosts a crawl's links are followed on; empty is the start's own. */
+  follow_schemes: string[];
+  follow_hosts: string[];
+  /** A crawl's sign-in to a drive, its credentials secret references. */
+  sign_in: CrawlSignIn | null;
   ref: string | null;
   /** A secret reference, never a token. */
   token: string | null;
@@ -388,16 +397,42 @@ export interface LibraryCollectionDetail extends LibraryCollection {
   document_list: LibraryDocument[];
 }
 
+/** A crawl's sign-in to onedrive://, sharepoint:// or gdrive://: a files source's own fields
+ * (tenant id as `database`, client id as `username`, client secret or service account key as
+ * `password`), the password and refresh token secret references, never the credential itself. */
+export interface CrawlSignIn {
+  database?: string;
+  username?: string;
+  password?: string;
+  mapping?: { gdrive_auth?: string; gdrive_subject?: string; refresh_token?: string };
+}
+
+/** How deep and where a crawl's links are followed; left out, the server's default (depth 0, the
+ * start's own scheme and host). */
+interface CrawlFollow {
+  depth?: number;
+  follow_schemes?: string[];
+  follow_hosts?: string[];
+}
+
 /** A folder or repository to add; an empty glob or excluded list takes the server's default. */
 export type NewCollection =
-  | {
+  | ({
+      kind: "folder";
+      uri: string;
+      sign_in?: CrawlSignIn;
+      glob?: string;
+      exclude_dirs?: string[];
+      domains: string[];
+    } & CrawlFollow)
+  | ({
       kind: "folder";
       source_id: string;
       root: string;
       glob?: string;
       exclude_dirs?: string[];
       domains: string[];
-    }
+    } & CrawlFollow)
   | {
       kind: "github";
       repository: string;
