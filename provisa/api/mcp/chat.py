@@ -2986,6 +2986,8 @@ async def _run_chat_anthropic(
     Anthropic-only hosted web_search/web_fetch tools. Unchanged behavior from before REQ-1797."""
     from anthropic import AsyncAnthropic, omit
 
+    from provisa.llm.anthropic_thinking import thinking_on
+
     # REQ-1395: the key is handed to the client, which constructed with none reads the
     # environment's itself.
     client = AsyncAnthropic(
@@ -3029,8 +3031,8 @@ async def _run_chat_anthropic(
             max_tokens=_MAX_TOKENS,
             system=_cached_system(system),
             tools=_cached_tools(),
-            thinking={"type": "adaptive"},
             messages=_with_cache_breakpoint(convo),
+            **thinking_on(model, _MAX_TOKENS),
             tool_choice=tool_choice,
         ) as stream:
             # REQ-1839: hosted-tool badges are yielded as their blocks complete, by walking the

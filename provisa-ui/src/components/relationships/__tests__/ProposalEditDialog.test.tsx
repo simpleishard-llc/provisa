@@ -151,7 +151,7 @@ describe("a row's Edit action", () => {
     error: "",
   };
 
-  it("opens the dialog and the row shows the edited cardinality", () => {
+  it("opens the dialog and the row shows the edited cardinality", async () => {
     renderWithProviders(
       <ProposalsTable
         state={state}
@@ -163,7 +163,9 @@ describe("a row's Edit action", () => {
       />,
     );
     expect(screen.getByTestId("proposal-cardinality-7")).toHaveTextContent("one-to-many");
-    fireEvent.click(screen.getByTestId("proposal-edit-7"));
+    // REQ-2277 rule 13: the row's actions are in its menu.
+    fireEvent.click(screen.getByTestId("proposal-menu-7"));
+    fireEvent.click(await screen.findByTestId("proposal-edit-7"));
     expect(screen.getByTestId("proposal-edit-name")).toBeInTheDocument();
   });
 });
@@ -263,7 +265,9 @@ describe("a candidate naming no columns", () => {
     const user = userEvent.setup();
     const state = stateWith(new Map());
     table(state);
-    fireEvent.click(screen.getByTestId("proposal-edit-9"));
+    // REQ-2277 rule 13: the row's actions are in its menu.
+    fireEvent.click(screen.getByTestId("proposal-menu-9"));
+    fireEvent.click(await screen.findByTestId("proposal-edit-9"));
     expect(screen.getByTestId("proposal-edit-name")).toHaveValue("Orders_Customer");
     await user.click(screen.getByTestId("proposal-edit-source-column"));
     await user.click(await screen.findByRole("option", { name: "customer_id", hidden: true }));
