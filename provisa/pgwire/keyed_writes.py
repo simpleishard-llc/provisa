@@ -194,7 +194,7 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, two: TwoStepWrite) -> Non
     returning = write.args.get("returning")
     if returning is None:
         return
-    name = write.this.name
+    name = _target_name(write)
     columns = _columns_read(found, returning)
     if not _reads_its_rows_alone(tree, found):
         two.over = _rows_read(tree, found, name, columns)
@@ -268,6 +268,13 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, two: TwoStepWrite) -> Non
         value = asked.expressions[at]
         listed.append(exp.alias_(value, said, quoted=True) if said is not None else value)
     write.set("returning", exp.Returning(expressions=listed))
+
+
+def _target_name(write: exp.Expr) -> str:
+    """The name of the table ``write`` writes: an INSERT's target stands in its column list
+    (``INSERT INTO t (a, b)``, a Schema) where it has one."""
+    target = write.this
+    return (target.this if isinstance(target, exp.Schema) else target).name
 
 
 def _columns_read(found: exp.Expr, returning: exp.Returning) -> list[str]:
@@ -373,7 +380,7 @@ def check_over(two: TwoStepWrite) -> None:
         _read_over(two.over, [], None)
     except duckdb.Error as refused:
         raise PermissionError(
-            f"[V006] the statement's query over the rows a write to {two.write.this.name!r} "
+            f"[V006] the statement's query over the rows a write to {_target_name(two.write)!r} "
             f"written in two steps returns cannot be read over them: {refused}"
         ) from refused
 
