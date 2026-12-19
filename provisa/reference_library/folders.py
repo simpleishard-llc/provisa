@@ -691,7 +691,7 @@ async def _take(
                 await _set_stamp(conn, member.document_id, found.stamp)
             done.unchanged += 1
             return content
-        read = await library.read_content(content)
+        read = await library.read_content(content, pool)
     except (readers.ReadRefused, extract.UnreadableDocument, library.LibraryRefused) as exc:
         skip(str(exc))
         return None

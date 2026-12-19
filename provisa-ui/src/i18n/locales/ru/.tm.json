@@ -7974,6 +7974,7 @@
   "ru/serverErrors.json::serverErrors.ai.vector_model_local_server": "The embedding model {{vendor}} is reached at the server's own address, which an organization on this server does not use. Give it an address of its own under Admin, AI Models.",
   "ru/serverErrors.json::serverErrors.ai.vendor_uses_server_credentials": "{{vendor}} is reached with the server's own credentials, which an organization on this server does not use. Choose a vendor that takes a key, or an AI endpoint, under Admin, AI Models.",
   "ru/serverErrors.json::serverErrors.ai_models.embedding_library_missing": "The embedding model {{model}} uses the {{provider}} provider, which needs the {{extra}} extra (module {{module}} is not installed): pip install 'provisa[{{extra}}]'.",
+  "ru/serverErrors.json::serverErrors.ai_models.library_setting_invalid": "library.pdf_structure_by_model is true or false",
   "ru/serverErrors.json::serverErrors.ai_models.vector_model_batch_invalid": "Vector model {{model}}: {{field}} must be a whole number above zero",
   "ru/serverErrors.json::serverErrors.ai_models.vector_model_fields_required": "each vector_models entry requires id, provider, and dimensions",
   "ru/serverErrors.json::serverErrors.api.answer_cut": "The answer for {{table}} was cut at max_pages={{max_pages}} ({{rows}} rows): the API has more. Raise the endpoint's max_pages or its page size to read it all.",

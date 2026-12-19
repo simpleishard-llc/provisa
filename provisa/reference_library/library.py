@@ -256,9 +256,11 @@ class _Read:
     reading: store.Reading = store.UNREAD
 
 
-async def read_content(content: Content) -> _Read:
-    """``content`` read into its title, digest and passages; nothing is written."""
-    return await _read(content)
+async def read_content(content: Content, model_db: Database) -> _Read:
+    """``content`` read into its title, digest and passages; nothing is written. ``model_db``:
+    the org's model database the caller holds, where a PDF's kept reading profile and the org's
+    model for reading PDFs are found (REQ-2389, amended 2026-12-19)."""
+    return await _read(content, model_db)
 
 
 def _model_db() -> Database:
@@ -268,7 +270,7 @@ def _model_db() -> Database:
     return state.model_db
 
 
-async def _read(content: Content) -> _Read:
+async def _read(content: Content, model_db: Database) -> _Read:
     from provisa.reference_library import structure_model
 
     sha256 = hashlib.sha256(content.data).hexdigest()
@@ -278,7 +280,7 @@ async def _read(content: Content) -> _Read:
         # profile from the org's model, kept for its content.
         try:
             document, reading = await structure_model.read_pdf(
-                content.data, content.name, sha256, _model_db()
+                content.data, content.name, sha256, model_db
             )
         except (extract.UnreadableDocument, structure_model.ModelUnavailable) as exc:
             raise LibraryRefused(str(exc)) from None
@@ -340,7 +342,7 @@ async def add(
         existing = await store.find_url(conn, content.name)
         if existing is not None:
             raise AlreadyInLibrary(existing, content.name)
-    read = await _read(content)
+    read = await _read(content, _model_db())
     existing = await store.find_content(conn, read.sha256)
     if existing is not None:
         raise AlreadyInLibrary(existing, f"the content of {content.name!r}")
@@ -444,7 +446,7 @@ async def index_pending(
         else:
             content = Content(pending, held.media_type, None, held.source)
         await report("indexing")
-        read = await _read(content)
+        read = await _read(content, _model_db())
         async with pool.acquire() as conn:
             other = await store.find_content(conn, read.sha256)
             if other is not None and other != document_id:
@@ -515,7 +517,9 @@ async def refresh(conn: Connection, document_id: int, org_id: str | None) -> Non
             f"document {document_id} was uploaded as a file: upload a new version of it instead"
         )
     content = await fetch(held.source, org_id)
-    await _replace(conn, held, content, await _read(content), source=None, refreshed=True)
+    await _replace(
+        conn, held, content, await _read(content, _model_db()), source=None, refreshed=True
+    )
 
 
 def _not_a_member(held: store.DocumentRow) -> None:
@@ -614,7 +618,7 @@ async def new_version(conn: Connection, document_id: int, content: Content) -> N
         raise LibraryRefused(
             f"document {document_id} was written in Provisa: edit its Markdown instead"
         )
-    read = await _read(content)
+    read = await _read(content, _model_db())
     other = await store.find_content(conn, read.sha256)
     if other is not None and other != document_id:
         raise AlreadyInLibrary(other, f"the content of {content.name!r}")
@@ -630,7 +634,7 @@ async def rewrite(conn: Connection, document_id: int, text: Any) -> None:
     if not held.authored:
         raise _not_written_here(document_id)
     content = written_content(held.title, text)
-    read = await _read(content)
+    read = await _read(content, _model_db())
     other = await store.find_content(conn, read.sha256)
     if other is not None and other != document_id:
         raise AlreadyInLibrary(other, f"the content of {content.name!r}")
@@ -671,7 +675,7 @@ async def prepare_mount_edit(conn: Connection, document_id: int, text: Any) -> M
     held = await _ready(conn, document_id)
     path = require_mount_markdown(held)
     content = Content(_markdown(text).encode("utf-8"), extract.MARKDOWN, None, path)
-    read = await _read(content)
+    read = await _read(content, _model_db())
     other = await store.find_content(conn, read.sha256)
     if other is not None and other != document_id:
         raise AlreadyInLibrary(other, f"the content of {path!r}")

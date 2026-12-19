@@ -84,6 +84,10 @@ NOT_SEARCHED: dict[tuple[str, str], str] = {
         "an uploaded file's bytes waiting to be read into passages; a document's content, never "
         "resolved as a reference, and gone when it is indexed or the document is removed"
     ),
+    ("reference_documents", "reading_lines"): (
+        "a PDF's text lines, compressed, kept so a steward's reading-profile correction is applied "
+        "without the file (REQ-2389); a document's content, never resolved as a reference"
+    ),
     # --- the platform plane ---
     ("secrets_store", "value"): "the vault's own envelope: the secrets themselves",
     ("org_code_bundles", "archive"): (
