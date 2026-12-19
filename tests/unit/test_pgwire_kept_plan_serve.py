@@ -40,7 +40,7 @@ POINT_LOOKUP = "SELECT o.id, o.amount FROM sales.orders o WHERE o.id = 12345"
 @pytest.fixture
 def planning(monkeypatch) -> Iterator[object]:
     """The one-parse test's stand-in state (a Postgres source, a row rule and a mask) served as the
-    app's, its engine this process (no wake before a statement)."""
+    app's."""
     import provisa.api.app as app_mod
 
     state = _state()
@@ -49,7 +49,6 @@ def planning(monkeypatch) -> Iterator[object]:
     state.idp_entitlements, state.role_owner_rows, state.pg_source_enums = {}, {}, {}
     monkeypatch.setattr(app_mod, "state", state, raising=False)
     monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: False)
-    monkeypatch.setattr("provisa.federation.model_answers.wakes_engine", lambda _state: False)
     monkeypatch.setattr("provisa.audit.pipeline.write_audit", AsyncMock(return_value=None))
     yield state
 
@@ -180,8 +179,19 @@ async def test_a_deployment_that_decides_per_request_serves_none(planning, monke
     planning.approval_hook = object()  # REQ-203: each statement is asked for
     assert _slot(planning) is None
     planning.approval_hook = None
+    assert _slot(planning) is not None
+    # REQ-1448: a provisioned shard is woken before each statement is planned.
+    monkeypatch.setattr("provisa.federation.k8s_provisioner.provisioning_available", lambda: True)
+    assert _slot(planning) is None
+
+
+async def test_an_engine_that_starts_apart_still_serves_a_direct_read(planning, monkeypatch):
+    """Outside provisioning, an engine whose coordinator is a process of its own (Trino) has its
+    catalogs reissued after a restart before a statement it runs is planned. A kept DIRECT read
+    runs nothing on it."""
     monkeypatch.setattr("provisa.federation.model_answers.wakes_engine", lambda _state: True)
-    assert _slot(planning) is None  # REQ-1448: the engine is woken before each statement
+    await _planned(planning)
+    assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is not None
 
 
 def _plan(**kw):  # type: ignore[no-untyped-def]

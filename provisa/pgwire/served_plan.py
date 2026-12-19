@@ -40,7 +40,8 @@ from the terminal, that writes nothing, opts into no response cache, lands nothi
 replica, stored view or hot table in a table's place, binds no row-level key, and carries no tier
 or live-concurrency cap. A deployment or request that decides more per request than the model and
 the plan say (:func:`_serves`: an approval hook, high security, a commercial tier, a debug-trace
-window, an engine to wake, a domain selection, a rebuild) takes the full path every time."""
+window, a provisioned shard to wake, a domain selection, a rebuild) takes the full path every
+time."""
 
 # Requirements: REQ-2404, REQ-1877
 
@@ -61,7 +62,7 @@ def _serves(state: Any) -> bool:
     a kept plan, or keep one."""
     from provisa.api.app import rebuild_in_progress
     from provisa.core import commerce, trace_scope
-    from provisa.federation.model_answers import wakes_engine
+    from provisa.federation import k8s_provisioner
     from provisa.otel_compat import process_trace_detail
     from provisa.security import selected_domains
 
@@ -78,8 +79,12 @@ def _serves(state: Any) -> bool:
     admin_db = getattr(state, "admin_db", None)
     if admin_db is not None and trace_scope.held_windows(admin_db) != ():
         return False  # REQ-1910: a window is open, or they were not read lately
-    if wakes_engine(state):
-        return False  # REQ-1448: the engine is made to serve before each statement is planned
+    if k8s_provisioner.provisioning_available():
+        # REQ-1448: a provisioned shard is woken, and the runtime rebuilt on its new engine, before
+        # each statement is planned. Outside provisioning the wake reissues the engine's catalogs
+        # after its coordinator restarted, which a kept plan, read DIRECT from its source, never
+        # reads: the next statement the engine runs is planned, and wakes it.
+        return False
     return not rebuild_in_progress()
 
 
