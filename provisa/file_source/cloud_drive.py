@@ -24,7 +24,8 @@ before ``files.update`` -- else :class:`DriveFileChanged`.
   id) through the Microsoft Graph drive API, signed in as the SharePoint source signs in: an app
   registration's client credentials in the source's tenant (OneDrive for Business is a SharePoint
   drive). The app needs the Graph ``Files.Read.All`` application permission; a file is written
-  back when it holds one of :data:`GRAPH_WRITE_ROLES`.
+  back when Graph accepts the write, and a write Graph refuses (403) leaves it as it was and says
+  why (:class:`DriveWriteRefused`).
 - ``gdrive://<folder id>/<folder>/<glob>``: the files under a Drive folder (or shared drive)
   through the Google Drive API, signed in as the Google Sheets source signs in: a service
   account, or a person's OAuth approval (a refresh token). A service account with domain-wide
@@ -69,19 +70,6 @@ GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3"
 DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
 DRIVE_SCOPE = "https://www.googleapis.com/auth/drive"
-
-#: The Microsoft Graph application permissions under which an app registration writes a drive's
-#: files. ``Sites.Selected`` grants a site read or write by its own grant, which the token does not
-#: say: a write it does not allow is refused by Graph at the save (:class:`DriveWriteRefused`).
-GRAPH_WRITE_ROLES = frozenset(
-    {
-        "Files.ReadWrite.All",
-        "Sites.ReadWrite.All",
-        "Sites.Manage.All",
-        "Sites.FullControl.All",
-        "Sites.Selected",
-    }
-)
 
 _FOLDER_MIME = "application/vnd.google-apps.folder"
 _GOOGLE_NATIVE = "application/vnd.google-apps."
@@ -288,27 +276,13 @@ class OneDriveFileSystem(_DriveFileSystem):
         return self._get(f"{self._item_url(path)}/content", path).content
 
     def write_refusal(self, path: str) -> str | None:
-        """The app registration's sign-in writes when its token holds one of
-        :data:`GRAPH_WRITE_ROLES`: Graph grants an app's permissions tenant-wide, as the token's
-        ``roles`` claim lists them."""
-        import jwt
-
-        refused = _sign_in_refusal(cast(str, self.protocol), self._token)
-        if refused is not None:
-            return refused
-        try:
-            claims = jwt.decode(self._token(), options={"verify_signature": False})
-        except jwt.PyJWTError as exc:
-            return f"{self.protocol}:// gave a token whose permissions cannot be read: {exc}"
-        # Entra ID leaves out the roles claim when the app holds no application permission.
-        roles = set(claims["roles"]) if "roles" in claims else set()
-        if roles & GRAPH_WRITE_ROLES:
-            return None
-        return (
-            f"{self.protocol}:// is read with a read-only sign-in: its app registration holds "
-            f"none of the Microsoft Graph application permissions that write files "
-            f"({', '.join(sorted(GRAPH_WRITE_ROLES))})"
-        )
+        """Why the app registration cannot sign in to write, or None when it signs in. Graph says
+        whether the app may write the file only by answering the write: which permissions it holds
+        (``Files.ReadWrite.All``, ``Sites.ReadWrite.All``, a ``Sites.Selected`` grant of one site)
+        is read from no token here, since every token is read by the compiled check (REQ-2404) and
+        Graph's are not signed for it. A write Graph refuses is :class:`DriveWriteRefused`, said at
+        the save as for an ``s3://`` or ``sftp://`` file."""
+        return _sign_in_refusal(cast(str, self.protocol), self._token)
 
     def write_if_unchanged(self, path: str, data: bytes, info: dict) -> None:
         """Graph's simple upload, sent with ``If-Match`` on the item's eTag: Graph refuses it

@@ -620,14 +620,6 @@ class _GoogleDrive:
         return httpx.Response(200, json=self._meta(file_id))
 
 
-def _graph_token(*roles: str) -> str:
-    import jwt
-
-    return jwt.encode(
-        {"roles": list(roles)}, "a-key-the-fake-graph-never-checks", algorithm="HS256"
-    )
-
-
 class _SignedGraph:
     """Each request's expected bearer token, set as the Graph token the sign-in gives."""
 
@@ -642,8 +634,9 @@ class _SignedGraph:
 
 def _drive(monkeypatch, kind: str, *, writes: bool = True) -> Any:
     """The drive ``kind`` answered by its fake, signed in through the real sign-in path: a Graph
-    app registration whose token holds Files.ReadWrite.All (``writes``) or only Files.Read.All;
-    a Google service account granted the drive scope (``writes``) or refused it."""
+    app registration that Graph lets write (``writes``) or refuses each write (403), as it does
+    an app holding only Files.Read.All; a Google service account granted the drive scope
+    (``writes``) or refused it."""
     import provisa.api_source.caller as caller
     import provisa.api_source.oauth_grants as grants
     from provisa.file_source import cloud_drive
@@ -670,7 +663,8 @@ def _drive(monkeypatch, kind: str, *, writes: bool = True) -> Any:
         }
     else:
         fake = _GraphDrive(kind)
-        token = _graph_token("Files.ReadWrite.All" if writes else "Files.Read.All")
+        fake.refuse_put = not writes
+        token = "graph-token"
         transport = _SignedGraph(fake, token)
         monkeypatch.setattr(caller, "_fetch_oauth2_token", lambda auth: token)
         sign_in = {"database": "tenant", "username": "client", "password": "secret"}
@@ -713,10 +707,10 @@ async def test_a_markdown_file_on_a_drive_whose_sign_in_writes_is_edited_and_wri
     assert api.found == [(doc["id"], "steward", "alice")]
 
 
-@pytest.mark.parametrize("kind", list(DRIVE_ROOTS))
 async def test_a_file_on_a_drive_whose_sign_in_only_reads_stays_read_only_and_says_why(
-    api, monkeypatch, kind
+    api, monkeypatch
 ):
+    kind = "gdrive"
     fake = _drive(monkeypatch, kind, writes=False)
     [doc] = (await _crawled(api, DRIVE_ROOTS[kind])).values()
 
@@ -792,8 +786,9 @@ async def test_a_drive_folder_shared_with_the_sign_in_for_reading_only_stays_rea
 
 @pytest.mark.parametrize("kind", ["onedrive", "sharepoint"])
 async def test_a_write_graph_refuses_the_app_leaves_the_document_as_it_was(api, monkeypatch, kind):
-    fake = _drive(monkeypatch, kind)
-    fake.refuse_put = True  # e.g. Sites.Selected granting this site reading only
+    """An app holding only Files.Read.All, or a Sites.Selected grant of reading: Graph says so only
+    by refusing the write, so the save says why and writes nothing."""
+    fake = _drive(monkeypatch, kind, writes=False)
     [doc] = (await _crawled(api, DRIVE_ROOTS[kind])).values()
     opened = await router.open_markdown(doc["id"], _request())
 
@@ -803,6 +798,7 @@ async def test_a_write_graph_refuses_the_app_leaves_the_document_as_it_was(api, 
         )
 
     assert refused.value.code == "reference_library.read_only"
+    assert f"{kind}:// refused writing" in str(refused.value.detail)
     assert "Access denied" in str(refused.value.detail)
     assert fake.data == POLICY.encode()
     assert await _sections(doc["id"]) == ["Client policy"]
