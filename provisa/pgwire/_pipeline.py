@@ -5986,7 +5986,7 @@ def _response_cache_key(plan: _Plan, *, wire_formats: list[int] | None) -> str |
     session state (REQ-866's ``current_setting(`` check). A plan with no governed role is not
     cacheable.
     """
-    if not (plan.cache_opt_in and plan.response_cacheable) or plan.role_id is None or not plan.sql:
+    if not _cacheable(plan) or plan.role_id is None:  # (role_id: narrowed for the type checker)
         return None
     # The planner's plans carry their route-independent identity (see ``_Plan.cache_sql``); a plan
     # built elsewhere is identified by the statement it executes.
@@ -6002,6 +6002,24 @@ def _response_cache_key(plan: _Plan, *, wire_formats: list[int] | None) -> str |
     return _raw_cache_key(
         sql, params, plan.role_id, wire_formats, travel.default, plan.cache_zone, travel.by_alias
     )
+
+
+def _cacheable(plan: _Plan) -> bool:
+    """Whether ``plan``'s answer may be kept at all (:func:`_response_cache_key`'s first gate)."""
+    return bool(
+        plan.cache_opt_in and plan.response_cacheable and plan.role_id is not None and plan.sql
+    )
+
+
+def _may_read_response_cache(plan: _Plan, state: Any, wire_formats: list[int] | None) -> bool:
+    """Whether :func:`_read_response_cache` may find an entry for ``plan``: decided on this thread,
+    so a statement that never reads the cache -- one that does not opt in (REQ-544) -- dispatches
+    no read to the terminal's loop (REQ-2403)."""
+    if plan.cache_hit is not None:
+        return True
+    if _entry_kind(wire_formats) in plan.cache_missed:
+        return False
+    return state.response_cache_store.stores_results and _cacheable(plan)
 
 
 def _raw_cache_key(
@@ -6530,7 +6548,7 @@ def serve_stream_through_cache(  # REQ-1897
         # (A plan's column transforms change its rows' values: its source's DataRows are not the
         # answer, so it is served decoded.)
         wire_formats, open_passthrough = passthrough
-        if caching:
+        if caching and _may_read_response_cache(plan, state, wire_formats):
             replay = run(check_response_cache_datarows(plan, state, wire_formats))
             if replay is not None:
                 return replay
@@ -6548,7 +6566,7 @@ def serve_stream_through_cache(  # REQ-1897
             tee = _cache_tee(plan, state, run, wire_formats)
             stream = stream if tee is None else tee.datarows(stream, wire_formats)
             return permits.wrap_stream(stream)
-    if check_rows and caching:
+    if check_rows and caching and _may_read_response_cache(plan, state, None):
         hit = run(check_response_cache(plan, state))
         if hit is not None:
             if permits is not None:

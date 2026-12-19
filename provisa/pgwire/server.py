@@ -4806,7 +4806,10 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
                         raise Exception("Unknown method: " + str(method))
                     query_result = extension.apply(req.get("params"), ctx.session)
                 else:
-                    query_result = ctx.execute_sql(stmt)
+                    # The simple protocol answers every column in text: its result format is format
+                    # 0, stated, so a Postgres source's own DataRows are forwarded as they are on
+                    # an Execute that asks for text (REQ-1863), not decoded and encoded again.
+                    query_result = ctx.execute_sql(stmt, None, [0])
             except PermissionError as exc:
                 self._send_pg_error("ERROR", "42501", str(exc))
                 ctx.mark_error()
