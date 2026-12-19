@@ -32,6 +32,7 @@ calls :func:`embed_terms`, which brings the org's term embeddings up to date in 
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 from collections.abc import AsyncIterator, Collection, Coroutine
@@ -361,7 +362,7 @@ async def _read_only_reason(
         mount, path = await _mount_file(conn, found, org_id)
     except _UNWRITABLE as exc:
         return str(exc)
-    return mount.read_only_reason(path)
+    return await asyncio.to_thread(mount.read_only_reason, path)  # a drive asks its API
 
 
 @router.get("/documents/{document_id}")
@@ -794,7 +795,7 @@ async def open_markdown(document_id: int, request: Request) -> dict:
             mount, path = await _mount_file(conn, found, org_id)
         except _UNWRITABLE as exc:
             return closed(str(exc))
-    reason = mount.read_only_reason(path)
+    reason = await asyncio.to_thread(mount.read_only_reason, path)  # a drive asks its API
     if reason is not None:
         return closed(reason)
     try:
