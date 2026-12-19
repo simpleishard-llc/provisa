@@ -296,6 +296,8 @@ exclude_docs: |
   arch/features.yaml
   arch/groups.yaml
   exports/
+  # Runbooks for operating cloud.provisa.dev (the SaaS deployment).
+  ops/
 
 not_in_nav: |
   dataset-handling-standards.md

@@ -178,9 +178,14 @@ build_ui() {
   info "Building React UI..."
   local venv="${SCRIPT_DIR}/.build-venv"
   "${venv}/bin/pip" install mkdocs-material pymdown-extensions mkdocs-static-i18n --quiet --upgrade
+  # npm run build is `tsc -b && vite build`. Node's default heap on the macos-15-arm64
+  # runner (7 GB RAM) is about 2040 MB; the UI type check needs about 2.2 GB (measured
+  # for 519: tsc -b aborts at --max-old-space-size=2040, passes at 2200) and killed the
+  # 519 Core and Container legs with "JavaScript heap out of memory". 4096 MB is the
+  # default heap on the Linux runners, where the same build passes, and fits in 7 GB.
   (cd "${REPO_ROOT}/provisa-ui" \
     && MKDOCS_BIN="${venv}/bin/mkdocs" PYTHON_BIN="${venv}/bin/python3" \
-       npm ci --silent && MKDOCS_BIN="${venv}/bin/mkdocs" PYTHON_BIN="${venv}/bin/python3" npm run build)
+       npm ci --silent && MKDOCS_BIN="${venv}/bin/mkdocs" PYTHON_BIN="${venv}/bin/python3" NODE_OPTIONS="--max-old-space-size=4096" npm run build)
   ok "React UI built."
 }
 

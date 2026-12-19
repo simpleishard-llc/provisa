@@ -361,6 +361,32 @@ if (RUNS_TRINO && IS_RUNNER) {
   );
 }
 
+// REQ-2396 claim 4, REQ-2400: a backend booted as a fresh install, for the setup-effort bench's
+// admin-UI path (bench-setup-ui.spec.ts routes the UI to it with routeUiToFreshBackend). The core
+// backends boot from provisa-install.yaml, the demo, which has domains on and its own tables; a fresh
+// install has domains off and nothing registered. The config is provisa-control-plane-base.yaml:
+// the install skeleton (provisa-install-base.yaml) minus its sample PostgreSQL source and the table
+// and role that exist only for it (test_control_plane_base_config.py holds them to that difference),
+// since this lane has no pet-store database for that source to reach. auth: none, as the setup
+// wizard writes it for an install without sign-in. Its own 10-port block at 8980, below the Trino
+// backend's 8990, its own data dir, control plane and org, and pgwire and minted-Flight blocks after
+// the Trino backend's. Booted only for a run that can select core-provisioning, the project the
+// spec is in (PROVISIONING_SPECS).
+const E2E_FRESH_API_PORT = Number(process.env.PROVISA_E2E_FRESH_API_PORT ?? 8980);
+const E2E_FRESH_DATA_DIR =
+  process.env.PROVISA_E2E_FRESH_DATA_DIR ?? path.resolve(__dirname, "../.playwright-fresh-data");
+const E2E_FRESH_CONFIG_PATH = path.resolve(E2E_FRESH_DATA_DIR, "provisa.yaml");
+const RUNS_FRESH =
+  RUNS_CORE && (SELECTED_PROJECTS.length === 0 || SELECTED_PROJECTS.includes("core-provisioning"));
+if (RUNS_FRESH && IS_RUNNER) {
+  fs.mkdirSync(E2E_FRESH_DATA_DIR, { recursive: true });
+  fs.copyFileSync(
+    path.resolve(__dirname, "../config/provisa-control-plane-base.yaml"),
+    E2E_FRESH_CONFIG_PATH,
+  );
+}
+process.env.PROVISA_E2E_FRESH_API_PORT = String(E2E_FRESH_API_PORT);
+
 // global-setup.ts/global-teardown.ts run in this same process — exporting these lets
 // them derive the backend URL from the single source of truth above instead of
 // hardcoding it a second time.
@@ -538,7 +564,7 @@ const controlPlaneEnv = controlPlaneEnvFor(E2E_DATA_DIR);
 // Postgres, which is not the run's to stop.
 const embeddedControlPlaneStops =
   pgPort === null
-    ? CORE_BACKENDS.map((b) => ({
+    ? [...CORE_BACKENDS, ...(RUNS_FRESH ? [{ dataDir: E2E_FRESH_DATA_DIR }] : [])].map((b) => ({
         command:
           `cd .. && trap '.venv/bin/python -m provisa.core.control_plane_pg stop ` +
           `"${embeddedControlPlaneDir(b.dataDir)}"; exit' TERM; while :; do sleep 60 & wait $!; done`,
@@ -664,6 +690,38 @@ export default defineConfig({
           // one-worker run inside the budget a four-worker CI run always had.
           timeout: Math.max(90000, 30000 * CORE_BACKENDS.length),
         })),
+        // The fresh-install backend (E2E_FRESH_API_PORT above): the core backends' environment, on
+        // its own ports, data dir, config, org and control plane.
+        ...(RUNS_FRESH
+          ? [
+              {
+                command: `bash -c 'cd .. && exec .venv/bin/uvicorn main:app --host 0.0.0.0 --port ${E2E_FRESH_API_PORT}'`,
+                url: `http://localhost:${E2E_FRESH_API_PORT}/health`,
+                env: {
+                  GRPC_PORT: String(E2E_FRESH_API_PORT + 1),
+                  FLIGHT_PORT: String(E2E_FRESH_API_PORT + 2),
+                  PROVISA_BOLT_PORT: String(E2E_FRESH_API_PORT + 3),
+                  PROVISA_MCP_PORT: String(E2E_FRESH_API_PORT + 4),
+                  PROVISA_PGWIRE_PORT: String(E2E_FRESH_API_PORT + 5),
+                  PROVISA_PGWIRE_PORTS: pgwirePorts(E2E_WORKERS + 1),
+                  PROVISA_MINTED_PGWIRE_PORT: String(E2E_FRESH_API_PORT + 9),
+                  PROVISA_MINTED_FLIGHT_PORT: String(mintedFlightPort(E2E_WORKERS + 1)),
+                  PROVISA_MINTED_FLIGHT_PORTS: String(MINTED_FLIGHT_PER_WORKER),
+                  PROVISA_DATA_DIR: E2E_FRESH_DATA_DIR,
+                  PROVISA_TELEMETRY_DIR: path.resolve(E2E_FRESH_DATA_DIR, "telemetry"),
+                  PROVISA_CONFIG: E2E_FRESH_CONFIG_PATH,
+                  ORG_ID: "e2e_fresh",
+                  PROVISA_ENCRYPTION_KEY: E2E_ENCRYPTION_KEY,
+                  PROVISA_PUBLIC_URL: E2E_PUBLIC_URL,
+                  ...homeEnvFor(E2E_FRESH_DATA_DIR),
+                  PROVISA_ENGINE_DUCKDB_MEMORY_LIMIT: String(2 * 1024 ** 3),
+                  ...controlPlaneEnvFor(E2E_FRESH_DATA_DIR),
+                },
+                reuseExistingServer: !process.env.CI,
+                timeout: 90000,
+              },
+            ]
+          : []),
         // Trino-backed backend for sharepoint/splunk tests.  sharepoint/splunk require
         // TrinoBackend.register_source() to create a Trino catalog; NativeBackend (DuckDB) is a
         // no-op so the schema dropdown never populates.  A minimal config (domains only, no

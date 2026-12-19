@@ -90,16 +90,23 @@ beforeEach(() => {
   registerTables.mockReset();
 });
 
-function renderForm(over: { source?: Record<string, unknown>; registered?: string[] } = {}) {
+function renderForm(
+  over: {
+    source?: Record<string, unknown>;
+    registered?: string[];
+    domains?: string[];
+    domainsEnabled?: boolean;
+  } = {},
+) {
   const onContinue = vi.fn();
   const setError = vi.fn();
   render(
     <RegisterTableForm
       sources={[{ id: "pg", type: "mysql", allowedDomains: [], ...over.source } as never]}
-      domainHints={["sales"]}
+      domainHints={over.domains ?? ["sales"]}
       domainAccess={["*"]}
       checkedDomains={new Set<string>()}
-      domainsEnabled={true}
+      domainsEnabled={over.domainsEnabled ?? true}
       tables={(over.registered ?? []).map(
         (name, i) => ({ id: i + 1, sourceId: "pg", tableName: name, columns: [] }) as never,
       )}
@@ -239,5 +246,23 @@ describe("Register beside a table that cannot be picked in the Tables field", ()
     await userEvent.click(action("orders") as HTMLElement);
     await waitFor(() => expect(onContinue).toHaveBeenCalledTimes(1));
     expect(onContinue.mock.calls[0][0].input.tableName).toBe("orders");
+  });
+});
+
+// Issue #435, REQ-2400: with domains off the table is handed over with no domain asked; the server
+// places it in the default domain.
+describe("Register beside a table, with domains off", () => {
+  it("hands the table over with no domain asked", async () => {
+    const { onContinue, setError } = renderForm({ domains: [], domainsEnabled: false });
+    await listed();
+    expect(screen.queryByTestId("register-table-domain-select")).toBeNull();
+    await userEvent.click(action("blobs") as HTMLElement);
+    await waitFor(() => expect(onContinue).toHaveBeenCalledTimes(1));
+    expect(onContinue.mock.calls[0][0].input).toMatchObject({
+      sourceId: "pg",
+      domainId: "",
+      tableName: "blobs",
+    });
+    expect(setError).not.toHaveBeenCalledWith("Choose the domain the tables are registered in.");
   });
 });
