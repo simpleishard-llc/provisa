@@ -12684,5 +12684,10 @@
   "zh-HK/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "zh-HK/yourData.json::yourData.rest": "REST",
   "zh-HK/yourData.json::yourData.sql": "SQL",
-  "zh-HK/yourData.json::yourData.title": "Your data"
+  "zh-HK/yourData.json::yourData.title": "Your data",
+  "zh-HK/countStrip.json::countStrip.label": "Counts",
+  "zh-HK/countStrip.json::countStrip.all": "All",
+  "zh-HK/countStrip.json::countStrip.status": "status",
+  "zh-HK/countStrip.json::countStrip.trend": "Trend",
+  "zh-HK/sourcesPage.json::sourcesPage.active": "Active"
 }
