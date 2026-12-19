@@ -18,7 +18,7 @@ services:
     ports:
       - "${coordinator_internal_address}:5432:5432"
     volumes:
-      - /var/lib/provisa-object-store/control-db:/var/lib/postgresql/data
+      - /var/lib/provisa-control-db/pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${CONFIG_DB_USER} -d $${CONFIG_DB_NAME}"]
       interval: 5s
