@@ -59,3 +59,48 @@ export function queued(overrides: Partial<QueuedEvent> = {}): QueuedEvent {
     ...overrides,
   };
 }
+
+/** A subscription item's price as Stripe sends it in an event: `product` is an id unless expanded. */
+export interface TestPrice {
+  id: string;
+  lookup_key: string | null;
+  metadata: Record<string, string>;
+  product?: string | { id: string; metadata: Record<string, string> };
+}
+
+export interface TestSubscription {
+  object: 'subscription';
+  id: string;
+  items: { object: 'list'; data: { price: TestPrice }[] };
+}
+
+/** A subscription on Provisa's prices, as stripe_setup.py creates them (lookup_key provisa_<plan>_<kind>). */
+export function provisaSubscription(): TestSubscription {
+  return {
+    object: 'subscription',
+    id: 'sub_provisa',
+    items: {
+      object: 'list',
+      data: [
+        { price: { id: 'price_h', lookup_key: 'provisa_starter_hours', metadata: {}, product: 'prod_h' } },
+        { price: { id: 'price_e', lookup_key: 'provisa_starter_egress', metadata: {}, product: 'prod_e' } },
+      ],
+    },
+  };
+}
+
+/** A subscription on another product in the same account (AskAmerica keys by metadata sku). */
+export function foreignSubscription(): TestSubscription {
+  return {
+    object: 'subscription',
+    id: 'sub_foreign',
+    items: {
+      object: 'list',
+      data: [{ price: { id: 'price_aa', lookup_key: null, metadata: { sku: 'askamerica_pro' }, product: 'prod_aa' } }],
+    },
+  };
+}
+
+export function subscriptionEvent(type: string, sub: unknown, livemode = false): Record<string, unknown> {
+  return { id: 'evt_42', object: 'event', type, livemode, data: { object: sub } };
+}
