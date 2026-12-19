@@ -18,6 +18,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "../test-utils/render";
 import { runUiActions } from "../mcp/uiActions";
+import { ACCEPT as LIBRARY_ACCEPT } from "../pages/library/libraryParts";
 
 const api = vi.hoisted(() => ({
   fetchScannableDocuments: vi.fn(),
@@ -626,5 +627,14 @@ describe("FindTermsDialog", () => {
     const picker = document.querySelector<HTMLInputElement>('input[type="file"]');
     expect(picker?.accept.split(",")).toContain(".xml");
     expect(screen.getByRole("img", { name: /eCFR XML/ })).toBeInTheDocument();
+  });
+
+  it("accepts every file type the library reads", async () => {
+    open();
+    await screen.findByTestId("find-terms-scan-7");
+    fireEvent.click(screen.getByRole("radio", { name: "A new file" }));
+    const picker = document.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(new Set(picker?.accept.split(","))).toEqual(new Set(LIBRARY_ACCEPT.split(",")));
+    expect(picker?.accept.split(",")).toContain(".pptx");
   });
 });
