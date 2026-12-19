@@ -1189,6 +1189,15 @@ def run_all(args: argparse.Namespace) -> int:
     return 0
 
 
+def read_result(path: Path) -> dict[str, Any]:
+    """A run's JSON, or the ``.json.xz`` a results page keeps."""
+    import lzma
+
+    if path.suffix == ".xz":
+        return json.loads(lzma.decompress(path.read_bytes()))
+    return json.loads(path.read_text())
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1219,7 +1228,7 @@ def main() -> int:
     args = parser.parse_args()
     if args.command == "run":
         return run_all(args)
-    print("\n".join(tables(json.loads(args.result.read_text()))))
+    print("\n".join(tables(read_result(args.result))))
     return 0
 
 

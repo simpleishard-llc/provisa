@@ -411,3 +411,15 @@ def test_the_mixed_workload_is_a_stage_of_the_timed_run(tmp_path: Path) -> None:
     assert [s.split()[0] for s in steps] == ["setup", "smoke-mixed", "mixed-sf1"]
     assert steps[1].startswith("smoke-mixed mixed smoke-mixed --scale 0.1 ")
     assert steps[2] == "mixed-sf1 mixed mixed-sf1 --scale 1"
+
+
+def test_tables_read_a_kept_xz(tmp_path: Path) -> None:
+    import json
+    import lzma
+
+    path = tmp_path / "r.json.xz"
+    path.write_bytes(lzma.compress(json.dumps(_result()).encode()))
+    assert ma.read_result(path)["settings"]["scale"] == 1.0
+    plain = tmp_path / "r.json"
+    plain.write_text(json.dumps(_result()))
+    assert ma.read_result(plain) == ma.read_result(path)
