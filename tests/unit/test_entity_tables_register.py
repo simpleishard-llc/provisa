@@ -10,7 +10,8 @@
 
 """REQ-2281: the schema build's entity step reads what feeds the entities once, however many of its
 parts ask for it, and serves what it served when each part read it again. Each build reads the
-model anew, so a changed entity is served by the next one."""
+model anew, so a changed entity is served by the next one: its views registered (amended
+2026-12-01, ``entities.views.sync``) and read with the build's tables."""
 
 # Requirements: REQ-2281
 
@@ -23,7 +24,7 @@ import pytest
 
 from provisa.api import _entity_tables
 from provisa.core.database import Connection
-from provisa.entities import groundings, reading, served, store
+from provisa.entities import groundings, reading, served, store, views
 from tests.unit.test_entity_owned_properties import _conn, _customer, _ground, _table, _term
 
 pytestmark = pytest.mark.asyncio
@@ -39,7 +40,7 @@ def every_table_stands(monkeypatch):
         async def exists(self, table) -> bool:
             return True
 
-    monkeypatch.setattr(_entity_tables, "_bound", lambda: ORG)
+    monkeypatch.setattr(_entity_tables, "bound", lambda: ORG)
     monkeypatch.setattr(_entity_tables, "entity_store", lambda state, reason: _Store())
 
 
@@ -52,17 +53,32 @@ async def _model(conn) -> None:
     await store.create_entity(conn, supplier, by="steward")
 
 
-async def _register(conn) -> dict:
+async def _tables(conn) -> list[dict]:
+    """The build's tables, its entity views registered first as the build registers them."""
+    from sqlalchemy import insert, select
+
+    from provisa.api.admin.db_queries import fetch_tables
+    from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.core.schema_org import sources
+
+    held = select(sources.c.id).where(sources.c.id == DERIVED_SOURCE_ID)
+    if (await conn.execute_core(held)).first() is None:
+        await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="postgresql"))
+    await views.sync(conn)
+    return await fetch_tables(conn)
+
+
+async def _register(conn, tables: list[dict] | None = None) -> dict:
     """What one build's entity step adds, publishes and hands to governance."""
     from provisa.api.app import state
 
-    tables: list[dict] = []
+    tables = await _tables(conn) if tables is None else tables
     relationships: list[dict] = []
-    await _entity_tables.register_entity_tables(conn, tables, relationships, [], ["analyst"])
+    await _entity_tables.register_entity_tables(conn, tables, relationships, [])
     return {
-        "tables": tables,
+        "tables": [t for t in tables if served.view_of(t) is not None],
         "relationships": relationships,
-        "served": served.served(*ORG),
+        "served": served.served_mentions(*ORG),
         "link_inputs": state.entity_link_inputs,
     }
 
@@ -85,8 +101,9 @@ def statements(monkeypatch) -> Counter:
 async def test_a_build_derives_what_feeds_the_entities_once(control_plane, statements):
     async with _conn(control_plane) as conn:
         await _model(conn)
+        tables = await _tables(conn)
         statements.clear()
-        await _register(conn)
+        await _register(conn, tables)
     lineage = {k: n for k, n in statements.items() if "registered_tables.source_definition" in k[0]}
     assert lineage, "no grounded table's lineage was read"
     assert set(lineage.values()) == {1}
@@ -103,7 +120,7 @@ async def test_it_serves_what_it_serves_with_every_part_reading_the_model(
         once = await _register(conn)
         monkeypatch.setattr(reading, "one_reading", lambda conn: contextlib.nullcontext())
         each = await _register(conn)
-    assert {t["table_name"] for t in once["tables"]} >= {"customer", "supplier"}
+    assert {t["alias"] for t in once["tables"]} >= {"customer", "supplier"}
     assert once["relationships"]
     assert once["link_inputs"]
     assert once == each
@@ -112,12 +129,12 @@ async def test_it_serves_what_it_serves_with_every_part_reading_the_model(
 async def test_a_changed_entity_is_served_by_the_next_build(control_plane):
     async with _conn(control_plane) as conn:
         await _customer(conn)
-        before = {t["table_name"] for t in (await _register(conn))["tables"]}
+        before = {t["alias"] for t in (await _register(conn))["tables"]}
         supplier = await _term(conn, "supplier")
         suppliers = await _table(conn, "suppliers", "supplier_ref", "supplier_name", cls=supplier)
         await _ground(conn, supplier, suppliers, "supplier_name", "name")
         await store.create_entity(conn, supplier, by="steward")
-        after = {t["table_name"] for t in (await _register(conn))["tables"]}
+        after = {t["alias"] for t in (await _register(conn))["tables"]}
     assert "supplier" not in before
     assert "supplier" in after
 

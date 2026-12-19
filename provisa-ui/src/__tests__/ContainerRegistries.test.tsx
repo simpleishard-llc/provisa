@@ -13,6 +13,7 @@
 // until it has its address, user name and credential.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
 import { fireEvent, render, screen, waitFor, within } from "../test-utils/render";
 import { expectFilterFindsEveryCell } from "../test-utils/listFilter";
 
@@ -104,7 +105,7 @@ describe("Admin › Container registries", () => {
     const read = await screen.findByTestId("container-registry-read-r1");
     expect(read).toHaveTextContent("ghcr.io/acme");
     expect(read).toHaveTextContent("acme-bot");
-    fireEvent.click(screen.getByTestId("container-registry-edit-r1"));
+    fireEvent.click(screen.getByTestId("container-registry-panel-r1-edit"));
     expect(screen.getByTestId("container-registry-address")).toHaveValue("ghcr.io/acme");
     expect(screen.getByTestId("container-registry-username")).toHaveValue("acme-bot");
     expect(screen.getByTestId("container-registry-credential")).toHaveValue("${secret:ghcr_acme}");
@@ -144,7 +145,7 @@ describe("Admin › Container registries", () => {
   it("replaces and removes a kept entry", async () => {
     render(<ContainerRegistriesTab title="Container Registries" />);
     fireEvent.click(await screen.findByTestId("container-registry-r1"));
-    fireEvent.click(await screen.findByTestId("container-registry-edit-r1"));
+    fireEvent.click(await screen.findByTestId("container-registry-panel-r1-edit"));
     fireEvent.change(screen.getByTestId("container-registry-username"), {
       target: { value: "other" },
     });
@@ -156,8 +157,42 @@ describe("Admin › Container registries", () => {
         expect.objectContaining({ username: "other" }),
       ),
     );
-    fireEvent.click(await screen.findByTestId("container-registry-remove-r1"));
+    fireEvent.click(await screen.findByTestId("container-registry-panel-r1-remove"));
     fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }),
+    );
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("acme", "r1"));
+  });
+
+  it("REQ-2277 rule 13: a row's menu carries its panel head's actions and runs them unopened", async () => {
+    const user = userEvent.setup();
+    render(<ContainerRegistriesTab title="Container Registries" />);
+    await user.click(await screen.findByTestId("container-registry-r1"));
+    const head = screen.getByTestId("container-registries-split-actions");
+    const inHead = within(head)
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label"));
+    await user.click(screen.getByTestId("container-registries-split-close"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("container-registries-split-panel")).not.toBeInTheDocument(),
+    );
+
+    await user.click(screen.getByTestId("container-registry-menu-r1"));
+    const menu = await screen.findByTestId("container-registry-menu-r1-menu");
+    const inMenu = [...menu.querySelectorAll(".mantine-Menu-itemLabel")].map(
+      (label) => label.firstChild?.textContent,
+    );
+    expect(inMenu).toEqual(inHead);
+    expect(inMenu).toEqual(["Edit ghcr.io/acme", "Duplicate", "Remove"]);
+
+    // Edit from the row opens the registry's form, prefilled.
+    await user.click(screen.getByTestId("container-registry-menu-r1-edit"));
+    expect(await screen.findByTestId("container-registry-address")).toHaveValue("ghcr.io/acme");
+
+    // Remove from the row asks first, then removes it.
+    await user.click(screen.getByTestId("container-registry-menu-r1"));
+    await user.click(await screen.findByTestId("container-registry-menu-r1-remove"));
+    await user.click(
       within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }),
     );
     await waitFor(() => expect(remove).toHaveBeenCalledWith("acme", "r1"));

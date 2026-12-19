@@ -48,6 +48,7 @@
     "registrationMissing": "{{list}} bevat geen registratie voor bron {{source}}.",
     "duplicateCredentialsNote": "De inloggegevens van {{source}} worden niet gekopieerd: voer ze hier in, of een verwijzing naar een secret.",
     "withdrawn": "Teruggetrokken",
-    "withdrawnTitle": "Buiten productie: geen van haar tabellen bedient een rol totdat ze wordt teruggezet"
+    "withdrawnTitle": "Buiten productie: geen van haar tabellen bedient een rol totdat ze wordt teruggezet",
+    "active": "Actief"
   }
 }

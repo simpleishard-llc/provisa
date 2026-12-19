@@ -20,6 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Optional, TypeVar
 
+from provisa.llm.anthropic_thinking import thinking_off
 from provisa.llm.limits import Limits, limits_for
 
 # Requirements: REQ-355, REQ-356, REQ-358
@@ -315,12 +316,13 @@ class ProvisaLLMClient:  # REQ-355, REQ-356, REQ-358
     def _reasoning_off(self, vendor: str, model: str) -> dict[str, Any]:
         """The request arguments that turn ``vendor``'s model's reasoning off, on its wire:
         OpenRouter's ``reasoning`` object with ``enabled: false`` (sent as the OpenAI client's
-        ``extra_body``), or Anthropic's ``thinking`` of type ``disabled`` (natively or through an
-        Anthropic-style endpoint). Any other wire gets no setting (``{}``)."""
+        ``extra_body``), or on Anthropic's wire (natively or through an Anthropic-style endpoint)
+        the off form ``model`` takes (:func:`provisa.llm.anthropic_thinking.thinking_off`). Any
+        other wire gets no setting (``{}``)."""
         endpoint = self._endpoints.get(vendor)
         wire = self._wire(vendor)
         if wire == "anthropic":
-            return {"thinking": {"type": "disabled"}}
+            return thinking_off(model)
         if wire == "openai" and endpoint is not None:
             if _OPENROUTER_HOST in str(endpoint.get("base_url") or ""):
                 return {"extra_body": {"reasoning": {"enabled": False}}}
@@ -370,7 +372,15 @@ class ProvisaLLMClient:  # REQ-355, REQ-356, REQ-358
 
         asked = self._reasoning_off(vendor, model) if reasoning_off else {}
         if json_schema is not None:
-            asked |= self._json_answer(vendor, json_schema, json_name)
+            json_answer = self._json_answer(vendor, json_schema, json_name)
+            # Both may set Anthropic's output_config (effort, format): its keys are merged.
+            output_config = {
+                **asked.get("output_config", {}),
+                **json_answer.get("output_config", {}),
+            }
+            asked |= json_answer
+            if output_config:
+                asked["output_config"] = output_config
 
         from provisa.core.org_secrets import (
             endpoint_address,

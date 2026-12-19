@@ -25,6 +25,7 @@ import pytest
 from sqlglot import exp
 
 from provisa.entities import served
+from tests.unit._entity_view_rows import view_row
 from provisa.entities.build import MAX_ROUNDS, BuildTargets, Resolution, transpiled
 from provisa.entities.model import ENTITIES_DOMAIN_ID
 from provisa.entities.normalize import normalize_expr
@@ -199,19 +200,15 @@ def test_resolve_against_links_a_matching_mention_to_the_table_entitys_row():
 def test_built_in_hubs_are_served_in_the_entities_domain_numbered_apart_from_terms():
     rows = served_rows()
     assert [r["name"] for r in rows] == [t.entity for t in TYPES]
-    hubs, links = served.served_candidates(rows, [])
-    assert links == []
-    ids = {t.id for t in hubs}
-    assert len(ids) == 2 * len(TYPES)
-    assert all(served.is_entity_table_id(i) for i in ids)
-    # Below any term-based hub (term ids are under TERM_BASE) and above every link table's id.
-    assert all(i < served.hub_table_id(TERM_BASE - 1) for i in ids)
-    assert all(i > served.link_table_id("zzz") for i in ids)
-    tables, rels = served.build_rows(
-        rows, [], registered=[], naming_rules=[], role_ids=["r"], built=lambda _t: True
-    )
-    person = next(t for t in tables if t["table_name"] == "text_person")
-    assert person["domain_id"] == ENTITIES_DOMAIN_ID
+    # REQ-2281 (amended 2026-12-01): each built-in entity's hub and values table is a registered
+    # view of the Entities domain, its stored name apart from any term-based entity's.
+    views = [v for t in TYPES for v in (served.hub_table(t.entity), served.values_table(t.entity))]
+    assert len({v.table_name for v in views}) == 2 * len(TYPES)
+    assert all(v.domain_id == ENTITIES_DOMAIN_ID for v in views)
+    assert served.hub_table("text_person").table_name != served.hub_table("person").table_name
+    assert all(t.term_id >= TERM_BASE for t in TYPES)
+    ids = {(v.kind, v.key): 1000 + i for i, v in enumerate(views)}
+    rels = served.relationships(rows, [], registered=[], naming_rules=[], ids=ids)
     # Each values table relates to its hub; no source table is related (no groundings).
     assert sorted(r["id"] for r in rels) == sorted(
         served.values_relationship_id(t.entity) for t in TYPES
@@ -294,14 +291,18 @@ def test_every_built_values_table_is_served_under_its_own_sql_name(monkeypatch, 
     naming.configure(gql=gql, sql="snake")
 
     rows = [*served_rows(), {"name": "party", "term_id": 3}]
-    tables, rels = served.build_rows(
-        rows, [], registered=[], naming_rules=[], role_ids=["r"], built=lambda _t: True
+    # REQ-2281 (amended 2026-12-01): each hub and values table a registered view, served under
+    # its alias (its model name), related by its registration's id.
+    views = [v for r in rows for v in (served.hub_table(r["name"]), served.values_table(r["name"]))]
+    tables = [view_row(v, 1000 + i, ["r"]) for i, v in enumerate(views)]
+    rels = served.relationships(
+        rows, [], registered=[], naming_rules=[], ids=served.served_ids(tables)
     )
     _build_served_model(monkeypatch, tables, rels)
     from provisa.api.app_loaders import whole_model_context
 
     model_input, context = whole_model_context(state, tables, [])
     names = build_model_names(context, model_input, "refuse")
-    sql = {t["table_name"]: names.sql_address(t["id"])[1] for t in tables}
+    sql = {t["alias"]: names.sql_address(t["id"])[1] for t in tables}
     assert sql == {name: naming.apply_sql_name(name) for name in sql}
     assert sql["party__values"] != sql["text_person__values"]

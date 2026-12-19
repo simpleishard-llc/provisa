@@ -19,8 +19,10 @@
 // whole-org (*) document under every domain; clearing it shows every document the role reads.
 // REQ-2389: above the list, the folders and repositories it reads, each file a document of the list;
 // one is opened in the panel by ?collection=<id>, and the page reads both again while one scans.
-// REQ-2185 (amended 2026-12-18): Write document opens the Markdown editor (LibraryWriteDialog); a
-// written document's panel opens it again to edit it.
+// REQ-2185 (amended 2026-12-18): Write document opens the Markdown editor (LibraryWriteForm); a
+// written document's panel opens it again to edit it. (Amended 2026-12-19.) The editor is in the
+// panel: a new document is written in the add panel, which stays on it once saved and opens its
+// own panel when it is closed; leaving it with changes not saved asks first.
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -45,6 +47,7 @@ import {
   ListTable,
 } from "../../components/list/ListTable";
 import { SplitPane } from "../../components/list/SplitPane";
+import { usePanelLeave } from "../../components/list/panelLeave";
 import { useRememberedDetail } from "../../components/list/useDetailParam";
 import {
   detailListOf,
@@ -66,7 +69,7 @@ import { DocumentStatusBadge, IndexBadge, ReaderBadges } from "./LibraryBadges";
 import { LibraryAddForm } from "./LibraryAddForm";
 import { LibraryCollectionList, LibraryCollectionPanel } from "./LibraryCollections";
 import { LibraryDetail } from "./LibraryDetail";
-import { LibraryWriteDialog } from "./LibraryWriteDialog";
+import { LibraryWriteForm } from "./LibraryWriteForm";
 import {
   addedOrRefreshed,
   COLLECTION_PARAM,
@@ -94,16 +97,6 @@ export function LibraryPage() {
   // REQ-2389: `?collection=<id>` is the open folder's or repository's panel.
   const collectionParam = searchParams.get(COLLECTION_PARAM);
   const openCollection = collectionParam === null ? null : Number(collectionParam);
-  const setOpenCollection = (id: number | null) =>
-    setSearchParams(
-      (p) => {
-        const n = new URLSearchParams(p);
-        if (id === null) n.delete(COLLECTION_PARAM);
-        else n.set(COLLECTION_PARAM, String(id));
-        return n;
-      },
-      { replace: true },
-    );
   // The documents with reviews due, read while the list is narrowed to them.
   const [due, setDue] = useState<ReadonlySet<number> | null>(null);
   const setReviewsDueOnly = (on: boolean) =>
@@ -154,14 +147,21 @@ export function LibraryPage() {
     ),
   );
   const selected = detail.id === null ? null : Number(detail.id);
+  // Written through the detail's own address writes, which batch: a close that also clears the
+  // collection (the panel's close) keeps both changes rather than the last one alone.
+  const setOpenCollection = (id: number | null) =>
+    detail.setParam(COLLECTION_PARAM, id === null ? null : String(id), { replace: true });
   const setSelected = (id: number | null) =>
     id === null ? detail.close() : detail.open(String(id));
   const [adding, setAdding] = useState(false);
-  // The document open in the Markdown editor: "new" writes one; null, the editor is closed.
-  // The editor's document: a written one to edit, a new one, or a new one copied from a written one.
-  const [writing, setWriting] = useState<
-    LibraryDocument | "new" | { copyOf: LibraryDocument } | null
-  >(null);
+  // A new document being written in the panel, blank or copied from a written one, and once saved
+  // the document it is; null, none is.
+  const [writing, setWriting] = useState<{
+    copyOf: LibraryDocument | null;
+    saved: LibraryDocument | null;
+  } | null>(null);
+  // The panel's leave question, for this page's own openers of another form or item.
+  const leave = usePanelLeave();
 
   const readCollections = useCallback(
     () =>
@@ -252,7 +252,30 @@ export function LibraryPage() {
   const replaceCollection = (c: LibraryCollection) =>
     setCollections((prev) => prev.map((x) => (x.id === c.id ? c : x)));
 
-  const panel = adding ? (
+  const written = (d: LibraryDocument) => {
+    setDocuments((prev) =>
+      (prev ?? []).some((x) => x.id === d.id)
+        ? (prev ?? []).map((x) => (x.id === d.id ? d : x))
+        : [d, ...(prev ?? [])],
+    );
+    setWriting((w) => (w === null ? w : { ...w, saved: d }));
+  };
+  // Leaving the new document's form: once saved, its own panel opens in its place.
+  const closeWriting = () => {
+    const saved = writing?.saved ?? null;
+    setWriting(null);
+    if (saved !== null) setSelected(saved.id);
+  };
+
+  const panel = writing ? (
+    <LibraryWriteForm
+      key={writing.copyOf === null ? "new" : `copy-${writing.copyOf.id}`}
+      doc={null}
+      copyOf={writing.copyOf}
+      onSaved={written}
+      onClose={closeWriting}
+    />
+  ) : adding ? (
     <LibraryAddForm
       defaults={defaults}
       onCancel={() => setAdding(false)}
@@ -288,25 +311,20 @@ export function LibraryPage() {
       tab={detail.tab ?? "overview"}
       onTab={detail.setTab}
       onChanged={replace}
-      onEdit={canEdit ? setWriting : undefined}
-      onDuplicate={canEdit ? (d) => setWriting({ copyOf: d }) : undefined}
+      onDuplicate={
+        canEdit
+          ? (d) => {
+              setSelected(null);
+              setWriting({ copyOf: d, saved: null });
+            }
+          : undefined
+      }
       onRemoved={(id) => {
         setDocuments((prev) => (prev ?? []).filter((x) => x.id !== id));
         setSelected(null);
       }}
     />
   ) : null;
-
-  const written = (d: LibraryDocument) => {
-    setDocuments((prev) =>
-      (prev ?? []).some((x) => x.id === d.id)
-        ? (prev ?? []).map((x) => (x.id === d.id ? d : x))
-        : [d, ...(prev ?? [])],
-    );
-    setAdding(false);
-    setOpenCollection(null);
-    setSelected(d.id);
-  };
 
   return (
     <div className="page page-sticky-head" data-tour="reference-library">
@@ -339,16 +357,19 @@ export function LibraryPage() {
             >
               <Button
                 data-testid="reflib-add"
-                onClick={() => {
-                  setAdding(true);
-                  setSelected(null);
-                }}
+                onClick={() =>
+                  leave.guard(() => {
+                    setWriting(null);
+                    setAdding(true);
+                    setSelected(null);
+                  })
+                }
               >
                 {t("referenceLibrary.add")}
               </Button>
             </PageCommand>
           )}
-          {canEdit && (
+          {canEdit && writing === null && (
             <PageCommand
               description={t("pageCommands.writeDocument")}
               docs="ontology/#finding-terms-in-documents-and-tables"
@@ -356,7 +377,14 @@ export function LibraryPage() {
               <Button
                 variant="default"
                 data-testid="reflib-write"
-                onClick={() => setWriting("new")}
+                onClick={() =>
+                  leave.guard(() => {
+                    setAdding(false);
+                    setOpenCollection(null);
+                    setSelected(null);
+                    setWriting({ copyOf: null, saved: null });
+                  })
+                }
               >
                 {t("referenceLibrary.write")}
               </Button>
@@ -376,13 +404,26 @@ export function LibraryPage() {
         outOfList={detail.outOfList}
         testId="reflib-split"
         storageKey="provisa.referenceLibrary.detailWidth"
-        title={adding ? t("referenceLibrary.addTitle") : (collection?.title ?? doc?.title ?? "")}
+        title={
+          writing
+            ? writing.saved
+              ? t("referenceLibrary.editDialogTitle", { title: writing.saved.title })
+              : t("referenceLibrary.writeDialogTitle")
+            : adding
+              ? t("referenceLibrary.addTitle")
+              : (collection?.title ?? doc?.title ?? "")
+        }
         onClose={() => {
+          if (writing) {
+            closeWriting();
+            return;
+          }
           setAdding(false);
           setSelected(null);
           setOpenCollection(null);
         }}
         closeOnEscape={!adding}
+        leave={leave}
         labels={{
           panel: t("referenceLibrary.detailPanel"),
           resize: t("tablesPage.resizeDetail"),
@@ -395,12 +436,15 @@ export function LibraryPage() {
           <>
             <LibraryCollectionList
               collections={collections}
-              selected={adding ? null : openCollection}
-              onSelect={(id) => {
-                setAdding(false);
-                setSelected(null);
-                setOpenCollection(openCollection === id ? null : id);
-              }}
+              selected={adding || writing ? null : openCollection}
+              onSelect={(id) =>
+                leave.guard(() => {
+                  setWriting(null);
+                  setAdding(false);
+                  setSelected(null);
+                  setOpenCollection(openCollection === id ? null : id);
+                })
+              }
             />
             <ListTable testId="reflib-table">
               <ListHead
@@ -432,8 +476,9 @@ export function LibraryPage() {
                         testId={`reflib-row-${d.id}`}
                         // REQ-2201: a demo's tour points at a document by the address it was read from.
                         data-reflib-source={documentMark(d.source)}
-                        selected={selected === d.id && !adding}
+                        selected={selected === d.id && !adding && !writing}
                         onClick={() => {
+                          setWriting(null);
                           setAdding(false);
                           setOpenCollection(null);
                           setSelected(selected === d.id ? null : d.id);
@@ -475,14 +520,6 @@ export function LibraryPage() {
       >
         {panel}
       </SplitPane>
-      {writing !== null && (
-        <LibraryWriteDialog
-          doc={writing === "new" || "copyOf" in writing ? null : writing}
-          copyOf={writing !== "new" && "copyOf" in writing ? writing.copyOf : null}
-          onSaved={written}
-          onClose={() => setWriting(null)}
-        />
-      )}
     </div>
   );
 }

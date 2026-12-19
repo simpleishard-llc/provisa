@@ -176,8 +176,12 @@ def test_a_streamed_request_carries_the_json_answer_and_reasoning_off_settings()
 
     assert answer.text == '{"a": 1}'
     sent = _sent(route)
-    assert sent["thinking"] == {"type": "disabled"}
-    assert sent["output_config"] == {"format": {"type": "json_schema", "schema": schema}}
+    # Claude Fable 5.2 always thinks and refuses thinking "disabled": off is its least effort.
+    assert "thinking" not in sent
+    assert sent["output_config"] == {
+        "effort": "low",
+        "format": {"type": "json_schema", "schema": schema},
+    }
 
 
 @respx.mock

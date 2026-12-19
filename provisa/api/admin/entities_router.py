@@ -51,7 +51,6 @@ from provisa.entities.model import (
 )
 from provisa.entities.normalize import UnknownRule
 from provisa.entities.runner import EntityLinksNotBuilt, EntityRefreshFailed
-from provisa.entities.served import hub_table_id
 from provisa.entities.weights import explain
 from provisa.security.rights import Capability
 
@@ -334,12 +333,21 @@ async def _alias_lists(
     return out
 
 
+def _hub_table_id(name: str) -> int | None:
+    """The registered id of entity ``name``'s hub view in the bound runtime's build."""
+    from provisa.api.app import state
+    from provisa.entities.served import HUB, served_ids
+
+    return served_ids(state.tables).get((HUB, name))
+
+
 def _public(entity: dict) -> dict:
     return {
         "name": entity["name"],
         "term_id": entity["term_id"],
-        # The id its hub is served under: what names its label on the graph (/data/graph-schema).
-        "hub_table_id": hub_table_id(entity["term_id"]),
+        # The id its hub is served under: what names its label on the graph (/data/graph-schema);
+        # None while its view is not registered (REQ-2281, amended 2026-12-01).
+        "hub_table_id": _hub_table_id(entity["name"]),
         # REQ-2281 (amended 2026-12-03): the kind in the term's entity block.
         "kind": entity["kind"],
         "definition": entity["definition"],

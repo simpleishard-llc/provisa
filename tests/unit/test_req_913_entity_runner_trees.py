@@ -104,6 +104,17 @@ class _Recorder:
     def table(self, schema_name: str, table_name: str) -> exp.Table:
         return exp.table_(table_name, db="s", quoted=True)
 
+    def node(self, table: Any) -> exp.Table:
+        """``table`` by the name the former text gave it: an entity view (REQ-2281, amended
+        2026-12-01: registered under a stored name of its own) by its entity's name, or its
+        domain's link or edge table's name, as the build served it before it was registered."""
+        from provisa.entities.served import EDGE_TABLE, EDGES, LINK_TABLE, LINKS, ServedTable
+
+        if isinstance(table, ServedTable):
+            named = {LINKS: LINK_TABLE, EDGES: EDGE_TABLE}.get(table.kind, table.alias)
+            return self.table(table.schema_name, named)
+        return self.table(table.schema_name, table.table_name)
+
     async def exists(self, table: Any) -> bool:
         return True
 
@@ -149,7 +160,7 @@ def _built(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[exp.Expr]]:
         "blocks": _read(lambda s: runner.read_blocks(s, "comp'any", DOMAINS)),
         "column_aliases": _read(lambda s: runner.read_column_aliases(s, "comp'any", DOMAINS)),
         "hub_rows": _through_entity_store(
-            monkeypatch, lambda: _entity_text._hub_rows(None, "comp'any", 7), []
+            monkeypatch, lambda: _entity_text._hub_rows(None, "comp'any"), []
         ),
         "hidden_links": _through_entity_store(
             monkeypatch,

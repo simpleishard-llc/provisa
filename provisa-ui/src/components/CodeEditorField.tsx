@@ -61,6 +61,8 @@ interface EditorProps {
   /** Absent, the code is shown and not edited. */
   onChange?: (value: string) => void;
   placeholder?: string;
+  /** It takes the height of the box it is in, and grows with it, instead of its own. */
+  fill?: boolean;
   "data-testid"?: string;
 }
 
@@ -71,6 +73,7 @@ function CodeEditor({
   name,
   onChange,
   placeholder,
+  fill = false,
   "data-testid": testId,
 }: EditorProps) {
   const { colorScheme } = useMantineColorScheme();
@@ -97,8 +100,9 @@ function CodeEditor({
       readOnly={readOnly}
       placeholder={placeholder}
       editable={!readOnly}
+      height={fill ? "100%" : undefined}
       minHeight={readOnly ? undefined : "9rem"}
-      maxHeight="36rem"
+      maxHeight={fill ? undefined : "36rem"}
       basicSetup={{ lineNumbers: true, highlightActiveLine: !readOnly, foldGutter: false }}
       style={{
         fontFamily: "var(--mantine-font-family-monospace)",
@@ -106,6 +110,7 @@ function CodeEditor({
         border: "1px solid var(--mantine-color-default-border)",
         borderRadius: "var(--mantine-radius-sm)",
         overflow: "hidden",
+        ...(fill ? { flex: "1 1 auto", minHeight: 0 } : {}),
       }}
       data-testid={testId}
     />
@@ -123,6 +128,8 @@ type Props = {
   /** False when the label draws the required mark itself (a FormField with help does). */
   withAsterisk?: boolean;
   placeholder?: string;
+  /** The editor fills the height of the box the field is in (a flex column), and grows with it. */
+  fill?: boolean;
   "data-testid"?: string;
 } & (
   | { readOnly?: false; onChange: (value: string) => void }
@@ -138,6 +145,7 @@ export function CodeEditorField({
   withAsterisk,
   readOnly,
   placeholder,
+  fill = false,
   "aria-labelledby": labelledBy,
   "aria-description": description,
   "data-testid": testId,
@@ -147,13 +155,23 @@ export function CodeEditorField({
   else if (typeof label === "string") name = { label, description };
   else throw new Error("CodeEditorField: a label that is not text needs aria-labelledby");
   return (
-    <Input.Wrapper label={label} required={required} withAsterisk={withAsterisk}>
+    <Input.Wrapper
+      label={label}
+      required={required}
+      withAsterisk={withAsterisk}
+      style={
+        fill
+          ? { display: "flex", flexDirection: "column", flex: "1 1 auto", minHeight: 0 }
+          : undefined
+      }
+    >
       <CodeEditor
         name={name}
         value={value}
         language={language}
         onChange={readOnly ? undefined : onChange}
         placeholder={placeholder}
+        fill={fill}
         data-testid={testId}
       />
     </Input.Wrapper>
