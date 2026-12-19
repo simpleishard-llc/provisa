@@ -207,6 +207,7 @@ _VERSION_KEYS = (
     "cTag",
     "version_id",
     "VersionId",
+    "version",
     "LastModified",
     "last_modified",
     "lastModifiedDateTime",
@@ -552,9 +553,9 @@ class Crawl(Folder):
 
 # -- a Markdown file written back (REQ-2185, amended 2026-12-19) -----------------------------------
 
-#: The transports a file is never written back on: the drives are opened with a read-only sign-in
-#: and a read-only filesystem (provisa.file_source.cloud_drive).
-READ_ONLY_SCHEMES = frozenset({"onedrive", "gdrive", "sharepoint"})
+#: The drives (provisa.file_source.cloud_drive): a file is written back when the source's sign-in
+#: may write it, which the drive says before a save is tried.
+DRIVE_SCHEMES = frozenset({"onedrive", "gdrive", "sharepoint"})
 
 
 @dataclass(frozen=True)
@@ -582,13 +583,19 @@ class Mount(Crawl):
 
     def read_only_reason(self, path: str) -> str | None:
         """Why the file at ``path`` is not written back, or None when it may be: a store whose
-        writes are not known before one is tried (s3, sftp, ftp) says why when it refuses it."""
+        writes are not known before one is tried (s3, sftp, ftp) says why when it refuses it. A
+        drive asks its API whether the source's sign-in may write the file, so this blocks: an
+        async caller runs it in a thread."""
         address = self.address_of(path)
         scheme = scheme_of(address)
         if scheme in WEB_SCHEMES:
             return f"{shown_address(address)} is a fetched web page: it is read, not written"
-        if scheme in READ_ONLY_SCHEMES:
-            return f"{scheme}:// is read with a read-only sign-in: its files are not written back"
+        if scheme in DRIVE_SCHEMES:
+            try:
+                fs, at = self._target(path)
+                return fs.write_refusal(at)
+            except (OSError, ValueError) as exc:
+                return f"{shown_address(address)} cannot be written: {exc}"
         if scheme == FILE:
             try:
                 local = self._local(path)
@@ -620,14 +627,18 @@ class Mount(Crawl):
         return fs, f"{base.rstrip('/')}/{path}"
 
     def _current(self, fs: Any, at: str) -> Opened:
-        """The file now. Its version is taken before its bytes, so a change between the two is
-        seen as a change by the save that compares it, never missed."""
+        return self._now(fs, at)[0]
+
+    def _now(self, fs: Any, at: str) -> tuple[Opened, dict | None]:
+        """The file now, and what its store lists of it (None for a local file). Its version is
+        taken before its bytes, so a change between the two is seen as a change by the save that
+        compares it, never missed."""
         if fs is None:
             st = os.stat(at)
             with open(at, "rb") as f:
-                return _opened(f"{st.st_mtime_ns}:{st.st_size}", f.read())
-        version = _stamp_of(fs.info(at))
-        return _opened(version, bytes(fs.cat_file(at)))
+                return _opened(f"{st.st_mtime_ns}:{st.st_size}", f.read()), None
+        info = fs.info(at)
+        return _opened(_stamp_of(info), bytes(fs.cat_file(at))), info
 
     async def open_file(self, path: str) -> Opened:
         return await asyncio.to_thread(self._open_file, path)
@@ -647,6 +658,8 @@ class Mount(Crawl):
         return await asyncio.to_thread(self._write_back, path, data, stamp)
 
     def _write_back(self, path: str, data: bytes, stamp: str) -> Opened:
+        from provisa.file_source.cloud_drive import DriveFileChanged
+
         address = self.address_of(path)
         reason = self.read_only_reason(path)
         if reason is not None:
@@ -659,7 +672,7 @@ class Mount(Crawl):
                 f"{shown_address(address)} cannot be written: {exc}"
             ) from None
         try:
-            now = self._current(fs, at)
+            now, info = self._now(fs, at)
         except (OSError, ValueError) as exc:
             raise ReadRefused(f"{shown_address(address)} could not be read: {exc}") from None
         if now.stamp != stamp:
@@ -668,8 +681,13 @@ class Mount(Crawl):
             if fs is None:
                 with open(at, "wb") as f:
                     f.write(data)
+            elif scheme_of(address) in DRIVE_SCHEMES:
+                # The drive refuses the write itself if the file moved since it was read here.
+                fs.write_if_unchanged(at, data, info)
             else:
                 fs.pipe_file(at, data)
+        except DriveFileChanged:
+            raise library.SourceChanged(address) from None
         except (OSError, ValueError) as exc:
             raise library.NotEditable(
                 f"{shown_address(address)} cannot be written: {exc}"

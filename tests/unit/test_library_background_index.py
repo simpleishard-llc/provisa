@@ -169,8 +169,8 @@ async def test_the_same_file_is_refused_at_add_while_the_first_is_still_indexing
 
 
 async def test_an_unknown_kind_of_file_is_refused_at_add_and_leaves_nothing(api):
-    with pytest.raises(ApiError, match="deck.pptx"):
-        await router.add_document(_upload("deck.pptx", b"x", domains=["*"]), _request())
+    with pytest.raises(ApiError, match="deck.key"):
+        await router.add_document(_upload("deck.key", b"x", domains=["*"]), _request())
     assert (await router.list_documents(_request()))["documents"] == []
     assert api.jobs == []
 

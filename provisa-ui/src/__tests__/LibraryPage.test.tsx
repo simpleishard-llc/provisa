@@ -587,6 +587,15 @@ describe("LibraryPage", () => {
     expect(screen.getByRole("img", { name: /eCFR XML/ })).toBeInTheDocument();
   });
 
+  it("offers a PowerPoint deck and a PDF as files it reads (REQ-2389)", async () => {
+    render(<LibraryPage />);
+    fireEvent.click(await screen.findByTestId("reflib-add"));
+    const pickers = document.querySelectorAll<HTMLInputElement>('input[type="file"]');
+    expect(pickers.length).toBeGreaterThan(0);
+    pickers.forEach((picker) => expect(picker.accept.split(",")).toContain(".pptx"));
+    pickers.forEach((picker) => expect(picker.accept.split(",")).toContain(".pdf"));
+  });
+
   it("offers the whole organization and the user's domains, never a system domain", async () => {
     render(<LibraryPage />);
     fireEvent.click(await screen.findByTestId("reflib-add"));

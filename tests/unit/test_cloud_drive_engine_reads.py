@@ -312,6 +312,7 @@ class _Graph:
         item: dict = {
             "name": path.rsplit("/", 1)[-1],
             "lastModifiedDateTime": "2026-11-20T10:00:00Z",
+            "eTag": f'"{{{path}}},1"',  # Graph gives every driveItem its eTag
         }
         if data is None:
             item["folder"] = {}

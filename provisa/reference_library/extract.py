@@ -14,7 +14,7 @@ A section is a run of paragraphs under one heading, or on one page, so a passage
 cites where it sits. A section keeps its full heading path (REQ-2389): the headings it sits under,
 outermost first, its own last. HTML is read by its headings (``h1``-``h6``), markdown by its ``#`` headings,
 a Word document by its heading styles (python-docx), an Excel workbook by its worksheets
-(openpyxl), a PDF by its pages (pypdf), plain text as
+(openpyxl), a PowerPoint deck by its slides (python-pptx), a PDF by its pages (pypdf), plain text as
 paragraphs, and eCFR's XML (its API's ``DIV`` sections) by its sections and their paragraph
 headings. A table is read a row to a paragraph, each row written ``Label: value`` with its table's
 header row (REQ-2389), so a row keeps its column names wherever the text is cut; a table with no
@@ -41,6 +41,7 @@ PDF = "application/pdf"
 WORD = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 XML = "application/xml"
 EXCEL = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+POWERPOINT = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
 #: The media types a library document may have, by the file extension that names each.
 EXTENSIONS: dict[str, str] = {
@@ -53,6 +54,7 @@ EXTENSIONS: dict[str, str] = {
     ".docx": WORD,
     ".xml": XML,
     ".xlsx": EXCEL,
+    ".pptx": POWERPOINT,
 }
 
 #: Other names a response may give a media type the library reads.
@@ -171,6 +173,8 @@ def _document(content: bytes, media_type: str, name: str, charset: str | None) -
         document = _read_word(content, name)
     elif media_type == EXCEL:
         document = _read_excel(content, name)
+    elif media_type == POWERPOINT:
+        document = _read_powerpoint(content, name)
     elif media_type == XML:
         document = _read_ecfr(content, name)
     elif media_type == PLAIN:
@@ -642,6 +646,73 @@ def _read_excel(content: bytes, name: str) -> Document:
     return Document(title=None, sections=sections)
 
 
+def _open_powerpoint(content: bytes, name: str) -> Any:
+    import io
+    import zipfile
+
+    from pptx import Presentation
+    from pptx.exc import PackageNotFoundError
+
+    try:
+        return Presentation(io.BytesIO(content))
+    except (PackageNotFoundError, zipfile.BadZipFile, KeyError, ValueError) as exc:
+        raise UnreadableDocument(
+            f"{name!r} is not a PowerPoint deck that can be read: {exc}"
+        ) from None
+
+
+def _slide_table_rows(table: Any) -> list[str]:
+    """A slide table's rows, each a paragraph; its first row is its header row when the table's
+    options mark one (``firstRow``), as a new table's do. A merged cell is read once, spanning
+    the columns it covers; a cell a merge covers is not read again."""
+    rows: list[_Row] = []
+    for row in table.rows:
+        cells: _Row = []
+        for column, cell in enumerate(row.cells):
+            if cell.is_spanned:
+                continue
+            span = cell.span_width if cell.is_merge_origin else 1
+            cells.append(_Cell(column, span, _clean(cell.text)))
+        rows.append(cells)
+    marked = 1 if table.first_row and len(rows) > 1 else 0
+    return _table_rows(rows[:marked], rows[marked:])
+
+
+def _shape_paragraphs(shape: Any) -> list[str]:
+    """A slide shape's text: a text frame's paragraphs, a table's rows, and a group's shapes in
+    the order they stand."""
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
+
+    if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
+        return [p for inner in shape.shapes for p in _shape_paragraphs(inner)]
+    if shape.has_table:
+        return _slide_table_rows(shape.table)
+    if shape.has_text_frame:
+        return [t for p in shape.text_frame.paragraphs if (t := _clean(p.text))]
+    return []
+
+
+def _read_powerpoint(content: bytes, name: str) -> Document:
+    """A PowerPoint deck (.pptx) by its slides (REQ-2389, amended 2026-12-19): each slide a
+    section on its page (its number), headed by its title; its text frames' paragraphs, its
+    tables' rows and its speaker notes are the section's paragraphs, in the order they stand."""
+    show = _open_powerpoint(content, name)
+    title = _clean(show.core_properties.title or "") or None
+    sections: list[Section] = []
+    for number, slide in enumerate(show.slides, start=1):
+        title_shape = slide.shapes.title
+        heading = _clean(title_shape.text_frame.text) if title_shape is not None else ""
+        section = Section(heading=heading or None, page=number, path=(heading,) if heading else ())
+        for shape in slide.shapes:
+            if title_shape is not None and shape.shape_id == title_shape.shape_id:
+                continue
+            section.paragraphs.extend(_shape_paragraphs(shape))
+        if slide.has_notes_slide and (notes := slide.notes_slide.notes_text_frame) is not None:
+            section.paragraphs.extend(t for p in notes.paragraphs if (t := _clean(p.text)))
+        sections.append(section)
+    return Document(title=title, sections=sections)
+
+
 #: eCFR's division elements (title, chapter, part, subpart, section, ...), each with its ``HEAD``.
 _ECFR_DIVISIONS = frozenset({"ECFR", *(f"DIV{n}" for n in range(1, 10))})
 #: eCFR elements that annotate the regulation rather than state it: amendment links, source
@@ -812,10 +883,26 @@ def _word_links(content: bytes) -> list[str]:
     ]
 
 
+def _powerpoint_links(content: bytes, name: str) -> list[str]:
+    """A deck's hyperlinks, slide by slide: those its text and shapes hold, then its notes'."""
+    show = _open_powerpoint(content, name)
+    parts = []
+    for slide in show.slides:
+        parts.append(slide.part)
+        if slide.has_notes_slide:
+            parts.append(slide.notes_slide.part)
+    return [
+        rel.target_ref
+        for part in parts
+        for rel in part.rels.values()
+        if rel.is_external and rel.reltype.endswith("/hyperlink")
+    ]
+
+
 def links(content: bytes, media_type: str, name: str, charset: str | None = None) -> list[str]:
     """The hyperlinks a document holds, as written -- a relative one unresolved -- in the order
     they stand, each once: an HTML document's anchors, a markdown document's link targets, a PDF's
-    link annotations, a Word document's hyperlinks, and in every kind each absolute address its
+    link annotations, a Word document's hyperlinks, a PowerPoint deck's slide hyperlinks, and in every kind each absolute address its
     words write out. ``content`` has been read as a document of ``media_type`` already."""
     if media_type == HTML:
         found = _html_links(content, name, charset)
@@ -826,6 +913,10 @@ def links(content: bytes, media_type: str, name: str, charset: str | None = None
         found = _pdf_links(content) + _addresses(_words(content, media_type, name, charset))
     elif media_type == WORD:
         found = _word_links(content) + _addresses(_words(content, media_type, name, charset))
+    elif media_type == POWERPOINT:
+        found = _powerpoint_links(content, name) + _addresses(
+            _words(content, media_type, name, charset)
+        )
     else:
         found = _addresses(_words(content, media_type, name, charset))
     return list(dict.fromkeys(f for f in found if f))
