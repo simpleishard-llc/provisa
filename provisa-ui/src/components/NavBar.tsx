@@ -243,6 +243,15 @@ export function NavBar() {
               andCapability={entry.andCapability}
               orAllOf={entry.orAllOf}
             >
+              {/* REQ-2259 (amended 2026-12-19): the divider between Context and Products sits
+                  inside the link's gate, so it is hidden with the link. */}
+              {entry.apart && (
+                <Divider
+                  orientation="vertical"
+                  className="navbar-links-apart"
+                  data-testid={`nav-apart-${entry.to.slice(1)}`}
+                />
+              )}
               <NavLink to={entry.to} data-tour={entry.tour}>
                 {t(entry.labelKey)}
               </NavLink>
@@ -260,7 +269,7 @@ export function NavBar() {
             {entry.apart && (
               <Divider
                 orientation="vertical"
-                className="navbar-links-apart"
+                className="navbar-links-apart navbar-links-far"
                 data-testid={`nav-apart-${group.id}`}
               />
             )}
