@@ -41,6 +41,12 @@
 #   scripts/deploy-cloud.sh sandbox-reset  # the sandbox tier alone: its orgs -> none, no build
 #                                          # (the only arm that resets the sandbox tier)
 #   scripts/deploy-cloud.sh verify-demos   # every published demo walked, no build/push/restart
+#   scripts/deploy-cloud.sh release <tag>  # REQ-2421: the release blue/green on new instances, tested
+#                                          # on their private addresses, the front door switched,
+#                                          # the old pair deleted after the rollback window
+#   scripts/deploy-cloud.sh release-rollback  # within the window: back to the old pair
+#   scripts/deploy-cloud.sh release-finish    # the inactive pair deleted (after the window or a
+#                                             # rollback)
 #
 # A run records each step it completes under ~/.provisa-agent/deploy-cloud (DEPLOY_STATE_ROOT),
 # keyed by its target and the git tree it deploys; run again on the same tree, it starts at the step
@@ -106,12 +112,15 @@ trap 'report_stop "${BASH_SOURCE[0]}" "$LINENO" "$?" "$BASH_COMMAND"' ERR
 # same node.
 # shellcheck source=cloud-node-lib.sh
 . "$REPO/scripts/cloud-node-lib.sh"
-trap 'release_awake; end_run' EXIT
+trap 'release_awake; close_private_site; end_run' EXIT
 
 TARGET="${1:-}"
+# The tag a release deploys (release <tag>).
+RELEASE_TAG="${2:-}"
 case "$TARGET" in
-  ui|api|cfg|all|reset|patch|sandbox|sandbox-reset|verify-demos) ;;
-  *) echo "usage: $(basename "$0") {ui|api|cfg|all|reset|patch|sandbox|sandbox-reset|verify-demos}" >&2; exit 2 ;;
+  ui|api|cfg|all|reset|patch|sandbox|sandbox-reset|verify-demos|release-rollback|release-finish) ;;
+  release) [ -n "$RELEASE_TAG" ] || { echo "usage: $(basename "$0") release <tag, e.g. v0.1.0-alpha.519>" >&2; exit 2; } ;;
+  *) echo "usage: $(basename "$0") {ui|api|cfg|all|reset|patch|sandbox|sandbox-reset|verify-demos|release <tag>|release-rollback|release-finish}" >&2; exit 2 ;;
 esac
 
 # Runs one local build command in the machine-wide slot (heavy.sh), which every local build, test and
@@ -995,13 +1004,15 @@ push_unit_restart() {
 
 # The control-plane compose the arm's restart will create the API container from, for
 # preflight_commerce: "rendered" is the one push_cp_compose installs, "installed" the node's own
-# (the reset arm installs none).
+# (the reset arm installs none), "running" the container already created from the release's own
+# compose (the release arm, after its recreate, as scripts/deploy-cloud-release.sh reads it).
 COMMERCE_COMPOSE=""
 stage_commerce_compose() {
   COMMERCE_COMPOSE="$STAGE/commerce-compose.yml"
   case "$1" in
     rendered) render_control_plane_compose "$COMMERCE_COMPOSE" ;;
     installed) ssh_node "sudo cat $CP_YML" | tr -d '\r' > "$COMMERCE_COMPOSE" ;;
+    running) COMMERCE_COMPOSE=running; return 0 ;;
     *) echo "stage_commerce_compose: rendered or installed, not '$1'" >&2; exit 1 ;;
   esac
   grep -q '^  provisa:$' "$COMMERCE_COMPOSE" \
@@ -1015,6 +1026,10 @@ stage_commerce_compose() {
 # STRIPE_MODE (a mode, not a secret) as itself.
 commerce_env() {
   [ -n "$COMMERCE_COMPOSE" ] || { echo "commerce_env: no compose staged (stage_commerce_compose)" >&2; exit 1; }
+  if [ "$COMMERCE_COMPOSE" = running ]; then
+    running_commerce_env
+    return 0
+  fi
   local keys mode key template var default fill
   keys="$(ssh_node "sudo sh -c 'cat $ENV_FILE; cat $STORE_CREDENTIALS 2>/dev/null || true'" \
     | tr -d '\r' | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=..*/\1/p')"
@@ -1460,9 +1475,10 @@ SQL
 # the deploy, naming the demo and the step. Templates rebuilt from their bundles can take minutes;
 # one bound from the start covers them all, a failed one's retries included. The VMs are held
 # awake until the script exits (wake_and_hold), so the walk runs inside the hold.
+# While a release tests a new coordinator, the walk goes to its private address (SITE_CONNECT).
 verify_sandbox_demos() {
   echo "== verifying every published demo opens and answers its tour"
-  (cd "$REPO" && .venv/bin/python -m scripts.demo_walk verify --site "$SITE")
+  (cd "$REPO" && .venv/bin/python -m scripts.demo_walk verify --site "$SITE" ${SITE_CONNECT:+--connect "$SITE_CONNECT"})
 }
 
 # The coordinator's API up and answering before the sandbox reset changes its control plane: the
@@ -2012,6 +2028,428 @@ stage_tree_builds() {
   echo "== sandbox: this tree's builds from $BUILD_DIR"
 }
 
+# ---- Release: blue/green to new instances (REQ-2421) ----
+# A release reaches the cloud on new instances, never by patching a live node (patch stays for hot
+# fixes):
+#   release <tag>     check, then create the tag's coordinator and sandbox VM (terraform/gcp-saas
+#                     slots.tf) on test copies of the coordinator's data disks, from the release's
+#                     published assets and images with no overlay; configure (billing keys and the
+#                     private plugin, as a release install does) and verify them on their private
+#                     addresses; cut over (the front door closed, the disks moved to the new
+#                     coordinator, the front door switched to it in one step); then keep the old pair
+#                     stopped for the rollback window and delete it.
+#   release-rollback  within the window: the disks moved back and the front door switched back.
+#   release-finish    the inactive pair deleted and read back gone: after the window, or after a
+#                     rollback. release runs it itself once the window has passed.
+# Each step records its phase in RELEASE_STATE, and a rerun of the release goes on from the phase
+# that stopped it. Run from a checkout of the tag: the verifies are this checkout's. Never run
+# against cloud-dev without the maintainer's go.
+GITHUB_REPO="${GITHUB_REPO:-simpleishard-llc/provisa}"
+# Where the deployment is applied from (as scripts/deploy-cloud-release.sh): its terraform.tfvars,
+# state and initialised providers, in the primary checkout.
+CLOUD_TF_DIR="${CLOUD_TF_DIR:-$(git -C "$REPO" worktree list --porcelain | sed -n '1s/^worktree //p')/terraform/gcp-saas}"
+# var.coordinator_slots and var.active_slot, which only this script writes.
+SLOTS_FILE="$CLOUD_TF_DIR/blue-green.auto.tfvars.json"
+ROLLBACK_WINDOW_SECONDS="${ROLLBACK_WINDOW_SECONDS:-7200}"
+RELEASE_DIR="$STATE_ROOT/release"
+RELEASE_STATE="$RELEASE_DIR/state"
+# What the state records, in its order: the tag and its slot, the slot it replaces, the test copies,
+# whether the deployment has a sandbox VM, the phase and when the front door switched.
+RELEASE_KEYS="TAG SLOT OLD_SLOT CTL_COPY OBJ_COPY HAS_SANDBOX PHASE CUTOVER_AT"
+# The phases, in order. rolled-back ends a release as finished does, once release-finish has run.
+RELEASE_PHASES="created configured verified closed switched recorded finished"
+TAG="" SLOT="" OLD_SLOT="" CTL_COPY="" OBJ_COPY="" HAS_SANDBOX="" PHASE="" CUTOVER_AT=""
+
+# The local clock time of epoch second $1.
+clock_time() {
+  python3 -c 'import sys, time; print(time.strftime("%H:%M %Z", time.localtime(int(sys.argv[1]))))' "$1"
+}
+
+# The slot of release tag $1, as terraform keys it (variables.tf coordinator_slots): lower case,
+# dots as dashes. Only a release tag has one.
+release_slot() {
+  [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?$ ]] \
+    || { echo "release: '$1' is not a release tag (v0.1.0-alpha.519)" >&2; exit 2; }
+  printf '%s\n' "$1" | tr '.' '-'
+}
+
+# The names terraform gives a slot's instances and addresses (slots.tf, main.tf, sandbox.tf).
+slot_coordinator() { if [ "$1" = base ]; then echo provisa-saas-coordinator; else echo "provisa-saas-coordinator-$1"; fi; }
+slot_sandbox() { if [ "$1" = base ]; then echo provisa-saas-sandbox; else echo "provisa-saas-sandbox-$1"; fi; }
+slot_coordinator_address() { if [ "$1" = base ]; then echo provisa-saas-coordinator-internal; else echo "provisa-saas-coordinator-internal-$1"; fi; }
+slot_sandbox_address() { if [ "$1" = base ]; then echo provisa-saas-sandbox-internal; else echo "provisa-saas-sandbox-internal-$1"; fi; }
+
+release_load() {
+  [ -f "$RELEASE_STATE" ] || return 0
+  # shellcheck source=/dev/null
+  . "$RELEASE_STATE"
+}
+
+# The record with each KEY VALUE pair given set.
+release_set() {
+  while [ "$#" -gt 1 ]; do
+    printf -v "$1" '%s' "$2"
+    shift 2
+  done
+  local k
+  mkdir -p "$RELEASE_DIR"
+  for k in $RELEASE_KEYS; do printf '%s=%q\n' "$k" "${!k}"; done > "$RELEASE_STATE.new"
+  mv "$RELEASE_STATE.new" "$RELEASE_STATE"
+}
+
+# The place of phase $1 in RELEASE_PHASES, 0 for none (no phase yet, or rolled-back).
+phase_index() {
+  local i=0 p
+  for p in $RELEASE_PHASES; do
+    i=$((i + 1))
+    [ "$p" != "$1" ] || { echo "$i"; return 0; }
+  done
+  echo 0
+}
+
+# Whether the release has reached phase $1.
+phase_reached() {
+  local at
+  at="$(phase_index "$PHASE")"
+  [ "$at" -gt 0 ] && [ "$at" -ge "$(phase_index "$1")" ]
+}
+
+# var.coordinator_slots and var.active_slot in SLOTS_FILE: `active` prints the active slot, `add SLOT
+# TAG CTL_COPY OBJ_COPY` adds the tag's slot on its test copies, `activate SLOT` makes it the active
+# one on the disks themselves (it holds them from the cutover), `remove SLOT` takes an inactive slot
+# out.
+slots_json() {
+  python3 - "$SLOTS_FILE" "$@" <<'PY'
+import json, os, sys
+
+path, op, *args = sys.argv[1:]
+if os.path.exists(path):
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
+else:
+    # REQ-2421: no file is the module's default, the base slot alone (variables.tf coordinator_slots).
+    data = {"coordinator_slots": {"base": {}}, "active_slot": "base"}
+slots = data["coordinator_slots"]
+if op == "active":
+    print(data["active_slot"])
+    sys.exit(0)
+if op == "add":
+    slot, tag, ctl, obj = args
+    slots[slot] = {"provisa_version": tag, "control_db_disk": ctl, "object_store_disk": obj}
+elif op == "activate":
+    (slot,) = args
+    if slot not in slots:
+        sys.exit(f"slots: no slot {slot} to activate")
+    slots[slot] = {k: v for k, v in slots[slot].items() if k == "provisa_version"}
+    data["active_slot"] = slot
+elif op == "remove":
+    (slot,) = args
+    if slot == data["active_slot"]:
+        sys.exit(f"slots: {slot} is the active slot")
+    slots.pop(slot, None)
+else:
+    sys.exit(f"slots: no operation {op}")
+with open(path + ".new", "w", encoding="utf-8") as fh:
+    json.dump(data, fh, indent=2, sort_keys=True)
+    fh.write("\n")
+os.replace(path + ".new", path)
+PY
+}
+
+# A terraform apply in CLOUD_TF_DIR of the targets $2..., refused before anything changes when the
+# plan would change anything but what $1 allows: a jq regex over "<address> <actions>" lines.
+tf_apply() {
+  local allowed="$1" plan="$STAGE/release.tfplan" args=() t bad
+  shift
+  for t in "$@"; do args+=("-target=$t"); done
+  [ -f "$CLOUD_TF_DIR/terraform.tfstate" ] || { echo "terraform: no terraform.tfstate in $CLOUD_TF_DIR (CLOUD_TF_DIR)" >&2; exit 1; }
+  (cd "$CLOUD_TF_DIR" && terraform plan -input=false -no-color -out="$plan" "${args[@]}") > "$STAGE/tf-plan.log" 2>&1 \
+    || { echo "terraform: plan failed:" >&2; grep -A12 '^Error' "$STAGE/tf-plan.log" >&2; exit 1; }
+  (cd "$CLOUD_TF_DIR" && terraform show -json "$plan") > "$STAGE/tf-plan.json" \
+    || { echo "terraform: cannot read the plan" >&2; exit 1; }
+  bad="$(jq -r --arg allowed "$allowed" '.resource_changes[]
+    | "\(.address) \(.change.actions | join(","))"
+    | select((endswith(" no-op") or endswith(" read")) | not)
+    | select(test($allowed) | not)' "$STAGE/tf-plan.json")"
+  if [ -n "$bad" ]; then
+    echo "terraform: refused, nothing applied; the plan would also change:" >&2
+    sed 's/^/   /' <<<"$bad" >&2
+    exit 1
+  fi
+  jq -r '.resource_changes[] | "\(.address) \(.change.actions | join(","))"
+    | select((endswith(" no-op") or endswith(" read")) | not) | "   \(.)"' "$STAGE/tf-plan.json"
+  (cd "$CLOUD_TF_DIR" && terraform apply -input=false -no-color "$plan") > "$STAGE/tf-apply.log" 2>&1 \
+    || { echo "terraform: apply failed:" >&2; grep -A12 '^Error' "$STAGE/tf-apply.log" >&2; exit 1; }
+}
+
+# The per-slot resources (slots.tf). Targeted whole, not by key, while the base pair's moved blocks
+# are in effect: terraform refuses a target that leaves out a resource instance it moves.
+SLOT_RESOURCES="google_compute_address.coordinator_internal google_compute_instance.coordinator \
+google_compute_address.sandbox_internal google_compute_instance.sandbox google_compute_instance_iam_member.sandbox_power"
+
+# The jq regex of action $2 on slot $1's resources.
+slot_actions() {
+  printf '^google_compute_(address\\.coordinator_internal|instance\\.coordinator|address\\.sandbox_internal|instance\\.sandbox|instance_iam_member\\.sandbox_power)\\["%s"\\] %s$' "$1" "$2"
+}
+
+# A slot's VPC address, from its reserved address.
+slot_address() {
+  remote_retry "describe address $1" gcloud compute addresses describe "$1" --region "${ZONE%-*}" \
+    --project "$PROJECT" --format='value(address)'
+}
+
+# Every check before anything is created, all of them, then the refusal: the tag is a published
+# release; its engine, Zaychik and demo images are on the registry; the deployment's terraform is
+# where the apply runs; the front door is there; no other release is in flight; the tag's slot is
+# not the active one.
+release_preflight() {
+  local failed="" image active slot
+  slot="$(release_slot "$RELEASE_TAG")" || exit 2
+  echo "== release preflight: $RELEASE_TAG (slot $slot)"
+  gh release view "$RELEASE_TAG" --repo "$GITHUB_REPO" --json tagName >/dev/null \
+    || { echo "release: $RELEASE_TAG is not a release of $GITHUB_REPO" >&2; failed="$failed release"; }
+  for image in $(engine_images "$RELEASE_TAG") "$DEMO_IMAGE_REPO:$RELEASE_TAG"; do
+    registry_has "$image" || failed="$failed image"
+  done
+  [ -f "$CLOUD_TF_DIR/terraform.tfstate" ] && [ -d "$CLOUD_TF_DIR/.terraform/providers" ] \
+    || { echo "release: no terraform state with initialised providers in $CLOUD_TF_DIR (CLOUD_TF_DIR)" >&2; failed="$failed terraform"; }
+  gce_exists instances "$FRONT_DOOR" --zone "$ZONE" \
+    || { echo "release: no front door $FRONT_DOOR" >&2; failed="$failed front-door"; }
+  # The release in flight goes on only as the same tag, and not once it was rolled back.
+  if [ -n "$PHASE" ] && [ "$PHASE" != finished ] && { [ "$TAG" != "$RELEASE_TAG" ] || [ "$PHASE" = rolled-back ]; }; then
+    echo "release: $TAG is in flight at phase $PHASE: run release-finish (or release-rollback) first" >&2
+    failed="$failed in-flight"
+  fi
+  active="$(slots_json active)"
+  # The tag's own release in flight is past its activation once it has recorded it.
+  if [ "$active" = "$slot" ] && { [ "$TAG" != "$RELEASE_TAG" ] || [ "$PHASE" = finished ]; }; then
+    echo "release: $RELEASE_TAG is the active slot already" >&2
+    failed="$failed active"
+  fi
+  if [ -n "$failed" ]; then
+    echo "release preflight: refused before anything was created; failed:$failed (each named above)" >&2
+    exit 1
+  fi
+}
+
+# A new release's record, or the record of the release in flight, which this run goes on with.
+release_begin() {
+  if [ "$TAG" = "$RELEASE_TAG" ] && [ "$PHASE" != finished ]; then
+    echo "== release: $TAG goes on from phase ${PHASE:-none}"
+    return 0
+  fi
+  local old has=""
+  old="$(slots_json active)"
+  SANDBOX_NODE="$(slot_sandbox "$old")" NODE="$(slot_coordinator "$old")" sandbox_on_own_vm && has=1
+  release_set TAG "$RELEASE_TAG" SLOT "$(release_slot "$RELEASE_TAG")" OLD_SLOT "$old" CTL_COPY "" OBJ_COPY "" \
+    HAS_SANDBOX "$has" PHASE "" CUTOVER_AT ""
+  echo "== release: $TAG, slot $SLOT, replacing slot $OLD_SLOT"
+}
+
+# The new pair created on test copies of the old coordinator's data disks (copies made once per
+# release: a rerun keeps the ones recorded). Only the new slot's resources may be created; anything
+# else the plan would change refuses the apply.
+release_create() {
+  phase_reached created && return 0
+  local copies
+  if [ -z "$CTL_COPY" ]; then
+    copies="$(coordinator_test_copies)"
+    release_set CTL_COPY "${copies% *}" OBJ_COPY "${copies#* }"
+  fi
+  slots_json add "$SLOT" "$TAG" "$CTL_COPY" "$OBJ_COPY"
+  echo "== release: creating slot $SLOT"
+  # shellcheck disable=SC2086  # SLOT_RESOURCES is a list of addresses, one argument each
+  tf_apply "$(slot_actions "$SLOT" create)" $SLOT_RESOURCES
+  release_set PHASE created
+}
+
+# The new pair's own startup scripts run to their end, then what a release install adds to the
+# release's own stack (scripts/deploy-cloud-release.sh): the engine images and billing keys in the
+# environment the stack is recreated with, then the private plugin pushed into it.
+release_configure() {
+  phase_reached configured && return 0
+  wait_for_startup "$NODE"
+  [ -z "$HAS_SANDBOX" ] || wait_for_startup "$SANDBOX_NODE"
+  preflight_plugin
+  push_engine_env "$TAG"
+  push_commerce_env
+  echo "== recreate: the stack on $NODE"
+  ssh_node "sudo systemctl restart provisa" || { echo "recreate: systemctl restart provisa failed on $NODE" >&2; exit 1; }
+  open_private_site "$NODE" "$(slot_address "$(slot_coordinator_address "$SLOT")")"
+  verify_api
+  preflight_engine
+  stage_commerce_compose running
+  preflight_commerce
+  push_plugins
+  echo "== restarting $(node_containers)"
+  ssh_node "sudo docker restart $(node_containers)"
+  release_set PHASE configured
+}
+
+# The deploy's verify steps, against the new pair's private addresses. The cutover is reached only
+# when every one of them passed.
+release_verify() {
+  phase_reached verified && return 0
+  [ -n "$SITE_CONNECT" ] || open_private_site "$NODE" "$(slot_address "$(slot_coordinator_address "$SLOT")")"
+  verify
+  verify_api
+  verify_engine
+  verify_org_base
+  verify_commerce
+  [ -z "$HAS_SANDBOX" ] || verify_sandbox_demos
+  close_private_site
+  release_set PHASE verified
+}
+
+# The front door closed; the old pair and the new sandbox VM stopped; the disks moved to the new
+# coordinator, which starts on them; it answers on its private address; then the one switch, and
+# the site verified through the front door. A failure from the close on is answered by
+# release-rollback.
+release_cutover() {
+  phase_reached switched && return 0
+  local old_c new_c old_s new_s address
+  old_c="$(slot_coordinator "$OLD_SLOT")" new_c="$(slot_coordinator "$SLOT")"
+  old_s="$(slot_sandbox "$OLD_SLOT")" new_s="$(slot_sandbox "$SLOT")"
+  echo "== cutover: $old_c -> $new_c"
+  # The hold asks through the front door, which is closed from here to the switch.
+  release_awake
+  close_private_site
+  front_door_close
+  release_set PHASE closed
+  if [ -n "$HAS_SANDBOX" ]; then
+    gce_zonal instances stop "$old_s"
+    # Started again once its coordinator runs on the disks: its tier reads the control DB itself.
+    gce_zonal instances stop "$new_s"
+  fi
+  coordinator_disks_cutover "$old_c" "$new_c" "$CTL_COPY" "$OBJ_COPY"
+  [ -z "$HAS_SANDBOX" ] || gce_zonal instances start "$new_s"
+  wake_vm "$new_c"
+  address="$(slot_address "$(slot_coordinator_address "$SLOT")")"
+  open_private_site "$new_c" "$address"
+  verify_api
+  close_private_site
+  front_door_switch "$new_c" "$address" "${HAS_SANDBOX:+$new_s}"
+  release_set PHASE switched CUTOVER_AT "$(date +%s)"
+  if [ -n "$HAS_SANDBOX" ]; then wake_and_hold "$new_c" "$new_s"; else wake_and_hold "$new_c"; fi
+  verify
+  verify_api
+  [ -z "$HAS_SANDBOX" ] || verify_sandbox_demos
+  echo "== cutover: $SITE runs $TAG on $new_c; the old pair is stopped and kept until $(clock_time $((CUTOVER_AT + ROLLBACK_WINDOW_SECONDS))) (release-rollback)"
+}
+
+# The active slot recorded, and the front door's metadata made to say what the switch wrote, for its
+# next boot: only the front door may change.
+release_record() {
+  phase_reached recorded && return 0
+  slots_json activate "$SLOT"
+  tf_apply '^google_compute_instance\.front_door update$' google_compute_instance.front_door
+  release_set PHASE recorded
+}
+
+# Until the rollback window has passed since the switch, or a rollback ended the release (whose
+# new pair release-finish then deletes when the operator runs it: it is kept for a look).
+release_wait_window() {
+  local end now
+  release_awake
+  end=$((CUTOVER_AT + ROLLBACK_WINDOW_SECONDS))
+  echo "== rollback window: until $(clock_time "$end"); release-rollback switches back until then"
+  while :; do
+    release_load
+    [ "$PHASE" = recorded ] || { echo "== rollback window: the release is at $PHASE"; return 0; }
+    now="$(date +%s)"
+    [ "$now" -lt "$end" ] || return 0
+    sleep 60
+  done
+}
+
+# The inactive pair deleted, its addresses with it, and each read back gone: after the rollback
+# window, or after a rollback (the new pair then, with its test copies). Only that slot's resources
+# may be deleted, and only while both disks are on the coordinator that stays.
+release_finish() {
+  local doomed keep keep_c coord sandbox
+  case "$PHASE" in
+    recorded)
+      [ "$(date +%s)" -ge $((CUTOVER_AT + ROLLBACK_WINDOW_SECONDS)) ] || {
+        echo "release-finish: the rollback window lasts until $(clock_time $((CUTOVER_AT + ROLLBACK_WINDOW_SECONDS))); nothing deleted" >&2
+        exit 1
+      }
+      doomed="$OLD_SLOT" ;;
+    rolled-back) doomed="$SLOT" ;;
+    finished) echo "== release $TAG: finished"; return 0 ;;
+    *) echo "release-finish: release ${TAG:-none} is at phase ${PHASE:-none}: nothing to finish (release goes on, release-rollback ends it)" >&2; exit 1 ;;
+  esac
+  keep="$(slots_json active)"
+  keep_c="$(slot_coordinator "$keep")"
+  [ "$doomed" != "$keep" ] || { echo "release-finish: $doomed is the active slot" >&2; exit 1; }
+  local disk
+  for disk in "$CONTROL_DB_DISK" "$OBJECT_STORE_DISK"; do
+    [ "$(disk_user "$disk")" = "$keep_c" ] \
+      || { echo "release-finish: $disk is not on $keep_c, the active coordinator; nothing deleted" >&2; exit 1; }
+  done
+  coord="$(slot_coordinator "$doomed")" sandbox="$(slot_sandbox "$doomed")"
+  echo "== release-finish: deleting slot $doomed ($coord${HAS_SANDBOX:+, $sandbox})"
+  slots_json remove "$doomed"
+  tf_apply "$(slot_actions "$doomed" delete)" \
+    "google_compute_address.coordinator_internal[\"$doomed\"]" "google_compute_instance.coordinator[\"$doomed\"]" \
+    "google_compute_address.sandbox_internal[\"$doomed\"]" "google_compute_instance.sandbox[\"$doomed\"]" \
+    "google_compute_instance_iam_member.sandbox_power[\"$doomed\"]"
+  # The instances' boot disks carry their names.
+  require_gone instances "$coord" --zone "$ZONE"
+  require_gone disks "$coord" --zone "$ZONE"
+  require_gone addresses "$(slot_coordinator_address "$doomed")" --region "${ZONE%-*}"
+  if [ -n "$HAS_SANDBOX" ]; then
+    require_gone instances "$sandbox" --zone "$ZONE"
+    require_gone disks "$sandbox" --zone "$ZONE"
+    require_gone addresses "$(slot_sandbox_address "$doomed")" --region "${ZONE%-*}"
+  fi
+  # A rolled-back release's test copies were never moved off its coordinator.
+  if [ "$PHASE" = rolled-back ] && [ -n "$CTL_COPY" ]; then
+    delete_test_copy "$CTL_COPY" "$(test_copy_snapshot "$CONTROL_DB_DISK" "$CTL_COPY")"
+    delete_test_copy "$OBJ_COPY" "$(test_copy_snapshot "$OBJECT_STORE_DISK" "$OBJ_COPY")"
+  fi
+  release_set PHASE finished
+  echo "== release $TAG: finished; slot $doomed is gone"
+}
+
+# Within the window: the front door closed, the disks moved back to the old coordinator with every
+# write the new one made, the old pair started, and the front door switched back. Before the close
+# nothing has moved, and the release is only ended. After release-finish there is nothing to go back
+# to.
+release_rollback() {
+  local old_c new_c old_s new_s address
+  case "$PHASE" in
+    created | configured | verified | "")
+      [ -n "$TAG" ] || { echo "release-rollback: no release in flight" >&2; exit 1; }
+      release_set PHASE rolled-back
+      echo "== release-rollback: $TAG never took the front door; release-finish deletes its instances"
+      return 0 ;;
+    closed | switched | recorded) ;;
+    *) echo "release-rollback: release ${TAG:-none} is at phase $PHASE: nothing to roll back" >&2; exit 1 ;;
+  esac
+  old_c="$(slot_coordinator "$OLD_SLOT")" new_c="$(slot_coordinator "$SLOT")"
+  old_s="$(slot_sandbox "$OLD_SLOT")" new_s="$(slot_sandbox "$SLOT")"
+  echo "== release-rollback: $new_c -> $old_c"
+  release_awake
+  close_private_site
+  front_door_close
+  [ -z "$HAS_SANDBOX" ] || gce_zonal instances stop "$new_s"
+  coordinator_disks_back "$new_c" "$old_c"
+  [ -z "$HAS_SANDBOX" ] || gce_zonal instances start "$old_s"
+  wake_vm "$old_c"
+  address="$(slot_address "$(slot_coordinator_address "$OLD_SLOT")")"
+  open_private_site "$old_c" "$address"
+  verify_api
+  close_private_site
+  front_door_switch "$old_c" "$address" "${HAS_SANDBOX:+$old_s}"
+  release_set PHASE rolled-back
+  if [ -n "$HAS_SANDBOX" ]; then wake_and_hold "$old_c" "$old_s"; else wake_and_hold "$old_c"; fi
+  verify
+  verify_api
+  slots_json activate "$OLD_SLOT"
+  tf_apply '^google_compute_instance\.front_door update$' google_compute_instance.front_door
+  echo "== release-rollback: $SITE runs on $old_c again; release-finish deletes $new_c"
+}
+
 # Before any arm's first ssh: the coordinator always, and the sandbox VM for the arms that deploy
 # to it (deploy_sandbox_vm: api, cfg, all, patch, sandbox, sandbox-reset) or walks its demos (verify-demos),
 # woken and held until exit.
@@ -2022,8 +2460,16 @@ case "$TARGET" in
 esac
 
 # The run's record: a stopped run of this target on this tree resumes at the step that stopped it.
-# verify-demos changes nothing, so it has nothing to resume.
-[ "$TARGET" = verify-demos ] || begin_run
+# verify-demos changes nothing, so it has nothing to resume. A release keeps its own record, by
+# phase (RELEASE_STATE), and its scratch directory beside it.
+case "$TARGET" in
+  verify-demos) ;;
+  release | release-rollback | release-finish)
+    STAGE="$RELEASE_DIR/stage"
+    mkdir -p "$STAGE"
+    release_load ;;
+  *) begin_run ;;
+esac
 
 # shellcheck disable=SC2119  # push_engine_env without a tag pins the checkout's own release
 case "$TARGET" in
@@ -2064,6 +2510,20 @@ case "$TARGET" in
     echo "== verified every published demo"
     DEPLOY_DONE=1
     exit 0 ;;
+  release)
+    # REQ-2421. The old coordinator is held awake while the new pair is built and tested beside it:
+    # the cost guard scales every engine to zero once the coordinator it names is down. NODE and
+    # SANDBOX_NODE are the new pair's, which every configure and verify step reaches. No cutover
+    # before every verify has passed; no delete before the rollback window has passed.
+    release_preflight; release_begin
+    phase_reached closed || wake_and_hold "$(slot_coordinator "$OLD_SLOT")"
+    NODE="$(slot_coordinator "$SLOT")" SANDBOX_NODE="$(slot_sandbox "$SLOT")"
+    release_create; release_configure; release_verify; release_cutover; release_record; release_wait_window
+    [ "$PHASE" != recorded ] || release_finish ;;
+  release-rollback)
+    release_rollback ;;
+  release-finish)
+    release_finish ;;
 esac
 DEPLOY_DONE=1
 echo "== deployed $TARGET"

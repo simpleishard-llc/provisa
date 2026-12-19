@@ -31,7 +31,7 @@ output "front_door_status_token" {
 
 output "control_plane_public_ip" {
   description = "Public IP of the control-plane VM (SSH access, TCP protocol origin)."
-  value       = google_compute_instance.coordinator.network_interface[0].access_config[0].nat_ip
+  value       = google_compute_instance.coordinator[var.active_slot].network_interface[0].access_config[0].nat_ip
 }
 
 output "control_db_password" {
