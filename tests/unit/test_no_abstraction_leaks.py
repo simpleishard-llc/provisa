@@ -74,6 +74,11 @@ OWNERS: dict[str, set[str]] = {
         # by the faked projection, beside its real values, for the leak-rate check -- no engine,
         # no store, nothing leaves the process.
         "provisa/fakes/adequacy.py",
+        # REQ-039 (lead decision 2026-12-19): a scratch in-memory DuckDB, opened through
+        # core.engine_memory, reads a statement's own query over the rows a write in two steps
+        # returned, as PostgreSQL reads it over its one write's -- no engine, no store; it reads
+        # DuckDB's exception class to refuse by name, before writing, a query it cannot read.
+        "provisa/pgwire/keyed_writes.py",
         # REQ-2006: the one door every DuckDB database is opened through -- capped by the
         # deployment's engine.duckdb_memory_limit, and kept while open for the leak probe's reading.
         "provisa/core/engine_memory.py",
