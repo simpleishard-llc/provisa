@@ -1010,6 +1010,8 @@ def _qualified_predicate(
                         registered_spelling(col.this, registered) or folded_identifier(col.this),
                     )
             if isinstance(col.this, exp.Identifier):
+                # A refusal quotes the column as its author wrote it, not as quoted here (REQ-266).
+                col.meta.setdefault(SAID, _said(col))
                 col.this.set("quoted", True)
     return pred
 
