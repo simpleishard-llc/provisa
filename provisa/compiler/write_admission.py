@@ -779,6 +779,79 @@ def _narrow_merge_deletes(
         when.set("condition", exp.and_(*(t.copy() for t in terms)))
 
 
+def _row_values(value: exp.Expression) -> list[exp.Expression] | None:
+    """The values of a row a column list is set to -- ``(a, b)``, ``ROW(a, b)`` or ``(a)`` -- or
+    None when ``value`` is not written as one (a sub-SELECT, a column of a row type)."""
+    if isinstance(value, exp.Tuple):
+        return list(value.expressions)
+    if isinstance(value, exp.Anonymous) and value.name.upper() == "ROW":
+        return list(value.expressions)
+    if isinstance(value, exp.Paren):
+        return [value.this]
+    return None
+
+
+def _spread_set_lists(assignments: list[exp.Expression], name: str) -> list[exp.Expression]:
+    """REQ-2074: each SET item of ``assignments`` as one column set to one value: a column list
+    set to a row -- ``SET (a, b) = (1, 2)``, ``SET (a) = ROW(1)`` -- is its columns, each set to
+    its value, as PostgreSQL writes it, so every step after (the grant's columns, its check, the
+    published names) reads each column set. A target that is not a column or a list of columns,
+    and a list set to anything but a row of as many values, is refused by name (V006): what it
+    writes cannot be checked against the grant."""
+    spread: list[exp.Expression] = []
+    for assignment in assignments:
+        if not isinstance(assignment, exp.EQ):
+            spread.append(assignment)
+            continue
+        target = assignment.this
+        if isinstance(target, exp.Column):
+            spread.append(assignment)
+            continue
+        columns = (
+            [target.this]
+            if isinstance(target, exp.Paren)
+            else list(target.expressions)
+            if isinstance(target, exp.Tuple)
+            else None
+        )
+        values = _row_values(assignment.expression)
+        if (
+            columns is None
+            or not all(isinstance(c, exp.Column) for c in columns)
+            or values is None
+            or len(values) != len(columns)
+        ):
+            raise WriteNotAdmitted(
+                f"[V006] a write to {name!r} sets {assignment.sql(dialect='postgres')}: a SET "
+                "item names a column, or a list of columns set to a row of as many values. Set "
+                "each column to its own value."
+            )
+        spread.extend(exp.EQ(this=c.copy(), expression=v.copy()) for c, v in zip(columns, values))
+    return spread
+
+
+def _spread_every_set_list(tree: exp.Expression, name: str) -> None:
+    """:func:`_spread_set_lists` in place on every SET of ``tree``: an UPDATE's, an INSERT's ON
+    CONFLICT DO UPDATE's and each of a MERGE's WHEN ... THEN UPDATE's."""
+    if isinstance(tree, exp.Update):
+        sets = [tree]
+    elif isinstance(tree, exp.Insert):
+        conflict = tree.args.get("conflict")
+        sets = [conflict] if conflict is not None else []
+    elif isinstance(tree, exp.Merge):
+        sets = [w.args["then"] for w in tree.find_all(exp.When)]
+        sets = [then for then in sets if isinstance(then, exp.Update)]
+    else:
+        sets = []
+    for node in sets:
+        node.set("expressions", _spread_set_lists(list(node.expressions), name))
+
+
+def _set_columns(assignments: list[exp.Expression]) -> list[str]:
+    """The columns a SET writes, its lists spread (:func:`_spread_set_lists`)."""
+    return [a.this.name for a in assignments if isinstance(a, exp.EQ)]
+
+
 def written_columns(tree: exp.Expression, gov: "GovernanceContext", table_id: int) -> list[str]:
     """The columns a write writes: an INSERT the columns it lists (all of the table's when it
     lists none), an UPDATE the columns it sets, a DELETE or MERGE every column (whole rows)."""
@@ -787,7 +860,7 @@ def written_columns(tree: exp.Expression, gov: "GovernanceContext", table_id: in
         listed = _target(tree)[1]
         return listed if listed is not None else every_column
     if isinstance(tree, exp.Update):
-        return [a.this.name for a in tree.expressions if isinstance(a, exp.EQ)]
+        return _set_columns(tree.expressions)
     return every_column
 
 
@@ -853,6 +926,7 @@ def admit_write(
     name = table.name
     _fold_target_alias(tree, table)
     _fold_insert_columns(tree)
+    _spread_every_set_list(tree, name)
     table, listed = _target(tree)
     if isinstance(tree, (exp.Insert, exp.Update, exp.Delete)) and gov.published.get(table_id):
         # A column the write names by its published name is its physical column, which the
@@ -931,9 +1005,7 @@ def admit_write(
             and conflict.args["action"].name.upper() == "DO UPDATE"
         ):
             update = _grant(gov, table_id, name, "update")
-            set_columns = [
-                e.this.name for e in conflict.find_all(exp.EQ) if isinstance(e.this, exp.Column)
-            ]
+            set_columns = _set_columns(conflict.expressions)
             _require_columns(gov, update, name, set_columns)
             update = for_columns(update, set_columns)
             if (

@@ -100,15 +100,15 @@ def split(tree: exp.Expr, key: list[str] | None = None) -> TwoStepWrite:
     """:func:`_split`, a write carried across sources by its keys (given the target's ``key``)
     returning what the statement asked for: where ``tree`` is the wrapped form of a write's
     RETURNING (``WITH .., <w> AS (<write> RETURNING <served>) SELECT <list> FROM <w>``), the write
-    by key returns ``<list>`` (:func:`_returns_as_asked`, REQ-1366). A write led by WITH that its
-    source cannot run (REQ-039, no ``key``) returns its target's served columns, as it always has.
-    ``tree`` is not changed."""
+    by key returns ``<list>`` (:func:`_returns_as_asked`, REQ-1366). So does a write led by WITH
+    that its source cannot run (REQ-039, no ``key``): it runs alone, in two steps, and returns what
+    the statement reads of the rows it writes, or is refused by name. ``tree`` is not changed."""
     from provisa.compiler.write_admission import the_write
 
     found = the_write(tree)  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
     two = _split(tree, key)
-    if key is not None and found is not None and found is not tree:
-        _returns_as_asked(tree, found, two.write, keyed=two.read is not None)
+    if found is not None and found is not tree:
+        _returns_as_asked(tree, found, two.write)
     return two
 
 
@@ -145,7 +145,7 @@ def _returned_name(item: exp.Expr) -> str:
     return item.alias_or_name
 
 
-def _returns_as_asked(tree: exp.Expr, found: exp.Expr, write: exp.Expr, keyed: bool) -> None:
+def _returns_as_asked(tree: exp.Expr, found: exp.Expr, write: exp.Expr) -> None:
     """REQ-1366: give ``write`` -- the write cut from ``found``, the write ``tree`` holds,
     returning the target's served, masked columns -- the RETURNING list ``tree`` reads over those
     rows, in place, each column of the rows written in its served, masked form: what the
@@ -155,10 +155,10 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, write: exp.Expr, keyed: b
 
     Where ``tree`` reads the rows in a query of its own -- more than a list over the write's CTE
     (a join, a filter, a grouping, DISTINCT, an order, a limit, a set operation, a derived table,
-    or no read of the CTE at all) -- a write that is not ``keyed`` is left as it is. A ``keyed``
-    write (one written by key, a set of keys a statement) cannot answer that query: it is refused
-    by name (V006, the maintainer's decision), never answered with the target's served set. So is
-    a list no write by key returns row by row: an aggregate or a window over the rows written."""
+    or no read of the CTE at all) -- the write in two steps, by key or not, cannot answer that
+    query: it is refused by name (V006, the maintainer's decision), never answered with the
+    target's served set. So is a list no write returns row by row (an aggregate or a window over
+    the rows written), and a list over the CTE renamed by its alias (``FROM w AS x(a, b)``)."""
     from provisa.compiler.cte_utils import (
         cte_in_scope,
         folded_identifier,
@@ -173,26 +173,30 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, write: exp.Expr, keyed: b
         return
     name = write.this.name
     if not _reads_its_rows_alone(tree, found):
-        if not keyed:
-            return
         raise PermissionError(
-            f"[V006] a write to {name!r} carried across sources by its keys returns a list of "
-            "the columns of the rows it writes; the statement reads those rows in a query of its "
-            "own (a join, a filter, a grouping, DISTINCT, an order, a limit, a set operation, a "
-            "derived table or no read of them), which a write by key cannot answer"
+            f"[V006] a write to {name!r} written in two steps returns a list of the columns of "
+            "the rows it writes; the statement reads those rows in a query of its own (a join, a "
+            "filter, a grouping, DISTINCT, an order, a limit, a set operation, a derived table or "
+            "no read of them), which a write in two steps cannot answer"
         )
     assert isinstance(tree, exp.Select)
     asked = tree.copy()
     rows = asked.args["from_"].this
-    if keyed:
-        for item in asked.expressions:
-            if item.find(exp.AggFunc, exp.Window) is not None:
-                raise PermissionError(
-                    f"[V006] the RETURNING of a write to {name!r} carried across sources by its "
-                    f"keys holds {item.sql(dialect='postgres')}, an aggregate or a window over "
-                    "the rows it writes; a write by key returns its rows one by one, a set of "
-                    "keys a statement, so it returns no aggregate or window over all of them"
-                )
+    alias = rows.args.get("alias")
+    if isinstance(alias, exp.TableAlias) and alias.columns:
+        raise PermissionError(
+            f"[V006] the statement reads the rows a write to {name!r} returns as "
+            f"{rows.sql(dialect='postgres')}, renaming their columns; a write in two steps "
+            "returns them under the names its RETURNING gives, so the renames are not read"
+        )
+    for item in asked.expressions:
+        if item.find(exp.AggFunc, exp.Window) is not None:
+            raise PermissionError(
+                f"[V006] the RETURNING of a write to {name!r} written in two steps holds "
+                f"{item.sql(dialect='postgres')}, an aggregate or a window over the rows it "
+                "writes; a write returns its rows one by one, so it returns no aggregate or "
+                "window over all of them"
+            )
     served = {
         _returned_name(e): e.this if isinstance(e, exp.Alias) else e for e in returning.expressions
     }
