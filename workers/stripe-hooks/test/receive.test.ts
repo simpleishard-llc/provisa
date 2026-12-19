@@ -11,12 +11,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index';
 import { signStripeStyle } from '../src/signature';
-import { testEnv } from './helpers';
+import { foreignSubscription, provisaSubscription, subscriptionEvent, testEnv } from './helpers';
 
 const NOW = 1_766_000_000;
 
 function eventBody(livemode: boolean): string {
-  return JSON.stringify({ id: 'evt_42', type: 'customer.subscription.updated', livemode, data: { object: {} } });
+  return JSON.stringify(subscriptionEvent('customer.subscription.updated', provisaSubscription(), livemode));
 }
 
 async function delivery(body: string, secret: string, signedAt = NOW, path = '/stripe'): Promise<Request> {
@@ -116,5 +116,70 @@ describe('POST /stripe', () => {
     await expect(worker.fetch(await delivery(eventBody(false), 'whsec_unit_test'), env)).rejects.toThrow(
       'queue unavailable',
     );
+  });
+});
+
+describe('POST /stripe drops events that are not Provisa\'s (REQ-2424)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  async function dropped(event: Record<string, unknown>): Promise<{ res: Response; queued: number; logs: string[] }> {
+    vi.useFakeTimers({ now: NOW * 1000 });
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(' '));
+    });
+    const { env, events } = testEnv();
+    const res = await worker.fetch(await delivery(JSON.stringify(event), 'whsec_unit_test'), env);
+    return { res, queued: events.sent.length, logs };
+  }
+
+  for (const type of ['customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted']) {
+    it(`${type} on a foreign price: 200, nothing queued, one log line without the payload`, async () => {
+      const { res, queued, logs } = await dropped(subscriptionEvent(type, foreignSubscription()));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ received: true, ignored: 'foreign_price' });
+      expect(queued).toBe(0);
+      expect(logs).toHaveLength(1);
+      expect(JSON.parse(logs[0])).toEqual({
+        message: 'stripe-hooks: dropped',
+        reason: 'foreign_price',
+        event_id: 'evt_42',
+        event_type: type,
+        livemode: false,
+      });
+      expect(logs[0]).not.toContain('sub_foreign');
+      expect(logs[0]).not.toContain('askamerica');
+    });
+
+    it(`${type} on a Provisa price: queued, nothing logged as dropped`, async () => {
+      const { res, queued, logs } = await dropped(subscriptionEvent(type, provisaSubscription()));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ received: true });
+      expect(queued).toBe(1);
+      expect(logs).toHaveLength(0);
+    });
+  }
+
+  for (const type of ['checkout.session.completed', 'invoice.paid', 'customer.created', 'product.updated']) {
+    it(`${type}: 200, nothing queued, logged as event_type`, async () => {
+      const { res, queued, logs } = await dropped(subscriptionEvent(type, provisaSubscription()));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ received: true, ignored: 'event_type' });
+      expect(queued).toBe(0);
+      expect(JSON.parse(logs[0]).reason).toBe('event_type');
+    });
+  }
+
+  it('checks the signature before dropping: a badly signed foreign event is still refused', async () => {
+    vi.useFakeTimers({ now: NOW * 1000 });
+    const { env, events } = testEnv();
+    const body = JSON.stringify(subscriptionEvent('customer.subscription.updated', foreignSubscription()));
+    const res = await worker.fetch(await delivery(body, 'whsec_wrong'), env);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'signature_mismatch' });
+    expect(events.sent).toHaveLength(0);
   });
 });
