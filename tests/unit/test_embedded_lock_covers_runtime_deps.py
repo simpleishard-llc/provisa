@@ -16,6 +16,8 @@ fails offline. python-pptx became a runtime dependency (the reference library re
 lock still lacked it. Every name in pyproject.toml's dependencies and its embedded extra, with the
 extras it names of provisa itself, is pinned in the lock, at uv.lock's version: the mirror seeds the
 set CI tests and the packagers ship (scripts/relock_embedded_mirror.py regenerates it so).
+provisa-notebook is the one exception: built from this repository, it has no hash to pin, and
+packaging/pypi/MIRROR-CHECKLIST.md seeds it from PyPI at provisa's own version.
 """
 
 # Requirements: REQ-1130
@@ -31,6 +33,8 @@ from packaging.utils import canonicalize_name
 
 _ROOT = Path(__file__).resolve().parents[2]
 _LOCK = _ROOT / "packaging/pypi/requirements-embedded.lock"
+#: Seeded beside the lock, at provisa's version (MIRROR-CHECKLIST.md): it is built from this repo.
+_SEEDED_SEPARATELY = {"provisa-notebook"}
 
 
 def _runtime_requirements() -> list[Requirement]:
@@ -61,8 +65,7 @@ def _lock_pins() -> list[tuple[str, str]]:
 
 
 def _locked_names() -> set[str]:
-    editable = re.findall(r"^-e (\S+)$", _LOCK.read_text(encoding="utf-8"), re.M)
-    return {n for n, _ in _lock_pins()} | {canonicalize_name(n) for n in editable}
+    return {n for n, _ in _lock_pins()} | _SEEDED_SEPARATELY
 
 
 def test_the_embedded_lock_pins_every_runtime_dependency():
@@ -90,3 +93,9 @@ def test_the_embedded_lock_pins_uv_locks_versions():
         if name not in tested or version not in tested[name]
     )
     assert not drifted, f"{_LOCK.relative_to(_ROOT)} drifts from uv.lock: {drifted}"
+
+
+def test_the_embedded_lock_holds_only_hash_pinned_packages():
+    # The mirror seed downloads the lock with --require-hashes, which refuses a local path.
+    assert not re.search(r"^-e ", _LOCK.read_text(encoding="utf-8"), re.M)
+    assert _SEEDED_SEPARATELY <= {canonicalize_name(r.name) for r in _runtime_requirements()}

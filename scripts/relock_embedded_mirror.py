@@ -12,8 +12,10 @@
 
 The lock is the hash-pinned resolution of ``provisa[embedded]`` for Python 3.12, resolved with
 ``uv pip compile`` constrained to uv.lock's pins (``uv export --frozen``): the mirror seeds the set CI
-tests and the packagers ship, never a newer one resolved at relock time. Run it after any change to
-pyproject.toml's dependencies and ``uv lock``.
+tests and the packagers ship, never a newer one resolved at relock time. provisa-notebook, built
+from this repository, is left out: ``pip download --require-hashes`` refuses a local path, and the
+mirror checklist seeds it from PyPI at provisa's version. Run it after any change to pyproject.toml's
+dependencies and ``uv lock``.
 
     .venv/bin/python scripts/relock_embedded_mirror.py
 """
@@ -51,7 +53,7 @@ def compile_lock(constraints: str) -> str:
         out = _run([
             "uv", "pip", "compile", "pyproject.toml", "--extra", "embedded",
             "--python-version", "3.12", "--universal", "--generate-hashes", "--no-header",
-            "-c", rel,
+            "--no-emit-package", "provisa-notebook", "-c", rel,
         ])  # fmt: skip
     finally:
         _CONSTRAINTS.unlink()
