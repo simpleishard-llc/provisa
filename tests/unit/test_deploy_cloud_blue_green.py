@@ -410,7 +410,7 @@ def test_the_arm_deletes_only_after_waiting_out_a_window_no_rollback_ended():
 # ---- terraform: only what the step allows ----
 
 
-def _run_tf_apply(tmp_path: Path, changes: list[tuple[str, str]], allowed: str):
+def _run_tf_apply(tmp_path: Path, changes: list[tuple], allowed: str):
     log = tmp_path / "log"
     log.write_text("")
     tf_dir = tmp_path / "tf"
@@ -418,8 +418,11 @@ def _run_tf_apply(tmp_path: Path, changes: list[tuple[str, str]], allowed: str):
     (tf_dir / "terraform.tfstate").write_text("{}")
     plan = {
         "resource_changes": [
-            {"address": address, "change": {"actions": actions.split(",")}}
-            for address, actions in changes
+            {
+                "address": c[0],
+                "change": {"actions": c[1].split(","), **(c[2] if len(c) > 2 else {})},
+            }
+            for c in changes
         ]
     }
     (tmp_path / "plan.json").write_text(json.dumps(plan))
@@ -484,6 +487,30 @@ def test_a_plan_that_would_change_anything_else_is_refused_before_it_is_applied(
     assert done.returncode == 1
     assert "refused, nothing applied" in done.stderr
     assert extra[0] in done.stderr
+    assert "apply" not in [line.split()[1] for line in log]
+
+
+def test_a_refused_update_names_each_attribute_it_would_change(tmp_path):
+    """The 519 move's plan would have changed the running base coordinator's machine_type (a stale
+    terraform.tfvars); the refusal says which attribute, live value first."""
+    before = {"machine_type": "e2-standard-4", "name": "provisa-saas-coordinator", "tags": ["n"]}
+    after = {**before, "machine_type": "e2-standard-2"}
+    done, log = _run_tf_apply(
+        tmp_path,
+        [
+            ("google_compute_disk.control_db", "no-op"),
+            (
+                'google_compute_instance.coordinator["base"]',
+                "update",
+                {"before": before, "after": after},
+            ),
+        ],
+        allowed="^google_compute_disk\\.control_db create$",
+    )
+    assert done.returncode == 1
+    assert 'google_compute_instance.coordinator["base"] update' in done.stderr
+    assert 'machine_type: "e2-standard-4" -> "e2-standard-2"' in done.stderr
+    assert "name:" not in done.stderr and "tags:" not in done.stderr
     assert "apply" not in [line.split()[1] for line in log]
 
 

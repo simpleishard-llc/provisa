@@ -99,7 +99,18 @@ def _steps(text: str) -> list[str]:
     return steps
 
 
-_ARMS = ("ui", "api", "cfg", "all", "reset", "patch", "sandbox", "sandbox-reset", "verify-demos")
+_ARMS = (
+    "ui",
+    "api",
+    "cfg",
+    "all",
+    "reset",
+    "patch",
+    "sandbox",
+    "sandbox-reset",
+    "verify-demos",
+    "commerce",
+)
 
 # ---- every step is a check or a recorded step ----
 
@@ -351,8 +362,8 @@ def test_the_sandbox_arm_resets_nothing_and_pushes_the_trees_code_to_the_tier(tm
 def test_the_sandbox_arm_is_woken_with_the_tier_and_named_in_the_usage():
     text = _SCRIPT.read_text()
     assert (
-        "ui|api|cfg|all|reset|patch|sandbox|sandbox-reset|verify-demos|release-rollback|release-finish) ;;"
-        in text
+        "ui|api|cfg|all|reset|patch|sandbox|sandbox-reset|verify-demos|commerce|release-rollback"
+        "|release-finish) ;;" in text
     )
     wake = _dispatch()[: _dispatch().index("esac")]
     assert re.search(r"^  api \| cfg \| all \| patch \| sandbox \| sandbox-reset", wake, re.M)
