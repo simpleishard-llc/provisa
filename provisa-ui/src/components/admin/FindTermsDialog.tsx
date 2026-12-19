@@ -55,9 +55,8 @@ import { ScanStatusBadge, TermReviewQueue } from "./TermReviewQueue";
 import { useScanProgress } from "./useScanProgress";
 import { documentMark } from "../../lib/documentMark";
 import { useViewDomains } from "../../lib/viewDomains";
+import { ACCEPT } from "../../pages/library/libraryParts";
 
-/** The files the reference library reads. */
-const ACCEPT = ".html,.htm,.md,.markdown,.txt,.pdf,.docx,.xlsx,.xml";
 /** How often the list is read again while a scan in it is running, in milliseconds. */
 const POLL_MS = 2000;
 
