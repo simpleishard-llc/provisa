@@ -229,6 +229,49 @@ push_commerce_env() {
   fi
 }
 
+# REQ-2424: the commerce keys whose value in $REPO_ENV differs from the running container's, the
+# ones push_commerce_replace writes. push_commerce_env fills only the keys the container lacks, so
+# a Stripe account move (new prices, keys, webhook secret, mode in .env) reached no node; this is
+# the read that does. A key $REPO_ENV does not name is left as the node has it: the .env holds only
+# the pair its mode uses, and a key it lacks is not a value to blank. Read-only; nothing printed.
+# COMMERCE_REPLACE_NEW: those of them the container lacks or holds blank.
+COMMERCE_REPLACE="" COMMERCE_REPLACE_NEW=""
+plan_commerce_replace() {
+  local env_dump k want have
+  COMMERCE_REPLACE="" COMMERCE_REPLACE_NEW=""
+  env_dump="$(ssh_node "sudo docker exec $API_CONTAINER printenv | grep -E '^STRIPE_' || true" | tr -d '\r')"
+  for k in $COMMERCE_KEYS $COMMERCE_CREDENTIAL_KEYS; do
+    want="$(repo_env_value "$k")"
+    [ -n "$want" ] || continue
+    have="$(sed -n "s/^$k=//p" <<<"$env_dump" | tail -1)"
+    [ "$have" != "$want" ] || continue
+    COMMERCE_REPLACE="$COMMERCE_REPLACE $k"
+    grep -Eq "^$k=.*[^[:space:]]" <<<"$env_dump" || COMMERCE_REPLACE_NEW="$COMMERCE_REPLACE_NEW $k"
+  done
+}
+
+# REQ-2424: each STRIPE_ value of $REPO_ENV that the running container does not hold is written to
+# the node's provisa.env (set_node_env: the value on ssh stdin) and the stack recreated at the
+# restart. Names are printed, each as "set" (the container lacked it) or "changed"; values never.
+push_commerce_replace() {
+  echo "== commerce replace (from $REPO_ENV)"
+  local k how want
+  plan_commerce_replace
+  if [ -z "$COMMERCE_REPLACE" ]; then
+    echo "== commerce replace: every STRIPE_ value $REPO_ENV names is the one $NODE runs"
+    return 0
+  fi
+  for k in $COMMERCE_REPLACE; do
+    how=changed
+    case " $COMMERCE_REPLACE_NEW " in *" $k "*) how=set ;; esac
+    echo "   $k: $how"
+    want="$(repo_env_value "$k")"
+    set_node_env "$k" "$want"
+  done
+  echo "== commerce replace: written; the stack is recreated at the restart"
+  request_recreate
+}
+
 # REQ-1562, REQ-1564: the eight price ids, the webhook secret, and the secret and publishable key
 # the mode selects, in the environment the API container is to run with. Each script that sources
 # this defines commerce_env, which prints that environment's STRIPE_ settings one KEY=value per
@@ -608,6 +651,39 @@ coordinator_test_copies() {
     exit 1
   }
   printf '%s %s\n' "$ctl" "$obj"
+}
+
+# A terraform apply in CLOUD_TF_DIR (the caller's) of the targets $2..., refused before anything changes when the
+# plan would change anything but what $1 allows: a jq regex over "<address> <actions>" lines. A
+# refused update names each attribute it would change, live value first: the 519 move's plan
+# would have changed the base coordinator's machine_type (e2-standard-4 -> e2-standard-2, a stale
+# terraform.tfvars), which GCE refuses on a running instance. Every failure exits.
+tf_apply() {
+  local allowed="$1" plan="$STAGE/release.tfplan" args=() t bad
+  shift
+  for t in "$@"; do args+=("-target=$t"); done
+  [ -f "$CLOUD_TF_DIR/terraform.tfstate" ] || { echo "terraform: no terraform.tfstate in $CLOUD_TF_DIR (CLOUD_TF_DIR)" >&2; exit 1; }
+  (cd "$CLOUD_TF_DIR" && terraform plan -input=false -no-color -out="$plan" "${args[@]}") > "$STAGE/tf-plan.log" 2>&1 \
+    || { echo "terraform: plan failed:" >&2; grep -A12 '^Error' "$STAGE/tf-plan.log" >&2; exit 1; }
+  (cd "$CLOUD_TF_DIR" && terraform show -json "$plan") > "$STAGE/tf-plan.json" \
+    || { echo "terraform: cannot read the plan" >&2; exit 1; }
+  bad="$(jq -r --arg allowed "$allowed" '.resource_changes[]
+    | select(("\(.address) \(.change.actions | join(","))" | (endswith(" no-op") or endswith(" read"))) | not)
+    | select(("\(.address) \(.change.actions | join(","))" | test($allowed)) | not)
+    | "\(.address) \(.change.actions | join(","))"
+      + (if (.change.before | type) == "object" and (.change.after | type) == "object" then
+           (.change.before as $b | [.change.after | to_entries[] | select(.value != $b[.key])
+             | "\n      \(.key): \($b[.key] | tojson | .[0:120]) -> \(.value | tojson | .[0:120])"] | join(""))
+         else "" end)' "$STAGE/tf-plan.json")"
+  if [ -n "$bad" ]; then
+    echo "terraform: refused, nothing applied; the plan would also change:" >&2
+    sed 's/^/   /' <<<"$bad" >&2
+    exit 1
+  fi
+  jq -r '.resource_changes[] | "\(.address) \(.change.actions | join(","))"
+    | select((endswith(" no-op") or endswith(" read")) | not) | "   \(.)"' "$STAGE/tf-plan.json"
+  (cd "$CLOUD_TF_DIR" && terraform apply -input=false -no-color "$plan") > "$STAGE/tf-apply.log" 2>&1 \
+    || { echo "terraform: apply failed:" >&2; grep -A12 '^Error' "$STAGE/tf-apply.log" >&2; exit 1; }
 }
 
 # The instance disk $1 is attached to, empty when none.
