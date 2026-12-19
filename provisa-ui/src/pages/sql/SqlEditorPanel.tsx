@@ -38,6 +38,7 @@ import { serverMessage } from "../../i18n/serverMessage";
 import type { MutationResult, RegisteredTable } from "../../types/admin";
 import { Tip } from "../../components/Tip";
 import { StopButton } from "../../components/StopButton";
+import { ShortcutButton } from "../../components/shortcut/ShortcutButton";
 import {
   CanvasControls,
   CanvasButton,
@@ -416,7 +417,8 @@ export function SqlEditorPanel({
         {running ? (
           <StopButton onClick={handleStop} tip={t("common.stopQuery")} testId="sql-stop" />
         ) : (
-          <Button
+          <ShortcutButton
+            shortcut="run"
             size="xs"
             leftSection={<Play size={11} />}
             onClick={handleRun}
@@ -424,7 +426,7 @@ export function SqlEditorPanel({
             style={{ flexShrink: 0 }}
           >
             {t("sqlEditorPanel.run")}
-          </Button>
+          </ShortcutButton>
         )}
         {/* REQ-1519: describe the statement instead of running it — the engine's plan for the
             routed SQL, with the Provisa rewrites that produced it called out. */}
