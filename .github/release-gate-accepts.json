@@ -258,6 +258,13 @@
         50162155132
       ],
       "reason": "518 release commit the v0.1.0-alpha.518 tag merge brings in; proved by 518's packaging dry run (build-dmg.yml, installed-host smoke check included) on 0f4f53b914: smoke SPARQL check reads pets.species"
+    },
+    "151c3e5b109f783b4b2c3631933725e3359687d4": {
+      "tested_sha": "151c3e5b109f783b4b2c3631933725e3359687d4",
+      "runs": [
+        50415688489
+      ],
+      "reason": "release gate takes a green run on any ref at an ancestor commit (fix/release-gate-ancestor-any-ref): release gate ancestor, release cut and release lines unit tests"
     }
   }
 }
