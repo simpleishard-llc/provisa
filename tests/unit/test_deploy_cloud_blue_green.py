@@ -103,12 +103,22 @@ def test_the_release_arm_verifies_before_the_cutover_and_waits_the_window_before
             "release_configure",
             "release_verify",
             "release_cutover",
+            "release_verify_live",
             "release_record",
             "release_wait_window",
             "release_finish",
         )
     ]
     assert order == sorted(order), calls
+
+
+def test_the_site_is_verified_through_the_front_door_before_the_release_is_recorded():
+    calls = _calls(_function("release_verify_live"))
+    order = [_first(calls, step) for step in ("verify", "verify_api", "verify_sandbox_demos")]
+    assert order == sorted(order), calls
+    assert "open_private_site" not in calls
+    body = _function("release_verify_live")
+    assert body.index("verify_sandbox_demos") < body.index("release_set PHASE live")
 
 
 def test_every_verify_step_runs_against_the_private_address_before_the_phase_that_allows_the_cutover():
@@ -183,6 +193,7 @@ def _run_release_arm(tmp_path: Path, fail: str) -> tuple[subprocess.CompletedPro
         "release_create",
         "release_configure",
         "release_cutover",
+        "release_verify_live",
         "release_record",
         "release_wait_window",
         "release_finish",
@@ -346,7 +357,9 @@ def test_nothing_is_deleted_while_a_disk_is_not_on_the_coordinator_that_stays(tm
     assert not [line for line in log if line.startswith(("tf_apply", "require_gone"))]
 
 
-@pytest.mark.parametrize("phase", ["created", "configured", "verified", "closed", "switched"])
+@pytest.mark.parametrize(
+    "phase", ["created", "configured", "verified", "closed", "switched", "live"]
+)
 def test_a_release_still_going_has_nothing_to_finish(tmp_path, phase):
     done, log = _run_finish(tmp_path, phase, cutover_ago=99999)
     assert done.returncode == 1
@@ -599,7 +612,10 @@ def test_the_instance_and_address_names_are_terraforms():
         ("rolled-back", []),
         ("created", ["created"]),
         ("verified", ["created", "configured", "verified"]),
-        ("recorded", ["created", "configured", "verified", "closed", "switched", "recorded"]),
+        (
+            "recorded",
+            ["created", "configured", "verified", "closed", "switched", "live", "recorded"],
+        ),
     ],
 )
 def test_a_phase_is_reached_once_the_record_is_at_it_or_past_it(phase, reached):

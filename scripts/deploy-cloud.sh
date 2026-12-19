@@ -2057,7 +2057,7 @@ RELEASE_STATE="$RELEASE_DIR/state"
 # whether the deployment has a sandbox VM, the phase and when the front door switched.
 RELEASE_KEYS="TAG SLOT OLD_SLOT CTL_COPY OBJ_COPY HAS_SANDBOX PHASE CUTOVER_AT"
 # The phases, in order. rolled-back ends a release as finished does, once release-finish has run.
-RELEASE_PHASES="created configured verified closed switched recorded finished"
+RELEASE_PHASES="created configured verified closed switched live recorded finished"
 TAG="" SLOT="" OLD_SLOT="" CTL_COPY="" OBJ_COPY="" HAS_SANDBOX="" PHASE="" CUTOVER_AT=""
 
 # The local clock time of epoch second $1.
@@ -2302,9 +2302,8 @@ release_verify() {
 }
 
 # The front door closed; the old pair and the new sandbox VM stopped; the disks moved to the new
-# coordinator, which starts on them; it answers on its private address; then the one switch, and
-# the site verified through the front door. A failure from the close on is answered by
-# release-rollback.
+# coordinator, which starts on them; it answers on its private address; then the one switch. A
+# failure from the close on is answered by release-rollback.
 release_cutover() {
   phase_reached switched && return 0
   local old_c new_c old_s new_s address
@@ -2330,11 +2329,19 @@ release_cutover() {
   close_private_site
   front_door_switch "$new_c" "$address" "${HAS_SANDBOX:+$new_s}"
   release_set PHASE switched CUTOVER_AT "$(date +%s)"
-  if [ -n "$HAS_SANDBOX" ]; then wake_and_hold "$new_c" "$new_s"; else wake_and_hold "$new_c"; fi
+  echo "== cutover: $SITE runs $TAG on $new_c; the old pair is stopped and kept until $(clock_time $((CUTOVER_AT + ROLLBACK_WINDOW_SECONDS))) (release-rollback)"
+}
+
+# The site, through the front door, on the disks themselves: the new sandbox VM's tier started
+# against them, so every demo is walked again. A failure here is answered by release-rollback, or
+# by running the release again once its cause is fixed.
+release_verify_live() {
+  phase_reached live && return 0
+  if [ -n "$HAS_SANDBOX" ]; then wake_and_hold "$NODE" "$SANDBOX_NODE"; else wake_and_hold "$NODE"; fi
   verify
   verify_api
   [ -z "$HAS_SANDBOX" ] || verify_sandbox_demos
-  echo "== cutover: $SITE runs $TAG on $new_c; the old pair is stopped and kept until $(clock_time $((CUTOVER_AT + ROLLBACK_WINDOW_SECONDS))) (release-rollback)"
+  release_set PHASE live
 }
 
 # The active slot recorded, and the front door's metadata made to say what the switch wrote, for its
@@ -2423,7 +2430,7 @@ release_rollback() {
       release_set PHASE rolled-back
       echo "== release-rollback: $TAG never took the front door; release-finish deletes its instances"
       return 0 ;;
-    closed | switched | recorded) ;;
+    closed | switched | live | recorded) ;;
     *) echo "release-rollback: release ${TAG:-none} is at phase $PHASE: nothing to roll back" >&2; exit 1 ;;
   esac
   old_c="$(slot_coordinator "$OLD_SLOT")" new_c="$(slot_coordinator "$SLOT")"
@@ -2518,7 +2525,8 @@ case "$TARGET" in
     release_preflight; release_begin
     phase_reached closed || wake_and_hold "$(slot_coordinator "$OLD_SLOT")"
     NODE="$(slot_coordinator "$SLOT")" SANDBOX_NODE="$(slot_sandbox "$SLOT")"
-    release_create; release_configure; release_verify; release_cutover; release_record; release_wait_window
+    release_create; release_configure; release_verify; release_cutover; release_verify_live; release_record
+    release_wait_window
     [ "$PHASE" != recorded ] || release_finish ;;
   release-rollback)
     release_rollback ;;
