@@ -2469,14 +2469,13 @@ esac
 # The run's record: a stopped run of this target on this tree resumes at the step that stopped it.
 # verify-demos changes nothing, so it has nothing to resume. A release keeps its own record, by
 # phase (RELEASE_STATE), and its scratch directory beside it.
-case "$TARGET" in
-  verify-demos) ;;
-  release | release-rollback | release-finish)
-    STAGE="$RELEASE_DIR/stage"
-    mkdir -p "$STAGE"
-    release_load ;;
-  *) begin_run ;;
-esac
+if [ "$TARGET" = release ] || [ "$TARGET" = release-rollback ] || [ "$TARGET" = release-finish ]; then
+  STAGE="$RELEASE_DIR/stage"
+  mkdir -p "$STAGE"
+  release_load
+elif [ "$TARGET" != verify-demos ]; then
+  begin_run
+fi
 
 # shellcheck disable=SC2119  # push_engine_env without a tag pins the checkout's own release
 case "$TARGET" in

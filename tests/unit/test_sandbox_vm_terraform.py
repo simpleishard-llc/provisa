@@ -232,7 +232,10 @@ def test_a_deploy_installs_the_same_files_and_starts_the_stores_after_its_restar
 def _guard() -> str:
     """The boot guard at the head of base_startup (main.tf), as the shell sees it."""
     main = (_TF / "main.tf").read_text()
-    body = main[main.index("base_startup = <<-SHELL") :]
+    # One per release slot (REQ-2421, slots.tf).
+    body = main[
+        main.index("base_startup = { for k, version in local.slot_version : k => <<-SHELL") :
+    ]
     body = body[
         body.index('    startup_sha="') : body.index("    fi\n", body.index("startup_done=")) + 7
     ]
