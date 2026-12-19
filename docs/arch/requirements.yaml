@@ -56559,7 +56559,7 @@
     to a permission error. The rail scrolls on its own when it is taller than the viewport, so the page
     content is never pushed off-screen by the length of the menu, and the entry for the surface being
     viewed is marked current. Being visually different is the point as much as the fit: Admin is where
-    the deployment is changed, and it should not look like the page a query is written on. (Amended 2026-12-14, EVERY SECTION HAS THE LEFT LIST:) Maintainer 2026-12-14; supersedes the statement that the other sections read as a row across the top. Admin keeps its left list and every other section now has one, drawn by the same component, as REQ-2277 states.'
+    the deployment is changed, and it should not look like the page a query is written on. (Amended 2026-12-14, EVERY SECTION HAS THE LEFT LIST:) Maintainer 2026-12-14; supersedes the statement that the other sections read as a row across the top. Admin keeps its left list and every other section now has one, drawn by the same component, as REQ-2277 states. (Amended 2026-12-19, maintainer, DATA RAIL DIVIDERS:) The Data section''s rail draws a horizontal divider between Relations and Views, and between Commands and Lineage, so it reads as three groups: Sources, Tables and Relations; Views, Metrics and Commands; Lineage. The dividers are declared with the section''s pages in the shared navigation groups, not drawn by a page.'
   use_case: An administrator sees all two dozen admin surfaces at once down the left edge instead of a
     crowded top bar, and knows from the layout alone that they are in the part of the product that changes
     the deployment.
@@ -98136,7 +98136,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     uncovered in Context Health''s metrics count. On ontology export a Measure is a skos:Concept with its
     calculation method and its measures and by links as Provisa predicates (provisa:measures, provisa:by),
     never an OWL property, since OWL cannot state an aggregate. The role badge, the term editor and the
-    ontology graph show Measure as they show the other roles.'
+    ontology graph show Measure as they show the other roles. (Amended 2026-12-19, maintainer, MEASURED BY:) The link between a term and a metric is the metric''s own: a metric names the term it measures. A term''s panel shows that link in reverse under its calculation method: Measured by, each metric that names the term, linked to the metric''s panel. The term holds no metric field of its own, so the two cannot disagree; the list follows the metrics and the reader''s right to read them.'
   scenario: |
     Given a glossary term "net revenue" with a calculation method
     And a computed column grounded in that term whose formula reads a masked column
