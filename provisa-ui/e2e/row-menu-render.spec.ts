@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Kenneth Stott
+// Canary: 9ff54ba2-db5b-401f-ad40-4499ae96e804
 // Canary: placeholder
 //
 // This source code is licensed under the Business Source License 1.1
