@@ -738,8 +738,91 @@ def test_the_engine_comparison_is_a_stage_of_the_timed_run(tmp_path: Path) -> No
     assert [s.split()[0] for s in steps] == ["setup", "smoke-engines", "engines-sf10"]
     assert steps[1].startswith("smoke-engines engine smoke-engines --scale 0.1 ")
     assert steps[2].startswith("engines-sf10 engine engines-sf10 --scale 10 --budget-s ")
-    assert int(steps[2].split()[-1]) <= 200 * 60
+    assert int(steps[2].split("--budget-s ")[1].split()[0]) <= 200 * 60
     # the budget is read once the smoke has ended: the run counts it from its own start, so a
     # budget read before the smoke let the last step run past the VM's end (scale 10, 2026-12-16)
     stage = (BENCH / "timing-job.sh").read_text().split("  engines)", 1)[1].split(";;", 1)[0]
     assert stage.index("step smoke-engines") < stage.index("BUDGET=")
+
+
+def _engine_steps(tmp_path: Path, *asked: str) -> list[str]:
+    out, home = tmp_path / "out", tmp_path / "home"
+    home.mkdir(parents=True)
+    env = os.environ | {"SPOT_BENCH": "echo", "OUT": str(out)}
+    sent = subprocess.run(
+        ["bash", str(BENCH / "timing.sh"), "--ref", "abc", "--stages", "engines", *asked],
+        check=True,
+        env=env,
+        capture_output=True,
+        text=True,
+    ).stdout
+    (home / "step.sh").write_text('step() { echo "$*" >> ~/steps; }; finish() { :; }\n')
+    job = ["bash", str(out / "timing-job.sh")]
+    subprocess.run(job, check=True, env=os.environ | {"HOME": str(home), "REF": "abc"})
+    return [sent.strip(), *(home / "steps").read_text().splitlines()]
+
+
+def test_a_longer_vm_gives_the_engine_comparison_a_longer_budget(tmp_path: Path) -> None:
+    """``timing.sh --hours 7``: the Spot VM is asked for 7 h (spot-bench.sh --hours) and the timed
+    rounds stop starting 40 minutes before its end, as at the default 4 h (200 of 240 minutes)."""
+    sent, *steps = _engine_steps(tmp_path, "--scale", "10", "--hours", "7")
+    assert " --hours 7" in sent
+    budget = int(steps[2].split("--budget-s ")[1].split()[0])
+    # the budget counts from the host's uptime, as the VM's does from its boot
+    uptime = float(Path("/proc/uptime").read_text().split()[0])
+    assert abs(budget + uptime - (7 * 60 - 40) * 60) < 60
+    sent, *steps = _engine_steps(tmp_path / "default", "--scale", "10")
+    assert " --hours 4" in sent
+    assert int(steps[2].split("--budget-s ")[1].split()[0]) <= 200 * 60
+
+
+def test_each_timed_step_is_fetched_as_it_ends(tmp_path: Path) -> None:
+    """The engine stage names the VM's rc file: every timed step's results are copied to a
+    directory of their own and written to it as a finished step, so sync.sh fetches them at once
+    and a preemption loses only the step in progress."""
+    _, *steps = _engine_steps(tmp_path, "--scale", "10")
+    assert steps[2].split()[-2:] == ["--checkpoint-rc", f"{tmp_path / 'home'}/out/rc"]
+    out = tmp_path / "vm" / "out"
+    (out / "engines-sf10").mkdir(parents=True)
+    result = out / "engines-sf10" / "engines-sf10.json"
+    result.write_text('{"steps": [1]}')
+    rc = out / "rc"
+    eb.checkpoint(result, rc, "r0-pg-x1")
+    result.write_text('{"steps": [1, 2]}')
+    eb.checkpoint(result, rc, "r0-pg-x8")
+    names = [line.split()[0] for line in rc.read_text().splitlines()]
+    assert names == ["engines-sf10-r0-pg-x1", "engines-sf10-r0-pg-x8"]
+    assert all(" rc=0 end " in line for line in rc.read_text().splitlines())
+    # each holds the result as it stood when its step ended
+    first = out / "engines-sf10-r0-pg-x1" / "engines-sf10.json"
+    assert json.loads(first.read_text()) == {"steps": [1]}
+    second = out / "engines-sf10-r0-pg-x8" / "engines-sf10.json"
+    assert json.loads(second.read_text()) == {"steps": [1, 2]}
+
+
+def test_both_engines_run_under_the_same_query_timeout() -> None:
+    """Every limit the bench sets is a declared setting's config path, so none is dropped unread:
+    ``trino_query_timeout`` was, and Trino ran under the default 120 s engine query timeout while
+    the PostgreSQL engine had none (19 queries cut at 8 clients, scale factor 10, 2026-12-18)."""
+    from provisa.core import settings_registry
+
+    paths = {s.config_path for s in settings_registry.all_settings() if s.config_path}
+    perf = yaml.safe_load((BENCH.parent / "config.yaml").read_text())
+    for engine in eb.ENGINES:
+        limits = eb.provisa_config(perf, engine, _columns(), 300.0)["server"]["limits"]
+        assert {("server", "limits", k) for k in limits} <= paths
+        assert limits["engine_query_timeout"] == limits["request_timeout"] == 600
+
+
+def test_an_engine_that_does_not_settle_names_what_it_still_runs() -> None:
+    rows = [
+        ("q1", "FINISHED", "provisa", "SELECT 1"),
+        ("q2", "RUNNING", "provisa-scheduler", "SELECT l_comment\n  FROM lineitem"),
+        ("q3", "FAILED", None, "SELECT 2"),
+        ("101", "idle", "psql", "SELECT 3"),
+        ("102", "active", None, "SELECT * FROM fdw_tpch_supply.lineitem"),
+    ]
+    assert eb.unfinished_work(rows) == [
+        "q2 RUNNING from provisa-scheduler: SELECT l_comment FROM lineitem",
+        "102 active from -: SELECT * FROM fdw_tpch_supply.lineitem",
+    ]

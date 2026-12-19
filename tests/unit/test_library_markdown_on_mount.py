@@ -18,6 +18,11 @@ not Markdown stay read-only and say why. A file that changed at its source since
 it is not overwritten: the save is refused naming the conflict. Remote transports are answered by
 a fake filesystem standing in for fsspec's.
 
+OneDrive, SharePoint and Google Drive files are written back when the source's sign-in may write
+them: Microsoft Graph's PUT with If-Match on the item's eTag, the Drive API's files.update once the
+file's version is checked again. The drive APIs are answered by fakes (httpx.MockTransport)
+behind the real filesystems and sign-in path.
+
 Also: an uploaded .md file that holds text indexes -- one whose only text is its headings, and one
 that opens with a byte order mark."""
 
@@ -29,7 +34,9 @@ import hashlib
 import os
 import types
 from typing import Any, cast
+from urllib.parse import parse_qs, unquote, urlparse
 
+import httpx
 import pytest
 from fastapi import Request
 from sqlalchemy import insert
@@ -337,11 +344,6 @@ WRITABLE = [
     "sftp://u@files.example.com/docs",
     "ftp://files.example.com/docs",
 ]
-DRIVES = [
-    "onedrive://ana@contoso.com/docs",
-    "gdrive://0AbCdEf/docs",
-    "sharepoint://contoso.sharepoint.com/sites/hr/Documents/docs",
-]
 
 
 def _remote(monkeypatch, root: str, **kw: Any) -> _Store:
@@ -409,23 +411,6 @@ async def test_a_store_that_refuses_the_write_leaves_the_document_as_it_was(api,
     assert await _sections(doc["id"]) == ["Client policy"]
 
 
-@pytest.mark.parametrize("root", DRIVES)
-async def test_a_file_on_a_drive_read_with_a_read_only_sign_in_stays_read_only(
-    api, monkeypatch, root
-):
-    held = _remote(monkeypatch, root)
-    [doc] = (await _crawled(api, root)).values()
-
-    detail = await router.get_document(doc["id"], _request())
-    assert detail["editable"] is False
-    assert f"{readers.scheme_of(root)}://" in detail["read_only_reason"]
-    assert "read-only" in detail["read_only_reason"]
-    with pytest.raises(ApiError) as refused:
-        await router.edit_markdown(doc["id"], {"markdown": EDITED, "stamp": "x"}, _request())
-    assert refused.value.code == "reference_library.read_only"
-    assert held.written == []
-
-
 async def test_a_linked_file_is_written_with_its_own_sign_in_under_the_egress_rule(
     api, monkeypatch, tmp_path
 ):
@@ -470,6 +455,353 @@ async def test_a_linked_file_is_written_with_its_own_sign_in_under_the_egress_ru
     assert checked == [address]
     assert refused.value.code == "reference_library.read_only"
     assert held.written == [] and held.files[address] == POLICY.encode()
+
+
+# -- the drives: written back when the source's sign-in writes (amended 2026-12-19) ---------------
+
+DRIVE_ROOTS = {
+    "onedrive": "onedrive://ana@contoso.com/docs",
+    "gdrive": "gdrive://0AbCdEf/docs",
+    "sharepoint": "sharepoint://contoso.sharepoint.com/sites/hr/Documents/docs",
+}
+GRAPH_PREFIXES = {
+    "onedrive": "/v1.0/users/ana@contoso.com/drive/root",
+    "sharepoint": "/v1.0/drives/drive-hr/root",
+}
+CHANGED = b"# Client policy\n\nChanged by someone else.\n"
+
+
+class _GraphDrive:
+    """A OneDrive or SharePoint library as the Microsoft Graph drive API answers it: the folder
+    ``docs`` holding ``policy.md``, whose eTag moves at each change. A PUT is refused (412) when
+    its If-Match is not the item's eTag; ``refuse_put`` stands for Graph refusing the app the
+    write (403); ``changed_at_put`` for someone else's change landing just before the save."""
+
+    def __init__(self, kind: str) -> None:
+        self.prefix = GRAPH_PREFIXES[kind]
+        self.data = POLICY.encode()
+        self.version = 1
+        self.refuse_put = False
+        self.changed_at_put = False
+        self.puts: list[httpx.Request] = []
+
+    @property
+    def etag(self) -> str:
+        return f'"{{4F1A}},{self.version}"'
+
+    def change(self, data: bytes) -> None:
+        self.data = data
+        self.version += 1
+
+    def _item(self, name: str) -> dict:
+        item: dict = {"name": name, "lastModifiedDateTime": STAMP_AT, "eTag": self.etag}
+        if name == "docs":
+            item["folder"] = {"childCount": 1}
+            item["eTag"] = '"{D0C5},1"'
+        else:
+            item["file"] = {"mimeType": "text/markdown"}
+            item["size"] = len(self.data)
+        return item
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        assert request.headers["Authorization"] == f"Bearer {request.extensions['token']}"
+        raw = unquote(request.url.raw_path.decode().split("?", 1)[0])
+        if raw == "/v1.0/sites/contoso.sharepoint.com:/sites/hr":
+            return httpx.Response(200, json={"id": "site-hr"})
+        if raw == "/v1.0/sites/site-hr/drives":
+            return httpx.Response(200, json={"value": [{"id": "drive-hr", "name": "Documents"}]})
+        assert raw.startswith(f"{self.prefix}:/docs"), raw
+        rest = raw[len(f"{self.prefix}:/docs") :]
+        if rest == ":":
+            return httpx.Response(200, json=self._item("docs"))
+        if rest == ":/children":
+            return httpx.Response(200, json={"value": [self._item("policy.md")]})
+        if rest == "/policy.md:":
+            return httpx.Response(200, json=self._item("policy.md"))
+        assert rest == "/policy.md:/content", rest
+        if request.method == "GET":
+            return httpx.Response(200, content=self.data)
+        assert request.method == "PUT"
+        self.puts.append(request)
+        if self.refuse_put:
+            return httpx.Response(
+                403, json={"error": {"code": "accessDenied", "message": "Access denied"}}
+            )
+        if self.changed_at_put:
+            self.change(CHANGED)
+        if request.headers.get("If-Match") != self.etag:
+            return httpx.Response(412, json={"error": {"code": "preconditionFailed"}})
+        self.change(request.content)
+        return httpx.Response(200, json=self._item("policy.md"))
+
+
+STAMP_AT = "2026-12-19T10:00:00Z"
+GDRIVE_FOLDER = "application/vnd.google-apps.folder"
+
+
+class _GoogleDrive:
+    """A Drive folder as the Drive v3 API answers it: ``0AbCdEf`` holding ``docs`` holding
+    ``policy.md``, whose version and modifiedTime move at each change. Reads are signed with the
+    drive.readonly token, the edit check and the write with the drive token; ``can_edit`` is
+    Drive's capabilities.canEdit for the sign-in; ``changed_at_write`` stands for someone else's
+    change landing just before the save."""
+
+    def __init__(self) -> None:
+        self.data = POLICY.encode()
+        self.version = 7
+        self.can_edit = True
+        self.changed_at_write = False
+        self.updates: list[httpx.Request] = []
+
+    def change(self, data: bytes) -> None:
+        self.data = data
+        self.version += 1
+
+    def _meta(self, file_id: str) -> dict:
+        if file_id == "f-policy":
+            return {
+                "id": file_id,
+                "name": "policy.md",
+                "mimeType": "text/markdown",
+                "size": str(len(self.data)),
+                "modifiedTime": f"2026-12-19T10:00:{self.version:02d}Z",
+                "version": str(self.version),
+            }
+        name = {"0AbCdEf": "Shared", "f-docs": "docs"}[file_id]
+        return {
+            "id": file_id,
+            "name": name,
+            "mimeType": GDRIVE_FOLDER,
+            "modifiedTime": STAMP_AT,
+            "version": "1",
+        }
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        url = urlparse(str(request.url))
+        params = {k: v[0] for k, v in parse_qs(url.query).items()}
+        assert params.get("supportsAllDrives") == "true"
+        token = request.headers["Authorization"]
+        path = unquote(url.path)
+        if path == "/upload/drive/v3/files/f-policy":
+            assert (request.method, params["uploadType"]) == ("PATCH", "media")
+            assert token == "Bearer drive-write"
+            self.updates.append(request)
+            if not self.can_edit:
+                return httpx.Response(
+                    403, json={"error": {"code": 403, "message": "insufficientFilePermissions"}}
+                )
+            self.change(request.content)
+            return httpx.Response(200, json=self._meta("f-policy"))
+        assert request.method == "GET"
+        if path == "/drive/v3/files":
+            assert token == "Bearer drive-read"
+            parent = params["q"].split("'", 2)[1]
+            kids = {"0AbCdEf": ["f-docs"], "f-docs": ["f-policy"]}.get(parent, [])
+            if " and name = '" in params["q"]:
+                wanted = params["q"].split(" and name = '", 1)[1][:-1]
+                kids = [k for k in kids if self._meta(k)["name"] == wanted]
+            return httpx.Response(200, json={"files": [self._meta(k) for k in kids]})
+        file_id = path.removeprefix("/drive/v3/files/")
+        if params.get("alt") == "media":
+            assert token == "Bearer drive-read"
+            return httpx.Response(200, content=self.data)
+        if params["fields"] == "capabilities/canEdit":
+            assert token == "Bearer drive-write"
+            return httpx.Response(200, json={"capabilities": {"canEdit": self.can_edit}})
+        if params["fields"] == "version,modifiedTime":
+            assert token == "Bearer drive-write"
+            if self.changed_at_write:
+                self.change(CHANGED)
+            meta = self._meta(file_id)
+            return httpx.Response(
+                200, json={"version": meta["version"], "modifiedTime": meta["modifiedTime"]}
+            )
+        assert token == "Bearer drive-read"
+        return httpx.Response(200, json=self._meta(file_id))
+
+
+class _SignedGraph:
+    """Each request's expected bearer token, set as the Graph token the sign-in gives."""
+
+    def __init__(self, fake: _GraphDrive, token: str) -> None:
+        self.fake = fake
+        self.token = token
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        request.extensions["token"] = self.token
+        return self.fake(request)
+
+
+def _drive(monkeypatch, kind: str, *, writes: bool = True) -> Any:
+    """The drive ``kind`` answered by its fake, signed in through the real sign-in path: a Graph
+    app registration that Graph lets write (``writes``) or refuses each write (403), as it does
+    an app holding only Files.Read.All; a Google service account granted the drive scope
+    (``writes``) or refused it."""
+    import provisa.api_source.caller as caller
+    import provisa.api_source.oauth_grants as grants
+    from provisa.file_source import cloud_drive
+
+    real = cloud_drive.drive_storage_options
+    if kind == "gdrive":
+        fake: Any = _GoogleDrive()
+        transport: Any = fake
+
+        def sa_token(key: str, scopes: list[str]) -> str:
+            if scopes == [cloud_drive.DRIVE_READONLY_SCOPE]:
+                return "drive-read"
+            assert scopes == [cloud_drive.DRIVE_SCOPE]
+            if not writes:
+                raise grants.CredentialRefused(
+                    "The service account", "invalid_scope: the drive scope is not delegated"
+                )
+            return "drive-write"
+
+        monkeypatch.setattr(grants, "service_account_token", sa_token)
+        sign_in: dict[str, Any] = {
+            "password": '{"k": 1}',
+            "mapping": {"gdrive_auth": "service_account"},
+        }
+    else:
+        fake = _GraphDrive(kind)
+        fake.refuse_put = not writes
+        token = "graph-token"
+        transport = _SignedGraph(fake, token)
+        monkeypatch.setattr(caller, "_fetch_oauth2_token", lambda auth: token)
+        sign_in = {"database": "tenant", "username": "client", "password": "secret"}
+
+    def storage(source: Any) -> dict[str, Any]:
+        opts = real({**sign_in, "id": "drive", "path": source["path"]})
+        opts["client"] = httpx.Client(transport=httpx.MockTransport(transport))
+        return opts
+
+    monkeypatch.setattr(cloud_drive, "drive_storage_options", storage)
+    return fake
+
+
+def _written(fake: Any) -> list[httpx.Request]:
+    return fake.updates if isinstance(fake, _GoogleDrive) else fake.puts
+
+
+@pytest.mark.parametrize("kind", list(DRIVE_ROOTS))
+async def test_a_markdown_file_on_a_drive_whose_sign_in_writes_is_edited_and_written_back(
+    api, monkeypatch, kind
+):
+    fake = _drive(monkeypatch, kind)
+    [doc] = (await _crawled(api, DRIVE_ROOTS[kind])).values()
+
+    detail = await router.get_document(doc["id"], _request())
+    assert (detail["editable"], detail["read_only_reason"]) == (True, None)
+    opened = await router.open_markdown(doc["id"], _request())
+    assert (opened["editable"], opened["markdown"]) == (True, POLICY)
+    saved = await router.edit_markdown(
+        doc["id"], {"markdown": EDITED, "stamp": opened["stamp"]}, _request()
+    )
+
+    assert fake.data == EDITED.encode()
+    [write] = _written(fake)
+    if kind != "gdrive":
+        assert write.headers["If-Match"] == '"{4F1A},1"'  # the eTag the editor opened
+    assert saved["stamp"] != opened["stamp"]
+    assert await _sections(doc["id"]) == ["Client policy", "Settlement"]
+    await _run_jobs(api)
+    assert api.found == [(doc["id"], "steward", "alice")]
+
+
+async def test_a_file_on_a_drive_whose_sign_in_only_reads_stays_read_only_and_says_why(
+    api, monkeypatch
+):
+    kind = "gdrive"
+    fake = _drive(monkeypatch, kind, writes=False)
+    [doc] = (await _crawled(api, DRIVE_ROOTS[kind])).values()
+
+    detail = await router.get_document(doc["id"], _request())
+    assert detail["editable"] is False
+    assert f"{kind}://" in detail["read_only_reason"]
+    assert "read-only sign-in" in detail["read_only_reason"]
+    opened = await router.open_markdown(doc["id"], _request())
+    assert (opened["editable"], opened["reason"]) == (False, detail["read_only_reason"])
+    with pytest.raises(ApiError) as refused:
+        await router.edit_markdown(doc["id"], {"markdown": EDITED, "stamp": "x"}, _request())
+
+    assert refused.value.code == "reference_library.read_only"
+    assert _written(fake) == [] and fake.data == POLICY.encode()
+
+
+@pytest.mark.parametrize("kind", list(DRIVE_ROOTS))
+async def test_a_file_changed_on_its_drive_since_it_was_opened_is_not_overwritten(
+    api, monkeypatch, kind
+):
+    fake = _drive(monkeypatch, kind)
+    [doc] = (await _crawled(api, DRIVE_ROOTS[kind])).values()
+    opened = await router.open_markdown(doc["id"], _request())
+    fake.change(CHANGED)
+
+    with pytest.raises(ApiError) as refused:
+        await router.edit_markdown(
+            doc["id"], {"markdown": EDITED, "stamp": opened["stamp"]}, _request()
+        )
+
+    assert refused.value.code == "reference_library.source_changed"
+    assert _written(fake) == [] and fake.data == CHANGED
+    assert await _sections(doc["id"]) == ["Client policy"]
+
+
+@pytest.mark.parametrize("kind", list(DRIVE_ROOTS))
+async def test_a_file_changed_on_its_drive_as_it_is_saved_is_not_overwritten(
+    api, monkeypatch, kind
+):
+    """The change lands after the save compared the stamp: Graph refuses the If-Match, and the
+    Drive file's version is checked again just before files.update."""
+    fake = _drive(monkeypatch, kind)
+    [doc] = (await _crawled(api, DRIVE_ROOTS[kind])).values()
+    opened = await router.open_markdown(doc["id"], _request())
+    if kind == "gdrive":
+        fake.changed_at_write = True
+    else:
+        fake.changed_at_put = True
+
+    with pytest.raises(ApiError) as refused:
+        await router.edit_markdown(
+            doc["id"], {"markdown": EDITED, "stamp": opened["stamp"]}, _request()
+        )
+
+    assert refused.value.code == "reference_library.source_changed"
+    assert fake.data == CHANGED
+    assert await _sections(doc["id"]) == ["Client policy"]
+
+
+async def test_a_drive_folder_shared_with_the_sign_in_for_reading_only_stays_read_only(
+    api, monkeypatch
+):
+    fake = _drive(monkeypatch, "gdrive")
+    fake.can_edit = False
+    [doc] = (await _crawled(api, DRIVE_ROOTS["gdrive"])).values()
+
+    detail = await router.get_document(doc["id"], _request())
+
+    assert detail["editable"] is False
+    assert "shared with it for reading only" in detail["read_only_reason"]
+    assert fake.updates == []
+
+
+@pytest.mark.parametrize("kind", ["onedrive", "sharepoint"])
+async def test_a_write_graph_refuses_the_app_leaves_the_document_as_it_was(api, monkeypatch, kind):
+    """An app holding only Files.Read.All, or a Sites.Selected grant of reading: Graph says so only
+    by refusing the write, so the save says why and writes nothing."""
+    fake = _drive(monkeypatch, kind, writes=False)
+    [doc] = (await _crawled(api, DRIVE_ROOTS[kind])).values()
+    opened = await router.open_markdown(doc["id"], _request())
+
+    with pytest.raises(ApiError) as refused:
+        await router.edit_markdown(
+            doc["id"], {"markdown": EDITED, "stamp": opened["stamp"]}, _request()
+        )
+
+    assert refused.value.code == "reference_library.read_only"
+    assert f"{kind}:// refused writing" in str(refused.value.detail)
+    assert "Access denied" in str(refused.value.detail)
+    assert fake.data == POLICY.encode()
+    assert await _sections(doc["id"]) == ["Client policy"]
 
 
 # -- what is never written back ---------------------------------------------------------------
