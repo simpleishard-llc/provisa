@@ -169,6 +169,11 @@ def test_starthere_ships_the_pet_store_documents_cited_by_its_terms():
     assert not [m for m in missing if "document" in m], missing
 
 
+def test_starthere_has_all_its_context():
+    # REQ-1858 (amended 848209ad4f): the adoption_rate metric names the adoption rate term.
+    assert check_demo.context_missing(_NAMED / "starthere") == []
+
+
 def test_a_demo_shipping_documents_needs_the_release_that_reads_them(tmp_path):
     home = _demo(tmp_path / "harbor", {"domains": [{"id": "harbor"}]}, _MANIFEST)
     assert check_demo.needed_release(home) == "0.1.0a520"

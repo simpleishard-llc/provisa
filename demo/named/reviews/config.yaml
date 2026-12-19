@@ -83,6 +83,7 @@ tables:
   domain_id: store
   schema: catalog${env:REVIEWS_MONGO_NS}
   table: products
+  class_term: product
   description: What the shop sells, one MongoDB document a product
   columns:
   - {name: product_id, data_type: integer, path: _id, is_primary_key: true, description: The product's id, visible_to: [data_steward, store_analyst]}
@@ -114,6 +115,7 @@ tables:
   schema: default
   # The index, by its name where it is loaded; queried by the name the demo gives it.
   table: reviews${env:REVIEWS_ES_NS}
+  class_term: review
   alias: reviews
   description: Every review a customer wrote, one Elasticsearch document a review
   # GraphQL's Aggregate and GroupBy fields, which the example queries (queries/) use.
@@ -147,6 +149,7 @@ tables:
   domain_id: store
   schema: neo4j
   table: customers
+  class_term: customer
   description: The shop's customers, one (:Customer) node each
   query_template: >-
     MATCH (c:Customer)
@@ -195,3 +198,50 @@ relationships:
 - {id: purchase-of-product, relation_kind: related, alias: PURCHASE_OF, cardinality: many-to-one, source_table_id: purchases, source_column: product_id, target_table_id: products, target_column: product_id}
 - {id: together-with-product, relation_kind: related, alias: BOUGHT_WITH, graphql_alias: product, cardinality: many-to-one, source_table_id: bought_together, source_column: product_id, target_table_id: products, target_column: product_id}
 - {id: together-also-bought, relation_kind: related, alias: ALSO_BOUGHT, graphql_alias: alsoBought, cardinality: many-to-one, source_table_id: bought_together, source_column: also_bought_id, target_table_id: products, target_column: product_id}
+# REQ-1858 (amended 2026-12-18): a small example of each Context page for a live demo. The terms
+# the review moderation policy (documents/) defines; the product is an entity, grounded on the
+# catalog's product names.
+glossary_terms:
+- name: product
+  approve: true
+  definition: Something the shop sells, known by its name in the catalog.
+  domains: [store]
+  entity:
+    groundings:
+    - {table: products, column: name, role: name}
+    canonical:
+    - {table: products, column: name}
+- name: review
+  approve: true
+  definition: What a customer wrote about a product they bought, with a title and a star rating.
+  domains: [store]
+- name: star rating
+  approve: true
+  definition: The stars a customer gives a product in a review, from 1 (poor) to 5 (excellent).
+  calculation_method: The average of the stars given in the reviews counted.
+  domains: [store]
+# Two metrics on the reviews: how many there are, and the stars they give.
+metrics:
+- name: review_count
+  expression: COUNT(reviews.review_id)
+  datatype: bigint
+  description: How many reviews customers wrote
+  term: review
+  visible_to: [data_steward, store_analyst]
+- name: average_rating
+  expression: AVG(reviews.rating)
+  datatype: double
+  description: The average star rating the reviews give, 1 to 5
+  term: star rating
+  visible_to: [data_steward, store_analyst]
+# The tags the review moderation policy cites (documents/documents.yaml).
+tag_assignments:
+- tag_id: pii
+  object_type: column
+  table_ref: purchases.neo4j.customers
+  column_name: name
+  reason: A customer's name identifies the person; the moderation policy never shows it beside a
+    review.
+- {tag_id: defined, object_type: term, term: product}
+- {tag_id: defined, object_type: term, term: review}
+- {tag_id: defined, object_type: term, term: star rating}

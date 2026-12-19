@@ -96,6 +96,19 @@ async def plane(monkeypatch, control_plane):
     return db
 
 
+def demo_environment(config: Path) -> dict[str, str]:
+    """The variables ``config`` (a config.yaml) reads that a test load is not otherwise given, as
+    check_demo.py's config check gives them (provisa.core.demo_config_check.check_config): its
+    stores' data names (store_namespaces), and each region store's address that only a regions
+    node holds as one that cannot resolve -- nothing connects while the config loads."""
+    from provisa.core.demo_bundles import store_namespaces
+    from provisa.core.demo_config_check import _region_store_addresses
+
+    values = store_namespaces(config.parent)
+    values.update(_region_store_addresses(yaml.safe_load(config.read_text()) or {}))
+    return values
+
+
 async def _keyed_tables(conn) -> dict[str, tuple[int | None, bool]]:
     """Each keyed table, by its business name, with its Class term and whether sync derived it."""
     rows = (
@@ -120,9 +133,7 @@ async def _keyed_tables(conn) -> dict[str, tuple[int | None, bool]]:
 @pytest.mark.parametrize("path", _CONFIGS)
 async def test_a_demo_load_grounds_the_class_of_every_keyed_table(plane, monkeypatch, path):
     config = _REPO / path
-    from provisa.core.demo_bundles import store_namespaces
-
-    for name, value in store_namespaces(config.parent).items():
+    for name, value in demo_environment(config).items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PROVISA_NAMED_DEMO_DIR", str(config.parent))
     raw = yaml.safe_load(config.read_text())

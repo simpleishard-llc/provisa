@@ -1,0 +1,14 @@
+# The worldcup demo's reference library (REQ-1858): a note on the tournament's format and how its
+# results are recorded, loaded when the demo starts and when its template is prepared
+# (provisa/api/demo_context.py). `terms` are the glossary terms that cite it, and `tags` the tag
+# assignments that do, each with the section cited.
+documents:
+- file: tournament-format-note.md
+  domains: [worldcup]
+  terms:
+    national team: Countries
+    goals per match: Goals per Match
+    title: Titles
+  tags:
+  - {tag: identifier, table: finals, column: year, section: Titles}
+  - {tag: natural_language, table: matches, column: win_conditions, section: Matches}

@@ -1,0 +1,15 @@
+# The provisioning demo's reference library (REQ-1858): the service levels the platform team keeps
+# when it provisions the order margins dataset, loaded when the demo starts and when its template is
+# prepared (provisa/api/demo_context.py). `terms` are the glossary terms that cite it, and `tags`
+# the tag assignments that do, each with the section cited.
+documents:
+- file: dataset-provisioning-sla.md
+  domains: [provisioning]
+  terms:
+    product: Products
+    provisioning: Notices and Pulls
+    load window: Load Window
+    margin: Margin
+  tags:
+  - {tag: identifier, table: products, column: name, section: Products}
+  - {tag: natural_language, table: pulls, column: refused, section: Load Window}

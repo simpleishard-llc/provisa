@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# The dataroom demo's reference library (REQ-1858): the seller's data room disclosure rules, loaded
+# when the demo starts and when its template is prepared (provisa/api/demo_context.py). `terms` are
+# the glossary terms that cite it and `tags` the column tag assignments (config.yaml
+# tag_assignments) that do, each with the section cited.
+documents:
+- file: disclosure-rules.md
+  domains: [dataroom]
+  terms:
+    customer: Customer Identity
+    order: Orders and Invoices
+    invoice: Orders and Invoices
+  tags:
+  - {tag: pii, table: customers, column: name, section: Customer Identity}
+  - {tag: pii, table: customers, column: email, section: Masked Samples}
+  - {tag: pii, table: customers, column: phone, section: Masked Samples}

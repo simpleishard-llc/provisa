@@ -31,7 +31,7 @@ sys.path.insert(0, str(BENCH / "setup-effort"))
 
 import setup_effort as se  # noqa: E402
 
-REPORT = BENCH / "results" / "setup-effort-2026-12-11.md"
+REPORT = BENCH / "results" / "setup-effort-2026-12-18.md"
 MANIFESTS = {p: se.load_manifest(p) for p in se.PRODUCTS}
 UI_MANIFESTS = {p: se.load_manifest(p) for p in se.UI_PATHS}
 
@@ -61,7 +61,7 @@ def test_the_ui_path_is_counted_by_input_and_page_beside_hasuras_console() -> No
     assert hasura.pages is None  # its pages were not measured
     [ui] = UI_MANIFESTS.values()
     assert ui.spelling == "provisa"  # it serves the API the config-file path serves
-    assert ui.root_prefix == "t__"  # under the install config's domain prefix
+    assert ui.root_prefix == ""  # a fresh install has domains off: no domain prefix
     assert all(m.root_prefix == "" for m in MANIFESTS.values())
     tally = se.tally(ui)
     assert tally.clicks + tally.typed + tally.picks == tally.console_actions > 0
@@ -160,6 +160,49 @@ def test_provisa_yaml_loads_through_the_servers_loader(monkeypatch: pytest.Monke
     [rule] = config.rls_rules
     assert (rule.role_id, rule.filter) == (se.RESTRICTED_ROLE, "payment_type = 1")
     assert config.sources[0].port == 5432
+
+
+def test_provisa_yaml_writes_nothing_the_server_already_assumes() -> None:
+    """The config path counts the least a new user writes: no line states what the server does
+    without it. An unsecured server takes X-Provisa-Role at face value, so no auth section; a
+    registered table serves aggregates by default (REQ-2400); and no key of a source, table,
+    column, relationship, role or row rule restates its field's default."""
+    from provisa.core.models import RLSRule, Relationship, Role, Source, Table
+    from provisa.core.models import Column as ConfigColumn
+
+    raw = yaml.safe_load((MANIFESTS["provisa"].directory / "provisa.yaml").read_text())
+    assert "auth" not in raw, "an unsecured server needs no auth section"
+
+    def restated(model: type, entry: dict, where: str) -> list[str]:
+        out = []
+        for key, value in entry.items():
+            field = next(
+                (
+                    f
+                    for name, f in model.model_fields.items()
+                    if key == name or key in getattr(f.validation_alias, "choices", ())
+                ),
+                None,
+            )
+            assert field is not None, f"{where}: {key!r} is not a field of {model.__name__}"
+            if not field.is_required() and field.get_default(call_default_factory=True) == value:
+                out.append(f"{where}.{key}")
+        return out
+
+    found = []
+    for kind, model in (
+        ("sources", Source),
+        ("roles", Role),
+        ("relationships", Relationship),
+        ("rls_rules", RLSRule),
+    ):
+        for i, entry in enumerate(raw.get(kind) or []):
+            found += restated(model, entry, f"{kind}[{i}]")
+    for i, table in enumerate(raw["tables"]):
+        found += restated(Table, {k: v for k, v in table.items() if k != "columns"}, f"tables[{i}]")
+        for j, col in enumerate(table["columns"]):
+            found += restated(ConfigColumn, col, f"tables[{i}].columns[{j}]")
+    assert found == [], f"lines that restate a default: {found}"
 
 
 def test_every_product_spells_every_form_with_only_the_probe_variables() -> None:
