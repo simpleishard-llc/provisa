@@ -48191,7 +48191,7 @@
     with the attributes the model actually carries (provisaUri, governance document, modeling role), and
     publishes entities under them. Typedefs are registered idempotently before entities, exactly like
     classification defs. Atlan caveat: its layered type system gives custom types reduced native UI treatment,
-    so the Atlan adapter may keep the mapped built-in types while plain Apache Atlas gets the native ones. That is a per-provider mapping decision, not a shared constraint.'
+    so the Atlan adapter may keep the mapped built-in types while plain Apache Atlas gets the native ones. That is a per-provider mapping decision, not a shared constraint. (Amended 2026-12-19, maintainer, A METRIC GROUNDS ITS TERM:) A term that a metric names as the term it measures (REQ-2243) is grounded through that metric when the metric''s expression reads at least one registered table that resolves (the reference extraction the metrics block uses, metric_reference_tables); the metric''s inputs are the path to data. A retired or unresolvable metric grounds nothing, and removing the metric''s term, or the metric, withdraws that grounding like any other edge. The admission rule (live_term_ids) counts it, the term panel names the metric as the grounding, and grounding drift and Context Health count it like a column binding. Like a command (REQ-2178), a metric that reads no resolvable table does not ground.'
   use_case: Catalog readers see what a source actually is (API, GraphQL, warehouse) instead of every source
     masquerading as an RDBMS; Provisa attributes become typed fields of their own that Atlas can search and facet on, rather than opaque strings on borrowed types.
   relates_to:
