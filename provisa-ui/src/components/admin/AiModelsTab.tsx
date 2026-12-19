@@ -45,7 +45,7 @@ import {
 } from "../../api/aiModels";
 import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";
 import { ListTable, ListRow } from "../list/ListTable";
-import { FieldGroup, FormField, FormFooter, FormLayout } from "../form/FormLayout";
+import { FieldGroup, FormChecks, FormField, FormFooter, FormLayout } from "../form/FormLayout";
 
 // REQ-464, REQ-419, REQ-500, REQ-370, REQ-1790: configure per-operation AI model assignments, the
 // embedding-model registry, custom AI endpoints (openai/anthropic style), and the NL rate limit.
@@ -624,19 +624,21 @@ export function AiModelsTab() {
                   )}
                   {k === "library_pdf_structure" && (
                     // REQ-2389: the org setting that lets this model read unstructured PDFs.
-                    <FormField size="long" hint={t("aiModelsTab.libraryPdfStructureHint")}>
-                      <Checkbox
-                        label={t("aiModelsTab.libraryPdfStructureLabel")}
-                        data-testid="ai-models-library-pdf-structure"
-                        checked={s.library.pdf_structure_by_model}
-                        onChange={(e) =>
-                          setS({
-                            ...s,
-                            library: { pdf_structure_by_model: e.currentTarget.checked },
-                          })
-                        }
-                      />
-                    </FormField>
+                    <FormChecks>
+                      <FormField size="long" help={t("aiModelsTab.libraryPdfStructureHint")}>
+                        <Checkbox
+                          label={t("aiModelsTab.libraryPdfStructureLabel")}
+                          data-testid="ai-models-library-pdf-structure"
+                          checked={s.library.pdf_structure_by_model}
+                          onChange={(e) =>
+                            setS({
+                              ...s,
+                              library: { pdf_structure_by_model: e.currentTarget.checked },
+                            })
+                          }
+                        />
+                      </FormField>
+                    </FormChecks>
                   )}
                 </FormLayout>
               </Stack>

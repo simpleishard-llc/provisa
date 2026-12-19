@@ -39,7 +39,11 @@ const BY_MODEL: LibraryReading = {
 };
 
 describe("a PDF's reading", () => {
-  beforeEach(() => api.correctReadingProfile.mockReset());
+  // A function a beforeEach returns is run as its teardown: mockReset returns the mock, so the
+  // reset is a statement, not the hook's value.
+  beforeEach(() => {
+    api.correctReadingProfile.mockReset();
+  });
 
   it("says what decided its structure, who decided its profile, and the profile", () => {
     render(<ReadingSummary reading={BY_MODEL} />);

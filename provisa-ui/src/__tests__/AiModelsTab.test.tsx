@@ -436,7 +436,8 @@ describe("AiModelsTab", () => {
     );
     render(<AiModelsTab />);
 
-    await waitFor(() => expect(screen.getAllByText(/set an API key for anthropic/).length).toBe(7));
+    // One note under each of the eight tasks' model fields (REQ-2389 added reading PDFs).
+    await waitFor(() => expect(screen.getAllByText(/set an API key for anthropic/).length).toBe(8));
     fireEvent.change(screen.getByTestId("ai-model-sql_generation"), {
       target: { value: "some-custom-model" },
     });

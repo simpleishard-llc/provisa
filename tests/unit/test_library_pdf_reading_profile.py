@@ -37,16 +37,18 @@ HEADING = 10.6
 
 def _page(first: str, second: str) -> list[Text]:
     """A page of two sections whose headings are set a little larger than the body text, too
-    little for the rules to tell, and stand close above their paragraphs."""
+    little for the rules to tell, and stand close above their paragraphs. Each paragraph names
+    its section, so no line repeats from page to page as a running header would."""
+    a, b = first.lower(), second.lower()
     return [
         Text(first, 740, HEADING),
-        Text("The firm keeps a record of every client it serves and reviews", 727),
-        Text("each record once a year against the policy set by the board", 714),
-        Text("and keeps the review with the record for the auditors to see.", 701),
+        Text(f"The firm keeps its {a} for every client it serves and reviews", 727),
+        Text(f"the {a} once a year against the policy the board has set", 714),
+        Text(f"and keeps each review of the {a} for the auditors to see.", 701),
         Text(second, 677, HEADING),
-        Text("Records are kept for seven years after the account closes and are", 664),
-        Text("then archived in cold storage under the control of the records team", 651),
-        Text("who answer for every request to read or destroy one of them.", 638),
+        Text(f"The {b} are kept for seven years after the account closes and", 664),
+        Text(f"then the {b} move to cold storage under the records team", 651),
+        Text(f"who answer for every request to read or destroy the {b}.", 638),
     ]
 
 
@@ -377,3 +379,69 @@ async def test_a_correction_that_does_not_fit_or_of_a_structured_pdf_is_refused(
     async with db.acquire() as conn:
         with pytest.raises(library.LibraryRefused, match="found no structure in"):
             await library.correct_reading(conn, other, PROFILE, None)
+
+
+# -- the API: the detail panel's reading, and a steward's correction --------------------------------
+
+
+@pytest.fixture
+def api(db, monkeypatch):
+    from provisa.api.admin import reference_library_router as router
+
+    monkeypatch.setattr(router, "_pool", lambda: db)
+    monkeypatch.setattr(router, "_guard", lambda request: "default")
+    monkeypatch.setattr(router, "_read_scope", lambda request: None)
+    monkeypatch.setattr(router, "_require_writes", lambda request, domains: None)
+
+    async def no_refresh(document_id, before):
+        return None
+
+    monkeypatch.setattr(router.domain_tables, "refresh_document", no_refresh)
+    return router
+
+
+def _request() -> Any:
+    return types.SimpleNamespace(
+        state=types.SimpleNamespace(
+            identity=types.SimpleNamespace(user_id="alice", roles=[], acting_roles=[]),
+            active_org_id="default",
+        )
+    )
+
+
+async def test_the_detail_panel_says_how_a_pdfs_structure_was_read(db, model, api):
+    document_id = await _add(db, UNSTRUCTURED)
+    markdown = await _add(db, b"# Policy\n\nClient records are kept.\n", "policy.md")
+
+    shown = await api.get_document(document_id, _request())
+    assert shown["reading"] == {
+        "structure": "profile",
+        "profile": {
+            "source": "model",
+            "profile": {"contents": None, "index": None, "levels": [{"size": HEADING}]},
+            "model": "fake:reader",
+            "refused": None,
+        },
+        "correctable": True,
+    }
+    assert (await api.get_document(markdown, _request()))["reading"] is None
+
+
+async def test_a_steward_corrects_the_profile_through_the_api(db, model, api):
+    from provisa.api.errors import ApiError
+
+    document_id = await _add(db, UNSTRUCTURED)
+    corrected = {"contents": None, "index": None, "levels": [{"size": HEADING, "bold": False}]}
+    answer = await api.correct_reading_profile(document_id, {"profile": corrected}, _request())
+    assert answer["reading"]["profile"]["source"] == "steward"
+    assert answer["reading"]["profile"]["by"] == "alice"
+    shown = await api.get_document(document_id, _request())
+    assert shown["reading"]["profile"]["profile"]["levels"] == [{"size": HEADING, "bold": False}]
+    assert [p["section"] for p in shown["passage_list"]][0] == "Client records"
+
+    with pytest.raises(ApiError) as refused:
+        await api.correct_reading_profile(
+            document_id, {"profile": {"levels": [{"size": 30}]}}, _request()
+        )
+    assert refused.value.status_code == 400
+    assert "does not fit the document" in str(refused.value.detail)
