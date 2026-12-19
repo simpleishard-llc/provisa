@@ -560,7 +560,11 @@ def test_the_buffered_answer_is_checked_before_its_audit_row_is_written():
 
     chokepoint = inspect.getsource(_pipeline._execute_plan_in_org)
     assert chokepoint.index("_warn_if_cut(") < chokepoint.index("finalize_audit(plan, 200")
-    assert "_enforced_with_limit_outcome(" in inspect.getsource(_pipeline.finalize_audit)
+    # Both finalizations (finalize_audit, and a streamed read's finalize_deferred_read) record the
+    # outcome _audit_outcome gives.
+    assert "_enforced_with_limit_outcome(" in inspect.getsource(_pipeline._audit_outcome)
+    assert "_audit_outcome(" in inspect.getsource(_pipeline.finalize_audit)
+    assert "_audit_outcome(" in inspect.getsource(_pipeline.finalize_deferred_read)
 
 
 def test_a_streams_audit_row_holds_what_its_drain_found(monkeypatch):

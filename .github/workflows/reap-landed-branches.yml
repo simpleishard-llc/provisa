@@ -25,9 +25,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      # The run's own commit (main's tip on a push or the schedule). fetch-depth 0 also fetches
+      # every remote branch, origin/main included, which the reaper's ancestry checks read.
       - uses: actions/checkout@v4
         with:
-          ref: main
           fetch-depth: 0
       - name: Delete landed branches
         run: python3 scripts/ci/reap_landed_branches.py --delete

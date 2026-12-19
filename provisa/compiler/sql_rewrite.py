@@ -49,6 +49,22 @@ def split_sql_statements(sql: str) -> list[str]:
     tokens, not re-rendered), so COPY/CTAS regex matching and governance see EXACTLY what executes —
     closing the parser-differential where the batch was tokenized one way for governance and another
     at execution. A segment holding no token but comments (a trailing ``;``, ``-- ping``) is dropped."""
+    # REQ-2403: a client repeats its statements, and every execution splits its text first.
+    if len(sql) <= _SPLIT_KEPT_LEN:
+        return list(_split_kept(sql))
+    return list(_split(sql))
+
+
+# The longest text whose split is kept: a client's own statements, not a bulk payload's.
+_SPLIT_KEPT_LEN = 16384
+
+
+@functools.lru_cache(maxsize=1024)
+def _split_kept(sql: str) -> tuple[str, ...]:
+    return _split(sql)
+
+
+def _split(sql: str) -> tuple[str, ...]:
     tokens = sqlglot.tokenize(sql, read="postgres")
     stmts: list[str] = []
     start = 0
@@ -63,7 +79,7 @@ def split_sql_statements(sql: str) -> list[str]:
             held = True
     if held:
         stmts.append(sql[start:].strip())
-    return stmts
+    return tuple(stmts)
 
 
 def holds_no_statement(sql: str) -> bool:

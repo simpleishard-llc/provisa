@@ -230,7 +230,7 @@ def opening(tier, monkeypatch):
     monkeypatch.setattr(redis_location, "redis_url", lambda: "redis://unused:6379/0")
     monkeypatch.setattr(demo_templates, "template_seed", lambda _org: SimpleNamespace())
     monkeypatch.setattr(demo_sandbox, "carry_landed_data", _nothing)
-    monkeypatch.setattr(demo_replicas, "bitemporal_view_tables", lambda _seed: [])
+    monkeypatch.setattr(demo_replicas, "bitemporal_view_builds", lambda _seed: {})
     monkeypatch.setattr(demo_replicas, "built_view_tables", lambda _seed: {})
 
     async def _no_library_tables(_template_org):
