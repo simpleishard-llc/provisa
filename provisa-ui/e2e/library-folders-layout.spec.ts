@@ -12,6 +12,8 @@
 // above the documents, a folder's panel with its last scan and the files it did not read, and the add
 // form's folder and repository fields, with nothing pushing the page wider than the window. The
 // library's answers are stubbed: a scanned folder, a repository being scanned and a file of the folder.
+// The stubs use pet-store, a domain of the e2e org: the Documents page (a Context page, REQ-2277)
+// shows only the documents of the org's own non-system domains.
 
 import { test, expect, type Page } from "./coverage";
 
@@ -23,7 +25,7 @@ const COLLECTION = {
   token: null,
   glob: "**/*",
   exclude_dirs: [".git", "node_modules", "__pycache__", ".venv", "venv"],
-  domains: ["sales"],
+  domains: ["pet-store"],
   last_commit: null,
   added_by: "ada",
   added_at: "2026-12-10T09:00:00Z",
@@ -95,7 +97,7 @@ const MEMBER = {
   index_done: null,
   index_total: null,
   terms_note: null,
-  domains: ["sales"],
+  domains: ["pet-store"],
   passages: 3,
   added_by: "ada",
   added_at: "2026-12-10T09:00:00Z",
@@ -115,7 +117,7 @@ async function stubLibrary(page: Page): Promise<void> {
     const url = new URL(route.request().url());
     const path = url.pathname.replace(/^.*\/admin\/reference-library/, "");
     if (path === "/writable-domains")
-      return route.fulfill(json({ domains: ["sales"], whole_org: true }));
+      return route.fulfill(json({ domains: ["pet-store"], whole_org: true }));
     if (path === "/reviews-due") return route.fulfill(json({ documents: [] }));
     if (path === "/documents") return route.fulfill(json({ documents: [MEMBER] }));
     if (path === "/collections")
@@ -183,10 +185,17 @@ for (const width of [1280, 1900]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/context/documents");
     await page.getByTestId("reflib-add").click({ timeout: 90_000 });
-    await page.getByTestId("reflib-add-mode").getByText("Folder", { exact: true }).click();
-    await expect(page.getByTestId("reflib-add-source")).toBeVisible();
+    await page.getByTestId("reflib-add-mode").getByText("Crawler", { exact: true }).click();
+    await expect(page.getByTestId("reflib-add-uri")).toBeVisible();
     await expect(page.getByTestId("reflib-add-exclude")).toBeVisible();
     await testInfo.attach(`library-add-folder-${width}.png`, {
+      body: await page.screenshot(),
+      contentType: "image/png",
+    });
+    await noWiderThanTheWindow(page);
+    await page.getByTestId("reflib-add-use-connection").check();
+    await expect(page.getByTestId("reflib-add-source")).toBeVisible();
+    await testInfo.attach(`library-add-folder-connection-${width}.png`, {
       body: await page.screenshot(),
       contentType: "image/png",
     });
