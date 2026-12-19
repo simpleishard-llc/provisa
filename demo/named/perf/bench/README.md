@@ -127,6 +127,21 @@ demo/named/perf/bench/timing.sh --ref SHA --stages raw-sources --targets 'pg-eng
 
 The raw side sends what the database logged while Provisa answered: MySQL's general log, SQL Server's Extended Events (`rpc_completed`, `sql_batch_completed`), Oracle's unified audit trail (each bind's type from `V$SQL_BIND_METADATA`), and the engine's PostgreSQL statement log. On the sources it runs through `source_client.py`, which uses the same driver Provisa uses for that source, one process a client, on the harness's cores. On the engine it runs through pgbench, in the protocol the engine was sent. Every statement the engine was sent for a request is sent again, the cursor's fetches and the pool's reset included, and the answer is the rows of every fetch. `--targets` runs only the targets named. `raw_sources.py tables DIR/TARGET/raw.json` prints a target's tables; it also reads the `raw.json.xz` a results page keeps. SQL Server's and Oracle's licences restrict publishing benchmark results, so their figures stay internal.
 
+### Routing: the source, Trino and Provisa on the same data
+
+```bash
+PYTHONPATH=.:demo/named/perf/bench .venv/bin/python demo/named/perf/bench/routing_bench.py run --out ~/out/routing --scale 1
+.venv/bin/python demo/named/perf/bench/routing_bench.py tables ~/out/routing/routing-sf1.json --chart chart.json
+```
+
+`routing_bench.py` asks what Provisa adds on each route a query takes. It reuses `engine_bench.py`'s stack with Trino as the only engine, and TPC-H split across two live PostgreSQL databases.
+
+Each query goes to up to three places. The floor sends it straight to its source. The Trino side sends it straight to Trino, which reads the sources through the catalogs Provisa made. The Provisa side sends it to Provisa on the Trino engine over pgwire.
+
+Single-source queries go straight to their source through Provisa, so Provisa's added time is Provisa less the source. Cross-source joins are federated, so it is Provisa less Trino. A third group joins a fact table in one source with nation and region in the other. It runs once with those two tables `hot: false` and once with them `hot: true`. With hot tables on, Provisa writes their rows into the query as literal values and sends it straight to the fact table's source. The floor for that case is the statement Provisa sends. Provisa's EXPLAIN shows that statement, and the floor runs it on the source.
+
+Provisa's route for each query comes from `POST /data/explain`. The run checks it against the statements Trino and each source ran while Provisa answered. Every step also records the CPU each part used. Clients are processes with one connection each, at 1 and 8 clients over 3 rounds, and each client sends at least 3 timed requests however slow the query.
+
 ## Sanity and chaos
 
 `bench_sanity.py` flags cells that moved 2x or more against the last run on the same VM, and relationships that went the wrong way within a run. `harness_trial.py` writes its report as `<engine>-sanity.json`. A flag needs an explanation and fails nothing by itself.

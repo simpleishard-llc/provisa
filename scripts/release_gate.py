@@ -18,8 +18,9 @@ whatever event started it, decides first; when it is not green (failed, cancelle
 run), a green run of the workflow on any ref at a commit with this commit's git tree counts, this
 commit's own included, so a later run of unchanged code that the gate itself refused (a publishing
 run) never takes a green one away and unchanged code is never rebuilt to satisfy the gate. A
-workflow with neither takes a green run of it at an ancestor commit A, when every commit in A..this
-commit is one of (REQ-1989, amended 2026-11-27: a documentation-only change needs no retest, a fix
+workflow with neither takes a green run of it on any ref (REQ-1989, amended 2026-12-18: a fix
+branch whose commit the release merged included) at an ancestor commit A, when every commit in
+A..this commit is one of (REQ-1989, amended 2026-11-27: a documentation-only change needs no retest, a fix
 runs only its own targeted tests):
 
 - documentation only (docs/**, *.md, mkdocs.yml, and the release notes the UI bundles,
@@ -34,7 +35,8 @@ Anything else leaves the workflow not green. The run proves the commit, not the 
 (REQ-1989, amended 2026-12-09): a release branch started from another release branch's commit
 inherits its proof, so an ancestor's run is looked for on this branch, on every other ``release/*``
 branch of the origin and on the version's tag (amended 2026-12-17: the release build runs there),
-never on any other ref. Of the runs at a proper ancestor, the one at the nearest ancestor (fewest
+and on any other ref (amended 2026-12-18: a fix branch's run at a commit the release merged is at
+a commit of this release). Of the runs at a proper ancestor, the one at the nearest ancestor (fewest
 commits to this one) is judged. Each accepted run is named in ``--out`` with its
 branch, its commit and why every later commit is covered; the cut appends that file to the
 release's notes.
@@ -362,8 +364,10 @@ def ancestor_run(
     """A green run of ``workflow`` that proves ``sha``, with each later commit's reason; or None
     and why not. A run on any ref at a commit with ``sha``'s git tree is the same code and is taken
     first (REQ-1989, amended 2026-12-17). Otherwise the run at the nearest proper ancestor of
-    ``sha`` on ``branch``, another release branch or the version's ``tag``, whose later commits all
-    need no rerun. On a tie the cut branch's own, then the newest, run is taken."""
+    ``sha``, on any ref (``branch``, another release branch, the version's ``tag``, or a fix
+    branch whose commit the release merged), whose later commits all need no rerun: a commit in
+    ``sha``'s history is this release's code wherever its run was started (REQ-1989, amended
+    2026-12-18). On a tie the cut branch's own, then the newest, run is taken."""
     sources: list[str | None] = [
         branch,
         *(b for b in release_branches(repo) if b != branch),
@@ -388,13 +392,14 @@ def ancestor_run(
                 else:
                     distances[base] = int(_git(repo, "rev-list", "--count", f"{base}..{sha}"))
             distance = distances[base]
-            # Another ref's run proves the same code only: its ancestors are not this release's.
-            if distance is None or (source is None and distance != 0):
+            # A run at a commit outside sha's history proves nothing here. One on any ref at an
+            # ancestor counts (REQ-1989, amended 2026-12-18): that commit is in this release.
+            if distance is None:
                 continue
             if best is None or distance < best[0]:
                 best = (distance, run, source if source is not None else run["headBranch"])
     if best is None:
-        where = ", ".join(s if s is not None else "any ref (the same code)" for s in sources)
+        where = ", ".join(s if s is not None else "any ref" for s in sources)
         return None, f"no green run on an ancestor of {sha[:10]} on {where}"
     distance, run, source = best
     base = run["headSha"]
