@@ -12663,7 +12663,6 @@
   "zh/wikidataTable.json::wikidataTable.starters.languages": "Languages (ISO 639)",
   "zh/wikidataTable.json::wikidataTable.starters.organizations": "Listed organizations (LEI, ticker, ISIN)",
   "zh/wikidataTable.json::wikidataTable.useClass": "Use this class",
-  "zh/workSurfaceHeader.json::workSurfaceHeader.breadcrumb": "Breadcrumb",
   "zh/writeGrants.json::writeGrants.addGrant": "Add a write",
   "zh/writeGrants.json::writeGrants.addPreset": "Set a column",
   "zh/writeGrants.json::writeGrants.check": "Rows it may leave",
