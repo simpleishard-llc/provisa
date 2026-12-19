@@ -98,6 +98,9 @@ dependencies = [
     # document by its headings. pypdf: BSD-3-Clause, pure Python. python-docx: MIT, over lxml.
     "pypdf>=6,<7",
     "python-docx>=1.2,<2",
+    # REQ-2389 (amended 2026-12-19): the library and its Crawler read a PowerPoint deck by its
+    # slides. python-pptx: MIT, over lxml; already locked (it was a dev dependency).
+    "python-pptx>=1,<2",
     "motor",
     "elasticsearch>=8,<9",
     # REQ-1982: Azure Cosmos DB for NoSQL, read by its own SDK (no engine has a connector). MIT.
