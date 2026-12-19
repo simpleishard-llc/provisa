@@ -235,6 +235,48 @@ def test_each_tour_statement_answers_rows(set_up, step):
     assert _cypher(set_up, step["cypher"]), step["key"]
 
 
+def _step(key: str) -> dict[str, Any]:
+    (step,) = [s for s in _TOUR if s["key"] == key]
+    return step
+
+
+def test_the_question_by_entity_names_each_customer_once(set_up):
+    """The tour's answer page, the one the demo's card (card.png) shows: each customer by its
+    authoritative name with its CRM record, its billing account and its open tickets."""
+    rows = _sql(set_up, _step("realcustomersByEntity")["sql"])
+    answered = [(r["customer"], r["crm_records"], r["accounts"], r["open_tickets"]) for r in rows]
+    assert answered == [
+        ("AW Cycles", 1, 1, 1),
+        ("Adventure Works Cycles", 1, 1, 1),
+        ("Adventure Works Europe GmbH", 1, 1, 1),
+        ("Contoso Limited", 1, 1, 1),
+        ("Contoso Ltd", 1, 1, 0),
+        ("Contoso Pharmaceuticals", 1, 1, 1),
+        ("Fourth Coffee", 1, 1, 1),
+        ("Fourth Coffee Company", 1, 1, 1),
+        ("HSBC BANK USA, NATIONAL ASSOCIATION", 1, 1, 1),
+        ("NIKE, INC.", 1, 1, 0),
+        ("Northwind Traders", 1, 1, 0),
+        ("Northwind Traders Inc.", 1, 1, 1),
+        ("STATE STREET CORPORATION", 1, 1, 0),
+        ("Tailspin Toys", 1, 1, 0),
+        ("WWI", 1, 1, 1),
+        ("Wide World Importers", 1, 1, 0),
+    ], answered
+
+
+def test_the_lei_step_shows_how_each_record_joined_gleif(set_up):
+    """What the step's words say: HSBC and Nike by LEI, score 1; State Street by its name; Tailspin
+    Toys in no GLEIF extract."""
+    rows = _sql(set_up, _step("realcustomersLeiAnswer")["sql"])
+    assert len(rows) == _CRM_RECORDS, rows
+    joined = {r["customer_name"]: (r["gleif_lei"], r["lei_match"], r["lei_score"]) for r in rows}
+    assert joined["HSBC Bank USA, N.A."] == ("1IE8VN30JCEQV1H4R804", "exact", 1.0)
+    assert joined["Nike, Inc."] == ("787RXPR0UX0O0XUXPZ81", "exact", 1.0)
+    assert joined["State Street Corporation"] == ("549300ZFEEJ2IP5VME73", None, None)
+    assert joined["Tailspin Toys"] == (None, None, None)
+
+
 def test_the_example_query_answers(server):
     query = (_DEMO / "queries" / "1-billed-by-product.graphql").read_text()
     resp = _post(server, "/data/graphql", {"query": query})

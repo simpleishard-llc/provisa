@@ -24,7 +24,9 @@ The walk goes on past a step that fails and ends by naming every one that did.
     python -m scripts.demo_walk verify --site https://cloud.provisa.dev
 
 opens every published demo through the site as a visitor does, walks its tour, closes it, and
-exits 1 naming each demo and step that failed.
+exits 1 naming each demo and step that failed. ``--connect HOST:PORT`` sends every connection to the
+site's host there instead (REQ-2421: a release walks a new coordinator on its private address, through
+a tunnel, before the front door sends it anything), keeping the site's name for TLS and Host.
 """
 
 # Requirements: REQ-2006, REQ-2066, REQ-2083
@@ -32,6 +34,7 @@ exits 1 naming each demo and step that failed.
 from __future__ import annotations
 
 import argparse
+import socket
 import sys
 import time
 from collections.abc import Callable
@@ -406,13 +409,34 @@ def verify(
     return failures
 
 
+def connect_through(host: str, address: str) -> None:
+    """Every connection this process makes to ``host`` made to ``address`` (``HOST:PORT``) instead.
+
+    The name is resolved there, not changed: the URL, the TLS server name and the certificate check,
+    and the Host header all stay the site's, as a visitor's are."""
+    target, _, port = address.rpartition(":")
+    resolve = socket.getaddrinfo
+
+    def getaddrinfo(name: Any, service: Any, *args: Any, **kwargs: Any) -> Any:
+        if name == host:
+            return resolve(target, int(port), *args, **kwargs)
+        return resolve(name, service, *args, **kwargs)
+
+    socket.getaddrinfo = getaddrinfo
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     check = sub.add_parser("verify", help="open, walk and close every published demo")
     check.add_argument("--site", required=True, help="the deployment's public address")
     check.add_argument("--open-deadline", type=float, default=OPEN_DEADLINE_S)
+    check.add_argument(
+        "--connect", help="HOST:PORT every connection to the site's host goes to instead"
+    )
     args = parser.parse_args(argv)
+    if args.connect:
+        connect_through(httpx.URL(args.site).host, args.connect)
     demos = published_demos()
     with httpx.Client(base_url=args.site.rstrip("/")) as client:
         failures = verify(client, demos, open_deadline_s=args.open_deadline)

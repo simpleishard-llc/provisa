@@ -8,9 +8,10 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""OneDrive and Google Drive as File Crawler transports (REQ-2280).
+"""OneDrive, Google Drive and SharePoint as File Crawler transports (REQ-2280, REQ-2389).
 
-Two fsspec filesystems, registered under ``onedrive://`` and ``gdrive://``, so every place the
+Three fsspec filesystems, registered under ``onedrive://``, ``gdrive://`` and ``sharepoint://``, so
+every place the
 File Crawler lists, globs, stats or reads a remote path (``files_glob``, ``crawler``) reaches a
 drive exactly as it reaches ``s3://`` or ``sftp://``. Each lists a folder and reads a file by
 path; nothing is written.
@@ -25,12 +26,16 @@ path; nothing is written.
   delegation acts as the Workspace user the source's ``mapping.gdrive_subject`` names and reads
   that user's Drive; with no subject it reads as itself, and owns no storage, so the folder must
   be shared with it.
+- ``sharepoint://<host>/sites/<site>/<library>/<folder>/<glob>`` (REQ-2389, amended 2026-12-18):
+  a document library of a SharePoint site (``/teams/<site>`` too) through the Microsoft Graph
+  drive API, signed in as ``onedrive://`` is. The library is found by its name among the site's
+  drives.
 
 A source's credentials are its own fields, secrets resolved (:func:`drive_storage_options`): the
 filesystem is built with them for the one call, never cached across sources.
 """
 
-# Requirements: REQ-2280
+# Requirements: REQ-2280, REQ-2389
 from __future__ import annotations
 
 import io
@@ -48,7 +53,7 @@ from provisa.file_source.drive_operand import (
     gdrive_sign_in,
     onedrive_sign_in,
 )
-from provisa.file_source.drive_schemes import GDRIVE, ONEDRIVE, scheme_of
+from provisa.file_source.drive_schemes import GDRIVE, ONEDRIVE, SHAREPOINT, sign_in_scheme_of
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 MICROSOFT_LOGIN = "https://login.microsoftonline.com"
@@ -192,6 +197,50 @@ class OneDriveFileSystem(_DriveFileSystem):
         return self._get(f"{self._item_url(path)}/content", path).content
 
 
+#: The site collections a SharePoint site's path is under.
+_SITE_KINDS = ("sites", "teams")
+
+
+class SharePointFileSystem(OneDriveFileSystem):
+    """``sharepoint://<host>/sites/<site>/<library>/<path>``: a SharePoint document library
+    through the Microsoft Graph drive API (REQ-2389). The site is found by its host and path, the
+    library by its name among the site's drives, once per filesystem."""
+
+    protocol = SHAREPOINT
+
+    def __init__(self, *, token: Token, client: httpx.Client, **kwargs: Any) -> None:
+        super().__init__(token=token, client=client, **kwargs)
+        self._drives: dict[tuple[str, str, str, str], str] = {}
+
+    def _drive_id(self, host: str, kind: str, site: str, library: str, path: str) -> str:
+        key = (host, kind, site, library)
+        if key not in self._drives:
+            site_url = f"{GRAPH}/sites/{quote(host, safe='')}:/{kind}/{quote(site, safe='')}"
+            site_id = self._get(site_url, path).json()["id"]
+            drives = self._get(f"{GRAPH}/sites/{quote(site_id, safe='')}/drives", path).json()
+            found = [d["id"] for d in drives.get("value", []) if d.get("name") == library]
+            if not found:
+                raise FileNotFoundError(
+                    f"sharepoint path {path!r}: the site {host}/{kind}/{site} has no document "
+                    f"library named {library!r}"
+                )
+            self._drives[key] = found[0]
+        return self._drives[key]
+
+    def _item_url(self, path: str) -> str:
+        parts = path.split("/")
+        if len(parts) < 4 or parts[1] not in _SITE_KINDS or not all(parts[:4]):
+            raise ValueError(
+                f"sharepoint path {path!r} names no document library: "
+                "sharepoint://<host>/sites/<site>/<library>/<folder>"
+            )
+        host, kind, site, library = parts[:4]
+        rest = "/".join(parts[4:])
+        drive = self._drive_id(host, kind, site, library, path)
+        base = f"{GRAPH}/drives/{quote(drive, safe='')}/root"
+        return f"{base}:/{quote(rest)}:" if rest else base
+
+
 class GoogleDriveFileSystem(_DriveFileSystem):
     """``gdrive://<folder id>/<path>``: the files under a Drive folder through the Drive API.
     Drive addresses files by id, so each segment of the path is found by name in its folder."""
@@ -276,19 +325,20 @@ class GoogleDriveFileSystem(_DriveFileSystem):
 
 
 def register() -> None:
-    """Register both transports with fsspec, so ``fsspec.core.url_to_fs`` resolves them."""
+    """Register the transports with fsspec, so ``fsspec.core.url_to_fs`` resolves them."""
     fsspec.register_implementation(ONEDRIVE, OneDriveFileSystem, clobber=True)
     fsspec.register_implementation(GDRIVE, GoogleDriveFileSystem, clobber=True)
+    fsspec.register_implementation(SHAREPOINT, SharePointFileSystem, clobber=True)
 
 
 register()
 
 
-def _onedrive_token(source: Any) -> Token:
+def _graph_token(source: Any, scheme: str) -> Token:
     from provisa.api_source.caller import _fetch_oauth2_token
     from provisa.core.auth_models import ApiAuthOAuth2ClientCredentials
 
-    sign_in = onedrive_sign_in(source)
+    sign_in = onedrive_sign_in(source, scheme)
     auth = ApiAuthOAuth2ClientCredentials(
         client_id=sign_in["clientId"],
         client_secret=sign_in["clientSecret"],
@@ -323,15 +373,15 @@ def _gdrive_token(source: Any) -> Token:
 
 
 def drive_storage_options(source: Any) -> dict[str, Any]:
-    """The fsspec storage options a files source's drive path is opened with: its sign-in and
-    an HTTP client whose requests the organization's egress rules check (REQ-2006). Empty for a
-    path in no drive, which needs none here."""
+    """The fsspec storage options a files source's drive path (or a library crawl's, REQ-2389) is
+    opened with: its sign-in and an HTTP client whose requests the organization's egress rules
+    check (REQ-2006). Empty for a path in no drive, which needs none here."""
     from provisa.core.secrets import resolve_secrets
     from provisa.security import sandbox_egress
 
-    scheme = scheme_of(resolve_secrets(_field(source, "path") or ""))
+    scheme = sign_in_scheme_of(resolve_secrets(_field(source, "path") or ""))
     if scheme is None:
         return {}
-    token = _onedrive_token(source) if scheme == ONEDRIVE else _gdrive_token(source)
+    token = _gdrive_token(source) if scheme == GDRIVE else _graph_token(source, scheme)
     client = httpx.Client(timeout=_TIMEOUT, event_hooks=sandbox_egress.http_sync_event_hooks())
     return {"token": token, "client": client}

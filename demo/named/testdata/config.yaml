@@ -49,7 +49,7 @@ server:
   limits:
     default_row_limit: 100
     request_timeout: 60
-    trino_query_timeout: 120
+    engine_query_timeout: 120
 vector_models:
 # A local sentence-transformers model for the assistant's catalog search: no key, no network once
 # it is cached (provisa[vector], which demo.yaml declares).

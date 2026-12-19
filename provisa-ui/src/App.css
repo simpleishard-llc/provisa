@@ -153,7 +153,9 @@ body {
   align-self: stretch;
   margin-inline: 0.75rem 0.25rem;
 }
-.navbar-rows .navbar-links .navbar-links-apart {
+/* Only the group set apart at the far right (Security) is pushed there; the divider between
+   Context and Products stays in line (REQ-2259). */
+.navbar-rows .navbar-links .navbar-links-far {
   margin-inline-start: auto;
 }
 .navbar-brand {

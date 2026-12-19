@@ -584,8 +584,9 @@ export function LibraryDetail({
                 </Tip>
               )}
               {/* REQ-2185 (amended 2026-12-18): a written document is edited in the Markdown
-                  editor, and takes no uploaded version. */}
-              {ready && doc.authored && onEdit && (
+                  editor, and takes no uploaded version; so is a folder's Markdown file on a
+                  mount Provisa writes to (amended 2026-12-19). */}
+              {ready && (doc.authored || detail?.editable === true) && onEdit && (
                 <Tip text={t("referenceLibrary.edit")} named>
                   <ActionIcon
                     aria-label={t("referenceLibrary.edit")}
@@ -716,6 +717,19 @@ export function LibraryDetail({
                   ),
               },
               { label: t("referenceLibrary.fieldIndex"), value: <IndexBadge doc={doc} /> },
+              // REQ-2185 (amended 2026-12-19): why a folder's file is not edited here.
+              ...(doc.collection_id !== null && detail?.read_only_reason
+                ? [
+                    {
+                      label: t("referenceLibrary.fieldReadOnly"),
+                      value: (
+                        <Text size="sm" data-testid="reflib-read-only-reason">
+                          {detail.read_only_reason}
+                        </Text>
+                      ),
+                    },
+                  ]
+                : []),
               ...(doc.index_error
                 ? [{ label: t("referenceLibrary.fieldIndexError"), value: doc.index_error }]
                 : []),

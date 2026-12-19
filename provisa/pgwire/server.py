@@ -2981,40 +2981,54 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         # REQ-2110: a statement held from its Describe is routed under the time travel it was
         # governed under; one the session's SET has since changed is governed again.
         as_of = self.time_travel()
-        if prepared is not None and governed_statement_is_current(prepared, state, as_of=as_of):
-            to_plan = plan_pgwire_statement(prepared, bound, _formats, deliver=delivery)
-        else:
-            to_plan = govern_pgwire_plan(
-                # REQ-913: the statement read where it arrived, not parsed again, and read only
-                # where the pipeline keeps it governed no longer
-                statement,
-                self.role_id,
-                bound,
-                _formats,
-                deliver=delivery,
-                as_of=as_of,
-            )
+        from provisa.pgwire import served_plan
 
-        # Govern on this connection's loop, then — for the ENGINE route — drain the engine's SYNC
-        # streaming terminal on this same thread (REQ-028). Mirrors Flight SQL's govern-then-stream
-        # split: the private engine cursor is created and drained here, and rows flow lazily as
-        # buenavista emits DataRow. DIRECT/admin routes are async-native and materialize
-        # via the connection loop — all on this one thread (REQ-1882).
         _t_govern0 = time.perf_counter()
         with _stage(_tracer, "pgwire.govern", name="govern"):  # REQ-1910
             try:
-                # REQ-074/REQ-1386: the acting principal is bound inside the coroutine, so the
-                # governor's audit/denial write records who ran the statement and that it arrived over
-                # pgwire.
-                from provisa.audit.context import with_audit_identity
-
-                governed = cl.run(
-                    _run_with_org(
-                        self,
-                        with_audit_identity(self.user_id, "pgwire", to_plan, statement=said),
-                    ),
-                    timeout=request_timeout_for("pgwire"),
+                # REQ-2404: a repeat of a plain read is given its kept plan on this thread: no
+                # governance, no routing and no run of the loop. Its audit record is its own.
+                kept_at = (
+                    served_plan.slot(state, self.role_id, statement.text, bound, _formats, as_of)
+                    if delivery is None
+                    else None
                 )
+                governed = served_plan.served(kept_at, self.user_id, said)
+                if governed is None:
+                    if prepared is not None and governed_statement_is_current(
+                        prepared, state, as_of=as_of
+                    ):
+                        to_plan = plan_pgwire_statement(prepared, bound, _formats, deliver=delivery)
+                    else:
+                        to_plan = govern_pgwire_plan(
+                            # REQ-913: the statement read where it arrived, not parsed again, and
+                            # read only where the pipeline keeps it governed no longer
+                            statement,
+                            self.role_id,
+                            bound,
+                            _formats,
+                            deliver=delivery,
+                            as_of=as_of,
+                        )
+                    # Govern on this connection's loop, then — for the ENGINE route — drain the
+                    # engine's SYNC streaming terminal on this same thread (REQ-028). Mirrors Flight
+                    # SQL's govern-then-stream split: the private engine cursor is created and
+                    # drained here, and rows flow lazily as buenavista emits DataRow. DIRECT/admin
+                    # routes are async-native and materialize via the connection loop — all on
+                    # this one thread (REQ-1882).
+                    # REQ-074/REQ-1386: the acting principal is bound inside the coroutine, so the
+                    # governor's audit/denial write records who ran the statement and that it
+                    # arrived over pgwire.
+                    from provisa.audit.context import with_audit_identity
+
+                    governed = cl.run(
+                        _run_with_org(
+                            self,
+                            with_audit_identity(self.user_id, "pgwire", to_plan, statement=said),
+                        ),
+                        timeout=request_timeout_for("pgwire"),
+                    )
+                    served_plan.keep(kept_at, governed, state)
             except PermissionError as exc:
                 raise PermissionError(str(exc)) from exc
             except Exception as exc:
@@ -3265,10 +3279,15 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         ``defer_to_drain``: the result is a stream the client has not read yet — the row is
         written when its drain ends (see ``ProvisaQueryResult``), with the rows delivered."""
         from provisa.core.connection_loop import run_on_connection_loop
-        from provisa.pgwire._pipeline import _Plan, finalize_audit
+        from provisa.pgwire._pipeline import _Plan, finalize_audit, finalize_deferred_read
 
         if not isinstance(governed, _Plan):
             return  # a registered-function call carries no plan
+        if defer_to_drain and status_code == 200 and not governed.writes_tables:  # noqa: PLR2004
+            # A read's record is built here, on this thread under the session's org (_with_org):
+            # it awaits nothing, so it takes no run of the loop (REQ-2403).
+            finalize_deferred_read(governed)
+            return
         run_on_connection_loop(
             _run_with_org(
                 self, finalize_audit(governed, status_code, defer_to_drain=defer_to_drain)
@@ -4806,7 +4825,10 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
                         raise Exception("Unknown method: " + str(method))
                     query_result = extension.apply(req.get("params"), ctx.session)
                 else:
-                    query_result = ctx.execute_sql(stmt)
+                    # The simple protocol answers every column in text: its result format is format
+                    # 0, stated, so a Postgres source's own DataRows are forwarded as they are on
+                    # an Execute that asks for text (REQ-1863), not decoded and encoded again.
+                    query_result = ctx.execute_sql(stmt, None, [0])
             except PermissionError as exc:
                 self._send_pg_error("ERROR", "42501", str(exc))
                 ctx.mark_error()

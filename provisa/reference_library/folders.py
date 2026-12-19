@@ -10,8 +10,10 @@
 
 """Folders and GitHub repositories in the library (REQ-2389).
 
-A folder is a root under a files source's directory and a glob; a GitHub repository is its address,
-a branch or tag and a glob. Each file the glob matches, outside the excluded directories, is one
+A folder is a root under a files source's directory and a glob, or (REQ-2389, amended 2026-12-18:
+the Folder import is the Crawler) a URI read with no files source registered, with its own sign-in;
+either may follow the links its documents hold to a depth (readers.Crawl). A GitHub repository is
+its address, a branch or tag and a glob. Each file the glob matches, outside the excluded directories, is one
 library document of the collection, with the collection's domains, kept. Adding one makes it exist
 at once and scans it in the background, as a document is indexed (ADD NOW, INDEX IN THE BACKGROUND).
 
@@ -31,7 +33,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from collections.abc import Collection, Sequence
+from collections import deque
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -95,7 +98,27 @@ class CollectionRow:
     scan_error: str | None
     scanned_at: datetime | None
     scan_report: dict | None
+    depth: int = 0
+    follow_schemes: tuple[str, ...] = ()
+    follow_hosts: tuple[str, ...] = ()
+    sign_in: dict | None = None
     documents: int = 0
+
+    @property
+    def uri(self) -> str | None:
+        """A crawl's URI: the root of a folder that names no files source."""
+        return self.root if self.source_kind == FOLDER and self.source_id is None else None
+
+    def follow(self, start: str) -> readers.Follow:
+        """Which links the crawl follows, from ``start``, the address it reads: none set is the
+        scheme and the host of ``start`` (an ``s3a://`` one's scheme is ``s3``)."""
+        scheme = readers.scheme_of(start)
+        host = readers.host_of(start)
+        return readers.Follow(
+            self.depth,
+            frozenset(self.follow_schemes or ["s3" if scheme == "s3a" else scheme]),
+            frozenset(self.follow_hosts or ([host] if host else [])),
+        )
 
 
 _COLUMNS = (
@@ -116,6 +139,10 @@ _COLUMNS = (
     collections_t.c.scan_error,
     collections_t.c.scanned_at,
     collections_t.c.scan_report,
+    collections_t.c.depth,
+    collections_t.c.follow_schemes,
+    collections_t.c.follow_hosts,
+    collections_t.c.sign_in,
 )
 
 
@@ -155,6 +182,94 @@ def check_root(raw: Any) -> str:
         raise library.LibraryRefused(str(exc)) from None
 
 
+def check_uri(raw: Any) -> str:
+    """``raw`` as the URI a crawl reads (readers.crawl_uri)."""
+    try:
+        return readers.crawl_uri(raw)
+    except readers.ReadRefused as exc:
+        raise library.LibraryRefused(str(exc)) from None
+
+
+def check_depth(raw: Any) -> int:
+    """``raw`` as how many links deep a crawl follows; none given is 0, the matched files only."""
+    if raw is None:
+        return 0
+    if isinstance(raw, bool) or not isinstance(raw, int) or not 0 <= raw <= readers.MAX_DEPTH:
+        raise library.LibraryRefused(
+            f"a crawl's depth is a whole number from 0 (the matched files only) to "
+            f"{readers.MAX_DEPTH}"
+        )
+    return raw
+
+
+def check_follow_schemes(raw: Any) -> list[str]:
+    """``raw`` as the schemes a crawl's links are followed on; none given (``[]``) is the scheme
+    of the address it reads from (CollectionRow.follow)."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not all(isinstance(x, str) for x in raw):
+        raise library.LibraryRefused("the schemes a crawl follows are a list of schemes")
+    schemes = sorted({x.strip().lower().removesuffix("://") for x in raw})
+    unknown = [x for x in schemes if x not in readers.FOLLOW_SCHEMES or x == "s3a"]
+    if unknown:
+        raise library.LibraryRefused(
+            f"a crawl does not follow links on {unknown[0]!r}; it follows "
+            f"{', '.join(x for x in readers.FOLLOW_SCHEMES if x != 's3a')} (s3a is s3)"
+        )
+    return schemes
+
+
+def check_follow_hosts(raw: Any) -> list[str]:
+    """``raw`` as the hosts a crawl's links are followed to; none given (``[]``) is the host of
+    the address it reads from (CollectionRow.follow)."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not all(
+        isinstance(x, str) and x.strip() and "/" not in x for x in raw
+    ):
+        raise library.LibraryRefused("the hosts a crawl follows are a list of host names")
+    return sorted({x.strip().lower() for x in raw})
+
+
+#: The fields of a crawl's sign-in: a files source's own (cloud_drive.drive_storage_options).
+_SIGN_IN_FIELDS = frozenset({"database", "username", "password", "mapping"})
+_SIGN_IN_MAPPING = frozenset({"gdrive_auth", "gdrive_subject", "refresh_token"})
+
+
+def check_sign_in(raw: Any) -> dict | None:
+    """``raw`` as a crawl's sign-in to a drive (onedrive://, sharepoint://, gdrive://): a files
+    source's fields -- ``database`` (a tenant id), ``username`` (a client id), ``password`` (a
+    client secret or service account key) and ``mapping`` (``gdrive_auth``, ``gdrive_subject``,
+    ``refresh_token``) -- whose password and refresh token are secret references, never stored
+    themselves."""
+    from provisa.core.secrets import _SECRET_PATTERN
+
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or not set(raw) <= _SIGN_IN_FIELDS:
+        raise library.LibraryRefused(
+            f"a crawl's sign-in holds {', '.join(sorted(_SIGN_IN_FIELDS))}"
+        )
+    mapping = raw.get("mapping", {})
+    if not isinstance(mapping, dict) or not set(mapping) <= _SIGN_IN_MAPPING:
+        raise library.LibraryRefused(
+            f"a crawl's sign-in mapping holds {', '.join(sorted(_SIGN_IN_MAPPING))}"
+        )
+    for name, value in [*raw.items(), *mapping.items()]:
+        if name != "mapping" and not isinstance(value, str):
+            raise library.LibraryRefused(f"a crawl's sign-in {name} is text")
+    for name, value in (
+        ("password", raw.get("password")),
+        ("refresh_token", mapping.get("refresh_token")),
+    ):
+        if value is not None and _SECRET_PATTERN.fullmatch(value.strip()) is None:
+            raise library.LibraryRefused(
+                f"a crawl's sign-in {name} is a secret reference, such as "
+                + "${secret:NAME}; the credential itself is never stored"
+            )
+    return dict(raw)
+
+
 def check_repository(raw: Any) -> readers.RepositoryAddress:
     try:
         return readers.repository_address(raw)
@@ -192,6 +307,8 @@ def _row(r: Any, counts: dict[int, int]) -> CollectionRow:
     values = list(r)
     values[8] = tuple(values[8] or ())
     values[9] = tuple(values[9] or ())
+    values[18] = tuple(values[18] or ())
+    values[19] = tuple(values[19] or ())
     return CollectionRow(*values, documents=counts.get(r[0], 0))
 
 
@@ -236,6 +353,10 @@ async def add(
     domains: Sequence[str],
     added_by: str | None,
     launch: str,
+    depth: int = 0,
+    follow_schemes: Sequence[str] = (),
+    follow_hosts: Sequence[str] = (),
+    sign_in: Mapping[str, Any] | None = None,
 ) -> int:
     """A folder or repository that exists from now on, scanning in ``launch``; its id."""
     assert source_kind in KINDS
@@ -252,6 +373,10 @@ async def add(
             exclude_dirs=list(exclude_dirs),
             domains=list(domains),
             added_by=added_by,
+            depth=depth,
+            follow_schemes=list(follow_schemes),
+            follow_hosts=list(follow_hosts),
+            sign_in=None if sign_in is None else dict(sign_in),
             scan_status=SCANNING,
             scan_launch=launch,
             scan_progress_at=func.now(),
@@ -433,18 +558,19 @@ async def scan(pool: Database, collection_id: int, reader: readers.Reader) -> Sc
         async with pool.acquire() as conn:
             held = await collection(conn, collection_id)
             members = await _members(conn, collection_id)
+        if isinstance(reader, readers.Crawl) and reader.follow.depth > 0:
+            await _crawl(pool, held, members, reader, done)
+            async with pool.acquire() as conn:
+                await _finish(conn, collection_id, done.report(), None)
+            return done
         changes = await reader.changes({p: m.stamp for p, m in members.items()}, held.last_commit)
-        total = (
+        _require_room(
+            held,
             len(members)
             + len(changes.read)
             - len(changes.removed)
-            - sum(p.path in members for p in changes.read)
+            - sum(p.path in members for p in changes.read),
         )
-        if total > MAX_FILES:
-            raise library.LibraryRefused(
-                f"{held.title!r} holds {total} documents, more than the {MAX_FILES} a folder or "
-                f"repository may; narrow its glob"
-            )
         done.unchanged = changes.unchanged
         done.to_read = len(changes.read)
         await _report(pool, collection_id, done)
@@ -475,6 +601,54 @@ async def scan(pool: Database, collection_id: int, reader: readers.Reader) -> Sc
         return None
 
 
+def _require_room(held: CollectionRow, total: int) -> None:
+    if total > MAX_FILES:
+        narrow = "its glob or its depth" if held.depth else "its glob"
+        raise library.LibraryRefused(
+            f"{held.title!r} holds {total} documents, more than the {MAX_FILES} a folder or "
+            f"repository may; narrow {narrow}"
+        )
+
+
+async def _crawl(
+    pool: Database,
+    held: CollectionRow,
+    members: dict[str, _Held],
+    crawl: readers.Crawl,
+    done: Scanned,
+) -> None:
+    """A scan that follows links (REQ-2389, amended 2026-12-18): every matched file is read, and
+    so is every document its links reach, to the crawl's depth, breadth first. Each document is
+    read once however many links reach it, so a cycle ends; a document read to the content it was
+    read at keeps its passages. Then each document the crawl no longer reaches is retired."""
+    listed = (await crawl.changes({}, None)).read
+    reached = {f.path for f in listed}
+    _require_room(held, len(reached))
+    queue = deque((f, 0) for f in listed)
+    done.to_read = len(listed)
+    await _report(pool, held.id, done)
+    while queue:
+        found, level = queue.popleft()
+        content = await _take(pool, held, crawl, found, members.get(found.path), done)
+        done.read += 1
+        if content is not None and level < crawl.follow.depth:
+            base = found.path if readers.is_address(found.path) else crawl.uri(found.path)
+            for address in crawl.links_in(base, content):
+                key = crawl.member(address) or address
+                if key in reached:
+                    continue
+                reached.add(key)
+                _require_room(held, len(reached))
+                queue.append((readers.Found(key, None), level + 1))
+                done.to_read += 1
+        await _report(pool, held.id, done)
+    for path in sorted(set(members) - reached):
+        async with pool.acquire() as conn:
+            gone = await store.document(conn, members[path].document_id)
+            if gone is not None and await store.remove(conn, gone.id):
+                done.retired.append((gone.id, gone.domains))
+
+
 async def _report(pool: Database, collection_id: int, done: Scanned) -> None:
     async with pool.acquire() as conn:
         if not await _progress(conn, collection_id, done.report()):
@@ -488,43 +662,50 @@ async def _take(
     found: readers.Found,
     member: _Held | None,
     done: Scanned,
-) -> None:
+) -> library.Content | None:
     """Read ``found`` and add it, re-index it or, when its content is what was read before, only
-    take its new stamp. A file that cannot be taken is reported with why."""
+    take its new stamp; its content, or None when it is not taken. A file that cannot be taken is
+    reported with why. A document a crawl's link reached (its path an address) is read by the
+    crawl (readers.Crawl.read_address): a page as a URL document is fetched."""
 
     def skip(reason: str) -> None:
         done.skipped.append({"path": found.path, "reason": reason})
 
     if found.size is not None and found.size > library.MAX_BYTES:
         skip(f"larger than {library.MAX_BYTES // (1024 * 1024)} MB")
-        return
+        return None
     try:
-        data = await reader.read(found)
+        if readers.is_address(found.path):
+            assert isinstance(reader, readers.Crawl), "only a crawl's links reach an address"
+            content = await reader.read_address(found.path)
+            data = content.data
+        else:
+            data = await reader.read(found)
+            name = found.path.rsplit("/", 1)[-1]
+            content = library.Content(data, extract.media_type_of_name(name), None, found.path)
         if len(data) > library.MAX_BYTES:
             skip(f"larger than {library.MAX_BYTES // (1024 * 1024)} MB")
-            return
-        name = found.path.rsplit("/", 1)[-1]
-        content = library.Content(data, extract.media_type_of_name(name), None, found.path)
+            return None
         if member is not None and hashlib.sha256(data).hexdigest() == member.sha256:
             async with pool.acquire() as conn:
                 await _set_stamp(conn, member.document_id, found.stamp)
             done.unchanged += 1
-            return
+            return content
         read = await library.read_content(content)
     except (readers.ReadRefused, extract.UnreadableDocument, library.LibraryRefused) as exc:
         skip(str(exc))
-        return
+        return None
     async with pool.acquire() as conn:
         other = await store.find_content(conn, read.sha256)
         if other is not None and (member is None or other != member.document_id):
             skip(f"its content is already in the library, as document {other}")
-            return
+            return None
         if member is not None:
             document = await store.document(conn, member.document_id)
             assert document is not None
             await library.replace_read(conn, document, content, read, stamp=found.stamp)
             done.changed.append(member.document_id)
-            return
+            return content
         async with conn.transaction():
             document_id = await store.insert_document(
                 conn,
@@ -540,6 +721,7 @@ async def _take(
                 member=store.Member(held.id, found.path, found.stamp),
             )
         done.added.append(document_id)
+    return content
 
 
 async def fail_left_behind(conn: Connection, launch: str, reason: str) -> int:

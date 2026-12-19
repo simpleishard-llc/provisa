@@ -51,12 +51,13 @@ def _required(source: Any, field: str, what: str, scheme: str) -> str:
     return resolve_secrets(value, credential=field == "password")
 
 
-def onedrive_sign_in(source: Any) -> dict[str, str]:
-    """A onedrive:// source's app registration: its tenant, client id and client secret."""
+def onedrive_sign_in(source: Any, scheme: str = ONEDRIVE) -> dict[str, str]:
+    """A onedrive:// (or sharepoint://, REQ-2389) source's app registration: its tenant, client id
+    and client secret; ``scheme`` names the path in a refusal."""
     return {
-        "tenantId": _required(source, "database", "the tenant id", ONEDRIVE),
-        "clientId": _required(source, "username", "the client id", ONEDRIVE),
-        "clientSecret": _required(source, "password", "the client secret", ONEDRIVE),
+        "tenantId": _required(source, "database", "the tenant id", scheme),
+        "clientId": _required(source, "username", "the client id", scheme),
+        "clientSecret": _required(source, "password", "the client secret", scheme),
     }
 
 

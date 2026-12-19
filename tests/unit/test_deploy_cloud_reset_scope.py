@@ -53,6 +53,10 @@ def test_the_dispatch_has_the_arms_the_usage_names():
         "reset",
         "patch",
         "verify-demos",
+        # REQ-2421: a release blue/green on new instances, its rollback and its finish.
+        "release",
+        "release-rollback",
+        "release-finish",
     }
 
 

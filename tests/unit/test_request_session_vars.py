@@ -145,7 +145,7 @@ class TestSessionVarsFor:
 
         from provisa.hasura_v2.mapper import _predicate
 
-        rule = _predicate({"id": {"_eq": "X-Hasura-User-Id"}})
+        rule = _predicate({"id": {"_eq": "X-Hasura-User-Id"}}, "customers", "customers", None)
         claims = {"sub": "auth0|ana", "https://hasura.io/jwt/claims": {"x-hasura-user-id": "1"}}
         bound = request_session_vars(
             _identity(user_id="auth0|ana", claims=claims),
