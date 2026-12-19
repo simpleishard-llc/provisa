@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import (
+    RULE_NAME_AS_JUDGED,
     ctes_read,
     is_write_target,
     keep_reads,
@@ -38,11 +39,15 @@ from provisa.compiler.governed_relation import (
 )
 from provisa.compiler.rls import (
     UNRESOLVED,
+    AnyCaseNames,
     Rule,
     all_of,
+    answering_names,
     every_row,
+    model_only_names,
     name_tables_as_registered,
     qualified_filter,
+    row_names,
     written_as_said,
 )
 from provisa.compiler.sql_gen import CompilationContext
@@ -1681,25 +1686,74 @@ def _read_stored(body: exp.Expr, tbl: exp.Table, tid: int, gov_ctx: GovernanceCo
     holding a column at a path in a JSON column -- as the table its source stores, IN PLACE: a
     derived table under the same alias exposing every column by its name, a path column as the
     extraction from its JSON column (PostgreSQL's ``->``/``->>``; the engine's transpile writes
-    its own). Every level above reads the path column by its name, as every read names it."""
+    its own).
+
+    The row's own read (under :data:`SOURCE_NAME`) exposes each column by the name every level
+    above reads it by (the SQL convention's); the row rule there reads the row by its stored names
+    (rls.qualified_filter), as it reads the table where no derived table stands in for it, and each
+    such reference is read of the derived table by the name it exposes the column under
+    (:func:`_row_rule_reads_stored`). A read of the table inside the rule's subquery, under the
+    rule's alias, exposes each column by its registered name, the one the rule's guard judged the
+    rule by (REQ-263, ``_stored``): the rule reads that relation as it reads the table itself."""
     from provisa.compiler.naming import apply_sql_name
 
     paths = gov_ctx.stored_paths[tid]
     for node in [t for t in body.find_all(exp.Table) if _same_table(t, tbl)]:
         alias = _alias_for(node)
+        own = alias == SOURCE_NAME
+        if own:
+            _row_rule_reads_stored(node, alias, tid, gov_ctx)
         stored: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
         for physical, _ in gov_ctx.all_columns.get(tid, []):
-            name = apply_sql_name(physical)
+            name = apply_sql_name(physical) if own else physical
             if physical in paths:
                 source, keys = paths[physical]
-                value = _extracted(
-                    exp.column(apply_sql_name(source), table=alias, quoted=True), keys
+                read_from = exp.column(
+                    apply_sql_name(source) if own else source, table=alias, quoted=True
                 )
-                stored.append(exp.alias_(value, name, quoted=True))
+                if not own:
+                    read_from.meta[RULE_NAME_AS_JUDGED] = True
+                stored.append(exp.alias_(_extracted(read_from, keys), name, quoted=True))
             else:
-                stored.append(exp.column(name, table=alias, quoted=True))
+                column = exp.column(name, table=alias, quoted=True)
+                if not own:
+                    # Read as the rule's guard judged it: the lowering renames none of its names.
+                    column.meta[RULE_NAME_AS_JUDGED] = True
+                stored.append(column)
         read = exp.select(*stored).from_(_plain(node, alias))
         node.replace(_derived(read, alias))
+
+
+def _row_rule_reads_stored(
+    node: exp.Table, alias: str, tid: int, gov_ctx: GovernanceContext
+) -> None:  # REQ-151, REQ-263, REQ-039
+    """Each reference of the row rule applied over ``node`` -- the row's table under ``alias``,
+    about to be read through a derived table (:func:`_read_stored`) -- to a column of the row,
+    read of that derived table by the name it exposes, IN PLACE.
+
+    The rule names the row's columns by their stored names, each qualified by ``alias``
+    (rls.qualified_filter qualifies the rule's bare columns, those it qualifies by its table's
+    name, and each bare one inside a subquery of the rule its guard judged the row's). The derived
+    table exposes each column by the name the levels above read it by (the SQL convention's), so
+    a stored name that differs would name nothing there and the engine would refuse every read.
+    Each is named as the derived table exposes it: the row's column, on every level whose rule
+    reads the row here. A column of a subquery keeps its mark (RULE_NAME_AS_JUDGED), so the
+    lowering leaves the name as given."""
+    from provisa.compiler.naming import apply_sql_name
+
+    holder = node.find_ancestor(exp.Select)
+    if holder is None:
+        return
+    exposed = {physical: apply_sql_name(physical) for physical, _ in gov_ctx.all_columns[tid]}
+    for column in holder.find_all(exp.Column):
+        if not isinstance(column.this, exp.Identifier):
+            continue
+        if column.args.get("db") or column.args.get("catalog") or column.table != alias:
+            continue
+        name = exposed.get(column.name)
+        if name is None or name == column.name:
+            continue
+        column.set("this", exp.to_identifier(name, quoted=True))
 
 
 def _same_table(node: exp.Table, tbl: exp.Table) -> bool:
@@ -2315,22 +2369,49 @@ def _plain(tbl: exp.Table, alias: str) -> exp.Table:
 
 def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     """``rule``, a row rule on ``tid``, over the row read under ``alias``: its bare columns, and
-    those it qualifies by a name the table goes by, which REQ-1676 admits, are that row's. A rule
-    that reached ``gov_ctx`` as its author wrote it -- a region's, an action's or a domain's, put
-    in by the context that applies it -- has its tables named here, the one point every rule
-    passes into a query, like a role's (REQ-1366, :func:`_name_rule_tables`)."""
+    those it qualifies by a name the table goes by, which REQ-1676 admits, are that row's. Every
+    way a rule is applied, a read's or a write's, comes here, so each is judged against the model
+    (:func:`qualified_filter`). A rule that reached ``gov_ctx`` as its author wrote it -- a
+    region's, an action's or a domain's, put in by the context that applies it -- has its tables
+    named here, the one point every rule passes into a query, like a role's (REQ-1366,
+    :func:`_name_rule_tables`)."""
     if written_as_said(rule):
         rule = _named_rule(rule, gov_ctx)
     rule = rule_in_full(rule, gov_ctx)
     names = _names_of(gov_ctx, tid, {c.table for c in rule.find_all(exp.Column) if c.table})
-    bare = {c.name.lower() for c in rule.find_all(exp.Column) if not c.table}
-    whole_row = _names_of(gov_ctx, tid, bare - (_registered(gov_ctx, tid) or set()))
     column_types = {name: dtype for name, dtype in gov_ctx.all_columns.get(tid, [])}
 
+    # REQ-263: a table the rule reads, however it reaches it, holds only its stored columns ...
     def columns_of(table: exp.Table) -> set[str] | None:
-        return _registered(gov_ctx, _table_id_for_node(table, gov_ctx))
+        return _stored(gov_ctx, _table_id_for_node(table, gov_ctx))
 
-    return qualified_filter(rule, alias, column_types, names, columns_of, whole_row)
+    # ... and answers, where it is applied, to each name the engine or the lowering reads as one.
+    def answers_of(table: exp.Table) -> AnyCaseNames | None:
+        held = _table_id_for_node(table, gov_ctx)
+        stored = _stored(gov_ctx, held)
+        if stored is None or held is None:
+            return None
+        return answering_names(stored, gov_ctx.published.get(held, {}))
+
+    published = gov_ctx.published.get(tid, {})
+    physical = (
+        [name for name, _ in gov_ctx.all_columns[tid]] if tid in gov_ctx.all_columns else None
+    )
+    computed = {
+        name: tree.sql(dialect="postgres") for name, tree in gov_ctx.computed_columns.get(tid, [])
+    }
+    return qualified_filter(
+        rule,
+        alias,
+        column_types,
+        names,
+        columns_of,
+        None if physical is None else row_names(physical, published),
+        model_only_names(
+            computed, [name for name, _ in gov_ctx.parameter_columns.get(tid, [])], published
+        ),
+        answers_of,
+    )
 
 
 def _names_of(gov_ctx: GovernanceContext, tid: int, said: set[str]) -> frozenset[str]:
@@ -2345,20 +2426,13 @@ def _names_of(gov_ctx: GovernanceContext, tid: int, said: set[str]) -> frozenset
     )
 
 
-def _registered(gov_ctx: GovernanceContext, tid: int | None) -> set[str] | None:
-    """The columns the model registers for the table ``tid``, by every name a rule gives them
-    (REQ-1676), in lower case. None where it registers no such table."""
-    from provisa.compiler.naming import apply_sql_name
-
+def _stored(gov_ctx: GovernanceContext, tid: int | None) -> set[str] | None:
+    """The names of the columns the stored relation of table ``tid`` holds, exactly as stored:
+    those the engine reads a bare name of that relation by (REQ-263). None where the model
+    registers no such table."""
     if tid is None or tid not in gov_ctx.all_columns:
         return None
-    physical = [
-        name
-        for held in (gov_ctx.all_columns, gov_ctx.parameter_columns, gov_ctx.computed_columns)
-        for name, _ in held.get(tid, [])
-    ]
-    names = {*physical, *map(apply_sql_name, physical), *gov_ctx.published.get(tid, {})}
-    return {name.lower() for name in names}
+    return {name for name, _ in gov_ctx.all_columns[tid]}
 
 
 def _row_filter(gov_ctx: GovernanceContext, tid: int, alias: str) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]

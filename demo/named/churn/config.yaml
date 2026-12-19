@@ -45,7 +45,7 @@ server:
     # Every customer in one read: the model is trained on all of them.
     default_row_limit: 2000
     request_timeout: 60
-    trino_query_timeout: 120
+    engine_query_timeout: 120
 sources:
 - id: churn-db
   type: postgresql

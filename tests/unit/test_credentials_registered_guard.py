@@ -109,6 +109,7 @@ EXEMPT: dict[str, str] = {
     "provisa/federation/pgwire_replica.py::_salesforce_operand": "registered by resolve_secret_fields, which the mapping is read through",
     "provisa/federation/trino_connectors.py::TrinoSalesforceConnector.details": "registered by resolve_secret_fields, which the mapping is read through",
     "provisa/file_source/drive_operand.py::gdrive_sign_in": "a reference, registered where it resolves in the same function",
+    "provisa/reference_library/folders.py::check_sign_in": "a reference, only checked to be one; registered where drive_operand resolves it (credential=True)",
     "provisa/microsoft365/settings.py::parse": "a reference, registered where it resolves",
     "provisa/quickbooks/settings.py::parse": "a reference, registered where it resolves",
     "provisa/quickbooks/token.py::entered_on_save": "registered by provisa.api_source.oauth_store, which is given it",

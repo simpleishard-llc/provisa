@@ -49,7 +49,7 @@ server:
   limits:
     default_row_limit: 100
     request_timeout: 60
-    trino_query_timeout: 120
+    engine_query_timeout: 120
 sources:
 - id: outfitters
   type: postgresql
@@ -232,7 +232,7 @@ rls_rules:
 - table_id: order_items
   role_id: customer
   description: "A customer reads only the lines of their own orders."
-  filter: "EXISTS (SELECT 1 FROM store.orders AS _r1 WHERE _r1.id = order_id AND CAST(_r1.customer_id AS TEXT) = current_setting('provisa.hasura_user_id'))"
+  filter: "EXISTS (SELECT 1 FROM store.orders AS _r1 WHERE _r1.id = order_items.order_id AND CAST(_r1.customer_id AS TEXT) = current_setting('provisa.hasura_user_id'))"
 - table_id: orders
   role_id: customer
   description: "A customer reads only their own orders."
