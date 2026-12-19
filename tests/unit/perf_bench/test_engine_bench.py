@@ -798,3 +798,17 @@ def test_each_timed_step_is_fetched_as_it_ends(tmp_path: Path) -> None:
     assert json.loads(first.read_text()) == {"steps": [1]}
     second = out / "engines-sf10-r0-pg-x8" / "engines-sf10.json"
     assert json.loads(second.read_text()) == {"steps": [1, 2]}
+
+
+def test_both_engines_run_under_the_same_query_timeout() -> None:
+    """Every limit the bench sets is a declared setting's config path, so none is dropped unread:
+    ``trino_query_timeout`` was, and Trino ran under the default 120 s engine query timeout while
+    the PostgreSQL engine had none (19 queries cut at 8 clients, scale factor 10, 2026-12-18)."""
+    from provisa.core import settings_registry
+
+    paths = {s.config_path for s in settings_registry.all_settings() if s.config_path}
+    perf = yaml.safe_load((BENCH.parent / "config.yaml").read_text())
+    for engine in eb.ENGINES:
+        limits = eb.provisa_config(perf, engine, _columns(), 300.0)["server"]["limits"]
+        assert {("server", "limits", k) for k in limits} <= paths
+        assert limits["engine_query_timeout"] == limits["request_timeout"] == 600

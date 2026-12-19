@@ -300,7 +300,8 @@ def provisa_config(
 ) -> dict[str, Any]:
     """The bench server's config on ``engine``: the perf config's roles and naming, the two
     PostgreSQL sources with the TPC-H tables (``columns``: each table's columns as DuckDB typed
-    them), no response cache, no row cap, a request timeout past the gate's, and no table ever
+    them), no response cache, no row cap, a request timeout and an engine query timeout past the
+    gate's (both engines under the same one; the setting is ``engine_query_timeout``), and no table ever
     replicated: replicate -1 on every table and both sources (left at the default, a table read
     this often is served from a replica after its first hundred reads; REQ-2396, read live)."""
     config = {k: copy.deepcopy(perf[k]) for k in KEPT if k in perf}
@@ -310,12 +311,13 @@ def provisa_config(
         *config.get("domains", []),
         {"id": DOMAIN, "description": "TPC-H, its tables split across two PostgreSQL databases"},
     ]
-    limits = config.setdefault("server", {}).setdefault("limits", {})
-    limits.update(
-        default_row_limit=10_000_000,
-        request_timeout=int(timeout_s * 2),
-        trino_query_timeout=int(timeout_s * 2),
-    )
+    # The bench's own limits in place of the perf config's (whose trino_query_timeout no setting
+    # reads): the row cap, the request timeout and the engine query timeout are all it sets.
+    config.setdefault("server", {})["limits"] = {
+        "default_row_limit": 10_000_000,
+        "request_timeout": int(timeout_s * 2),
+        "engine_query_timeout": int(timeout_s * 2),
+    }
     if not any(r["id"] == ROLE for r in perf["roles"]):
         raise ValueError(f"the perf config has no role {ROLE}")
     config["sources"] = [
