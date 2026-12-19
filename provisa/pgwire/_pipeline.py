@@ -5007,13 +5007,13 @@ async def route_governed(
             f"direct_sql\x00{_direct_sid}\x00{dialect}\x00{_flat}\x00{_cap}\x00{zone_cache_key()}"
             f"\x00{source_indexes.turn(state, _direct_sid)}"
         )
-        _hot_slot = (
+        _hot_direct = (
             _hot_lowered(governed.memo, _direct_key, _hot_gen, _opts)
             if _optimized and _qualified is _routed_out
             else None
         )
-        if _hot_slot is not None:
-            _kept_direct = _hot_slot.cached()
+        if _hot_direct is not None:
+            _kept_direct = _hot_direct.cached()
         else:
             _kept_direct = None if _optimized else governed.memo.get(_direct_key)
         if _kept_direct is None:
@@ -5055,8 +5055,8 @@ async def route_governed(
             _kept_direct = (_lowered_direct, _lowered_direct.text())
             if not _optimized:
                 governed.memo[_direct_key] = _kept_direct
-            elif _hot_slot is not None:
-                _hot_slot.keep(_kept_direct)
+            elif _hot_direct is not None:
+                _hot_direct.keep(_kept_direct)
         _direct, sql_to_run = _kept_direct
 
         async def _engine_landing() -> Any:
@@ -9116,13 +9116,13 @@ async def _route_compiled(
             f"direct_sql\x00{_direct_sid}\x00{dialect}\x00{_flat}\x00{_cap}\x00{zone_cache_key()}"
             f"\x00{source_indexes.turn(state, _direct_sid)}"
         )
-        _hot_slot = (
+        _hot_direct = (
             _hot_lowered(memo, _direct_key, _hot_gen, _opts)
             if _optimized and _exec_tree is _routed_out
             else None
         )
-        if _hot_slot is not None:
-            _direct = _hot_slot.cached()
+        if _hot_direct is not None:
+            _direct = _hot_direct.cached()
         else:
             _direct = None if _optimized else memo.get(_direct_key)
         if _direct is None:
@@ -9172,8 +9172,8 @@ async def _route_compiled(
             _direct = (_lowered_direct, _lowered_direct.text(), physical_sql)
             if not _optimized:
                 memo[_direct_key] = _direct
-            elif _hot_slot is not None:
-                _hot_slot.keep(_direct)
+            elif _hot_direct is not None:
+                _hot_direct.keep(_direct)
         _lowered_direct, sql_to_run, physical_sql = _direct
 
         async def _engine_landing() -> Any:
