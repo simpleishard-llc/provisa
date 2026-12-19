@@ -12,7 +12,9 @@
 // REQ-2277 rule 13: a list row's actions are one overflow menu, its last cell, carrying the actions
 // of the row's panel head so they work without opening the row. No row draws a button of its own
 // (rowMenuGuard.test.ts). The menu is the row's actions cell (`ListActions`), pinned at the row's
-// visible end; its column's header is `ListActionsHead`.
+// visible end; its column's header is `ListActionsHead`. The page builds one `RowAction[]` per
+// object and gives it to both the row's menu and its panel head (PanelRowActions), so the two
+// cannot differ (panelRowActionsGuard.test.ts).
 
 import { useState, type MouseEvent, type ReactNode } from "react";
 import { ActionIcon, Menu, Text } from "@mantine/core";
@@ -27,9 +29,19 @@ export interface RowAction {
   id: string;
   label: string;
   icon?: ReactNode;
-  onSelect: () => void | Promise<void>;
+  /**
+   * Runs the action. A delete (`deletes`) resolves once the object is deleted and the list read
+   * again without it, resolves `false` where the page refused and said why itself, and rejects
+   * with the reason where it failed (PanelDelete's `onDelete`).
+   */
+  onSelect: () => void | Promise<boolean | void>;
   /** Drawn in red: it removes or ends something. */
   danger?: boolean;
+  /**
+   * REQ-2198: it deletes the row's object. In the panel's head (PanelRowActions) it is the
+   * panel's Delete: the panel is locked and the row marked until it settles. It needs `confirm`.
+   */
+  deletes?: boolean;
   /** Why the action cannot be taken now, said under its label; the item is then disabled. */
   disabledReason?: string;
   /** Asked before the action runs (a delete, a withdraw). */
