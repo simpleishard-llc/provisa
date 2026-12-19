@@ -56573,7 +56573,7 @@
 
     '
   code:
-  - provisa-ui/src/components/AdminRail.tsx
+  - provisa-ui/src/components/SectionNav.tsx
   - provisa-ui/src/components/NavBar.tsx
   - provisa-ui/src/components/navGroups.ts
   - provisa-ui/src/App.tsx
@@ -94613,7 +94613,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     removed. No reranking model is added: the passages nearest the question stay first and each passage
     still says how it was reached. (Amended 2026-11-19, PLACED IN THE CONTEXT GROUP:) Maintainer 2026-11-19.
     Its page sits in the Context navigation group under /context/ (REQ-2259), replacing its former top-level
-    link; any earlier placement stated here is superseded. (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2341.) (Amended 2026-12-02, maintainer, supersedes the pgvector passage column, the Admin Re-embed for one document or all, and passage-level retrieval) Document search reads the companion embeddings of each domain''s sections body column (REQ-2282, REQ-427 amended 2026-12-02), the one mechanism every natural_language column uses. The library keeps no passage vectors of its own and has no re-embed action; a changed model is handled as the companion tables handle it. (Amended 2026-12-16, maintainer; DOCUMENT KIND AND THE SHAPE OF A TERM.) Each library document has a kind: regulation, policy, process, standard or other, set when it is added and editable. A term page groups its Defined sections (REQ-2179) by the cited document''s kind, so a term such as customer shows its regulation, policy and process definitions apart; any other cited tag groups the same way. The shape of a term, as agreed: it may be grounded on instance tables (which alone make it eligible to be an entity, REQ-2281) and on library sections; its definitions from sources are Defined tags, one per defining section, each citing it; definitions that disagree are shown side by side, never blended; its glossary definition is the steward''s own text, which may summarize or reconcile them; and it relates to other terms (customer holds account) through term relationships, with a document passage as evidence when one states the relationship. (Amended 2026-12-18 by the maintainer, documents authored in Markdown.) A document can also be written in Provisa: on the Library page an editor (the app''s existing code editor in Markdown mode, with a rendered preview beside it) creates a kept document in Markdown with a title, its domains and tags, and the same editor edits a document that was written there; saving indexes it again and finds its terms as for an uploaded file. A Markdown document is stored as its text and read by its # headings like an uploaded .md file. An uploaded or fetched document is not edited in place.'
+    link; any earlier placement stated here is superseded. (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2341.) (Amended 2026-12-02, maintainer, supersedes the pgvector passage column, the Admin Re-embed for one document or all, and passage-level retrieval) Document search reads the companion embeddings of each domain''s sections body column (REQ-2282, REQ-427 amended 2026-12-02), the one mechanism every natural_language column uses. The library keeps no passage vectors of its own and has no re-embed action; a changed model is handled as the companion tables handle it. (Amended 2026-12-16, maintainer; DOCUMENT KIND AND THE SHAPE OF A TERM.) Each library document has a kind: regulation, policy, process, standard or other, set when it is added and editable. A term page groups its Defined sections (REQ-2179) by the cited document''s kind, so a term such as customer shows its regulation, policy and process definitions apart; any other cited tag groups the same way. The shape of a term, as agreed: it may be grounded on instance tables (which alone make it eligible to be an entity, REQ-2281) and on library sections; its definitions from sources are Defined tags, one per defining section, each citing it; definitions that disagree are shown side by side, never blended; its glossary definition is the steward''s own text, which may summarize or reconcile them; and it relates to other terms (customer holds account) through term relationships, with a document passage as evidence when one states the relationship. (Amended 2026-12-18 by the maintainer, documents authored in Markdown.) A document can also be written in Provisa: on the Library page an editor (the app''s existing code editor in Markdown mode, with a rendered preview beside it) creates a kept document in Markdown with a title, its domains and tags, and the same editor edits a document that was written there; saving indexes it again and finds its terms as for an uploaded file. A Markdown document is stored as its text and read by its # headings like an uploaded .md file. An uploaded or fetched document is not edited in place. (Amended 2026-12-19, maintainer.) A Markdown document read from a file mount (a folder or Crawler collection, or a files source) the editor can write to is editable in the same editor as a written document: saving writes the edited Markdown back to the file at its address through the same transport, sign-in and egress rule that read it, then indexes it again and looks for its terms. A document on a mount the editor cannot write to, or a fetched web page, stays read-only and says why. If the file changed at the source since it was read, the save is refused and names the conflict rather than overwriting it.'
   scenario: 'Given a policy document in the reference library that defines "Client"
     When a steward asks the glossary to draft a definition for Client, or an agent asks over MCP what Client means
     Then the answer is drawn from the policy and cites its passage
@@ -99283,7 +99283,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
 
     Then a subscriber to the table''s changes receives the three events with their versions in order'
 - id: REQ-2275
-  status: accepted
+  status: complete
   target: 2026-Q4
   group: 4. Source Connectors
   category: Source Connectors
@@ -99301,6 +99301,12 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
 
     Then expire_snapshots is offered for the Iceberg table and OPTIMIZE for the Delta table, each with its
     parameters, and a role without the command''s grant is refused'
+  tests:
+  - tests/unit/test_spark_commands.py
+  - tests/integration/test_spark_commands_e2e.py
+  - tests/unit/test_demo_spark.py
+  - provisa-ui/src/__tests__/CommandFormFields.test.tsx
+  since: 2026-12
 - id: REQ-2276
   status: accepted
   target: 2026-Q4
@@ -100557,7 +100563,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2179
 
 - id: REQ-2340
-  status: in-progress
+  status: complete
   target: 2027-Q1
   group: 1. Access Governance & Security
   category: Data Catalog Integration
@@ -100577,6 +100583,12 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     and then routed to the domain''s data steward, and the buyer sees each outcome.'
   related_reqs:
   - REQ-2180
+  tests:
+  - tests/unit/test_access_requests.py
+  - tests/unit/test_product_suggestions.py
+  - provisa-ui/src/__tests__/RequestsPage.test.tsx
+  - provisa-ui/src/pages/tables/__tests__/accessAndOutcome.test.tsx
+  since: 2026-12
 
 - id: REQ-2341
   status: in-progress
@@ -101800,7 +101812,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   type: infrastructure
   description: 'Maintainer 2026-12-18 (after the 518 cloud deploy failed four times patching the live node in place: stale modules, a base image''s old package, a full sandbox disk, a column created before its type was widened). A new release reaches cloud.provisa.dev by blue/green deployment, never by patching a live node. (1) New coordinator and sandbox instances are created from the release''s published images, with no overlay patching; engine shards already take the release image tag. (2) The new instances are tested on their private addresses before any user traffic: health, the engine query, the org base check and every published demo opened (the deploy''s verify steps). (3) Cutover is one switch: the front door, which owns the shared address, moves its backend to the new coordinator. (4) The old instances are stopped and kept for a rollback window, two hours by default, in which rollback is switching the backend back. (5) After the window the old instances and their disks are deleted, and the deploy reads them back and fails if they remain. Prerequisite: the control database leaves the coordinator node (Cloud SQL or a disk both instances reach), so accounts and orgs survive the instance swap; schema changes to that shared database remain under the V1 no-migrations rule. patch stays for hot fixes only.'
 - id: REQ-2422
-  status: proposed
+  status: complete
   target: "2027-Q1"
   group: 11. Platform, Infrastructure & Delivery
   category: Infrastructure
@@ -101808,3 +101820,6 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   priority: MUST
   type: infrastructure
   description: 'Maintainer 2026-12-18. A feature branch is deleted once its work is on main, by automation, never by instructions to a person or agent. A workflow (reap-landed-branches.yml) runs on every push to main, hourly and on dispatch, and deletes each remote branch whose tip is on main, whose every patch is on main, or whose merge into main changes nothing. It never deletes main, release/*, nightly/*, merge/hourly-*, keep/*, train/*, review/*, bench/* or wip/* branches, or a branch whose tip is under six hours old.'
+  tests:
+  - tests/unit/test_reap_landed_branches.py
+  since: 2026-12
