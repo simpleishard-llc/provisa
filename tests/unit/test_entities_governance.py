@@ -26,10 +26,10 @@ from provisa.entities.governance import (
     with_link_masks,
     with_link_rules,
 )
-from provisa.entities.served import link_table_id
 from provisa.security.masking import MaskingRule, MaskType, mask_expression
 
-_LINK = link_table_id("crm")
+#: The registered id of domain crm's link view (REQ-2281, amended 2026-12-01).
+_LINK = 9001
 _CUSTOMERS = 7
 _LEADS = 8
 _INPUTS = (
@@ -72,7 +72,9 @@ def test_the_inputs_are_each_served_link_tables_tagged_columns():
         {"entity": "party", "table_id": 9, "domain_id": "billing", "table_name": "accounts",
          "column_name": "email"},
     ]  # fmt: skip
-    assert link_inputs(declared, {"crm"}, {}) == [LinkInput(_LINK, 7, "crm", "customers", "email")]
+    assert link_inputs(declared, {"crm": _LINK}, {}) == [
+        LinkInput(_LINK, 7, "crm", "customers", "email")
+    ]
     assert LinkInput(_LINK, 7, "crm", "customers", "email").source_ref == "customers.email"
 
 
@@ -241,7 +243,7 @@ def test_a_mask_behind_a_view_input_masks_its_links_whole():
 # --- a view input read through tables narrowed for the role ----------------------------------------
 
 _PEOPLE, _TAX = 21, 22
-_SALES_LINK = link_table_id("sales")
+_SALES_LINK = 9002
 
 
 def _people(domain: str = "sales", ssn_to: tuple[str, ...] = ("admin",)) -> dict:
@@ -268,7 +270,7 @@ def _tax_rules(tables: list[dict], roles: list[dict]) -> dict[str, str | None]:
     declared = [
         {"table_id": _TAX, "domain_id": "sales", "table_name": "v", "column_name": "tax_id"},
     ]
-    inputs = link_inputs(declared, ["sales"], views_behind(tables, {}))
+    inputs = link_inputs(declared, {"sales": _SALES_LINK}, views_behind(tables, {}))
     rules = with_link_rules([], tables, inputs, roles)
     out: dict[str, str | None] = {r["id"]: None for r in roles}
     for r in rules:

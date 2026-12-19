@@ -134,12 +134,15 @@ class KeptReads:
             }
         )
 
-    def hub_names(self, term_id: int) -> bool:
-        """Whether the names of the hub of term ``term_id`` may be shown, as a read of it shows
-        them."""
-        from provisa.entities.served import hub_table_id
+    def hub_names(self, entity: str) -> bool:
+        """Whether the names of ``entity``'s hub may be shown, as a read of it shows them: never
+        while its view is not registered (REQ-2281, amended 2026-12-01)."""
+        from provisa.entities.served import HUB, served_ids
 
-        return self._whole({hub_table_id(term_id): set(_HUB_NAMES)})
+        hub_id = served_ids(self._served.values()).get((HUB, entity))
+        if hub_id is None:
+            return False
+        return self._whole({hub_id: set(_HUB_NAMES)})
 
     async def approved(self, what: str) -> None:
         """Ask the approval hook for every table a value admitted here was copied from; none

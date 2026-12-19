@@ -97,6 +97,12 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
     from provisa.synthetic.datasets import as_generated, synthetic_sources
 
     await store_effective_names(conn)
+    # REQ-2281: the entity views the model now declares, registered in the transaction judged as
+    # the build registers them (``entities.views.sync``), so their tables and the relationships
+    # they take part in are judged before the change is stored.
+    from provisa.entities.views import sync as sync_entity_views
+
+    await sync_entity_views(conn)
     tables = as_generated(await fetch_tables(conn), await synthetic_sources(conn))
     withdrawn_tables = await fetch_tables(conn, withdrawn=True)
     try:
@@ -132,14 +138,16 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
             )
         ).fetchall()
     ]
-    # REQ-2281: every hub, link and edge table the entities declare, and the relationships their
-    # groundings generate, as the build serves them once their refresh has built them: a change
-    # that only a refresh would bring into the schema is judged now, not after it is stored.
-    from provisa.api._entity_tables import entity_rows
+    # REQ-2281: the relationships the entities' groundings and edge declarations generate between
+    # the tables and the registered entity views (each a registered table among ``tables``), as
+    # the build serves them.
+    from provisa.api._entity_tables import entity_relationships
+    from provisa.entities.served import served_ids
 
-    found = await entity_rows(conn, relationships, naming_rules, [], lambda _t: True)
-    tables.extend(found.tables)
-    relationships.extend(found.relationships)
+    found, _entities, _declared, _declarations = await entity_relationships(
+        conn, relationships, naming_rules, served_ids(tables)
+    )
+    relationships.extend(found)
     domains = await _load_build_domains(conn)
     sources = await registered_source_rows(conn)
     source_types = {sid: row["type"] for sid, row in sources.items() if row.get("type")}

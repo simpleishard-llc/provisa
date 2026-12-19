@@ -89,17 +89,61 @@ async def test_a_view_whose_watermark_cannot_be_read_is_marked_failed_and_not_bu
     assert engine.sqls == []
 
 
+class _Conn:
+    @contextlib.asynccontextmanager
+    async def transaction(self):
+        yield
+
+
 @contextlib.asynccontextmanager
 async def _acquire():
-    yield object()
+    yield _Conn()
+
+
+class _Store:
+    """An entity store holding nothing yet: each view is created empty and never stands."""
+
+    async def prepare(self) -> None:
+        return None
+
+    async def run(self, _statement) -> None:
+        return None
+
+    async def exists(self, _table) -> bool:
+        return False
+
+    def node(self, table):
+        from sqlglot import exp
+
+        return exp.to_table(f"views.{table.table_name}")
+
+
+def _registered(*views) -> MVRegistry:
+    """The views' builds, registered as a schema build registers each entity view's."""
+    registry = MVRegistry()
+    for view in views:
+        registry.register(
+            MVDefinition(
+                id=view.mv_id,
+                source_tables=[],
+                target_catalog="store",
+                target_schema="views",
+                target_table=f"store_{view.table_name}",
+                sql="SELECT 1",
+                entity_view=(view.kind, view.key),
+            )
+        )
+    return registry
 
 
 @pytest.fixture
 def entity_refresh(monkeypatch):
-    """refresh_entities over one entity (two grounded domains) and one edge declaration, whose
-    watermark reads fail; the builders record whether they ran."""
+    """refresh_entities over one entity, ``party``, fed by domains d1 and d2, and the graph's edges
+    in domain e1, each a registered materialized view refreshed by the view machinery (REQ-2281,
+    amended 2026-12-01), whose refresh records a build's failure as the view's error. d2's and
+    e1's watermark reads fail; the builders record whether they ran."""
     from provisa.api import _entity_tables, app
-    from provisa.entities import plans, runner
+    from provisa.entities import plans, runner, served, views
 
     token = current_org.set("acme")
     built: list[str] = []
@@ -109,6 +153,8 @@ def entity_refresh(monkeypatch):
         entity=SimpleNamespace(name="party"),
         signalled=[SimpleNamespace(domain_id="d1"), SimpleNamespace(domain_id="d2")],
         checks=(),
+        broader=(),
+        domains=set(),
     )
     # The graph's own plan, so the tables whose change refreshes it are the ones it names
     # (``EdgePlan.signalled``: the declared ones and, REQ-2281 rule 13, the documents').
@@ -138,21 +184,37 @@ def entity_refresh(monkeypatch):
             raise WatermarkReadError(_UNREAD)
         return "v1"
 
+    async def unchanged(_conn) -> bool:
+        return False
+
+    async def refresh_mv(state, mv) -> None:
+        # As mv.refresh.refresh_mv runs an entity view's build: its failure is the view's error.
+        try:
+            await views.build(state, *mv.entity_view)
+        except Exception as exc:
+            state.mv_registry.mark_refresh_failed(mv.id, str(exc))
+
     # The org's app state, as far as an entity refresh reads it before its builders run.
     monkeypatch.setattr(
         app,
         "state",
-        SimpleNamespace(model_db=SimpleNamespace(acquire=_acquire), federation_engine=object()),
+        SimpleNamespace(
+            model_db=SimpleNamespace(acquire=_acquire),
+            federation_engine=object(),
+            mv_registry=_registered(served.hub_table("party"), served.edge_table("e1")),
+        ),
         raising=False,
     )
     monkeypatch.setattr(plans, "load_plans", load_plans)
     monkeypatch.setattr(plans, "load_edge_plan", load_edge_plan)
     monkeypatch.setattr(runner, "refresh_plan", refresh_plan)
     monkeypatch.setattr(runner, "refresh_edges", refresh_edges)
-    monkeypatch.setattr(_entity_tables, "entity_store", lambda _s, _r: object())
+    monkeypatch.setattr(views, "sync", unchanged)
+    monkeypatch.setattr(views, "_refresh", refresh_mv)
+    monkeypatch.setattr(views, "entity_store", lambda _s, _r: _Store())
     monkeypatch.setattr(_entity_tables, "_signal", signal)
     yield _entity_tables, built
-    _entity_tables._BOOKS.pop(_entity_tables._bound(), None)
+    _entity_tables._BOOKS.pop(_entity_tables.bound(), None)
     current_org.reset(token)
 
 
