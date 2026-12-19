@@ -105,8 +105,10 @@ def _root_domains(schema) -> set[str]:
 
 def test_entities_alone_builds_with_the_class_tables_bound_tables(state):
     schema = sdl._build_domain_schema(_ROLE, ["entities"], _cache())
-    # The bound table is in the schema as a type, never as a root field of its domain.
-    assert "ps" not in _root_domains(schema), sorted(schema.query_type.fields)
+    # The bound table and the ontology's Class table are in the schema as types, never as root
+    # fields: the roots are the Entities domain's alone.
+    roots = _root_domains(schema)
+    assert len(roots) == 1 and "ps" not in roots, sorted(schema.query_type.fields)
     assert any(n.endswith("pet") for n in schema.query_type.fields), sorted(
         schema.query_type.fields
     )

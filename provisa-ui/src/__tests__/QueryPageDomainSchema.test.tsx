@@ -73,7 +73,7 @@ vi.mock("../plugins/headers-quick-insert", () => ({ HeadersQuickInsert: () => nu
 import { MantineProvider } from "@mantine/core";
 import { QueryPage } from "../pages/QueryPage";
 
-const CHECKED = new Set(["entities"]);
+let CHECKED = new Set(["entities"]);
 
 const ENTITIES = introspectionFromSchema(buildSchema("type Query { e__pet: Int }"));
 
@@ -96,6 +96,7 @@ describe("QueryPage — the explorer's schema is the checked domains'", () => {
   beforeEach(() => {
     schemaProps.length = 0;
     introspectionUrls = [];
+    CHECKED = new Set(["entities"]);
     version += 1;
     vi.stubGlobal(
       "fetch",
@@ -136,5 +137,14 @@ describe("QueryPage — the explorer's schema is the checked domains'", () => {
     await screen.findByText(/schemaError/i);
     expect(schemaProps.length).toBeGreaterThan(0);
     expect(schemaProps.every((s) => s === null)).toBe(true);
+  });
+
+  it("asks for the role's whole schema, with no domain, when no domain is checked", async () => {
+    CHECKED = new Set();
+    answer = () => new Response(JSON.stringify({ data: ENTITIES }), { status: 200 });
+    renderPage();
+    await waitFor(() => expect(introspectionUrls).toEqual(["/data/introspection"]));
+    await waitFor(() => expect(schemaProps[schemaProps.length - 1]).toBeTruthy());
+    expect(schemaProps.every((s) => s !== undefined)).toBe(true);
   });
 });
