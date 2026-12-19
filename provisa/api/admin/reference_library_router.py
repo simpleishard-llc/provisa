@@ -893,33 +893,63 @@ def _collection(c: folders.CollectionRow) -> dict[str, Any]:
         "scan_error": c.scan_error,
         "scanned_at": _iso(c.scanned_at),
         "scan_report": c.scan_report,
+        "uri": c.uri,
+        "depth": c.depth,
+        "follow_schemes": list(c.follow_schemes),
+        "follow_hosts": list(c.follow_hosts),
+        "sign_in": c.sign_in,
         "documents": c.documents,
     }
 
 
-async def _folder(conn: Connection, held: folders.CollectionRow) -> readers.Folder:
-    """A folder as its files source reaches it: the source's path, its secrets resolved and an
-    org token placed in the org's folder, held to the org's egress rule, and opened with the
-    source's own sign-in (the files source crawler's opener, REQ-2280, REQ-2006)."""
+async def _folder(
+    conn: Connection, held: folders.CollectionRow, org_id: str | None
+) -> readers.Folder:
+    """A folder as it is reached, a crawl whose links are followed by its rule (REQ-2389): a
+    files source's folder through the source's path, its secrets resolved and an org token placed
+    in the org's folder, held to the org's egress rule, and opened with the source's own sign-in
+    (the files source crawler's opener, REQ-2280, REQ-2006); a crawl's URI (amended 2026-12-18)
+    the same way with no source, with its own sign-in. A linked file is opened with the same
+    sign-in for its own address."""
     from provisa.core import org_files
     from provisa.core.repositories import source as source_repo
     from provisa.core.secrets import resolve_secrets
     from provisa.file_source.cloud_drive import drive_storage_options
     from provisa.security import sandbox_egress
 
-    assert held.source_id is not None, "a folder names its files source"
-    source = await source_repo.get(conn, held.source_id)
-    if source is None or source["type"] not in ("files", "csv", "parquet"):
-        raise library.LibraryRefused(
-            f"a folder is read through a files source; the org has no files source "
-            f"{held.source_id!r}"
+    if held.uri is not None:
+        signs_in: dict[str, Any] = {"id": held.title, **(held.sign_in or {})}
+        start = held.uri
+        if readers.scheme_of(start) == readers.FILE:
+            root = org_files.resolve_path(start.split("://", 1)[1], org_id)
+        else:
+            sandbox_egress.require_source_allowed({"path": start}, org_id)
+            root = start
+    else:
+        assert held.source_id is not None, "a folder names its files source or its URI"
+        source = await source_repo.get(conn, held.source_id)
+        if source is None or source["type"] not in ("files", "csv", "parquet"):
+            raise library.LibraryRefused(
+                f"a folder is read through a files source; the org has no files source "
+                f"{held.source_id!r}"
+            )
+        sandbox_egress.require_source_allowed(source)
+        signs_in = dict(source)
+        root = readers.folder_root(
+            org_files.resolve_path(resolve_secrets(source["path"] or "")), held.root
         )
-    sandbox_egress.require_source_allowed(source)
-    path = org_files.resolve_path(resolve_secrets(source["path"] or ""))
-    return readers.Folder(
-        readers.folder_root(path, held.root),
-        drive_storage_options(source),
+        start = root if "://" in root else f"{readers.FILE}://{root}"
+
+    def storage(address: str) -> Any:
+        return drive_storage_options({**signs_in, "path": address})
+
+    return readers.Crawl(
+        root,
+        storage(root),
         readers.Selection(held.glob, held.exclude_dirs),
+        held.follow(start),
+        storage,
+        org_id,
     )
 
 
@@ -930,7 +960,7 @@ async def _reader(
     """The folder or repository ``held`` names, open for a scan."""
     if held.source_kind == folders.FOLDER:
         async with pool.acquire() as conn:
-            folder = await _folder(conn, held)
+            folder = await _folder(conn, held, org_id)
         yield folder
         return
     from provisa.core.secrets import resolve_secrets
@@ -1025,6 +1055,8 @@ async def get_collection(collection_id: int, request: Request) -> dict:
 
 #: What every folder and repository is added with.
 _COMMON_FIELDS = frozenset({"kind", "title", "glob", "exclude_dirs", "domains"})
+#: What a folder's crawl is added with (REQ-2389): how deep its links are followed, and where.
+_CRAWL_FIELDS = frozenset({"depth", "follow_schemes", "follow_hosts"})
 
 
 async def _new_collection(conn: Connection, body: dict) -> dict[str, Any]:
@@ -1039,13 +1071,34 @@ async def _new_collection(conn: Connection, body: dict) -> dict[str, Any]:
     if given is not None and (not isinstance(given, str) or not given.strip()):
         raise library.LibraryRefused("a folder's title is text")
     if kind == folders.FOLDER:
-        unknown = sorted(set(body) - _COMMON_FIELDS - {"source_id", "root"})
-        source_id = body.get("source_id")
-        if not isinstance(source_id, str) or not source_id:
-            raise library.LibraryRefused("a folder names the files source it is read through")
-        root = folders.check_root(body.get("root"))
-        title = given or f"{source_id}/{root}".rstrip("/")
-        fields = {"source_id": source_id, "root": root, "ref": None, "token": None}
+        crawl = {
+            "depth": folders.check_depth(body.get("depth")),
+            "follow_schemes": folders.check_follow_schemes(body.get("follow_schemes")),
+            "follow_hosts": folders.check_follow_hosts(body.get("follow_hosts")),
+        }
+        if body.get("uri") is not None:
+            # REQ-2389 (amended 2026-12-18): a crawl's URI, read with no files source.
+            unknown = sorted(set(body) - _COMMON_FIELDS - _CRAWL_FIELDS - {"uri", "sign_in"})
+            uri = folders.check_uri(body.get("uri"))
+            title = given or uri
+            fields = {
+                "source_id": None,
+                "root": uri,
+                "ref": None,
+                "token": None,
+                "sign_in": folders.check_sign_in(body.get("sign_in")),
+                **crawl,
+            }
+        else:
+            unknown = sorted(set(body) - _COMMON_FIELDS - _CRAWL_FIELDS - {"source_id", "root"})
+            source_id = body.get("source_id")
+            if not isinstance(source_id, str) or not source_id:
+                raise library.LibraryRefused(
+                    "a folder names the URI it crawls or the files source it is read through"
+                )
+            root = folders.check_root(body.get("root"))
+            title = given or f"{source_id}/{root}".rstrip("/")
+            fields = {"source_id": source_id, "root": root, "ref": None, "token": None, **crawl}
     elif kind == folders.GITHUB:
         unknown = sorted(set(body) - _COMMON_FIELDS - {"repository", "ref", "token"})
         address = folders.check_repository(body.get("repository"))
@@ -1065,9 +1118,11 @@ async def _new_collection(conn: Connection, body: dict) -> dict[str, Any]:
 
 @router.post("/collections")
 async def add_collection(body: dict, request: Request) -> dict:
-    """Add a folder (``kind: folder``, ``source_id``, ``root``) or a GitHub repository (``kind:
-    github``, ``repository``, ``ref``, ``token``), each with a ``glob``, ``exclude_dirs`` and
-    ``domains``. It exists at once, scanning; each file it holds becomes a document."""
+    """Add a folder (``kind: folder``, a ``uri`` with its ``sign_in``, or a ``source_id`` and its
+    ``root``; a ``depth``, ``follow_schemes`` and ``follow_hosts`` for the links followed) or a
+    GitHub repository (``kind: github``, ``repository``, ``ref``, ``token``), each with a
+    ``glob``, ``exclude_dirs`` and ``domains``. It exists at once, scanning; each file it holds,
+    and each document its links reach, becomes a document."""
     org_id = _guard(request)
     pool = _pool()
     try:
