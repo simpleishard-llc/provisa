@@ -1578,10 +1578,13 @@ def test_a_demo_s_entities_are_served_as_their_hub_values_and_link_tables():
         "support.support_entity_links",
     } <= _relations(config)
     paths, methods, label_map = _surface(config)
+    from provisa.entities import served
+
+    # REQ-2281 (amended 2026-12-01): each a registered view, under its stored name.
     assert {
-        ("entities", "customer"),
-        ("entities", "customer__values"),
-        ("crm", "entity_links"),
+        ("entities", served.hub_table("customer").table_name),
+        ("entities", served.values_table("customer").table_name),
+        ("crm", served.link_table("crm").table_name),
     } <= (paths)
     assert {"QueryECustomer", "QueryECustomerValues", "QueryCCrmEntityLinks"} <= methods
     labels = {nm.label for nm in label_map.nodes.values()}

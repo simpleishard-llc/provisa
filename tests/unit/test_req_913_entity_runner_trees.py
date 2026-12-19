@@ -160,7 +160,7 @@ def _built(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[exp.Expr]]:
         "blocks": _read(lambda s: runner.read_blocks(s, "comp'any", DOMAINS)),
         "column_aliases": _read(lambda s: runner.read_column_aliases(s, "comp'any", DOMAINS)),
         "hub_rows": _through_entity_store(
-            monkeypatch, lambda: _entity_text._hub_rows(None, "comp'any", 7), []
+            monkeypatch, lambda: _entity_text._hub_rows(None, "comp'any"), []
         ),
         "hidden_links": _through_entity_store(
             monkeypatch,
