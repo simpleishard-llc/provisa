@@ -15,11 +15,11 @@ therefore have **platform-specific** wheels (not pure-Python `-any`).
   the platforms your operators run).
 - **Lockfile:** [`requirements-embedded.lock`](requirements-embedded.lock) is
   the hash-pinned resolution of `provisa[embedded]` (base deps + the embedded
-  extra) for Python 3.12. Regenerate with:
+  extra) for Python 3.12, at uv.lock's versions: the set CI tests and the installers ship.
+  Regenerate it after any dependency change and `uv lock` with:
 
   ```bash
-  uv pip compile pyproject.toml --extra embedded --python-version 3.12 \
-      --universal --generate-hashes -o packaging/pypi/requirements-embedded.lock
+  .venv/bin/python scripts/relock_embedded_mirror.py
   ```
 
 - **torch:** the embedded extra includes the vector extra (sentence-transformers, which the default
