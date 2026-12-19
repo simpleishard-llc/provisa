@@ -46,6 +46,18 @@ every call, not just a hot-table check, so "candidate present but not hot" is NO
 no-op). Splitting `_optimize_and_route` into a live half and a structural half for THAT case is
 still real, separate work, not done here.
 
+ROWS HELD HOT (REQ-232, 2026-12-18): one case of a candidate table IS kept. When every table the
+statement reads that the API stage acts on is held hot (`materialization.inlines_hot_rows_only`:
+no endpoint, remote or pipeline table among them), the stage only puts the held rows in as VALUES
+CTEs, a function of the statement, the registry and those rows. A kept statement given no
+arguments of its own then keeps its whole routed result -- the optimized tree, the decision, the
+sources -- with the governed statement (`_pipeline._hot_route_slot`), and its direct lowering beside
+it (`_pipeline._hot_lowered`), under the hot tier's generation (`HotTableManager.generation`),
+which moves whenever a table's held rows change, are loaded again or stop being held. The routing
+bench measured the uncached case at about 50 ms of Provisa's CPU a request
+(demo/named/perf/bench/results/routing-2026-12-18.md): every repeat built the VALUES CTE from
+every row and lowered the result for its source again.
+
 What IS safely cacheable, confirmed by reading: `validate_sql` (relationship-guard + row-level
 violations) and the standalone domain-access table-walk block right after it are pure functions of
 (SQL shape, the few literals a rule reads, role, schema generation), with no live/time-varying
