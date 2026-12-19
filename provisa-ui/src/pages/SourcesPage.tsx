@@ -156,6 +156,8 @@ import { PanelBody, PanelStrip } from "../components/list/PanelBody";
 import { PanelActions, SplitPane } from "../components/list/SplitPane";
 import { useRememberedDetail } from "../components/list/useDetailParam";
 import { detailListOf, searchNarrowing, shownBy } from "../components/list/leftOut";
+import { CountStrip } from "../components/list/CountStrip";
+import { statusNarrowing, useStatusFilter } from "../components/list/statusFilter";
 import { PageLoading } from "../components/PageLoading";
 import { useDependentsDialog } from "../hooks/useDependentsDialog";
 import {
@@ -178,6 +180,10 @@ import { useListSelection } from "../components/list/listSelection";
 import { ListBulkBar } from "../components/list/ListBulkBar";
 import { PageActions } from "../components/PageActions";
 import { PageCommand } from "../components/PageCommand";
+
+/** A source's status, as the count strip counts it. */
+const sourceStatusOf = (s: Source) => (s.withdrawn ? "withdrawn" : "active");
+
 export function SourcesPage() {
   // REQ-1918: a delete is refused while anything depends on the object; this lists them.
   const refusal = useDependentsDialog();
@@ -240,6 +246,12 @@ export function SourcesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- updateSearch is redefined each render and acts alike
     [t, sourceSearch, sourceRowTexts],
   );
+  // REQ-2277 rule 12: the count strip's status chip narrows the list, named in the URL.
+  const [sourceStatus, setSourceStatus] = useStatusFilter();
+  const statusNarrowed = useMemo(
+    () => statusNarrowing<Source>(t, sourceStatus, sourceStatusOf, () => setSourceStatus("")),
+    [t, sourceStatus, setSourceStatus],
+  );
   const detail = useRememberedDetail(
     "sources",
     detailListOf(
@@ -247,7 +259,7 @@ export function SourcesPage() {
       sourcesLoading ? null : listableSources,
       (s) => s.id,
       (s) => s.id,
-      [searchNarrowed],
+      [searchNarrowed, statusNarrowed],
     ),
   );
   const section = (detail.tab ?? "overview") as SourceSection;
@@ -348,9 +360,14 @@ export function SourcesPage() {
   // REQ-1922: the region selector filters the list; a name search crosses regions (region
   // filter off).
   const searchActive = !!sourceSearch.trim();
-  const { visible: regionSources, hidden: regionHidden } = searchActive
+  // The sources the count strip counts: every narrowing but its own status chip.
+  const { visible: countedSources, hidden: regionHidden } = searchActive
     ? { visible: filteredSources, hidden: 0 }
     : filterByRegion(filteredSources, regionSel, connected, (s) => s.region ?? null);
+  const regionSources = useMemo(
+    () => shownBy(countedSources, [statusNarrowed]),
+    [countedSources, statusNarrowed],
+  );
   const sortGroup = useListSortGroup(regionSources, listColumns, "sources");
   // REQ-2240: sources selected and deleted together.
   const shownSourceIds = useMemo(() => regionSources.map((s) => s.id), [regionSources]);
@@ -1993,6 +2010,19 @@ export function SourcesPage() {
         }}
         list={
           <>
+            <CountStrip
+              items={countedSources}
+              status={{
+                of: sourceStatusOf,
+                values: [
+                  { value: "active", label: t("sourcesPage.active") },
+                  { value: "withdrawn", label: t("sourcesPage.withdrawn"), color: "gray" },
+                ],
+                active: sourceStatus,
+                onSelect: setSourceStatus,
+              }}
+              testId="sources-counts"
+            />
             {/* REQ-1587: the page owns the vertical scroll, so the table's own scroller is the plain
                 horizontal one — a Table.ScrollContainer would become the scrollport the header sticks to
                 and, growing to its content, would never scroll vertically. */}

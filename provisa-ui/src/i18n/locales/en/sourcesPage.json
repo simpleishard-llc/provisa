@@ -48,6 +48,7 @@
     "registrationMissing": "{{list}} holds no registration for source {{source}}.",
     "duplicateCredentialsNote": "The credentials of {{source}} are not copied: enter them here, or a reference to a secret.",
     "withdrawn": "Withdrawn",
-    "withdrawnTitle": "Out of production: none of its tables serves any role until it is put back"
+    "withdrawnTitle": "Out of production: none of its tables serves any role until it is put back",
+    "active": "Active"
   }
 }
