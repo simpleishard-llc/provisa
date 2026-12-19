@@ -102,6 +102,7 @@ async def pool():
         database=_SERVICE_NAME,
         user="system",
         password="provisa",
+        made_at=0,
     )
     try:
         yield p
@@ -114,7 +115,7 @@ async def test_oracle_source_reads_through_pool(pool):
     assert pool.dialect_for(_SID) == "oracle"
     # Written from its tree, every identifier is quoted (REQ-913): it names the table and its
     # columns in the case Oracle stored them (unquoted at CREATE: upper case).
-    result = await pool.execute(
+    result = await pool.now("a test").execute(
         _SID, pool.bound(_SID, "SELECT ID, NAME FROM WIDGETS ORDER BY ID", ())
     )
     assert result.column_names == ["id", "name"]

@@ -21,10 +21,13 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from collections.abc import Iterable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.core.models import BUILT_IN_SOURCE_IDS, Source
 from provisa.core.org_settings import graphql_remote_max_rows
+
+if TYPE_CHECKING:
+    from provisa.executor.pool import SourceVersions
 
 
 def _source_from_row(row: dict) -> Source:
@@ -74,7 +77,14 @@ async def registered_sources(state: Any, conn: Any | None = None) -> list[Source
     REQ-1892: kept per generation (:func:`registry_generation`) on the pool-acquire path
     (``conn`` unset): a governed call reads it 2-3 times (`ensure_rows_resident`,
     `ensure_resident`, the replica build). A caller supplying its own ``conn`` (already inside an
-    explicit transaction) reads the store."""
+    explicit transaction) reads the store.
+
+    REQ-1914: a row may be newer than the model the work asking is governed by, and the work dials
+    what it says. What is read here is refused to every older model on this worker before it is
+    returned or kept, so the work's own refusal, asked again before it answers or runs
+    (``org_runtime.refuse_moved``), finds it. Not of a read in the caller's transaction, which may
+    hold changes that are then rolled back."""
+    from provisa.api.org_runtime import raise_stored_versions
     from provisa.core.repositories import source as source_repo
     from provisa.federation.registered_sources_cache import get_cache_for
 
@@ -85,6 +95,7 @@ async def registered_sources(state: Any, conn: Any | None = None) -> list[Source
         rows = await source_repo.list_in_production(conn)
         merged = _source_rows(rows)
         await _attach_file_glob_tables(merged, conn)
+        await _attach_api_places(merged, conn)
         return merged
 
     generation = registry_generation(state)
@@ -96,8 +107,24 @@ async def registered_sources(state: Any, conn: Any | None = None) -> list[Source
         rows = await source_repo.list_in_production(_conn)
         out = _source_rows(rows)
         await _attach_file_glob_tables(out, _conn)
+        await _attach_api_places(out, _conn)
+        await raise_stored_versions(state, _conn)
     rs_cache.put(generation, out)
     return out
+
+
+async def registered_source(  # REQ-1914
+    state: Any, source_id: str, versions: SourceVersions | None
+) -> Source | None:
+    """The registered source ``source_id``, for one statement or call which dials what its row
+    says, compiled under the model ``versions`` are of: the plan's, or those of the model the work
+    is governed by (``org_runtime.sources_of``). Refused when the row may be of a connection newer
+    than that model. None for a source that is not registered; ``versions`` of None for work under
+    no model of a state that keeps no versions."""
+    found = next((s for s in await registered_sources(state) if s.id == source_id), None)
+    if found is not None and versions is not None:
+        versions.refuse_source(source_id)  # after the row is taken: its version is known by then
+    return found
 
 
 async def _attach_file_glob_tables(sources: list[Source], conn: Any) -> None:
@@ -124,6 +151,42 @@ async def _attach_file_glob_tables(sources: list[Source], conn: Any) -> None:
             )
     for src in files:
         src.file_glob_tables = by_source.get(src.id, [])
+
+
+async def _attach_api_places(sources: list[Source], conn: Any) -> None:
+    """REQ-1895: attach to each source with an ``api_sources`` row the digest of what its API
+    calls reach and as whom -- the row's type, base URL and stored credential -- as its
+    ``api_place``. The credential is digested, never kept."""
+    import hashlib
+    import json
+
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import api_sources
+
+    if not sources:
+        return
+    rows = (
+        await conn.execute_core(
+            select(
+                api_sources.c.id, api_sources.c.type, api_sources.c.base_url, api_sources.c.auth
+            ).where(api_sources.c.id.in_([s.id for s in sources]))
+        )
+    ).fetchall()
+    places = {
+        r.id: hashlib.sha256(
+            json.dumps(
+                [
+                    r.type,
+                    r.base_url,
+                    None if r.auth is None else hashlib.sha256(bytes(r.auth)).hexdigest(),
+                ]
+            ).encode()
+        ).hexdigest()
+        for r in rows
+    }
+    for src in sources:
+        src.api_place = places.get(src.id)  # None: a source with no API row
 
 
 def operator_floor(state: Any, table_ids: Iterable[int]) -> dict[str, str]:  # REQ-030, REQ-826

@@ -78,9 +78,9 @@ async def source_offer(state: Any, source_id: str) -> tuple[SchemaOffer, dict] |
 
     A plain source's schema is read from its endpoint the first time it is needed and kept with
     the registration until the source is refreshed."""
-    reg = getattr(state, "graphql_remote_sources", {}).get(source_id)
-    if reg is None:
+    if source_id not in state.graphql_remote_sources:
         return None
+    reg = state.graphql_remote_sources.now("what a source offers is read from it").get(source_id)
     if reg.get("brand"):
         return BRANDS[reg["brand"]], reg
     if reg.get("schema") is None:

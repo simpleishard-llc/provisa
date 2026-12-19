@@ -65,6 +65,7 @@ from provisa.compiler.sql_types import key_list
 from provisa.core.paging import stored_paging
 from provisa.security.sensitive import SENSITIVE_DATA
 from provisa.core.view_builds import view_build_id
+from provisa.api.org_runtime import saved_to_its_end
 from provisa.core.repositories import glossary as glossary_repo, rls as rls_repo
 from provisa.core.repositories import source as source_repo, table as table_repo
 from provisa.api.admin.capabilities import require_capability, require_right_in_domains
@@ -3055,7 +3056,7 @@ async def _delete_source(id: str, reader: "DependentsReader") -> MutationResult:
     # walk, an attach pass or a discovery call asking mid-delete would start one after its
     # server was stopped, and nothing would ever stop that one.
     with deleting(id):
-        return await _delete_source_row(id, reader, pool)
+        return await saved_to_its_end(_delete_source_row(id, reader, pool))
 
 
 async def _delete_source_row(id: str, reader: "DependentsReader", pool) -> MutationResult:
@@ -3091,6 +3092,9 @@ async def _delete_source_row(id: str, reader: "DependentsReader", pool) -> Mutat
             )
     if deleted:
         assert _existing is not None  # delete reported a row, so get found one
+        from provisa.api.org_runtime import count_source_moves
+
+        await count_source_moves(state, pool, id)  # REQ-1914: before its connections go
         # A catalog walk still reading the source ends before its catalog goes: left running,
         # it failed on the source the org no longer has.
         # REQ-1824: cancelled, not waited for -- a walk inside an adapter read ends only once
@@ -3098,7 +3102,13 @@ async def _delete_source_row(id: str, reader: "DependentsReader", pool) -> Mutat
         from provisa.discovery.catalog_cache import stop_indexing
 
         stop_indexing(id)
-        state.graphql_remote_sources.pop(id, None)
+        # REQ-1914: each remote's registration of it, of whichever kind.
+        for _registrations in (
+            state.graphql_remote_sources,
+            state.grpc_remote_sources,
+            state.openapi_specs,
+        ):
+            _registrations.drop(id)
         # REQ-1730: was never called here at all — see _drop_source_on_engine's own comment for
         # the exact orphaned-catalog accumulation this closes. It blocks this request's own
         # thread (REQ-1882) while a server stops; no other request waits on it.
@@ -3848,6 +3858,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 return _err
 
         from provisa.api.app import state
+        from provisa.api.org_runtime import count_source_moves
         from provisa.core.secrets_store import bound_to_request_org
 
         # REQ-012: validate the direct connection before persisting; reject on failure
@@ -3909,6 +3920,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 _cp_refusal = _control_plane_source_refusal(input)
                 if _cp_refusal is not None:
                     return _cp_refusal
+                # REQ-1914: a model read while another source had this id is not its model.
+                await count_source_moves(state, pool, input.id)
                 await _add_source_pool(state, input)
         except Exception as _conn_err:
             logging.getLogger(__name__).exception(
@@ -4002,86 +4015,92 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
 
         _named = [d for d in (input.allowed_domains or []) if d.strip()]
         require_reach_of_added_domains(info, None, _named, empty_is_all=True)
-        try:
-            await _upsert_source_with_domains(pool, model, input, create=True)
-        except _source_repo.SourceIdTaken as taken:
-            # Its id was free when judged above and was taken since, by another create of the
-            # same source (two devices of one person at once): refused by name, never overwritten.
-            await state.source_pools.remove(input.id)
+
+        async def _save() -> MutationResult:
+            """Store the source, and have this worker and the engine take it up."""
+            try:
+                _stored_at = await _upsert_source_with_domains(pool, model, input, create=True)
+            except _source_repo.SourceIdTaken as taken:
+                # Its id was free when judged above and was taken since, by another create of the
+                # same source (two devices of one person at once): refused by name, never overwritten.
+                await state.source_pools.remove(input.id)
+                return MutationResult(
+                    success=False,
+                    message=str(taken),
+                    code="schema.source_id_taken",
+                    params={"source": input.id},
+                )
+
+            state.source_pools.stored(input.id, _stored_at)  # REQ-1914
+            _domains = [d for d in (input.allowed_domains or []) if d.strip()]
+            if _domains:
+                state.source_allowed_domains[input.id] = _domains
+            state.source_types[input.id] = input.type
+            # REQ-1757: was hardcoded "" for every dynamically-registered source regardless of type —
+            # decide_route's `dialect = decision.dialect or "postgres"` (pgwire/_pipeline.py) then
+            # silently fell back to postgres dialect for the DIRECT route of ANY source created here
+            # (mariadb/tidb included), compiling ANSI-double-quoted SQL for a MySQL-wire server that
+            # rejects it. model.dialect (core/models.py's Source.dialect) is the SAME
+            # descriptor-backed property app_loaders.py's config-load path already uses.
+            state.source_dialects[input.id] = model.dialect or ""
+            if model.federation_hints:
+                # Mirrors _populate_source_catalog_names in app_loaders.py: the config path publishes
+                # the hints to runtime state, so the dynamic path must too.
+                state.source_federation_hints[input.id] = dict(model.federation_hints)
+
+            # Populate the org-scoped catalog name so catalog_for() resolves this source
+            # after dynamic creation (mirrors _populate_source_catalog_names in app_loaders.py).
+            from provisa.api.app_loaders import catalog_name_for_source
+
+            # The physical catalog is derived from the source id and nothing else — create_catalog
+            # (provisa/core/catalog.py:116) names it `_to_catalog_name(source.id)`, and native engines
+            # attach by source id too. `input.database` is the *remote* database/tenant the connector
+            # talks to, never a catalog name: a SharePoint source puts its Azure tenant GUID there, so
+            # deriving the catalog from it recorded `"5d2609cc-…"` for a catalog physically created as
+            # `e2e_sharepoint`, and every engine query for the source died on CATALOG_NOT_FOUND.
+            # Exceptions: a fixed-catalog warehouse engine (BigQuery/Fabric/Synapse) pins every source
+            # to the one warehouse catalog instead; an adapter-fetched source under Trino resolves
+            # through Trino's own materialize-store catalog (REQ-1730) — see catalog_name_for_source.
+            state.source_catalogs[input.id] = catalog_name_for_source(state, input.type, input.id)
+
+            # Provision on the bound engine (the engine makes a catalog; native engines no-op / attach lazily).
+            # REQ-1695: under the org's vault -- the password it registers is now a reference into it.
+            async with bound_to_request_org():
+                await _synthesize_mapping_dsl_tables(pool, model)
+                await _cache_prometheus_label_columns(pool, state, model)
+                _register_source_on_engine(state, model, input)
+                # REQ-1946: a SharePoint or Salesforce source's pgwire server takes its writes on
+                # every engine, so it is started here rather than by an engine's attach.
+                from provisa.api.data.pgwire_write import start_write_server
+
+                start_write_server(model)
+                # An AskAmerica server takes minutes to mount its schemas: started at save too.
+                from provisa.federation.pgwire_replica import start_when_saved
+
+                start_when_saved(model)
+            await _analyze_source_on_engine(state, pool, model, input)
+
+            if input.type == "servicenow":  # REQ-1954: its APIs' OpenAPI source, kept beside it
+                from provisa.api.admin._servicenow_companion import sync_companion
+
+                async with pool.acquire() as _companion_conn:
+                    await sync_companion(cast("Connection", _companion_conn), input.id)
+            said = await _publish_and_index(info, input, pool)
+
+            if input.type == "data_profiler":  # REQ-1934: its schedule fires on the org's scheduler
+                from provisa.api.admin.schema_mutation_ops import reschedule_org_triggers
+
+                await reschedule_org_triggers()
+            if said is not None:
+                return said
             return MutationResult(
-                success=False,
-                message=str(taken),
-                code="schema.source_id_taken",
+                success=True,
+                message=f"Source {input.id!r} created",
+                code="schema.source_created",
                 params={"source": input.id},
             )
 
-        _domains = [d for d in (input.allowed_domains or []) if d.strip()]
-        if _domains:
-            state.source_allowed_domains[input.id] = _domains
-        state.source_types[input.id] = input.type
-        # REQ-1757: was hardcoded "" for every dynamically-registered source regardless of type —
-        # decide_route's `dialect = decision.dialect or "postgres"` (pgwire/_pipeline.py) then
-        # silently fell back to postgres dialect for the DIRECT route of ANY source created here
-        # (mariadb/tidb included), compiling ANSI-double-quoted SQL for a MySQL-wire server that
-        # rejects it. model.dialect (core/models.py's Source.dialect) is the SAME
-        # descriptor-backed property app_loaders.py's config-load path already uses.
-        state.source_dialects[input.id] = model.dialect or ""
-        if model.federation_hints:
-            # Mirrors _populate_source_catalog_names in app_loaders.py: the config path publishes
-            # the hints to runtime state, so the dynamic path must too.
-            state.source_federation_hints[input.id] = dict(model.federation_hints)
-
-        # Populate the org-scoped catalog name so catalog_for() resolves this source
-        # after dynamic creation (mirrors _populate_source_catalog_names in app_loaders.py).
-        from provisa.api.app_loaders import catalog_name_for_source
-
-        # The physical catalog is derived from the source id and nothing else — create_catalog
-        # (provisa/core/catalog.py:116) names it `_to_catalog_name(source.id)`, and native engines
-        # attach by source id too. `input.database` is the *remote* database/tenant the connector
-        # talks to, never a catalog name: a SharePoint source puts its Azure tenant GUID there, so
-        # deriving the catalog from it recorded `"5d2609cc-…"` for a catalog physically created as
-        # `e2e_sharepoint`, and every engine query for the source died on CATALOG_NOT_FOUND.
-        # Exceptions: a fixed-catalog warehouse engine (BigQuery/Fabric/Synapse) pins every source
-        # to the one warehouse catalog instead; an adapter-fetched source under Trino resolves
-        # through Trino's own materialize-store catalog (REQ-1730) — see catalog_name_for_source.
-        state.source_catalogs[input.id] = catalog_name_for_source(state, input.type, input.id)
-
-        # Provision on the bound engine (the engine makes a catalog; native engines no-op / attach lazily).
-        # REQ-1695: under the org's vault -- the password it registers is now a reference into it.
-        async with bound_to_request_org():
-            await _synthesize_mapping_dsl_tables(pool, model)
-            await _cache_prometheus_label_columns(pool, state, model)
-            _register_source_on_engine(state, model, input)
-            # REQ-1946: a SharePoint or Salesforce source's pgwire server takes its writes on
-            # every engine, so it is started here rather than by an engine's attach.
-            from provisa.api.data.pgwire_write import start_write_server
-
-            start_write_server(model)
-            # An AskAmerica server takes minutes to mount its schemas: started at save too.
-            from provisa.federation.pgwire_replica import start_when_saved
-
-            start_when_saved(model)
-        await _analyze_source_on_engine(state, pool, model, input)
-
-        if input.type == "servicenow":  # REQ-1954: its APIs' OpenAPI source, kept beside it
-            from provisa.api.admin._servicenow_companion import sync_companion
-
-            async with pool.acquire() as _companion_conn:
-                await sync_companion(cast("Connection", _companion_conn), input.id)
-        said = await _publish_and_index(info, input, pool)
-
-        if input.type == "data_profiler":  # REQ-1934: its schedule fires on the org's scheduler
-            from provisa.api.admin.schema_mutation_ops import reschedule_org_triggers
-
-            await reschedule_org_triggers()
-        if said is not None:
-            return said
-        return MutationResult(
-            success=True,
-            message=f"Source {input.id!r} created",
-            code="schema.source_created",
-            params={"source": input.id},
-        )
+        return await saved_to_its_end(_save())
 
     @strawberry.mutation
     async def stage_kaggle_dataset(  # REQ-1780, REQ-1781, REQ-1782
@@ -4422,141 +4441,154 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 _cp_refusal = _control_plane_source_refusal(input)  # REQ-2387
             if _cp_refusal is not None:
                 return _cp_refusal
-            await source_repo.upsert(_conn, model)
-            if input.allowed_domains is not None:
-                await source_repo.update_values(
-                    conn, input.id, {"allowed_domains": input.allowed_domains}
-                )
 
-        if input.type == "quickbooks":
-            from provisa.quickbooks.token import entered_on_save
+        async def _save() -> MutationResult:
+            """Store the source, and have this worker and the engine follow it."""
+            from provisa.core import config_stamp
 
-            # REQ-2197: a refresh token the save changed replaces the one kept for the company.
-            await entered_on_save(
-                input.id,
-                database=input.database,
-                before_mapping=existing["mapping"],
-                mapping=_stored_mapping,
-            )
-
-        await restart_source_server(model)
-        if input.type == "sparql":  # REQ-2138: its live reads use the credential just saved
-            refresh_sparql_api_source(
-                input.id, _stored_mapping, input.host, input.username, password_ref
-            )
-
-        from provisa.api.app import state
-        from provisa.executor.drivers.registry import has_driver
-        from provisa.core.secrets import resolve_secret_fields, resolve_secrets
-        from provisa.core.secrets_store import bound_to_request_org
-
-        if has_driver(input.type):
-            await state.source_pools.remove(input.id)
-            try:
-                # REQ-1695: the password the pool dials with is the persisted REFERENCE, resolved
-                # inside the org's vault -- the same value every other reader of this source gets.
-                async with bound_to_request_org():
-                    await state.source_pools.add(
-                        source_id=input.id,
-                        source_type=input.type,
-                        host=resolve_secrets(input.host) if input.host else "localhost",
-                        port=input.port,
-                        database=input.database,
-                        user=input.username,
-                        password=resolve_secrets(password_ref, credential=True),
-                        min_size=model.pool_min,  # REQ-1882: the sizes set on the source
-                        max_size=model.pool_max,
-                        # The connection extras the standard arguments cannot carry (an Exasol
-                        # certificate pin, a warehouse's account/http_path), as create_source's
-                        # pool and the boot pool pass them: without them an edited source dialled
-                        # unpinned and its discovery failed (REQ-1731, REQ-986/987/988).
-                        extra=resolve_secret_fields(model.federation_hints),
+            async with pool.acquire() as conn:
+                await source_repo.upsert(cast("Connection", conn), model)
+                if input.allowed_domains is not None:
+                    await source_repo.update_values(
+                        conn, input.id, {"allowed_domains": input.allowed_domains}
                     )
-            except Exception:
-                logging.getLogger(__name__).exception(
-                    "Direct pool for %r failed — the engine-routed queries still work.",
+                _stored_at = (await config_stamp.read_on(conn))[config_stamp.MODEL]
+
+            from provisa.api.org_runtime import count_source_moves
+
+            await count_source_moves(_app_state, pool)  # REQ-1914: before any connection follows
+            if input.type == "quickbooks":
+                from provisa.quickbooks.token import entered_on_save
+
+                # REQ-2197: a refresh token the save changed replaces the one kept for the company.
+                await entered_on_save(
                     input.id,
+                    database=input.database,
+                    before_mapping=existing["mapping"],
+                    mapping=_stored_mapping,
                 )
-        state.source_types[input.id] = input.type
-        # REQ-1757: see create_source's identical fix above — was hardcoded "" regardless of type.
-        # The model's own dialect, as there: a JDBC source's is its own (REQ-2191).
-        state.source_dialects[input.id] = model.dialect or ""
-        # As create_source publishes them: the settings a reader holding only the source's id
-        # reads with its type (connector_pushdown, REQ-2191), as they now are.
-        if model.federation_hints:
-            state.source_federation_hints[input.id] = dict(model.federation_hints)
-        else:
-            state.source_federation_hints.pop(input.id, None)
-        if input.allowed_domains is not None:
-            state.source_allowed_domains[input.id] = list(input.allowed_domains)
 
-        # Keep catalog name in sync with the (possibly renamed) source config.
-        from provisa.api.app_loaders import catalog_name_for_source
+            await restart_source_server(model)
+            if input.type == "sparql":  # REQ-2138: its live reads use the credential just saved
+                refresh_sparql_api_source(
+                    input.id, _stored_mapping, input.host, input.username, password_ref
+                )
 
-        # Source id only — see the same derivation in create_source above for why `input.database`
-        # (the remote database/tenant) is not a catalog name, the fixed-catalog exception, and the
-        # adapter-fetched-under-Trino exception (REQ-1730).
-        state.source_catalogs[input.id] = catalog_name_for_source(state, input.type, input.id)
+            from provisa.api.app import state
+            from provisa.executor.drivers.registry import has_driver
+            from provisa.core.secrets import resolve_secret_fields, resolve_secrets
+            from provisa.core.secrets_store import bound_to_request_org
 
-        # REQ-1730: the source is provisioned again on the engine bound now -- the one it was saved
-        # under, or another one swapped to since -- with the settings just saved.
-        async with bound_to_request_org():
-            await _synthesize_mapping_dsl_tables(pool, model)
-            await _cache_prometheus_label_columns(pool, state, model)
-            _register_source_on_engine(state, model, input)
-        # Its tables already registered compile against the catalog name just recorded, and a
-        # table whose rows the engine lands gets its replica on this engine (a swap leaves none:
-        # airport/firebird SCHEMA_NOT_FOUND on Trino, reproduced live).
-        await _rebuild_schemas()
-        try:
-            await state.federation_engine.reconcile_landed_tables()
-        except Exception:
-            logging.getLogger(__name__).warning(
-                "Landed-table reconcile failed after update_source", exc_info=True
-            )
+            if has_driver(input.type):
+                await state.source_pools.remove(input.id)
+                try:
+                    # REQ-1695: the password the pool dials with is the persisted REFERENCE, resolved
+                    # inside the org's vault -- the same value every other reader of this source gets.
+                    async with bound_to_request_org():
+                        await state.source_pools.add(
+                            source_id=input.id,
+                            source_type=input.type,
+                            host=resolve_secrets(input.host) if input.host else "localhost",
+                            port=input.port,
+                            database=input.database,
+                            user=input.username,
+                            password=resolve_secrets(password_ref, credential=True),
+                            min_size=model.pool_min,  # REQ-1882: the sizes set on the source
+                            max_size=model.pool_max,
+                            # The connection extras the standard arguments cannot carry (an Exasol
+                            # certificate pin, a warehouse's account/http_path), as create_source's
+                            # pool and the boot pool pass them: without them an edited source dialled
+                            # unpinned and its discovery failed (REQ-1731, REQ-986/987/988).
+                            extra=resolve_secret_fields(model.federation_hints),
+                            made_at=_stored_at,
+                        )
+                except Exception:
+                    logging.getLogger(__name__).exception(
+                        "Direct pool for %r failed — the engine-routed queries still work.",
+                        input.id,
+                    )
+            state.source_types[input.id] = input.type
+            # REQ-1757: see create_source's identical fix above — was hardcoded "" regardless of type.
+            # The model's own dialect, as there: a JDBC source's is its own (REQ-2191).
+            state.source_dialects[input.id] = model.dialect or ""
+            # As create_source publishes them: the settings a reader holding only the source's id
+            # reads with its type (connector_pushdown, REQ-2191), as they now are.
+            if model.federation_hints:
+                state.source_federation_hints[input.id] = dict(model.federation_hints)
+            else:
+                state.source_federation_hints.pop(input.id, None)
+            if input.allowed_domains is not None:
+                state.source_allowed_domains[input.id] = list(input.allowed_domains)
 
-        # Invalidate and re-index catalog cache (REQ-464)
-        from provisa.discovery.catalog_cache import (
-            invalidate_source as _invalidate,
-            index_source as _index_source,
-            index_task_name,
-        )
+            # Keep catalog name in sync with the (possibly renamed) source config.
+            from provisa.api.app_loaders import catalog_name_for_source
 
-        async def _reindex():
-            await _invalidate(state.tenant_db, input.id)
-            await _index_source(
-                input.id,
-                pool,
-                state.federation_engine,
-                state.source_pools,
-                state.source_types,
-                state,
-            )
+            # Source id only — see the same derivation in create_source above for why `input.database`
+            # (the remote database/tenant) is not a catalog name, the fixed-catalog exception, and the
+            # adapter-fetched-under-Trino exception (REQ-1730).
+            state.source_catalogs[input.id] = catalog_name_for_source(state, input.type, input.id)
 
-        # REQ-1882: background worker, not the request's own loop (which cancels leftover tasks
-        # when the request ends).
-        from provisa.core.connection_loop import spawn_background
-
-        spawn_background(_reindex(), name=index_task_name("reindex", input.id))
-
-        if input.type == "data_profiler":  # REQ-1934: a changed schedule reschedules
-            from provisa.api.admin.schema_mutation_ops import reschedule_org_triggers
-
-            await reschedule_org_triggers()
-        if (
-            input.type == "servicenow"
-        ):  # REQ-1954: its APIs' source follows its address and credential
-            from provisa.api.admin._servicenow_companion import sync_companion
-
-            async with (await _get_pool()).acquire() as _companion_conn:
-                await sync_companion(cast("Connection", _companion_conn), input.id)
+            # REQ-1730: the source is provisioned again on the engine bound now -- the one it was saved
+            # under, or another one swapped to since -- with the settings just saved.
+            async with bound_to_request_org():
+                await _synthesize_mapping_dsl_tables(pool, model)
+                await _cache_prometheus_label_columns(pool, state, model)
+                _register_source_on_engine(state, model, input)
+            # Its tables already registered compile against the catalog name just recorded, and a
+            # table whose rows the engine lands gets its replica on this engine (a swap leaves none:
+            # airport/firebird SCHEMA_NOT_FOUND on Trino, reproduced live).
             await _rebuild_schemas()
-        return MutationResult(
-            success=True,
-            message=f"Source {input.id!r} updated",
-            code="schema.source_updated",
-            params={"source": input.id},
-        )
+            try:
+                await state.federation_engine.reconcile_landed_tables()
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    "Landed-table reconcile failed after update_source", exc_info=True
+                )
+
+            # Invalidate and re-index catalog cache (REQ-464)
+            from provisa.discovery.catalog_cache import (
+                invalidate_source as _invalidate,
+                index_source as _index_source,
+                index_task_name,
+            )
+
+            async def _reindex():
+                await _invalidate(state.tenant_db, input.id)
+                await _index_source(
+                    input.id,
+                    pool,
+                    state.federation_engine,
+                    state.source_pools.now("the catalog index"),
+                    state.source_types,
+                    state,
+                )
+
+            # REQ-1882: background worker, not the request's own loop (which cancels leftover tasks
+            # when the request ends).
+            from provisa.core.connection_loop import spawn_background
+
+            spawn_background(_reindex(), name=index_task_name("reindex", input.id))
+
+            if input.type == "data_profiler":  # REQ-1934: a changed schedule reschedules
+                from provisa.api.admin.schema_mutation_ops import reschedule_org_triggers
+
+                await reschedule_org_triggers()
+            if (
+                input.type == "servicenow"
+            ):  # REQ-1954: its APIs' source follows its address and credential
+                from provisa.api.admin._servicenow_companion import sync_companion
+
+                async with (await _get_pool()).acquire() as _companion_conn:
+                    await sync_companion(cast("Connection", _companion_conn), input.id)
+                await _rebuild_schemas()
+            return MutationResult(
+                success=True,
+                message=f"Source {input.id!r} updated",
+                code="schema.source_updated",
+                params={"source": input.id},
+            )
+
+        return await saved_to_its_end(_save())
 
     @strawberry.mutation
     async def rename_source(self, info: StrawberryInfo, old_id: str, new_id: str) -> MutationResult:

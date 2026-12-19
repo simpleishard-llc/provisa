@@ -164,6 +164,8 @@ Você também pode mudar o modelo enquanto o servidor está em execução, na in
 
 Cada worker de cada instância tem a mudança dentro do intervalo de propagação, 2 segundos por padrão. Uma requisição que já está em execução quando a mudança chega pode terminar com o modelo com que começou.
 
+Uma mudança da conexão de uma fonte espera por cada worker. O novo endereço é lido assim que cada worker parou de responder a partir do antigo, o que leva cerca de um segundo. Um worker que travou não pode avisar: uma mudança feita até 90 segundos depois da falha espera pelo que restar deles, por mais vezes que seja tentada de novo, e uma posterior não espera por nada. Um worker que não consegue alcançar o plano de controle recusa leituras federadas após 80 a 90 segundos, até conseguir, de modo que um failover do plano de controle de cerca de um minuto não recusa nada.
+
 Para garantir que uma mudança vale em toda parte, reinicie. Faça isso sempre depois de restringir uma função ou seus filtros de linha. Retirar uma atribuição, uma associação, uma conta ou um token não exige reinício: vale [em até 5 segundos](security.md#when-a-change-takes-hold).
 
 Defina o intervalo na página Configurações da implantação, em Concorrência, como **Intervalo de recarga das configurações**. O arquivo de configuração o recebe como `server.config_reload_interval`:

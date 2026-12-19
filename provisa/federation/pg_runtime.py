@@ -43,7 +43,14 @@ from provisa.core import request_deadline
 from provisa.core.pg_range import RANGE_TYPES
 from provisa.core.schema_create import create_schema_on_cursor
 from provisa.core.session_time_zone import carrying_zone, current_zone, told_as
-from provisa.federation.attach_connection import AttachedElsewhere, connection_mark, is_prods
+from provisa.federation.attach_connection import (
+    AttachedElsewhere,
+    connection_mark,
+    is_prods,
+    refuse_moved_on,
+)
+from provisa.federation.execution_auth import kept_write, write_held
+from provisa.federation.file_locks import ReadersWriterGate
 from provisa.federation.land_guard import LandGuard
 import sqlglot.expressions as exp
 
@@ -897,6 +904,9 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         # named arguments); re-pointed before every statement naming one (refresh_live_relations).
         self._dbx_relations: dict[str, tuple[Any, Mapping[str, object]]] = {}
         self._dbx_lock = threading.Lock()
+        # REQ-1895: a governed write holds it to read while it is asked again on the connection it
+        # has taken and while it runs; what moves an attach of this process holds it to write.
+        self._attach_gate = ReadersWriterGate()
         # REQ-1922: the build of each other region's table this engine last imported.
         self._region_imports: dict[tuple[str, str, str], object] = {}
         self._raw_statements: dict[int, dict[str, Any]] = {}
@@ -1062,7 +1072,9 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         server outlives the process that made it, and the DDL makes only what is not there: one
         made of another connection is dropped first, with what was imported through it. Each
         carries its connection's mark; one with none was made before they did, of an unknown
-        connection. One step across processes, under an advisory lock on the server.
+        connection. One step across processes, under an advisory lock on the server: whether this
+        worker's connection is the source's still is asked inside it, as another worker may have
+        pointed the server on while this one waited.
 
         A source served by a server of this process's own (``details["endpoint"]``) is marked with
         where it listens too: one left by a process that has gone listens nowhere now, or there is
@@ -1072,7 +1084,9 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         at = f"@{details['endpoint']}" if "endpoint" in details else ""
         made = self._servers.setdefault((source.id, source.catalog), {})
         rows = pg_fdw_fetch_size()  # a refused value stops the attach before any change
-        with _advisory_lock(cur, f"provisa.foreign_server/{server}"):
+        # REQ-1895: a server this process drops or points on is not moved under a governed write.
+        with self._attach_gate.write(), _advisory_lock(cur, f"provisa.foreign_server/{server}"):
+            refuse_moved_on(source.id)
             there, held = self._server_mark(cur, server)
             ours = held is not None and _connection_marked(held) == mark
             if there and not ours:
@@ -1089,6 +1103,15 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             if held is None or not ours:
                 cur.execute(comment_on_server_ddl(server, mark + at))
             made[server] = mark
+
+    @contextlib.contextmanager
+    def _write_held(self, ask: Callable[[], None] | None) -> Iterator[None]:
+        """REQ-1895: the block a statement runs in once it has taken its pooled connection. A
+        governed write (``ask``, :func:`kept_write`) is asked again here, after its wait for the
+        connection, and no attach of this process moves until the block ends. A read holds
+        nothing: it is asked at the head of its answer."""
+        with write_held(self._attach_gate, ask):
+            yield
 
     @staticmethod
     def _hold_fetch_size(cur: Any, server: str, rows: int) -> None:
@@ -1111,7 +1134,11 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
     def release_source(self, source_id: str, catalog: str) -> None:
         """REQ-1914: remove what this process attached for ``source_id`` under ``catalog``, whose
         connection has changed. A server another process has made again since, of the new
-        connection, stands."""
+        connection, stands. Not while a governed write runs (``_write_held``)."""
+        with self._attach_gate.write():
+            self._release_source(source_id, catalog)
+
+    def _release_source(self, source_id: str, catalog: str) -> None:
         key = (source_id, catalog)
         # A connection of its own: a drop waits for the statements reading through the server.
         con = self.open_engine_connection()
@@ -1966,7 +1993,10 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         return self._stream(statement.text, args)
 
     def _read_whole(
-        self, sql: str, args: tuple[str] | tuple[str, list[object] | dict[str, object]]
+        self,
+        sql: str,
+        args: tuple[str] | tuple[str, list[object] | dict[str, object]],
+        ask: Callable[[], None] | None,
     ) -> tuple[list[str], list[tuple], list[int], list[str] | None] | None:
         """``args`` (what psycopg2 runs, :func:`_psycopg2_args`) read whole, for a result no larger
         than one batch: its column names, rows, type OIDs and type names, or None for a statement
@@ -1985,7 +2015,9 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             _tell_zone(con, sql, local=False)
             cur = con.cursor()
             read_as_postgresql_writes(cur)
-            with request_deadline.cancel_on_deadline(con.cancel):
+            # In autocommit the statement commits at execute: a governed write (``ask``,
+            # :func:`kept_write`) is asked again there, the attach held still (REQ-1895).
+            with self._write_held(ask), request_deadline.cancel_on_deadline(con.cancel):
                 cur.execute(*args)
                 rows = list(cur.fetchall()) if cur.description else None
             # Each column's type: known even for a zero-row result, which is how a view's output
@@ -2011,7 +2043,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         self, sql: str, args: tuple[str] | tuple[str, list[object] | dict[str, object]]
     ) -> ResultStream:
         """:meth:`run_sync` of a statement whose result fits one batch (:meth:`_read_whole`)."""
-        read = self._read_whole(sql, args)
+        read = self._read_whole(sql, args, kept_write())
         if read is None:  # non-row-returning statement
             return QueryResult(rows=[], column_names=[])
         cols, rows, oids, types = read
@@ -2031,6 +2063,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         self.refresh_live_relations(sql)  # REQ-1867
         # Taking the connection and giving it back are each a section the request's deadline
         # does not interrupt (REQ-1905), so a timed-out read never leaves a pool slot taken.
+        ask = kept_write()
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
@@ -2041,7 +2074,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             cur = read_con.cursor(name="provisa_stream")  # named ⇒ server-side portal
             cur.itersize = batch
             read_as_postgresql_writes(cur)
-            with request_deadline.cancel_on_deadline(read_con.cancel):
+            with self._write_held(ask), request_deadline.cancel_on_deadline(read_con.cancel):
                 cur.execute(*args)
                 # psycopg2 populates a NAMED cursor's ``.description`` only after the first FETCH,
                 # so peek one batch to force the portal and expose the columns before streaming.
@@ -2124,13 +2157,14 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         sql = statement.text
         self.refresh_live_relations(sql)  # REQ-1867
         pool = self._get_adbc_pool()
+        ask = kept_write()
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
             con = pool.getconn()
         try:
             cur = con.cursor()
-            with request_deadline.cancel_on_deadline(cur.adbc_cancel):
+            with self._write_held(ask), request_deadline.cancel_on_deadline(cur.adbc_cancel):
                 cur.execute(sql, list(statement.values) or None)
                 table = cur.fetch_arrow_table()
         except BaseException:
@@ -2153,13 +2187,14 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         sql = statement.text
         self.refresh_live_relations(sql)  # REQ-1867
         pool = self._get_adbc_pool()
+        ask = kept_write()
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
             con = pool.getconn()
         try:
             cur = con.cursor()
-            with request_deadline.cancel_on_deadline(cur.adbc_cancel):
+            with self._write_held(ask), request_deadline.cancel_on_deadline(cur.adbc_cancel):
                 cur.execute(sql, list(statement.values) or None)
                 reader = cur.fetch_record_batch()
             schema = reader.schema
@@ -2256,9 +2291,10 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         loop = asyncio.get_event_loop()
         sql = statement.text
         args = _psycopg2_args(statement)
+        ask = kept_write()  # on the request's own context: the executor thread has another
 
         def _run() -> QueryResult:
-            read = self._read_whole(sql, args)
+            read = self._read_whole(sql, args, ask)
             if read is None:
                 return QueryResult(rows=[], column_names=[])
             cols, rows, oids, types = read

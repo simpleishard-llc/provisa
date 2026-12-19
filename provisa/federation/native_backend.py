@@ -38,7 +38,15 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from provisa.federation.attach_connection import AttachedElsewhere, connection_of, is_prods
+from provisa.federation.execution_auth import before_kept
+from provisa.federation.attach_connection import (
+    AttachedElsewhere,
+    MovedOn,
+    attaching,
+    connection_of,
+    is_prods,
+    refuse_moved_on,
+)
 from provisa.federation.backend import EngineBackend, SourceNotAttached, names_read, reads_table
 from provisa.federation.engine import UnreachableSource
 from provisa.federation.pgwire_replica import SourceStillStartingError, server_start_errors
@@ -213,6 +221,7 @@ class NativeEngineBackend(EngineBackend):
     _attach_errors: tuple[type[BaseException], ...] = (
         UnreachableSource,
         AttachedElsewhere,
+        MovedOn,
         *server_start_errors(),
     )
 
@@ -350,11 +359,12 @@ class NativeEngineBackend(EngineBackend):
         """REQ-1914: the source's connection has changed: its attach under ``catalog_name``, made
         of the one before, goes now, and the next statement that reads the source attaches it
         anew. An environment reading under prod's name leaves prod's attach standing."""
-        del state
+        from provisa.api.org_runtime import attaching_of
+
         if is_prods(catalog_name):
             return
         self._store_runtime()
-        with self._walk_lock:
+        with self._walk_lock, attaching(attaching_of(state)):
             if (catalog_name, source_id) in self._connections:
                 self._let_go(catalog_name, source_id)
 
@@ -658,8 +668,16 @@ class NativeEngineBackend(EngineBackend):
     ) -> bool:
         """Attach every registered table not yet attached, or those of ``only``. True when the walk
         is complete for this registry state — every table attached, skipped by design, or refused
-        for a declared reason; False when a driver error left a table to retry on the next query.
-        Caller holds ``_walk_lock``."""
+        for a declared reason; False when a driver error left a table to retry on the next query,
+        or a source has moved past the rows this worker holds. Caller holds ``_walk_lock``."""
+        from provisa.api.org_runtime import attaching_of
+
+        with attaching(attaching_of(state)):  # before the walk takes the rows
+            return self._walk(state, config, only=only)
+
+    def _walk(
+        self, state: Any, config: Any, *, only: set[tuple[str, str, str, str]] | None
+    ) -> bool:
         from provisa.core.operator_floor import floor_setting
         from provisa.core.request_context import active_env, current_org
         from provisa.core.secrets import resolve_secret_fields, resolve_secrets
@@ -814,6 +832,17 @@ class NativeEngineBackend(EngineBackend):
             if key in tried or (src.id, schema_name, table_name) in native:
                 return
             if only is not None and key not in only:
+                return
+            # REQ-1914: what the workers share of a source that has moved past these rows is left
+            # as it is. A table attached here stays so, refused by the source's version until the
+            # rows are read again, and the walk of those follows it.
+            try:
+                refuse_moved_on(src.id)
+            except MovedOn as _moved:
+                tried.add(key)
+                if key not in self._attached:
+                    complete = False
+                    self._failed[key] = str(_moved)
                 return
             kept = state.replica_routes.kept_for_good
             if floor_setting(src) is not None or (src.id, schema_name, table_name) in kept:
@@ -1435,6 +1464,8 @@ class NativeEngineBackend(EngineBackend):
             # as an empty-message ~120s timeout with zero server-side trace. Off-loaded via the
             # default executor, matching every other REQ-1882 fix site.
             runtime = await self._attached_runtime(state, statement)
+            # REQ-1914: a write waited for the walk of its sources, which may have moved one.
+            before_kept()()
             return await runtime.run(*self._runtime_call(statement))
 
     def describe_sync(self, state: Any, statement: BoundStatement) -> ResultStream | None:
@@ -1452,7 +1483,9 @@ class NativeEngineBackend(EngineBackend):
         # A native runtime ignores session_hints exactly as its async ``execute`` does — the
         # hints (FTE retry_policy etc.) are Trino session properties with no native analogue.
         del session_hints
-        return self._reading(state, statement).run_sync(*self._runtime_call(statement))
+        runtime = self._reading(state, statement)
+        before_kept()()  # REQ-1914: a write waited for the walk of its sources
+        return runtime.run_sync(*self._runtime_call(statement))
 
     def refresh_live_relations(self, state: Any, sql: str) -> None:
         """REQ-1867: re-point the in-place reads ``sql`` names at their sources' current data,

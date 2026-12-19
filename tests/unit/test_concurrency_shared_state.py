@@ -299,7 +299,7 @@ async def test_source_pool_add_creates_one_driver_under_concurrency(monkeypatch)
             pool = P.SourcePool()
 
             async def _add():
-                await pool.add("s1", "postgresql", "h", 5432, "db", "u", "p")
+                await pool.add("s1", "postgresql", "h", 5432, "db", "u", "p", made_at=0)
 
             await asyncio.gather(*(_add() for _ in range(32)))
             assert created["n"] == 1, (

@@ -66,7 +66,7 @@ def _load_until_deadline(driver: Any, dialect: str) -> None:
     pools = SourcePool()
 
     async def _prepare() -> RowLoad:
-        await pools.add_driver("src", driver, dialect)
+        await pools.add_driver("src", driver, dialect, made_at=0)
         load = RowLoad(
             "main",
             "bulk_load",

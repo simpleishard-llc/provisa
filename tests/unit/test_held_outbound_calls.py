@@ -33,6 +33,7 @@ from provisa.core import secrets_providers
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.security import sandbox_egress as egress
 from provisa.security.sandbox_egress import PrivateDestinationRefused
+from tests.bound_statements import held_remote
 
 pytestmark = pytest.mark.unit
 
@@ -391,7 +392,7 @@ async def test_openapi_spec_server_refused_for_a_held_org(held_org, wire, monkey
     from provisa.api.admin import openapi_router
 
     monkeypatch.setattr(openapi_router, "require_capability_request", lambda *a: None)
-    monkeypatch.setattr(app_module, "state", SimpleNamespace(openapi_specs={}))
+    monkeypatch.setattr(app_module, "state", SimpleNamespace(openapi_specs=held_remote({})))
     spec = {
         "openapi": "3.0.0",
         "info": {"title": "t", "version": "1"},

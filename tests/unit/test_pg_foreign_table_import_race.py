@@ -27,6 +27,8 @@ from types import SimpleNamespace
 import psycopg2
 import pytest
 
+from provisa.federation.attach_connection import connection_mark
+from provisa.federation.file_locks import ReadersWriterGate
 from provisa.federation.pg_runtime import PgFederationRuntime
 from tests.embedded_pg import PASSWORD, ROLE
 
@@ -109,6 +111,7 @@ def test_two_processes_ensuring_one_foreign_table_both_converge_on_it(engine_and
                 # Each thread stands for a process of its own.
                 runtime = PgFederationRuntime.__new__(PgFederationRuntime)
                 runtime._servers = {}
+                runtime._attach_gate = ReadersWriterGate()  # as __init__ sets it
                 runtime._ensure_foreign_table(
                     _PausesAfterItsCheck(cur, both_checked), details, source
                 )
@@ -166,6 +169,7 @@ def test_a_source_served_by_this_process_is_read_where_this_process_serves_it(en
                 """An attach by a process that has just started, serving the source there."""
                 runtime = PgFederationRuntime.__new__(PgFederationRuntime)
                 runtime._servers = {}
+                runtime._attach_gate = ReadersWriterGate()  # as __init__ sets it
                 at = {**details, "endpoint": f"127.0.0.1:{listening}"}
                 runtime._ensure_foreign_table(cur, at, source)
                 cur.execute("SELECT 'fdw_src.orders'::regclass::oid")
@@ -180,3 +184,64 @@ def test_a_source_served_by_this_process_is_read_where_this_process_serves_it(en
             assert cur.fetchone() == (0,)
     finally:
         con.close()
+
+
+class _MovedMeanwhile:
+    """A cursor that has another process move the source while this one waits for the server's
+    lock."""
+
+    def __init__(self, cur, move) -> None:
+        self._cur, self._move = cur, move
+
+    def execute(self, sql, params=None):
+        if "pg_advisory_lock" in sql and params[0].startswith("provisa.foreign_server/"):
+            self._move()
+        self._cur.execute(sql, params)
+
+    def __getattr__(self, name):
+        return getattr(self._cur, name)
+
+
+def test_a_server_another_process_moved_while_this_one_waited_is_left_to_it(engine_and_source):
+    """REQ-1914: whether this worker's connection is the source's still is asked under the lock."""
+    from contextlib import nullcontext
+
+    from provisa.federation.attach_connection import Attaching, MovedOn, attaching
+
+    dsn, details = engine_and_source
+    before = SimpleNamespace(id="src", catalog="src", table_name="orders", host="before")
+    after = SimpleNamespace(id="src", catalog="src", table_name="orders", host="after")
+    moved: list[str] = []
+
+    def _refuse(source_id: str) -> None:
+        if source_id in moved:
+            raise MovedOn(source_id)
+
+    def _process() -> PgFederationRuntime:
+        runtime = PgFederationRuntime.__new__(PgFederationRuntime)
+        runtime._servers = {}
+        runtime._attach_gate = ReadersWriterGate()  # as __init__ sets it
+        return runtime
+
+    con, other = psycopg2.connect(dsn), psycopg2.connect(dsn)
+    con.autocommit = other.autocommit = True
+    try:
+        with con.cursor() as cur, other.cursor() as beside:
+
+            def _move() -> None:
+                _process()._ensure_server(beside, details, after, details["server_ddl_for_copy"])
+                moved.append("src")
+
+            with attaching(Attaching(_refuse, lambda _name: nullcontext())):
+                with pytest.raises(MovedOn):
+                    _process()._ensure_server(
+                        _MovedMeanwhile(cur, _move),
+                        details,
+                        before,
+                        details["server_ddl_for_copy"],
+                    )
+            _there, held = PgFederationRuntime._server_mark(cur, "src")
+            assert held == connection_mark(after)
+    finally:
+        con.close()
+        other.close()

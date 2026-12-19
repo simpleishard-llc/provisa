@@ -38,6 +38,7 @@ from provisa.mongodb.pipeline_rows import (
     infer_columns,
     project,
 )
+from tests.bound_statements import held_remote
 
 _VECTOR_SEARCH = json.dumps(
     {
@@ -357,7 +358,7 @@ def _state(table: dict) -> SimpleNamespace:
     return SimpleNamespace(
         hot_manager=None,
         api_endpoints={},
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         source_types={"atlas": "mongodb"},
         replica_routes=ReplicaRoutes(),
         tables=[table],

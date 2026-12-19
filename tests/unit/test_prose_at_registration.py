@@ -282,7 +282,7 @@ async def _pools(path: str) -> Any:
     from provisa.executor.pool import SourcePool
 
     pools = SourcePool()
-    await pools.add("src", "duckdb", "", 0, path, "", "")
+    await pools.add("src", "duckdb", "", 0, path, "", "", made_at=0)
     return pools
 
 
@@ -294,6 +294,8 @@ def _runtime(state: Any) -> Any:
 
 
 async def test_a_database_is_read_once_through_its_own_driver(tmp_path, monkeypatch):
+    from provisa.executor.pool import SourceHandles
+
     path = str(tmp_path / "d.duckdb")
     with duckdb.connect(path) as con:
         con.execute("CREATE TABLE tickets (ticket_id BIGINT, notes TEXT)")
@@ -302,13 +304,13 @@ async def test_a_database_is_read_once_through_its_own_driver(tmp_path, monkeypa
     state = types.SimpleNamespace(source_pools=pools)
     state.federation_engine = _runtime(state)
     sent: list[Any] = []
-    execute = pools.execute
+    execute = SourceHandles.execute
 
-    async def counted(source_id, bound):
+    async def counted(self, source_id, bound):
         sent.append(bound)
-        return await execute(source_id, bound)
+        return await execute(self, source_id, bound)
 
-    monkeypatch.setattr(pools, "execute", counted)
+    monkeypatch.setattr(SourceHandles, "execute", counted)
     try:
         got = await read_sample(state, _source("duckdb", path=path), "main", "tickets", COLUMNS[:2])
     finally:

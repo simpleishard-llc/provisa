@@ -27,6 +27,7 @@ import pytest
 from provisa.api import app_loaders
 from provisa.api.org_runtime import OrgRuntime
 from provisa.core.models import Source, SourceType
+from tests.bound_statements import handed
 
 
 class _Driver:
@@ -52,7 +53,7 @@ def _pg(sid: str) -> Source:
 def worker(monkeypatch):
     runtime = OrgRuntime(org_id="acme")
     drivers: dict[str, _Driver] = {}
-    pools = SimpleNamespace(has=lambda sid: sid in drivers, get=lambda sid: drivers[sid])
+    pools = handed(SimpleNamespace(has=lambda sid: sid in drivers, get=lambda sid: drivers[sid]))
     state = SimpleNamespace(_active_runtime=lambda: runtime, source_pools=pools)
     monkeypatch.setattr("provisa.api.app.state", state)
     return SimpleNamespace(runtime=runtime, drivers=drivers)

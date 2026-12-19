@@ -24,13 +24,14 @@ pytestmark = [pytest.mark.integration]
 asyncpg = pytest.importorskip("asyncpg")
 
 
-def _spy_source(state) -> list[tuple[str, list | None]]:
+def _spy_source(state, monkeypatch) -> list[tuple[str, list | None]]:
     """Record the (SQL, params) every DIRECT read hands the Postgres source — through the pool
     (decode/re-encode) or the REQ-1863 raw-DataRow passthrough. A Describe hands it nothing: it is
     answered from registered metadata (REQ-589)."""
     sent: list[tuple[str, list | None]] = []
-    pool = state.source_pools
-    real_stream, real_execute = pool.open_stream, pool.execute
+    from provisa.executor.pool import SourceHandles
+
+    real_stream, real_execute = SourceHandles.open_stream, SourceHandles.execute
     engine = state.federation_engine
     real_passthrough = engine.execute_pg_passthrough
 
@@ -40,17 +41,18 @@ def _spy_source(state) -> list[tuple[str, list | None]]:
             source_pools, source_id, sql, params, result_formats, described_oids=described_oids
         )
 
-    engine.execute_pg_passthrough = _passthrough
+    monkeypatch.setattr(engine, "execute_pg_passthrough", _passthrough)
 
-    async def _open_stream(source_id, sql, params=None):
-        sent.append((sql, params))
-        return await real_stream(source_id, sql, params)
+    async def _open_stream(handles, source_id, statement):
+        sent.append((statement.text, list(statement.values)))
+        return await real_stream(handles, source_id, statement)
 
-    async def _execute(source_id, sql, params=None):
-        sent.append((sql, params))
-        return await real_execute(source_id, sql, params)
+    async def _execute(handles, source_id, statement):
+        sent.append((statement.text, list(statement.values)))
+        return await real_execute(handles, source_id, statement)
 
-    pool.open_stream, pool.execute = _open_stream, _execute
+    monkeypatch.setattr(SourceHandles, "open_stream", _open_stream)
+    monkeypatch.setattr(SourceHandles, "execute", _execute)
     return sent
 
 
@@ -70,10 +72,10 @@ async def _fetch(port: int, sql: str, *args) -> list[tuple]:
 
 
 def test_a_bound_value_reaches_the_source_bound_and_every_value_shares_one_sql_text(
-    pgwire_pg_backend,
+    pgwire_pg_backend, monkeypatch
 ):
     b = pgwire_pg_backend
-    sent = _spy_source(b["state"])
+    sent = _spy_source(b["state"], monkeypatch)
     sql = f"SELECT id, region FROM {b['schema']}.{b['table']} WHERE id = $1"
     got = [asyncio.run(_fetch(b["port"], sql, value)) for value in (1, 3)]
     assert got == [[(1, "us-east")], [(3, "eu-west")]]
@@ -88,7 +90,7 @@ def test_a_bound_value_reaches_the_source_bound_and_every_value_shares_one_sql_t
     assert "= 1" not in predicate and "= 3" not in predicate  # never spliced as a literal
 
 
-def test_an_rls_predicate_is_applied_identically_with_a_bound_value(pgwire_pg_backend):
+def test_an_rls_predicate_is_applied_identically_with_a_bound_value(pgwire_pg_backend, monkeypatch):
     """Governance/RLS: the row filter is part of the governed SQL; the client's value stays bound,
     so it can neither drop nor widen the RLS predicate."""
     from provisa.compiler.rls import build_rls_context
@@ -109,7 +111,7 @@ def test_an_rls_predicate_is_applied_identically_with_a_bound_value(pgwire_pg_ba
         )
     }
     try:
-        sent = _spy_source(state)
+        sent = _spy_source(state, monkeypatch)
         sql = f"SELECT id FROM {b['schema']}.{b['table']} WHERE id >= $1 ORDER BY id"
         assert asyncio.run(_fetch(b["port"], sql, 1)) == [(2,)]
         assert asyncio.run(_fetch(b["port"], sql, 3)) == []

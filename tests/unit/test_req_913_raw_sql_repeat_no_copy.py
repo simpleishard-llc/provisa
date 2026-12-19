@@ -38,6 +38,7 @@ from provisa.transpiler.bind_style import DOLLAR
 from provisa.transpiler.router import Route
 from tests.unit.test_req_913_compiled_repeat_no_copy import _Engine
 from tests.unit.test_req_913_one_parse import GOVERNED_JOIN, _state
+from tests.bound_statements import handed
 
 _READ_PATH = ("pgwire/_pipeline.py", "api/data/")
 POINT_LOOKUP = "SELECT o.id, o.amount FROM sales.orders o WHERE o.id = 12345"
@@ -117,8 +118,10 @@ async def test_a_repeated_direct_read_copies_and_writes_no_tree(planning, statem
 @pytest.mark.parametrize("statement", [POINT_LOOKUP, GOVERNED_JOIN])
 async def test_a_repeated_engine_read_copies_and_writes_no_tree(planning, statement):
     # No source is held for a direct read: the engine reads it.
-    planning.source_pools = SimpleNamespace(
-        source_ids=["sales-pg"], bind_style=lambda _sid: DOLLAR, has=lambda _sid: False
+    planning.source_pools = handed(
+        SimpleNamespace(
+            source_ids=["sales-pg"], bind_style=lambda _sid: DOLLAR, has=lambda _sid: False
+        )
     )
     planning.federation_engine = _Engine()
     first, again, third, copies, renders = await _repeated(statement)

@@ -127,7 +127,7 @@ def _driver(writer: _Writer, accounts=(ADA,), provider=cm.GOOGLE) -> MailWriteDr
         writer.account = account  # type: ignore[attr-defined]
         yield writer
 
-    return MailWriteDriver(provider, listed, writer_for)
+    return MailWriteDriver(provider, listed, writer_for, lambda _versions: _driver(writer))
 
 
 async def test_an_insert_creates_each_row_as_its_account():
@@ -603,23 +603,19 @@ async def test_a_read_goes_to_the_engine_and_a_write_direct_to_the_api_driver(so
 async def test_the_first_write_holds_the_sources_api_driver_as_its_pool(monkeypatch, source_type):
     from types import SimpleNamespace
 
-    from provisa.api.admin import schema_query
     from provisa.api.data import pgwire_write
+    from tests.bound_statements import Handed
 
     added: list[tuple] = []
 
-    class _Pools:
+    class _Pools(Handed):
         def has(self, source_id: str) -> bool:
             return bool(added)
 
-        async def add_driver(self, source_id, driver, dialect) -> None:
+        async def add_driver(self, source_id, driver, dialect, *, made_at) -> None:
             added.append((source_id, type(driver).__name__, dialect, driver.is_connected))
 
-    async def _source(source_id: str):
-        return SimpleNamespace(id=source_id, mapping={})
-
-    monkeypatch.setattr(schema_query, "_source_for_introspection", _source)
     state = SimpleNamespace(source_types={"mail": source_type}, source_pools=_Pools())
-    await pgwire_write.ensure_write_pool(state, "mail")
-    await pgwire_write.ensure_write_pool(state, "mail")
+    await pgwire_write.ensure_write_pool(state, "mail", None)
+    await pgwire_write.ensure_write_pool(state, "mail", None)
     assert added == [("mail", "MailWriteDriver", "postgres", True)]

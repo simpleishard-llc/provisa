@@ -157,6 +157,16 @@ def home_keeps_by_key(source: Any, table: Any, region: Any) -> bool:
     )
 
 
+def keyed_here(source: Any, table: Any, engine: Any) -> bool:
+    """Whether this region keeps ``table``'s rows by key (REQ-1865): it is row-level, and
+    ``engine`` cannot read its source in place (``query_residency.active_row_materialize_tables``
+    selects the same tables)."""
+    from provisa.federation.strategy import engine_attaches_source
+
+    row_level = table.get("row_materialize") if isinstance(table, dict) else table.row_materialize
+    return bool(row_level) and not engine_attaches_source(engine, source)
+
+
 @functools.cache
 def judging_engine(kind: str) -> Any:
     """The engine of ``kind``, built once per process to judge replicas by -- another region's, or
@@ -645,14 +655,30 @@ async def replica_routes(state: Any) -> ReplicaRoutes:
         # attaches it on first use): off the event loop, so a slow store holds no request on this
         # worker (REQ-1882).
         read_catalog = await asyncio.to_thread(backend.replica_read_catalog, state)
+    from provisa.federation.query_residency import row_cache_address, row_cache_version_known
+
     for src, reg in tables:
         name = physical_table_name(physical, reg["source_id"], reg["table_name"])
         keys = engine_table_keys(engine, state.source_catalogs[src.id], reg["schema_name"], name)
-        address = backend.replica_address(
-            state,
-            source_id=src.id,
-            schema_name=reg["schema_name"],
-            table_name=reg["table_name"],
+        # REQ-1914: a table whose rows are fetched by key is read from its row cache of the
+        # version of its source this model reads; a whole copy from its replica, which a move
+        # builds again (``replica_converge``).
+        address = (
+            row_cache_address(
+                state,
+                backend,
+                source_id=src.id,
+                schema_name=reg["schema_name"],
+                table_name=reg["table_name"],
+                version=row_cache_version_known(state, src.id),
+            )
+            if keyed_here(src, reg, engine)
+            else backend.replica_address(
+                state,
+                source_id=src.id,
+                schema_name=reg["schema_name"],
+                table_name=reg["table_name"],
+            )
         )
         route = ReplicaRoute(
             source_id=src.id,

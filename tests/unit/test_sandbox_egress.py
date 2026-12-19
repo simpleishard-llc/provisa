@@ -181,7 +181,9 @@ def test_the_direct_pool_refuses_before_it_connects(in_sandbox):
     from provisa.executor.pool import SourcePool
 
     with pytest.raises(egress.PrivateDestinationRefused):
-        asyncio.run(SourcePool().add("probe", "postgresql", "127.0.0.1", 5432, "x", "u", "p"))
+        asyncio.run(
+            SourcePool().add("probe", "postgresql", "127.0.0.1", 5432, "x", "u", "p", made_at=0)
+        )
 
 
 # --- pinning: the address checked is the address connected to ----------------------------------
@@ -336,7 +338,9 @@ def test_the_direct_pool_connects_to_the_checked_address(in_sandbox, public_name
 
     monkeypatch.setattr("provisa.vector.capability.detect_vector_capability", _no_vector)
     asyncio.run(
-        pool_mod.SourcePool().add("probe", "postgresql", "db.example.com", 5432, "d", "u", "p")
+        pool_mod.SourcePool().add(
+            "probe", "postgresql", "db.example.com", 5432, "d", "u", "p", made_at=0
+        )
     )
     assert dialled == [_PUBLIC]
 
@@ -353,7 +357,9 @@ def test_a_jdbc_source_url_is_connected_to_at_the_checked_address(
     created: list[str] = []
     monkeypatch.setattr(sqlalchemy, "create_engine", lambda url, **_k: created.append(url.host))
     hints = {"url": "postgresql+psycopg2://db.example.com:5432/d", "sql_dialect": "postgres"}
-    asyncio.run(pool_mod.SourcePool().add("g", "jdbc", "localhost", 0, "", "u", "p", extra=hints))
+    asyncio.run(
+        pool_mod.SourcePool().add("g", "jdbc", "localhost", 0, "", "u", "p", extra=hints, made_at=0)
+    )
     assert created == [_PUBLIC]
 
 
@@ -373,7 +379,9 @@ def test_a_jdbc_source_url_on_a_private_address_is_refused(in_sandbox, monkeypat
 
     hints = {"url": "mssql+pyodbc://10.0.0.5:1433/d", "sql_dialect": "tsql"}
     with pytest.raises(egress.PrivateDestinationRefused):
-        asyncio.run(pool_mod.SourcePool().add("g", "jdbc", "", 0, "", "", "", extra=hints))
+        asyncio.run(
+            pool_mod.SourcePool().add("g", "jdbc", "", 0, "", "", "", extra=hints, made_at=0)
+        )
 
 
 # --- a host given as a URL: a Qdrant source's is its instance's URL ----------------------------
@@ -405,7 +413,7 @@ def _qdrant_pool(monkeypatch, host: str) -> list[str]:
         return None
 
     monkeypatch.setattr("provisa.vector.capability.detect_vector_capability", _no_vector)
-    asyncio.run(pool_mod.SourcePool().add("vectors", "qdrant", host, 0, None, None, "k"))
+    asyncio.run(pool_mod.SourcePool().add("vectors", "qdrant", host, 0, None, None, "k", made_at=0))
     return dialled
 
 
@@ -509,7 +517,7 @@ def test_a_stored_platform_private_source_is_refused_at_every_connection(
     with pytest.raises(egress.PrivateDestinationRefused):
         build_engine("duckdb").resolve(stored)
     with pytest.raises(egress.PrivateDestinationRefused):
-        asyncio.run(SourcePool().add("cp", "postgresql", _PLATFORM, 5432, "d", "u", "x"))
+        asyncio.run(SourcePool().add("cp", "postgresql", _PLATFORM, 5432, "d", "u", "x", made_at=0))
 
 
 class _RecordingConn:

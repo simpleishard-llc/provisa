@@ -35,6 +35,13 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from sqlalchemy import Text, cast, func, literal, select
 
+from provisa.codesource.languages import (
+    BUILTIN_RECORDED,
+    BUILTIN_TYPES,
+    CONTENT_HASH,
+    LANGUAGES,
+)
+
 if TYPE_CHECKING:
     from sqlalchemy import ColumnElement
 
@@ -59,12 +66,21 @@ class ObjectRow(NamedTuple):
     owner: tuple[str, str, str] | None = None
 
 
+#: A source. Its key is ``sources.id``. What a read of it reaches is versioned by the fields that
+#: say so (:mod:`provisa.core.source_version`).
+SOURCE = "source"
+
+#: The address and credential a source's API tables are called with. Its key is the source's id.
+API_SOURCE = "api_source"
+
 WRITE_GRANT = "write_grant"
 
 _TABLE_OWNER = ("registered_tables", "id", "integer")
 
 OBJECT_ROWS: dict[str, ObjectRow] = {
     "registered_tables": ObjectRow(TABLE, "id"),
+    "sources": ObjectRow(SOURCE, "id"),
+    "api_sources": ObjectRow(API_SOURCE, "id"),
     "table_columns": ObjectRow(TABLE, "table_id", "column", ("column_name",), _TABLE_OWNER),
     "table_write_grants": ObjectRow(
         TABLE, "table_id", WRITE_GRANT, ("role_id", "operation"), _TABLE_OWNER
@@ -134,6 +150,32 @@ TRIGGER_DECLARATIONS = (
 )
 
 
+def _code_recorded() -> str:
+    """The PL/pgSQL naming a change of a source's ``mapping`` that only records its code as the
+    field ``content_hash``, not ``mapping`` (REQ-2098, REQ-1914). What a read of it reaches is what
+    it was: a configuration declares no hash, and the code it declared is pinned once its model is
+    built (a language's reference is an exact one: a package's version, a commit, an upload's hash,
+    the text entered); and a built-in source's code is first written when its service first
+    answers."""
+
+    def mapping(row: str) -> str:
+        held = f"{row}->'mapping'"
+        return f"(CASE WHEN jsonb_typeof({held}) = 'object' THEN {held} ELSE '{{}}'::jsonb END)"
+
+    was, now, pinned = mapping("v_old"), mapping("v_new"), f"'{CONTENT_HASH}'"
+    recorded = _literals(BUILTIN_RECORDED)
+    return (
+        "IF TG_TABLE_NAME = 'sources' AND 'mapping' = ANY (v_changed) AND ("
+        f"(v_new->>'type' = ANY ({_literals(tuple(LANGUAGES))}) "
+        f"AND ({was}->{pinned} IS NULL) <> ({now}->{pinned} IS NULL) "
+        f"AND {was} - {pinned} = {now} - {pinned}) "
+        f"OR (v_new->>'type' = ANY ({_literals(tuple(BUILTIN_TYPES))}) "
+        f"AND {was} = {now} - {recorded})) THEN "
+        f"v_changed := array_replace(v_changed, 'mapping', {pinned}); "
+        "END IF; "
+    )
+
+
 def trigger_statements() -> str:
     """The PL/pgSQL keeping the versions, for the stamp's trigger function: run after the stamp
     advanced, for a row write to any table of :data:`OBJECT_ROWS`."""
@@ -155,6 +197,9 @@ def trigger_statements() -> str:
             else ""
         )
         for table, row in sorted(OBJECT_ROWS.items())
+    )
+    keys_before = " ".join(
+        f"WHEN '{table}' THEN v_old->>'{row.key}'" for table, row in sorted(OBJECT_ROWS.items())
     )
     differing = (
         "SELECT array_agg(n.key) FROM jsonb_each(v_new) n "
@@ -199,9 +244,13 @@ def trigger_statements() -> str:
         f"fields = $4->''fields'', replaced = NULL WHERE {own}', TG_TABLE_SCHEMA) "
         "USING v_kind, v_key, v_part, v_prior; "
         "END IF; "
+        # A row moved to another key is made whole there: another object had that key, or none.
+        f"ELSIF v_key IS DISTINCT FROM (CASE TG_TABLE_NAME {keys_before} END) THEN "
+        f"v_changed := ARRAY['{WHOLE}']; "
         "ELSE "
         f"v_changed := ({differing}); "
         "END IF; "
+        f"{_code_recorded()}"
         "IF v_changed IS NOT NULL THEN "
         "EXECUTE format('INSERT INTO %I.object_versions AS o "
         "(kind, object_key, part, version, fields) "

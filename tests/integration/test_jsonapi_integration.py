@@ -27,6 +27,7 @@ from tests.integration.conftest import no_replica_routes
 from tests.helpers import serve_surfaces, stand_in_plan
 
 from tests.sql_text import entry_parts
+from tests.bound_statements import handed
 
 # The middleware here is built without the wiring, so it serves its own default org, root; the app
 # serves root as its own org to match (REQ-1266) -- every request reads that org's runtime.
@@ -155,7 +156,7 @@ def _make_app_state(schema=None):
     state.masking_rules = {}
     state.source_types = {"test-pg": "postgresql"}
     state.source_dialects = {"test-pg": "postgres"}
-    state.source_pools = MagicMock()
+    state.source_pools = handed(MagicMock())
     state.engine_conn = None
     state.schema_build_cache = {"column_types": {1: []}, "tables": []}
     # The org's real store of kept plans: a mock one answers every lookup with a mock plan, so the

@@ -35,6 +35,7 @@ from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.executor.result import QueryResult
 from provisa.security.masking import MaskingRule, MaskType
 from provisa.transpiler.bind_style import DOLLAR
+from tests.bound_statements import handed
 
 READER = "reader"
 DEVELOPER = "developer"
@@ -130,6 +131,7 @@ async def client(monkeypatch, source):
 
     monkeypatch.setattr("provisa.audit.query_log.log_queries", _nothing)
     monkeypatch.setattr("provisa.core.repositories.source.list_in_production", _nothing)
+    monkeypatch.setattr("provisa.api.org_runtime.raise_stored_versions", _nothing)
     monkeypatch.setattr("provisa.auth.middleware._loaded_derived_roles", lambda: [])
     monkeypatch.setattr("provisa.executor.direct.execute_direct", _executed_on_duckdb)
     # What follows a write reads the registry, which this state does not hold.
@@ -179,7 +181,7 @@ async def client(monkeypatch, source):
     # A served app with a role's schema has its build cache, the registry's column types in it
     # (app._build_and_register_schemas); /data/sql types a registered column by them (REQ-1961).
     state.schema_build_cache = {"column_types": {}}
-    state.source_pools = MagicMock()
+    state.source_pools = handed(MagicMock())
     state.source_pools.bind_style = lambda _source_id: DOLLAR
     # The stand-in source answers through execute_direct above and opens no server-side cursor:
     # a streamed GraphQL read (REQ-2399) is answered by the pipeline terminal, as for a driver

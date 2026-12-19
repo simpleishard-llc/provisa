@@ -28,6 +28,7 @@ from provisa.core.paging import (
     paging_row,
     stored_paging,
 )
+from tests.bound_statements import held_remote
 
 # -- the model -------------------------------------------------------------------------------------
 
@@ -137,9 +138,9 @@ def _state():
         api_endpoints={
             ("api", "pets"): ApiEndpoint(source_id="api", path="/pets", table_name="pets", columns=[])
         },
-        graphql_remote_sources={
+        graphql_remote_sources=held_remote({
             "gh": {"tables": [{"sql_name": "gh__issues", "rows_path": ["nodes"]}]}
-        },
+        }),
     )  # fmt: skip
 
 

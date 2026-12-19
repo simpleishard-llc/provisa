@@ -1190,27 +1190,61 @@ def _refuse_or_drop(
     dropped_tables[read.key] = reason
 
 
-def _lookup_gql_remote_table(state, table_name: str, source_id: str | None = None):
-    """Find a graphql_remote table registration by SQL table name (snake_case or camelCase), of
-    ``source_id`` alone when it is given: another source may hold a table of the name."""
+def _gql_table_in(reg: dict, table_name: str) -> dict | None:
+    """The table of the graphql_remote registration ``reg`` named ``table_name`` (snake_case or
+    camelCase), or None."""
     from provisa.compiler.naming import apply_sql_name as _asn
 
     normalised = _asn(table_name)
+    return next(
+        (t for t in reg.get("tables", []) if t["sql_name"] in (table_name, normalised)), None
+    )
+
+
+def _lookup_gql_remote_table(state, table_name: str, source_id: str | None = None):
+    """Find a graphql_remote table registration by SQL table name (snake_case or camelCase), of
+    ``source_id`` alone when it is given: another source may hold a table of the name. What it
+    says, for work that calls nothing: a read of the remote takes its registration through
+    :func:`_called_gql_remote_table`."""
     gql_srcs = getattr(state, "graphql_remote_sources", {})
     for held_by, reg in gql_srcs.items():
         if source_id not in (None, held_by):
             continue
-        for tbl in reg.get("tables", []):
-            if tbl["sql_name"] == table_name or tbl["sql_name"] == normalised:
-                return reg, tbl
+        tbl = _gql_table_in(reg, table_name)
+        if tbl is not None:
+            return reg, tbl
     return None, None
+
+
+def _called_gql_remote_table(state, table_name: str, source_id: str):
+    """:func:`_lookup_gql_remote_table` of ``source_id``, for a read that calls the remote: its
+    registration taken for the version of the model the read is governed by (REQ-1914)."""
+    from provisa.api.org_runtime import sources_of
+
+    if source_id not in getattr(state, "graphql_remote_sources", {}):
+        return None, None
+    reg = state.graphql_remote_sources.of(sources_of(state)).get(source_id)
+    tbl = _gql_table_in(reg, table_name)
+    return (reg, tbl) if tbl is not None else (None, None)
+
+
+def _grpc_query_in(reg: dict, table_name: str):
+    """The query method of the grpc_remote registration ``reg`` landed as ``table_name``, by its
+    landed name or its SQL name, or None."""
+    prefix = f"{reg.get('namespace', '')}__" if reg.get("namespace") else ""
+    for q in reg.get("queries", []):
+        landed = f"{prefix}{q.service}__{q.method}"
+        if table_name in (landed, _sql_name(landed)):
+            return q
+    return None
 
 
 def _lookup_grpc_remote_table(state, table_name: str, source: str | None = None):
     """Find a grpc_remote query registration by its landed table name (<ns__>service__method) or
     by the SQL name the naming convention gives it (REQ-325, REQ-194): SQL addresses the table by
     its alias, so a read names it that way. Of ``source`` alone when it is given: another source
-    may hold a table of the name.
+    may hold a table of the name. What it says, for work that calls nothing: a read of the remote
+    takes its registration through :func:`_called_grpc_remote_table`.
 
     Returns (source_id, reg, query) — the registration dict (see grpc_remote_router.py) carries
     no "source_id" key of its own, only its channel/queries/etc., so the source_id must come from
@@ -1220,12 +1254,22 @@ def _lookup_grpc_remote_table(state, table_name: str, source: str | None = None)
     for source_id, reg in grpc_srcs.items():
         if source not in (None, source_id):
             continue
-        prefix = f"{reg.get('namespace', '')}__" if reg.get("namespace") else ""
-        for q in reg.get("queries", []):
-            landed = f"{prefix}{q.service}__{q.method}"
-            if table_name in (landed, _sql_name(landed)):
-                return source_id, reg, q
+        q = _grpc_query_in(reg, table_name)
+        if q is not None:
+            return source_id, reg, q
     return None, None, None
+
+
+def _called_grpc_remote_table(state, table_name: str, source_id: str):
+    """:func:`_lookup_grpc_remote_table` of ``source_id``, for a read that calls the remote: its
+    registration taken for the version of the model the read is governed by (REQ-1914)."""
+    from provisa.api.org_runtime import sources_of
+
+    if source_id not in getattr(state, "grpc_remote_sources", {}):
+        return None, None
+    reg = state.grpc_remote_sources.of(sources_of(state)).get(source_id)
+    q = _grpc_query_in(reg, table_name)
+    return (reg, q) if q is not None else (None, None)
 
 
 async def _promote_joined_from_fills(
@@ -1601,7 +1645,8 @@ async def _mat_grpc_remote_table(
                 "input_message_name": grpc_query.input_message,
                 "output_message_name": grpc_query.output_message,
                 "pb2": reg["pb2"],
-                "grpc_remote_sources": getattr(state, "grpc_remote_sources", {}),
+                # REQ-1914: the registration this read took for its model's version, alone.
+                "grpc_remote_sources": {source_id: reg},
                 "response_cache_store": NoopCacheStore(),  # the PG cache table is the cache, not Redis
                 "ttl": ttl,
                 "server_streaming": grpc_query.server_streaming,
@@ -2459,7 +2504,7 @@ class _ApiStage:
         from provisa.compiler.naming import apply_sql_name as _apply_sql_name
 
         name, source_id = table["table_name"], table["source_id"]
-        gql_reg, gql_tbl = _lookup_gql_remote_table(self.state, name, source_id)
+        gql_reg, gql_tbl = _called_gql_remote_table(self.state, name, source_id)
         if gql_reg is not None and gql_tbl is not None:
             assert isinstance(gql_tbl, dict)
             # The arguments carry the REMOTE name (e.g. ``name``, ``breedName``); the
@@ -2493,14 +2538,11 @@ class _ApiStage:
                 registration=table,
             )
             return
-        grpc_source_id, grpc_reg, grpc_query = _lookup_grpc_remote_table(
-            self.state, name, source_id
-        )
+        grpc_reg, grpc_query = _called_grpc_remote_table(self.state, name, source_id)
         if grpc_reg is not None and grpc_query is not None:
-            assert grpc_source_id is not None
             await _mat_grpc_remote_table(
                 read.name,
-                grpc_source_id,
+                source_id,
                 grpc_reg,
                 grpc_query,
                 self.state,

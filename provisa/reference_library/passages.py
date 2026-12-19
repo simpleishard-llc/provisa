@@ -14,7 +14,9 @@ A passage is whole paragraphs of one section, up to :data:`TARGET` characters, s
 across a heading or a page and cites one place. A paragraph longer than :data:`LIMIT` is cut at
 its sentences, and a sentence longer than that at its words (REQ-2389, from chonk's chunking); a
 passage that opens inside a paragraph is marked as continuing the one before, and a paragraph's last
-piece shorter than :data:`TAIL` joins the piece before it.
+piece shorter than :data:`TAIL` joins the piece before it. A table is a passage of its own, its
+header with its rows (REQ-2389, amended 2026-12-19); one longer than :data:`LIMIT` is cut between
+its rows, each part repeating its header and continuing the one before.
 
 A passage knows where it sits: its section's heading path, its parent -- the first passage of the
 nearest section above its own that holds text -- and, by its ordinal, the passages before and after
@@ -28,7 +30,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from provisa.reference_library.extract import Document
+from provisa.reference_library.extract import Document, Table
 
 #: About how long a passage is, in characters: whole paragraphs are gathered up to it.
 TARGET = 1000
@@ -56,14 +58,14 @@ class Passage:
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 
-def _word_pieces(sentence: str) -> list[str]:
-    """``sentence`` as pieces of at most :data:`LIMIT` characters, cut between its words; a word
-    longer than that is cut at :data:`LIMIT` characters."""
+def _word_pieces(sentence: str, limit: int = LIMIT) -> list[str]:
+    """``sentence`` as pieces of at most ``limit`` characters, cut between its words; a word
+    longer than that is cut at ``limit`` characters."""
     pieces: list[str] = []
     current = ""
     for word in sentence.split():
-        for part in (word[i : i + LIMIT] for i in range(0, len(word), LIMIT)):
-            if current and len(current) + 1 + len(part) > LIMIT:
+        for part in (word[i : i + limit] for i in range(0, len(word), limit)):
+            if current and len(current) + 1 + len(part) > limit:
                 pieces.append(current)
                 current = part
             else:
@@ -89,6 +91,26 @@ def _pieces(paragraph: str) -> list[str]:
         tail = pieces.pop()
         pieces[-1] = f"{pieces[-1]} {tail}"
     return pieces
+
+
+def _table_parts(table: Table) -> list[str]:
+    """``table`` as one part when it fits :data:`LIMIT`, else as parts cut between its rows (a row
+    longer than a part between its words), each part its header lines and then its rows."""
+    if len(table) <= LIMIT:
+        return [str(table)]
+    lead = "\n".join(table.lead)
+    room = max(LIMIT - len(lead) - 1, LIMIT // 2) if lead else LIMIT
+    parts: list[list[str]] = []
+    size = 0
+    for row in table.rows:
+        for piece in _word_pieces(row, room) if len(row) > room else [row]:
+            if parts and size + 1 + len(piece) <= room:
+                parts[-1].append(piece)
+                size += 1 + len(piece)
+            else:
+                parts.append([piece])
+                size = len(piece)
+    return ["\n".join([lead, *rows] if lead else rows) for rows in parts]
 
 
 def _parent(first: dict[tuple[str, ...], int], path: tuple[str, ...]) -> int | None:
@@ -125,6 +147,13 @@ def cut(document: Document) -> list[Passage]:
         current = ""
         opened_inside = False
         for paragraph in section.paragraphs:
+            if isinstance(paragraph, Table):
+                if current:
+                    keep(current, opened_inside)
+                current, opened_inside = "", False
+                for number, part in enumerate(_table_parts(paragraph)):
+                    keep(part, number > 0)
+                continue
             for number, piece in enumerate(_pieces(paragraph)):
                 inside = number > 0
                 between = " " if inside else "\n\n"

@@ -29,6 +29,7 @@ from provisa.core.repositories import table as table_repo
 from provisa.core.schema_org import domains, relationships, sources
 from provisa.graphql_remote.brands import LiveSchema
 from tests.unit.test_graphql_remote_relay import _type_ref
+from tests.bound_statements import held_remote
 
 
 @pytest.fixture(autouse=True)
@@ -102,7 +103,7 @@ async def state(control_plane) -> SimpleNamespace:
     return SimpleNamespace(
         model_db=db,
         tenant_db=db,
-        graphql_remote_sources={"shop": reg},
+        graphql_remote_sources=held_remote({"shop": reg}),
         config=SimpleNamespace(graphql_remote=GraphQLRemoteConfig()),
     )
 

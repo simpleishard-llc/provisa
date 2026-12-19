@@ -88,10 +88,11 @@ async def test_clickhouse_named_source_reads_through_source_pool(seeded):
         database="default",
         user=os.environ.get("CLICKHOUSE_USER", "default"),
         password=os.environ.get("CLICKHOUSE_PASSWORD", ""),
+        made_at=0,
     )
     assert pool.has(_SID)
     assert pool.dialect_for(_SID) == "clickhouse"
-    driver = pool.get(_SID)
+    driver = pool.now("a test").get(_SID)
     result = await driver.execute(_ch(f"SELECT id, name FROM {seeded} ORDER BY id"))
     assert result.column_names == ["id", "name"]
     assert result.rows == [(1, "a"), (2, "b"), (3, "c")]
@@ -112,31 +113,33 @@ async def test_a_write_to_a_clickhouse_source_is_answered_once_made(seeded):  # 
         database="default",
         user=os.environ.get("CLICKHOUSE_USER", "default"),
         password=os.environ.get("CLICKHOUSE_PASSWORD", ""),
+        made_at=0,
     )
+    handles = pool.now("a test")
 
     async def held() -> list[tuple]:
         read = _ch(f"SELECT id, name FROM {seeded} ORDER BY id")
-        return (await pool.execute(_SID, read)).rows
+        return (await handles.execute(_SID, read)).rows
 
     try:
         # What ClickHouse asks of a table before it takes an UPDATE statement.
-        await pool.execute(
+        await handles.execute(
             _SID,
             _ch(
                 f"ALTER TABLE {seeded} MODIFY SETTING enable_block_number_column = 1, "
                 "enable_block_offset_column = 1"
             ),
         )
-        wrote = await pool.execute(_SID, _ch(f"INSERT INTO {seeded} (id, name) VALUES (4, 'd')"))
+        wrote = await handles.execute(_SID, _ch(f"INSERT INTO {seeded} (id, name) VALUES (4, 'd')"))
         assert (wrote.rows, wrote.column_names) == ([], [])
         assert await held() == [(1, "a"), (2, "b"), (3, "c"), (4, "d")]
-        await pool.execute(
+        await handles.execute(
             _SID, _ch(f"INSERT INTO {seeded} (id, name) SELECT id + 4, name FROM {seeded}")
         )
         assert await held() == [(n, name) for n, name in enumerate("abcdabcd", start=1)]
-        await pool.execute(_SID, _ch(f"DELETE FROM {seeded} WHERE id > 3"))
+        await handles.execute(_SID, _ch(f"DELETE FROM {seeded} WHERE id > 3"))
         assert await held() == [(1, "a"), (2, "b"), (3, "c")]
-        await pool.execute(_SID, _ch(f"UPDATE {seeded} SET name = 'z' WHERE id = 2"))
+        await handles.execute(_SID, _ch(f"UPDATE {seeded} SET name = 'z' WHERE id = 2"))
         assert await held() == [(1, "a"), (2, "z"), (3, "c")]
     finally:
         await pool.close_all()
@@ -164,6 +167,7 @@ def test_concurrent_requests_on_one_worker_each_get_their_own_session(seeded):
             user=os.environ.get("CLICKHOUSE_USER", "default"),
             password=os.environ.get("CLICKHOUSE_PASSWORD", ""),
             max_size=4,
+            made_at=0,
         )
     )
     n = 8
@@ -177,7 +181,9 @@ def test_concurrent_requests_on_one_worker_each_get_their_own_session(seeded):
             with connection_loop() as cl:
                 # sleep() keeps each statement in flight long enough to overlap the others
                 results[i] = cl.run(
-                    pool.execute(_SID, _ch(f"SELECT count() AS n, sleep(0.5) AS s FROM {seeded}"))
+                    pool.now("a test").execute(
+                        _SID, _ch(f"SELECT count() AS n, sleep(0.5) AS s FROM {seeded}")
+                    )
                 )
         except BaseException as exc:
             errors.append(exc)
@@ -371,8 +377,9 @@ async def test_a_result_read_as_arrow_holds_the_row_reads_values(seeded):
         database="default",
         user=os.environ.get("CLICKHOUSE_USER", "default"),
         password=os.environ.get("CLICKHOUSE_PASSWORD", ""),
+        made_at=0,
     )
-    driver = pool.get(_SID)
+    driver = pool.now("a test").get(_SID)
     client = clickhouse_connect.get_client(
         host=_HOST or "localhost",
         port=_port(),
@@ -410,13 +417,15 @@ async def test_a_bulk_load_that_fails_says_rows_may_remain(seeded):  # REQ-586
         database="default",
         user=os.environ.get("CLICKHOUSE_USER", "default"),
         password=os.environ.get("CLICKHOUSE_PASSWORD", ""),
+        made_at=0,
     )
+    handles = pool.now("a test")
     try:
         # A load ClickHouse takes is written whole.
         rows = [[str(n), f"r{n}"] for n in range(10, 2510)]
-        await pool.load(_SID, "default", seeded, ["id", "name"], rows)
+        await handles.load(_SID, "default", seeded, ["id", "name"], rows)
         counted = pool.bound(_SID, f"SELECT COUNT(*) FROM {seeded}", ())
-        assert (await pool.execute(_SID, counted)).rows == [(2503,)]
+        assert (await handles.execute(_SID, counted)).rows == [(2503,)]
         await load_and_fail(
             pool, _SID, "default", seeded, ("id", "name"), ["not a number", "x"], whole=False
         )

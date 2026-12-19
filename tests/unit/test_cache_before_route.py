@@ -34,6 +34,7 @@ from provisa.transpiler.router import Route
 from tests.unit.test_buffered_auto_threshold import _ControlPlane, _decision, _Source
 from tests.unit.role_removed import forget_plans, outcomes
 from tests.unit.test_response_cache_shared import FakeCacheStore
+from tests.bound_statements import handed
 
 pytestmark = pytest.mark.asyncio
 
@@ -76,8 +77,10 @@ def pipe(monkeypatch, bind_org):
     state = gov_state(["*"])
     state.source_dialects = {"pg": "postgres"}
     state.source_catalogs = {"pg": "pg"}
-    state.source_pools = SimpleNamespace(
-        source_ids=["pg"], bind_style=lambda _sid: DOLLAR, has=lambda sid: sid == "pg"
+    state.source_pools = handed(
+        SimpleNamespace(
+            source_ids=["pg"], bind_style=lambda _sid: DOLLAR, has=lambda sid: sid == "pg"
+        )
     )
     state.response_cache_store = _CountingStore()
     state.response_cache_default_ttl = 300

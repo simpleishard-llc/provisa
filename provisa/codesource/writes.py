@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
 
@@ -36,6 +36,9 @@ from provisa.codesource.mutations import (
     keys_of,
     operation_of,
 )
+
+if TYPE_CHECKING:
+    from provisa.executor.pool import SourceVersions
 
 
 @dataclass
@@ -72,16 +75,15 @@ def _table(state: Any, table_id: int | None) -> dict | None:
     return next((t for t in getattr(state, "tables", None) or [] if t.get("id") == table_id), None)
 
 
-async def _prepared(state: Any, table: dict) -> Any:
+async def _prepared(state: Any, table: dict, versions: SourceVersions | None) -> Any:
     from provisa.codesource.source import context_for, prepare
-    from provisa.federation.registry_view import registered_sources
+    from provisa.federation.registry_view import registered_source
 
-    found = [s for s in await registered_sources(state) if s.id == table["source_id"]]
-    if not found:
+    source = await registered_source(state, table["source_id"], versions)
+    if source is None:
         raise MutationRefused(
             table["table_name"], f"its source {table['source_id']!r} is not registered"
         )
-    source = found[0]
     return await prepare(source.id, source.type.value, source.mapping, await context_for(state))
 
 
@@ -89,6 +91,7 @@ async def plan(state: Any, table_id: int, tree: exp.Expr, params: list | None) -
     """The write ``tree`` (governed) makes on the code table ``table_id``: refused by name when
     the table has no command bound for it, or an UPDATE or a DELETE is made on a table with no
     primary key."""
+    from provisa.api.org_runtime import sources_of
     from provisa.codesource.names import name_tables
     from provisa.codesource.table import export_of
     from provisa.compiler.sql_rewrite import split_read
@@ -97,7 +100,7 @@ async def plan(state: Any, table_id: int, tree: exp.Expr, params: list | None) -
     assert table is not None  # a registered table, as written_table_id resolved it
     name = table["table_name"]
     operation = operation_of(tree)
-    prepared = await _prepared(state, table)
+    prepared = await _prepared(state, table, sources_of(state))
     function = export_of(table)
     forms = name_tables(prepared.manifest).get(function, {}).get("columns", [])
     declared = {f["sql"]: f["name"] for f in forms} | {f["name"]: f["name"] for f in forms}
@@ -129,10 +132,17 @@ def _call(prepared: Any, binding: Binding, args: list) -> None:
     prepared.worker().command(binding.command, args, list(binding.names))
 
 
-async def run(state: Any, write: CodeWrite, read_rows: list[tuple] | None) -> int:
+async def run(
+    state: Any,
+    write: CodeWrite,
+    read_rows: list[tuple] | None,
+    versions: SourceVersions | None,
+) -> int:
     """Carry the write out: the command called with its rows or keys in batches of
-    :data:`BATCH`. The affected count: the rows written, or the keys given."""
-    prepared = await _prepared(state, write.table)
+    :data:`BATCH`. The affected count: the rows written, or the keys given. ``versions``: the
+    sources as the write's plan was compiled under them (REQ-1914), which its source's row as it
+    is now must be of."""
+    prepared = await _prepared(state, write.table, versions)
     code = [write.declared.get(k, k) for k in write.key]
 
     def _as_declared(row: dict[str, Any]) -> dict[str, Any]:

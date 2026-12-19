@@ -110,7 +110,7 @@ class _Worker:
 def _prepared(monkeypatch, workers: int, barrier=None, short=False) -> list:
     seen: list = []
 
-    async def prepared(_state, source_id):
+    async def prepared(_state, source_id, _versions):
         assert source_id == "addresses"
         return SimpleNamespace(
             manifest=MANIFEST,
@@ -205,7 +205,7 @@ async def test_no_more_batches_are_held_than_the_source_has_workers(monkeypatch)
                 running[0] -= 1
             return [_split(raw) for raw in columns[0]]
 
-    async def prepared(_state, _source_id):
+    async def prepared(_state, _source_id, _versions):
         return SimpleNamespace(
             manifest=MANIFEST, workers=workers, worker=lambda slot: Counting(slot, [], None, False)
         )
@@ -228,7 +228,7 @@ async def test_rows_keep_their_order_whichever_worker_answers_first(monkeypatch)
             time.sleep(0.05 if self.slot == 0 else 0)  # the first batch answered last
             return [_split(raw) for raw in columns[0]]
 
-    async def prepared(_state, _source_id):
+    async def prepared(_state, _source_id, _versions):
         return SimpleNamespace(
             manifest=MANIFEST, workers=4, worker=lambda slot: Slow(slot, [], None, False)
         )

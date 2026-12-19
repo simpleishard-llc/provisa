@@ -48,6 +48,7 @@ from provisa.security.masking import MaskingRule, MaskType
 from provisa.transpiler.bind_style import DOLLAR
 from tests.role_state import RoleState
 from tests.unit.test_sql_gen import _build_schema_and_ctx
+from tests.bound_statements import handed
 
 pytestmark = pytest.mark.asyncio
 
@@ -130,10 +131,12 @@ def _state():
         source_types={"sales-pg": "postgresql"},
         source_dialects={"sales-pg": "postgres"},
         source_catalogs={"sales-pg": "sales_pg"},
-        source_pools=SimpleNamespace(
-            source_ids=["sales-pg"],
-            bind_style=lambda _sid: DOLLAR,
-            has=lambda sid: sid == "sales-pg",
+        source_pools=handed(
+            SimpleNamespace(
+                source_ids=["sales-pg"],
+                bind_style=lambda _sid: DOLLAR,
+                has=lambda sid: sid == "sales-pg",
+            )
         ),
         response_cache_store=NoopCacheStore(),
         federation_engine=None,

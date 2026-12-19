@@ -140,6 +140,36 @@ async def test_missing_keys_are_fetched_and_landed(sqlite_dsn, patched_registry)
 
 
 @pytest.mark.asyncio
+async def test_rows_of_a_source_that_moved_as_they_were_fetched_are_not_kept(
+    sqlite_dsn, patched_registry
+):
+    """REQ-1914: the rows may be of where the source is now; the next model fetches them again."""
+    from provisa.api.errors import SourceBeingRebuilt
+    from provisa.api.org_runtime import OrgRuntime
+    from provisa.federation.query_residency import ensure_rows_resident
+
+    runtime = OrgRuntime(org_id="default")
+    runtime.sources_at = 5
+    loader = _FakeLoader({(1,): {"id": 1, "status": "new"}})
+    fetch = loader.load_keys
+
+    async def _moves(*args, **kwargs):
+        rows = await fetch(*args, **kwargs)
+        runtime.raise_source_versions({"pg1": 7})
+        return rows
+
+    loader.load_keys = _moves  # type: ignore[method-assign]
+    patched_registry.table, patched_registry.source = _table(), _source()
+    patched_registry.loader = loader
+    state = types.SimpleNamespace(federation_engine=_FakeEngine(sqlite_dsn))
+    bound = PkBound("pg1", "public", "orders", ("id",), ((1,),))
+    with runtime.reading(runtime.model), pytest.raises(SourceBeingRebuilt):
+        await ensure_rows_resident(state, [bound], reader_role=None)
+    assert await ensure_rows_resident(state, [bound], reader_role=None) == [("pg1", "orders", 1)]
+    assert loader.calls == [[(1,)], [(1,)]]
+
+
+@pytest.mark.asyncio
 async def test_fresh_keys_are_not_refetched(sqlite_dsn, patched_registry):
     from provisa.federation.query_residency import ensure_rows_resident
 

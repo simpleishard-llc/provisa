@@ -22,6 +22,7 @@ from provisa.pgwire._pipeline import _Plan, resolve_settings
 from provisa.security.rights import PLATFORM_RIGHTS, Capability
 from provisa.transpiler.router import Route
 from tests.role_state import RoleState
+from tests.bound_statements import held_remote
 
 
 def resolved_session_sql(sql: str, session_vars: dict[str, str], dialect: str) -> str:
@@ -326,6 +327,7 @@ def engine_plan(sql: str, **fields: Any) -> _Plan:
         "route": Route.ENGINE,
         "physical_sql": sql,
         "physical_tree": sqlglot.parse_one(sql, read="postgres"),
+        "stamp": "a stand-in's stamp",
     }
     return stand_in_plan(**{**plan, **fields})
 
@@ -368,7 +370,7 @@ def stub_materialization_noop(state) -> None:
     """
     state.hot_manager = None
     state.api_endpoints = {}
-    state.graphql_remote_sources = {}
+    state.graphql_remote_sources = held_remote({})
     state.tenant_db = None
 
 

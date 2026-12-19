@@ -291,9 +291,17 @@ def test_an_engine_without_an_attach_for_another_region_refuses_naming_itself():
 # -- the read is routed to the home region's replica -------------------------------------------
 
 
+class _NoApiRows:
+    """A connection that holds no ``api_sources`` row (registry_view._attach_api_places, REQ-1895);
+    every other read the routing makes is stubbed by the test."""
+
+    async def execute_core(self, _stmt):
+        return SimpleNamespace(fetchall=lambda: [])
+
+
 class _Acquire:
     async def __aenter__(self):
-        return object()
+        return _NoApiRows()
 
     async def __aexit__(self, *exc):
         return False

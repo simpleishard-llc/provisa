@@ -304,6 +304,7 @@ async def reprovision_source_after_registration(pool, state, source_id: str) -> 
     registered (REQ-1730) — under the org's vault (REQ-1695), as createSource does: the source's
     password is a ``${secret:...}`` reference into it, which resolves only while it is bound."""
     from provisa.api.admin.schema_common import _synthesize_mapping_dsl_tables
+    from provisa.api.org_runtime import count_source_moves
     from provisa.core.secrets import resolve_secrets
     from provisa.core.secrets_store import bound_to_request_org
     import asyncio
@@ -314,6 +315,8 @@ async def reprovision_source_after_registration(pool, state, source_id: str) -> 
     model = next((s for s in await registered_sources(state) if s.id == source_id), None)
     if model is None:
         return
+    # REQ-1914: the stored source, which this worker's model may not have been read with.
+    await count_source_moves(state, pool)
     async with bound_to_request_org():
         await _synthesize_mapping_dsl_tables(pool, model)
         # REQ-540: the source's first registered table is its first use by the engine.
@@ -1021,7 +1024,7 @@ async def register_table(
                     _naming_cfg = getattr(getattr(_state, "config", None), "naming", None)
                     _v2_style = bool(getattr(_naming_cfg, "hasura_v2_relationship_style", False))
                     fk_count = await auto_register_fk_relationships(
-                        _state.source_pools,
+                        _state.source_pools.now("registration reads declared keys"),
                         source_type,
                         input.source_id,
                         input.schema_name,
@@ -1122,8 +1125,11 @@ async def register_table(
     # same posture as the reconcile above.
     try:
         from provisa.api.app import state as _mapping_state
+        from provisa.api.org_runtime import saved_to_its_end
 
-        await reprovision_source_after_registration(pool, _mapping_state, input.source_id)
+        await saved_to_its_end(
+            reprovision_source_after_registration(pool, _mapping_state, input.source_id)
+        )
     except Exception:
         logging.getLogger(__name__).exception(
             "mapping-DSL catalog refresh after registration failed for source %r",
@@ -1305,7 +1311,10 @@ async def deploy_view_to_db(info: StrawberryInfo, table_id: int) -> MutationResu
     ddl = state.source_pools.bound(
         target_source_id, view_ddl(target_schema, view_name, physical_sql), ()
     )
-    await state.source_pools.execute_ddl(target_source_id, ddl)
+    from provisa.api.org_runtime import sources_of
+
+    # REQ-1914: the view's statement was compiled under this work's model.
+    await state.source_pools.of(sources_of(state)).execute_ddl(target_source_id, ddl)
 
     async with pool.acquire() as conn:
         from provisa.core.repositories import table as table_repo

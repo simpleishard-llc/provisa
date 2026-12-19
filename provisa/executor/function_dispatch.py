@@ -633,7 +633,9 @@ async def _exec_source_procedure(fn: dict, args: dict, state, _payload, _session
             source_id=src_id,
         )
     params = list(args.values())
-    pool = state.source_pools
+    from provisa.api.org_runtime import sources_of
+
+    pool = state.source_pools.of(sources_of(state))
     # REQ-913: the call is a tree, written for the source's driver with its values.
     statement = pool.bound(src_id, source_procedure_call(fn, len(params)), params)
     return await pool.execute(src_id, statement)

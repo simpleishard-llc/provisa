@@ -38,7 +38,7 @@ from provisa.executor.result import ArrowStreamResult
 from provisa.federation import runtime_support
 from provisa.federation.runtime import EngineRuntime
 from provisa.federation.runtime_support import ColumnTypeMismatch
-from tests.bound_statements import authored
+from tests.bound_statements import Handed, authored
 from tests.helpers import stand_in_plan
 
 # DuckDB answers i as BIGINT and d as DECIMAL(18,2); the model registers i as integer and d as
@@ -58,7 +58,7 @@ def driver():
     asyncio.run(d.close())
 
 
-class _Pools:
+class _Pools(Handed):
     """The one source's pool, as ``executor.direct.open_direct_stream`` reads it."""
 
     def __init__(self, driver: DuckDBDriver) -> None:
@@ -430,7 +430,7 @@ def test_bigquery_through_the_direct_terminal_is_arrow_and_reads_as_rows():
     pages = [pa.RecordBatch.from_arrays([pa.array([1, 2])], schema=schema)]
     driver = _bigquery(fields, pages, [], [])
 
-    class _BQPools:
+    class _BQPools(Handed):
         async def open_stream(self, _source_id, statement):
             return await driver.open_stream(statement)
 

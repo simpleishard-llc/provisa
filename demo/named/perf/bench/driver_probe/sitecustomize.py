@@ -12,7 +12,7 @@ server's PYTHONPATH: a thread that answers the harness (direct_sources.py) on a 
 for the process, one JSON document a connection. It sleeps until it is asked.
 
 ``watch`` puts a recorder on the calls a read makes below the product's own layers: a source's
-driver (``SourcePool.execute``, ``open_stream``), the engine (``EngineRuntime.execute_engine_sync``)
+driver (``SourceHandles.execute``, ``open_stream``), the engine (``EngineRuntime.execute_engine_sync``)
 and the replica freshness check (``query_residency.ensure_resident``). It keeps the arguments of
 the last of each whose statement names the table asked for. ``found`` takes the recorder off and
 says what was kept. ``replay`` makes one kept call again and again for a time, in the server's own
@@ -67,14 +67,14 @@ class _Recorder:
     def watch(self, table: str) -> dict:
         import contextvars
 
-        from provisa.executor.pool import SourcePool
+        from provisa.executor.pool import SourceHandles
         from provisa.federation import query_residency
         from provisa.federation.runtime import EngineRuntime
 
         self._kept = {}
         places = (
-            ("execute", SourcePool, "execute"),
-            ("open_stream", SourcePool, "open_stream"),
+            ("execute", SourceHandles, "execute"),
+            ("open_stream", SourceHandles, "open_stream"),
             ("engine", EngineRuntime, "execute_engine_sync"),
             ("freshness", query_residency, "ensure_resident"),
         )

@@ -29,6 +29,7 @@ from provisa.core.models import Column, Table
 from provisa.qdrant.fetch import QdrantConnection, QdrantSourceInvalid
 from provisa.qdrant.table import QdrantTableRefused, check_table, plan
 from tests.helpers import engine_state
+from tests.bound_statements import held_remote
 
 _URL = "https://qdrant.example.com:6333"
 
@@ -367,7 +368,7 @@ async def test_a_search_with_a_ttl_of_its_own_is_landed_under_its_arguments():
     state = SimpleNamespace(
         hot_manager=None,
         api_endpoints={},
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         source_types={"vec": "qdrant"},
         replica_routes=ReplicaRoutes(),
         tables=[table],
@@ -406,7 +407,7 @@ async def test_a_search_with_no_ttl_of_its_own_is_read_live_for_the_statement_al
     state = SimpleNamespace(
         hot_manager=None,
         api_endpoints={},
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         source_types={"vec": "qdrant"},
         replica_routes=ReplicaRoutes(),
         tables=[table],
@@ -431,7 +432,7 @@ async def test_a_search_left_without_its_query_is_refused_before_any_read():
     state = SimpleNamespace(
         hot_manager=None,
         api_endpoints={},
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         source_types={"vec": "qdrant"},
         replica_routes=ReplicaRoutes(),
         tables=[_state_table(_SEARCH, *_ARGS)],

@@ -49,7 +49,7 @@ def test_a_deck_is_read_a_slide_to_a_section_with_its_tables_and_notes():
             "Retention limits",
             2,
             ("Retention limits",),
-            ["Region: EU · Limit: 500", "Region: US · Limit: 250"],
+            ["Region | Limit\nRegion: EU · Limit: 500\nRegion: US · Limit: 250"],
         ),
         ("Slide 3", 3, ("Slide 3",), ["See the retention schedule."]),
     ]

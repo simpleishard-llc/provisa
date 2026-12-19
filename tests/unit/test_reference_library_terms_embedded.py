@@ -180,7 +180,10 @@ async def test_a_configuration_applied_embeds(monkeypatch):
             return self
 
         async def __aenter__(self):
-            return None
+            return self
+
+        async def fetch(self, _sql: str) -> list[dict]:
+            return [{"kind": "model", "stamp": 1}]  # config_stamp.read_on
 
         async def __aexit__(self, *exc):
             return None
@@ -201,6 +204,7 @@ async def test_a_configuration_applied_embeds(monkeypatch):
     monkeypatch.setattr(startup_seed, "_resolve_pk_from_sources", nothing)
     monkeypatch.setattr(startup_seed, "_track_config_foreign_keys", nothing)
     monkeypatch.setattr(config_loader, "apply_config", nothing)
+    monkeypatch.setattr("provisa.api.org_runtime.count_source_moves", nothing)
     monkeypatch.setattr(config_loader, "register_sources", lambda *a, **k: None)
     monkeypatch.setattr(secrets_store, "bound_to_request_org", _Bound)
 

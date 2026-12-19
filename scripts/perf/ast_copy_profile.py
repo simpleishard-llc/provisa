@@ -124,6 +124,7 @@ def _hold_sources(state: Any, raw: dict) -> None:
             dialect = dialects().get(stype, stype)
             state.source_dsns[sid] = f"{src.get('host')}:{src.get('port')}/{src.get('database')}"
             state.source_pools._drivers[sid] = create_driver(stype)
+            state.source_pools._made_at[sid] = 0
             state.source_pools._dialects[sid] = dialect
             state.source_pools._vector[sid] = None
 

@@ -36,6 +36,7 @@ from provisa.api.engine_error_names import client_text
 from provisa.federation.colocation import colocation_key
 from provisa.federation.registry_view import read_registry
 from provisa.core import model_change, model_epochs, registry_generation, source_indexes
+from provisa.core import source_version
 from provisa.core.source_indexes import SourceIndexes
 from provisa.core.config_location import config_path_str
 from provisa.core.connection_loop import (
@@ -130,7 +131,7 @@ from provisa.core.schema_org import (
     registered_tables as _registered_tables_t,
     roles as _roles_t,
 )
-from provisa.executor.pool import SourcePool
+from provisa.executor.pool import RemoteEntries, SourcePool
 from provisa.api.org_runtime import (
     ActiveOrgPool,
     OrgRegistry,
@@ -802,30 +803,30 @@ class AppState:
         self._active_runtime().pg_source_enums = value
 
     @property
-    def graphql_remote_sources(self) -> dict[str, dict]:
+    def graphql_remote_sources(self) -> RemoteEntries:
         """Source id → its GraphQL remote registration."""
         return self._active_runtime().graphql_remote_sources
 
     @graphql_remote_sources.setter
-    def graphql_remote_sources(self, value: dict[str, dict]) -> None:
+    def graphql_remote_sources(self, value: RemoteEntries) -> None:
         self._active_runtime().graphql_remote_sources = value
 
     @property
-    def openapi_specs(self) -> dict[str, dict]:
+    def openapi_specs(self) -> RemoteEntries:
         """Source id → its OpenAPI spec registration."""
         return self._active_runtime().openapi_specs
 
     @openapi_specs.setter
-    def openapi_specs(self, value: dict[str, dict]) -> None:
+    def openapi_specs(self, value: RemoteEntries) -> None:
         self._active_runtime().openapi_specs = value
 
     @property
-    def grpc_remote_sources(self) -> dict[str, dict]:
+    def grpc_remote_sources(self) -> RemoteEntries:
         """Source id → its gRPC remote registration."""
         return self._active_runtime().grpc_remote_sources
 
     @grpc_remote_sources.setter
-    def grpc_remote_sources(self, value: dict[str, dict]) -> None:
+    def grpc_remote_sources(self, value: RemoteEntries) -> None:
         self._active_runtime().grpc_remote_sources = value
 
     @property
@@ -1477,9 +1478,14 @@ class AppState:
 
     @property
     def model_stamp(self) -> int | None:
-        """The control plane's model stamp the acting runtime's copy was loaded at (REQ-1914).
-        Read-only here: the schema build is the one writer, on the runtime it built."""
-        return self._active_runtime().model_stamp
+        """The control plane's model stamp the model this work is governed by was loaded at
+        (REQ-1914). Read-only here: the schema build is the one writer, on the runtime it built. A
+        build puts its model in force before it records the stamp: until then the model answers by
+        the stamp taken before its rows were, and nothing kept of the one before is read for it."""
+        model = self._active_runtime().model
+        if model.model_stamp is None:
+            return None
+        return max(model.model_stamp, model.sources_at)
 
     @property
     def settings_overrides(self) -> dict:
@@ -2003,6 +2009,7 @@ async def _load_and_build(
     state.raw_config = raw_config
     state.seed_config = _seed_file
     _seeded_now = False
+    from provisa.core import config_stamp
     from provisa.core.secrets_store import bound_to_request_org
 
     async with model_db.acquire() as conn:
@@ -2053,6 +2060,8 @@ async def _load_and_build(
         # A stored source's password is a ${secret:NAME} reference the org's vault resolves. From
         # here on every reader of a model section (views, hot tables, the schema build) reads the
         # store's model, never the file's.
+        # REQ-1914: the stamp before the sources its connections are made from.
+        _pools_made_at = (await config_stamp.read_on(conn))[config_stamp.MODEL]
         raw_config = await store_raw(raw_config, conn)
         async with bound_to_request_org():
             config = parse_store_raw(raw_config)
@@ -2096,7 +2105,8 @@ async def _load_and_build(
     await _build_source_pools_and_enums(
         config.model_copy(
             update={"sources": [s for s in config.sources if s.id not in _kept_at_boot]}
-        )
+        ),
+        made_at=_pools_made_at,
     )
 
     # REQ-1730: Trino's prometheus connector exposes a FIXED per-metric schema (labels
@@ -3282,6 +3292,10 @@ async def _build_org_runtime(
                         await _reload(rt)
                         # The rebuild's apply set the configuration's mode: the org's own again.
                         domain_policy.configure(*own_domain_policy(rt.settings_overrides))
+                    from provisa.core import config_stamp
+
+                    # REQ-1914: the stamp before the sources its connections are made from.
+                    pools_made_at = (await config_stamp.read_on(conn))[config_stamp.MODEL]
                     async with bound_to_request_org():
                         org_config = await store_config(state.raw_config, conn)
                     unbound: set[str] = set()
@@ -3332,7 +3346,8 @@ async def _build_org_runtime(
                         update={
                             "sources": [s for s in org_config.sources if s.id not in uncontacted]
                         }
-                    )
+                    ),
+                    made_at=pools_made_at,
                 )
                 await _resolve_pk_from_sources()
                 if reload_demo:
@@ -3536,7 +3551,12 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     sandbox's PROD runtime is always built first, so ``prod_rt`` is never None here.
     """
     from provisa.core.env_classes import BINDING_COLUMN, OWN, TEST_FAKE, UNBOUND
-    from provisa.api.model_reload import connections_of, other_databases, registered_source_rows
+    from provisa.api.model_reload import (
+        connections_of,
+        other_api_places,
+        other_databases,
+        registered_source_rows,
+    )
 
     _rt = state._active_runtime()
 
@@ -3548,6 +3568,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     from provisa.core import config_stamp as _config_stamp
 
     assert state.model_db is not None
+    _watch = _rt.watch_sources(state.model_db)  # REQ-1914: before its sources are read
     _stamps = await _config_stamp.read(state.model_db)
 
     # --- Read env-specific source data from this env's model DB ---
@@ -3556,6 +3577,11 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     assert state.model_db is not None
     async with state.model_db.acquire() as conn:
         _source_rows = await registered_source_rows(conn)
+        _source_versions = await source_version.read_on(conn)
+        # REQ-1895: the env's own API registrations, compared with PROD's below.
+        from provisa.api_source.loader import load_api_sources
+
+        _, _env_api_sources = await load_api_sources(conn, {})
         # REQ-1942: a source bound to a synthetic store is served from the store -- it is not
         # unbound. Use UNBOUND only, mirroring _reconcile_sources (model_reload.py).  The old
         # call to _unbound_sources also included SYNTHETIC, so generated envs got a 409.
@@ -3565,7 +3591,19 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
 
     # REQ-1914: so does a source that names another database than PROD's: PROD's compiled state
     # reads it under PROD's catalog name, which is PROD's attach.
-    if _synthetic_bound or other_databases(prod_rt, connections_of(_source_rows)):
+    # And one changed since this env's own connections were made, a moment ago: a build makes
+    # them again.
+    # REQ-1914: and so does one whose registration on PROD is of a connection older than PROD
+    # knows: the env takes PROD's registrations as its own, made from the rows it shares.
+    # REQ-1895: and so does one whose API row in the env (its base URL, credential or type) is not
+    # PROD's: the env would call PROD's address with PROD's credential.
+    if (
+        _synthetic_bound
+        or other_databases(prod_rt, connections_of(_source_rows))
+        or _rt.source_pools.behind(_source_versions)
+        or prod_rt.registrations_behind()
+        or other_api_places(prod_rt.api_sources, _env_api_sources)
+    ):
         # R508g3: a SYNTHETIC binding changes what the schema is compiled from; nothing of PROD's
         # compiled state is the env's. The runtime build starts the replica convergence.
         await _rebuild_schemas(converge=False, cause=rebuild_trace.ORG_BUILD)
@@ -3612,6 +3650,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.bitemporal_view_reads = model.bitemporal_view_reads
     _rt.stored_view_reads = model.stored_view_reads
     _rt.owned_view_reads = model.owned_view_reads  # REQ-2282
+    _rt.stored_inputs = model.stored_inputs  # REQ-1914
     _rt.class_tables = model.class_tables
     _rt.refused_classes = model.refused_classes
     _rt.class_bodies = model.class_bodies
@@ -3658,8 +3697,10 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.replica_routes = await _build_replica_routes(state)
     _rt.metrics = model.metrics
     _rt.schema_build_cache = prod_rt.schema_build_cache
-    _rt.api_sources = prod_rt.api_sources
-    _rt.api_endpoints = prod_rt.api_endpoints
+    # REQ-1914: copies, as the registrations below: an address PROD's source moves to after this
+    # is not read under the env's model.
+    _rt.api_sources = dict(prod_rt.api_sources)
+    _rt.api_endpoints = dict(prod_rt.api_endpoints)
     _rt.approval_hook = model.approval_hook
     _rt.approval_hook_config = model.approval_hook_config
     _rt.table_approval_hooks = model.table_approval_hooks
@@ -3667,9 +3708,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.pg_enum_types = prod_rt.pg_enum_types
     _rt.pg_source_enums = prod_rt.pg_source_enums
     _rt.pg_enums_by_source = prod_rt.pg_enums_by_source
-    _rt.graphql_remote_sources = prod_rt.graphql_remote_sources
-    _rt.openapi_specs = prod_rt.openapi_specs
-    _rt.grpc_remote_sources = prod_rt.grpc_remote_sources
+    _rt.take_registrations_of(prod_rt, _source_versions)  # REQ-1914
     _rt.ingest_engines = prod_rt.ingest_engines
     _rt.ingest_tables = prod_rt.ingest_tables
     _rt.websocket_sources = prod_rt.websocket_sources
@@ -3691,13 +3730,17 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
         sid for sid, row in _source_rows.items() if row[BINDING_COLUMN] == UNBOUND
     )
     _rt.source_binding_env = env_source_binding_env
-    _rt.runtime_sources = env_runtime_sources
+    # REQ-1914: its engine attaches what is published here, which other workers may share: not
+    # while one may still answer from a source as it was before.
+    await _watch.until_known(max(_source_versions.values(), default=0))
+    _rt.publish_source_rows(env_runtime_sources, _stamps[_config_stamp.MODEL])
     # REQ-1914: what its first rebuild compares the rows with. Not recorded, that rebuild took the
     # rows it read for those the pools were made of, and a change was read from the old database.
     _rt.source_rows = connections_of(_source_rows)
     # REQ-1914: the env's own stamps, read above before its model.
     _rt.model_stamp = _stamps[_config_stamp.MODEL]
     _rt.build_stamp = _stamps[_config_stamp.BUILD]
+    _rt.sources_at = _stamps[_config_stamp.MODEL]
 
     # --- Schema versioning ---
     next_schema_version()
@@ -3898,6 +3941,8 @@ async def _rebuild_schemas_impl(
 
     _build.phase(rebuild_trace.STAMP_READ)
     _stamped_runtime = state._active_runtime()
+    # REQ-1914: before its sources are read, and so before its connections follow them.
+    _stamped_runtime.watch_sources(state.model_db)
     _stamps = await read_build_stamps(state.model_db)
     _build.stamps(
         loaded={
@@ -3907,6 +3952,7 @@ async def _rebuild_schemas_impl(
         read={kind: _stamps[kind] for kind in (_config_stamp.MODEL, _config_stamp.BUILD)},
     )
     _stamped_runtime.read_at = _stamps[_config_stamp.BUILD]
+    _stamped_runtime.sources_at = _stamps[_config_stamp.MODEL]
 
     _build.phase(rebuild_trace.STORE_CONFIG)
     # REQ-1919: the process's configuration follows the default org's model store — the file's
@@ -3946,10 +3992,12 @@ async def _rebuild_schemas_impl(
     state.mcp_catalog_index = None
 
     # REQ-1685: a graphql_remote source registered since boot (an applied import, the Sources
-    # page) must be known to the landing loader before its tables are queryable; the loader skips
-    # ids already registered, so this is idempotent across rebuilds.
+    # page) must be known to the landing loader before its tables are queryable. REQ-1914: each
+    # remote's registration is made again where its source's connection moved since it was made,
+    # on every worker; one made from the connection as it is now is kept.
     await _load_graphql_remote_sources_from_db()
     await _load_grpc_remote_sources_from_db()
+    await _load_openapi_specs()
 
     _build.phase(rebuild_trace.TABLES)
     async with state.model_db.acquire() as conn:
@@ -4177,7 +4225,10 @@ async def _rebuild_schemas_impl(
         # Publish the full DB source map so NativeEngineBackend._attach_registered can attach
         # dynamically registered sources that are not in state.config (YAML-loaded only). From here
         # to the swap, a source whose connection these rows change is refused to every request.
-        _stamped_runtime.take_source_rows(_connection_rows)
+        # What the workers share moves with the rows published, and below: not while another
+        # worker may still answer from it as it was (REQ-1914).
+        _source_versions = await source_version.read_on(conn, _stamped_runtime.runtime_sources)
+        await _stamped_runtime.take_source_rows(_connection_rows, _source_versions)
         # REQ-1914: this worker's per-source state follows the rows — a source another worker
         # registered, changed or deleted gets its pool, dialect and catalog name here.
         from provisa.api.model_reload import reconcile_sources
@@ -5282,6 +5333,10 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
         from provisa.core.boot_lock import unregister_worker
 
         await unregister_worker(state.admin_db, _launch)
+
+    from provisa.core import source_watch
+
+    await asyncio.to_thread(source_watch.stop)  # REQ-1914: no worker waits for this one
 
     _node_heartbeat.cancel()
     await _cluster_nodes.unregister(state.platform_state_db)  # REQ-1916: this node leaves the list
