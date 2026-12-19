@@ -17,7 +17,6 @@ store, and a sandbox is given the template's. The records of the refreshes that 
 
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
 
@@ -154,7 +153,28 @@ def _views(org: str) -> str:
     return org_schema(org, None, MVS_SUFFIX)
 
 
-def test_the_history_reaches_the_template_and_each_sandbox(data_dir, tmp_path):
+@pytest.fixture
+async def states(control_plane, monkeypatch):
+    """The template's and the sandbox's state stores, where the records of the builds that wrote
+    the history are kept (demo_replicas.copy_views_to_sandbox carries them with it)."""
+    from provisa.api import demo_region_seed
+    from provisa.core.db import init_schema
+    from tests.pg_control_plane import SCHEMA_SQL
+
+    dbs = {}
+    for org in ("sbxtpldv", "sbx0a1b"):
+        await init_schema(control_plane.org(org), SCHEMA_SQL, org_id=org)
+        dbs[org] = control_plane.org(org, holds="state")
+    monkeypatch.setattr(demo_region_seed, "regional", lambda: False)
+    monkeypatch.setattr(demo_replicas, "_state_db", lambda org: dbs[org])
+    return dbs
+
+
+_SAT = {"view-views.view_sat_customer": "mv_views__view_sat_customer"}
+
+
+@pytest.mark.usefixtures("states")
+async def test_the_history_reaches_the_template_and_each_sandbox(data_dir, tmp_path):
     demo = tmp_path / "demo"
     _store(
         data_dir / "default" / "materialize.duckdb",
@@ -172,9 +192,7 @@ def test_the_history_reaches_the_template_and_each_sandbox(data_dir, tmp_path):
     template = data_dir / "sbxtpldv" / "materialize.duckdb"
     assert _rows(template, _views("sbxtpldv"), "mv_views__view_sat_customer") == _HISTORY
 
-    asyncio.run(
-        demo_replicas.copy_views_to_sandbox("sbxtpldv", "sbx0a1b", ["mv_views__view_sat_customer"])
-    )
+    await demo_replicas.copy_views_to_sandbox("sbxtpldv", "sbx0a1b", _SAT)
     sandbox = data_dir / "sbx0a1b" / "materialize.duckdb"
     assert _rows(sandbox, _views("sbx0a1b"), "mv_views__view_sat_customer") == _HISTORY
     assert _tables(sandbox, _views("sbx0a1b")) == ["mv_views__view_sat_customer"]
@@ -245,7 +263,8 @@ def _landed_refreshes(org: str) -> list[tuple[str, str]]:
     ]
 
 
-def test_the_refreshes_that_built_the_history_travel_with_it(data_dir, tmp_path, monkeypatch):
+@pytest.mark.usefixtures("states")
+async def test_the_refreshes_that_built_the_history_travel_with_it(data_dir, tmp_path, monkeypatch):
     from provisa.observability import native_traces
 
     demo = tmp_path / "demo"
@@ -272,9 +291,7 @@ def test_the_refreshes_that_built_the_history_travel_with_it(data_dir, tmp_path,
     # The template's process, with a telemetry folder of its own (sandbox_supervisor).
     monkeypatch.setenv("PROVISA_TELEMETRY_DIR", str(tmp_path / "telemetry" / "sbxtpldv"))
     demo_replicas.adopt_views("sbxtpldv", demo)
-    asyncio.run(
-        demo_replicas.copy_views_to_sandbox("sbxtpldv", "sbx0a1b", ["mv_views__view_sat_customer"])
-    )
+    await demo_replicas.copy_views_to_sandbox("sbxtpldv", "sbx0a1b", _SAT)
     # The copy lands none in the template's folder: the sandbox's process never reads it.
     assert _landed_refreshes("sbx0a1b") == []
     template = [(trace, "sbxtpldv") for trace, _ in built]

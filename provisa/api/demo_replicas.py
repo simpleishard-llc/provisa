@@ -124,14 +124,23 @@ def _views_schema(org_id: str) -> str:
 def bitemporal_view_tables(config: Any) -> list[str]:
     """The stored tables of a configuration's bitemporal materialized views (REQ-1162): each one's
     append log, by name."""
+    return sorted(bitemporal_view_builds(config).values())
+
+
+def bitemporal_view_builds(config: Any) -> dict[str, str]:
+    """The append logs of a configuration's bitemporal materialized views (REQ-1162), by build
+    id."""
     from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.core.view_builds import view_build_id
     from provisa.federation.replica_address import view_table_name
 
-    return sorted(
-        view_table_name(table.schema_name, table.table_name)
+    return {
+        view_build_id(table.schema_name, table.table_name): view_table_name(
+            table.schema_name, table.table_name
+        )
         for table in config.tables
         if table.source_id == DERIVED_SOURCE_ID and table.materialize and table.is_bitemporal
-    )
+    }
 
 
 def live_landed_tables(config: Any) -> list[Any]:
@@ -415,26 +424,39 @@ async def copy_entities_to_sandbox(template_org: str, org_id: str) -> None:
     )
 
 
-async def copy_views_to_sandbox(template_org: str, org_id: str, tables: list[str]) -> None:
-    """The template's bitemporal views' append logs (``tables``), into a sandbox's own store: the
-    sandbox keeps their history, and its first refresh over the demo's unchanged sources appends
-    nothing (REQ-1162). The refreshes that built it are landed by the process that serves the
-    sandbox (:func:`land_refreshes`, demo_sandbox): under process-per-sandbox this one is its
-    template's, whose telemetry folder the sandbox's own process never reads (REQ-862)."""
+async def copy_views_to_sandbox(template_org: str, org_id: str, table_of: dict[str, str]) -> None:
+    """The template's bitemporal views' append logs (``table_of``, by build id:
+    :func:`bitemporal_view_builds`), into a sandbox's own store: the sandbox keeps their history,
+    and its first refresh over the demo's unchanged sources appends nothing (REQ-1162). The
+    refreshes that built it are landed by the process that serves the sandbox
+    (:func:`land_refreshes`, demo_sandbox): under process-per-sandbox this one is its template's,
+    whose telemetry folder the sandbox's own process never reads (REQ-862).
+
+    Each log goes with the template's record of the build that wrote it, when that record holds it
+    built: a view read from its log alone is answered only from rows its region's record says the
+    definition of (view_rebuild.settle). A log carried without it was refused by name in every
+    sandbox until the sandbox's own first refresh, which for a view reading a live-landed table
+    waits on the feed (cloud, 2026-12-18: the provisioning demo's order_margins). The record does
+    not mark the view fresh (``MVRegistry.carry``): one reading a live-landed table is refreshed by
+    the sandbox's own landing (:func:`built_view_tables`)."""
     from provisa.api import demo_region_seed
     from provisa.federation.materialize_broker import copy_schema
 
     if demo_region_seed.regional():
         return  # REQ-2068: copied with each region's replicas (copy_to_sandbox)
 
-    await asyncio.to_thread(
-        copy_schema,
-        _store_path(template_org),
-        _views_schema(template_org),
-        _store_path(org_id),
-        _views_schema(org_id),
-        tables,
+    copied = set(
+        await asyncio.to_thread(
+            copy_schema,
+            _store_path(template_org),
+            _views_schema(template_org),
+            _store_path(org_id),
+            _views_schema(org_id),
+            sorted(table_of.values()),
+        )
     )
+    builds = await _fresh_builds(template_org, [i for i, t in table_of.items() if t in copied])
+    await _carry_records(org_id, builds)
 
 
 def built_view_tables(config: Any) -> dict[str, str]:
@@ -538,29 +560,13 @@ async def copy_built_views_to_sandbox(
     are answered from them rather than by expanding the view over its sources (REQ-2006). The
     builds carried, as the sandbox's record now holds them: its runtime build registers each fresh
     (``MVRegistry.carry``)."""
-    from sqlalchemy import delete, insert, select
-
     from provisa.api import demo_region_seed
-    from provisa.core.schema_org import mv_build_state
     from provisa.federation.materialize_broker import copy_schema
 
     if demo_region_seed.regional():
         return []  # REQ-2068: copied with each region's replicas and records (copy_to_sandbox)
 
-    if not table_of:
-        return []
-    async with _state_db(template_org).acquire() as conn:
-        builds = [
-            dict(r._mapping)
-            for r in (
-                await conn.execute_core(
-                    select(mv_build_state).where(
-                        mv_build_state.c.mv_id.in_(sorted(table_of)),
-                        mv_build_state.c.status == "fresh",
-                    )
-                )
-            ).fetchall()
-        ]
+    builds = await _fresh_builds(template_org, list(table_of))
     if not builds:
         return []
     wanted = sorted(table_of[b["mv_id"]] for b in builds)
@@ -578,9 +584,42 @@ async def copy_built_views_to_sandbox(
             f"the {template_org} record holds these views as built, and its store does not hold "
             f"them: {', '.join(missing)}"
         )
-    # The record of the build carried; no claim on it travels (the template's writer and lease).
-    # Nor does its definition's version, which names the template's catalogs: the sandbox's first
-    # model gives it its own (view_rebuild.settle).
+    return await _carry_records(org_id, builds)
+
+
+async def _fresh_builds(template_org: str, mv_ids: list[str]) -> list[dict]:
+    """The template's records of those of ``mv_ids`` it holds as built (``mv_build_state``)."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import mv_build_state
+
+    if not mv_ids:
+        return []
+    async with _state_db(template_org).acquire() as conn:
+        return [
+            dict(r._mapping)
+            for r in (
+                await conn.execute_core(
+                    select(mv_build_state).where(
+                        mv_build_state.c.mv_id.in_(sorted(mv_ids)),
+                        mv_build_state.c.status == "fresh",
+                    )
+                )
+            ).fetchall()
+        ]
+
+
+async def _carry_records(org_id: str, builds: list[dict]) -> list[dict]:
+    """The template's build records ``builds`` into sandbox ``org_id``'s record, as it now holds
+    them. No claim on a build travels (the template's writer and lease). Nor does its definition's
+    version, which names the template's catalogs: the sandbox's first model gives it its own
+    (view_rebuild.settle)."""
+    from sqlalchemy import delete, insert
+
+    from provisa.core.schema_org import mv_build_state
+
+    if not builds:
+        return []
     carried = [
         {**b, "writer": None, "lease_until": None, "materialized_definition_version": None}
         for b in builds

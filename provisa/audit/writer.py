@@ -90,8 +90,15 @@ request_records: contextvars.ContextVar["list[AuditRecord] | None"] = contextvar
 
 # Records the queue holds before an enqueue has to wait.
 QUEUE_CAPACITY = 10_000
-# Records one INSERT carries.
-BATCH_SIZE = 500
+# Records one INSERT carries. A batch costs the writer a read of its environment row and one
+# INSERT, and under load each of their round trips waits for the GIL the request threads hold: a
+# batch took 164 ms of wall time against 9 ms of the writer's CPU (the competitor rerun's observed
+# stage, reproduced 2026-12-18). At 500 records a batch that capped the writer near 2,900 records
+# a second, and a 64-client step left a worker 8,128 records behind for the next step to pay for.
+# Half the queue a batch: a full queue lands in two batches, so a backlog is taken in a few round
+# trips and the writer keeps up (REQ-2403, REQ-2404). The batch window still closes after
+# ``BATCH_INTERVAL_S``, so a writer that keeps up writes small batches.
+BATCH_SIZE = 5_000
 # How long the writer gathers a batch after its first record arrives: the longest a record waits
 # in memory while the writer is keeping up.
 BATCH_INTERVAL_S = 0.05
