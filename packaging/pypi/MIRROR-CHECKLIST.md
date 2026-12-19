@@ -15,11 +15,11 @@ therefore have **platform-specific** wheels (not pure-Python `-any`).
   the platforms your operators run).
 - **Lockfile:** [`requirements-embedded.lock`](requirements-embedded.lock) is
   the hash-pinned resolution of `provisa[embedded]` (base deps + the embedded
-  extra) for Python 3.12. Regenerate with:
+  extra) for Python 3.12, at uv.lock's versions: the set CI tests and the installers ship.
+  Regenerate it after any dependency change and `uv lock` with:
 
   ```bash
-  uv pip compile pyproject.toml --extra embedded --python-version 3.12 \
-      --universal --generate-hashes -o packaging/pypi/requirements-embedded.lock
+  .venv/bin/python scripts/relock_embedded_mirror.py
   ```
 
 - **torch:** the embedded extra includes the vector extra (sentence-transformers, which the default
@@ -30,8 +30,9 @@ therefore have **platform-specific** wheels (not pure-Python `-any`).
 - **provisa-notebook:** provisa depends on `provisa-notebook` at its own version (the
   Data Science area's in-browser Python, REQ-2071). It is published to PyPI with each
   release and is a single pure-Python wheel (`-py3-none-any`, about 57 MB); seed the
-  one matching the provisa version you mirror. The lock above resolves it from this
-  repository, so `pip download` of the lock does not fetch it:
+  one matching the provisa version you mirror. It is built from this repository, so the
+  lock above leaves it out (a hash-pinned lock holds no local path) and `pip download` of
+  the lock does not fetch it:
 
   ```bash
   pip download --no-deps "provisa-notebook==<provisa version>" -d ./mirror-seed
@@ -50,16 +51,20 @@ therefore have **platform-specific** wheels (not pure-Python `-any`).
 
 ## One-pass mirror seed
 
-Download every wheel named in the lock, for each target platform, then upload
-to the private mirror:
+Download every file named in the lock, for each target platform, then upload
+to the private mirror. Run it on a host of the target OS: pip evaluates the lock's
+environment markers (CPU torch on Linux, for one) for the host it runs on, whatever
+`--platform` says. A wheel tagged for an older glibc serves a newer one, so name each
+manylinux tag up to the target's. hexdump and pure-sasl publish only an sdist.
 
 ```bash
-# Run once per (platform, cp312) target you support.
-pip download --require-hashes -r packaging/pypi/requirements-embedded.lock \
+# Run once per (platform, cp312) target you support; this is linux x86_64 (glibc 2.28).
+platforms=(); for i in $(seq 28 -1 17); do platforms+=(--platform "manylinux_2_${i}_x86_64"); done
+pip download --require-hashes --no-deps -r packaging/pypi/requirements-embedded.lock \
     --extra-index-url https://download.pytorch.org/whl/cpu \
-    --python-version 3.12 --only-binary=:all: \
-    --platform manylinux_2_28_x86_64 -d ./mirror-seed
-# → upload ./mirror-seed/*.whl to Artifactory/Nexus, then verify install:
+    --python-version 3.12 --only-binary=:all: --no-binary hexdump,pure-sasl \
+    "${platforms[@]}" --platform manylinux2014_x86_64 -d ./mirror-seed
+# → upload ./mirror-seed/* to Artifactory/Nexus, then verify install:
 pip install --require-hashes --no-index --find-links ./mirror-seed \
     'provisa[embedded]'
 ```
