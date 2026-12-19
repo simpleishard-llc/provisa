@@ -17068,7 +17068,7 @@ ADMIN NAVIGATES DOWN A LEFT-HAND RAIL, NOT ACROSS A TOP BAR. Every other section
 
 **Use case:** An administrator sees all two dozen admin surfaces at once down the left edge instead of a crowded top bar, and knows from the layout alone that they are in the part of the product that changes the deployment.
 
-**Code:** `provisa-ui/src/components/AdminRail.tsx`, `provisa-ui/src/components/NavBar.tsx`, `provisa-ui/src/components/navGroups.ts`, `provisa-ui/src/App.tsx`, `provisa-ui/src/App.css`
+**Code:** `provisa-ui/src/components/SectionNav.tsx`, `provisa-ui/src/components/NavBar.tsx`, `provisa-ui/src/components/navGroups.ts`, `provisa-ui/src/App.tsx`, `provisa-ui/src/App.css`
 
 **Tests:** `provisa-ui/src/__tests__/AdminRail.test.tsx`
 
@@ -27398,13 +27398,13 @@ Maintainer 2026-11-25, phase 2 of serving a Spark cluster's objects. Row changes
 
 ### REQ-2275 · Source Connectors {#REQ-2275}
 
-**Status:** ✓ accepted · **Priority:** SHOULD · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
 Maintainer 2026-11-25, phase 3 of serving a Spark cluster's objects. The cluster's procedures (CALL, Spark 4 and Iceberg's system procedures such as rewrite_data_files, expire_snapshots and rollback_to_snapshot) and Delta's maintenance statements (OPTIMIZE, VACUUM, RESTORE) are offered as commands, found from the catalog with their typed parameters, governed by role like any command, and run on the cluster as the caller. No script is written for them.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_spark_commands.py`, `tests/integration/test_spark_commands_e2e.py`, `tests/unit/test_demo_spark.py`, `provisa-ui/src/__tests__/CommandFormFields.test.tsx`
 
 ### REQ-2276 · Source Connectors {#REQ-2276}
 
@@ -28144,13 +28144,13 @@ Split 2026-11-27 from [REQ-2179](#REQ-2179) (Find terms in a document) after ver
 
 ### REQ-2340 · Data Catalog Integration {#REQ-2340}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
 Split 2026-11-27 from [REQ-2180](#REQ-2180) (Data product access: offers, bids, hooks, suggestions) after verification. These are the rules of [REQ-2180](#REQ-2180) not yet delivered, and [REQ-2180](#REQ-2180)'s text governs their detail. A role request proposes a role and goes through the request hooks; with no external identity provider an accepted decision creates and assigns the role. One form sends a role request and column requests, each column request held until the role is accepted. A column access request is routed to the domain's data steward. A suggestion's outcome is recorded (the steward builds, adds or declines with a reason) and the suggester sees it. The owner sees a role's breadth and can decline as role too broad, with a prefilled role request. (Amended 2026-12-12, WHAT A REQUEST CREATES AND WHO MAY DECIDE:) A requested role has no parent, holds only the usage right and reaches all domains; it reads nothing until a column is granted to it, and later grants accumulate on it. A column request for a domain with no named data steward is refused, naming the domain. Recording a suggestion as built or added names an existing product, and needs the data_product_rw right unless that product already holds the suggested tables. A signed hook decision that names the anonymous caller is refused.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_access_requests.py`, `tests/unit/test_product_suggestions.py`, `provisa-ui/src/__tests__/RequestsPage.test.tsx`, `provisa-ui/src/pages/tables/__tests__/accessAndOutcome.test.tsx`
 
 ## 3. Source Registration & Data Modeling
 
@@ -29034,10 +29034,10 @@ Maintainer 2026-12-18 (after the 518 cloud deploy failed four times patching the
 
 ### REQ-2422 · Infrastructure {#REQ-2422}
 
-**Status:** 💡 proposed · **Priority:** MUST · **Type:** infrastructure
+**Status:** ✅ complete · **Priority:** MUST · **Type:** infrastructure
 
 Maintainer 2026-12-18. A feature branch is deleted once its work is on main, by automation, never by instructions to a person or agent. A workflow (reap-landed-branches.yml) runs on every push to main, hourly and on dispatch, and deletes each remote branch whose tip is on main, whose every patch is on main, or whose merge into main changes nothing. It never deletes main, release/*, nightly/*, merge/hourly-*, keep/*, train/*, review/*, bench/* or wip/* branches, or a branch whose tip is under six hours old.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_reap_landed_branches.py`
