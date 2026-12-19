@@ -12,6 +12,7 @@
 
 import { useTranslation } from "react-i18next";
 import { Text } from "@mantine/core";
+import { shortcutLabel } from "../shortcut/shortcuts";
 
 export function GraphStreamEmpty({ sparql }: { sparql: boolean }) {
   const { t } = useTranslation();
@@ -24,7 +25,7 @@ export function GraphStreamEmpty({ sparql }: { sparql: boolean }) {
         {t(sparql ? "graphPage.emptyStateHintSparql" : "graphPage.emptyStateHint")}
       </Text>
       <Text component="div" className="graph-stream-hint">
-        {t("graphPage.emptyStateShortcut")}
+        {t("graphPage.emptyStateShortcut", { keys: shortcutLabel("run") })}
       </Text>
     </div>
   );

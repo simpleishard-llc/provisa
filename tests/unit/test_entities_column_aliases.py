@@ -109,7 +109,7 @@ def test_the_scanners_vocabulary_holds_an_entitys_column_aliases(monkeypatch):
     async def entity_sources(conn):
         return [{"entity": "party", "domain_id": "crm"}, {"entity": "party", "domain_id": "ap"}]
 
-    async def hub_rows(state, name, term_id):
+    async def hub_rows(state, name):
         return (), ()
 
     asked: list[tuple] = []

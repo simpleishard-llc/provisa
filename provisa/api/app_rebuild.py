@@ -65,8 +65,24 @@ def compile_registry_mvs_to_physical(mv_registry, ctx) -> None:
     The lowering is idempotent on an already-physical plan.
     """
     for mv in mv_registry.all():
-        if mv.sql:
+        # REQ-2281: an entity view's definition names its inputs and is never run: its build is
+        # the entity build (``entities.views``), so it stays as defined.
+        if mv.sql and mv.entity_view is None:
             lower_mv_to_physical(mv, ctx)
+
+
+def _stored_target(state: Any, row: dict) -> tuple[str, str, str]:
+    """Where the registered view ``row``'s build stores it: the store the active engine
+    materializes into, under the view's one stored name (``view_table_name``); an entity view
+    (REQ-2281, amended 2026-12-01) where the entity build writes it (``views.stored_target``)."""
+    from provisa.entities.served import view_of
+    from provisa.entities.views import stored_target
+
+    entity = view_of(row)
+    if entity is not None:
+        return stored_target(state, entity)
+    catalog, schema = state.federation_engine.materialize_store_target(state.active_org_id)
+    return catalog, schema, view_table_name(row["schema_name"], row["table_name"])
 
 
 def lower_mv_to_physical(mv, ctx) -> None:
@@ -167,6 +183,7 @@ async def _register_user_views_in_state(
         # REQ-2282: the stored views a domain owns (its library documents and sections): read from
         # their stored tables, their definitions judged for no reader.
         _owned_reads: set[str] = set()
+        from provisa.entities.served import view_of as _entity_view_of
         from provisa.reference_library.domain_tables import owned_kind
 
         # The view map and the bitemporal reads are built aside too, from copies, and published in
@@ -185,6 +202,8 @@ async def _register_user_views_in_state(
                         _registered_tables_t.c.domain_id,  # REQ-2282: an owned library view
                         _registered_tables_t.c.schema_name,
                         _registered_tables_t.c.table_name,
+                        # REQ-2281: an entity view's hub and values are named by their alias.
+                        _registered_tables_t.c.alias,
                         _registered_tables_t.c.view_sql,
                         _registered_tables_t.c.materialize,
                         _registered_tables_t.c.mv_refresh_interval,
@@ -295,24 +314,24 @@ async def _register_user_views_in_state(
                 # REQ-2282: a domain's library documents and sections are read from their stored
                 # tables alone, as tables the domain owns (mv.view_read: owned views).
                 owned_kind(_vr) is not None
+                # REQ-2281: an entity view's rows are its build's, in its stored table alone.
+                or _entity_view_of(_vr) is not None
             ):
                 # REQ-2131, REQ-2249: its outputs exist only in its stored table, so that is what
                 # it reads.
                 from provisa.mv.models import stored_table_ref
 
-                _tgt_cat, _tgt_schema = state.federation_engine.materialize_store_target(
-                    state.active_org_id
-                )
+                _tgt_cat, _tgt_schema, _tgt_table = _stored_target(state, _vr)
                 _stored = stored_table_ref(
                     _tgt_cat,
                     _tgt_schema,
-                    view_table_name(_vr["schema_name"], _vr["table_name"]),
+                    _tgt_table,
                     catalog_qualified=state.federation_engine.engine.catalog_qualified,
                 )
                 _vr["materialize"] = True  # landed, declared or not
                 _view_map[_key] = f"SELECT * FROM {_stored}"
                 _stored_reads.add(_key)
-                if owned_kind(_vr) is not None:
+                if owned_kind(_vr) is not None or _entity_view_of(_vr) is not None:
                     _owned_reads.add(_key)
             else:
                 _view_map[_key] = _semantic_sql
@@ -334,13 +353,13 @@ async def _register_user_views_in_state(
                     from provisa.reference_library.domain_tables import REFRESH_SIGNAL
 
                     _fresh = REFRESH_SIGNAL
+                _entity = _entity_view_of(_vr)
+                _entity_key = None if _entity is None else (_entity.kind, _entity.key)
                 _existing = state.mv_registry.get(_mv_id)
                 if _existing is None:
                     # Target the store the ACTIVE engine materializes into (DuckDB attaches its store
                     # as ``mat_store``, not ``postgresql``), matching _sync_view_mv.
-                    _tgt_cat, _tgt_schema = state.federation_engine.materialize_store_target(
-                        state.active_org_id
-                    )
+                    _tgt_cat, _tgt_schema, _tgt_table = _stored_target(state, _vr)
                     # A saved view coming back into memory, not a save: registered as it is.
                     # If an input has since stopped being readable (a table switched to
                     # row-level replication) its refresh fails with that reason, shown as the
@@ -355,7 +374,7 @@ async def _register_user_views_in_state(
                             target_catalog_qualified=(
                                 state.federation_engine.engine.catalog_qualified
                             ),
-                            target_table=view_table_name(_vr["schema_name"], _vr["table_name"]),
+                            target_table=_tgt_table,
                             refresh_interval=int(_vr.get("mv_refresh_interval") or _mv_default_ttl),
                             # REQ-1921: a withdrawn view's build is kept, unscheduled.
                             enabled=not _vr["withdrawn"],
@@ -364,6 +383,7 @@ async def _register_user_views_in_state(
                             region=_vr.get("region"),  # REQ-1921
                             view_schema=_vr["schema_name"],
                             view_table=_vr["table_name"],  # REQ-1918: the view it builds
+                            entity_view=_entity_key,  # REQ-2281
                             read_tables=read_table_names(_semantic_sql, state.tracked_functions),
                             expose_in_sdl=False,
                             status=MVStatus.STALE,
@@ -406,7 +426,9 @@ async def _register_user_views_in_state(
                             _existing.status = MVStatus.STALE
                     _existing.semantic_sql = _semantic_sql  # REQ-1921/1922
                     _existing.sql = _semantic_sql
-                    lower_mv_to_physical(_existing, state.view_context)
+                    _existing.entity_view = _entity_key  # REQ-2281
+                    if _entity_key is None:
+                        lower_mv_to_physical(_existing, state.view_context)
                     _existing.enabled = not _vr["withdrawn"]  # REQ-1921
                     _existing.region = _vr.get("region")  # REQ-1921
                     _existing.read_tables = read_table_names(_semantic_sql, state.tracked_functions)

@@ -194,6 +194,8 @@ def state(databases) -> Any:
     )
     return SimpleNamespace(
         model_db=_Pool(),
+        # The build's registered tables: no entity view (REQ-2281, amended 2026-12-01) among them.
+        tables=[],
         contexts={"analyst": context},
         schemas={"analyst": object(), "outsider": object()},
         tracked_functions={"provisa.search_text": fn},

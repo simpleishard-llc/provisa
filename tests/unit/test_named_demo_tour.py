@@ -199,6 +199,10 @@ def declared_entities(config: dict) -> dict[str, "EntityBlockConfig"]:
     }
 
 
+#: The first id the demo's entity views are registered under in this test's build.
+_ENTITY_VIEW_IDS = 900_000
+
+
 def entity_schema_rows(
     config: dict,
     rows: list[dict],
@@ -207,7 +211,7 @@ def entity_schema_rows(
     role_ids: list[str],
 ) -> tuple[list[dict], list[dict], dict[int, list]]:
     """REQ-2281 HUB AND LINKS: what the schema build adds for the demo's declared entities once
-    each is built (``provisa.entities.served.build_rows``): each entity's hub and values tables in
+    each is registered (``provisa.entities.views.sync``): each entity's hub and values tables in
     the Entities domain, each grounded domain's link table, and the relationships the groundings
     generate (each grounded table to its hub through its domain's link table, each values table to
     its hub). ``rows`` are the build's table rows, by id, a grounding naming one by its alias or
@@ -254,29 +258,29 @@ def entity_schema_rows(
                 }
             )
         sources += _identity_sources(config, name, sources, by_name, types, kinds_of[name])
-    # A term's id stands for it in its hub's and values table's ids; any distinct ids serve.
     term_ids = _term_ids(config)
     entities = [{"name": name, "term_id": term_ids[name]} for name in declared]
     naming_rules = config.get("naming", {}).get("rules", [])
-    tables, rels = served.build_rows(
-        entities,
-        sources,
-        registered=relationships,
-        naming_rules=naming_rules,
-        role_ids=role_ids,
-        built=lambda _table: True,
+    declarations = entity_edge_declarations(config, rows, relationships, sources, term_ids)
+    # REQ-2281 (amended 2026-12-01): each entity's hub and values table, each grounded domain's
+    # link table and each stating domain's edge table is a registered view of the build's
+    # tables (``entities.views.sync``); any distinct ids serve.
+    from tests.unit._entity_view_rows import view_row
+
+    views = [
+        v for e in entities for v in (served.hub_table(e["name"]), served.values_table(e["name"]))
+    ]
+    views += [served.link_table(d) for d in sorted({c["domain_id"] for c in sources})]
+    views += [served.edge_table(d) for d in sorted({d["domain_id"] for d in declarations})]
+    tables = [view_row(v, _ENTITY_VIEW_IDS + i, role_ids) for i, v in enumerate(views)]
+    ids = served.served_ids(tables)
+    rels = served.relationships(
+        entities, sources, registered=relationships, naming_rules=naming_rules, ids=ids
     )
-    # REQ-2281 rule 3: each domain's edge table, and the relationship between hubs each type it
-    # states yields (``_entity_tables.entity_rows``: ``served.edge_build_rows`` over
-    # ``edge_derivation.stating_relationships``).
-    edge_tables, edge_rels = served.edge_build_rows(
-        entities,
-        entity_edge_declarations(config, rows, relationships, sources, term_ids),
-        naming_rules=naming_rules,
-        role_ids=role_ids,
-        built=lambda _table: True,
-    )
-    tables, rels = [*tables, *edge_tables], [*rels, *edge_rels]
+    # REQ-2281 rule 3: the relationship between hubs each type a domain's edge table states
+    # yields (``_entity_tables.entity_relationships``: ``served.edge_relationships`` over
+    # ``mention_edges.stating``).
+    rels += served.edge_relationships(entities, declarations, naming_rules=naming_rules, ids=ids)
     # Written by the entity refresh alone: none takes a write (the build gives the derived
     # source's tables none), as every table here is read.
     tables = [
@@ -1574,10 +1578,13 @@ def test_a_demo_s_entities_are_served_as_their_hub_values_and_link_tables():
         "support.support_entity_links",
     } <= _relations(config)
     paths, methods, label_map = _surface(config)
+    from provisa.entities import served
+
+    # REQ-2281 (amended 2026-12-01): each a registered view, under its stored name.
     assert {
-        ("entities", "customer"),
-        ("entities", "customer__values"),
-        ("crm", "entity_links"),
+        ("entities", served.hub_table("customer").table_name),
+        ("entities", served.values_table("customer").table_name),
+        ("crm", served.link_table("crm").table_name),
     } <= (paths)
     assert {"QueryECustomer", "QueryECustomerValues", "QueryCCrmEntityLinks"} <= methods
     labels = {nm.label for nm in label_map.nodes.values()}
@@ -1689,7 +1696,7 @@ def parented(tmp_path):
 
 def test_a_step_walks_or_reads_the_entity_graph_s_edges(parented):
     """REQ-2281: the edges a domain's relationships state under a confirmed term edge are served
-    as the server serves them (``served.edge_build_rows``): the domain's edge table is read in SQL
+    as the server serves them (``served.edge_relationships``): the domain's edge table is read in SQL
     and the term edge's alias is walked between hubs in Cypher."""
     _check_steps(
         parented,

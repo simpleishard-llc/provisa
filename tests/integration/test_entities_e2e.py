@@ -349,8 +349,10 @@ def test_an_excluded_link_is_shown_to_nobody_after_the_next_refresh(party):
             "reason": "another Bob",
         },
     )
-    _steward(party, "POST", "/admin/entities/party/refresh")
-    assert _link_rows(party, "billing") == []
+    refreshed = _steward(party, "POST", "/admin/entities/party/refresh")
+    # The refresh built the hub (its scan says when), whose links the exclusion withholds.
+    assert refreshed["scan"]["state"] == "built", refreshed
+    assert _link_rows(party, "billing") == [], refreshed
     seen = _steward(party, "GET", "/admin/entities/party/references")
     assert list(seen["references"]) == ["crm"], seen
     assert seen["hidden_count"] == 0

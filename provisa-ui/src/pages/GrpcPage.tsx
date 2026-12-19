@@ -16,7 +16,7 @@ import { useNavPayload } from "../hooks/useNavPayload";
 import { useScreenInputs } from "../mcp/screenState";
 import { useTranslation } from "react-i18next";
 import { GrpcCodeView } from "./grpc/GrpcCodeView";
-import { Badge, Button, Checkbox, Group, Tabs, Text } from "@mantine/core";
+import { Badge, Checkbox, Group, Tabs, Text } from "@mantine/core";
 import { DataMultiSelect as MultiSelect, Select } from "../components/Select";
 import { useAuth } from "../context/AuthContext";
 import { useDomainFilter } from "../context/DomainFilterContext";
@@ -25,6 +25,7 @@ import { ExploreMain, ExploreShell, ExploreSide } from "../components/explore/Ex
 import { ResultPanel } from "../components/explore/ResultPanel";
 import { requestFailed, serverMessage, type ServerMessageShape } from "../i18n/serverMessage";
 import { Tip } from "../components/Tip";
+import { ShortcutButton } from "../components/shortcut/ShortcutButton";
 import { CancelButton } from "../components/form/CancelButton";
 
 type OperationType = "query" | "mutation" | "command";
@@ -762,14 +763,15 @@ export function GrpcPage() {
             {running ? (
               <CancelButton onClick={handleRun} disabled testId="grpc-send-btn" />
             ) : (
-              <Button
+              <ShortcutButton
+                shortcut="run"
                 size="xs"
                 data-testid="grpc-send-btn"
                 onClick={handleRun}
                 disabled={!selectedMethod || !roleId || !!protoError || funcsRequired}
               >
                 {t("grpcPage.send")}
-              </Button>
+              </ShortcutButton>
             )}
           </Group>
         </Group>

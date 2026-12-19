@@ -366,7 +366,9 @@ def runtime(monkeypatch):
             (9, "id"): "id",
         },
     )
-    state = SimpleNamespace(model_db=_Pool(), contexts={"analyst": ctx})
+    # The build's registered tables (``state.tables``): no entity view is registered here, so no
+    # searched column carries a link table (REQ-2281, amended 2026-12-01).
+    state = SimpleNamespace(model_db=_Pool(), contexts={"analyst": ctx}, tables=[])
     return state, store_holder, sent
 
 
@@ -395,6 +397,49 @@ class TestCallerColumns:
         )
         assert found["hits"] == [] and [n["table"] for n in found["not_searched"]] == ["reviews"]
         assert sent == []
+
+    async def test_a_column_carries_its_domains_registered_link_view_as_the_caller_reads_it(
+        self, runtime
+    ):
+        """REQ-2281 (amended 2026-12-01): the link table is the domain's registered link view,
+        found by its registration's id; a caller who reads none of it gets no link."""
+        from provisa.entities.served import (
+            DERIVED_SOURCE_ID,
+            LINKS,
+            VIEW_SCHEMA,
+            entity_view,
+        )
+        from provisa.vector.text_runtime import searchable
+
+        state, _, _ = runtime
+        link_cols = (
+            "source_table",
+            "source_column",
+            "raw_value",
+            "entity",
+            "hub_key",
+            "norm_value",
+            "score",
+        )
+        state.tables = [
+            {
+                "id": 40,
+                "source_id": DERIVED_SOURCE_ID,
+                "schema_name": VIEW_SCHEMA,
+                "table_name": entity_view(LINKS, "sales").table_name,
+                "domain_id": "sales",
+            }
+        ]
+        columns, _ = await searchable(state, "analyst")
+        assert [c.column.link for c in columns] == [None]
+
+        ctx = state.contexts["analyst"]
+        ctx.tables[4] = _meta(40, "entity_links")
+        ctx.physical_to_sql.update({(40, c): c for c in link_cols})
+        columns, _ = await searchable(state, "analyst")
+        link = columns[0].column.link
+        assert link is not None
+        assert link.ref == exp.table_("entity_links", db="sales", quoted=True)
 
 
 class TestWildcardSelection:

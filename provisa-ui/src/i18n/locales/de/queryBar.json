@@ -2,7 +2,7 @@
   "queryBar": {
     "autoImputeOn": "Automatisches Ableiten von Beziehungen ist aktiv. Zum Deaktivieren klicken.",
     "autoImputeOff": "Beziehungen zwischen sichtbaren Knoten automatisch ableiten",
-    "run": "Abfrage ausführen (⌘↵)",
+    "run": "Abfrage ausführen ({{keys}})",
     "clear": "Abfrage löschen",
     "placeholderCypher": "Wählen Sie ein Label in der Seitenleiste oder geben Sie eine Cypher-Abfrage ein",
     "placeholderSparql": "Wählen Sie eine Klasse in der Seitenleiste oder geben Sie eine SPARQL-Abfrage ein"

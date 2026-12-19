@@ -98,6 +98,9 @@ class _SystemStore:
 
         return exp.table_(table_name, db=schema_name, quoted=True)
 
+    def node(self, table):
+        return self.table(table.schema_name, table.table_name)
+
     async def read(self, statement) -> list[tuple]:
         sql = statement.sql(dialect="postgres")
         self.reads.append(sql)
@@ -106,6 +109,15 @@ class _SystemStore:
         if sql.startswith("SELECT COUNT(*)"):
             return [(sum(1 for r in rows if f"'{r[0]}'" in sql),)]
         return [r for r in rows if f"'{r[0]}'" in sql or f"'{r[2]}'" in sql]
+
+
+def _stored(kind: str, domain_id: str) -> str:
+    """Domain ``domain_id``'s link or edge view (REQ-2281, amended 2026-12-01: a registered view)
+    as the system store's read names its stored table."""
+    from provisa.entities.served import entity_view
+
+    view = entity_view(kind, domain_id)
+    return f'"{view.schema_name}"."{view.table_name}"'
 
 
 def _readers(allowed: frozenset[str] | None):
@@ -377,8 +389,8 @@ async def _references(allowed, disclosure: str = "count"):
     )
     system = _LinkStore(
         {
-            '"crm"."entity_links"': _CRM_LINKS,
-            '"gleif"."entity_links"': [_link_row("lei", _A1, "level1", "A1")],
+            _stored("links", "crm"): _CRM_LINKS,
+            _stored("links", "gleif"): [_link_row("lei", _A1, "level1", "A1")],
         }
     )
     reader, allowed_patch = _readers(allowed)
@@ -481,8 +493,8 @@ async def _neighbors(allowed, disclosure: str = "count", **kw):
 
     system = _SystemStore(
         {
-            '"crm"."entity_edges"': [(_X9, "PARENT_OF", _A1)],
-            '"gleif"."entity_edges"': [(_B2, "PARENT_OF", _A1), (_C3, "PARENT_OF", _B2)],
+            _stored("edges", "crm"): [(_X9, "PARENT_OF", _A1)],
+            _stored("edges", "gleif"): [(_B2, "PARENT_OF", _A1), (_C3, "PARENT_OF", _B2)],
         }
     )
     reader, allowed_patch = _readers(allowed)
@@ -551,7 +563,7 @@ async def test_entity_neighbors_puts_a_mentioned_record_under_the_entity_whose_h
         patch.object(entity_tools, "_built", return_value={"gleif"}),
         patch(
             "provisa.api._entity_tables.entity_store",
-            return_value=_SystemStore({'"gleif"."entity_edges"': [(_X9, "MENTIONS", _B2)]}),
+            return_value=_SystemStore({_stored("edges", "gleif"): [(_X9, "MENTIONS", _B2)]}),
         ),
         patch.object(entity_tools, "_governed", new=governed),
     ):
