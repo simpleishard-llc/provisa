@@ -94,12 +94,17 @@ def test_a_node_keeps_the_supervisors_address_and_the_childrens_bind_address():
 
 def test_terraform_hands_the_coordinator_the_supervisor_and_the_vm_its_bind_address():
     sandbox = _TF.read_text()
+    # Each slot's coordinator, its own slot's sandbox VM (REQ-2421, slots.tf).
     assert (
-        'export PROVISA_SANDBOX_SUPERVISOR_URL="https://${var.sandbox_internal_ip}:8000"' in sandbox
+        'export PROVISA_SANDBOX_SUPERVISOR_URL="https://${google_compute_address.sandbox_internal[k].address}:8000"'
+        in sandbox
     )
     assert "PROVISA_SANDBOX_API_URL" not in sandbox
     vm = sandbox[sandbox.index('resource "google_compute_instance" "sandbox"') :]
-    assert 'export PROVISA_SANDBOX_BIND_IP="${var.sandbox_internal_ip}"' in vm
+    assert (
+        'export PROVISA_SANDBOX_BIND_IP="${google_compute_address.sandbox_internal[each.key].address}"'
+        in vm
+    )
 
 
 def _run(tmp_path: Path, own_vm: bool) -> tuple[subprocess.CompletedProcess, str]:

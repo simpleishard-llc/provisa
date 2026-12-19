@@ -134,7 +134,11 @@ def test_only_the_restart_restarts_the_stack():
         for name in set(_functions())
         if re.search(r"^[^#\n]*(systemctl|docker) restart", _function(name), re.M)
     }
-    assert restarting == {"restart"}, restarting
+    # REQ-2421: a release's configure recreates the new node's own fresh stack once, as
+    # deploy-cloud-release.sh recreate_stack does; no hot-patch arm calls it.
+    assert restarting == {"restart", "release_configure"}, restarting
+    for arm in ("ui", "api", "cfg", "all", "reset", "patch"):
+        assert "release_configure" not in _arm(arm), arm
     for name in (*_COMPOSE[:-1], "push_commerce_env"):
         assert "request_recreate" in _function(name), name
     assert "request_recreate check_overlay_mount" in _function("push_overlay")

@@ -77,7 +77,8 @@ def test_the_assertion_runs_after_the_restart_in_both_deploy_scripts():
     arms = [
         line
         for line in (scripts / "deploy-cloud.sh").read_text().splitlines()
-        if "verify_commerce" in line
+        # The arms: each runs its steps as one ;-separated line.
+        if "; verify_commerce" in line
     ]
     assert len(arms) >= 4
     for arm in arms:
