@@ -540,7 +540,8 @@ export interface ListRowProps extends Omit<
 /**
  * A row's actions: its last cell, pinned at the visible end of the row, so a list wider than its
  * room scrolls under them and they are never cut (App.css .list-actions). Its column's header is
- * `ListActionsHead`.
+ * `ListActionsHead`. REQ-2277 rule 13: it holds the row's one overflow menu and is drawn only by
+ * `RowMenu` (rowMenuGuard.test.ts).
  */
 export function ListActions({ children }: { children: ReactNode }) {
   return <Table.Td className="list-actions">{children}</Table.Td>;
