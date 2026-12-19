@@ -166,3 +166,73 @@ def test_the_advice_of_a_refusal_under_a_quoted_alias_is_a_name_the_rule_can_wri
         apply_governance(sql, _orders_gov(rule), session_vars={})
     fixed = rule.replace(f"{misspelt} = 10", f"{_advised(str(refused.value))} = 10")
     apply_governance(sql, _orders_gov(fixed), session_vars={})
+
+
+# -- a governed DELETE that reads a second relation, through the real pipeline (REQ-039) ---------
+
+import provisa.api.app as app_mod  # noqa: E402
+from provisa.compiler.naming import apply_sql_name  # noqa: E402
+from provisa.compiler.sql_rewrite import lowered_to_physical  # noqa: E402
+from provisa.pgwire import _pipeline  # noqa: E402
+
+_CAMEL = {"orders": [("id", "integer"), ("custId", "integer")], "cells": [("id", "integer"), ("fare", "integer")]}  # fmt: skip
+#: The importer's relationship rule on ``orders`` (as in test_rule_names_review_10): order 1 (its
+#: cell's fare is 10) alone.
+_CAMEL_RULE = (
+    'EXISTS (SELECT 1 FROM "s"."cells" AS _r1 WHERE _r1."id" = orders."custId" AND _r1."fare" = 10)'
+)
+_CAMEL_DUCKDB = """
+CREATE SCHEMA s;
+CREATE TABLE s.orders(id INT, "custId" INT);
+INSERT INTO s.orders VALUES (1, 1), (2, 2);
+CREATE TABLE s.cells(id INT, fare INT);
+INSERT INTO s.cells VALUES (1, 10), (2, 99);
+"""
+
+
+def _camel_state():
+    """The served state of ``orders`` and ``cells``, the role granted DELETE on ``orders``; each
+    column published under the SQL convention's name, as ``compiler.context`` publishes it
+    (``custId`` as ``cust_id``)."""
+    state = source._served(_CAMEL_RULE, None)
+    state.roles["analyst"]["capabilities"].append("write")
+    orders = next(t for t in state.tables if t["table_name"] == "orders")
+    orders |= {"write_ops": ["delete"], "write_returns_rows": False, "write_refused_forms": []}
+    orders["columns"][0]["is_primary_key"] = True
+    orders["write_grants"] = [
+        {"role": "analyst", "operation": "delete", "columns": [], "presets": []}
+    ]
+    ctx = state.contexts["analyst"]
+    ctx.pk_columns = {1: ["id"]}
+    for table_id, columns in enumerate(_CAMEL.values(), 1):
+        for column, _type in columns:
+            ctx.physical_to_sql[(table_id, column)] = apply_sql_name(column)
+            if apply_sql_name(column) != column:
+                ctx.exposed_to_physical[(table_id, apply_sql_name(column))] = column
+    return state
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DELETE FROM s.orders WHERE id IN (SELECT c.id FROM s.cells c)",
+        "DELETE FROM s.orders USING s.cells AS c WHERE c.id = orders.id",
+        'DELETE FROM s.orders USING s.cells AS "C" WHERE "C".id = orders.id',
+    ],
+)
+async def test_a_delete_that_reads_a_second_relation_deletes_only_the_rows_the_rule_keeps(
+    monkeypatch, sql
+):
+    """Review 12 saw these fail on DuckDB with ``_provisa_source`` having no ``cust_id``: its
+    harness skipped the lowering of published column names. Through the pipeline -- governed,
+    then lowered to physical names -- the rule bounds the DELETE: order 1 alone goes."""
+    monkeypatch.setattr(source, "_REGISTERED", _CAMEL)
+    monkeypatch.setattr(app_mod, "state", _camel_state(), raising=False)
+    governed = await _pipeline.govern_statement(sql, "analyst")
+    written = source._written(lowered_to_physical(governed.tree.copy(), governed.ctx), "duckdb")
+    with duckdb.connect() as con:
+        con.execute(_CAMEL_DUCKDB)
+        con.execute(written)
+        kept = con.execute("SELECT id FROM s.orders ORDER BY id").fetchall()
+    assert kept == [(2,)], written
