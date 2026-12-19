@@ -16,7 +16,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
-import { ShortcutButton } from "../ShortcutButton";
+import { ShortcutActionIcon, ShortcutButton } from "../ShortcutButton";
 import { shortcutAriaKeys, shortcutLabel } from "../shortcuts";
 
 function pressRun(target: Window | Element = window) {
@@ -43,6 +43,13 @@ describe("the shortcut registry", () => {
     expect(shortcutLabel("run", false)).toBe("Ctrl+Enter");
     expect(shortcutAriaKeys("run", true)).toBe("Meta+Enter");
     expect(shortcutAriaKeys("run", false)).toBe("Control+Enter");
+  });
+
+  it("names the detail panel's keys by OS (REQ-2277 rule 11)", () => {
+    expect(shortcutLabel("panel", true)).toBe("⌘\\");
+    expect(shortcutLabel("panel", false)).toBe("Ctrl+\\");
+    expect(shortcutAriaKeys("panel", true)).toBe("Meta+\\");
+    expect(shortcutAriaKeys("panel", false)).toBe("Control+\\");
   });
 });
 
@@ -89,6 +96,46 @@ describe("a shortcut button", () => {
     const run = vi.fn();
     button(run);
     fireEvent.keyDown(window, { key: "Enter" });
+    expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe("a shortcut icon button", () => {
+  function icon(onClick: () => void, disabled = false) {
+    render(
+      <MantineProvider>
+        <ShortcutActionIcon
+          shortcut="panel"
+          label="Hide the panel"
+          onClick={onClick}
+          disabled={disabled}
+          data-testid="i"
+        >
+          <span>x</span>
+        </ShortcutActionIcon>
+      </MantineProvider>,
+    );
+  }
+  const pressPanel = () => fireEvent.keyDown(window, { key: "\\", ctrlKey: true });
+
+  it("is named by its label and says its keys to assistive technology", () => {
+    icon(vi.fn());
+    const i = screen.getByTestId("i");
+    expect(i).toHaveAccessibleName("Hide the panel");
+    expect(i).toHaveAttribute("aria-keyshortcuts", "Control+\\");
+  });
+
+  it("is pressed by its shortcut", () => {
+    const run = vi.fn();
+    icon(run);
+    pressPanel();
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not pressed by its shortcut while disabled", () => {
+    const run = vi.fn();
+    icon(run, true);
+    pressPanel();
     expect(run).not.toHaveBeenCalled();
   });
 });

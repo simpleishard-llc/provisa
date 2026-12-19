@@ -1,0 +1,22 @@
+{
+  "commandPalette": {
+    "placeholder": "מעבר לדף או לאובייקט, או הרצת פקודה",
+    "pages": "דפים",
+    "commands": "פקודות בדף זה",
+    "objects": "אובייקטים",
+    "searching": "מחפש שמות…",
+    "failed": "חיפוש השמות נכשל: {{message}}",
+    "nothing": "אין התאמות. נסו חלק משם.",
+    "kind": {
+      "source": "מקור",
+      "table": "טבלה",
+      "view": "תצוגה",
+      "term": "מונח",
+      "metric": "מדד",
+      "product": "מוצר נתונים",
+      "document": "מסמך",
+      "role": "תפקיד",
+      "tag": "תגית"
+    }
+  }
+}

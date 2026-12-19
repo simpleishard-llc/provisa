@@ -48191,7 +48191,7 @@
     with the attributes the model actually carries (provisaUri, governance document, modeling role), and
     publishes entities under them. Typedefs are registered idempotently before entities, exactly like
     classification defs. Atlan caveat: its layered type system gives custom types reduced native UI treatment,
-    so the Atlan adapter may keep the mapped built-in types while plain Apache Atlas gets the native ones. That is a per-provider mapping decision, not a shared constraint.'
+    so the Atlan adapter may keep the mapped built-in types while plain Apache Atlas gets the native ones. That is a per-provider mapping decision, not a shared constraint. (Amended 2026-12-19, maintainer, A METRIC GROUNDS ITS TERM:) A term that a metric names as the term it measures (REQ-2243) is grounded through that metric when the metric''s expression reads at least one registered table that resolves (the reference extraction the metrics block uses, metric_reference_tables); the metric''s inputs are the path to data. A retired or unresolvable metric grounds nothing, and removing the metric''s term, or the metric, withdraws that grounding like any other edge. The admission rule (live_term_ids) counts it, the term panel names the metric as the grounding, and grounding drift and Context Health count it like a column binding. Like a command (REQ-2178), a metric that reads no resolvable table does not ground.'
   use_case: Catalog readers see what a source actually is (API, GraphQL, warehouse) instead of every source
     masquerading as an RDBMS; Provisa attributes become typed fields of their own that Atlas can search and facet on, rather than opaque strings on borrowed types.
   relates_to:
@@ -56559,7 +56559,7 @@
     to a permission error. The rail scrolls on its own when it is taller than the viewport, so the page
     content is never pushed off-screen by the length of the menu, and the entry for the surface being
     viewed is marked current. Being visually different is the point as much as the fit: Admin is where
-    the deployment is changed, and it should not look like the page a query is written on. (Amended 2026-12-14, EVERY SECTION HAS THE LEFT LIST:) Maintainer 2026-12-14; supersedes the statement that the other sections read as a row across the top. Admin keeps its left list and every other section now has one, drawn by the same component, as REQ-2277 states.'
+    the deployment is changed, and it should not look like the page a query is written on. (Amended 2026-12-14, EVERY SECTION HAS THE LEFT LIST:) Maintainer 2026-12-14; supersedes the statement that the other sections read as a row across the top. Admin keeps its left list and every other section now has one, drawn by the same component, as REQ-2277 states. (Amended 2026-12-19, maintainer, DATA RAIL DIVIDERS:) The Data section''s rail draws a horizontal divider between Relations and Views, and between Commands and Lineage, so it reads as three groups: Sources, Tables and Relations; Views, Metrics and Commands; Lineage. The dividers are declared with the section''s pages in the shared navigation groups, not drawn by a page.'
   use_case: An administrator sees all two dozen admin surfaces at once down the left edge instead of a
     crowded top bar, and knows from the layout alone that they are in the part of the product that changes
     the deployment.
@@ -98136,7 +98136,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     uncovered in Context Health''s metrics count. On ontology export a Measure is a skos:Concept with its
     calculation method and its measures and by links as Provisa predicates (provisa:measures, provisa:by),
     never an OWL property, since OWL cannot state an aggregate. The role badge, the term editor and the
-    ontology graph show Measure as they show the other roles.'
+    ontology graph show Measure as they show the other roles. (Amended 2026-12-19, maintainer, MEASURED BY:) The link between a term and a metric is the metric''s own: a metric names the term it measures. A term''s panel shows that link in reverse under its calculation method: Measured by, each metric that names the term, linked to the metric''s panel. The term holds no metric field of its own, so the two cannot disagree; the list follows the metrics and the reader''s right to read them.'
   scenario: |
     Given a glossary term "net revenue" with a calculation method
     And a computed column grounded in that term whose formula reads a masked column
