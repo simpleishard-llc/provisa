@@ -125,5 +125,7 @@ export const COLLECTION_PARAM = "collection";
 /** Where a collection reads from, as one line. */
 export function collectionSource(c: LibraryCollection): string {
   if (c.source_kind === "github") return c.ref ? `${c.root}@${c.ref}` : c.root;
+  // REQ-2389 (amended 2026-12-18): a crawl started from a URI has no files source.
+  if (c.uri !== null) return c.uri;
   return c.root ? `${c.source_id}:${c.root}` : `${c.source_id ?? ""}`;
 }
