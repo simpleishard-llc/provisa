@@ -328,7 +328,17 @@ async def graphql_post_endpoint(raw_request: Request):  # REQ-2403
     if observed is not None:
         from provisa.api.app import state
 
-        observed.keep(raw_request, state, request, response)  # REQ-2404
+        if isinstance(response, StreamedDocument):
+            # REQ-2399, REQ-2404: an answer past the held room is sent as its cursor is read, and
+            # its fields' records and rows are known only once the body has ended: the read is
+            # kept then, when the whole answer was sent.
+            async def _keep_once_sent(sent: bool) -> None:
+                if sent:
+                    observed.keep(raw_request, state, request, response)
+
+            response.when_ended(_keep_once_sent)
+        else:
+            observed.keep(raw_request, state, request, response)  # REQ-2404
     return response
 
 
