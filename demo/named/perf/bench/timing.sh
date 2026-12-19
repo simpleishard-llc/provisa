@@ -22,6 +22,9 @@
 # "engines" is engine_bench.py: the 22 TPC-H queries and a moderate-analytics set over two
 # PostgreSQL sources read live, through Provisa on PostgreSQL as the engine and on Trino, at the
 # scale factor --scale (1 or 10; one VM a scale: --machine n2-standard-32).
+# "mixed" is mixed_analytic.py: a 1-row read at 1, 16 and 64 clients quiet and beside a fixed
+# TPC-H join load, through Provisa direct, Provisa federated (Trino), plain Trino and PostgreSQL
+# with postgres_fdw, on engine_bench.py's stack at --scale (needs --machine n2-standard-32).
 # "raw-sources" is raw_sources.py, the same on MySQL, SQL Server and Oracle as direct sources and on
 # PostgreSQL as the engine, one step a target (SQL Server's and Oracle's figures stay internal).
 # "cores" is the smoke of every core used (REQ-2396, amended 2026-12-15; cores.py): the flat timing
@@ -39,7 +42,7 @@
 #                                   [--stages 'lean observed' | features | roles | pgjson | scaling | nested |
 #                                             nested-detail | nested-scaling | nested-index | raw |
 #                                             raw-sources | cores | nested-smoke |
-#                                             engines --scale N]
+#                                             engines --scale N | mixed --scale N]
 #                                   [--product-ref SHA] [--parts 'restricted audited']
 #                                   [--targets 'pg-engine oracle'] (raw-sources: some targets)
 #                                   [--hours 4] (the Spot VM's run limit, spot-bench.sh --hours)
@@ -96,7 +99,7 @@ while [ $# -gt 0 ]; do case $1 in
   --months) MONTHS=$2; shift 2;; --product) PRODUCTS="$PRODUCTS --product $2"; shift 2;;
   *) echo "bad arg $1"; exit 2;; esac; done
 [ -n "$REF" ] || { echo "--ref SHA is required (a pushed commit)"; exit 2; }
-for stage in $STAGES; do case $stage in lean|observed|no-index|features|roles|pgjson|scaling|nested|nested-detail|nested-scaling|nested-index|raw|raw-sources|cores|nested-smoke|engines) ;; *) echo "bad stage $stage"; exit 2;; esac; done
+for stage in $STAGES; do case $stage in lean|observed|no-index|features|roles|pgjson|scaling|nested|nested-detail|nested-scaling|nested-index|raw|raw-sources|cores|nested-smoke|engines|mixed) ;; *) echo "bad stage $stage"; exit 2;; esac; done
 [ -n "$STAGES" ] || { echo "--stages names no stage"; exit 2; }
 case " $STAGES " in *" nested"*)
   [ -n "$PRODUCTS" ] || { echo "a nested stage needs one or more of --product hasura, --product postgraphile, --product apollo"; exit 2; }

@@ -432,6 +432,13 @@ class _Plan:
     # REQ-1914: the sources as the model this plan is governed by was read with them
     # (``org_runtime.SourcesRead``). None for a plan minted under no model.
     sources_read: "SourcesRead | None" = field(default_factory=_sources_read, repr=False)
+    # REQ-2404: a DIRECT read's own audit record and span attributes, opened again for another
+    # request its plan answers (``pgwire.served_plan``): the governed statement, its role and its
+    # memo are the plan's, the acting principal and the text the caller's. None: not answered
+    # again.
+    audit_again: "Callable[[], tuple[PendingAudit | None, dict[str, str] | None]] | None" = field(
+        default=None, repr=False
+    )
 
     def read_live(self) -> None:
         """The source itself answers: its rows are no replica's and no stored view's."""
@@ -3189,6 +3196,8 @@ async def _govern_anew(
 
         _role_domain_access = role["domain_access"]
         if "*" not in _role_domain_access:
+            from provisa.compiler.naming import physical_relation_name, table_id_of
+
             try:
                 # Read as validate_sql reads it: ``explode`` is no unnest (client_table_function).
                 # Each tree is read, never changed.
@@ -3205,8 +3214,18 @@ async def _govern_anew(
                         continue
                     tbl_name = tbl.name
                     tbl_db = tbl.db
-                    full_key = f"{tbl_db}.{tbl_name}" if tbl_db else tbl_name
-                    if full_key not in gov_ctx.table_map and tbl_name not in gov_ctx.table_map:
+                    if tbl.catalog and tbl_db:
+                        # REQ-1366, REQ-1921: a catalog-qualified name -- a view's body is lowered
+                        # to them -- is read by its catalog alone, as governance reads it
+                        # (naming.table_id_of): two sources' tables of one schema.table (an EU and
+                        # a US public.customers) share a name that is neither's
+                        # (stage2._domain_names_first), and only the catalog tells them apart.
+                        full_key = physical_relation_name(tbl.catalog, tbl_db, tbl_name)
+                        reached = table_id_of(tbl, gov_ctx.table_map) is not None
+                    else:
+                        full_key = f"{tbl_db}.{tbl_name}" if tbl_db else tbl_name
+                        reached = full_key in gov_ctx.table_map or tbl_name in gov_ctx.table_map
+                    if not reached:
                         from provisa.compiler.sql_validator import ValidationViolation
 
                         violations.append(
@@ -5149,7 +5168,23 @@ async def route_governed(
             cache_table_ids=_kept_by(_cache_hint, _table_ids, governed.tree, gov_ctx),
             cache_opt_in=_cache_hint.opt_in,  # REQ-544 (amended)
             cache_ttl=_cache_hint.ttl,
+            audit_again=functools.partial(
+                _audit_again, sql, role_id, _parsed_input, gov_ctx, governed.memo, governed.tree
+            ),
         )
+
+
+def _audit_again(
+    sql: str, role_id: str, parsed: Any, gov_ctx: Any, memo: dict[str, Any], governed_tree: Any
+) -> tuple[PendingAudit | None, dict[str, str] | None]:  # REQ-2404, REQ-074
+    """A new request's audit record of a governed statement, and its plan's span attributes, as
+    :func:`route_governed` opens them: under the principal bound now, from what the statement's
+    memo keeps."""
+    from provisa.api.app import state
+    from provisa.audit.pipeline import begin_audit
+
+    audit = begin_audit(sql, role_id, parsed, gov_ctx, state.model_stamp, kept=memo)
+    return audit, _kept_span_attrs(memo, governed_tree, role_id, sql, audit)
 
 
 async def _resolve_pk_bounds(

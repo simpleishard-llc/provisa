@@ -152,7 +152,11 @@ def test_the_lib_names_the_registry_the_release_and_main_publish_to():
 
 def test_a_sandbox_vm_starts_its_tiers_on_its_releases_demo_image():
     sandbox = (_TF / "sandbox.tf").read_text()
-    assert f'sandbox_demo_image         = "{_REGISTRY}:${{var.provisa_version}}"' in sandbox
+    # One per release slot, for the release it runs (REQ-2421, slots.tf).
+    assert (
+        "sandbox_demo_image         = { for k, version in local.slot_version : k => "
+        f'"{_REGISTRY}:${{version}}" }}'
+    ) in sandbox
     ext = re.search(r'sandbox_demo_image_ext\s+= "([^"]+)"', sandbox)
     assert ext is not None
     # Read before deploy-cloud.sh's overlay extension, whose image a deploy of source names.
@@ -162,14 +166,16 @@ def test_a_sandbox_vm_starts_its_tiers_on_its_releases_demo_image():
     assert Path(ext.group(1)).parent.parent == Path(overlay.group(1)).parent.parent
     # scripts/provisa reads extensions/*/docker-compose.*.yml in glob order; the later file wins.
     assert Path(ext.group(1)).parent.name < Path(overlay.group(1)).parent.name
-    install = sandbox[sandbox.index("sandbox_demo_image_install = <<-SHELL") :]
+    install = sandbox[
+        sandbox.index("sandbox_demo_image_install = { for k in keys(local.slots) : k => <<-SHELL") :
+    ]
     install = install[: install.index("  SHELL\n")]
-    assert "docker pull --quiet ${local.sandbox_demo_image}" in install
+    assert "docker pull --quiet ${local.sandbox_demo_image[k]}" in install
     for name in _TIERS:
-        assert f"  {name}:\n        image: ${{local.sandbox_demo_image}}" in install, name
+        assert f"  {name}:\n        image: ${{local.sandbox_demo_image[k]}}" in install, name
     startup = sandbox[sandbox.index('resource "google_compute_instance" "sandbox"') :]
     assert (
-        startup.index("${local.sandbox_demo_image_install}")
+        startup.index("${local.sandbox_demo_image_install[each.key]}")
         < startup.index("/opt/Provisa.AppImage")
         < startup.index("systemctl start --no-block provisa-demo-stores.service")
     )

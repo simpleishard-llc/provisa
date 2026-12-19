@@ -11,11 +11,13 @@
 // REQ-2185: adding a document is one step, a file or a URL and its readers. The document exists at
 // once, and is read and indexed in the background.
 // REQ-2389: or a folder (a root under a files source and a glob) or a GitHub repository, each file
-// it holds a document; it exists at once and is scanned in the background.
+// it holds a document; it exists at once and is scanned in the background. (Amended 2026-12-18:)
+// the Folder import is the Crawler: it starts from a URI with its own sign-in (or, still, a files
+// source's folder) and follows the links in its documents to a depth, on allowed schemes and hosts.
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FileInput, SegmentedControl, TextInput } from "@mantine/core";
+import { FileInput, NumberInput, SegmentedControl, TextInput } from "@mantine/core";
 import { DataMultiSelect as MultiSelect, Select, TagsInput } from "../../components/Select";
 import {
   addLibraryCollection,
@@ -28,8 +30,20 @@ import { useSources } from "../../hooks/useAdminQueries";
 import { scopeChange } from "../../components/admin/referenceScope";
 import { FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
 import { ACCEPT, useReaderOptions } from "./libraryParts";
+import {
+  crawlSignIn,
+  FOLLOW_SCHEMES,
+  MAX_DEPTH,
+  NO_SIGN_IN,
+  signInKind,
+  uriRefusal,
+  type UriRefusal,
+} from "./crawl";
+import { CrawlSignInFields } from "./CrawlSignInFields";
 
 type Mode = "file" | "url" | "folder" | "github";
+/** Where a crawl starts: a URI, or a files source's folder (the API still takes both). */
+type CrawlFrom = "uri" | "source";
 
 /** A GitHub repository's address begins so; the form's placeholder and help show it. */
 const GITHUB = "https://github.com/";
@@ -55,6 +69,13 @@ export function LibraryAddForm({
   const [mode, setMode] = useState<Mode>("file");
   const [file, setFile] = useState<File | null>(null);
   const [url, setUrl] = useState("");
+  const [crawlFrom, setCrawlFrom] = useState<CrawlFrom>("uri");
+  const [uri, setUri] = useState("");
+  const [uriProblem, setUriProblem] = useState<UriRefusal | null>(null);
+  const [signIn, setSignIn] = useState(NO_SIGN_IN);
+  const [depth, setDepth] = useState<number>(0);
+  const [followSchemes, setFollowSchemes] = useState<string[]>([]);
+  const [followHosts, setFollowHosts] = useState<string[]>([]);
   const [sourceId, setSourceId] = useState<string | null>(null);
   const [root, setRoot] = useState("");
   const [repository, setRepository] = useState("");
@@ -69,11 +90,23 @@ export function LibraryAddForm({
   const filesSources = sources
     .filter((s) => FILES_TYPES.has(s.type) && !s.isSystem)
     .map((s) => ({ value: s.id, label: s.id }));
+  const fromUri = mode === "folder" && crawlFrom === "uri";
+  const signsIn = signInKind(uri);
+  const uriError = (refusal: UriRefusal) =>
+    t(`referenceLibrary.${refusal.key}`, { scheme: refusal.scheme });
 
   const missing = (): string => {
     if (mode === "file" && file === null) return t("referenceLibrary.fileRequired");
     if (mode === "url" && !url.trim()) return t("referenceLibrary.urlRequired");
-    if (mode === "folder" && !sourceId) return t("referenceLibrary.sourceRequired");
+    if (fromUri) {
+      if (!uri.trim()) return t("referenceLibrary.uriRequired");
+      const refusal = uriRefusal(uri);
+      if (refusal) return uriError(refusal);
+      const signed = crawlSignIn(signsIn, signIn);
+      if ("missing" in signed) return t(`referenceLibrary.${signed.missing}`);
+    }
+    if (mode === "folder" && crawlFrom === "source" && !sourceId)
+      return t("referenceLibrary.sourceRequired");
     if (mode === "github" && !repository.trim()) return t("referenceLibrary.repositoryRequired");
     if (readers.length === 0) return t("referenceLibrary.domainsRequired");
     return "";
@@ -88,10 +121,34 @@ export function LibraryAddForm({
       ...(excludedEdit !== null ? { exclude_dirs: excludedEdit } : {}),
       domains: readers,
     };
+    // Left as the server's defaults, depth and the followed schemes and hosts are not sent.
+    const follow = {
+      ...(depth > 0 ? { depth } : {}),
+      ...(followSchemes.length > 0 ? { follow_schemes: followSchemes } : {}),
+      ...(followHosts.length > 0 ? { follow_hosts: followHosts } : {}),
+    };
     try {
-      if (mode === "folder" && sourceId) {
+      if (fromUri) {
+        const signed = crawlSignIn(signsIn, signIn);
+        if ("missing" in signed) throw new Error(t(`referenceLibrary.${signed.missing}`));
         onAddedCollection(
-          await addLibraryCollection({ kind: "folder", source_id: sourceId, root, ...chosen }),
+          await addLibraryCollection({
+            kind: "folder",
+            uri: uri.trim(),
+            ...(signed.signIn ? { sign_in: signed.signIn } : {}),
+            ...follow,
+            ...chosen,
+          }),
+        );
+      } else if (mode === "folder" && sourceId) {
+        onAddedCollection(
+          await addLibraryCollection({
+            kind: "folder",
+            source_id: sourceId,
+            root,
+            ...follow,
+            ...chosen,
+          }),
         );
       } else if (mode === "github") {
         onAddedCollection(
@@ -137,12 +194,52 @@ export function LibraryAddForm({
           data={[
             { value: "file", label: t("referenceLibrary.byFile") },
             { value: "url", label: t("referenceLibrary.byUrl") },
-            { value: "folder", label: t("referenceLibrary.byFolder") },
+            { value: "folder", label: t("referenceLibrary.byCrawler") },
             { value: "github", label: t("referenceLibrary.byRepository") },
           ]}
         />
       </FormField>
       {mode === "folder" && (
+        <FormField size="full">
+          <SegmentedControl
+            data-testid="reflib-add-crawl-from"
+            aria-label={t("referenceLibrary.crawlFrom")}
+            value={crawlFrom}
+            onChange={(v) => setCrawlFrom(v as CrawlFrom)}
+            data={[
+              { value: "uri", label: t("referenceLibrary.crawlFromUri") },
+              { value: "source", label: t("referenceLibrary.crawlFromSource") },
+            ]}
+          />
+        </FormField>
+      )}
+      {fromUri && (
+        <>
+          <FormField
+            docs="admin/#tags-library-sections-and-objects"
+            help={t("referenceLibrary.uriHelp")}
+            size="long"
+          >
+            <TextInput
+              label={t("referenceLibrary.fieldUri")}
+              data-testid="reflib-add-uri"
+              required
+              placeholder="s3://bucket/docs"
+              value={uri}
+              onChange={(e) => {
+                setUri(e.currentTarget.value);
+                setUriProblem(null);
+              }}
+              onBlur={() => setUriProblem(uri.trim() ? uriRefusal(uri) : null)}
+              error={uriProblem ? uriError(uriProblem) : undefined}
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </FormField>
+          <CrawlSignInFields kind={signsIn} fields={signIn} setFields={setSignIn} />
+        </>
+      )}
+      {mode === "folder" && crawlFrom === "source" && (
         <>
           <FormField
             docs="admin/#tags-library-sections-and-objects"
@@ -169,6 +266,52 @@ export function LibraryAddForm({
               data-testid="reflib-add-root"
               value={root}
               onChange={(e) => setRoot(e.currentTarget.value)}
+            />
+          </FormField>
+        </>
+      )}
+      {mode === "folder" && (
+        <>
+          <FormField
+            docs="admin/#tags-library-sections-and-objects"
+            help={t("referenceLibrary.depthHelp", { max: MAX_DEPTH })}
+            size="short"
+          >
+            <NumberInput
+              label={t("referenceLibrary.fieldDepth")}
+              data-testid="reflib-add-depth"
+              min={0}
+              max={MAX_DEPTH}
+              allowDecimal={false}
+              allowNegative={false}
+              clampBehavior="strict"
+              value={depth}
+              onChange={(v) => setDepth(typeof v === "number" ? v : 0)}
+            />
+          </FormField>
+          <FormField
+            docs="admin/#tags-library-sections-and-objects"
+            help={t("referenceLibrary.followSchemesHelp")}
+            size="medium"
+          >
+            <MultiSelect
+              label={t("referenceLibrary.fieldFollowSchemes")}
+              data-testid="reflib-add-follow-schemes"
+              data={[...FOLLOW_SCHEMES]}
+              value={followSchemes}
+              onChange={setFollowSchemes}
+            />
+          </FormField>
+          <FormField
+            docs="admin/#tags-library-sections-and-objects"
+            help={t("referenceLibrary.followHostsHelp")}
+            size="long"
+          >
+            <TagsInput
+              label={t("referenceLibrary.fieldFollowHosts")}
+              data-testid="reflib-add-follow-hosts"
+              value={followHosts}
+              onChange={setFollowHosts}
             />
           </FormField>
         </>

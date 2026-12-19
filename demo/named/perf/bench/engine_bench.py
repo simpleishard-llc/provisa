@@ -311,13 +311,13 @@ def provisa_config(
         *config.get("domains", []),
         {"id": DOMAIN, "description": "TPC-H, its tables split across two PostgreSQL databases"},
     ]
-    # The bench's own limits in place of the perf config's (whose trino_query_timeout no setting
-    # reads): the row cap, the request timeout and the engine query timeout are all it sets.
-    config.setdefault("server", {})["limits"] = {
-        "default_row_limit": 10_000_000,
-        "request_timeout": int(timeout_s * 2),
-        "engine_query_timeout": int(timeout_s * 2),
-    }
+    # The bench's own row cap, request timeout and engine query timeout over the perf config's.
+    limits = config.setdefault("server", {}).setdefault("limits", {})
+    limits.update(
+        default_row_limit=10_000_000,
+        request_timeout=int(timeout_s * 2),
+        engine_query_timeout=int(timeout_s * 2),
+    )
     if not any(r["id"] == ROLE for r in perf["roles"]):
         raise ValueError(f"the perf config has no role {ROLE}")
     config["sources"] = [

@@ -19,6 +19,7 @@ catalog that still named every table: ICEBERG_MISSING_METADATA on every telemetr
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 _TF = Path(__file__).resolve().parents[2] / "terraform" / "gcp-saas"
@@ -28,8 +29,10 @@ _CONTROL_DB_COMPOSE = (_TF / "control-db.compose.yml.tftpl").read_text()
 
 
 def _local(name: str) -> str:
-    start = _MAIN.index(f"  {name} = <<-SHELL")
-    return _MAIN[start : _MAIN.index("\n  SHELL", start)]
+    """The heredoc of local ``name``: one, or one per release slot (REQ-2421, slots.tf)."""
+    found = re.search(rf"^  {name} = (?:\{{ for [^\n]* => )?<<-SHELL", _MAIN, re.M)
+    assert found is not None, name
+    return _MAIN[found.start() : _MAIN.index("\n  SHELL", found.start())]
 
 
 def test_docker_waits_for_the_object_store_disk():
@@ -53,5 +56,5 @@ def test_the_warehouse_is_on_that_disk_and_the_catalogs_database_on_its_own():
 def test_the_disk_is_mounted_before_the_control_db_is_set_up():
     coordinator = _MAIN[_MAIN.index('resource "google_compute_instance" "coordinator"') :]
     assert coordinator.index("${local.object_store_mount}") < coordinator.index(
-        "${local.control_db_setup}"
+        "${local.control_db_setup[each.key]}"
     )

@@ -1140,7 +1140,9 @@
     "reference_library": {
       "collection_in_use": "Folder or repository {{collection}} is used by {{names}}",
       "collection_not_found": "The reference library has no folder or repository {{collection}}",
-      "scan_running": "{{title}} is being scanned now; rescan it once that scan has ended"
+      "read_only": "This document is not edited here: {{reason}}",
+      "scan_running": "{{title}} is being scanned now; rescan it once that scan has ended",
+      "source_changed": "{{address}} changed at its source since it was opened for editing; it was not overwritten: open it again to edit what it holds now"
     }
   }
 }

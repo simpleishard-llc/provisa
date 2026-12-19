@@ -11,6 +11,7 @@
 #   slower cases taken apart, 1 to 8 CPUs, the check and the report
 #   raw: Provisa against the statement it sent, run straight against PostgreSQL by pgbench
 #   engines: TPC-H at SCALE through Provisa on PostgreSQL as the engine and on Trino
+#   mixed: a 1-row read quiet and beside a TPC-H join load at SCALE, through each product
 #   raw-sources: the same on MySQL, SQL Server and Oracle as direct sources and on PostgreSQL as
 #   the engine, a step a target (Microsoft's ODBC driver installed first, for SQL Server)
 #   no-index: the nested forms of the lean timing on the database without the child keys' indexes
@@ -91,6 +92,14 @@ engine() {
   cd "$SRC"
   local name=$1; shift
   PYTHONPATH=.:demo/named/perf/bench .venv/bin/python demo/named/perf/bench/engine_bench.py run \
+    --out ~/out/"$name" "$@"
+}
+
+mixed() {
+  # mixed NAME ARGS: mixed_analytic.py, its results in ~/out/NAME
+  cd "$SRC"
+  local name=$1; shift
+  PYTHONPATH=.:demo/named/perf/bench .venv/bin/python demo/named/perf/bench/mixed_analytic.py run \
     --out ~/out/"$name" "$@"
 }
 
@@ -206,6 +215,11 @@ for stage in $STAGES; do
     # writes a step of its own to the rc file as it ends (engine_bench.checkpoint), fetched at once.
     step "engines-sf$SCALE" engine "engines-sf$SCALE" --scale "$SCALE" --budget-s "$BUDGET" \
       --checkpoint-rc ~/out/rc;;
+  mixed)
+    step smoke-mixed mixed smoke-mixed --scale 0.1 --rounds 1 --clients 1 4 --warm-s 1 \
+      --window-s 2 --load-warm-s 5 --load-window-s 5
+    # the step is named as its results directory: the sync fetches out/STEP
+    step "mixed-sf$SCALE" mixed "mixed-sf$SCALE" --scale "$SCALE";;
   cores)
     step cores-timing bench competitor_timing.py cores-timing --configuration lean \
       --sizes 1 10 --concurrency 1 4 --restarts 1 --warmup-s 0.5 --window-s 1 --compile-shapes 20

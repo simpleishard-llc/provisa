@@ -127,6 +127,12 @@ demo/named/perf/bench/timing.sh --ref SHA --stages raw-sources --targets 'pg-eng
 
 The raw side sends what the database logged while Provisa answered: MySQL's general log, SQL Server's Extended Events (`rpc_completed`, `sql_batch_completed`), Oracle's unified audit trail (each bind's type from `V$SQL_BIND_METADATA`), and the engine's PostgreSQL statement log. On the sources it runs through `source_client.py`, which uses the same driver Provisa uses for that source, one process a client, on the harness's cores. On the engine it runs through pgbench, in the protocol the engine was sent. Every statement the engine was sent for a request is sent again, the cursor's fetches and the pool's reset included, and the answer is the rows of every fetch. `--targets` runs only the targets named. `raw_sources.py tables DIR/TARGET/raw.json` prints a target's tables; it also reads the `raw.json.xz` a results page keeps. SQL Server's and Oracle's licences restrict publishing benchmark results, so their figures stay internal.
 
+```bash
+demo/named/perf/bench/timing.sh --ref SHA --stages mixed --scale 1 --machine n2-standard-32
+```
+
+`mixed_analytic.py` times a 1-row read at 1, 16 and 64 clients, quiet and beside a fixed analytic load (4 clients looping over TPC-H joins of both sources), on `engine_bench.py`'s stack. The products are Provisa direct, Provisa federated (Trino), plain Trino over its HTTP protocol and plain PostgreSQL with postgres_fdw, with PostgreSQL itself as the floor. Each product carries the same load sent through itself. Each step reads every part's CPU from its cgroup, less what it used idle (quiet steps) or under the load alone (loaded steps). `mixed_analytic.py tables DIR/mixed-workload-sf1.json` prints the tables; it also reads the `.json.xz` a results page keeps.
+
 ### Routing: the source, Trino and Provisa on the same data
 
 ```bash
@@ -141,6 +147,8 @@ Each query goes to up to three places. The floor sends it straight to its source
 Single-source queries go straight to their source through Provisa, so Provisa's added time is Provisa less the source. Cross-source joins are federated, so it is Provisa less Trino. A third group joins a fact table in one source with nation and region in the other. It runs once with those two tables `hot: false` and once with them `hot: true`. With hot tables on, Provisa writes their rows into the query as literal values and sends it straight to the fact table's source. The floor for that case is the statement Provisa sends. Provisa's EXPLAIN shows that statement, and the floor runs it on the source.
 
 Provisa's route for each query comes from `POST /data/explain`. The run checks it against the statements Trino and each source ran while Provisa answered. Every step also records the CPU each part used. Clients are processes with one connection each, at 1 and 8 clients over 3 rounds, and each client sends at least 3 timed requests however slow the query.
+
+`routing_bench.py tables` also reads the `.json.xz` a results page keeps. The results are in `results/routing-2026-12-18.md` (all three groups) and `results/routing-direct-2026-12-19.md` (the single-source group with kept-plan serving on pgwire).
 
 ## Sanity and chaos
 
