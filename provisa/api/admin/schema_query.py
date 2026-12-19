@@ -1688,7 +1688,10 @@ class Query:  # REQ-021, REQ-042
         if not await _engine_lists(state, source_id, source_type):
             async with pool.acquire() as config_conn:
                 result = await native_schemas(
-                    source_id, source_type, state.source_pools, config_conn
+                    source_id,
+                    source_type,
+                    state.source_pools.now("the Sources page lists schemas"),
+                    config_conn,
                 )
         if result is not None:
             return [s for s in result if not is_provisa_internal(s)]
@@ -1930,7 +1933,10 @@ class Query:  # REQ-021, REQ-042
             from provisa.api.admin.introspect import native_routines
 
             routines = await native_routines(
-                source_id, source_type, schema_name, state.source_pools
+                source_id,
+                source_type,
+                schema_name,
+                state.source_pools.now("the Sources page lists routines"),
             )
             # None: this source type has no routine catalog to read, so it offers no routines.
             # REQ-2230: a Snowflake source also offers what can be run on the schema's Dynamic
@@ -3750,7 +3756,8 @@ async def _introspect_available_columns(
             return []
         cols = _schema_to_columns(q.response_schema)
         if not cols and not q.path_params and (q.response_schema or {}).get("additionalProperties"):
-            cols = await _dynamic_openapi_columns(state.openapi_specs[source_id]["base_url"], q)
+            spec = state.openapi_specs.now("the Sources page lists columns").get(source_id)
+            cols = await _dynamic_openapi_columns(spec["base_url"], q)
         existing = {c["name"] for c in cols}
         cols += [c for c in openapi_parameter_columns(q) if c["name"] not in existing]
         return [
@@ -3776,7 +3783,12 @@ async def _introspect_available_columns(
     pool = await _get_pool()
     async with pool.acquire() as _cc:
         native = await native_column_typings(
-            source_id, source_type, schema_name, table_name, state.source_pools, _cc
+            source_id,
+            source_type,
+            schema_name,
+            table_name,
+            state.source_pools.now("the Sources page lists columns"),
+            _cc,
         )
     if native:
         from provisa.api.admin.introspect import native_primary_keys
@@ -3785,7 +3797,11 @@ async def _introspect_available_columns(
         native_pks: list[str] | None = None
         with discovery_fallback(f"primary keys for {source_id!r}.{schema_name}.{table_name}"):
             native_pks = await native_primary_keys(
-                source_id, source_type, schema_name, table_name, state.source_pools
+                source_id,
+                source_type,
+                schema_name,
+                table_name,
+                state.source_pools.now("the Sources page lists columns"),
             )
         pk_names = set(native_pks or [])
         listed = [
@@ -3905,7 +3921,7 @@ async def offered_tables(source_id: str, schema_name: str) -> list[AvailableTabl
                     source_id,
                     source_type,
                     schema_name,
-                    state.source_pools,
+                    state.source_pools.now("the Sources page lists tables"),
                     config_conn,
                     state,
                 )

@@ -28,6 +28,7 @@ from sqlalchemy import insert, select
 
 from provisa.core.models import Column, ProvisaConfig, Table
 from provisa.core.schema_org import domains, registered_tables, sources
+from tests.bound_statements import held_remote
 
 _VIS = ["admin"]
 
@@ -164,7 +165,7 @@ async def _register(db, table: Table):
     from provisa.core.repositories import table as table_repo
 
     state = SimpleNamespace(
-        openapi_specs={"gh": {"spec": SPEC, "base_url": BASE, "auth_config": None}},
+        openapi_specs=held_remote({"gh": {"spec": SPEC, "base_url": BASE, "auth_config": None}}),
         api_endpoints={},
         api_sources={},
     )

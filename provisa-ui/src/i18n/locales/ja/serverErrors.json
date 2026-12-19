@@ -141,6 +141,7 @@
       "unknown_command": "不明なコマンド「{{name}}」です",
       "write_not_admitted": "ロール '{{role}}' はこの書き込みを実行できません。書き込みには、書き込み権限、書き込む各列への書き込みアクセス、およびロールの行フィルターが許可する行が必要です。",
       "write_not_supported": "'{{table}}' は {{operation}} を受け付けません: そのソースでは実行できません",
+      "sources_unconfirmed": "サーバーは、ソースが把握しているとおりであることをコントロールプレーンに確認できません: しばらくしてからもう一度お試しください",
       "source_being_rebuilt": "ソース '{{source}}' が変更され、モデルを再構築しています: しばらくしてからもう一度お試しください",
       "source_unbound": "ソース '{{source}}' は環境 '{{env}}' に接続がありません: バインドするか、親から再コピーしてください",
       "system_catalog_unavailable": "エンジンのカタログ '{{catalog}}' を登録中です。しばらくしてからもう一度お試しください。",
@@ -171,10 +172,10 @@
       "parameter_not_written": "リレーションシップ {{relationship}} はパラメータ {{parameter}} で結合します。パラメータはステートメントが値にバインドするもので、書き込まれることはありません。書き込みで {{relationship}} は作成されません。",
       "table_is_withdrawn": "{{table}} は取り下げられています: 元に戻されるまで本番環境の外にあります",
       "view_awaits_rule_rebuild": "入力の行ルールが変更されたため、ビュー {{view}} を再構築しています。このロールは、そのビルドが公開された後に読み取れます。",
-      "view_being_rebuilt": "ビュー {{view}} を再構築しています。行の構築後に、このビューまたはこのビューが読み取るビューが再定義されました。再構築が完了すると読み取れます。",
       "parameter_required": "テーブル '{{table}}' にはパラメーター {{parameters}} が必要です。それぞれに値を指定してください（SQL ではその列に対する WHERE 条件、GraphQL では引数）。",
       "parameter_wrong_type": "パラメーター {{parameter}} は型 {{type}} の値を取ります。'{{value}}' はその型の値ではありません。",
-      "statement_failed": "サーバー内でステートメントが失敗しました（{{kind}}）：{{error}}"
+      "statement_failed": "サーバー内でステートメントが失敗しました（{{kind}}）：{{error}}",
+      "view_being_rebuilt": "ビュー {{view}} を再構築しています。行の構築後に、このビューまたはこのビューが読み取るビューが再定義されました。再構築が完了すると読み取れます。"
     },
     "discovery": {
       "adapter_missing_discover_schema": "「{{source_type}}」のアダプターは discover_schema を実装していません",
@@ -268,9 +269,9 @@
     "ingest": {
       "engine_unavailable": "取り込みソース「{{source_id}}」に利用可能なエンジンがありません",
       "invalid_json": "リクエストボディは有効な JSON である必要があります",
-      "item_not_object": "リクエストの {{position}} 番目の項目は JSON オブジェクトではありません。イベントは保存されませんでした",
       "source_not_found": "取り込みソース「{{source_id}}」が見つかりません",
-      "table_not_found": "ソース「{{source_id}}」の取り込みテーブル「{{table}}」が見つかりません"
+      "table_not_found": "ソース「{{source_id}}」の取り込みテーブル「{{table}}」が見つかりません",
+      "item_not_object": "リクエストの {{position}} 番目の項目は JSON オブジェクトではありません。イベントは保存されませんでした"
     },
     "invites": {
       "config_not_loaded": "サーバー設定が読み込まれていません",
@@ -600,9 +601,9 @@
       "column_request_approved": "{{domain}} で {{roles}} に読み取りを付与しました",
       "relationship_same_entity_unpaired": "リレーションシップ '{{relationship}}' は同一エンティティとして指定できません: 列は順番に対応付けられますが、{{source}} の {{source_columns}} と {{target}} の {{target_columns}} は列数が異なります",
       "declared_size_missing": "列 '{{column}}': サイズを宣言するには、精度とスケールを持つ数値型が必要です",
-      "source_setting_null": "{{setting}} を null にはできません。ソースの値を維持するには省略してください",
       "registration_tag": "列 {{column}}：登録時に列へ付けられるのは natural_language と nl_timestamp だけです。テーブルを登録してから「{{tag}}」を付けてください。",
       "tags_at_registration": "列 {{column}}：タグはテーブルの登録時に付けます。登録済みのテーブルでは、タグを個別に付けるか外してください。",
+      "source_setting_null": "{{setting}} を null にはできません。ソースの値を維持するには省略してください",
       "name_reserved_prefix": "名前 '{{table}}' は予約されています。_provisa_ で始まる名前は Provisa 専用です。別の名前を使用してください。",
       "source_column_reserved_prefix": "名前 '{{table}}' は予約されています。_provisa_ で始まる名前は Provisa 専用です。この名前のソース列を登録するには、列に別名を付けてください。"
     },
@@ -1140,8 +1141,8 @@
     "reference_library": {
       "collection_in_use": "フォルダーまたはリポジトリ {{collection}} は {{names}} で使用されています",
       "collection_not_found": "参照ライブラリにフォルダーまたはリポジトリ {{collection}} はありません",
-      "read_only": "このドキュメントはここでは編集できません: {{reason}}",
       "scan_running": "{{title}} は現在スキャン中です。そのスキャンが終わってから再スキャンしてください",
+      "read_only": "このドキュメントはここでは編集できません: {{reason}}",
       "source_changed": "{{address}} は編集のために開いた後にソース側で変更されました。上書きはされていません。現在の内容を編集するには、もう一度開いてください"
     }
   }

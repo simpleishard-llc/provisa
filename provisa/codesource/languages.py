@@ -23,7 +23,7 @@ This module imports nothing of any language's, so any layer may ask it.
 from __future__ import annotations
 
 import importlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -96,6 +96,11 @@ CODE_SOURCE_TYPES: frozenset[str] = frozenset(LANGUAGES) | {"odata"}
 #: Provisa's own, written by its save into a server-owned directory (provisa/codesource/builtin.py).
 BUILTIN_KIND = "builtin"
 
+#: What a source's ``mapping`` records of its pinned code.
+CONTENT_HASH = "content_hash"
+#: What the ``mapping`` of a built-in source records of the code Provisa wrote for it.
+BUILTIN_RECORDED = ("code", "secrets", CONTENT_HASH)
+
 #: REQ-2267: the source types saved as built-in code sources, each its module: its ``ENTRY``,
 #: ``write_code`` and ``declared_secrets``. Their code runs as Python code does.
 BUILTIN_TYPES: dict[str, str] = {
@@ -115,18 +120,3 @@ ATTACHED_CODE_TYPES: frozenset[str] = CODE_SOURCE_TYPES | frozenset(BUILTIN_TYPE
 
 def language_of(source_type: str) -> CodeLanguage | None:
     return LANGUAGES.get(source_type)
-
-
-def only_pinned(source_type: str, was: Mapping[str, Any], now: Mapping[str, Any]) -> bool:
-    """Whether two mappings of a source name the same code and settings, one with the code's
-    content hash recorded and the other without (REQ-2098, REQ-1914). A configuration declares no
-    hash, and the code it declared is pinned once its model is built, so recording one says nothing
-    new of what a read reaches: a language's reference is an exact one (a package's version, a
-    commit, an upload's hash, the text entered). A built-in's code names none, and is not asked
-    about here."""
-    recorded = "content_hash"
-    if source_type not in LANGUAGES or (recorded in was) == (recorded in now):
-        return False
-    return {k: v for k, v in was.items() if k != recorded} == {
-        k: v for k, v in now.items() if k != recorded
-    }

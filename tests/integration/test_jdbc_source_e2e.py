@@ -73,17 +73,18 @@ async def test_a_postgresql_url_reads_lists_and_writes_in_its_chosen_dialect() -
         login["username"],
         login["password"],
         extra=_hints("postgresql+psycopg2"),
+        made_at=0,
     )
     try:
         assert pool.dialect_for("gsql") == "postgres"
         assert pool.vector_capability("gsql") is None  # nothing is checked on connect
-        await pool.execute(
+        await pool.now("a test").execute(
             "gsql",
             pool.bound(
                 "gsql", f"CREATE TABLE {_SCHEMA}.orders (id integer PRIMARY KEY, region text)", ()
             ),
         )
-        await pool.execute(
+        await pool.now("a test").execute(
             "gsql",
             pool.bound(
                 "gsql",
@@ -91,14 +92,14 @@ async def test_a_postgresql_url_reads_lists_and_writes_in_its_chosen_dialect() -
                 (),
             ),
         )
-        result = await pool.execute(
+        result = await pool.now("a test").execute(
             "gsql",
             pool.bound(
                 "gsql", f"SELECT id FROM {_SCHEMA}.orders WHERE region = $1 ORDER BY id", ["east"]
             ),
         )
         assert result.rows == [(1,), (3,)]
-        driver = pool.get("gsql")
+        driver = pool.now("a test").get("gsql")
         assert _SCHEMA in await driver.schema_names()
         assert await driver.table_names(_SCHEMA) == [("orders", None)]
         assert await driver.column_types(_SCHEMA, "orders") == [
@@ -123,5 +124,6 @@ async def test_a_scheme_whose_driver_is_not_shipped_fails_naming_the_package() -
             source_login.USER,
             source_login.password(),
             extra=_hints("postgresql+pg8000"),
+            made_at=0,
         )
     assert not pool.has("gsql8000")

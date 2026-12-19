@@ -57,15 +57,15 @@ def hints(jar, tmp_path, monkeypatch) -> dict[str, str]:
 
 async def test_a_jdbc_url_reads_lists_and_writes_through_the_customers_driver(hints):
     pool = SourcePool()
-    await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints)
+    await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints, made_at=0)
     try:
         assert pool.dialect_for("shop") == "sqlite"
-        result = await pool.execute(
+        result = await pool.now("a test").execute(
             "shop",
             pool.bound("shop", "SELECT id FROM orders WHERE region = $1 ORDER BY id", ["east"]),
         )
         assert result.rows == [(1,), (3,)]
-        driver = pool.get("shop")
+        driver = pool.now("a test").get("shop")
         assert await driver.table_names("main") == [("orders", None)]
         assert await driver.column_types("main", "orders") == [
             ("id", "INTEGER"),
@@ -80,7 +80,7 @@ async def test_a_jdbc_url_reads_lists_and_writes_through_the_customers_driver(hi
             [],
         ]
         insert = pool.bound("shop", "INSERT INTO orders VALUES (4, 'north')", ())
-        assert (await pool.execute("shop", insert)).rowcount == 1
+        assert (await pool.now("a test").execute("shop", insert)).rowcount == 1
     finally:
         await pool.close_all()
 
@@ -100,7 +100,7 @@ async def test_a_bulk_load_through_the_driver_is_whole_or_not_at_all(hints):  # 
     from tests.integration.bulk_load_checks import load_and_fail
 
     pool = SourcePool()
-    await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints)
+    await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints, made_at=0)
     try:
         # A key the load holds twice.
         await load_and_fail(pool, "shop", "main", "orders", ("id", "region"), ["100", "x"])
@@ -119,8 +119,9 @@ async def test_a_request_that_ends_early_cancels_its_statement(hints, read):
         "SELECT count(*) FROM n"
     )
     pool = SourcePool()
-    await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints)
-    driver = pool.get("shop")
+    await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints, made_at=0)
+    handles = pool.now("a test")
+    driver = handles.get("shop")
     try:
 
         def cut() -> None:
@@ -129,7 +130,7 @@ async def test_a_request_that_ends_early_cancels_its_statement(hints, read):
 
         await asyncio.wait_for(asyncio.to_thread(cut), 20)
         rows = await asyncio.wait_for(
-            pool.execute("shop", pool.bound("shop", "SELECT count(*) FROM orders", ())), 20
+            handles.execute("shop", pool.bound("shop", "SELECT count(*) FROM orders", ())), 20
         )
         assert rows.rows == [(3,)]
     finally:

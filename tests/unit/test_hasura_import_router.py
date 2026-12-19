@@ -30,6 +30,7 @@ import yaml
 from provisa.api.admin import import_router as ir
 from provisa.api.errors import ApiError
 from provisa.import_shared.upload import DDN, HASURA_V2, UploadError, detect_flavor, staged_upload
+from tests.bound_statements import Handed
 
 # A consolidated v2 export: exactly what `export_metadata` returns, which is what an administrator
 # has on hand when they are not zipping a metadata directory.
@@ -177,7 +178,8 @@ async def test_preview_never_writes(monkeypatch):
 
 
 class _FakeConn:
-    pass
+    async def fetch(self, _sql: str) -> list[dict]:
+        return [{"kind": "model", "stamp": 1}]  # config_stamp.read_on
 
 
 class _FakePool:
@@ -206,7 +208,7 @@ def _wire_apply(monkeypatch) -> dict:
         seen["order"].append("catalogs issued")
         seen["catalog_names"] = catalog_names
 
-    async def _pools(config):  # noqa: ARG001
+    async def _pools(config, *, made_at):  # noqa: ARG001
         seen["order"].append("pools")
 
     async def _pk():
@@ -241,6 +243,11 @@ def _wire_apply(monkeypatch) -> dict:
         loaders, "_populate_source_catalog_names", lambda c: seen["order"].append("catalogs")
     )
     monkeypatch.setattr(seed, "_resolve_pk_from_sources", _pk)
+
+    async def _count(_state, _db, *_known):
+        seen["order"].append("moves counted")  # REQ-1914: before a catalog or pool follows one
+
+    monkeypatch.setattr("provisa.api.org_runtime.count_source_moves", _count)
 
     async def _residency(request, conn, config):  # noqa: ARG001
         seen["order"].append("residency")  # REQ-1921: judged before anything is loaded
@@ -320,6 +327,7 @@ async def test_apply_runs_the_settled_sequence(monkeypatch):
         "residency",
         "catalogs",
         "apply_config",
+        "moves counted",
         "catalogs issued",
         "pools",
         "pk",
@@ -490,7 +498,7 @@ async def test_an_apply_changing_a_sensitive_columns_hiding_needs_the_right(monk
     assert "apply_config" not in seen["order"]
 
 
-class _UnreachedPool:
+class _UnreachedPool(Handed):
     async def add(self, *_a, **_k):
         raise ConnectionError("not reached")
 

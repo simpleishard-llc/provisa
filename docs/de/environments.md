@@ -164,6 +164,8 @@ Sie können das Modell auch ändern, während der Server läuft, in der Admin-Ob
 
 Jeder Worker jeder Instanz hat die Änderung innerhalb des Weitergabeintervalls, standardmäßig 2 Sekunden. Eine Anfrage, die beim Eintreffen der Änderung bereits läuft, kann unter dem Modell enden, mit dem sie begonnen hat.
 
+Eine Änderung der Verbindung einer Quelle wartet auf jeden Worker. Die neue Adresse wird gelesen, sobald jeder Worker aufgehört hat, über die alte zu antworten, was etwa eine Sekunde dauert. Ein abgestürzter Worker kann das nicht melden: Eine Änderung innerhalb von 90 Sekunden nach dem Absturz wartet auf das, was von ihnen übrig ist, wie oft sie auch erneut versucht wird, und eine spätere wartet auf nichts. Ein Worker, der die Control Plane nicht erreicht, verweigert föderierte Lesevorgänge nach 80 bis 90 Sekunden, bis er sie wieder erreicht, sodass ein Failover der Control Plane von etwa einer Minute nichts verweigert.
+
 Um sicherzustellen, dass eine Änderung überall gilt, starten Sie neu. Tun Sie das immer, nachdem Sie eine Rolle oder ihre Zeilenfilter eingeschränkt haben. Das Entziehen einer Zuweisung, einer Mitgliedschaft, eines Kontos oder eines Tokens braucht keinen Neustart: es gilt [innerhalb von 5 Sekunden](security.md#when-a-change-takes-hold).
 
 Stellen Sie das Intervall auf der Seite „Deployment-Einstellungen“ unter „Parallelität“ als **Neuladeintervall für Einstellungen** ein. Die Konfigurationsdatei nimmt es als `server.config_reload_interval`:

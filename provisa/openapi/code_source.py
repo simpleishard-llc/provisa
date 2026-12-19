@@ -529,9 +529,15 @@ class OpenAPICode:
 
         # The command's call as source_operation makes it, from what a process holding the source
         # holds for it: its spec and its source.
+        from provisa.executor.pool import RemoteEntries
+
+        # REQ-1914: the sidecar holds the spec it was generated from, under no model: the version
+        # of a source that never moved.
+        specs = RemoteEntries()
+        specs.hold(self.source_id, {"spec": self.spec}, version=0)
         state = SimpleNamespace(
             source_types={self.source_id: "openapi"},
-            openapi_specs={self.source_id: {"spec": self.spec}},
+            openapi_specs=specs,
             api_sources={self.source_id: self.source()},
         )
         return await call_operation(state, self.source_id, name, arguments)

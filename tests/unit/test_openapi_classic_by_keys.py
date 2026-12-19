@@ -46,6 +46,7 @@ from tests.unit.test_api_fill_cache import (  # noqa: F401 -- store, _clean: its
     _registered,
     store,
 )
+from tests.bound_statements import held_remote
 
 pytestmark = pytest.mark.unit
 
@@ -235,15 +236,15 @@ def joined(request, monkeypatch):
     spec = _spec(**{"/users/lookup": _list("lookupUsers", _ids())})
     state.api_sources = {"api": _api_source()}
     state.api_endpoints = {("api", "getUser"): endpoint}
-    state.openapi_specs = {
-        "api": {"spec": spec, TABLE_SPECS_KEY: {"getUser": {BY_KEYS: _fetches(spec, "getUser")}}}
-    }
+    state.openapi_specs = held_remote(
+        {"api": {"spec": spec, TABLE_SPECS_KEY: {"getUser": {BY_KEYS: _fetches(spec, "getUser")}}}}
+    )
     state.source_cache = {"api": {"cache_ttl": 600}}
     state.response_cache_default_ttl = 300
     state.tenant_db = None
     state.hot_manager = None
     state.replica_routes = ReplicaRoutes()
-    state.graphql_remote_sources = {}
+    state.graphql_remote_sources = held_remote({})
     state.source_types = {"api": "openapi"}
     monkeypatch.setattr(engine_cache, "_scope", lambda: "scope")
     monkeypatch.setattr("provisa.executor.redirect._org_overrides_resolver", None)
@@ -397,12 +398,14 @@ async def test_the_keyed_loader_fetches_a_batch_a_call_and_matches_rows_by_key(r
     state = SimpleNamespace(
         api_sources={"api": _api_source()},
         api_endpoints={("api", "getUser"): _users_endpoint()},
-        openapi_specs={
-            "api": {
-                "spec": spec,
-                TABLE_SPECS_KEY: {"getUser": {BY_KEYS: _fetches(spec, "getUser")}},
+        openapi_specs=held_remote(
+            {
+                "api": {
+                    "spec": spec,
+                    TABLE_SPECS_KEY: {"getUser": {BY_KEYS: _fetches(spec, "getUser")}},
+                }
             }
-        },
+        ),
     )
     source = SimpleNamespace(id="api")
     table = SimpleNamespace(
@@ -426,7 +429,9 @@ async def test_the_keyed_loader_refuses_a_table_without_a_key_fetch_by_name():
     state = SimpleNamespace(
         api_sources={"api": _api_source()},
         api_endpoints={("api", "getUser"): _users_endpoint()},
-        openapi_specs={"api": {"spec": _spec(), TABLE_SPECS_KEY: {"getUser": {BY_KEYS: {}}}}},
+        openapi_specs=held_remote(
+            {"api": {"spec": _spec(), TABLE_SPECS_KEY: {"getUser": {BY_KEYS: {}}}}}
+        ),
     )
     table = SimpleNamespace(table_name="getUser", columns=[SimpleNamespace(name="id")])
     with pytest.raises(UnsupportedSourceFetch, match="no operation returning its rows"):
@@ -479,7 +484,7 @@ async def test_registering_the_source_again_recomputes_its_tables_key_fetches(
         return True
 
     monkeypatch.setattr(app.state, "model_db", db, raising=False)
-    monkeypatch.setattr(app.state, "openapi_specs", {}, raising=False)
+    monkeypatch.setattr(app.state, "openapi_specs", held_remote({}), raising=False)
     monkeypatch.setattr(app, "_rebuild_schemas", _no_rebuild)
     monkeypatch.setattr(schema_common, "_register_source_on_engine", lambda *a, **k: None)
     await openapi_router._load_and_register(
@@ -526,7 +531,7 @@ async def test_registering_the_source_again_refuses_a_spec_without_a_registered_
         await table_repo.upsert(conn, table)
         await register_openapi_endpoint(conn, table, spec=first, ttl=60)
     monkeypatch.setattr(app.state, "model_db", db, raising=False)
-    monkeypatch.setattr(app.state, "openapi_specs", {}, raising=False)
+    monkeypatch.setattr(app.state, "openapi_specs", held_remote({}), raising=False)
     with pytest.raises(ApiError) as refused:
         await openapi_router._load_and_register(
             "api", "", "", None, 300, base_url=BASE, spec_content=json.dumps(_spec())

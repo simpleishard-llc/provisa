@@ -81,9 +81,17 @@ def _src(sid, stype):
     )
 
 
+class _NoApiRows:
+    """A connection that holds no ``api_sources`` row (registry_view._attach_api_places, REQ-1895);
+    every other read the reconcile makes is stubbed by the test."""
+
+    async def execute_core(self, _stmt):
+        return SimpleNamespace(fetchall=lambda: [])
+
+
 class _FakeConn:
     async def __aenter__(self):
-        return object()
+        return _NoApiRows()
 
     async def __aexit__(self, *a):
         return False

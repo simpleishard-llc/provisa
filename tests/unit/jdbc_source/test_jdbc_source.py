@@ -240,16 +240,24 @@ async def test_a_sqlite_file_url_reads_through_the_pool_in_its_chosen_dialect(or
     db.close()
     pool = SourcePool()
     await pool.add(
-        "shop", "jdbc", "localhost", 0, "", "", "", extra=_hints("sqlite:///{files}/shop.db")
+        "shop",
+        "jdbc",
+        "localhost",
+        0,
+        "",
+        "",
+        "",
+        extra=_hints("sqlite:///{files}/shop.db"),
+        made_at=0,
     )
     try:
         assert pool.dialect_for("shop") == "sqlite"
         assert pool.vector_capability("shop") is None  # nothing is checked on connect
-        result = await pool.execute(
+        result = await pool.now("a test").execute(
             "shop", pool.bound("shop", "SELECT id, amount FROM orders WHERE id = $1", [2])
         )
         assert result.rows == [(2, 3.25)]
-        driver = pool.get("shop")
+        driver = pool.now("a test").get("shop")
         assert await driver.schema_names() == ["main"]
         assert await driver.table_names("main") == [("orders", None)]
         assert await driver.column_types("main", "orders") == [

@@ -152,7 +152,7 @@ def test_an_answer_counts_only_with_the_loaded_rows_in_order() -> None:
 def test_the_probe_replays_the_read_of_the_table_asked_for(monkeypatch) -> None:
     import asyncio
 
-    from provisa.executor.pool import SourcePool
+    from provisa.executor.pool import SourceHandles, SourcePool
     from provisa.transpiler.bind_style import FORMAT, BoundStatement
 
     class Cursor:
@@ -171,15 +171,15 @@ def test_the_probe_replays_the_read_of_the_table_asked_for(monkeypatch) -> None:
 
     opened: list[str] = []
     closed: list[Cursor] = []
-    monkeypatch.setattr(SourcePool, "open_stream", open_stream)
+    monkeypatch.setattr(SourceHandles, "open_stream", open_stream)
     recorder = _probe()._Recorder()
     pool = SourcePool()
     recorder.watch("trips_mysql")
     for text in ("SELECT 1 FROM trips_mysql", "SELECT 1 FROM other"):
-        asyncio.run(pool.open_stream("s", BoundStatement(text, (), FORMAT)))
+        asyncio.run(pool.now("a test").open_stream("s", BoundStatement(text, (), FORMAT)))
     found = recorder.found()
     assert found == {"open_stream": [{"text": "SELECT 1 FROM trips_mysql", "values": "()"}]}
-    assert SourcePool.open_stream is open_stream  # nothing of the product's is left replaced
+    assert SourceHandles.open_stream is open_stream  # nothing of the product's is left replaced
 
     opened.clear()
     got = recorder.replay("open_stream", seconds=0.05, threads=2, warmup=3)
@@ -192,7 +192,7 @@ def test_the_probe_replays_the_read_of_the_table_asked_for(monkeypatch) -> None:
 def test_a_call_that_fails_fails_its_replay(monkeypatch) -> None:
     import asyncio
 
-    from provisa.executor.pool import SourcePool
+    from provisa.executor.pool import SourceHandles, SourcePool
     from provisa.transpiler.bind_style import FORMAT, BoundStatement
 
     fails = False
@@ -201,10 +201,12 @@ def test_a_call_that_fails_fails_its_replay(monkeypatch) -> None:
         if fails:
             raise ConnectionError("gone")
 
-    monkeypatch.setattr(SourcePool, "execute", execute)
+    monkeypatch.setattr(SourceHandles, "execute", execute)
     recorder = _probe()._Recorder()
     recorder.watch("t")
-    asyncio.run(SourcePool().execute("s", BoundStatement("SELECT 1 FROM t", (), FORMAT)))
+    asyncio.run(
+        SourcePool().now("a test").execute("s", BoundStatement("SELECT 1 FROM t", (), FORMAT))
+    )
     recorder.found()
     fails = True
     with pytest.raises(ConnectionError, match="gone"):

@@ -67,19 +67,38 @@ class _Target:
         return self.iceberg_ingest
 
 
-def _build(target: _Target, origin: sp.LandOrigin, source=None, **kwargs):
+async def _wanted() -> None:
+    """The table is declared still, and its source where it was."""
+
+
+def _build(target: _Target, origin: sp.LandOrigin, source=None, still_wanted=_wanted, **kwargs):
     return asyncio.run(
         spb.build_by_pipeline(
             source=source or _Source(),
             origin=origin,
             target=target,
             columns=["id", "name"],
+            still_wanted=still_wanted,
             **kwargs,
         )
     )
 
 
 _PARQUET = sp.LandOrigin("parquet", "s3://bucket/k.parquet", "parquet")
+
+
+def test_a_build_no_longer_wanted_replaces_nothing():
+    """Its source moved while the pipeline ran (REQ-1914), or its table was deleted."""
+    target = _Target()
+
+    async def _moved() -> None:
+        target.calls.append("asked")
+        raise LookupError("moved")
+
+    with pytest.raises(LookupError, match="moved"):
+        _build(target, _PARQUET, still_wanted=_moved)
+    assert "asked" in target.calls and "swap" not in target.calls
+    assert target.calls[-1] == "abort"
 
 
 def test_parquet_build_loads_the_build_table_by_pipeline_then_swaps():
@@ -261,7 +280,7 @@ def test_a_singlestore_engine_builds_an_s3_file_by_pipeline(monkeypatch):
     )
     outcome = asyncio.run(
         replica_builds._build_by_pipeline(
-            state, ("s", "default", "t"), source, None, [source], args, address
+            state, ("s", "default", "t"), source, None, [source], args, address, _wanted
         )
     )
     assert outcome is not None and outcome.rows_copied == 3
@@ -277,7 +296,7 @@ def test_a_local_file_on_a_singlestore_engine_keeps_the_relay(monkeypatch):
     )
     outcome = asyncio.run(
         replica_builds._build_by_pipeline(
-            state, ("s", "default", "t"), source, None, [source], args, address
+            state, ("s", "default", "t"), source, None, [source], args, address, _wanted
         )
     )
     assert outcome is None and seen == {}

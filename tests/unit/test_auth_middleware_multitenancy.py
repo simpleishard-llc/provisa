@@ -156,6 +156,11 @@ class _Conn:
             rows = [{"expires_at": None, **row} for row in rows]
         return _Result(rows)
 
+    async def read_alone(self, stmt):
+        """A read sent alone in autocommit (REQ-2176), as env_store.get_env sends it: the same
+        preconfigured rows execute_core answers, since this fake holds no transaction."""
+        return await self.execute_core(stmt)
+
     async def upsert(self, *a, **k):
         return None
 

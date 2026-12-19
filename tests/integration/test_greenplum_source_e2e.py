@@ -79,6 +79,7 @@ async def pool():
         database="postgres",
         user="gpadmin",
         password="",
+        made_at=0,
     )
     try:
         yield p
@@ -90,7 +91,7 @@ async def pool():
 async def test_greenplum_source_reads_through_pool(pool):
     # REQ-950/REQ-1755: a wire-compatible RDB uses its base wire's SQLGlot dialect.
     assert pool.dialect_for(_SID) == "postgres"
-    result = await pool.execute(
+    result = await pool.now("a test").execute(
         _SID, pool.bound(_SID, "SELECT id, name FROM widgets ORDER BY id", ())
     )
     assert result.column_names == ["id", "name"]

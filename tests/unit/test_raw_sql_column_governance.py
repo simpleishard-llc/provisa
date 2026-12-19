@@ -41,6 +41,7 @@ from provisa.security.masking import MaskingRule, MaskType
 from provisa.transpiler.bind_style import DOLLAR
 from tests.helpers import unscoped_role
 from tests.role_state import RoleState
+from tests.bound_statements import handed
 
 # asyncio_mode = "auto" in pyproject.toml picks up async tests automatically.
 
@@ -271,8 +272,10 @@ def _fake_pipeline_state(*, tables: list[dict]) -> SimpleNamespace:
         source_dialects={SOURCE_ID: "postgres"},
         source_catalogs={},
         source_dsns={},
-        source_pools=SimpleNamespace(
-            source_ids={SOURCE_ID}, bind_style=lambda _sid: DOLLAR, has=lambda _: False
+        source_pools=handed(
+            SimpleNamespace(
+                source_ids={SOURCE_ID}, bind_style=lambda _sid: DOLLAR, has=lambda _: False
+            )
         ),
         view_sql_map={},
         tables=tables,

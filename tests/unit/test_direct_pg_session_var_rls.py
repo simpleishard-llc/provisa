@@ -78,7 +78,7 @@ async def direct_pg(pipeline):  # noqa: F811
     state.rls_contexts["analyst"] = RLSContext(rules={state.tables[0]["id"]: _RULE})
     driver = _RecordingPostgres()
     pools = SourcePool()
-    await pools.add_driver("pg", cast(Any, driver), "postgres")
+    await pools.add_driver("pg", cast(Any, driver), "postgres", made_at=0)
     state.source_pools = pools
     state.federation_engine = _DirectTerminal()
     state.response_cache_store = NoopCacheStore()  # AppState always holds a store

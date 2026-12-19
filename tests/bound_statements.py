@@ -133,7 +133,56 @@ def dialect_of(source_type: str) -> str:
     return dialects().get(source_type, source_type)
 
 
-class Binds:
+class Handed:
+    """A stand-in ``SourcePool`` that hands out itself (``SourcePool.of``, ``now``), and holds no
+    driver older than its source (``behind``)."""
+
+    def of(self, _versions: Any) -> Any:  # noqa: ANN401
+        return self
+
+    def now(self, _reason: str) -> Any:  # noqa: ANN401
+        return self
+
+    def behind(self, _versions: Any) -> set[str]:  # noqa: ANN401
+        return set()
+
+
+def handed(pool: Any) -> Any:  # noqa: ANN401 -- a SimpleNamespace or a Mock
+    """``pool``, a stand-in ``SourcePool``, answering as :class:`Handed` does."""
+    pool.of = pool.now = lambda _of: pool
+    pool.behind = lambda _versions: set()
+    return pool
+
+
+def held_remote(entries: dict[str, Any], version: int = 0) -> Any:  # noqa: ANN401
+    """``entries``, each a remote's registration by its source's id, held as a runtime holds them
+    (``pool.RemoteEntries``) at ``version`` of its source."""
+    from provisa.executor.pool import RemoteEntries
+
+    registrations = RemoteEntries()
+    for source_id, entry in entries.items():
+        registrations.hold(source_id, entry, version=version)
+    return registrations
+
+
+def remote_state(**kinds: dict[str, Any]) -> Any:  # noqa: ANN401
+    """A state holding each kind of remote registration given (``graphql_remote_sources=...``), as
+    a runtime holds them (:func:`held_remote`)."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(**{kind: held_remote(entries) for kind, entries in kinds.items()})
+
+
+def mock_pool() -> Any:  # noqa: ANN401
+    """A mock of a ``SourcePool`` and of what it hands out, in one."""
+    from unittest.mock import MagicMock
+
+    from provisa.executor.pool import SourceHandles, SourcePool
+
+    return handed(MagicMock(spec=sorted({*dir(SourcePool), *dir(SourceHandles)})))
+
+
+class Binds(Handed):
     """What a stand-in ``SourcePool`` answers of how its source's driver takes a statement
     (``SourcePool.bind_style``, ``lowered``, ``bound``): the driver of
     ``source_type``, or ``style`` in ``dialect`` when given."""

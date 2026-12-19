@@ -772,6 +772,30 @@ def views_below(builds: "Collection[MVDefinition]", state: Any) -> dict[str, fro
     return _read_through(builds, state)[1]
 
 
+def stored_view_sources(state: Any) -> frozenset[str]:
+    """The sources read by the views whose stored rows answer a read (REQ-1914), with those of
+    every view of the model, as one may read another: none when no view is read so."""
+    from provisa.compiler.naming import lowered_catalog  # noqa: PLC0415
+    from provisa.compiler.sql_rewrite import lowered_to_catalog_physical  # noqa: PLC0415
+    from provisa.compiler.view_expand import parsed_view  # noqa: PLC0415
+
+    stored = (*_bitemporal_reads(state), *_stored_reads(state))
+    if not stored:
+        return frozenset()
+    bodies: "list[str | exp.Expr]" = [
+        sql for v, sql in state.view_sql_map.items() if v not in stored
+    ]
+    for view in stored:
+        mv = build_of(view, state)
+        if mv is not None and mv.semantic_sql is not None:
+            tree = parsed_view(mv.semantic_sql.rstrip().rstrip(";"))
+            bodies.append(lowered_to_catalog_physical(tree, state.view_context))
+    read = {table.catalog for body in bodies for table in _input_tables(body)}
+    return frozenset(
+        sid for sid in state.runtime_sources if lowered_catalog(state.source_catalogs, sid) in read
+    )
+
+
 def definition_read(mv: "MVDefinition", state: Any) -> "Definition":
     """The definition a build of ``mv`` starting now reads: its own SQL, through the views of the
     model in force -- which a model being built beside it has not replaced yet, though it may have

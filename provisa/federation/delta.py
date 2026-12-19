@@ -32,7 +32,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Awaitable, Callable, Sequence
 
     from provisa.federation.strategy import Strategy
 
@@ -168,6 +168,8 @@ async def apply_sql_delta(
     address: Any,
     cursor: object | None,
     store_dsn: str,
+    *,
+    still_wanted: "Callable[[], Awaitable[None]] | None" = None,
 ) -> tuple[int, object | None]:
     """Read the delta from a SQL source and apply it to the replica by primary key (REQ-874).
 
@@ -182,7 +184,9 @@ async def apply_sql_delta(
     gone are removed. Only the rows the table's landing filter keeps are read and compared
     (REQ-2062), so a row edited out of it leaves too. Returns ``(rows_applied, advanced_cursor)``,
     the rows removed counted; nothing changed and nothing gone -> ``(0, cursor)`` with no write.
-    The cursor advances to the max watermark over the returned rows (``advance_cursor``)."""
+    The cursor advances to the max watermark over the returned rows (``advance_cursor``).
+    ``still_wanted`` is awaited once the rows are read: it raises when the replica is not to take
+    them (``data_replicator``)."""
     from provisa.core import landing_filter
     from provisa.events.source_loader import _quoted
     from provisa.federation.key_compare import SqlKeys, remove_gone
@@ -201,6 +205,8 @@ async def apply_sql_delta(
         )
     import sqlglot.expressions as exp
 
+    from provisa.api.org_runtime import sources_of
+
     # REQ-913: built as a tree, its cursor a parameter node, lowered for the source and written
     # for its driver with the cursor's value.
     watermark = exp.column(wm, quoted=True)
@@ -214,7 +220,7 @@ async def apply_sql_delta(
     )
     if kept is not None:
         select = select.where(kept.copy())
-    pools = state.source_pools
+    pools = state.source_pools.of(sources_of(state))
     statement = pools.bound(source.id, select, [cursor])
     result = await engine.execute_native(pools, source.id, statement)
     rows = [dict(zip(result.column_names, r, strict=False)) for r in result.rows]
@@ -234,6 +240,8 @@ async def apply_sql_delta(
         return (await engine.execute_native(pools, source.id, read)).rows
 
     gone = 0
+    if still_wanted is not None:
+        await still_wanted()
     async with store_connection(store_dsn) as conn:
         if not delta_is_fresh(rows):
             await apply_cdc(conn, tbl, pk_columns, events)
@@ -270,11 +278,13 @@ async def source_max_watermark(state: Any, engine: Any, source: Any, table: Any)
         raise ValueError(f"table {table.table_name!r}: delta needs watermark_column")
     import sqlglot.expressions as exp
 
+    from provisa.api.org_runtime import sources_of
+
     # REQ-913: built as a tree, lowered for the source and written for its driver (no values).
     select = exp.select(exp.Max(this=exp.column(wm, quoted=True))).from_(
         exp.table_(table.table_name, db=table.schema_name, quoted=True)
     )
-    pools = state.source_pools
+    pools = state.source_pools.of(sources_of(state))
     result = await engine.execute_native(pools, source.id, pools.bound(source.id, select, []))
     if not result.rows or result.rows[0][0] is None:
         return None

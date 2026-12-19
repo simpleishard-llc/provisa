@@ -26,7 +26,7 @@ from provisa.federation.mail_write import WriteRefused
 from provisa.qdrant.direct import NotExpressible, QdrantDriver, _columns, analyse, condition
 from provisa.qdrant.fetch import QdrantConnection
 from provisa.transpiler.bind_style import TREE
-from tests.bound_statements import authored, bound
+from tests.bound_statements import authored, bound, handed
 
 
 def _qdrant(sql: str, values: list):
@@ -534,7 +534,7 @@ def _state(driver):
     from types import SimpleNamespace
 
     return SimpleNamespace(
-        source_pools=SimpleNamespace(get=lambda source_id: driver),
+        source_pools=handed(SimpleNamespace(get=lambda source_id: driver)),
         federation_engine=SimpleNamespace(dialect="duckdb"),
     )
 

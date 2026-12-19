@@ -33,6 +33,7 @@ from provisa.core.models import GraphQLRemoteConfig
 from provisa.core.schema_org import domains, registered_tables, sources, tracked_functions
 from provisa.graphql_remote.introspect import INTROSPECTION_QUERY
 from tests.unit.gate_identity import serve_every_column
+from tests.bound_statements import held_remote
 
 _SOURCE = "gql"
 _RIGHTS = ["table_registration", "column_grant"]
@@ -100,17 +101,19 @@ async def plane(monkeypatch, control_plane) -> Database:
     monkeypatch.setattr(
         state,
         "graphql_remote_sources",
-        {
-            _SOURCE: {
-                "source_id": _SOURCE,
-                "url": "http://gql.invalid/graphql",
-                "namespace": "",
-                "schema": _introspected(),
-                "tables": [],
-                "functions": [],
-                "relationships": [],
+        held_remote(
+            {
+                _SOURCE: {
+                    "source_id": _SOURCE,
+                    "url": "http://gql.invalid/graphql",
+                    "namespace": "",
+                    "schema": _introspected(),
+                    "tables": [],
+                    "functions": [],
+                    "relationships": [],
+                }
             }
-        },
+        ),
         raising=False,
     )
     monkeypatch.setattr(

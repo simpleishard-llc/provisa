@@ -228,8 +228,8 @@ def source(monkeypatch):
     """The resolver's source, its manifest the one read above (no worker is run)."""
     prepared = SimpleNamespace(manifest=_manifest(), remote=None)
 
-    async def _prepared(state, source_id, function):
-        del state, function
+    async def _prepared(state, source_id, function, versions):
+        del state, function, versions
         assert source_id == "geo"
         return prepared
 

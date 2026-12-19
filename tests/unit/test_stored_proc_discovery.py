@@ -23,6 +23,7 @@ from provisa.api.admin.introspect import (
 )
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import PYFORMAT
+from tests.bound_statements import handed
 
 
 def _pool(rows):
@@ -155,7 +156,7 @@ def _offer_state(monkeypatch, source_type: str = "postgresql"):
 
     upsert = AsyncMock()
     monkeypatch.setattr(function_repo, "upsert_function", upsert)
-    state = SimpleNamespace(source_types={"src1": source_type}, source_pools=MagicMock())
+    state = SimpleNamespace(source_types={"src1": source_type}, source_pools=handed(MagicMock()))
     monkeypatch.setattr("provisa.api.app.state", state)
     return state, upsert
 

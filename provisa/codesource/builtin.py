@@ -53,7 +53,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from provisa.codesource.bundle import BundleRefused
-from provisa.codesource.languages import BUILTIN_KIND, BUILTIN_TYPES
+from provisa.codesource.languages import BUILTIN_KIND, BUILTIN_RECORDED, BUILTIN_TYPES
 
 if TYPE_CHECKING:
     from provisa.codesource.manifest import Manifest
@@ -115,16 +115,12 @@ def written(org_id: str, source_id: str) -> bool:
     return directory.is_dir() and any(directory.iterdir())
 
 
-#: What a save records of the built-in's code in its source's mapping (:func:`write`).
-_RECORDED = ("code", "secrets", "content_hash")
-
-
 def unwritten(mapping: dict) -> dict:
     """``mapping`` as it was before a save wrote its built-in code: none of :func:`write`'s record.
     A source whose model outlives its org's folder (a demo template's model rebuilt on a fresh
     folder, REQ-2006) is written again from this, as a config-declared built-in is at startup
     (codesource.attach.seed_config_declared_builtin)."""
-    return {key: value for key, value in mapping.items() if key not in _RECORDED}
+    return {key: value for key, value in mapping.items() if key not in BUILTIN_RECORDED}
 
 
 def copy_code(from_org: str, to_org: str) -> None:

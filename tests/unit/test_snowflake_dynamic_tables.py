@@ -30,6 +30,7 @@ from provisa.executor import source_operation as ops
 from provisa.executor.result import QueryResult
 from provisa.otel_compat import MemoryUdfTraceSink
 from provisa.transpiler.bind_style import BoundStatement
+from tests.bound_statements import Handed
 
 SF = "sf"
 DDL = (
@@ -38,7 +39,7 @@ DDL = (
 )
 
 
-class _Pool:
+class _Pool(Handed):
     """A connected Snowflake source: answers its SHOW statements, records every statement."""
 
     def __init__(self, *, dynamic=None, tasks=None, refusal: Exception | None = None) -> None:

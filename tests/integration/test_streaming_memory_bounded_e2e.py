@@ -28,7 +28,7 @@ import traceback
 from typing import Any
 
 import pytest
-from tests.bound_statements import pg  # noqa: E402
+from tests.bound_statements import Handed, pg  # noqa: E402
 
 pytestmark = [pytest.mark.integration]
 
@@ -101,7 +101,7 @@ async def _connect_pg_driver(dsn: str):
     return drv
 
 
-class _DirectPools:
+class _DirectPools(Handed):
     """A real ``SourcePool`` fronting a single asyncpg-backed PostgreSQL driver at id ``src`` — the
     airport DIRECT variant's ``source_pools``. ``warm()`` builds the pool from the raw DSN (pgserver
     uses a unix-socket URI, so the host/port ``add()`` path does not apply) and registers the driver so
@@ -118,6 +118,7 @@ class _DirectPools:
         drv = await _connect_pg_driver(self._dsn)
         sp = SourcePool()
         sp._drivers["src"] = drv
+        sp._made_at["src"] = 0
         sp._dialects["src"] = "postgresql"
         self._pool = sp
 
@@ -128,7 +129,7 @@ class _DirectPools:
         return self._pool.supports_stream(source_id)
 
     async def open_stream(self, source_id: str, statement: Any):  # noqa: ANN401 -- a BoundStatement
-        return await self._pool.open_stream(source_id, statement)
+        return await self._pool.now("a test").open_stream(source_id, statement)
 
 
 def _direct_statement():

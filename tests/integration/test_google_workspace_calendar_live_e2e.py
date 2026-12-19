@@ -144,7 +144,7 @@ def _driver(account: directory.ServiceAccount) -> MailWriteDriver:
         async with _api(account) as api:
             yield GoogleWriter(api, send_updates=False)
 
-    return MailWriteDriver(cm.GOOGLE, accounts, writer_for)
+    return MailWriteDriver(cm.GOOGLE, accounts, writer_for, lambda _versions: _driver(account))
 
 
 def _rows(account: directory.ServiceAccount, table: str) -> list[dict]:

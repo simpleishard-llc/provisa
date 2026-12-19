@@ -17,7 +17,12 @@ objects past the process that made them (a PostgreSQL or ClickHouse server) also
 
 An environment may read a source under prod's catalog name (a cloned environment's unchanged
 sources, REQ-1529): the attach is prod's, and the environment never replaces it
-(:func:`is_prods`, :class:`AttachedElsewhere`)."""
+(:func:`is_prods`, :class:`AttachedElsewhere`).
+
+The engine's objects are every worker's. A worker attaches from the rows it last read, and one whose
+rows are older than a change it has been told of would point them back: its walk is bound to
+:class:`Attaching`, which an engine's runtime asks as it makes an object
+(:func:`refuse_moved_on`)."""
 
 # Requirements: REQ-1914, REQ-1529
 
@@ -26,6 +31,10 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any
 
 # What decides which database a source is read from, and as whom. Not its pool sizes or live-read
@@ -56,6 +65,56 @@ class AttachedElsewhere(RuntimeError):
             f"source {source_id!r} is attached under prod's connection, and this environment "
             "has another; it is read again once the environment has an attach of its own"
         )
+
+
+class MovedOn(RuntimeError):
+    """The source's connection has changed, or may have, since this worker read its row."""
+
+    def __init__(self, source_id: str) -> None:
+        super().__init__(
+            f"the connection of source {source_id!r} has changed since this server read it, or "
+            "may have; it is attached once the server has read it again"
+        )
+
+
+@dataclass(frozen=True)
+class Attaching:
+    """What work on the attaches the workers share answers to (``org_runtime.attaching_of``)."""
+
+    #: Raises :class:`MovedOn` for a source whose connection is newer than the rows the work
+    #: attaches from.
+    refuse: Callable[[str], None]
+    #: A block no other worker is in under the same name.
+    one_at_a_time: Callable[[str], AbstractContextManager[None]]
+
+
+_attaching: ContextVar[Attaching | None] = ContextVar("attaching", default=None)
+
+
+@contextmanager
+def attaching(work: Attaching | None) -> Iterator[None]:
+    """Bind ``work``: None for a state served by no runtime, which shares no engine."""
+    token = _attaching.set(work)
+    try:
+        yield
+    finally:
+        _attaching.reset(token)
+
+
+def refuse_moved_on(source_id: str) -> None:
+    """Raise :class:`MovedOn` when the walk under way may not attach ``source_id`` from the rows it
+    holds. Asked where no other worker can move the source's objects meanwhile. Work bound to no
+    walk judges its source itself (a replica build, ``replica_builds.refuse_moved_source``)."""
+    work = _attaching.get()
+    if work is not None:
+        work.refuse(source_id)
+
+
+def one_at_a_time(catalog: str) -> AbstractContextManager[None]:
+    """One worker at a time in the block, for the objects of ``catalog`` on an engine that has no
+    lock of its own (ClickHouse)."""
+    work = _attaching.get()
+    return nullcontext() if work is None else work.one_at_a_time(f"provisa.attach/{catalog}")
 
 
 def connection_of(source: Any) -> str:

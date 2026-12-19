@@ -167,6 +167,8 @@ Potete anche cambiare il modello mentre il server è in esecuzione, nell'interfa
 
 Ogni worker di ogni istanza ha la modifica entro l'intervallo di propagazione, 2 secondi per impostazione predefinita. Una richiesta già in esecuzione quando arriva la modifica può terminare con il modello con cui è iniziata.
 
+Una modifica della connessione di un'origine attende ogni worker. Il nuovo indirizzo viene letto non appena ogni worker ha smesso di rispondere dal vecchio, il che richiede circa un secondo. Un worker andato in crash non può segnalarlo: una modifica fatta entro 90 secondi dal crash attende ciò che ne resta, per quante volte venga ritentata, e una successiva non attende nulla. Un worker che non riesce a raggiungere il control plane rifiuta le letture federate dopo 80-90 secondi, finché non ci riesce, quindi un failover del control plane di circa un minuto non rifiuta nulla.
+
 Per garantire che una modifica valga ovunque, riavviate. Fatelo sempre dopo aver ristretto un ruolo o i suoi filtri di riga. Togliere un'assegnazione, un'appartenenza, un account o un token non richiede un riavvio: vale [entro 5 secondi](security.md#when-a-change-takes-hold).
 
 Impostate l'intervallo nella pagina Impostazioni della distribuzione, sotto Concorrenza, come **Intervallo di ricaricamento delle impostazioni**. Il file di configurazione lo accetta come `server.config_reload_interval`:

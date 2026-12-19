@@ -26,6 +26,7 @@ from sqlalchemy import JSON, insert, text
 
 from provisa.core.models import Column, Table
 from provisa.core.schema_org import domains, metadata, sources
+from tests.bound_statements import held_remote
 
 BASE = "https://pets.test"
 SPEC = {
@@ -78,7 +79,9 @@ async def test_an_openapi_table_with_no_paging_is_stored_unpaged_and_loads(org_d
         columns=[Column(name="id", data_type="integer", visible_to=["admin"])],
     )
     state = SimpleNamespace(
-        openapi_specs={"petstore": {"spec": SPEC, "base_url": BASE, "auth_config": None}},
+        openapi_specs=held_remote(
+            {"petstore": {"spec": SPEC, "base_url": BASE, "auth_config": None}}
+        ),
         api_endpoints={},
         api_sources={},
     )

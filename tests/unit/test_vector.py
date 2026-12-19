@@ -552,8 +552,8 @@ class TestCapabilityIsDetectedWhenASourceConnects:  # REQ-422
         drivers = {"postgresql": _Fake([(1,)]), "mysql": _Fake([(1,)])}
         monkeypatch.setattr(P, "create_driver", lambda t, use_pgbouncer=False: drivers[t])
         pool = P.SourcePool()
-        await pool.add("pg", "postgresql", "h", 5432, "db", "u", "p")
-        await pool.add("my", "mysql", "h", 3306, "db", "u", "p")
+        await pool.add("pg", "postgresql", "h", 5432, "db", "u", "p", made_at=0)
+        await pool.add("my", "mysql", "h", 3306, "db", "u", "p", made_at=0)
         assert pool.vector_capability("pg") == "pgvector"
         assert pool.vector_capability("my") is None
         await pool.remove("pg")

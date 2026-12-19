@@ -39,6 +39,7 @@ from provisa.codesource.manifest import discovered_handlers
 from provisa.compiler.naming import apply_sql_name
 from provisa.openapi import code_source as oc
 from tests.helpers import engine_state
+from tests.bound_statements import held_remote
 
 pytestmark = pytest.mark.unit
 
@@ -184,7 +185,7 @@ def _existing_state(base_url: str = "http://127.0.0.1:1") -> SimpleNamespace:
 
     return SimpleNamespace(
         source_types={"pets-src": "openapi"},
-        openapi_specs={"pets-src": {"spec": SPEC}},
+        openapi_specs=held_remote({"pets-src": {"spec": SPEC}}),
         api_sources={
             "pets-src": ApiSource(id="pets-src", type=ApiSourceType.openapi, base_url=base_url)
         },

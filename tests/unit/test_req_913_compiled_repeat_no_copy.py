@@ -39,6 +39,7 @@ from provisa.transpiler.router import Route
 from tests.sql_text import entry_statement
 from tests.unit.test_buffered_auto_threshold import _Source
 from tests.unit.test_req_913_one_parse import _graphql_compiled, _state
+from tests.bound_statements import handed
 
 
 @pytest.fixture
@@ -126,8 +127,10 @@ async def test_a_repeated_direct_read_copies_no_tree(planning):
 
 async def test_a_repeated_engine_read_copies_no_tree(planning):
     # No source is held for a direct read: the engine reads it.
-    planning.source_pools = SimpleNamespace(
-        source_ids=["sales-pg"], bind_style=lambda _sid: DOLLAR, has=lambda _sid: False
+    planning.source_pools = handed(
+        SimpleNamespace(
+            source_ids=["sales-pg"], bind_style=lambda _sid: DOLLAR, has=lambda _sid: False
+        )
     )
     planning.federation_engine = _Engine()
     first, again, third, counts = await _repeated(planning)

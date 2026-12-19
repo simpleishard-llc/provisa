@@ -28,6 +28,7 @@ from provisa.executor.result import QueryResult
 from provisa.grpc.server import ProvisaServicer
 from tests.role_state import RoleState
 from tests.helpers import stand_in_plan
+from tests.bound_statements import handed
 
 pytestmark = [pytest.mark.requires_trino, pytest.mark.e2e, pytest.mark.asyncio]
 
@@ -79,7 +80,7 @@ def _make_full_state(role_id: str, extra_roles: dict | None = None):
         contexts=contexts,
         rls_contexts=rls_contexts,
         roles=roles,
-        source_pools=MagicMock(),
+        source_pools=handed(MagicMock()),
         source_types={},
         source_dialects={},
         masking_rules={},

@@ -36,6 +36,7 @@ from provisa.core.database import Database
 from provisa.core.models import Function, Webhook
 from provisa.core.repositories import function as function_repo
 from provisa.core.schema_org import domains, sources, tracked_functions, tracked_webhooks
+from tests.bound_statements import held_remote
 
 RIGHTS = ["table_registration"]
 ROLES = {
@@ -310,7 +311,7 @@ async def test_a_spec_with_commands_needs_no_domain_because_it_saves_no_command(
     from provisa.api.admin.openapi_router import put_openapi_spec
     from provisa.core.schema_org import registered_tables
 
-    monkeypatch.setattr(appmod.state, "openapi_specs", {}, raising=False)
+    monkeypatch.setattr(appmod.state, "openapi_specs", held_remote({}), raising=False)
 
     class _Req:
         state = _request("everywhere").state

@@ -37,6 +37,7 @@ def pool_params():
         # REQ-2387: the source signs in as the source login, not the control plane's.
         "user": source_login.USER,
         "password": source_login.password(),
+        "made_at": 0,
     }
 
 
@@ -45,7 +46,7 @@ class TestSourcePool:
         sp = SourcePool()
         await sp.add("test-src", **pool_params)
         assert sp.has("test-src")
-        driver = sp.get("test-src")
+        driver = sp.now("a test").get("test-src")
         assert driver is not None
         assert driver.is_connected
         await sp.close_all()
@@ -53,9 +54,9 @@ class TestSourcePool:
     async def test_double_add_is_noop(self, pool_params):
         sp = SourcePool()
         await sp.add("src", **pool_params)
-        driver1 = sp.get("src")
+        driver1 = sp.now("a test").get("src")
         await sp.add("src", **pool_params)
-        driver2 = sp.get("src")
+        driver2 = sp.now("a test").get("src")
         assert driver1 is driver2
         await sp.close_all()
 
@@ -76,7 +77,7 @@ class TestSourcePool:
     async def test_execute(self, pool_params):
         sp = SourcePool()
         await sp.add("src", **pool_params)
-        result = await sp.execute("src", sp.bound("src", "SELECT 1 AS n", ()))
+        result = await sp.now("a test").execute("src", sp.bound("src", "SELECT 1 AS n", ()))
         assert result.rows == [(1,)]
         assert result.column_names == ["n"]
         await sp.close_all()

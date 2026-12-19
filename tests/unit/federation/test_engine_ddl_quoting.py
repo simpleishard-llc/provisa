@@ -43,6 +43,7 @@ from provisa.federation.clickhouse_quoting import bind_table, ch_ident, ch_lit
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.federation.duckdb_quoting import ado_dsn, ado_value, bigquery_dsn, firebird_url
 from provisa.federation.pg_quoting import pg_ident, pg_lit
+from provisa.federation.file_locks import ReadersWriterGate
 from provisa.federation.pg_runtime import PgFederationRuntime
 from provisa.federation.sql_nodes import select_all, table_function
 
@@ -281,6 +282,7 @@ def _pg_runtime(details: dict, log: list[str], fetch: Any = None) -> PgFederatio
     rt._con = _Con(log, fetch)  # type: ignore[assignment] -- a recording connection
     rt._raw_attached = set()
     rt._servers, rt._views = {}, {}
+    rt._attach_gate = ReadersWriterGate()  # as __init__ sets it
     rt._dbx_lock = threading.Lock()
     rt._dbx_relations = {}
     rt._engine = types.SimpleNamespace(  # type: ignore[assignment] -- resolves to ``details``
@@ -798,9 +800,9 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         ("pg_runtime.py", "attach_source", "details['table_options']"),  # file_fdw: pg_lit()
         # clickhouse_connectors.py
         # clickhouse_runtime.py
-        ("clickhouse_runtime.py", "attach_source", "clause"),  # the connector's, bind_table()
-        ("clickhouse_runtime.py", "attach_source", "col_ddl"),  # ch_ident() <column type>
-        ("clickhouse_runtime.py", "attach_source", "staged"),  # ch_ident()
+        ("clickhouse_runtime.py", "_attach", "clause"),  # the connector's, bind_table()
+        ("clickhouse_runtime.py", "_attach", "col_ddl"),  # ch_ident() <column type>
+        ("clickhouse_runtime.py", "_attach", "staged"),  # ch_ident()
         ("clickhouse_runtime.py", "introspect_columns", "phys"),  # ch_ident()
         # custom_connectors.py: a template takes raw values; each placeholder is quoted by kind
         ("custom_connectors.py", "details", "_pg_options(self._table_options, fields)"),  # pg_lit

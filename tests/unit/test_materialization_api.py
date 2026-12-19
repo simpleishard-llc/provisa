@@ -42,6 +42,7 @@ from provisa.api_source.engine_cache import CacheLocation
 from provisa.api_source.models import ApiColumn, ApiColumnType, ParamType
 from provisa.federation.replica_address import ReplicaRoutes
 from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
+from tests.bound_statements import held_remote
 
 # asyncio_mode = "auto" (pyproject.toml) picks up async defs automatically;
 # no module-level pytest.mark.asyncio needed (and it would warn on sync tests).
@@ -143,14 +144,14 @@ class TestStatementEndpoints:
 class TestLookupGqlRemoteTable:
     def test_match_sql_name(self):
         reg = {"tables": [{"sql_name": "pets", "name": "Pet"}]}
-        state = SimpleNamespace(graphql_remote_sources={"gh": reg})
+        state = SimpleNamespace(graphql_remote_sources=held_remote({"gh": reg}))
         found_reg, found_tbl = _lookup_gql_remote_table(state, "pets")
         assert found_reg is reg
         assert found_tbl is not None
         assert found_tbl["sql_name"] == "pets"
 
     def test_no_match(self):
-        state = SimpleNamespace(graphql_remote_sources={"gh": {"tables": []}})
+        state = SimpleNamespace(graphql_remote_sources=held_remote({"gh": {"tables": []}}))
         found_reg, found_tbl = _lookup_gql_remote_table(state, "pets")
         assert found_reg is None
         assert found_tbl is None
@@ -1074,7 +1075,7 @@ def _gql_registration(**table):
 class TestMatGqlRemoteTable:
     async def test_sqlite_store_inlines_without_caching(self):
         state = SimpleNamespace(
-            graphql_remote_sources={},
+            graphql_remote_sources=held_remote({}),
             org_id="default",
             federation_engine=SimpleNamespace(
                 materialize_store_dsn=lambda: "sqlite:///x.db",
@@ -1106,7 +1107,7 @@ class TestMatGqlRemoteTable:
 
     async def test_engine_cache_hit_registers_rewrite(self):
         state = SimpleNamespace(
-            graphql_remote_sources={},
+            graphql_remote_sources=held_remote({}),
             org_id="default",
             federation_engine=SimpleNamespace(
                 materialize_store_dsn=lambda: "postgresql://x/y",
@@ -1139,7 +1140,7 @@ class TestMatGqlRemoteTable:
 
     async def test_engine_cache_miss_fetches_and_lands(self):
         state = SimpleNamespace(
-            graphql_remote_sources={},
+            graphql_remote_sources=held_remote({}),
             org_id="default",
             federation_engine=SimpleNamespace(
                 materialize_store_dsn=lambda: "postgresql://x/y",
@@ -1179,7 +1180,7 @@ class TestMatGqlRemoteTable:
 
     async def test_fetch_failure_raises_runtime_error(self):
         state = SimpleNamespace(
-            graphql_remote_sources={},
+            graphql_remote_sources=held_remote({}),
             org_id="default",
             federation_engine=SimpleNamespace(
                 materialize_store_dsn=lambda: "postgresql://x/y",
@@ -1215,7 +1216,7 @@ class TestMatGqlRemoteTable:
         """A landing that fails is raised (REQ-1661), never logged and the statement rewritten to
         the cache table it did not write: no rewrite, no inline rows, no drop scheduled."""
         state = SimpleNamespace(
-            graphql_remote_sources={},
+            graphql_remote_sources=held_remote({}),
             org_id="default",
             federation_engine=SimpleNamespace(
                 materialize_store_dsn=lambda: "postgresql://x/y",
@@ -1293,7 +1294,7 @@ class TestMaterializeApiToEngineCache:
             hot_manager=hot_mgr,
             api_endpoints={},
             replica_routes=ReplicaRoutes(),
-            graphql_remote_sources={},
+            graphql_remote_sources=held_remote({}),
             source_types={"src": "openapi"},
             tables=[{"id": PETS, "source_id": "src", "table_name": "pets", "columns": []}],
             # A manager-held entry (not is_api) is inlined only where the engine holds it
@@ -1318,7 +1319,7 @@ class TestMaterializeApiToEngineCache:
             # The registered table the statement reads: its endpoint is keyed by source and name.
             source_types={"src": "openapi"},
             tables=[{"id": PETS, "source_id": "src", "table_name": "pets", "columns": []}],
-            graphql_remote_sources={},
+            graphql_remote_sources=held_remote({}),
             model_db=None,
             tenant_db=None,
         )
@@ -1356,7 +1357,7 @@ class TestMaterializeApiToEngineCache:
             replica_routes=ReplicaRoutes(),
             source_types={"src": "openapi"},
             tables=[{"id": PETS, "source_id": "src", "table_name": "pets", "columns": []}],
-            graphql_remote_sources={},
+            graphql_remote_sources=held_remote({}),
         )
         step = AsyncMock()
         with patch("provisa.api.data.materialization._mat_api_ep_table", new=step):
@@ -1397,7 +1398,7 @@ class TestMaterializeApiToEngineCache:
             hot_manager=None,
             api_endpoints={},
             replica_routes=ReplicaRoutes(),
-            graphql_remote_sources={"ghsrc": reg},
+            graphql_remote_sources=held_remote({"ghsrc": reg}),
             source_types={"ghsrc": "graphql_remote", "pg": "postgresql"},
             tables=[
                 {"id": PETS, "source_id": "ghsrc", "table_name": "pets", "columns": [name]},
@@ -1422,7 +1423,7 @@ class TestMaterializeApiToEngineCache:
             hot_manager=None,
             api_endpoints={},
             replica_routes=ReplicaRoutes(),
-            graphql_remote_sources={},
+            graphql_remote_sources=held_remote({}),
         )
         # 'pets' is not a known API endpoint nor a graphql_remote table → falls through
         # the `if ep is None:` branch's `continue`, never reaching dropped_tables — verify
@@ -1454,7 +1455,7 @@ class TestMaterializeApiToEngineCache:
             hot_manager=None,
             api_endpoints={},
             replica_routes=ReplicaRoutes(),
-            graphql_remote_sources={"ghsrc": reg},
+            graphql_remote_sources=held_remote({"ghsrc": reg}),
             org_id="default",
             federation_engine=SimpleNamespace(
                 materialize_store_dsn=lambda: "postgresql://x/y",
@@ -1494,7 +1495,7 @@ class TestMaterializeApiToEngineCache:
             hot_manager=None,
             api_endpoints={},
             replica_routes=ReplicaRoutes(),
-            graphql_remote_sources={"ghsrc": reg},
+            graphql_remote_sources=held_remote({"ghsrc": reg}),
             org_id="default",
             federation_engine=SimpleNamespace(
                 materialize_store_dsn=lambda: "postgresql://x/y",
@@ -1536,7 +1537,7 @@ class TestMaterializeApiToEngineCache:
             hot_manager=None,
             api_endpoints={},
             replica_routes=ReplicaRoutes(),
-            graphql_remote_sources={"ghsrc": reg},
+            graphql_remote_sources=held_remote({"ghsrc": reg}),
             org_id="default",
             federation_engine=SimpleNamespace(
                 materialize_store_dsn=lambda: "postgresql://x/y",
@@ -1570,7 +1571,7 @@ class TestMaterializeApiToEngineCache:
             # The registered table the statement reads: its endpoint is keyed by source and name.
             source_types={"src": "openapi"},
             tables=[{"id": PETS, "source_id": "src", "table_name": "pets", "columns": []}],
-            graphql_remote_sources={},
+            graphql_remote_sources=held_remote({}),
             org_id="default",
             federation_engine=MagicMock(),
             source_cache={},
@@ -1604,12 +1605,14 @@ class TestMaterializeApiToEngineCache:
             hot_manager=None,
             api_endpoints={},
             replica_routes=ReplicaRoutes(),
-            graphql_remote_sources={},
+            graphql_remote_sources=held_remote({}),
         )
         m = "provisa.api.data.materialization"
         reg = ("grpcsrc", object(), object())
         with (
             patch(f"{m}._lookup_grpc_remote_table", return_value=reg),
+            # REQ-1914: the read takes the registration for its model's version.
+            patch(f"{m}._called_grpc_remote_table", return_value=reg[1:]),
             patch(
                 f"{m}._mat_grpc_remote_table",
                 new=AsyncMock(side_effect=ConnectionError("remote 500")),
@@ -1626,7 +1629,7 @@ class TestMatGqlRemoteTableCut:
 
     async def test_a_cut_answer_lands_under_a_name_of_its_own_and_is_never_held_hot(self):
         state = SimpleNamespace(
-            graphql_remote_sources={},
+            graphql_remote_sources=held_remote({}),
             org_id="default",
             federation_engine=SimpleNamespace(
                 materialize_store_dsn=lambda: "postgresql://x/y",

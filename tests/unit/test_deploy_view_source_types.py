@@ -84,8 +84,10 @@ async def test_the_view_ddl_reaches_the_driver_as_a_statement_written_for_it():
             return None
 
     pool = SourcePool()
-    await pool.add_driver("pg1", _Driver(), "postgres")  # type: ignore[arg-type]
-    await pool.execute_ddl("pg1", pool.bound("pg1", view_ddl("sales", "big_orders", _VIEW_SQL), ()))
+    await pool.add_driver("pg1", _Driver(), "postgres", made_at=0)  # type: ignore[arg-type]
+    await pool.now("a test").execute_ddl(
+        "pg1", pool.bound("pg1", view_ddl("sales", "big_orders", _VIEW_SQL), ())
+    )
     (statement,) = ran
     assert statement.values == ()
     # no value is bound, so a % in the view's text is sent as written, never doubled

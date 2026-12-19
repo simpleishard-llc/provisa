@@ -136,6 +136,7 @@
   "tests/integration/test_cypher_list_map_engines.py": 65.0,
   "tests/integration/test_cypher_literal_types_e2e.py": 52.8,
   "tests/integration/test_cypher_range_engines.py": 66.0,
+  "tests/integration/test_shared_engine_workers.py": 90.0,
   "tests/integration/test_cypher_router_api.py": 0.0,
   "tests/integration/test_data_product_edges_e2e.py": 58.1,
   "tests/integration/test_data_profiler_e2e.py": 62.8,

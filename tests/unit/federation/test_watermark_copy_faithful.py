@@ -85,7 +85,7 @@ class _Copy:
             0
         ]
 
-    async def refresh(self) -> int:
+    async def refresh(self, still_wanted: Any = None) -> int:
         self.source.sent.clear()
         applied, self.cursor = await delta.apply_sql_delta(
             SimpleNamespace(source_pools=Binds("duckdb")),
@@ -96,6 +96,7 @@ class _Copy:
             SimpleNamespace(schema=_SCHEMA, table=_TABLE),
             self.cursor,
             self.dsn,
+            still_wanted=still_wanted,
         )
         return applied
 
@@ -124,6 +125,23 @@ async def test_an_edited_row_replaces_its_copy(tmp_path):
     assert await copy.rows() == [(1, "a", 1), (2, "edited", 4), (3, "c", 3)]
     # Equal counts prove nothing was deleted: the changed rows and one count were all that was read.
     assert len(source.sent) == 2 and "COUNT" in source.sent[1]
+
+
+async def test_rows_read_of_a_source_that_has_moved_are_not_applied(tmp_path):
+    """REQ-1914: the copy is every worker's, and the rows may be of where the source is now."""
+    source = _orders()
+    copy = _Copy(source, tmp_path)
+    await copy.first_build()
+    before, cursor = await copy.rows(), copy.cursor
+    source.sql("UPDATE orders SET note = 'edited', updated_at = 4 WHERE id = 2")
+
+    async def _moved() -> None:
+        assert source.sent  # asked once they are read
+        raise LookupError("moved")
+
+    with pytest.raises(LookupError, match="moved"):
+        await copy.refresh(_moved)
+    assert (await copy.rows(), copy.cursor) == (before, cursor)
 
 
 async def test_a_row_deleted_at_the_source_leaves_the_copy(tmp_path):

@@ -1316,7 +1316,8 @@ class ProvisaServicer:  # REQ-045, REQ-143
                 if state.source_pools.supports_stream(plan.source_id):
                     from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 
-                    ds = await state.source_pools.open_stream(
+                    assert plan.source_id is not None  # a DIRECT plan names its source
+                    ds = await plan.handles(state).open_stream(
                         plan.source_id, plan.bound_statement(state.source_pools)
                     )
                     _said = self._emit_trailing_metadata(context, plan.warnings)
@@ -1328,17 +1329,17 @@ class ProvisaServicer:  # REQ-045, REQ-143
                     _kept: list[tuple] | None = [] if tee is not None else None
                     try:
                         while True:
-                            batch = await ds.fetch(_STREAM_BATCH_ROWS)
-                            if not batch:
+                            fetched = await ds.fetch(_STREAM_BATCH_ROWS)
+                            if not fetched:
                                 break
-                            _delivered += len(batch)
+                            _delivered += len(fetched)
                             if _kept is not None and tee is not None:
                                 if _delivered > tee.bound:
                                     _kept = None
                                 else:
-                                    _kept.extend(batch)
+                                    _kept.extend(fetched)
                             # REQ-2195: the driver's rows, encoded as they are.
-                            for m in encoder.encode_rows(batch, types):
+                            for m in encoder.encode_rows(fetched, types):
                                 yield m
                         for m in encoder.finish():
                             yield m
@@ -1367,7 +1368,7 @@ class ProvisaServicer:  # REQ-045, REQ-143
                     return
 
                 result = await state.federation_engine.execute_native(
-                    state.source_pools, plan.source_id, plan.bound_statement(state.source_pools)
+                    plan.handles(state), plan.source_id, plan.bound_statement(state.source_pools)
                 )
                 # REQ-1949: the rows are all read here, so the cut is settled before anything
                 # is said or sent.

@@ -15,16 +15,17 @@ from __future__ import annotations
 import pytest
 
 from provisa.executor.drivers.row_load import RowsMayRemain
+from provisa.executor.pool import SourceHandles, SourcePool
 
 
-async def _count(pool, source_id: str, named: str) -> int:
+async def _count(pool: SourceHandles, source_id: str, named: str) -> int:
     counted = pool.bound(source_id, f"SELECT COUNT(*) AS n FROM {named}", ())
     ((count,),) = (await pool.execute(source_id, counted)).rows
     return int(count)
 
 
 async def load_and_fail(
-    pool,
+    pools: SourcePool,
     source_id: str,
     schema: str,
     table: str,
@@ -37,6 +38,7 @@ async def load_and_fail(
     """Load ``count`` rows with ``bad``, one the source refuses, last; then the same rows without
     it. ``whole``: the failed load leaves none behind, and its error is the source's own. Else the
     error says that rows may remain. The second load shows the connection is fit for use."""
+    pool = pools.now("a test")  # REQ-1914: statements are sent through the sources' handles
     named = f'"{schema}"."{table}"'
     rows = [[str(n), f"r{n}"] for n in range(100, 100 + count)]
     before = await _count(pool, source_id, named)

@@ -798,3 +798,37 @@ async def test_a_calling_regions_replica_stays_while_its_homed_table_is_read_liv
     del model.regions[key]  # it names no region now: no calling region reads it from eu
     done = await converge_replicas(model.state)
     assert done.retired == [us]
+
+
+# -- REQ-1914: a source that moved -------------------------------------------------------------
+
+
+async def test_a_source_read_as_another_user_asks_for_a_rebuild(model):
+    """A move is any change of what a read of the source reaches (``source_version.READS_FROM``),
+    not only of where it listens."""
+    key = model.declare("orders", source=_source(username="reader"))
+    await converge_replicas(model.state)
+    await model.build(key)
+    model.declare("orders", source=_source(username="another"))
+    assert (await converge_replicas(model.state)).requested == [key]
+
+
+async def test_a_table_kept_for_good_is_built_again_when_its_source_moves(model):
+    """REQ-2031 lands such a table once and asks its source nothing again for a changed
+    definition; a move of its source is still a reason to build it again (REQ-1914). Until then
+    its old copy serves, as any replica's does."""
+    key = model.declare("orders", source=_source(cache_ttl=-1))
+    await converge_replicas(model.state)
+    await model.build(key)
+    model.declare("orders", source=_source(cache_ttl=-1, host="moved-host"))
+    done = await converge_replicas(model.state)
+    assert done.requested == [key] and done.not_serving == []
+    assert (await model.record(key)).requested_reason == "definition"
+
+
+async def test_a_table_kept_for_good_is_not_built_again_for_a_changed_definition(model):
+    key = model.declare("orders", source=_source(cache_ttl=-1))
+    await converge_replicas(model.state)
+    await model.build(key)
+    model.declare("orders", source=_source(cache_ttl=-1), pk=("name",))
+    assert (await converge_replicas(model.state)).requested == []

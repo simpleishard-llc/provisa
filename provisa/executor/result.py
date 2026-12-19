@@ -143,6 +143,33 @@ class DataRowResult(QueryResult):  # REQ-2194
         return self.batches()
 
 
+class AskedAtHead:
+    """``batches``, with ``ask`` called once the first has come, or the end in its place, and
+    before it is handed on: an error it raises is the stream's."""
+
+    __slots__ = ("_batches", "_ask")
+
+    def __init__(self, batches: Iterator[Any], ask: Callable[[], None]) -> None:
+        self._batches = batches
+        self._ask: Callable[[], None] | None = ask
+
+    def __iter__(self) -> Iterator[Any]:
+        return self
+
+    def __next__(self) -> Any:
+        try:
+            return next(self._batches)
+        finally:
+            ask, self._ask = self._ask, None
+            if ask is not None:
+                ask()
+
+    def close(self) -> None:
+        close = getattr(self._batches, "close", None)
+        if close is not None:
+            close()
+
+
 class StreamingQueryResult:  # REQ-028
     """A query result backed by a lazily-consumed iterator of row batches.
 
@@ -202,6 +229,12 @@ class StreamingQueryResult:  # REQ-028
                 yield self._materialized
             return
         yield from self._drain()
+
+    def ask_at_head(self, ask: Callable[[], None]) -> None:
+        """Call ``ask`` once the source has answered, before any of its rows is handed on
+        (:class:`AskedAtHead`)."""
+        assert self._batches is not None  # asked of a stream just opened
+        self._batches = AskedAtHead(self._batches, ask)
 
     def _tally(self, batch: Any) -> None:
         self.stats.row_count += len(batch)

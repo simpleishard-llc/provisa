@@ -19,6 +19,7 @@ import pytest
 from provisa.api_source.openapi_endpoint import NoDeclaredColumns, endpoint_columns
 from provisa.core.models import Column
 from provisa.openapi.mapper import parse_spec
+from tests.bound_statements import held_remote
 
 _SPEC = {
     "openapi": "3.0.1",
@@ -165,7 +166,7 @@ async def test_the_sample_calls_the_operation_once_with_the_stewards_parameters(
         lambda **kw: real(transport=httpx.MockTransport(answer), **kw),
     )
     state = SimpleNamespace(
-        openapi_specs={"shelter": {"spec": _SPEC}},
+        openapi_specs=held_remote({"shelter": {"spec": _SPEC}}),
         api_sources={
             "shelter": SimpleNamespace(base_url="https://shelter.example", auth=None, headers={})
         },

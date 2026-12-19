@@ -28,6 +28,7 @@ from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from tests.role_state import RoleState
+from tests.bound_statements import handed
 
 pytestmark = pytest.mark.asyncio
 
@@ -95,7 +96,7 @@ def _state(*, role: dict, security_high: bool) -> SimpleNamespace:
         masking_rules={},
         tables=_TABLES,
         source_types={"pg": "postgresql"},
-        source_pools=SimpleNamespace(source_ids=["pg"]),
+        source_pools=handed(SimpleNamespace(source_ids=["pg"])),
         source_catalogs={},
         relationships=[],
         metrics={},

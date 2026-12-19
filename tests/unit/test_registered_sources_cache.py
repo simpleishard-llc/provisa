@@ -27,6 +27,13 @@ import pytest
 from provisa.federation import registered_sources_cache, registered_tables_cache, registry_view
 
 
+class _NoApiRows:
+    """A connection that holds no ``api_sources`` row (registry_view._attach_api_places)."""
+
+    async def execute_core(self, _stmt):
+        return SimpleNamespace(fetchall=lambda: [])
+
+
 class _Acquire:
     def __init__(self, conn):
         self._conn = conn
@@ -39,7 +46,7 @@ class _Acquire:
 
 
 def _state(schema_boot_id="boot-1", schema_version=1):
-    conn = object()
+    conn = _NoApiRows()
     db = SimpleNamespace(acquire=lambda: _Acquire(conn))
     return SimpleNamespace(
         config=SimpleNamespace(sources=[], tables=[]),
@@ -106,7 +113,7 @@ async def test_explicit_conn_bypasses_cache(monkeypatch):
 
     monkeypatch.setattr("provisa.core.repositories.source.list_in_production", _list_all)
 
-    explicit_conn = object()
+    explicit_conn = _NoApiRows()
     await registry_view.registered_sources(state, conn=explicit_conn)
     await registry_view.registered_sources(state, conn=explicit_conn)
 

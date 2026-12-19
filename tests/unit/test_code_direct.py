@@ -419,6 +419,7 @@ async def test_a_direct_read_gives_the_function_its_inputs_and_context_and_appli
             'SELECT "id", "amount", "asked" FROM "main"."scores" WHERE "region" = \'EU\' '
             'AND "score" >= 0.5 AND "_nf_as_of" = \'2026-10\' ORDER BY "amount" DESC'
         ),
+        None,
     )
     assert answer.column("id").to_pylist() == [1, 3]
     assert answer.column("amount").to_pylist() == [Decimal("10.50"), Decimal("7.00")]
@@ -446,8 +447,8 @@ async def test_whatever_part_of_its_context_a_function_applies_the_read_answers_
     def answered(how: str) -> list:
         return f"SELECT id FROM main.scores WHERE ({where}) AND _nf_mode = '{how}' ORDER BY score DESC LIMIT 1"
 
-    unpushed = await read(_state(), "scores-src", _tree(answered("ignore")))
-    pushed = await read(_state(), "scores-src", _tree(answered(mode)))
+    unpushed = await read(_state(), "scores-src", _tree(answered("ignore")), None)
+    pushed = await read(_state(), "scores-src", _tree(answered(mode)), None)
     assert pushed.column("id").to_pylist() == unpushed.column("id").to_pylist()
     assert unpushed.num_rows == 1
 
@@ -462,6 +463,7 @@ async def test_a_statement_over_two_of_the_sources_tables_is_joined_in_duckdb(pr
             "SELECT s.id, r.label FROM main.scores AS s JOIN main.regions AS r "
             "ON r.region = s.region WHERE r.label <> 'Europe' ORDER BY s.id"
         ),
+        None,
     )
     assert answer.to_pylist() == [{"id": 2, "label": "United States"}]
 
@@ -472,6 +474,7 @@ async def test_the_driver_answers_its_statement_with_its_bound_values(prepared, 
     monkeypatch.setattr("provisa.api.app.state", _state())
     driver = CodeDriver()
     driver.bind_source("scores-src")
+    driver = driver.reading_as(None)
     # REQ-913: a code source reads the statement as its tree; each value is written into a copy
     # of it as a literal node.
     statement = bound(
@@ -499,6 +502,7 @@ async def test_a_dev_mode_read_parses_no_statement_text(prepared, monkeypatch):
     monkeypatch.setattr("provisa.api.app.state", _state())
     driver = CodeDriver()
     driver.bind_source("scores-src")
+    driver = driver.reading_as(None)
     statement = bound(
         'SELECT "id", "asked" FROM "main"."scores" WHERE "region" = $1 AND "score" >= 0.5 '
         'AND "_nf_as_of" = $2 ORDER BY "amount" DESC',
@@ -669,7 +673,7 @@ async def test_a_direct_read_answers_the_governed_statement_alone(prepared):
         },
     )
     # REQ-913: the DIRECT terminal hands the driver the statement lowered for DuckDB, a tree.
-    answer = await read(_state(), "scores-src", lowered(governed, "duckdb", generated=False))
+    answer = await read(_state(), "scores-src", lowered(governed, "duckdb", generated=False), None)
     assert answer.to_pylist() == [{"id": 1, "region": "**"}, {"id": 3, "region": "**"}]
 
 

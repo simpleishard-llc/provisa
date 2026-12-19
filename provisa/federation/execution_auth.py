@@ -41,6 +41,9 @@ from __future__ import annotations
 import secrets
 import threading
 from collections import deque
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Union
 
@@ -49,6 +52,8 @@ from sqlglot import exp
 from provisa.transpiler.sqlglot_nodes import ExecuteImmediate, RoutinesHead, Statement
 
 if TYPE_CHECKING:
+    from provisa.api.org_runtime import SourcesRead
+    from provisa.federation.file_locks import ReadersWriterGate
     from provisa.executor.result import QueryResult, ResultStream
     from provisa.transpiler.bind_style import BoundStatement
 
@@ -82,6 +87,12 @@ class GovernedPlanAuth:
     """A query response already verified by require_governed_plan (REQ-1176)."""
 
     stamp: str
+    # REQ-1914: the sources the plan reads, as the model it is governed by was read with them.
+    # None for a plan minted under no model.
+    sources_read: "SourcesRead | None" = None
+    sources: frozenset[str] = frozenset()
+    # Whether the statement is a write: once it has run, its outcome is told whatever moved.
+    writes: bool = False
 
 
 @dataclass(frozen=True)
@@ -172,7 +183,9 @@ def plan_authorization(plan: Any) -> GovernedPlanAuth:
             "ungoverned plan rejected: no pipeline stamp — every executed plan is produced by the "
             "one governed pipeline (_govern_and_route / _govern_and_route_compiled)"
         )
-    return GovernedPlanAuth(stamp)
+    return GovernedPlanAuth(
+        stamp, plan.sources_read, frozenset(plan.sources), writes=plan.writes_tables
+    )
 
 
 #: The schemas an engine keeps its catalog in; a relation in one describes tables, and holds no
@@ -208,6 +221,101 @@ def _not_a_catalog_read(tree: exp.Expr | None) -> str | None:
         if not isinstance(table.this, exp.Identifier) or table.db.lower() not in _CATALOG_SCHEMAS:
             return f"it reads {table.sql()}"
     return None
+
+
+def refuse_moved(auth: ExecutionAuthorization | None) -> None:
+    """Refuse a governed statement, as it is sent, a source whose connection has changed since the
+    model it is governed by was read (REQ-1914), by what this worker holds in memory
+    (``SourcesRead.refuse_shared``). The system's own work has no model."""
+    if isinstance(auth, GovernedPlanAuth) and auth.sources_read is not None and auth.sources:
+        auth.sources_read.refuse_shared(auth.sources)
+
+
+def answer[T](result: T, auth: ExecutionAuthorization | None) -> T:
+    """``result``, the engine's answer to a governed read, once :func:`refuse_moved` has been asked
+    again: the engine finds where a source is between the statement's sending and the head of its
+    answer. A result still to be drained is asked about as its first batch comes."""
+    if not isinstance(auth, GovernedPlanAuth) or auth.writes:
+        return result
+    from provisa.executor.result import StreamingQueryResult
+
+    if isinstance(result, StreamingQueryResult):
+        result.ask_at_head(lambda: refuse_moved(auth))
+    else:
+        refuse_moved(auth)
+    return result
+
+
+#: REQ-1914: the governed write the engine call under way runs, asked again once its terminal holds
+#: what no attach passes while it is held (:func:`asked_before_kept`).
+_WRITING: ContextVar[GovernedPlanAuth | None] = ContextVar("provisa_governed_write", default=None)
+
+
+def _no_write() -> None:
+    """:func:`before_kept`'s answer for a call that runs no governed write: the system's own work
+    has no model, and a read is asked at the head of its answer (:func:`answer`)."""
+
+
+@contextmanager
+def asked_before_kept(auth: ExecutionAuthorization | None) -> Iterator[None]:
+    """The block an engine terminal runs ``auth``'s statement in. A governed write may wait in it
+    (the attach walk of its sources, the engine's own connection) while a source it writes moves;
+    once a terminal stops waiting and before the write's rows are kept, it asks
+    :func:`refuse_moved` again through :func:`before_kept`."""
+    if not isinstance(auth, GovernedPlanAuth) or not auth.writes:
+        yield
+        return
+    token = _WRITING.set(auth)
+    try:
+        yield
+    finally:
+        _WRITING.reset(token)
+
+
+def before_kept() -> Callable[[], None]:
+    """What asks the governed write of the call under way (:func:`asked_before_kept`) again:
+    :func:`refuse_moved` for it. Read on the call's own context; what it returns may be called on
+    any thread."""
+    auth = _WRITING.get()
+    if auth is None:
+        return _no_write
+    return lambda: refuse_moved(auth)
+
+
+def kept_write() -> Callable[[], None] | None:
+    """:func:`before_kept` of a call that runs a governed write, None for one that runs none: an
+    engine with its own pool holds its attach still for a write alone (REQ-1895)."""
+    auth = _WRITING.get()
+    if auth is None:
+        return None
+    return lambda: refuse_moved(auth)
+
+
+@contextmanager
+def write_held(gate: ReadersWriterGate, ask: Callable[[], None] | None) -> Iterator[None]:
+    """REQ-1895: the block an engine runs a statement in once it has what it waited for (its
+    pooled connection, its turn at the engine). A governed write (``ask``, :func:`kept_write`) is
+    asked again here; no attach of this process moves (``gate``) until the block ends, and the
+    worker records a move it takes up meanwhile only once the block has ended
+    (``core.admitted_writes``), so no other worker moves what they share under it. A read holds
+    nothing: it is asked at the head of its answer."""
+    if ask is None:
+        yield
+        return
+    from provisa.core import admitted_writes
+
+    with gate.read(), admitted_writes.admitted():
+        ask()
+        yield
+
+
+def answer_stream(batches: Iterator[Any], auth: ExecutionAuthorization | None) -> Iterator[Any]:
+    """:func:`answer` for a terminal that gives its batches bare."""
+    if not isinstance(auth, GovernedPlanAuth) or auth.writes:
+        return batches
+    from provisa.executor.result import AskedAtHead
+
+    return AskedAtHead(batches, lambda: refuse_moved(auth))
 
 
 def verify_governed_authorization(auth: ExecutionAuthorization | None) -> None:

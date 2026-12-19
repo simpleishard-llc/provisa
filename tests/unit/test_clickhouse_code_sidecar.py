@@ -502,3 +502,40 @@ def test_the_cypher_join_names_the_tables_by_their_registered_labels():
     text = sql.sql(dialect="postgres")
     assert "INNER JOIN" in text, text
     assert "r.\"_nf_tag\" = 'joined'" in text, text
+
+
+def test_the_workers_take_turns_and_ask_again_before_what_they_share_is_made_or_dropped():
+    """REQ-1914: ClickHouse has no lock to offer, so each turn is taken through the control
+    plane, and what moved while this worker waited for its turn is left as it is."""
+    from contextlib import contextmanager
+
+    import pytest
+
+    from provisa.federation.attach_connection import Attaching, MovedOn, attaching
+
+    backend = _Backend()
+    rt = _runtime(backend)
+    moved = False
+    turns: list[tuple[str, int]] = []
+
+    @contextmanager
+    def _turn(name: str):
+        before = len(backend.commands)
+        yield
+        turns.append((name, len(backend.commands) - before))
+
+    def _refuse(source_id: str) -> None:
+        if moved:
+            raise MovedOn(source_id)
+
+    with attaching(Attaching(_refuse, _turn)):
+        backend.commands.clear()
+        rt.attach_source(_table("scores-src", "scores"))
+        rt.release_source("scores-src", "org_acme__scores_src")
+        assert [name for name, _ in turns] == ["provisa.attach/org_acme__scores_src"] * 2
+        assert sum(made for _, made in turns) == len(backend.commands) > 0
+        moved = True
+        backend.commands.clear()
+        with pytest.raises(MovedOn):
+            rt.attach_source(_table("scores-src", "scores"))
+        assert backend.commands == []

@@ -29,9 +29,10 @@ from provisa.pgwire.function_call import maybe_invoke_registered_function
 from provisa.transpiler.bind_style import DOLLAR, BoundStatement
 from provisa.transpiler.transpile import lowered_statement
 from provisa.pgwire.client_statement import ClientStatement
+from tests.bound_statements import Handed
 
 
-class _Pools:
+class _Pools(Handed):
     """A PostgreSQL source's pool: a statement is lowered for postgres and written for a
     dollar-style driver with its values (``SourcePool.bound``), then executed."""
 

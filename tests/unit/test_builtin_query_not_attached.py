@@ -301,6 +301,10 @@ def _read(state, monkeypatch, table: dict) -> list[str]:
         monkeypatch.setattr(
             materialization, "_lookup_gql_remote_table", lambda *_a: ({}, {"arguments": []})
         )
+        # REQ-1914: the read takes the registration for its model's version.
+        monkeypatch.setattr(
+            materialization, "_called_gql_remote_table", lambda *_a: ({}, {"arguments": []})
+        )
         monkeypatch.setattr(materialization, "_mat_gql_remote_table", _gql_remote)
     sql = f'SELECT * FROM "{state.source_catalogs[table["source_id"]]}"."{table["schema_name"]}"."{name}"'
     asyncio.run(materialize_api_to_engine_cache(sql, state, table_ids=[table["id"]]))

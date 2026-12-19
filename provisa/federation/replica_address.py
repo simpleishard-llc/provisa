@@ -128,6 +128,17 @@ def replica_table_name(
     return _bounded(name, joined)
 
 
+def row_cache_table_name(replica_table: str, version: int) -> str:
+    """REQ-1914: the row cache of a table whose rows are fetched by key (REQ-1865), at the replica's
+    name ``replica_table``, named for ``version``, the version of its source's connection it keeps
+    rows of, as the fill tables are (``api_source.fill_cache.fill_table``): a row fetched from where
+    the source was answers no model of where it is now, whatever its expiry. A source whose
+    connection never changed (version 0) keeps the replica's own name."""
+    if not version:
+        return replica_table
+    return _bounded(f"{replica_table}__v{version}", f"{replica_table}\x00{version}")
+
+
 def view_table_name(schema_name: str, table_name: str) -> str:
     """The one name of a registered view's stored table in its org's views schema, on every engine:
     its schema and name joined, by the rules a replica is named by (:func:`replica_table_name`).

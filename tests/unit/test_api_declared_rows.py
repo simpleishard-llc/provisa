@@ -33,6 +33,7 @@ from provisa.api.data import hydration
 from provisa.api_source.models import ApiColumn, ApiColumnType, ApiEndpoint
 from provisa.federation.replica_address import ReplicaRoutes
 from provisa.federation.replica_state import ReplicaNotLanded
+from tests.bound_statements import held_remote
 
 pytestmark = pytest.mark.unit
 
@@ -74,7 +75,7 @@ def _state(kept: frozenset, *, table_ttl: int | None = None, source_ttl: int = -
         hot_manager=None,
         api_endpoints={("stripe", "stripe_customers"): _endpoint()},
         api_sources={"stripe": SimpleNamespace(base_url="https://api.stripe.com")},
-        graphql_remote_sources={},
+        graphql_remote_sources=held_remote({}),
         source_types={"stripe": "openapi"},
         tables=[_customers(table_ttl)],
         relationships=[],

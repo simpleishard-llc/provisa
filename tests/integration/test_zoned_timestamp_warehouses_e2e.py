@@ -63,10 +63,11 @@ async def test_snowflake_timestamp_tz_and_ltz(snowflake_warehouse_left_as_found)
             "account": os.environ["SNOWFLAKE_ACCOUNT"],
             "warehouse": os.environ.get("SNOWFLAKE_WAREHOUSE", "COMPUTE_WH"),
         },
+        made_at=0,
     )
     try:
         rows = (
-            await pool.execute(
+            await pool.now("a test").execute(
                 "sf-zoned",
                 # The test's own Snowflake SQL, written from its tree for the driver (REQ-913).
                 authored(
@@ -100,10 +101,11 @@ async def test_bigquery_timestamp():
         database=os.environ["GOOGLE_CLOUD_PROJECT"],
         user="",
         password="",
+        made_at=0,
     )
     try:
         rows = (
-            await pool.execute(
+            await pool.now("a test").execute(
                 "bq-zoned",
                 # The test's own BigQuery SQL, written from its tree for the driver (REQ-913).
                 authored(

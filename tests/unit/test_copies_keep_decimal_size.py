@@ -31,6 +31,7 @@ from provisa.mv.models import JoinPattern, MVDefinition, MVStatus, TableIdentity
 from provisa.transpiler.bind_style import QMARK
 from provisa.transpiler.router import Route
 from tests.helpers import engine_plan
+from tests.bound_statements import handed
 
 _FINE = Decimal("0.12345")
 _WIDE = Decimal("123456789012345.12345")  # past DuckDB's own DECIMAL(18,3)
@@ -154,7 +155,10 @@ async def _jdbc():
         fetch=AsyncMock(side_effect=lambda _size: next(batches)), close=AsyncMock()
     )
     driver = SimpleNamespace(bind_style=QMARK, open_stream=AsyncMock(return_value=stream))
-    state = _state(source_pools={"src": driver}, source_dialects={"src": "postgres"})
+    state = _state(
+        source_pools=handed(SimpleNamespace(get={"src": driver}.get)),
+        source_dialects={"src": "postgres"},
+    )
     tree = sqlglot.parse_one("SELECT * FROM amounts", read="postgres")
     return await read(state, _table(), None, tree)
 
@@ -167,7 +171,9 @@ async def _live_only():
         reason=AsyncMock(return_value=None), execute=AsyncMock(return_value=result)
     )
     tree = sqlglot.parse_one("SELECT id, fine, wide FROM amounts", read="postgres")
-    return await read(_state(source_pools={"src": driver}), Part(_table(), tree))
+    return await read(
+        _state(source_pools=handed(SimpleNamespace(get={"src": driver}.get))), Part(_table(), tree)
+    )
 
 
 _READERS = [_mongodb, _cosmosdb, _elasticsearch, _qdrant, _code, _jdbc, _live_only]

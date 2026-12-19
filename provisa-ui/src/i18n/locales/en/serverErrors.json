@@ -141,6 +141,7 @@
       "unknown_command": "Unknown command '{{name}}'",
       "write_not_admitted": "Role '{{role}}' may not make this write: a write needs the write right, write access to every column it writes, and rows the role's row filter admits.",
       "write_not_supported": "'{{table}}' does not take {{operation}}: its source cannot carry it",
+      "sources_unconfirmed": "The server cannot confirm with its control plane that its sources are as it knows them: try again in a moment",
       "source_being_rebuilt": "Source '{{source}}' has changed and the model is being rebuilt with it: try again in a moment",
       "source_unbound": "Source '{{source}}' has no connection in environment '{{env}}': bind it, or re-copy it from the parent",
       "system_catalog_unavailable": "The engine's '{{catalog}}' catalog is being registered. Try again shortly.",
@@ -171,10 +172,10 @@
       "parameter_not_written": "The relationship {{relationship}} joins on the parameter {{parameter}}, which a statement binds to a value and never writes. A write does not make {{relationship}}.",
       "table_is_withdrawn": "{{table}} is withdrawn: out of production until it is put back",
       "view_awaits_rule_rebuild": "The view {{view}} is being built again for a change to the row rules on its inputs. This role can read it once that build has published.",
-      "view_being_rebuilt": "The view {{view}} is being rebuilt: it, or a view it reads, was redefined since its rows were built. It can be read once that rebuild has finished.",
       "parameter_required": "Table '{{table}}' requires the parameter(s) {{parameters}}: give each a value (a WHERE condition on its column in SQL, an argument in GraphQL).",
       "parameter_wrong_type": "The parameter {{parameter}} takes a value of type {{type}}; '{{value}}' is not one.",
-      "statement_failed": "The statement failed inside the server ({{kind}}): {{error}}"
+      "statement_failed": "The statement failed inside the server ({{kind}}): {{error}}",
+      "view_being_rebuilt": "The view {{view}} is being rebuilt: it, or a view it reads, was redefined since its rows were built. It can be read once that rebuild has finished."
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter for '{{source_type}}' does not implement discover_schema",
@@ -268,9 +269,9 @@
     "ingest": {
       "engine_unavailable": "No engine available for ingest source '{{source_id}}'",
       "invalid_json": "Request body must be valid JSON",
-      "item_not_object": "Item {{position}} of the request is not a JSON object; no event was saved",
       "source_not_found": "Ingest source '{{source_id}}' not found",
-      "table_not_found": "Ingest table '{{table}}' not found for source '{{source_id}}'"
+      "table_not_found": "Ingest table '{{table}}' not found for source '{{source_id}}'",
+      "item_not_object": "Item {{position}} of the request is not a JSON object; no event was saved"
     },
     "invites": {
       "config_not_loaded": "Server configuration is not loaded",
@@ -600,9 +601,9 @@
       "column_request_approved": "Read granted to {{roles}} in {{domain}}",
       "relationship_same_entity_unpaired": "Relationship '{{relationship}}' cannot be marked same entity: its columns pair in order, and {{source_columns}} of {{source}} and {{target_columns}} of {{target}} are not the same number of columns",
       "declared_size_missing": "Column '{{column}}': declaring its size needs a numeric type with a precision and a scale",
-      "source_setting_null": "{{setting}} cannot be null: leave it out to keep what the source has",
       "registration_tag": "Column {{column}}: a registration puts only natural_language and nl_timestamp on a column. Register the table, then put '{{tag}}' on it.",
       "tags_at_registration": "Column {{column}}: tags are put on as a table is registered. On a registered table, put a tag on or take it off instead.",
+      "source_setting_null": "{{setting}} cannot be null: leave it out to keep what the source has",
       "name_reserved_prefix": "The name '{{table}}' is reserved: names beginning with _provisa_ are Provisa's own. Use another name.",
       "source_column_reserved_prefix": "The name '{{table}}' is reserved: names beginning with _provisa_ are Provisa's own. To register a source column of that name, give the column an alias."
     },
@@ -1140,8 +1141,8 @@
     "reference_library": {
       "collection_in_use": "Folder or repository {{collection}} is used by {{names}}",
       "collection_not_found": "The reference library has no folder or repository {{collection}}",
-      "read_only": "This document is not edited here: {{reason}}",
       "scan_running": "{{title}} is being scanned now; rescan it once that scan has ended",
+      "read_only": "This document is not edited here: {{reason}}",
       "source_changed": "{{address}} changed at its source since it was opened for editing; it was not overwritten: open it again to edit what it holds now"
     }
   }

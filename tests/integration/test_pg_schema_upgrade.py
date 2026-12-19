@@ -606,6 +606,7 @@ _CREATE_ONLY = {
     ),
     "schema_layout": "id digest",
     "session_temp_schemas": "store_schema session_id beat_at",
+    "source_watchers": "node_id confirmed checked_at",
     "sources": "id type host port database username dialect",
     "stores": "id url",
     "synthetic_dataset_tables": "dataset_id table_id profile_env run_id scale",

@@ -141,6 +141,7 @@
       "unknown_command": "פקודה לא מוכרת '{{name}}'",
       "write_not_admitted": "התפקיד '{{role}}' אינו רשאי לבצע כתיבה זו: כתיבה דורשת את הרשאת הכתיבה, גישת כתיבה לכל עמודה שנכתבת, ושורות שמסנן השורות של התפקיד מתיר.",
       "write_not_supported": "'{{table}}' אינה מקבלת {{operation}}: המקור שלה אינו יכול לבצע זאת",
+      "sources_unconfirmed": "השרת אינו יכול לאמת מול מישור הבקרה שלו שהמקורות הם כפי שהוא מכיר אותם: יש לנסות שוב בעוד רגע",
       "source_being_rebuilt": "המקור '{{source}}' השתנה והמודל נבנה מחדש איתו: יש לנסות שוב בעוד רגע",
       "source_unbound": "למקור '{{source}}' אין חיבור בסביבה '{{env}}': יש לקשר אותו או להעתיק אותו מחדש מסביבת האב",
       "system_catalog_unavailable": "הקטלוג '{{catalog}}' של המנוע נמצא בתהליך רישום. יש לנסות שוב בעוד רגע.",
@@ -171,10 +172,10 @@
       "parameter_not_written": "הקשר {{relationship}} מצטרף לפי הפרמטר {{parameter}}, שהצהרה קושרת לערך ולעולם אינה כותבת. כתיבה אינה יוצרת את {{relationship}}.",
       "table_is_withdrawn": "{{table}} הוסרה מהייצור: מחוץ לייצור עד שתוחזר",
       "view_awaits_rule_rebuild": "התצוגה {{view}} נבנית מחדש בעקבות שינוי בכללי השורות של הקלטים שלה. תפקיד זה יוכל לקרוא אותה לאחר שהבנייה תפורסם.",
-      "view_being_rebuilt": "התצוגה {{view}} נבנית מחדש: היא, או תצוגה שהיא קוראת, הוגדרה מחדש מאז שנבנו השורות שלה. ניתן יהיה לקרוא אותה לאחר שהבנייה תסתיים.",
       "parameter_required": "הטבלה '{{table}}' דורשת את הפרמטר או הפרמטרים {{parameters}}: תנו לכל אחד ערך (תנאי WHERE על העמודה שלו ב-SQL, ארגומנט ב-GraphQL).",
       "parameter_wrong_type": "הפרמטר {{parameter}} מקבל ערך מסוג {{type}}; '{{value}}' אינו כזה.",
-      "statement_failed": "ההצהרה נכשלה בתוך השרת ({{kind}}): {{error}}"
+      "statement_failed": "ההצהרה נכשלה בתוך השרת ({{kind}}): {{error}}",
+      "view_being_rebuilt": "התצוגה {{view}} נבנית מחדש: היא, או תצוגה שהיא קוראת, הוגדרה מחדש מאז שנבנו השורות שלה. ניתן יהיה לקרוא אותה לאחר שהבנייה תסתיים."
     },
     "discovery": {
       "adapter_missing_discover_schema": "המתאם עבור '{{source_type}}' אינו מממש discover_schema",
@@ -268,9 +269,9 @@
     "ingest": {
       "engine_unavailable": "אין מנוע זמין עבור מקור הקליטה '{{source_id}}'",
       "invalid_json": "גוף הבקשה חייב להיות JSON תקין",
-      "item_not_object": "פריט {{position}} בבקשה אינו אובייקט JSON; לא נשמר אף אירוע",
       "source_not_found": "מקור הקליטה '{{source_id}}' לא נמצא",
-      "table_not_found": "טבלת הקליטה '{{table}}' לא נמצאה עבור המקור '{{source_id}}'"
+      "table_not_found": "טבלת הקליטה '{{table}}' לא נמצאה עבור המקור '{{source_id}}'",
+      "item_not_object": "פריט {{position}} בבקשה אינו אובייקט JSON; לא נשמר אף אירוע"
     },
     "invites": {
       "config_not_loaded": "תצורת השרת אינה טעונה",
@@ -600,9 +601,9 @@
       "column_request_approved": "קריאה הוענקה ל-{{roles}} ב-{{domain}}",
       "relationship_same_entity_unpaired": "לא ניתן לסמן את הקשר '{{relationship}}' כאותה ישות: העמודות מותאמות לפי הסדר, ומספר העמודות {{source_columns}} של {{source}} שונה ממספר העמודות {{target_columns}} של {{target}}",
       "declared_size_missing": "עמודה '{{column}}': כדי להצהיר על הגודל שלה נדרש טיפוס מספרי עם דיוק ומספר ספרות אחרי הנקודה",
-      "source_setting_null": "{{setting}} לא יכול להיות null: השמיטו אותו כדי לשמור על הערך של המקור",
       "registration_tag": "עמודה {{column}}: רישום מצמיד לעמודה רק את natural_language ואת nl_timestamp. רשמו את הטבלה ואז הצמידו לה את '{{tag}}'.",
       "tags_at_registration": "עמודה {{column}}: תגים מוצמדים בעת רישום טבלה. בטבלה רשומה, הצמידו או הסירו את התג עצמו.",
+      "source_setting_null": "{{setting}} לא יכול להיות null: השמיטו אותו כדי לשמור על הערך של המקור",
       "name_reserved_prefix": "השם '{{table}}' שמור: שמות המתחילים ב-_provisa_ שייכים ל-Provisa. השתמשו בשם אחר.",
       "source_column_reserved_prefix": "השם '{{table}}' שמור: שמות המתחילים ב-_provisa_ שייכים ל-Provisa. כדי לרשום עמודת מקור בשם זה, תנו לעמודה כינוי."
     },
@@ -1140,8 +1141,8 @@
     "reference_library": {
       "collection_in_use": "התיקייה או המאגר {{collection}} בשימוש על ידי {{names}}",
       "collection_not_found": "בספריית העיון אין תיקייה או מאגר {{collection}}",
-      "read_only": "מסמך זה אינו נערך כאן: {{reason}}",
       "scan_running": "{{title}} נסרק כעת; סרקו אותו מחדש לאחר שהסריקה תסתיים",
+      "read_only": "מסמך זה אינו נערך כאן: {{reason}}",
       "source_changed": "{{address}} השתנה במקור מאז שנפתח לעריכה; הוא לא נדרס: פתחו אותו שוב כדי לערוך את מה שהוא מכיל כעת"
     }
   }

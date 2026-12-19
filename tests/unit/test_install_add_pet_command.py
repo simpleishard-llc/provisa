@@ -27,6 +27,7 @@ from starlette.testclient import TestClient
 from provisa.api_source.models import ApiSource
 from provisa.core.config_loader import parse_config
 from provisa.executor import source_operation as ops
+from tests.bound_statements import held_remote
 
 _REPO = Path(__file__).resolve().parents[2]
 BASE = "http://petstore-mock:8080/api/v3"
@@ -47,12 +48,14 @@ def state(monkeypatch) -> SimpleNamespace:
     st = SimpleNamespace(
         multitenancy=False,
         source_types={"petstore-api": "openapi"},
-        openapi_specs={
-            "petstore-api": {
-                "spec": json.loads((_REPO / "demo/petstore_server/openapi.json").read_text()),
-                "base_url": BASE,
+        openapi_specs=held_remote(
+            {
+                "petstore-api": {
+                    "spec": json.loads((_REPO / "demo/petstore_server/openapi.json").read_text()),
+                    "base_url": BASE,
+                }
             }
-        },
+        ),
         api_sources={"petstore-api": ApiSource(id="petstore-api", type="openapi", base_url=BASE)},
     )
     monkeypatch.setattr("provisa.api.app.state", st)

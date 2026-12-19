@@ -131,102 +131,118 @@ async def _load_and_register(  # REQ-314, REQ-315, REQ-316, REQ-317, REQ-320, RE
 
     resolved_base_url = base_url.strip() or spec_server_url(spec, spec_path or "")
 
-    async with pool.acquire() as _conn:
-        from provisa.core.models import Source, SourceType
-        from provisa.core.repositories import source as source_repo
-        from provisa.graphql_remote.brands import BRAND_HINT
+    async def _save() -> tuple[dict, int, int]:
+        """Store the source, and have this worker follow it."""
+        async with pool.acquire() as _conn:
+            from provisa.core.models import Source, SourceType
+            from provisa.core.repositories import source as source_repo
+            from provisa.graphql_remote.brands import BRAND_HINT
 
-        from provisa.api_source.openapi_endpoint import TABLE_SPECS_KEY
+            from provisa.api_source.openapi_endpoint import TABLE_SPECS_KEY
 
-        _existing = await source_repo.get(cast("Connection", _conn), source_id)
-        # REQ-2100: a source registered again keeps what each of its registered tables is read
-        # by, read off the new spec now, before anything is written.
-        _tables = (
-            {}
-            if _existing is None
-            else await _registered_key_fetches(cast("Connection", _conn), source_id, spec)
-        )
-        _spec_source = Source(
-            id=source_id,
-            type=SourceType.openapi,
-            host="",
-            port=0,
-            database="",
-            username="",
-            path=spec_path if spec_path else ":inline:",
-            federation_hints={BRAND_HINT: brand} if brand else {},
-            brand_setup=setup or {},
-        )
-        if _existing is not None:
-            # REQ-1909: re-importing a spec replaces the spec, not the operator's Load Management
-            # and Timeliness settings the upsert now persists (cache, live cap, gates).
-            _kept = source_repo.source_from_row(_existing)
-            _spec_source = _kept.model_copy(
-                update={
-                    "type": SourceType.openapi,
-                    "path": _spec_source.path,
-                    "brand_setup": _kept.brand_setup if setup is None else setup,
-                    "mapping": {**_kept.mapping, TABLE_SPECS_KEY: _tables},
-                }
+            _existing = await source_repo.get(cast("Connection", _conn), source_id)
+            # REQ-2100: a source registered again keeps what each of its registered tables is read
+            # by, read off the new spec now, before anything is written.
+            _tables = (
+                {}
+                if _existing is None
+                else await _registered_key_fetches(cast("Connection", _conn), source_id, spec)
             )
-        await source_repo.upsert(cast("Connection", _conn), _spec_source)
-        # REQ-316/REQ-318: what the source's tables are called through (api_source.caller):
-        # its base URL, and its auth when this call is the registration that supplies it.
-        from provisa.api_source.openapi_endpoint import (
-            register_openapi_source,
-            store_openapi_auth,
+            _spec_source = Source(
+                id=source_id,
+                type=SourceType.openapi,
+                host="",
+                port=0,
+                database="",
+                username="",
+                path=spec_path if spec_path else ":inline:",
+                federation_hints={BRAND_HINT: brand} if brand else {},
+                brand_setup=setup or {},
+            )
+            if _existing is not None:
+                # REQ-1909: re-importing a spec replaces the spec, not the operator's Load Management
+                # and Timeliness settings the upsert now persists (cache, live cap, gates).
+                _kept = source_repo.source_from_row(_existing)
+                _spec_source = _kept.model_copy(
+                    update={
+                        "type": SourceType.openapi,
+                        "path": _spec_source.path,
+                        "brand_setup": _kept.brand_setup if setup is None else setup,
+                        "mapping": {**_kept.mapping, TABLE_SPECS_KEY: _tables},
+                    }
+                )
+            await source_repo.upsert(cast("Connection", _conn), _spec_source)
+            # REQ-316/REQ-318: what the source's tables are called through (api_source.caller):
+            # its base URL, and its auth when this call is the registration that supplies it.
+            from provisa.api_source.openapi_endpoint import (
+                register_openapi_source,
+                store_openapi_auth,
+            )
+
+            await register_openapi_source(cast("Connection", _conn), source_id, resolved_base_url)
+            if store_auth:
+                await store_openapi_auth(
+                    cast("Connection", _conn), source_id, api_auth(auth_config)
+                )
+        from provisa.api.org_runtime import count_source_moves
+
+        # REQ-1914: before its document and address follow.
+        versions = await count_source_moves(state, pool)
+
+        queries, mutations = parse_spec(spec, operation_overrides=operation_overrides)
+
+        if relationships:
+            from provisa.api.admin.graphql_remote_router import (
+                _upsert_relationships_to_semantic_layer,
+            )
+
+            await _upsert_relationships_to_semantic_layer(relationships, state.model_db, state)
+
+        state.openapi_specs.hold(
+            source_id,
+            {
+                "spec_path": spec_path,
+                "spec_content": spec_content,
+                "spec": spec,
+                "base_url": resolved_base_url,
+                "domain_id": domain_id,
+                "cache_ttl": cache_ttl,
+                "operation_overrides": operation_overrides or {},
+                "relationships": relationships or [],
+                "setup": _spec_source.brand_setup,
+                # REQ-2100: what each registered table is read by, as the source's row now keeps it.
+                TABLE_SPECS_KEY: _tables,
+            },
+            version=versions[source_id],
         )
 
-        await register_openapi_source(cast("Connection", _conn), source_id, resolved_base_url)
-        if store_auth:
-            await store_openapi_auth(cast("Connection", _conn), source_id, api_auth(auth_config))
+        # REQ-1729: the upsert above wrote straight to the sources table — state.source_types and
+        # state.source_catalogs (needed by available_schemas/catalog_for) only backfill from that
+        # table inside _rebuild_schemas, mirroring graphql_remote_router's own registration.
+        try:
+            from provisa.api.app import _rebuild_schemas
 
-    queries, mutations = parse_spec(spec, operation_overrides=operation_overrides)
+            await _rebuild_schemas()
+        except Exception:
+            log.warning("Schema rebuild failed after openapi registration", exc_info=True)
 
-    if relationships:
-        from provisa.api.admin.graphql_remote_router import _upsert_relationships_to_semantic_layer
+        # REQ-1729: createSource's mutation path also provisions the source ON THE ENGINE (the
+        # ATTACH/catalog-create a later query needs); this REST endpoint never did.
+        from types import SimpleNamespace
 
-        await _upsert_relationships_to_semantic_layer(relationships, state.model_db, state)
+        from provisa.api.admin.schema_common import SourceInput, _register_source_on_engine
 
-    if not hasattr(state, "openapi_specs"):
-        state.openapi_specs = {}
-    state.openapi_specs[source_id] = {
-        "spec_path": spec_path,
-        "spec_content": spec_content,
-        "spec": spec,
-        "base_url": resolved_base_url,
-        "domain_id": domain_id,
-        "cache_ttl": cache_ttl,
-        "operation_overrides": operation_overrides or {},
-        "relationships": relationships or [],
-        "setup": _spec_source.brand_setup,
-        # REQ-2100: what each registered table is read by, as the source's row now keeps it.
-        TABLE_SPECS_KEY: _tables,
-    }
+        _register_source_on_engine(
+            state,
+            Source(id=source_id, type=SourceType.openapi, path=spec_path),
+            cast(SourceInput, SimpleNamespace(id=source_id)),
+        )
 
-    # REQ-1729: the upsert above wrote straight to the sources table — state.source_types and
-    # state.source_catalogs (needed by available_schemas/catalog_for) only backfill from that
-    # table inside _rebuild_schemas, mirroring graphql_remote_router's own registration.
-    try:
-        from provisa.api.app import _rebuild_schemas
+        return spec, len(queries), len(mutations)
 
-        await _rebuild_schemas()
-    except Exception:
-        log.warning("Schema rebuild failed after openapi registration", exc_info=True)
+    from provisa.api.org_runtime import saved_to_its_end
 
-    # REQ-1729: createSource's mutation path also provisions the source ON THE ENGINE (the
-    # ATTACH/catalog-create a later query needs); this REST endpoint never did.
-    from types import SimpleNamespace
-
-    from provisa.api.admin.schema_common import SourceInput, _register_source_on_engine
-
-    _register_source_on_engine(
-        state,
-        Source(id=source_id, type=SourceType.openapi, path=spec_path),
-        cast(SourceInput, SimpleNamespace(id=source_id)),
-    )
-
-    return spec, len(queries), len(mutations)
+    return await saved_to_its_end(_save())
 
 
 async def _registered_key_fetches(conn: Connection, source_id: str, spec: dict) -> dict:
@@ -440,7 +456,7 @@ async def refresh_openapi_source(request: Request, source_id: str):  # REQ-321
     require_capability_request(request, "source_registration")
     from provisa.api.app import state
 
-    specs = getattr(state, "openapi_specs", {})
+    specs = state.openapi_specs
     if source_id not in specs:
         raise ApiError(
             404,
@@ -449,7 +465,11 @@ async def refresh_openapi_source(request: Request, source_id: str):  # REQ-321
             source_id=source_id,
         )
 
-    reg = specs[source_id]
+    from provisa.api.org_runtime import sources_of
+
+    # REQ-1914: what is stored again is the registration of the source as the model in force has
+    # it: refused while it moves, never one of the place it was.
+    reg = state.openapi_specs.of(sources_of(state)).get(source_id)
     try:
         _, n_offered, n_commands = await _load_and_register(
             source_id,
@@ -599,16 +619,25 @@ async def put_openapi_spec(source_id: str, request: Request):  # REQ-315, REQ-31
         # server URL relative to the spec names no address of its own.
         sandbox_egress.require_url_allowed(base_url)
 
-    if not hasattr(state, "openapi_specs"):
-        state.openapi_specs = {}
-    state.openapi_specs[source_id] = {
-        **existing,
-        "spec": spec,
-        "spec_path": existing.get("spec_path", ""),
-        "base_url": base_url,
-        # A spec stored for a source no registration added has no brand setup (REQ-2265).
-        "setup": existing["setup"] if existing else {},
-    }
+    # REQ-1914: held at the version of the source's connection as it is stored now; a source
+    # not stored yet is at the stamp as it is now, past every model read before it.
+    from provisa.core import source_version
+
+    assert state.model_db is not None, "a request is served once the control plane is up"
+    async with state.model_db.acquire() as conn:
+        version = (await source_version.read_on(conn, [source_id]))[source_id]
+    state.openapi_specs.hold(
+        source_id,
+        {
+            **existing,
+            "spec": spec,
+            "spec_path": existing.get("spec_path", ""),
+            "base_url": base_url,
+            # A spec stored for a source no registration added has no brand setup (REQ-2265).
+            "setup": existing["setup"] if existing else {},
+        },
+        version=version,
+    )
 
     log.info(
         "Stored spec for OpenAPI source %s (%d tables and %d commands on offer)",

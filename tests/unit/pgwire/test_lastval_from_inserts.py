@@ -34,7 +34,7 @@ from provisa.pgwire.generated_keys import (
     returning_added,
 )
 from provisa.transpiler.bind_style import FORMAT
-from tests.bound_statements import authored, bound
+from tests.bound_statements import authored, bound, handed
 from provisa.pgwire.client_statement import ClientStatement
 
 ID = (GeneratedColumn("id", 1),)
@@ -208,7 +208,7 @@ def _write_plan(pg_sql: str, dialect: str = "postgres", *, writes: bool = True):
 
 
 def _state(driver) -> SimpleNamespace:
-    pools = MagicMock()
+    pools = handed(MagicMock())
     pools.has.return_value = True
     pools.get.return_value = driver
     return SimpleNamespace(source_pools=pools)

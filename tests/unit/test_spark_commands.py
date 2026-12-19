@@ -29,6 +29,7 @@ from provisa.executor.drivers.spark_connect import SparkStatementFailed
 from provisa.executor.function_dispatch import dispatch_function
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import BoundStatement
+from tests.bound_statements import Handed
 
 SRC = "lake"
 NO_PROCEDURES = (
@@ -45,7 +46,7 @@ class _Driver:
         return await self.pool.execute(SRC, statement)
 
 
-class _Pool:
+class _Pool(Handed):
     """A connected Spark source: answers its catalog's statements, records every statement."""
 
     def __init__(self) -> None:

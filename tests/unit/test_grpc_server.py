@@ -22,7 +22,7 @@ import pytest
 from tests.sql_text import compiled_query
 from provisa.executor.result import QueryResult
 from provisa.grpc.server import ProvisaServicer, _nodes_field, _rpc_role
-from tests.bound_statements import authored
+from tests.bound_statements import authored, handed
 from tests.role_state import RoleState
 from tests.helpers import stand_in_plan
 
@@ -86,7 +86,7 @@ def _make_state(role_id: str = "admin", schema=None, ctx=None):
         contexts={role_id: ctx or MagicMock()},
         rls_contexts={role_id: RLSContext.empty()},
         roles={role_id: {"id": role_id, "capabilities": []}},
-        source_pools=MagicMock(),
+        source_pools=handed(MagicMock()),
         source_types={},
         source_dialects={},
         masking_rules={},
@@ -334,7 +334,7 @@ class TestHandleQuery:
         entirely and calls execute_native directly, mirroring Flight SQL's DIRECT fast path."""
         pb2, msg_cls = _make_pb2_module("Orders", ["id", "amount"])
         state = _make_state()
-        state.source_pools = MagicMock()
+        state.source_pools = handed(MagicMock())
         state.source_pools.has.return_value = True
         # REQ-1898: this source's driver has no streaming DIRECT read, so the fast path must fall
         # through to the buffered execute_native terminal under test here — the streaming variant
@@ -440,7 +440,7 @@ class TestHandleQuery:
         before sending the first message."""
         pb2, msg_cls = _make_pb2_module("Orders", ["id", "amount"])
         state = _make_state()
-        state.source_pools = MagicMock()
+        state.source_pools = handed(MagicMock())
         state.source_pools.has.return_value = True
         state.source_pools.supports_stream.return_value = True
 

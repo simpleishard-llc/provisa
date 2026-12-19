@@ -55,24 +55,24 @@ class GrpcRemoteRegisterRequest(BaseModel):
     relationships: list[dict] = []
 
 
-async def _load_and_register(  # REQ-322, REQ-323, REQ-324, REQ-325, REQ-326, REQ-327, REQ-329
+async def grpc_remote_entry(  # REQ-322, REQ-327, REQ-1914
     source_id: str,
     proto_path: str,
     server_address: str,
+    *,
     namespace: str,
     domain_id: str,
     import_paths: list[str],
     tls: bool,
     auth_config: dict | None,
     cache_ttl: int,
-    state,
     method_overrides: dict[str, str] | None = None,
     relationships: list[dict] | None = None,
-) -> tuple[str, dict[str, int]]:
-    """Load proto, compile stubs, open channel, register tables/functions.
-
-    Returns the proto text and what the source registered and offers (:func:`remote_source_counts`).
-    """
+) -> dict:
+    """The registration of a gRPC source as a process holds it (``state.grpc_remote_sources``):
+    its proto read and its stubs compiled, and the query and mutation methods it offers. Nothing
+    is stored and no channel is opened: a channel belongs to the event loop it is opened on, and
+    each request that calls the source opens its own on its own loop (executor.channel_for)."""
     from provisa.grpc_remote.loader import load_proto, compile_proto_stubs
     from provisa.grpc_remote.mapper import map_proto
     from provisa.grpc_remote.executor import load_stubs
@@ -106,86 +106,7 @@ async def _load_and_register(  # REQ-322, REQ-323, REQ-324, REQ-325, REQ-326, RE
     pb2 = load_stubs(pb2_path)
 
     queries, mutations = map_proto(proto_dict, namespace, source_id, domain_id, method_overrides)
-
-    if state.model_db is None:
-        raise ApiError(503, "grpc_remote.database_not_connected", "Database not connected")
-
-    # REQ-1742: self-register the `sources` row here, the same pattern
-    # register_graphql_remote_source (graphql_remote_router.py) already uses — a generic
-    # createSource call from the UI would need to send SourceType.grpc_remote, but the Sources
-    # form's own internal type string for this connector is "grpc" (constants.ts), which is not a
-    # valid SourceType; the backend registering itself sidesteps that mismatch entirely, matching
-    # graphql_remote's own working design rather than requiring the frontend to reconcile two
-    # different vocabularies.
-    from provisa.core.repositories import source as source_repo
-
-    async with state.model_db.acquire() as conn:
-        await source_repo.save_row(
-            conn,
-            {
-                "id": source_id,
-                "type": "grpc_remote",
-                "host": server_address,
-                "port": 0,
-                "database": "",
-                "username": "",
-                "dialect": "",
-                # REQ-1730: proto_path/namespace/tls/import_paths persisted here (path +
-                # federation_hints — the same pattern exasol's tls_fingerprint and graphql_remote's
-                # own path/url use) so _load_grpc_remote_sources_from_db (app_loaders.py) can
-                # recompile stubs and reopen the channel on a process that never itself handled this
-                # POST — a fresh worker, a restart, or another engine's backend in the REQ-1730
-                # swap harness. Without this, `state.grpc_remote_sources` — pure in-memory, built
-                # only by THIS handler — stays empty on any other process, and every query against
-                # the table silently finds no registration to read from (verified live: a query
-                # hung waiting on results that never landed, no error surfaced anywhere).
-                "path": proto_path,
-                "federation_hints": {
-                    "namespace": namespace,
-                    "tls": "true" if tls else "false",
-                    "import_paths": ",".join(import_paths or []),
-                    "cache_ttl": str(cache_ttl),
-                },
-                "description": "",
-            },
-            update_columns=["host", "description", "path", "federation_hints"],
-        )
-        if domain_id:
-            from provisa.core.repositories import domain as domain_repo
-
-            # REQ-1919: written when created; "" is the column's own default.
-            await domain_repo.ensure(conn, domain_id, "")
-
-    # REQ-322 (amended 2026-10-02): adding or refreshing the source registers no table. The
-    # tables already registered are brought up to date with the proto; every other query method
-    # is on offer to the Register Table picker.
-    async with state.model_db.acquire() as conn:
-        n_tables = await _register_schema(
-            source_id,
-            queries,
-            conn,
-            namespace,
-            domain_id,
-            registered=await registered_query_tables(conn, source_id),
-        )
-
-    # Open gRPC channel and populate state.grpc_remote_sources BEFORE the rebuild/reconcile below
-    # (REQ-1730: moved ahead of _rebuild_schemas, was after it). _load_grpc_remote_sources_from_db
-    # (app_loaders.py) — wired into _rebuild_schemas so a process that never itself handled this
-    # POST can reconstruct this same state on reload — guards against re-entry with
-    # `if source_id in state.grpc_remote_sources: continue`. With the channel/state populated only
-    # AFTER _rebuild_schemas() (the original order), that guard could never see this registration
-    # yet, since _register_schema's INSERTs (just above) already made `sources`/`registered_tables`
-    # visible to that reload query before this source_id ever reached state.grpc_remote_sources —
-    # so _rebuild_schemas() recursed straight back into _load_and_register for the SAME source_id
-    # it was still in the middle of registering (verified live: registration hung past 60s, no
-    # error, no row ever listed).
-    # No channel is opened here: a channel belongs to the event loop it is opened on, and each
-    # request that calls the source opens its own on its own loop (executor.channel_for).
-    if not hasattr(state, "grpc_remote_sources"):
-        state.grpc_remote_sources = {}
-
-    state.grpc_remote_sources[source_id] = {
+    return {
         "proto_path": proto_path,
         "proto_text": proto_text,
         "server_address": server_address,
@@ -204,37 +125,152 @@ async def _load_and_register(  # REQ-322, REQ-323, REQ-324, REQ-325, REQ-326, RE
         "mutations": mutations,
     }
 
-    # REQ-1742 gap: this used to call _rebuild_schemas() BEFORE _register_schema — but
-    # graphql_remote_router.py's own working order (which this now mirrors exactly) rebuilds
-    # AFTER its table registration, not before. Rebuilding first left state.tables/
-    # registered_tables reflecting a snapshot from before _register_schema's INSERTs, so the
-    # reconcile below (which reads state.tables) saw a source with a sources-table row but no
-    # tables yet, and never created the landing view — a query against the table still failed
-    # "no such table" even though _register_schema itself had already succeeded.
-    from provisa.api.app import _rebuild_schemas
 
-    try:
-        await _rebuild_schemas()
-    except Exception:
-        log.warning("Schema rebuild failed after grpc-remote registration", exc_info=True)
+async def _load_and_register(  # REQ-322, REQ-323, REQ-324, REQ-325, REQ-326, REQ-327, REQ-329
+    source_id: str,
+    proto_path: str,
+    server_address: str,
+    namespace: str,
+    domain_id: str,
+    import_paths: list[str],
+    tls: bool,
+    auth_config: dict | None,
+    cache_ttl: int,
+    state,
+    method_overrides: dict[str, str] | None = None,
+    relationships: list[dict] | None = None,
+) -> tuple[str, dict[str, int]]:
+    """Load proto, compile stubs, store the source, register tables/functions.
 
-    # REQ-1729/REQ-1742: same gap graphql_remote_router.py already fixed for itself — grpc_remote
-    # has no live connector (not in the pgwire-replica _OPERAND_BUILDERS set), so its tables are
-    # MATERIALIZED-only; this router upserts registered_tables/table_columns rows directly via
-    # _register_schema above and never reconciled, so a query against a freshly grpc-remote-
-    # registered table failed "no such table: grpc_remote.<table>" — the landing schema/view had
-    # never been created in the engine catalog.
-    try:
-        await state.federation_engine.reconcile_landed_tables()
-    except Exception:
-        log.exception("landed-table reconcile after grpc-remote registration failed")
+    Returns the proto text and what the source registered and offers (:func:`remote_source_counts`).
+    """
+    entry = await grpc_remote_entry(
+        source_id,
+        proto_path,
+        server_address,
+        namespace=namespace,
+        domain_id=domain_id,
+        import_paths=import_paths,
+        tls=tls,
+        auth_config=auth_config,
+        cache_ttl=cache_ttl,
+        method_overrides=method_overrides,
+        relationships=relationships,
+    )
+    proto_text, queries, mutations = entry["proto_text"], entry["queries"], entry["mutations"]
 
-    if relationships:
-        from provisa.api.admin.graphql_remote_router import _upsert_relationships_to_semantic_layer
+    if state.model_db is None:
+        raise ApiError(503, "grpc_remote.database_not_connected", "Database not connected")
 
-        await _upsert_relationships_to_semantic_layer(relationships, state.model_db, state)
+    # REQ-1742: self-register the `sources` row here, the same pattern
+    # register_graphql_remote_source (graphql_remote_router.py) already uses — a generic
+    # createSource call from the UI would need to send SourceType.grpc_remote, but the Sources
+    # form's own internal type string for this connector is "grpc" (constants.ts), which is not a
+    # valid SourceType; the backend registering itself sidesteps that mismatch entirely, matching
+    # graphql_remote's own working design rather than requiring the frontend to reconcile two
+    # different vocabularies.
+    from provisa.core.repositories import source as source_repo
 
-    return proto_text, remote_source_counts(n_tables, len(queries), len(mutations))
+    async def _save() -> tuple[str, dict]:
+        """Store the source, and have this worker follow it."""
+        async with state.model_db.acquire() as conn:
+            await source_repo.save_row(
+                conn,
+                {
+                    "id": source_id,
+                    "type": "grpc_remote",
+                    "host": server_address,
+                    "port": 0,
+                    "database": "",
+                    "username": "",
+                    "dialect": "",
+                    # REQ-1730: proto_path/namespace/tls/import_paths persisted here (path +
+                    # federation_hints — the same pattern exasol's tls_fingerprint and graphql_remote's
+                    # own path/url use) so _load_grpc_remote_sources_from_db (app_loaders.py) can
+                    # recompile stubs and reopen the channel on a process that never itself handled this
+                    # POST — a fresh worker, a restart, or another engine's backend in the REQ-1730
+                    # swap harness. Without this, `state.grpc_remote_sources` — pure in-memory, built
+                    # only by THIS handler — stays empty on any other process, and every query against
+                    # the table silently finds no registration to read from (verified live: a query
+                    # hung waiting on results that never landed, no error surfaced anywhere).
+                    "path": proto_path,
+                    "federation_hints": {
+                        "namespace": namespace,
+                        "tls": "true" if tls else "false",
+                        "import_paths": ",".join(import_paths or []),
+                        "cache_ttl": str(cache_ttl),
+                    },
+                    "description": "",
+                },
+                update_columns=["host", "description", "path", "federation_hints"],
+            )
+            if domain_id:
+                from provisa.core.repositories import domain as domain_repo
+
+                # REQ-1919: written when created; "" is the column's own default.
+                await domain_repo.ensure(conn, domain_id, "")
+        from provisa.api.org_runtime import count_source_moves
+
+        # REQ-1914: before its address follows.
+        versions = await count_source_moves(state, state.model_db)
+
+        # REQ-322 (amended 2026-10-02): adding or refreshing the source registers no table. The
+        # tables already registered are brought up to date with the proto; every other query method
+        # is on offer to the Register Table picker.
+        async with state.model_db.acquire() as conn:
+            n_tables = await _register_schema(
+                source_id,
+                queries,
+                conn,
+                namespace,
+                domain_id,
+                registered=await registered_query_tables(conn, source_id),
+            )
+
+        # Hold the registration BEFORE the rebuild/reconcile below (REQ-1730: moved ahead of
+        # _rebuild_schemas, was after it). _load_grpc_remote_sources_from_db (app_loaders.py) --
+        # wired into _rebuild_schemas so a process that never itself handled this POST can
+        # reconstruct the same registration on reload -- keeps one held at the version its source
+        # is at now, so the rebuild below does not make it again (REQ-1914).
+        state.grpc_remote_sources.hold(source_id, entry, version=versions[source_id])
+
+        # REQ-1742 gap: this used to call _rebuild_schemas() BEFORE _register_schema — but
+        # graphql_remote_router.py's own working order (which this now mirrors exactly) rebuilds
+        # AFTER its table registration, not before. Rebuilding first left state.tables/
+        # registered_tables reflecting a snapshot from before _register_schema's INSERTs, so the
+        # reconcile below (which reads state.tables) saw a source with a sources-table row but no
+        # tables yet, and never created the landing view — a query against the table still failed
+        # "no such table" even though _register_schema itself had already succeeded.
+        from provisa.api.app import _rebuild_schemas
+
+        try:
+            await _rebuild_schemas()
+        except Exception:
+            log.warning("Schema rebuild failed after grpc-remote registration", exc_info=True)
+
+        # REQ-1729/REQ-1742: same gap graphql_remote_router.py already fixed for itself — grpc_remote
+        # has no live connector (not in the pgwire-replica _OPERAND_BUILDERS set), so its tables are
+        # MATERIALIZED-only; this router upserts registered_tables/table_columns rows directly via
+        # _register_schema above and never reconciled, so a query against a freshly grpc-remote-
+        # registered table failed "no such table: grpc_remote.<table>" — the landing schema/view had
+        # never been created in the engine catalog.
+        try:
+            await state.federation_engine.reconcile_landed_tables()
+        except Exception:
+            log.exception("landed-table reconcile after grpc-remote registration failed")
+
+        if relationships:
+            from provisa.api.admin.graphql_remote_router import (
+                _upsert_relationships_to_semantic_layer,
+            )
+
+            await _upsert_relationships_to_semantic_layer(relationships, state.model_db, state)
+
+        return proto_text, remote_source_counts(n_tables, len(queries), len(mutations))
+
+    from provisa.api.org_runtime import saved_to_its_end
+
+    return await saved_to_its_end(_save())
 
 
 def query_columns(query) -> tuple[list, list]:
@@ -486,7 +522,7 @@ async def refresh_grpc_remote_source(request: Request, source_id: str):  # REQ-3
     require_capability_request(request, "source_registration")
     from provisa.api.app import state  # REQ-1742: see register_grpc_remote_source
 
-    sources = getattr(state, "grpc_remote_sources", {})
+    sources = state.grpc_remote_sources
     if source_id not in sources:
         raise ApiError(
             404,
@@ -495,7 +531,11 @@ async def refresh_grpc_remote_source(request: Request, source_id: str):  # REQ-3
             source_id=source_id,
         )
 
-    reg = sources[source_id]
+    from provisa.api.org_runtime import sources_of
+
+    # REQ-1914: what is stored again is the registration of the source as the model in force has
+    # it: refused while it moves, never one of the place it was.
+    reg = state.grpc_remote_sources.of(sources_of(state)).get(source_id)
     try:
         _, counts = await _load_and_register(
             source_id,
