@@ -11,12 +11,14 @@
 """REQ-2281: a schema build on the ClickHouse engine with no materialization store DSN (embedded
 chdb, no engine URL) registers the entity tables without asking for a store it never reads.
 
-The startup crash (r516 B3): ``_entity_tables._built_ids`` asked whether each built-in text
-entity's hub stood, even with no entity in service, and the native backend resolved
+The startup crash (r516 B3): the startup asked whether each built-in text entity's hub stood
+(``_entity_tables._built_ids``; REQ-2281 amended 2026-12-01: each entity view registered gets its
+first build, ``entities.views.first_builds``), even with no entity in service, and the native
+backend resolved
 ``engine.materialize_store()`` -- which raises ``MaterializeStoreUnconfigured`` on ClickHouse with no
 URL -- only to pick the write face that every engine with a native store takes. The entity tables
-on ClickHouse are its own tables (``EngineStore``: engine SQL into the replicas schema), so the
-engine's own catalog (``system.tables``) answers. Proven on the embedded engine, in this process."""
+on ClickHouse are its own tables (``EngineStore``: engine SQL into its views and replicas
+schemas), so the engine's own catalog (``system.tables``) answers. Proven on the embedded engine, in this process."""
 
 # Requirements: REQ-2281
 
@@ -35,6 +37,7 @@ from provisa.federation.clickhouse_quoting import ch_ident
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.federation.engine import MaterializeStoreUnconfigured, build_clickhouse_engine
 from provisa.federation.runtime import EngineRuntime
+from provisa.mv.registry import MVRegistry
 from tests.bound_statements import ch_authored  # noqa: E402
 
 
@@ -60,7 +63,7 @@ def clickhouse(chdb_runtime, no_store, monkeypatch):
     monkeypatch.setattr(engine.backend, "_runtime_for", lambda state: chdb_runtime)
     monkeypatch.setattr(engine.backend, "_store_runtime", lambda: chdb_runtime)
     # The org serves no view: an engine read answers each view it names first (REQ-135).
-    state = SimpleNamespace(view_sql_map={})
+    state = SimpleNamespace(view_sql_map={}, active_org_id="acme")
     state.federation_engine = EngineRuntime(engine, state)
     monkeypatch.setattr("provisa.api.app.state", state, raising=False)
     return state
@@ -86,10 +89,16 @@ def model(monkeypatch):
     return names
 
 
-def _built(state) -> set[int]:
-    from provisa.api._entity_tables import _built_ids
+def _first_builds(state) -> list[str]:
+    from provisa.entities.views import first_builds
 
-    return asyncio.run(_built_ids(state, conn=None))
+    return asyncio.run(first_builds(state))
+
+
+def _stands(state, view) -> bool:
+    from provisa.entities.views import entity_store
+
+    return asyncio.run(entity_store(state, "test").exists(view))
 
 
 def test_the_engine_has_no_store_dsn(clickhouse):
@@ -101,8 +110,9 @@ def test_with_no_entity_in_service_startup_asks_no_store(clickhouse, model, monk
     def _no_store(state, reason):
         raise AssertionError(f"the store was asked for ({reason}) with no entity in service")
 
-    monkeypatch.setattr("provisa.api._entity_tables.entity_store", _no_store)
-    assert _built(clickhouse) == set()
+    monkeypatch.setattr("provisa.entities.views.entity_store", _no_store)
+    clickhouse.mv_registry = MVRegistry()
+    assert _first_builds(clickhouse) == []
 
 
 def test_a_landed_table_is_answered_from_the_engines_own_tables(clickhouse, chdb_runtime):
@@ -123,9 +133,11 @@ def test_a_landed_table_is_answered_from_the_engines_own_tables(clickhouse, chdb
 def test_a_built_in_entitys_hub_is_found_built_in_clickhouse(clickhouse, chdb_runtime, model):
     builtin = TYPES[0]
     model[builtin.entity] = [("acme", "Acme")]
-    hub = hub_table(builtin.entity, builtin.term_id)
-    assert _built(clickhouse) == set()
+    hub = hub_table(builtin.entity)
+    assert _stands(clickhouse, hub) is False
 
+    # Stored where its materialized view's build targets it: the derived source's replica
+    # address of its registration, the engine's own tables (views.stored_target).
     address = clickhouse.federation_engine.replica_address(
         source_id=DERIVED_SOURCE_ID, schema_name=hub.schema_name, table_name=hub.table_name
     )
@@ -136,7 +148,7 @@ def test_a_built_in_entitys_hub_is_found_built_in_clickhouse(clickhouse, chdb_ru
         )
     )
     try:
-        assert _built(clickhouse) == {hub.id}
+        assert _stands(clickhouse, hub) is True
     finally:
         chdb_runtime.run_sync(ch_authored(f"DROP DATABASE IF EXISTS {ch_ident(address.schema)}"))
 

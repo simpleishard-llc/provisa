@@ -181,7 +181,7 @@ class GovernedPG:
                     return rows, cur.rowcount
 
                 if two_steps:
-                    from provisa.pgwire.keyed_writes import split, writes
+                    from provisa.pgwire.keyed_writes import answer, split, writes
 
                     two = split(sqlglot.parse_one(governed, read="postgres"))
                     keys = run(two.read, params)[0] if two.read is not None else None
@@ -191,6 +191,8 @@ class GovernedPG:
                         rows, affected = run(statement, values if two.read is not None else params)
                         returned.extend(rows)
                         count += affected
+                    # The statement's answer over the rows written, as the pipeline gives it.
+                    self.names, returned = answer(two, returned, params)
                 else:
                     returned, count = run(governed, params)
                 after = {

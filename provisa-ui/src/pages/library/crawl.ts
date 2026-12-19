@@ -47,10 +47,11 @@ export const MAX_DEPTH = 10;
 /** How a crawl's start signs in: a Microsoft app registration, a Google sign-in, or none here. */
 export type SignInKind = "microsoft" | "google" | null;
 
-/** Why a URI cannot start a crawl: the i18n key under referenceLibrary and its values. */
+/** Why an address cannot start a crawl: the i18n key under referenceLibrary and its values. */
 export interface UriRefusal {
-  key: "uriNotUri" | "uriScheme";
+  key: "uriNotUri" | "uriScheme" | "notInConnection";
   scheme?: string;
+  folder?: string;
 }
 
 /** The scheme `uri` is on, lower case; null when it is not a URI. */
@@ -130,4 +131,44 @@ export function crawlSignIn(
       mapping: { gdrive_auth: GDRIVE_OAUTH, refresh_token: v(f.refresh) },
     },
   };
+}
+
+/** Glob characters, as Python's glob.has_magic reads them. */
+const GLOB = /[*?[]/;
+
+/** The folder a saved files connection reads: its path up to the first segment holding a glob
+ * character (provisa/file_source/files_glob.py split_source_path), with no trailing slash. */
+export function connectionFolder(sourcePath: string): string {
+  let prefix = "";
+  let rest = sourcePath;
+  const at = sourcePath.indexOf("://");
+  if (at > 0) {
+    prefix = sourcePath.slice(0, at + 3);
+    rest = sourcePath.slice(at + 3);
+  }
+  const parts = rest.split("/");
+  const first = parts.findIndex((part) => GLOB.test(part));
+  const folder = first < 0 ? rest : parts.slice(0, first).join("/");
+  return `${prefix}${folder}`.replace(/\/+$/, "");
+}
+
+/** The folder inside a saved connection that `address` names, as the path under the connection's
+ * own folder the API takes (`root`): a path typed as is, or a full address inside the folder.
+ * A full address outside it is refused with the folder it must be inside. */
+export function rootInConnection(
+  address: string,
+  sourcePath: string,
+): { root: string } | { refusal: UriRefusal } {
+  const typed = address.trim();
+  const folder = connectionFolder(sourcePath);
+  const full = schemeOf(typed) !== null || typed.startsWith("/");
+  if (!full) return { root: typed.replace(/^\/+|\/+$/g, "") };
+  const local = folder.includes("://") ? folder : `file://${folder}`;
+  const asUri = typed.includes("://") ? typed : `file://${typed}`;
+  const trimmed = asUri.replace(/\/+$/, "");
+  for (const base of new Set([folder, local])) {
+    if (trimmed === base) return { root: "" };
+    if (trimmed.startsWith(`${base}/`)) return { root: trimmed.slice(base.length + 1) };
+  }
+  return { refusal: { key: "notInConnection", folder } };
 }

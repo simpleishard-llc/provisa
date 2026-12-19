@@ -206,14 +206,14 @@ def agreed(evidence: Iterable[Evidence]) -> list[Evidence]:
 
 
 async def scored_links(
-    store: EntityStore, entity: Entity, term_id: int, domains: Iterable[str]
+    store: EntityStore, entity: Entity, domains: Iterable[str]
 ) -> list[Evidence]:
     """The evidence of the build's scored candidates in the link tables of ``domains``: every
     fuzzy candidate (similar enough by the entity's own threshold), and an unmatched name whose
     best candidate is near it (``weights.NEAR_BANDS``)."""
     from provisa.entities.served import hub_table, link_table
 
-    hub = hub_table(entity.name, term_id)
+    hub = hub_table(entity.name)
     if not await store.exists(hub):
         return []
     out: list[Evidence] = []
@@ -232,7 +232,7 @@ async def scored_links(
                 c("h.norm_name"),
                 c("l.score"),
             ],
-            table_as(store.table(links.schema_name, links.table_name), "l"),
+            table_as(store.node(links), "l"),
             joins=[(_in_service(store, hub), eq(c("h.hub_key"), c("l.hub_key")))],
             where=and_all(
                 [
@@ -268,7 +268,7 @@ def _in_service(store: EntityStore, hub: ServedTable) -> exp.Subquery:
     return derived(
         select(
             [c("hub_key"), c("display_name"), c("norm_name")],
-            store.table(hub.schema_name, hub.table_name),
+            store.node(hub),
             where=and_all(
                 [
                     eq(c("retired"), boolean(False)),
@@ -282,7 +282,7 @@ def _in_service(store: EntityStore, hub: ServedTable) -> exp.Subquery:
 
 
 async def near_mentions(
-    store: EntityStore, entity: Entity, term_id: int, found: Iterable[Mapping]
+    store: EntityStore, entity: Entity, found: Iterable[Mapping]
 ) -> list[Evidence]:
     """The evidence of the approved names text scanning found for a type resolving against
     ``entity`` (``found``: ``text.found.found_values`` rows): each with the hub rows' names near
@@ -291,7 +291,7 @@ async def near_mentions(
     from provisa.entities.served import hub_table
 
     names = [(str(f["display_value"]), float(f["confidence"])) for f in found]
-    hub = hub_table(entity.name, term_id)
+    hub = hub_table(entity.name)
     if not names or not await store.exists(hub):
         return []
     confidence = dict(sorted(names, key=lambda n: n[1]))  # a name of two types: the surer

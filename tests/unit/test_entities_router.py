@@ -37,7 +37,7 @@ from provisa.core.schema_org import (
     table_columns,
 )
 from provisa.entities import groundings
-from provisa.entities.served import hub_table_id
+from provisa.entities.served import hub_table
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -181,9 +181,21 @@ async def _create(term_id: int, role: str = "entity_steward") -> dict:
     )
 
 
-async def test_a_steward_creates_an_entity_and_a_reader_lists_it(plane):
+async def test_a_steward_creates_an_entity_and_a_reader_lists_it(plane, monkeypatch):
     term_id, _ids = plane
     assert await _create(term_id) == {"name": "party"}
+    # REQ-2281 (amended 2026-12-01): the party hub, a registered view the build serves.
+    view = hub_table("party")
+    hub_row = {
+        "id": 9001,
+        "source_id": DERIVED_SOURCE_ID,
+        "schema_name": view.schema_name,
+        "table_name": view.table_name,
+        "alias": view.alias,
+        "domain_id": view.domain_id,
+        "columns": [],
+    }
+    monkeypatch.setattr(appmod.state, "tables", [hub_row], raising=False)
     listed = await entities_router.list_entities(_request("entity_reader"))  # type: ignore[arg-type]
     assert listed["can_create"] is False
     [party] = listed["entities"]
@@ -191,7 +203,7 @@ async def test_a_steward_creates_an_entity_and_a_reader_lists_it(plane):
     assert party["definition"] == "Someone we deal with"
     assert party["owner"] == "u-entity_steward"
     # The id its hub is served under names its label on the graph (the instance graph reads it).
-    assert party["hub_table_id"] == hub_table_id(term_id)
+    assert party["hub_table_id"] == 9001
     # The reader reaches neither feeding domain: both are counted, neither named.
     assert party["sources"] == [] and party["hidden_sources"] == 2
     # REQ-2281 (amended 2026-12-04): the entity's domains are its class term's, which the navbar

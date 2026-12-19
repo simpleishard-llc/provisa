@@ -283,7 +283,7 @@ async def edge_rows(request: Request, edge_id: int) -> dict:
     from sqlglot import exp
 
     from provisa.compiler.naming import domain_to_sql_name
-    from provisa.entities.served import LINK_TABLE
+    from provisa.entities.served import link_table
     from provisa.entities.text.mentions import mention_kind
     from provisa.entities.text.patterns import PatternKey
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route
@@ -300,7 +300,12 @@ async def edge_rows(request: Request, edge_id: int) -> dict:
     kind = mention_kind(PatternKey(edge["target_kind"], edge["target_key"], entity=edge["entity"]))
     sql = (
         exp.select("raw_value", "norm_value", "score")
-        .from_(exp.table_(LINK_TABLE, db=domain_to_sql_name(edge["source_domain"])))
+        .from_(
+            exp.table_(
+                link_table(edge["source_domain"]).alias,
+                db=domain_to_sql_name(edge["source_domain"]),
+            )
+        )
         .where(
             exp.and_(
                 exp.EQ(this=exp.column("entity"), expression=exp.Literal.string(kind)),

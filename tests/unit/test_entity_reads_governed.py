@@ -30,7 +30,8 @@ from provisa.api.errors import ApiError
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.entities.alias_review import COLUMN, FUZZY, MENTION, Evidence
 from provisa.entities.governance import reads_whole, value_inputs
-from provisa.entities.served import hub_table_id, link_table_id, values_table_id
+from provisa.core.models import DERIVED_SOURCE_ID
+from provisa.entities.served import HUB, LINKS, VALUES, hub_table
 from provisa.pgwire._pipeline import ApprovalDenied
 from tests.unit.asked_as import PERSON, _a_person_asks  # noqa: F401
 from tests.unit.test_approval_hook_holds import (  # noqa: F401
@@ -157,16 +158,25 @@ async def test_every_table_feeding_an_entity_is_where_its_values_come_from():
         ],
         [{"name": "company", "term_id": 8}],
         [6],
+        # REQ-2281 (amended 2026-12-01): each entity view by its registration's id.
+        {
+            (HUB, "party"): 101,
+            (VALUES, "party"): 102,
+            (LINKS, "crm"): 201,
+            (LINKS, "billing"): 202,
+            (HUB, "company"): 103,
+            (VALUES, "company"): 104,
+        },
     )
     feeding = frozenset({1, 2, 3, 4, 5})
     assert inputs == {
-        hub_table_id(7): feeding,
-        values_table_id(7): feeding,
+        101: feeding,
+        102: feeding,
         # A name in either domain is matched as an alias the two tables hold.
-        link_table_id("crm"): frozenset({2, 5}),
-        link_table_id("billing"): frozenset({2, 5}),
-        hub_table_id(8): frozenset({6}),
-        values_table_id(8): frozenset({6}),
+        201: frozenset({2, 5}),
+        202: frozenset({2, 5}),
+        103: frozenset({6}),
+        104: frozenset({6}),
     }
 
 
@@ -289,7 +299,8 @@ async def steward(plane, monkeypatch):  # noqa: F811
     term_id, ids = plane
     await _create(term_id)
     await ground_name(ids["customers"])
-    hub, held = hub_table_id(term_id), {"all_columns": {}, "visible_columns": {}}
+    # REQ-2281 (amended 2026-12-01): the party hub, a registered view of the build's tables.
+    hub, held = 9001, {"all_columns": {}, "visible_columns": {}}
     held["all_columns"][hub] = []
     held["visible_columns"][hub] = None
 
@@ -303,7 +314,7 @@ async def steward(plane, monkeypatch):  # noqa: F811
         at = {"entity": name, "domain_id": "crm", "table_name": "customers"}
         return [{**at, "alias": "a", "canonical": c, "conflict": True} for c in ("b", "c")]
 
-    async def alias_evidence(_entity, _term_id, _domains, _found):
+    async def alias_evidence(_entity, _domains, _found):
         at = ("crm", "customers", "name")
         return [
             Evidence(COLUMN, "A1", "a1", "b", "b", (("agreement", 0.5),), *at),
@@ -321,6 +332,18 @@ async def steward(plane, monkeypatch):  # noqa: F811
         for field, entries in held.items():
             rules[field] = {**entries, **rules.get(field, {})}
         serve_as(monkeypatch, ids, **rules)
+        view = hub_table("party")
+        appmod.state.tables.append(
+            {
+                "id": hub,
+                "source_id": DERIVED_SOURCE_ID,
+                "schema_name": view.schema_name,
+                "table_name": view.table_name,
+                "alias": view.alias,
+                "domain_id": view.domain_id,
+                "columns": [],
+            }
+        )
         return ids["customers"]
 
     def hooked(hook: _Hook) -> _Hook:
@@ -521,7 +544,7 @@ async def test_a_veto_names_no_node_of_a_domain_the_steward_does_not_read(two_do
 
 
 async def test_an_alias_agreement_is_a_share_of_the_statements_shown(steward, monkeypatch):
-    async def alias_evidence(_entity, _term_id, _domains, _found):
+    async def alias_evidence(_entity, _domains, _found):
         return [
             Evidence(COLUMN, "A1", "a1", "b", "b", (("agreement", 0.5),), "crm", "customers", "n"),
             Evidence(

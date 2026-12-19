@@ -57,6 +57,7 @@ import {
 import "./JsonApiPage.css";
 import { ExploreMain, ExploreShell, ExploreSide } from "../components/explore/ExploreShell";
 import { ResultPanel } from "../components/explore/ResultPanel";
+import { ShortcutButton } from "../components/shortcut/ShortcutButton";
 import { Tip } from "../components/Tip";
 import { ParamsSection } from "./jsonapi/ParamsSection";
 import { CommandCallPanel } from "./jsonapi/CommandCallPanel";
@@ -913,7 +914,8 @@ export function JsonApiPage() {
             {t("jsonApiPage.selectAtLeastOneFunc")}
           </Text>
         )}
-        <Button
+        <ShortcutButton
+          shortcut="run"
           className="jsonapi-run-btn"
           onClick={handleRun}
           disabled={
@@ -926,7 +928,7 @@ export function JsonApiPage() {
           data-testid="jsonapi-run-button"
         >
           {running ? t("jsonApiPage.runningButton") : t("jsonApiPage.runButton")}
-        </Button>
+        </ShortcutButton>
       </ExploreSide>
 
       <ExploreMain className="jsonapi-main">

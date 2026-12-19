@@ -2,7 +2,7 @@
   "queryBar": {
     "autoImputeOn": "リレーションシップの自動推定がオンです。クリックで無効にします。",
     "autoImputeOff": "表示中のノード間のリレーションシップを自動補完",
-    "run": "クエリを実行（⌘↵）",
+    "run": "クエリを実行（{{keys}}）",
     "clear": "クエリをクリア",
     "placeholderCypher": "サイドバーからラベルを選ぶか、Cypher クエリを入力してください",
     "placeholderSparql": "サイドバーからクラスを選ぶか、SPARQL クエリを入力してください"

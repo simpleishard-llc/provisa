@@ -12,12 +12,14 @@
 // once, and is read and indexed in the background.
 // REQ-2389: or a folder (a root under a files source and a glob) or a GitHub repository, each file
 // it holds a document; it exists at once and is scanned in the background. (Amended 2026-12-18:)
-// the Folder import is the Crawler: it starts from a URI with its own sign-in (or, still, a files
-// source's folder) and follows the links in its documents to a depth, on allowed schemes and hosts.
+// the Folder import is the Crawler: it starts from a folder's address with its own sign-in and
+// follows the links in its documents to a depth, on allowed schemes and hosts. (Maintainer
+// 2026-12-19:) the address is the one field; a saved files connection is a secondary choice that
+// lends its sign-in, and the address is then read inside that connection's folder.
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FileInput, NumberInput, SegmentedControl, TextInput } from "@mantine/core";
+import { Checkbox, FileInput, NumberInput, SegmentedControl, TextInput } from "@mantine/core";
 import { DataMultiSelect as MultiSelect, Select, TagsInput } from "../../components/Select";
 import {
   addLibraryCollection,
@@ -28,13 +30,14 @@ import {
 } from "../../api/referenceLibrary";
 import { useSources } from "../../hooks/useAdminQueries";
 import { scopeChange } from "../../components/admin/referenceScope";
-import { FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
+import { FormChecks, FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
 import { ACCEPT, useReaderOptions } from "./libraryParts";
 import {
   crawlSignIn,
   FOLLOW_SCHEMES,
   MAX_DEPTH,
   NO_SIGN_IN,
+  rootInConnection,
   signInKind,
   uriRefusal,
   type UriRefusal,
@@ -42,8 +45,6 @@ import {
 import { CrawlSignInFields } from "./CrawlSignInFields";
 
 type Mode = "file" | "url" | "folder" | "github";
-/** Where a crawl starts: a URI, or a files source's folder (the API still takes both). */
-type CrawlFrom = "uri" | "source";
 
 /** A GitHub repository's address begins so; the form's placeholder and help show it. */
 const GITHUB = "https://github.com/";
@@ -69,7 +70,8 @@ export function LibraryAddForm({
   const [mode, setMode] = useState<Mode>("file");
   const [file, setFile] = useState<File | null>(null);
   const [url, setUrl] = useState("");
-  const [crawlFrom, setCrawlFrom] = useState<CrawlFrom>("uri");
+  // A saved files connection lends the crawl its sign-in; off, the address signs in on its own.
+  const [useConnection, setUseConnection] = useState(false);
   const [uri, setUri] = useState("");
   const [uriProblem, setUriProblem] = useState<UriRefusal | null>(null);
   const [signIn, setSignIn] = useState(NO_SIGN_IN);
@@ -77,7 +79,6 @@ export function LibraryAddForm({
   const [followSchemes, setFollowSchemes] = useState<string[]>([]);
   const [followHosts, setFollowHosts] = useState<string[]>([]);
   const [sourceId, setSourceId] = useState<string | null>(null);
-  const [root, setRoot] = useState("");
   const [repository, setRepository] = useState("");
   const [ref, setRef] = useState("");
   const [token, setToken] = useState("");
@@ -87,13 +88,17 @@ export function LibraryAddForm({
   const excluded = excludedEdit ?? defaults?.exclude_dirs ?? [];
   const [readers, setReaders] = useState<string[]>([]);
   const [problem, setProblem] = useState("");
-  const filesSources = sources
-    .filter((s) => FILES_TYPES.has(s.type) && !s.isSystem)
-    .map((s) => ({ value: s.id, label: s.id }));
-  const fromUri = mode === "folder" && crawlFrom === "uri";
+  const connections = sources.filter((s) => FILES_TYPES.has(s.type) && !s.isSystem);
+  const filesSources = connections.map((s) => ({ value: s.id, label: s.id }));
+  const fromUri = mode === "folder" && !useConnection;
+  const fromConnection = mode === "folder" && useConnection;
+  const connection = connections.find((s) => s.id === sourceId);
   const signsIn = signInKind(uri);
   const uriError = (refusal: UriRefusal) =>
-    t(`referenceLibrary.${refusal.key}`, { scheme: refusal.scheme });
+    t(`referenceLibrary.${refusal.key}`, { scheme: refusal.scheme, folder: refusal.folder });
+  // The folder inside the chosen connection that the address names. A connection with no path
+  // reads from "" as the server does (reference_library_router: `source["path"] or ""`).
+  const connectionRoot = () => rootInConnection(uri, connection?.path ?? "");
 
   const missing = (): string => {
     if (mode === "file" && file === null) return t("referenceLibrary.fileRequired");
@@ -105,8 +110,11 @@ export function LibraryAddForm({
       const signed = crawlSignIn(signsIn, signIn);
       if ("missing" in signed) return t(`referenceLibrary.${signed.missing}`);
     }
-    if (mode === "folder" && crawlFrom === "source" && !sourceId)
-      return t("referenceLibrary.sourceRequired");
+    if (fromConnection) {
+      if (!sourceId) return t("referenceLibrary.sourceRequired");
+      const inside = connectionRoot();
+      if ("refusal" in inside) return uriError(inside.refusal);
+    }
     if (mode === "github" && !repository.trim()) return t("referenceLibrary.repositoryRequired");
     if (readers.length === 0) return t("referenceLibrary.domainsRequired");
     return "";
@@ -140,12 +148,14 @@ export function LibraryAddForm({
             ...chosen,
           }),
         );
-      } else if (mode === "folder" && sourceId) {
+      } else if (fromConnection && sourceId) {
+        const inside = connectionRoot();
+        if ("refusal" in inside) throw new Error(uriError(inside.refusal));
         onAddedCollection(
           await addLibraryCollection({
             kind: "folder",
             source_id: sourceId,
-            root,
+            root: inside.root,
             ...follow,
             ...chosen,
           }),
@@ -200,74 +210,66 @@ export function LibraryAddForm({
         />
       </FormField>
       {mode === "folder" && (
-        <FormField size="full">
-          <SegmentedControl
-            data-testid="reflib-add-crawl-from"
-            aria-label={t("referenceLibrary.crawlFrom")}
-            value={crawlFrom}
-            onChange={(v) => setCrawlFrom(v as CrawlFrom)}
-            data={[
-              { value: "uri", label: t("referenceLibrary.crawlFromUri") },
-              { value: "source", label: t("referenceLibrary.crawlFromSource") },
-            ]}
-          />
-        </FormField>
-      )}
-      {fromUri && (
         <>
           <FormField
             docs="admin/#tags-library-sections-and-objects"
-            help={t("referenceLibrary.uriHelp")}
+            help={t(
+              useConnection ? "referenceLibrary.uriConnectionHelp" : "referenceLibrary.uriHelp",
+            )}
             size="long"
           >
             <TextInput
               label={t("referenceLibrary.fieldUri")}
               data-testid="reflib-add-uri"
-              required
-              placeholder="s3://bucket/docs"
+              required={!useConnection}
+              placeholder={useConnection ? "policies" : "s3://bucket/docs/"}
               value={uri}
               onChange={(e) => {
                 setUri(e.currentTarget.value);
                 setUriProblem(null);
               }}
-              onBlur={() => setUriProblem(uri.trim() ? uriRefusal(uri) : null)}
+              onBlur={() => setUriProblem(fromUri && uri.trim() ? uriRefusal(uri) : null)}
               error={uriProblem ? uriError(uriProblem) : undefined}
               autoComplete="off"
               spellCheck={false}
             />
           </FormField>
-          <CrawlSignInFields kind={signsIn} fields={signIn} setFields={setSignIn} />
-        </>
-      )}
-      {mode === "folder" && crawlFrom === "source" && (
-        <>
-          <FormField
-            docs="admin/#tags-library-sections-and-objects"
-            help={t("referenceLibrary.sourceHelp")}
-            size="medium"
-          >
-            <Select
-              label={t("referenceLibrary.fieldFilesSource")}
-              data-testid="reflib-add-source"
-              required
-              data={filesSources}
-              value={sourceId}
-              onChange={setSourceId}
-              searchable
-            />
-          </FormField>
-          <FormField
-            docs="admin/#tags-library-sections-and-objects"
-            help={t("referenceLibrary.rootHelp")}
-            size="long"
-          >
-            <TextInput
-              label={t("referenceLibrary.fieldRoot")}
-              data-testid="reflib-add-root"
-              value={root}
-              onChange={(e) => setRoot(e.currentTarget.value)}
-            />
-          </FormField>
+          <FormChecks>
+            <FormField
+              docs="admin/#tags-library-sections-and-objects"
+              help={t("referenceLibrary.useConnectionHelp")}
+              size="medium"
+            >
+              <Checkbox
+                label={t("referenceLibrary.useConnection")}
+                data-testid="reflib-add-use-connection"
+                checked={useConnection}
+                onChange={(e) => {
+                  setUseConnection(e.currentTarget.checked);
+                  setUriProblem(null);
+                }}
+              />
+            </FormField>
+          </FormChecks>
+          {useConnection ? (
+            <FormField
+              docs="admin/#tags-library-sections-and-objects"
+              help={t("referenceLibrary.sourceHelp")}
+              size="medium"
+            >
+              <Select
+                label={t("referenceLibrary.fieldFilesSource")}
+                data-testid="reflib-add-source"
+                required
+                data={filesSources}
+                value={sourceId}
+                onChange={setSourceId}
+                searchable
+              />
+            </FormField>
+          ) : (
+            <CrawlSignInFields kind={signsIn} fields={signIn} setFields={setSignIn} />
+          )}
         </>
       )}
       {mode === "folder" && (
