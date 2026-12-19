@@ -100,15 +100,16 @@ def split(tree: exp.Expr, key: list[str] | None = None) -> TwoStepWrite:
     """:func:`_split`, a write carried across sources by its keys (given the target's ``key``)
     returning what the statement asked for: where ``tree`` is the wrapped form of a write's
     RETURNING (``WITH .., <w> AS (<write> RETURNING <served>) SELECT <list> FROM <w>``), the write
-    by key returns ``<list>`` (:func:`_returns_as_asked`, REQ-1366). So does a write led by WITH
-    that its source cannot run (REQ-039, no ``key``): it runs alone, in two steps, and returns what
-    the statement reads of the rows it writes, or is refused by name. ``tree`` is not changed."""
+    by key returns ``<list>`` (:func:`_returns_as_asked`, REQ-1366). A write led by WITH that its
+    source cannot run (REQ-039, no ``key``) returns its target's served columns, as it always has,
+    where the statement reads them as a list; any other read of them is refused by name (V006).
+    ``tree`` is not changed."""
     from provisa.compiler.write_admission import the_write
 
     found = the_write(tree)  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
     two = _split(tree, key)
     if found is not None and found is not tree:
-        _returns_as_asked(tree, found, two.write)
+        _returns_as_asked(tree, found, two.write, as_asked=key is not None)
     return two
 
 
@@ -145,7 +146,7 @@ def _returned_name(item: exp.Expr) -> str:
     return item.alias_or_name
 
 
-def _returns_as_asked(tree: exp.Expr, found: exp.Expr, write: exp.Expr) -> None:
+def _returns_as_asked(tree: exp.Expr, found: exp.Expr, write: exp.Expr, as_asked: bool) -> None:
     """REQ-1366: give ``write`` -- the write cut from ``found``, the write ``tree`` holds,
     returning the target's served, masked columns -- the RETURNING list ``tree`` reads over those
     rows, in place, each column of the rows written in its served, masked form: what the
@@ -158,7 +159,9 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, write: exp.Expr) -> None:
     or no read of the CTE at all) -- the write in two steps, by key or not, cannot answer that
     query: it is refused by name (V006, the maintainer's decision), never answered with the
     target's served set. So is a list no write returns row by row (an aggregate or a window over
-    the rows written), and a list over the CTE renamed by its alias (``FROM w AS x(a, b)``)."""
+    the rows written), and a list over the CTE renamed by its alias (``FROM w AS x(a, b)``). A
+    list a write not carried across sources by its keys answers (not ``as_asked``) is left as it
+    is: the target's served columns."""
     from provisa.compiler.cte_utils import (
         cte_in_scope,
         folded_identifier,
@@ -197,6 +200,8 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, write: exp.Expr) -> None:
                 "writes; a write returns its rows one by one, so it returns no aggregate or "
                 "window over all of them"
             )
+    if not as_asked:
+        return
     served = {
         _returned_name(e): e.this if isinstance(e, exp.Alias) else e for e in returning.expressions
     }
