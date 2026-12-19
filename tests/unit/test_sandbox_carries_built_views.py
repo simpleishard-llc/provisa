@@ -491,3 +491,116 @@ async def test_the_carried_build_row_survives_the_runtime_builds_prune(
     async with states[_SANDBOX].acquire() as conn:
         [row] = (await conn.execute_core(select(mv_build_state))).fetchall()
     assert (row.mv_id, row.status, row.row_count) == ("view-views.view_mart", "fresh", len(_MART))
+
+
+# --- a bitemporal view's history goes with the record of the build that wrote it ------------------
+
+_LOG = {"view-views.view_order_margins": "mv_views__view_order_margins"}
+
+
+def _template_log(data_dir) -> None:
+    """The template's append log of a bitemporal view reading a live-landed table: not among the
+    built views a sandbox is handed (built_view_tables), but its history is (copy_views_to_sandbox)."""
+    con = duckdb.connect(str(data_dir / _TEMPLATE / "materialize.duckdb"))
+    try:
+        con.execute(f'CREATE SCHEMA "{_views(_TEMPLATE)}"')
+        con.execute(
+            f'CREATE TABLE "{_views(_TEMPLATE)}"."mv_views__view_order_margins" '
+            "(order_id VARCHAR, sys_recorded_at TIMESTAMP)"
+        )
+        con.execute(
+            f'INSERT INTO "{_views(_TEMPLATE)}"."mv_views__view_order_margins" '
+            "VALUES ('o1', TIMESTAMP '2026-12-18 18:00:00')"
+        )
+    finally:
+        con.close()
+
+
+async def _record_appended(db, mv_id: str, status: str) -> None:
+    """The template's record of the build that appended to the log, as its event loop wrote it
+    (coordination.record_build): when it was refreshed, and of which definition."""
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            insert(mv_build_state).values(
+                mv_id=mv_id,
+                region="default",
+                status=status,
+                last_refresh_at=_BUILT_AT,
+                built_at=_BUILT_AT,
+                materialized_definition_version="the template's definition",
+                writer="template-node:1",
+            )
+        )
+
+
+def _order_margins() -> MVDefinition:
+    """The view as the sandbox's runtime build registers it: stale, read from its log alone."""
+    return MVDefinition(
+        id="view-views.view_order_margins",
+        source_tables=[],
+        target_catalog="mat_store",
+        target_schema=_views(_SANDBOX),
+        target_table="mv_views__view_order_margins",
+        sql="SELECT order_id FROM provisioning.orders",
+        semantic_sql="SELECT order_id FROM provisioning.orders",
+        view_schema="views",
+        view_table="view_order_margins",
+        status=MVStatus.STALE,
+        through="as the sandbox's first model reads it",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_bitemporal_views_history_is_read_in_a_new_sandbox_as_its_first_models(
+    data_dir, states
+):
+    """Cloud, 2026-12-18: every new sandbox of the provisioning demo refused order_margins as being
+    rebuilt -- its log was carried and the record of the build that wrote it was not, and no
+    rebuild is started for rows no record names. Carried with that record, the sandbox's first
+    model takes the rows as of its definition, and the view is read from them at once."""
+    from provisa.mv.view_rebuild import settle
+
+    _template_log(data_dir)
+    await _record_appended(states[_TEMPLATE], "view-views.view_order_margins", "fresh")
+    await _record_appended(states[_TEMPLATE], "view-views.view_other", "fresh")  # not carried
+
+    await demo_replicas.copy_views_to_sandbox(_TEMPLATE, _SANDBOX, _LOG)
+
+    async with states[_SANDBOX].acquire() as conn:
+        [row] = (await conn.execute_core(select(mv_build_state))).fetchall()
+    assert (row.mv_id, row.writer, row.materialized_definition_version) == (
+        "view-views.view_order_margins",
+        None,
+        None,
+    )
+    mv = _order_margins()
+    registry = MVRegistry()
+    registry.carry([])  # not among the built views handed over: refreshed by its own landing
+    registry.register(mv)
+    assert mv.status == MVStatus.STALE
+    sandbox = SimpleNamespace(tenant_db=states[_SANDBOX], mv_registry=registry)
+    assert await settle(sandbox, [mv]) == []
+    assert mv.holds_its_own
+    async with states[_SANDBOX].acquire() as conn:
+        [row] = (await conn.execute_core(select(mv_build_state))).fetchall()
+    assert row.materialized_definition_version == mv.definition.version
+
+
+@pytest.mark.asyncio
+async def test_a_bitemporal_views_history_the_template_holds_no_build_of_carries_no_record(
+    data_dir, states
+):
+    """Rows no record names are nobody's (view_rebuild): nothing says what they are of."""
+    from provisa.mv.view_rebuild import settle
+
+    _template_log(data_dir)
+    await _record_appended(states[_TEMPLATE], "view-views.view_order_margins", "stale")
+
+    await demo_replicas.copy_views_to_sandbox(_TEMPLATE, _SANDBOX, _LOG)
+
+    async with states[_SANDBOX].acquire() as conn:
+        assert (await conn.execute_core(select(mv_build_state))).fetchall() == []
+    mv = _order_margins()
+    sandbox = SimpleNamespace(tenant_db=states[_SANDBOX], mv_registry=MVRegistry())
+    assert await settle(sandbox, [mv]) == [mv]
+    assert not mv.holds_its_own
