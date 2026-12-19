@@ -4,9 +4,9 @@
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
 #
-# The cloud.provisa.dev node, shared by its two deploys: scripts/deploy-cloud.sh (a source
-# hot-patch between releases) and scripts/deploy-cloud-release.sh (REQ-1989: a release installed
-# from its own artifacts). Sourced, never executed. The caller sets REPO (the checkout) and STAGE
+# The cloud.provisa.dev node, for scripts/deploy-cloud.sh: its source hot-patch between releases,
+# and its release arms (REQ-2421: a release blue/green on new instances, docs/ops/release-deploy.md).
+# Sourced, never executed. The caller sets REPO (the checkout) and STAGE
 # (a scratch directory it removes on exit) before sourcing, and `set -euo pipefail` itself.
 #
 # Env overrides: NODE, ZONE, PROJECT, CONTAINERS, SITE, SQL_IMAGE, API_CONTAINER, SANDBOX_NODE.
@@ -86,7 +86,8 @@ remote_retry() {
 # config push. A step that recreated as it went started the sandbox VM's new compose on the code
 # from before it (2026-12-01: `provisa.sandbox_supervisor` not importable, the container
 # restart-looped and provisa.service failed). $1, when given, is a check the restart runs once the
-# stack is recreated. deploy-cloud-release.sh recreates the stack itself (recreate_stack).
+# stack is recreated. A release's new pair is recreated by its configure step itself
+# (deploy-cloud.sh release_configure).
 RECREATE=""
 RECREATE_CHECKS=""
 request_recreate() {
@@ -177,7 +178,7 @@ commerce_mode_keys() {
 # uses for PROVISA_EMAIL_API_KEY -- this is the fix, not a workaround: preflight_commerce below
 # stays a hard gate for the case this truly can't heal (the value is missing from .env too).
 # The deployment's own .env: the repo .env of the PRIMARY checkout, the checkout the deployment is
-# applied from (deploy-cloud-release.sh reads its terraform state there too, CLOUD_TF_DIR). Not
+# applied from (a release reads and applies its terraform state there too, CLOUD_TF_DIR). Not
 # $REPO/.env: a deploy run from a job worktree has a checkout with no .env at all. REPO_ENV
 # overrides it.
 REPO_ENV="${REPO_ENV:-$(git -C "$REPO" worktree list --porcelain | sed -n '1s/^worktree //p')/.env}"
@@ -277,7 +278,7 @@ push_commerce_replace() {
 # this defines commerce_env, which prints that environment's STRIPE_ settings one KEY=value per
 # line: deploy-cloud.sh the values the compose it installs will hand the recreated container,
 # BEFORE anything is pushed, so a node that cannot bill is refused before it changes;
-# deploy-cloud-release.sh the running container's, once its recreate has brought it up.
+# a release's configure step the running container's, once its recreate has brought it up.
 # A blank value is a missing value: compose forwards every declared variable, so an unset key
 # reaches the container as "" and the plugin would refuse it on first use. The publishable key is
 # asserted with the secret one because the embedded checkout cannot mount without it. Names and
@@ -305,7 +306,8 @@ preflight_commerce() {
     | sed -n 's/^\(STRIPE_[A-Z_]*\)=.*/   \1=<set>/p'
 }
 
-# The running API container's STRIPE_ settings: deploy-cloud-release.sh's commerce_env.
+# The running API container's STRIPE_ settings: commerce_env's for a release's new pair
+# (deploy-cloud.sh stage_commerce_compose running).
 running_commerce_env() {
   ssh_node "sudo docker exec $API_CONTAINER printenv | grep -E '^STRIPE_' || true" | tr -d '\r'
 }
@@ -944,7 +946,7 @@ engine_images() {
   printf '%s\n' "$IMAGE_REGISTRY/provisa-trino-engine:$1" "$IMAGE_REGISTRY/provisa-zaychik:$1"
 }
 
-# $1, when given, is the release to pin (deploy-cloud-release.sh passes the tag it installs);
+# $1, when given, is the release to pin (a release's configure step passes its tag);
 # without it the checkout's nearest tag is the release.
 push_engine_env() {
   echo "== engine image env"

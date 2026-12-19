@@ -29,7 +29,6 @@ import pytest
 _REPO = Path(__file__).resolve().parents[2]
 _LIB = _REPO / "scripts" / "cloud-node-lib.sh"
 _HOTPATCH = _REPO / "scripts" / "deploy-cloud.sh"
-_RELEASE = _REPO / "scripts" / "deploy-cloud-release.sh"
 
 _ARMS = {"ui", "api", "cfg", "all", "reset", "patch", "sandbox", "sandbox-reset", "verify-demos"}
 _SANDBOX_ARMS = {"api", "cfg", "all", "patch", "sandbox", "sandbox-reset"}
@@ -327,30 +326,37 @@ def test_the_hot_patch_wakes_nothing_itself():
 
 
 def test_every_exit_trap_releases_the_hold():
-    for script in (_HOTPATCH, _RELEASE):
-        traps = re.findall(r"^\s*trap (.*) EXIT$", script.read_text(), re.M)
-        assert traps, script.name
-        for trap in traps:
-            assert "release_awake" in trap, (script.name, trap)
-        # Installed after the library that defines release_awake is sourced.
-        text = script.read_text()
-        assert text.index('. "$REPO/scripts/cloud-node-lib.sh"') < text.index("trap 'release_awake")
+    text = _HOTPATCH.read_text()
+    traps = re.findall(r"^\s*trap (.*) EXIT$", text, re.M)
+    assert traps
+    for trap in traps:
+        assert "release_awake" in trap, trap
+    # Installed after the library that defines release_awake is sourced.
+    assert text.index('. "$REPO/scripts/cloud-node-lib.sh"') < text.index("trap 'release_awake")
 
 
-def test_the_release_wakes_the_sandbox_vm_with_the_shared_wake_and_holds_it_through_its_boot():
-    text = _RELEASE.read_text()
-    tail = _top_level(text)
-    assert tail.index('wake_and_hold "$SANDBOX_NODE"') < tail.index("remove_sandbox_overlay")
+def _release_step(text: str, name: str) -> str:
+    body = text[text.index(f"\n{name}() {{") :]
+    return body[: body.index("\n}\n")]
+
+
+def test_the_release_wakes_the_sandbox_vm_with_the_shared_wake_after_it_moves_the_disks():
+    # REQ-2421: a release stops and starts the pairs it swaps; the sandbox VM is held with the
+    # shared wake only once its coordinator runs on the disks, and every hold is let go before a
+    # stop, so the UI server does not start a VM the step stops.
+    text = _HOTPATCH.read_text()
     assert "wake_sandbox" not in text and "sandbox_status" not in text
-    body = text[text.index("reinstall_sandbox() {") :]
-    body = body[: body.index("\n}\n")]
-    # The tier's hold would make the UI server start the VM this step stops: the coordinator alone
-    # is held across the stop and the start, the tier again once the VM is started.
-    assert (
-        body.index('hold_awake "$(hold_url "$NODE")"')
-        < body.index("instances stop")
-        < body.index("instances start")
-        < body.index('hold_awake "$(hold_url "$SANDBOX_NODE")"')
+    live = _release_step(text, "release_verify_live")
+    assert 'wake_and_hold "$NODE" "$SANDBOX_NODE"' in live
+    for step, moves in (
+        ("release_cutover", "coordinator_disks_cutover"),
+        ("release_rollback", "coordinator_disks_back"),
+    ):
+        body = _release_step(text, step)
+        assert body.index("release_awake") < body.index("instances stop") < body.index(moves), step
+    rollback = _release_step(text, "release_rollback")
+    assert rollback.index("coordinator_disks_back") < rollback.index(
+        'wake_and_hold "$old_c" "$old_s"'
     )
 
 

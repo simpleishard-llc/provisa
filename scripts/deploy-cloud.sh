@@ -108,8 +108,7 @@ report_stop() {
 }
 trap 'report_stop "${BASH_SOURCE[0]}" "$LINENO" "$?" "$BASH_COMMAND"' ERR
 # The node, its ssh, the engine and commerce gates, the reset, the verifies and the wake and hold:
-# shared with scripts/deploy-cloud-release.sh, which installs a release's own artifacts on the
-# same node.
+# the shared library, which every arm here uses, the release arms included.
 # shellcheck source=cloud-node-lib.sh
 . "$REPO/scripts/cloud-node-lib.sh"
 trap 'release_awake; close_private_site; end_run' EXIT
@@ -1015,7 +1014,7 @@ push_unit_restart() {
 # The control-plane compose the arm's restart will create the API container from, for
 # preflight_commerce: "rendered" is the one push_cp_compose installs, "installed" the node's own
 # (the reset arm installs none), "running" the container already created from the release's own
-# compose (the release arm, after its recreate, as scripts/deploy-cloud-release.sh reads it).
+# compose (a release's new pair, after its configure step's recreate).
 COMMERCE_COMPOSE=""
 stage_commerce_compose() {
   COMMERCE_COMPOSE="$STAGE/commerce-compose.yml"
@@ -2056,8 +2055,8 @@ stage_tree_builds() {
 # that stopped it. Run from a checkout of the tag: the verifies are this checkout's. Never run
 # against cloud-dev without the maintainer's go.
 GITHUB_REPO="${GITHUB_REPO:-simpleishard-llc/provisa}"
-# Where the deployment is applied from (as scripts/deploy-cloud-release.sh): its terraform.tfvars,
-# state and initialised providers, in the primary checkout.
+# Where the deployment is applied from: its terraform.tfvars, state and initialised providers, in
+# the primary checkout.
 CLOUD_TF_DIR="${CLOUD_TF_DIR:-$(git -C "$REPO" worktree list --porcelain | sed -n '1s/^worktree //p')/terraform/gcp-saas}"
 # var.coordinator_slots and var.active_slot, which only this script writes.
 SLOTS_FILE="$CLOUD_TF_DIR/blue-green.auto.tfvars.json"
@@ -2338,8 +2337,8 @@ release_create() {
 }
 
 # The new pair's own startup scripts run to their end, then what a release install adds to the
-# release's own stack (scripts/deploy-cloud-release.sh): the engine images and billing keys in the
-# environment the stack is recreated with, then the private plugin pushed into it.
+# release's own stack: the engine images and billing keys in the environment the stack is
+# recreated with, then the private plugin pushed into it.
 release_configure() {
   phase_reached configured && return 0
   local address

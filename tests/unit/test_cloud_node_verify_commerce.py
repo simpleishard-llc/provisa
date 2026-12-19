@@ -72,7 +72,7 @@ def test_a_deploy_without_the_plugin_asks_nothing(tmp_path):
     assert ssh == "", "no node is contacted without the plugin"
 
 
-def test_the_assertion_runs_after_the_restart_in_both_deploy_scripts():
+def test_the_assertion_runs_after_the_restart_in_every_deploy_arm():
     scripts = Path(__file__).parents[2] / "scripts"
     arms = [
         line
@@ -83,7 +83,14 @@ def test_the_assertion_runs_after_the_restart_in_both_deploy_scripts():
     assert len(arms) >= 4
     for arm in arms:
         assert "restart;" in arm and arm.index("restart;") < arm.index("verify_commerce"), arm
-    release = [
-        line.strip() for line in (scripts / "deploy-cloud-release.sh").read_text().splitlines()
-    ]
-    assert release.index("restart_app") < release.index("verify_commerce")
+    # A release (REQ-2421): its configure step recreates the new pair's stack, and its verify step,
+    # which runs after it, asserts the seam on it.
+    text = (scripts / "deploy-cloud.sh").read_text()
+    configure = text[text.index("\nrelease_configure() {") :]
+    configure = configure[: configure.index("\n}\n")]
+    verify = text[text.index("\nrelease_verify() {") :]
+    verify = verify[: verify.index("\n}\n")]
+    assert "systemctl restart provisa" in configure
+    assert "verify_commerce" in verify
+    arm = next(line for line in text.splitlines() if line.strip().startswith("release_create;"))
+    assert arm.index("release_configure") < arm.index("release_verify;")
