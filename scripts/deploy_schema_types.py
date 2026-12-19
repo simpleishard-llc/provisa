@@ -36,8 +36,13 @@ import re
 import sys
 from pathlib import Path
 
-import sqlglot
-from sqlglot import exp
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+# The package root installs core/statement_text before any parse (REQ-039, REQ-203): a comment in
+# schema.sql never writes the metadata of the tree it is read into.
+import provisa  # noqa: E402,F401
+import sqlglot  # noqa: E402
+from sqlglot import exp  # noqa: E402
 
 #: What starts each mismatch row of the script's output.
 MISMATCH_PREFIX = "schema mismatch: "
