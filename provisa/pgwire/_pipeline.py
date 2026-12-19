@@ -1292,8 +1292,12 @@ async def _route_by_model(exec_tree: Any, governed_sql: str, gov_ctx, ctx, state
     # replica, an API source or a windowed view: the checks below and in the routing stage
     # (replica, window, live, hot and API inlining) count every table the governed statement
     # reads, as its routing does (stage2.extract_sources).
-    kw["table_ids"] = _read_by(kw["table_ids"], kw["governed_tree"], gov_ctx)
     memo = kw.get("memo")
+    kw["table_ids"] = (
+        _read_by(kw["table_ids"], kw["governed_tree"], gov_ctx)
+        if memo is None
+        else _kept_read_by(memo, kw["table_ids"], kw["governed_tree"], gov_ctx)
+    )
     answers = (
         answers_in_force(state)
         if memo is not None
@@ -2369,12 +2373,24 @@ class _KeptResultShape:
 
         governed_tree, table_map, _ctx, state = self._args
         column_types = state.schema_build_cache["column_types"]
-        read = {
-            table_id
-            for table in governed_tree.find_all(exp.Table)
-            if (table_id := _resolve_table(table, table_map)) is not None
-        }
-        if not any(_typed_by_model(c) for tid in read for c in column_types.get(tid, [])):
+        # REQ-2403: decided once for this statement and these column types, kept in its memo.
+        held = self._memo.get("wire_typed")
+        if (
+            held is not None
+            and held[0] is governed_tree
+            and held[1] is table_map
+            and held[2] is column_types
+        ):
+            typed = held[3]
+        else:
+            read = {
+                table_id
+                for table in governed_tree.find_all(exp.Table)
+                if (table_id := _resolve_table(table, table_map)) is not None
+            }
+            typed = any(_typed_by_model(c) for tid in read for c in column_types.get(tid, []))
+            self._memo["wire_typed"] = (governed_tree, table_map, column_types, typed)
+        if not typed:
             return None
         return self.now()
 
@@ -4257,7 +4273,11 @@ async def route_governed(
 
     # REQ-074/REQ-1386: open the audit record for this execution of the governed statement. The
     # terminal finalizes it with the real status and duration.
-    _audit = begin_audit(sql, role_id, _parsed_input, gov_ctx, state.model_stamp)
+    # REQ-2403: the tables it reads and what was enforced on it are the governed statement's, kept
+    # in its memo as the compiled path keeps them (_govern_and_route_compiled).
+    _audit = begin_audit(
+        sql, role_id, _parsed_input, gov_ctx, state.model_stamp, kept=governed.memo
+    )
 
     # REQ-863 pipeline order: governance → post-governance optimization → routing.
     # Lower the ONE accepted reference model — the semantic domain.table the catalog
@@ -4271,9 +4291,9 @@ async def route_governed(
     # writes. decide_route only applies that rule when told; the raw-SQL surfaces (pgwire, /data/sql)
     # parse the statement themselves, so the type must be passed through explicitly.
     # REQ-039: a write wherever it stands in the statement, a data-modifying CTE included.
-    from provisa.compiler.write_admission import is_write, written_table_id
+    from provisa.compiler.write_admission import written_table_id
 
-    _is_mutation = is_write(_parsed_input)
+    _is_mutation = _kept_is_write(governed.memo, _parsed_input)
 
     _written_table_id = written_table_id(_parsed_input, governed.gov_ctx) if _is_mutation else None
     from provisa.core.env_classes import REVERSIBLE
@@ -4858,7 +4878,7 @@ async def route_governed(
             ctx=ctx,
             role_id=role_id,  # REQ-1897
             table_ids=_table_ids,  # REQ-1897
-            read_table_ids=_read_by(_table_ids, governed.tree, gov_ctx),
+            read_table_ids=_kept_read_by(governed.memo, _table_ids, governed.tree, gov_ctx),
             cache_table_ids=_kept_by(_cache_hint, _table_ids, governed.tree, gov_ctx),
             cache_opt_in=_cache_hint.opt_in,  # REQ-544 (amended)
             cache_ttl=_cache_hint.ttl,
@@ -5004,7 +5024,7 @@ async def route_governed(
             ctx=ctx,
             role_id=role_id,  # REQ-1897
             table_ids=_table_ids,  # REQ-1897
-            read_table_ids=_read_by(_table_ids, governed.tree, gov_ctx),
+            read_table_ids=_kept_read_by(governed.memo, _table_ids, governed.tree, gov_ctx),
             cache_table_ids=_kept_by(_cache_hint, _table_ids, governed.tree, gov_ctx),
             cache_opt_in=_cache_hint.opt_in,  # REQ-544 (amended)
             cache_ttl=_cache_hint.ttl,
@@ -6252,6 +6272,24 @@ def _read_by(
     from provisa.compiler.stage2 import read_table_ids
 
     return tuple(dict.fromkeys((*table_ids, *read_table_ids(governed_tree, gov_ctx))))
+
+
+def _kept_read_by(
+    memo: dict[str, Any], table_ids: tuple[int, ...], governed_tree: Any, gov_ctx: Any
+) -> tuple[int, ...]:
+    """:func:`_read_by`, kept in the governed statement's ``memo`` for that tree and governance
+    (REQ-2403): a repeat does not walk the tree again."""
+    held = memo.get("read_by")
+    if (
+        held is not None
+        and held[0] is governed_tree
+        and held[1] is gov_ctx
+        and held[2] == table_ids
+    ):
+        return held[3]
+    ids = _read_by(table_ids, governed_tree, gov_ctx)
+    memo["read_by"] = (governed_tree, gov_ctx, table_ids, ids)
+    return ids
 
 
 def _response_cache_policy(plan: _Plan, state: Any) -> tuple[int, set[int]] | None:
