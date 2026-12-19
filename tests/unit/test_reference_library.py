@@ -91,7 +91,9 @@ def test_plain_text_is_read_as_paragraphs():
     ("content", "media", "name", "says"),
     [
         (b"x", "application/zip", "a.zip", "does not read application/zip"),
-        (b"\xff\xfe\x00", extract.PLAIN, "a.txt", "is not utf-8 text"),
+        (b"\xff\xff\x00", extract.PLAIN, "a.txt", "is not utf-8 text"),
+        # A UTF-16 byte order mark names the encoding the rest is read in (REQ-2185).
+        (b"\xff\xfe\x00", extract.PLAIN, "a.txt", "is not utf-16 text"),
         (b"<html><body><script>x</script></body></html>", extract.HTML, "a.html", "holds no text"),
     ],
 )
