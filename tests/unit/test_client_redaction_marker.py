@@ -382,7 +382,7 @@ def test_a_prompt_and_a_text_sent_to_a_model_carry_the_bare_marker():
 #: The functions that write Provisa's own records -- a log, a span, the audit trail -- and so use
 #: the form that names the rule. Any other use of it is a client surface sending the named form.
 RECORDS = {
-    ("observability/redaction_otel.py", "_attributes"),
+    ("observability/redaction_otel.py", "_attribute"),
     ("observability/redaction_otel.py", "redacted_span"),
     ("observability/redaction_otel.py", "on_emit"),
     ("observability/redaction_otel.py", "filter"),

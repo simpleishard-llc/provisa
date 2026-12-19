@@ -32,9 +32,12 @@ through -- and nothing of the answer is kept, so one answer never evicts the res
 
 An answer the cache will not keep (the request did not opt in, or the operator's settings do not
 permit it) holds its lists in the process while they fit in :data:`HELD_ANSWER_BYTES`, the bytes of
-one batch: the status and the errors are known before the body starts, the memory held is one
-batch's worth whatever the row count, and a small answer makes no round trip to Redis. A list
-past that room lands in its part as above.
+one batch: such an answer's status and errors are known before the body starts, and it makes no
+round trip to Redis. Past that room it is not landed: the body starts at once with the lists held,
+then the batch in hand, then the rest of the cursor and every later root straight through, as past
+the store's room above. Its first byte does not wait for its cursor, and an embedded Redis (in
+this process) never holds it, so memory stays at one batch whatever the row count; a root that
+fails later is named in the answer's errors.
 """
 
 # Requirements: REQ-2399
@@ -348,7 +351,8 @@ class PartsStore:
 
         ``held_bytes`` is the room in the process for an answer the cache will not keep
         (:data:`HELD_ANSWER_BYTES`; 0 for one it may keep): lists that fit in it, together, are
-        held there and never reach Redis; the list that passes it, and every later one, lands."""
+        held there and never reach Redis; the list that passes it, and every later one, is sent
+        straight through as the body is read, never landed."""
         landing = Landing(self)
         try:
             return await self._land(landing, roots, held_bytes)
@@ -358,6 +362,7 @@ class PartsStore:
 
     async def _land(self, landing: Landing, roots: Sequence[Root], room_left: int) -> Landing:
         answer = uuid.uuid4().hex
+        unkept = room_left > 0  # an answer the cache will not keep: held, then sent straight
         text = bytearray(b'{"data":{')
         for i, root in enumerate(roots):
             landing.names.append(root.name)
@@ -377,15 +382,20 @@ class PartsStore:
             batch: list[bytes] = []
             held = 0
             stopped = False
-            holding = room_left > 0  # the list may yet be held in the process, not landed
+            holding = unkept  # the list may yet be held in the process, not landed
             async for row in rows:
                 batch.append(row)
                 held += len(row)
                 if holding:
                     if held <= room_left:
                         continue
-                    holding = False  # past the room in the process: this list lands
-                    room_left = 0
+                    # Past the room in the process, an answer the cache will not keep is not
+                    # landed: its body starts now and the rest is sent as the cursor is read, so
+                    # the first byte does not wait for the cursor and memory stays at one batch
+                    # (REQ-2399; an embedded Redis holds what it is sent in this process).
+                    landing.keys.remove(key)
+                    landing.overflow = _Overflow(key, 0, batch, rows, list(roots[i + 1 :]))
+                    return landing
                 if len(batch) < self._batch_rows and held < PART_BATCH_BYTES:
                     continue
                 if not await self._push(key, batch):

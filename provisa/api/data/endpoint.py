@@ -28,6 +28,7 @@ Mutations: parse -> compile_mutation -> RLS inject -> direct execute (never the 
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import copy
 import inspect
 import logging
@@ -328,7 +329,17 @@ async def graphql_post_endpoint(raw_request: Request):  # REQ-2403
     if observed is not None:
         from provisa.api.app import state
 
-        observed.keep(raw_request, state, request, response)  # REQ-2404
+        if isinstance(response, StreamedDocument):
+            # REQ-2399, REQ-2404: an answer past the held room is sent as its cursor is read, and
+            # its fields' records and rows are known only once the body has ended: the read is
+            # kept then, when the whole answer was sent.
+            async def _keep_once_sent(sent: bool) -> None:
+                if sent:
+                    observed.keep(raw_request, state, request, response)
+
+            response.when_ended(_keep_once_sent)
+        else:
+            observed.keep(raw_request, state, request, response)  # REQ-2404
     return response
 
 
@@ -719,16 +730,32 @@ async def _answer_graphql(
                 _audit_outcome,
             )
             raise
-    audit_graphql_request(
-        state,
-        role_id,
-        request.query,
-        surface,
-        # A handler that returned a body rather than a Response completed normally.
-        response.status_code if isinstance(response, Response) else 200,
-        _audit_started,
-        _audit_outcome,
-    )
+    # A handler that returned a body rather than a Response completed normally.
+    _status = response.status_code if isinstance(response, Response) else 200
+    if isinstance(response, StreamedDocument):
+        # REQ-074, REQ-2399: a streamed answer's lists may be sent as their cursors are read,
+        # their rows noted as each drain ends: the request's record follows its fields' records
+        # once the body has ended, with every row it returned, under the request's own identity
+        # wherever the body is sent from.
+        _audit_context, _query = contextvars.copy_context(), request.query
+
+        async def _audit_once_ended(sent: bool) -> None:  # noqa: ARG001 -- recorded either way
+            _audit_context.run(
+                audit_graphql_request,
+                state,
+                role_id,
+                _query,
+                surface,
+                _status,
+                _audit_started,
+                _audit_outcome,
+            )
+
+        response.when_ended(_audit_once_ended)
+    else:
+        audit_graphql_request(
+            state, role_id, request.query, surface, _status, _audit_started, _audit_outcome
+        )
     if _request_warnings:
         if observed is not None:
             observed.warned = True
@@ -1264,7 +1291,8 @@ async def _answer_of_parts(  # REQ-2399
             roots.append(ListRoot(f.compiled.root_field, f.rows()))
     try:
         # An answer the cache will not keep is held in the process while it fits in one batch's
-        # room, and lands in Redis past it (REQ-2399: flat memory, status known before the body).
+        # room, and past it is sent as its cursor is read, never landed (REQ-2399: flat memory,
+        # first byte without waiting for the cursor).
         landing = await parts.land(roots, held_bytes=HELD_ANSWER_BYTES if keep is None else 0)
     except Unanswered as exc:
         raise exc.error from exc.__cause__  # the request's answer, as a buffered answer's

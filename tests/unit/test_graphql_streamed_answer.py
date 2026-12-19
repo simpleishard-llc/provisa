@@ -575,6 +575,9 @@ async def test_the_memory_held_does_not_grow_with_the_rows(monkeypatch):
                 self.parts.pop(key, None)
             return len(keys)
 
+    # Every list lands: an answer the cache does not keep is otherwise sent straight from its
+    # cursor past the room in the process, and this measures the landing path.
+    _no_room_in_the_process(monkeypatch)
     store = RedisCacheStore(None)
     server = _Server()
     store._redis = server
@@ -601,6 +604,65 @@ async def test_the_memory_held_does_not_grow_with_the_rows(monkeypatch):
     assert body > server.sent
     assert peak < 4_000_000, f"held {peak} bytes at the peak for {server.sent} bytes of answer"
     assert server.parts == {}  # not kept: deleted once the body was sent
+
+
+async def test_an_answer_the_cache_does_not_keep_streams_from_its_cursor(monkeypatch):
+    """REQ-2399, found by the bench of 2026-12-18 (first byte at 136.1 s of 140.9 s, memory
+    growing 1.16 bytes per answer byte): an answer the cache will not keep is not landed in the
+    response cache's Redis before its body starts. Past the room held in the process its body is
+    sent as the cursor is read: the first body bytes leave before the cursor is exhausted, the
+    embedded Redis (fakeredis, in this process) is sent nothing, and the memory held at the peak
+    is a batch's worth, not the answer's."""
+
+    class _Embedded(SharedRedis):
+        """The embedded Redis a desktop or bench server runs: fakeredis, in Provisa's own
+        process, so whatever it holds is the process's memory. Every command is recorded."""
+
+        def __init__(self) -> None:
+            super().__init__(fakeredis.FakeRedis(server=fakeredis.FakeServer()))
+            self.sent: list[str] = []
+
+        def pipeline(self, *args: Any, **kwargs: Any) -> Any:
+            self.sent.append("pipeline")
+            return super().pipeline(*args, **kwargs)
+
+        def __getattr__(self, name: str) -> Any:
+            self.sent.append(name)
+            return super().__getattr__(name)
+
+    store = RedisCacheStore(None)
+    embedded = _Embedded()
+    store._redis = embedded
+    n, size = 1_000_000, 1_000
+    read = 0
+
+    async def _cursor():
+        nonlocal read
+        for start in range(0, n, size):
+            read = start + size
+            yield [(i, f"name-{i:07d}") for i in range(start, start + size)]
+
+    _Reads(monkeypatch, {"pets": lambda: (["id", "name"], None, _cursor())})
+    tracemalloc.start()
+    try:
+        with collecting():
+            response = await E._streamed_answer(
+                [_compiled("pets", _FLAT)], None, _state(store), "r", _FIELD_ARGS
+            )
+            chunks = response.body_iterator
+            first = await anext(chunks)
+            read_at_first_byte = read
+            body = len(first)
+            async for chunk in chunks:
+                body += len(chunk)
+        _now, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert read == n
+    assert read_at_first_byte < n // 10, f"first byte after {read_at_first_byte} of {n} rows"
+    assert body > 30_000_000  # the answer: a million rows of about 32 bytes
+    assert embedded.sent == []
+    assert peak < 4_000_000, f"held {peak} bytes at the peak for {body} bytes of answer"
 
 
 async def test_a_kept_answer_is_served_under_another_requests_aliases(monkeypatch):

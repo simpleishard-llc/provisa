@@ -515,3 +515,16 @@ variable "other_vm_max_hours" {
   type        = number
   default     = 4
 }
+
+# ── Control-plane database disk (REQ-2421: off the boot disk, so accounts and orgs outlive an instance) ──
+variable "control_db_disk_gb" {
+  description = <<-EOT
+    Size of the control-plane DB's own pd-balanced disk (google_compute_disk.control_db). It costs
+    about $1.00 a month at 10 GB ($0.10 per GB-month, us-central1 list price), billed whether the
+    coordinator runs or sleeps. A blue/green release adds a snapshot ($0.05 per GB-month of data
+    held, regional) and a disk made from it, both deleted at cutover: cents per release. Grown in
+    place (resize2fs on the node); never shrunk.
+  EOT
+  type        = number
+  default     = 10
+}

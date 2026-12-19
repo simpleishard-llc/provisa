@@ -244,8 +244,9 @@ def test_every_server_a_test_starts_names_a_telemetry_folder_of_its_own():
     assert '"PROVISA_TELEMETRY_DIR":' in live[: live.index("}")]
     playwright = (repo / "provisa-ui" / "playwright.config.ts").read_text()
     servers = playwright.count("exec .venv/bin/uvicorn main:app")
-    assert servers == 2  # the core backends' entry, and the Trino backend's
+    assert servers == 3  # core backends' entry, fresh-install backend's, Trino backend's
     assert playwright.count("PROVISA_TELEMETRY_DIR: path.resolve(") == servers
+    assert 'PROVISA_TELEMETRY_DIR: path.resolve(E2E_FRESH_DATA_DIR, "telemetry"),' in playwright
 
 
 # --- the e2e backends ---------------------------------------------------------------------------
@@ -269,9 +270,10 @@ def test_every_e2e_backend_names_a_home_of_its_own():
     assert 'PROVISA_LICENSING_SANDBOX_DIR: path.resolve(dataDir, "licensing"),' in helper
     assert 'PYTHON_KEYRING_BACKEND: "tests._memory_keyring.MemoryKeyring",' in helper
     servers = playwright.count("exec .venv/bin/uvicorn main:app")
-    assert servers == 2  # the core backends' entry, and the Trino backend's
+    assert servers == 3  # core backends' entry, fresh-install backend's, Trino backend's
     assert playwright.count("...homeEnvFor(") == servers
     assert "...homeEnvFor(b.dataDir)," in playwright
+    assert "...homeEnvFor(E2E_FRESH_DATA_DIR)," in playwright
     assert "...homeEnvFor(E2E_TRINO_DATA_DIR)," in playwright
 
 

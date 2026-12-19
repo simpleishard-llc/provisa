@@ -20,15 +20,71 @@ a log record is written -- and a record no org produced by the deployment's rule
 from __future__ import annotations
 
 import logging
+import threading
+from collections import OrderedDict
 from typing import Any
 
 from provisa.core.request_context import current_org
 from provisa.otel_compat import ORG_ATTRIBUTE
 from provisa.security import redaction
 
+#: How many span attribute values, by org and name, the memo keeps as redaction left them.
+CLEAN_MEMO_SIZE = 4096
+
+
+class _CleanMemo:
+    """Span attribute values redaction left unchanged under one state of the rules, by (org, name,
+    value). A request span carries the same method, route, address and agent on every request, and
+    redacting them again on each one was most of what a traced request cost (about 300 µs a span,
+    the competitor rerun's observed stage, 2026-12-18): for a request the compiled adapter served,
+    on the thread that writes its span, which fell behind a 64-client step and wrote the spans in
+    the next step. Only a value left unchanged is kept: one that is redacted is redacted again."""
+
+    __slots__ = ("kept", "state")
+
+    def __init__(self, state: object) -> None:
+        self.state = state
+        self.kept: OrderedDict[tuple[str | None, str | None, Any], None] = OrderedDict()
+
+
+_clean = _CleanMemo(None)
+_clean_lock = threading.Lock()
+
+
+def _attribute(name: str | None, value: Any, org_id: str | None) -> Any:
+    """``value`` of the attribute ``name`` as redaction leaves it; ``name`` None: ``value`` is the
+    span's name. Redaction reads only strings (a sequence's too, and the name they stand under); a
+    number or a flag is handed on as it is."""
+    global _clean
+    if not isinstance(value, (str, tuple)):
+        if not isinstance(value, list):
+            return value
+        value = tuple(value)
+    state = redaction.rules_in_force()
+    key = (org_id, name, value)
+    with _clean_lock:
+        memo = _clean
+        if memo.state is not state:
+            memo = _clean = _CleanMemo(state)
+        if key in memo.kept:
+            memo.kept.move_to_end(key)
+            return value
+    # A name stands under no attribute: redact_value of a string is redact of it.
+    redacted = redaction.redact_value(value if name is None else {name: value}, org_id)
+    if name is not None:
+        redacted = redacted[name]
+    # Kept only under the state it was redacted by: one put in force meanwhile keeps nothing.
+    if redacted == value and redaction.rules_in_force() is state:
+        with _clean_lock:
+            if _clean is memo:
+                memo.kept[key] = None
+                if len(memo.kept) > CLEAN_MEMO_SIZE:
+                    memo.kept.popitem(last=False)
+    return redacted
+
 
 def _attributes(attrs: Any, org_id: str | None) -> dict[str, Any]:
-    return redaction.redact_value(dict(attrs or {}), org_id)
+    return {name: _attribute(name, value, org_id) for name, value in dict(attrs or {}).items()}
 
 
 def _span_org(span: Any) -> str | None:
@@ -57,7 +113,7 @@ def redacted_span(span: Any) -> Any:
     if status.description:
         status = Status(status.status_code, redaction.redact(status.description, org))
     return ReadableSpan(
-        name=redaction.redact(span.name, org),
+        name=_attribute(None, span.name, org),
         context=span.context,
         parent=span.parent,
         resource=span.resource,

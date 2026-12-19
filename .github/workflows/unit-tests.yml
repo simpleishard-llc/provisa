@@ -20,9 +20,12 @@ permissions:
 
 # A newer push to the same ref supersedes the run before it: without this every push kept its own
 # runner until it finished, and the runs queued behind them (integration-suite.yml's lanes).
+# Except on main and release/*: every landing pushes main, so cancelling there left no finished
+# main run for the lander's ratchet to compare against. There a running run finishes and GitHub
+# keeps only the newest waiting one.
 concurrency:
   group: unit-tests-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release/') }}
 
 jobs:
   # The seconds each test file took in the newest successful run, for the shards to split by: that

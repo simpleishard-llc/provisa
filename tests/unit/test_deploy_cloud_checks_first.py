@@ -70,6 +70,7 @@ echo "node $node $(tr '\n' ' ' <<<"$command")" >> "$LOG"
 case "$command" in
   *"sudo bash -s"*) echo "1000 500 0 0B present" ;;
   *DockerRootDir*) echo /var/lib/docker ;;
+  *PG_VERSION*) echo yes ;;  # REQ-2421: its control DB is on its own disk
   *"df -Pk /var/lib/docker"*) echo "/dev/sda1 1000 500 500 50% /" ;;
   *"tee -a"*) sed 's/=.*//; s/^/wrote /' >> "$LOG" ;;
   *"--format"*PROVISA_ZAYCHIK*)

@@ -106,6 +106,19 @@
     "draftTable": "Configurar su tabla ahora, como borrador",
     "draftTableHint": "Con el nombre y los tipos que propondría Registrar tabla a partir del archivo, y fuera de servicio hasta que un steward la saque del borrador.",
     "draftTableDomain": "Dominio de su tabla",
-    "fileMode": "Su archivo"
+    "fileMode": "Su archivo",
+    "uri": "URI",
+    "uriHint": "Pegue el URI de conexión del origen; al salir del campo se rellenan los campos de abajo.",
+    "uriNotUri": "No es un URI: un URI de {{type}} empieza por {{schemes}}.",
+    "uriScheme": "{{scheme}} no es un URI de {{type}}: un URI de {{type}} empieza por {{schemes}}.",
+    "uriNoHost": "El URI no indica ningún host.",
+    "uriEscape": "El URI tiene un escape % mal formado.",
+    "uriFragment": "Un URI de origen no tiene fragmento: quite {{fragment}}.",
+    "uriPathExtra": "Un URI de {{type}} no tiene la parte de ruta {{extra}}.",
+    "uriOption": "Un origen {{type}} no admite la opción {{option}}; las opciones que admite son {{options}}.",
+    "uriNoOptions": "Un origen {{type}} no admite opciones: quite {{option}}.",
+    "uriPort": "El puerto {{port}} no es un número del 1 al 65535.",
+    "uriNoPort": "Un origen {{type}} no admite puerto: quite :{{port}}.",
+    "uriNoSignIn": "Un origen {{type}} no admite usuario ni contraseña en su URI."
   }
 }
