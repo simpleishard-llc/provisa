@@ -28,6 +28,7 @@ import type { CypherSchema } from "./graph-schema-types";
 import { DEFAULT_QUERY, type GraphLanguage } from "./graph-persistence";
 import { sparqlLanguage } from "./sparqlLanguage";
 import { Tip } from "../Tip";
+import { shortcutAriaKeys, shortcutKeymapKey, shortcutLabel } from "../shortcut/shortcuts";
 import { StopButton } from "../StopButton";
 
 interface QueryBarProps {
@@ -169,7 +170,7 @@ export function QueryBar({
                 Prec.highest(
                   keymap.of([
                     {
-                      key: "Mod-Enter",
+                      key: shortcutKeymapKey("run"),
                       run: () => {
                         onRun(query.trim());
                         return true;
@@ -239,10 +240,11 @@ export function QueryBar({
             <StopButton onClick={onStop} tip={t("common.stopQuery")} testId="graph-stop-btn" />
           </div>
         ) : (
-          <Tip text={t("queryBar.run")} named>
+          <Tip text={t("queryBar.run", { keys: shortcutLabel("run") })} named>
             <ActionIcon
               className="graph-run-btn"
-              aria-label={t("queryBar.run")}
+              aria-label={t("queryBar.run", { keys: shortcutLabel("run") })}
+              aria-keyshortcuts={shortcutAriaKeys("run")}
               onClick={() => onRun(query.trim())}
               style={{ alignSelf: "stretch", height: "auto" }}
             >

@@ -78,27 +78,27 @@ async def review(request: Request) -> dict:
         found = [v for v in await found_values(c) if v["approved"]]
         reads = await kept_reads(c, request.state.role)
 
-    def admits(e: alias_review.Evidence, entity: str, term_id: int) -> bool:
+    def admits(e: alias_review.Evidence, entity: str) -> bool:
         """A conflicting column alias is its table's own two values; any other evidence names a hub
         row, beside the text it was found in or the name a table holds."""
         if e.domain_id is None:
-            return reads.hub_names(term_id)
+            return reads.hub_names(entity)
         if allowed is not None and e.domain_id not in allowed:
             return False
         assert e.table_name is not None  # evidence seen in a domain names its table
         if e.kind == alias_review.COLUMN:
             return reads.table(entity, e.domain_id, e.table_name, ALIASED)
-        return reads.table(entity, e.domain_id, e.table_name, NAMED) and reads.hub_names(term_id)
+        return reads.table(entity, e.domain_id, e.table_name, NAMED) and reads.hub_names(entity)
 
     out: list[dict] = []
     hidden = 0
-    for term_id, entity in listed:
+    for _term_id, entity in listed:
         texts = [v for v in found if v["entity"] in against.get(entity.name, ())]
         evidence = await _entity_tables.alias_evidence(
-            entity, term_id, sorted(fed.get(entity.name, set())), texts
+            entity, sorted(fed.get(entity.name, set())), texts
         )
         # A column alias's agreement is a share of the statements shown, never of those withheld.
-        reached = alias_review.agreed([e for e in evidence if admits(e, entity.name, term_id)])
+        reached = alias_review.agreed([e for e in evidence if admits(e, entity.name)])
         shown = alias_review.suggestions(entity, reached)
         hidden += len(alias_review.suggestions(entity, evidence)) - len(shown)
         out.extend(shown)

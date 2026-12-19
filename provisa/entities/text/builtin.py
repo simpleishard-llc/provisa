@@ -32,8 +32,7 @@ from provisa.entities.model import Entity
 from provisa.entities.normalize import NAME_RULES
 
 PREFIX = "text_"
-#: The term id a built-in entity's hub and values tables are numbered from (``served.hub_table_id``):
-#: above any glossary term id, below the values tables' numbering (``served._VALUES_ID_BASE``).
+#: The term id a built-in entity's plan is numbered from: above any glossary term id.
 TERM_BASE = 1 << 36
 
 #: REQ-2282: "normalized by the type's standard name normalizer": an organization folds case,
@@ -102,6 +101,6 @@ def is_builtin(name: str) -> bool:
 
 
 def served_rows() -> list[dict]:
-    """Every built-in entity as the schema build's candidates read an entity (``name`` and
-    ``term_id``): its hub and values tables are served once built."""
+    """Every built-in entity as the schema build's relationships read an entity (``name`` and
+    ``term_id``): its hub and values views are registered once it holds a name."""
     return [{"name": t.entity, "term_id": t.term_id} for t in TYPES]

@@ -26,16 +26,44 @@ from provisa.core.request_context import current_org
 from provisa.entities.runner import EntityRefreshFailed, ScanStatus
 
 
+class _Conn:
+    @contextlib.asynccontextmanager
+    async def transaction(self):
+        yield
+
+
 @contextlib.asynccontextmanager
 async def _acquire():
-    yield object()
+    yield _Conn()
+
+
+class _Store:
+    """An entity store holding nothing yet: each view is created empty and never stands."""
+
+    async def prepare(self) -> None:
+        return None
+
+    async def run(self, _statement) -> None:
+        return None
+
+    async def exists(self, _table) -> bool:
+        return False
+
+    def node(self, table):
+        from sqlglot import exp
+
+        return exp.to_table(f"views.{table.table_name}")
 
 
 @pytest.fixture
 def tables(monkeypatch):
-    """refresh_entities over one entity, ``party``, whose plan, signals and build the test sets."""
+    """refresh_entities over one entity, ``party``, whose plan, signals and build the test sets.
+    REQ-2281 (amended 2026-12-01): its hub is a registered materialized view, refreshed by the
+    view machinery, which records a build's failure as the view's error (``mv.refresh``)."""
     from provisa.api import _entity_tables, app
-    from provisa.entities import plans, runner
+    from provisa.entities import plans, runner, served, views
+    from provisa.mv.models import MVDefinition
+    from provisa.mv.registry import MVRegistry
 
     token = current_org.set("acme")
     plan = SimpleNamespace(
@@ -44,6 +72,7 @@ def tables(monkeypatch):
         signalled=[SimpleNamespace(domain_id="d1")],
         checks=(),
         broader=(),
+        domains=set(),
     )
 
     async def load_plans(_conn, _ref):
@@ -52,14 +81,38 @@ def tables(monkeypatch):
     async def signal(_state, _domain_id, _tagged):
         return "v1"
 
-    monkeypatch.setattr(
-        app,
-        "state",
-        SimpleNamespace(model_db=SimpleNamespace(acquire=_acquire), federation_engine=object()),
-        raising=False,
+    async def unchanged(_conn) -> bool:
+        return False
+
+    hub = served.hub_table("party")
+    registry = MVRegistry()
+    registry.register(
+        MVDefinition(
+            id=hub.mv_id,
+            source_tables=[],
+            target_catalog="store",
+            target_schema="views",
+            target_table=f"store_{hub.table_name}",
+            sql="SELECT 1",
+            entity_view=(hub.kind, hub.key),
+        )
     )
+    state = SimpleNamespace(
+        model_db=SimpleNamespace(acquire=_acquire), federation_engine=object(), mv_registry=registry
+    )
+
+    async def refresh_mv(state, mv) -> None:
+        # As mv.refresh.refresh_mv runs an entity view's build: its failure is the view's error.
+        try:
+            await views.build(state, *mv.entity_view)
+        except Exception as exc:
+            state.mv_registry.mark_refresh_failed(mv.id, str(exc))
+
+    monkeypatch.setattr(app, "state", state, raising=False)
     monkeypatch.setattr(plans, "load_plans", load_plans)
-    monkeypatch.setattr(_entity_tables, "entity_store", lambda _s, _r: object())
+    monkeypatch.setattr(views, "sync", unchanged)
+    monkeypatch.setattr(views, "_refresh", refresh_mv)
+    monkeypatch.setattr(views, "entity_store", lambda _s, _r: _Store())
     monkeypatch.setattr(_entity_tables, "_signal", signal)
     book = _entity_tables.scan_book()
     # An earlier refresh failed with another error.
@@ -67,7 +120,7 @@ def tables(monkeypatch):
         "failed", "2026-12-07 09:00:00", (), "an earlier failure", "2026-12-06 09:00:00"
     )
     yield SimpleNamespace(tables=_entity_tables, plans=plans, runner=runner, book=book)
-    _entity_tables._BOOKS.pop(_entity_tables._bound(), None)
+    _entity_tables._BOOKS.pop(_entity_tables.bound(), None)
     current_org.reset(token)
 
 

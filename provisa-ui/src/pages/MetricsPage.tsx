@@ -12,6 +12,7 @@ import { Gauge } from "lucide-react";
 import { PageTitle } from "../components/PageTitle";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
 import {
   Alert,
   Badge,
@@ -73,6 +74,9 @@ import { PageLoading } from "../components/PageLoading";
 import { listGlossaryTerms } from "../api/glossary";
 import { PageActions } from "../components/PageActions";
 import { PageCommand } from "../components/PageCommand";
+import { EmptyState } from "../components/list/EmptyState";
+import { undoNarrowingAction } from "../components/list/emptyStateAction";
+import { hasCapability } from "../lib/capabilities";
 
 interface MetricForm {
   name: string;
@@ -327,7 +331,8 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
   // REQ-1918: a delete is refused while anything depends on the object; this lists them.
   const refusal = useDependentsDialog();
   const { t } = useTranslation();
-  const { actingRoles, domainAccess } = useAuth();
+  const { actingRoles, domainAccess, capabilities } = useAuth();
+  const navigate = useNavigate();
   const { metrics, loading, error, refetch: refetchMetrics } = useMetrics();
   const { tables } = useTables();
   const { upsertMetric, loading: saving } = useUpsertMetric();
@@ -680,10 +685,42 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
                   ]}
                 />
                 <Table.Tbody>
-                  {shownMetrics.length === 0 && (
+                  {/* Not while the form adding the first metric is open beside it: its button
+                      would start that form over. */}
+                  {shownMetrics.length === 0 && !(creating && metrics.length === 0) && (
                     <ListEmpty colSpan={5} testId="metrics-empty">
-                      {/* A list a filter emptied says so, never that nothing is registered. */}
-                      {metrics.length === 0 ? t("metricsPage.empty") : t("metricsPage.noMatch")}
+                      {/* A list a filter emptied says so and undoes it, never that nothing is
+                          registered. REQ-2277 rule 16: the read-only page sends a viewer who may
+                          add metrics to the page that adds them, and names the right to one who
+                          may not. */}
+                      {metrics.length > 0 ? (
+                        <EmptyState
+                          message={t("metricsPage.noMatch")}
+                          action={undoNarrowingAction(t, metrics, [domainNarrowed, searchNarrowed])}
+                          testId="metrics-empty-state"
+                        />
+                      ) : !readOnly ? (
+                        <EmptyState
+                          message={t("metricsPage.empty")}
+                          action={{ label: t("metricsPage.newMetric"), onClick: openCreate }}
+                          testId="metrics-empty-state"
+                        />
+                      ) : hasCapability(capabilities, "create_view") ? (
+                        <EmptyState
+                          message={t("metricsPage.empty")}
+                          action={{
+                            label: t("metricsPage.newMetric"),
+                            onClick: () => navigate("/metrics"),
+                          }}
+                          testId="metrics-empty-state"
+                        />
+                      ) : (
+                        <EmptyState
+                          message={t("metricsPage.empty")}
+                          readOnlyReason={t("metricsPage.emptyReadOnly")}
+                          testId="metrics-empty-state"
+                        />
+                      )}
                     </ListEmpty>
                   )}
                   <ListItems

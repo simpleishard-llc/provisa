@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING, Any
 from sqlglot import exp
 
 from provisa.compiler.rls import all_of, any_of
-from provisa.entities.served import hub_table_id, link_table_id, values_table_id
+from provisa.entities.served import HUB, LINKS, VALUES
 from provisa.security.masking import FULL_MASK_TEXT, MaskingRule, MaskType
 
 if TYPE_CHECKING:
@@ -132,20 +132,18 @@ class EdgeInput:
 
 
 def edge_inputs(
-    declarations: Iterable[dict], served_domains: Iterable[str], behind: Mapping[int, Behind]
+    declarations: Iterable[dict], edge_ids: Mapping[str, int], behind: Mapping[int, Behind]
 ) -> list[EdgeInput]:
     """The inputs of each served edge table: every stating relationship and document text
-    (``mention_edges.stating`` rows) of a domain in ``served_domains``, once each. ``behind``: the
-    tables behind each view (:func:`views_behind`)."""
-    from provisa.entities.served import edge_table_id
-
-    domains = set(served_domains)
+    (``mention_edges.stating`` rows) of a domain whose edge view ``edge_ids`` names (its
+    registered id, by domain), once each. ``behind``: the tables behind each view
+    (:func:`views_behind`)."""
     out: dict[EdgeInput, None] = {}
     for d in declarations:
-        if d["domain_id"] not in domains:
+        if d["domain_id"] not in edge_ids:
             continue
         read = EdgeInput(
-            edge_table_id(d["domain_id"]),
+            edge_ids[d["domain_id"]],
             d["table_id"],
             d["domain_id"],
             d["table_name"],
@@ -158,20 +156,20 @@ def edge_inputs(
 
 
 def link_inputs(
-    declared: Iterable[dict], served_domains: Iterable[str], behind: Mapping[int, Behind]
+    declared: Iterable[dict], link_ids: Mapping[str, int], behind: Mapping[int, Behind]
 ) -> list[LinkInput]:
     """The inputs of each served link table: every ``declared`` grounding
-    (``groundings.entity_sources`` rows) of a domain in ``served_domains``, once. ``behind``: the
-    tables behind each view (:func:`views_behind`)."""
-    domains = set(served_domains)
+    (``groundings.entity_sources`` rows) of a domain whose link view ``link_ids`` names (its
+    registered id, by domain), once. ``behind``: the tables behind each view
+    (:func:`views_behind`)."""
     seen: dict[tuple[int, str], LinkInput] = {}
     for c in declared:
-        if c["domain_id"] not in domains:
+        if c["domain_id"] not in link_ids:
             continue
         seen.setdefault(
             (c["table_id"], c["column_name"]),
             LinkInput(
-                link_table_id(c["domain_id"]),
+                link_ids[c["domain_id"]],
                 c["table_id"],
                 c["domain_id"],
                 c["table_name"],
@@ -238,6 +236,7 @@ def value_inputs(
     declared: Iterable[dict],
     builtin: Iterable[dict],
     text_tables: Iterable[int],
+    ids: Mapping[tuple[str, str], int],
 ) -> dict[int, frozenset[int]]:  # REQ-203
     """The registered tables each entity table's values come from, by its id, beyond those its
     derived rules are read from (:func:`link_inputs`, :func:`edge_inputs`): a hub's and its values
@@ -245,7 +244,12 @@ def value_inputs(
     looked up in and its alias lists); a link table's, which are the tables whose aliases its
     entities' names are matched as; and a built-in text entity's, every scanned text.
     ``entities`` are the ``store.list_entities`` rows, ``declared`` the
-    ``groundings.entity_sources`` rows, ``builtin`` the ``text.builtin.served_rows``."""
+    ``groundings.entity_sources`` rows, ``builtin`` the ``text.builtin.served_rows``; ``ids`` the
+    registered entity views' ids (``served.served_ids``): a view not registered has none."""
+
+    def registered(*keys: tuple[str, str]) -> list[int]:
+        return [ids[k] for k in keys if k in ids]
+
     by_entity: dict[str, list[dict]] = {}
     for c in declared:
         by_entity.setdefault(c["entity"], []).append(c)
@@ -255,14 +259,14 @@ def value_inputs(
         aliases = {int(a["table_id"]) for a in e["alias_lists"]}
         feeding = {c["table_id"] for c in sources} | aliases
         feeding |= {c["lookup"]["table_id"] for c in sources if c["lookup"] is not None}
-        for table_id in (hub_table_id(e["term_id"]), values_table_id(e["term_id"])):
+        for table_id in registered((HUB, e["name"]), (VALUES, e["name"])):
             out.setdefault(table_id, set()).update(feeding)
         aliases |= {c["table_id"] for c in sources if c["role"] == "alias"}
-        for domain_id in {c["domain_id"] for c in sources}:
-            out.setdefault(link_table_id(domain_id), set()).update(aliases)
+        for table_id in registered(*{(LINKS, c["domain_id"]) for c in sources}):
+            out.setdefault(table_id, set()).update(aliases)
     texts = set(text_tables)
     for e in builtin:
-        for table_id in (hub_table_id(e["term_id"]), values_table_id(e["term_id"])):
+        for table_id in registered((HUB, e["name"]), (VALUES, e["name"])):
             out.setdefault(table_id, set()).update(texts)
     return {table_id: frozenset(tables) for table_id, tables in out.items()}
 

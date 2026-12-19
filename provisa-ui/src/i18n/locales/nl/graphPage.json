@@ -2,6 +2,6 @@
   "graphPage": {
     "emptyStateHint": "Voer een Cypher-query uit om de graaf te verkennen",
     "emptyStateHintSparql": "Voer een SPARQL-query uit om de graaf te verkennen",
-    "emptyStateShortcut": "⌘↵ om uit te voeren"
+    "emptyStateShortcut": "{{keys}} om uit te voeren"
   }
 }
