@@ -2,6 +2,6 @@
   "graphPage": {
     "emptyStateHint": "Cypherクエリを実行してグラフを探索してください",
     "emptyStateHintSparql": "SPARQLクエリを実行してグラフを探索してください",
-    "emptyStateShortcut": "⌘↵ で実行"
+    "emptyStateShortcut": "{{keys}} で実行"
   }
 }
