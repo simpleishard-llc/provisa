@@ -2349,14 +2349,16 @@ release_create() {
 # release's own stack (scripts/deploy-cloud-release.sh): the engine images and billing keys in the
 # environment the stack is recreated with, then the private plugin pushed into it. The stack is
 # recreated from this checkout's control-plane compose (push_cp_compose), not only the one the
-# release's AppImage wrote, so a compose fix on main reaches a slot without a new AppImage; a
-# coordinator whose startup stopped at that stack's start goes on from there and has its run
-# recorded once the stack answers (wait_for_startup stack, record_startup_run).
+# release's AppImage wrote, so a compose fix on main reaches a slot without a new AppImage. A node
+# whose startup stopped at its stack's start goes on from there (wait_for_startup stack): the
+# coordinator's run is recorded once its API answers, then the sandbox VM's stack, which reads the
+# coordinator's control DB, is started again and its run recorded once the start succeeds
+# (record_startup_run).
 release_configure() {
   phase_reached configured && return 0
   local address
   wait_for_startup "$NODE" stack
-  [ -z "$HAS_SANDBOX" ] || wait_for_startup "$SANDBOX_NODE"
+  [ -z "$HAS_SANDBOX" ] || wait_for_startup "$SANDBOX_NODE" stack
   preflight_plugin
   push_engine_env "$TAG"
   push_commerce_env
@@ -2366,7 +2368,13 @@ release_configure() {
   address="$(slot_address "$(slot_coordinator_address "$SLOT")")" || exit 1
   open_private_site "$NODE" "$address"
   verify_api
-  [ -z "$STARTUP_AT_STACK" ] || record_startup_run "$NODE"
+  ! startup_at_stack "$NODE" || record_startup_run "$NODE"
+  if [ -n "$HAS_SANDBOX" ] && startup_at_stack "$SANDBOX_NODE"; then
+    echo "== start: the stack on $SANDBOX_NODE"
+    NODE="$SANDBOX_NODE" ssh_node "sudo systemctl restart provisa" \
+      || { echo "start: systemctl restart provisa failed on $SANDBOX_NODE" >&2; exit 1; }
+    record_startup_run "$SANDBOX_NODE"
+  fi
   preflight_engine
   stage_commerce_compose running
   preflight_commerce

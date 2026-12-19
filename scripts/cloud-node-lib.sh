@@ -867,12 +867,15 @@ STARTUP_DONE="/var/lib/provisa-startup.sha256"
 # as its last line (main.tf base_startup), compared on the node with the sha256 of the script its
 # metadata holds, so none of the script, which carries the deployment's secrets, leaves it. A run
 # that ended without recording is refused with its journal. With $2 = stack (REQ-2421, a release's
-# new coordinator), a run that stopped exactly at the stack's start (startup_stopped_at_stack:
+# new pair), a run that stopped exactly at the stack's start (startup_stopped_at_stack:
 # first-launch wrote the control-plane compose and provisa.service would not start) is the one end
-# the release goes on from: it pushes the checkout's compose and restarts the stack itself, and
-# records the run once the stack answers (STARTUP_AT_STACK, record_startup_run). The 519 slot's
-# AppImage named MinIO images no registry would serve anonymously, and the fix is on main.
+# the release goes on from: it pushes the checkout's compose to the coordinator, starts each stack
+# itself, and records each run once its stack is up (STARTUP_AT_STACK, record_startup_run). The 519
+# coordinator's AppImage named MinIO images no registry would serve anonymously (the fix is on
+# main), and its sandbox VM's stack, which reads the coordinator's control DB, failed with it.
 STARTUP_AT_STACK=""
+# Whether node $1's startup script stopped at the stack's start (wait_for_startup stack).
+startup_at_stack() { [[ " $STARTUP_AT_STACK " == *" $1 "* ]]; }
 wait_for_startup() {
   local name="$1" mode="${2:-}" i state unit started run
   echo "== wait: the startup script of $name"
@@ -892,7 +895,7 @@ wait_for_startup() {
     if [ -n "$started" ] && [ "$started" != 0 ] && [ "$unit" != activating ]; then
       if [ "$mode" = stack ] && startup_stopped_at_stack "$name"; then
         echo "   $name: startup script stopped at the stack's start (provisa.service); the release pushes its compose and starts it"
-        STARTUP_AT_STACK=1
+        STARTUP_AT_STACK="$STARTUP_AT_STACK $name"
         return 0
       fi
       echo "$name: its startup script ended ($unit) without recording its run; its journal:" >&2
@@ -906,7 +909,7 @@ wait_for_startup() {
 
 # Records on node $1 the run of its startup script as the script's own last line does: the sha256
 # of the script its metadata holds, in STARTUP_DONE. Only for a run that stopped at the stack's
-# start (wait_for_startup stack) once the release has started that stack and it answered: what the
+# start (wait_for_startup stack) once the release has started that stack and it is up: what the
 # script had left was that start and the wait for it. A later boot then skips the script, as after
 # any complete run, and does not rerun first-launch over the compose the release pushed.
 record_startup_run() {

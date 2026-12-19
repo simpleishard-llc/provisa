@@ -17,9 +17,11 @@ first-launch.sh on main, and the release step now carries it to the slot without
 release_configure renders the checkout's control-plane compose (push_cp_compose) and pushes it to
 the new coordinator before it restarts provisa.service there. A startup script that stopped exactly
 at that service's start (first-launch wrote the compose, then the stack would not come up) is
-accepted for the coordinator, and once the stack answers its run is recorded as the script's last
-line records it, so a later boot does not rerun first-launch over the pushed compose. Any other
-stop of the startup script still ends the release with its journal.
+accepted for either node of the new pair, and once the stack is up its run is recorded as the
+script's last line records it, so a later boot does not rerun first-launch over the pushed compose.
+The sandbox VM's stack, which reads the coordinator's control DB and failed with it, is started
+again once the coordinator answers. Any other stop of the startup script still ends the release
+with its journal.
 """
 
 # Requirements: REQ-2421
@@ -112,7 +114,7 @@ def _wait(
 def test_a_coordinator_whose_startup_stopped_at_the_stack_start_goes_on(tmp_path):
     done, log = _wait(tmp_path, _ENDED_UNRECORDED, at_stack=True, mode="stack")
     assert done.returncode == 0, done.stderr
-    assert "at-stack=1" in done.stdout
+    assert "at-stack= node-1" in done.stdout
     # Where it stopped is read from the node: the compose first-launch wrote, and the start that failed.
     check = [line for line in log if "Job for provisa.service failed" in line]
     assert check and "/root/.provisa/compose-control-plane.yml" in check[0]
@@ -135,7 +137,7 @@ def test_without_the_stack_mode_an_unrecorded_end_is_refused_as_before(tmp_path)
 def test_a_recorded_run_is_complete_and_needs_no_repair(tmp_path):
     done, _ = _wait(tmp_path, _COMPLETE, at_stack=True, mode="stack")
     assert done.returncode == 0, done.stderr
-    assert "at-stack=\n" in done.stdout + "\n" and "at-stack=1" not in done.stdout
+    assert "at-stack=\n" in done.stdout
 
 
 def test_the_run_is_recorded_where_the_startup_script_and_the_wait_read_it():
@@ -166,8 +168,10 @@ _STAND_INS = [
 
 
 def _configure(
-    tmp_path: Path, at_stack: bool, fail: str = ""
+    tmp_path: Path, at_stack: str, fail: str = ""
 ) -> tuple[subprocess.CompletedProcess, list[str]]:
+    """release_configure as written, every step a stand-in recording its name; ``at_stack``: the
+    nodes (space-separated) whose startup script stopped at the stack's start."""
     log = tmp_path / "log"
     log.write_text("")
     stand_ins = "\n".join(
@@ -179,10 +183,12 @@ def _configure(
         [
             "set -Eeuo pipefail",
             stand_ins,
-            # The coordinator's wait sets STARTUP_AT_STACK as the real one does.
+            # The wait adds a node to STARTUP_AT_STACK as the real one does.
             'wait_for_startup() { echo "wait_for_startup $*" >> "$LOG"; '
-            '[ "${2:-}" != stack ] || [ "$AT_STACK" != 1 ] || STARTUP_AT_STACK=1; }',
-            'ssh_node() { echo "ssh_node $1" >> "$LOG"; }',
+            'if [ "${2:-}" = stack ] && [[ " $AT_STACK " == *" $1 "* ]]; then '
+            'STARTUP_AT_STACK="$STARTUP_AT_STACK $1"; fi; }',
+            'ssh_node() { echo "ssh_node $NODE $1" >> "$LOG"; [ "$FAIL" != "ssh $NODE" ] || return 5; }',
+            _function("startup_at_stack"),
             "node_containers() { echo compose-provisa-1; }",
             "slot_address() { echo 10.128.0.9; }",
             _function("slot_coordinator_address"),
@@ -207,7 +213,7 @@ def _configure(
         env={
             "PATH": "/usr/bin:/bin",
             "LOG": str(log),
-            "AT_STACK": "1" if at_stack else "0",
+            "AT_STACK": at_stack,
             "FAIL": fail,
         },
     )
@@ -221,30 +227,50 @@ def _at(log: list[str], prefix: str) -> int:
 
 
 def test_the_checkout_compose_is_pushed_after_the_startup_and_before_the_stack_restart(tmp_path):
-    done, log = _configure(tmp_path, at_stack=False)
+    done, log = _configure(tmp_path, at_stack="")
     assert done.returncode == 0, done.stderr
     assert "wait_for_startup coord stack" in log
-    # The sandbox VM's wait accepts only a recorded run.
-    assert "wait_for_startup sandbox" in log
-    restart = _at(log, "ssh_node sudo systemctl restart provisa")
+    assert "wait_for_startup sandbox stack" in log
+    restart = _at(log, "ssh_node coord sudo systemctl restart provisa")
     assert _at(log, "wait_for_startup coord") < _at(log, "push_cp_compose") < restart
     # After the environment the compose interpolates is written, as every deploy arm orders them.
     assert _at(log, "push_engine_env") < _at(log, "push_cp_compose")
     assert _at(log, "push_commerce_env") < _at(log, "push_cp_compose")
-    # A run recorded by the node itself is not recorded again.
+    # A run recorded by the node itself is not recorded again, and its stack is not started again.
     assert not any(line.startswith("record_startup_run") for line in log)
+    assert not any(line.startswith("ssh_node sandbox") for line in log)
     assert "PHASE=configured" in (tmp_path / "state").read_text()
 
 
 def test_a_startup_stopped_at_the_stack_is_recorded_once_the_stack_answers(tmp_path):
-    done, log = _configure(tmp_path, at_stack=True)
+    done, log = _configure(tmp_path, at_stack="coord")
     assert done.returncode == 0, done.stderr
-    assert _at(log, "push_cp_compose") < _at(log, "ssh_node sudo systemctl restart provisa")
+    assert _at(log, "push_cp_compose") < _at(log, "ssh_node coord sudo systemctl restart provisa")
     assert _at(log, "verify_api") < _at(log, "record_startup_run coord")
+    assert not any(line.startswith("record_startup_run sandbox") for line in log)
+
+
+def test_the_sandbox_stack_stopped_with_the_coordinator_is_started_once_the_coordinator_answers(
+    tmp_path,
+):
+    # The 519 sandbox VM's stack failed at its start because it reads the coordinator's control DB.
+    done, log = _configure(tmp_path, at_stack="coord sandbox")
+    assert done.returncode == 0, done.stderr
+    start = _at(log, "ssh_node sandbox sudo systemctl restart provisa")
+    assert _at(log, "record_startup_run coord") < start < _at(log, "record_startup_run sandbox")
+    assert "PHASE=configured" in (tmp_path / "state").read_text()
+
+
+def test_a_sandbox_stack_that_will_not_start_is_not_recorded(tmp_path):
+    done, log = _configure(tmp_path, at_stack="coord sandbox", fail="ssh sandbox")
+    assert done.returncode == 1
+    assert "systemctl restart provisa failed on sandbox" in done.stderr
+    assert not any(line.startswith("record_startup_run sandbox") for line in log)
+    assert not (tmp_path / "state").exists()
 
 
 def test_no_run_is_recorded_when_the_restarted_stack_does_not_answer(tmp_path):
-    done, log = _configure(tmp_path, at_stack=True, fail="verify_api")
+    done, log = _configure(tmp_path, at_stack="coord sandbox", fail="verify_api")
     assert done.returncode == 7
     assert not any(line.startswith("record_startup_run") for line in log)
     assert not (tmp_path / "state").exists()
