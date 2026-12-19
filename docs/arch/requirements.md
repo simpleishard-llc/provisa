@@ -29053,3 +29053,15 @@ Maintainer 2026-12-19. A files source finds the tables in a PDF, as it already d
 **Code:** —
 
 **Tests:** —
+
+## 11. Platform, Infrastructure & Delivery
+
+### REQ-2424 · Infrastructure {#REQ-2424}
+
+**Status:** 💡 proposed · **Priority:** MUST · **Type:** infrastructure
+
+Maintainer 2026-12-19. Provisa cloud bills through the maintainer's main Stripe account, not the auto-created Turquoise Freestyle account, and the move is one idempotent tool: a dry run by default that reads which account and mode cloud uses, what exists in the main account and Turquoise Freestyle's endpoints, and prints what it would create, switch and delete, never a key or secret value; an apply taking test or live that finds or creates Provisa's products and its eight prices by metadata, creates the webhook endpoint on the hooks Worker (the Stripe webhook Worker and queue), writes the new values into the repo .env and through a deploy target that replaces cloud's differing STRIPE_ values, runs the commerce preflight and verify, and only then deletes Turquoise Freestyle's webhook, stopping at the first failure and saying what was done. Cloud holds a restricted rk_ key scoped to Provisa billing. Orgs holding Turquoise Freestyle customer or subscription ids are cleared by the tool. The Worker drops events that carry no Provisa price, so AskAmerica's events never wake cloud. The maintainer approves each dry run (test first, live later); closing the Turquoise Freestyle account stays a manual step.
+
+**Code:** —
+
+**Tests:** —
