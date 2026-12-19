@@ -106,6 +106,19 @@
     "draftTable": "De tabel nu inrichten, als concept",
     "draftTableHint": "Benoemd en getypeerd vanuit het bestand zoals Tabel registreren het zou voorstellen, en buiten gebruik tot een steward het concept vrijgeeft.",
     "draftTableDomain": "Domein van de tabel",
-    "fileMode": "Het bestand"
+    "fileMode": "Het bestand",
+    "uri": "URI",
+    "uriHint": "Plak de verbindings-URI van de bron; bij het verlaten van het veld worden de velden hieronder ingevuld.",
+    "uriNotUri": "Geen URI: een {{type}}-URI begint met {{schemes}}.",
+    "uriScheme": "{{scheme}} is geen {{type}}-URI: een {{type}}-URI begint met {{schemes}}.",
+    "uriNoHost": "De URI noemt geen host.",
+    "uriEscape": "De URI bevat een ongeldige %-escape.",
+    "uriFragment": "Een bron-URI heeft geen fragment: verwijder {{fragment}}.",
+    "uriPathExtra": "Een {{type}}-URI heeft geen paddeel {{extra}}.",
+    "uriOption": "Een {{type}}-bron kent de optie {{option}} niet; de opties die hij kent zijn {{options}}.",
+    "uriNoOptions": "Een {{type}}-bron kent geen opties: verwijder {{option}}.",
+    "uriPort": "De poort {{port}} is geen getal van 1 tot en met 65535.",
+    "uriNoPort": "Een {{type}}-bron kent geen poort: verwijder :{{port}}.",
+    "uriNoSignIn": "Een {{type}}-bron accepteert geen gebruikersnaam of wachtwoord in zijn URI."
   }
 }

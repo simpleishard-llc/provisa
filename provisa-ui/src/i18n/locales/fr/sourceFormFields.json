@@ -106,6 +106,19 @@
     "draftTable": "Mettre en place sa table maintenant, en brouillon",
     "draftTableHint": "Nommée et typée d'après le fichier, comme Enregistrer une table le proposerait, et hors service jusqu'à ce qu'un steward la sorte du brouillon.",
     "draftTableDomain": "Domaine de sa table",
-    "fileMode": "Son fichier"
+    "fileMode": "Son fichier",
+    "uri": "URI",
+    "uriHint": "Collez l'URI de connexion de la source ; en quittant le champ, les champs ci-dessous sont remplis.",
+    "uriNotUri": "Ce n'est pas un URI : un URI {{type}} commence par {{schemes}}.",
+    "uriScheme": "{{scheme}} n'est pas un URI {{type}} : un URI {{type}} commence par {{schemes}}.",
+    "uriNoHost": "L'URI ne nomme aucun hôte.",
+    "uriEscape": "L'URI contient un échappement % mal formé.",
+    "uriFragment": "Un URI de source n'a pas de fragment : supprimez {{fragment}}.",
+    "uriPathExtra": "Un URI {{type}} n'a pas de partie de chemin {{extra}}.",
+    "uriOption": "Une source {{type}} n'accepte pas l'option {{option}} ; les options acceptées sont {{options}}.",
+    "uriNoOptions": "Une source {{type}} n'accepte aucune option : supprimez {{option}}.",
+    "uriPort": "Le port {{port}} n'est pas un nombre entre 1 et 65535.",
+    "uriNoPort": "Une source {{type}} n'accepte pas de port : supprimez :{{port}}.",
+    "uriNoSignIn": "Une source {{type}} n'accepte ni nom d'utilisateur ni mot de passe dans son URI."
   }
 }
