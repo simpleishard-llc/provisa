@@ -12,6 +12,9 @@
 // and for changing it: overview and status; sections and passages; what cites it, a citation whose
 // words the document no longer holds flagged; and who reads it. Only the library-editing right
 // sees the actions and the readers form.
+// REQ-2185 (amended 2026-12-19): a written document's Edit (and a folder's Markdown file on a mount
+// Provisa writes to) turns the Overview into the Markdown form (LibraryWriteForm), in place; the
+// other sections wait until it is left, and its Save and Cancel take the head's actions.
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -59,6 +62,7 @@ import { sectionMark } from "../../lib/entityHref";
 import { Tip } from "../../components/Tip";
 import { IndexBadge, ReaderBadges, StatusBadge } from "./LibraryBadges";
 import { ACCEPT, useReaderOptions, when } from "./libraryParts";
+import { LibraryWriteForm } from "./LibraryWriteForm";
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -494,7 +498,6 @@ export function LibraryDetail({
   tab,
   onTab,
   onChanged,
-  onEdit,
   onDuplicate,
   onRemoved,
 }: {
@@ -504,8 +507,6 @@ export function LibraryDetail({
   tab: string;
   onTab: (tab: string) => void;
   onChanged: (d: LibraryDocument) => void;
-  /** REQ-2185 (amended 2026-12-18): open a written document in the Markdown editor. */
-  onEdit?: (d: LibraryDocument) => void;
   /** Open a new written document copied from this written one, in the Markdown editor. */
   onDuplicate?: (d: LibraryDocument) => void;
   onRemoved: (id: number) => void;
@@ -515,6 +516,8 @@ export function LibraryDetail({
   const [cited, setCited] = useState<LibraryCitedBy | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  // The Overview is the Markdown form (REQ-2185, amended 2026-12-19).
+  const [editing, setEditing] = useState(false);
   const ready = doc.index_status === "ready";
 
   useEffect(() => {
@@ -553,8 +556,12 @@ export function LibraryDetail({
   const proposed = doc.status === "proposed";
 
   return (
-    <Stack gap="sm" data-testid={`reflib-detail-${doc.id}`}>
-      {canEdit && (
+    <Stack
+      gap="sm"
+      className={editing ? "reflib-fill" : undefined}
+      data-testid={`reflib-detail-${doc.id}`}
+    >
+      {canEdit && !editing && (
         <PanelActions>
           <fieldset className="panel-action-set">
             <Group gap="xs">
@@ -586,12 +593,15 @@ export function LibraryDetail({
               {/* REQ-2185 (amended 2026-12-18): a written document is edited in the Markdown
                   editor, and takes no uploaded version; so is a folder's Markdown file on a
                   mount Provisa writes to (amended 2026-12-19). */}
-              {ready && (doc.authored || detail?.editable === true) && onEdit && (
+              {ready && (doc.authored || detail?.editable === true) && (
                 <Tip text={t("referenceLibrary.edit")} named>
                   <ActionIcon
                     aria-label={t("referenceLibrary.edit")}
                     data-testid="reflib-edit"
-                    onClick={() => onEdit(doc)}
+                    onClick={() => {
+                      onTab("overview");
+                      setEditing(true);
+                    }}
                   >
                     <Pencil size={14} />
                   </ActionIcon>
@@ -669,16 +679,22 @@ export function LibraryDetail({
           {error}
         </Alert>
       )}
-      <Tabs value={tab} onChange={(next) => next !== null && onTab(next)} keepMounted={false}>
+      <Tabs
+        value={editing ? "overview" : tab}
+        onChange={(next) => next !== null && onTab(next)}
+        keepMounted={false}
+        className={editing ? "reflib-fill" : undefined}
+      >
         <Tabs.List aria-label={t("referenceLibrary.detailPanel")}>
           <Tabs.Tab value="overview" data-testid="reflib-tab-overview">
             {t("referenceLibrary.tabOverview")}
           </Tabs.Tab>
-          <Tabs.Tab value="sections" data-testid="reflib-tab-sections">
+          <Tabs.Tab value="sections" disabled={editing} data-testid="reflib-tab-sections">
             {t("referenceLibrary.tabSections")}
           </Tabs.Tab>
           <Tabs.Tab
             value="cited"
+            disabled={editing}
             data-testid="reflib-tab-cited"
             rightSection={
               cited && cited.drifted > 0 ? (
@@ -696,67 +712,74 @@ export function LibraryDetail({
           >
             {t("referenceLibrary.tabCitedBy")}
           </Tabs.Tab>
-          <Tabs.Tab value="readers" data-testid="reflib-tab-readers">
+          <Tabs.Tab value="readers" disabled={editing} data-testid="reflib-tab-readers">
             {t("referenceLibrary.tabReaders")}
           </Tabs.Tab>
         </Tabs.List>
-        <Tabs.Panel value="overview" pt="sm">
-          <DetailFields
-            testId={`reflib-read-${doc.id}`}
-            fields={[
-              { label: t("referenceLibrary.fieldTitle"), value: doc.title },
-              {
-                label: t("referenceLibrary.fieldSource"),
-                value:
-                  doc.source_kind === "url" ? (
-                    <a href={doc.source} target="_blank" rel="noreferrer">
-                      {doc.source}
-                    </a>
-                  ) : (
-                    doc.source
-                  ),
-              },
-              { label: t("referenceLibrary.fieldIndex"), value: <IndexBadge doc={doc} /> },
-              // REQ-2185 (amended 2026-12-19): why a folder's file is not edited here.
-              ...(doc.collection_id !== null && detail?.read_only_reason
-                ? [
-                    {
-                      label: t("referenceLibrary.fieldReadOnly"),
-                      value: (
-                        <Text size="sm" data-testid="reflib-read-only-reason">
-                          {detail.read_only_reason}
-                        </Text>
-                      ),
-                    },
-                  ]
-                : []),
-              ...(doc.index_error
-                ? [{ label: t("referenceLibrary.fieldIndexError"), value: doc.index_error }]
-                : []),
-              ...(doc.terms_note
-                ? [{ label: t("referenceLibrary.fieldTermsNote"), value: doc.terms_note }]
-                : []),
-              {
-                label: t("referenceLibrary.fieldStatus"),
-                value: <StatusBadge status={doc.status} />,
-              },
-              // REQ-2208: the registry's tags on the document, the chip every taggable object has.
-              {
-                label: t("referenceLibrary.fieldTags"),
-                value: <TagControl objectType="document" documentId={doc.id} />,
-              },
-              { label: t("referenceLibrary.fieldPassages"), value: String(doc.passages) },
-              { label: t("referenceLibrary.fieldAdded"), value: when(doc.added_at, i18n.language) },
-              {
-                label: t("referenceLibrary.fieldRefreshed"),
-                value: when(doc.refreshed_at, i18n.language),
-              },
-              {
-                label: t("referenceLibrary.fieldReplaced"),
-                value: when(doc.replaced_at, i18n.language),
-              },
-            ]}
-          />
+        <Tabs.Panel value="overview" pt="sm" className={editing ? "reflib-fill" : undefined}>
+          {editing ? (
+            <LibraryWriteForm doc={doc} onSaved={onChanged} onClose={() => setEditing(false)} />
+          ) : (
+            <DetailFields
+              testId={`reflib-read-${doc.id}`}
+              fields={[
+                { label: t("referenceLibrary.fieldTitle"), value: doc.title },
+                {
+                  label: t("referenceLibrary.fieldSource"),
+                  value:
+                    doc.source_kind === "url" ? (
+                      <a href={doc.source} target="_blank" rel="noreferrer">
+                        {doc.source}
+                      </a>
+                    ) : (
+                      doc.source
+                    ),
+                },
+                { label: t("referenceLibrary.fieldIndex"), value: <IndexBadge doc={doc} /> },
+                // REQ-2185 (amended 2026-12-19): why a folder's file is not edited here.
+                ...(doc.collection_id !== null && detail?.read_only_reason
+                  ? [
+                      {
+                        label: t("referenceLibrary.fieldReadOnly"),
+                        value: (
+                          <Text size="sm" data-testid="reflib-read-only-reason">
+                            {detail.read_only_reason}
+                          </Text>
+                        ),
+                      },
+                    ]
+                  : []),
+                ...(doc.index_error
+                  ? [{ label: t("referenceLibrary.fieldIndexError"), value: doc.index_error }]
+                  : []),
+                ...(doc.terms_note
+                  ? [{ label: t("referenceLibrary.fieldTermsNote"), value: doc.terms_note }]
+                  : []),
+                {
+                  label: t("referenceLibrary.fieldStatus"),
+                  value: <StatusBadge status={doc.status} />,
+                },
+                // REQ-2208: the registry's tags on the document, the chip every taggable object has.
+                {
+                  label: t("referenceLibrary.fieldTags"),
+                  value: <TagControl objectType="document" documentId={doc.id} />,
+                },
+                { label: t("referenceLibrary.fieldPassages"), value: String(doc.passages) },
+                {
+                  label: t("referenceLibrary.fieldAdded"),
+                  value: when(doc.added_at, i18n.language),
+                },
+                {
+                  label: t("referenceLibrary.fieldRefreshed"),
+                  value: when(doc.refreshed_at, i18n.language),
+                },
+                {
+                  label: t("referenceLibrary.fieldReplaced"),
+                  value: when(doc.replaced_at, i18n.language),
+                },
+              ]}
+            />
+          )}
         </Tabs.Panel>
         <Tabs.Panel value="sections" pt="sm">
           <SectionsTab doc={doc} detail={detail} />

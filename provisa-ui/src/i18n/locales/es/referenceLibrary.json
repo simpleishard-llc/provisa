@@ -152,6 +152,8 @@
     "uriConnectionHelp": "Escriba una carpeta dentro de la conexión guardada, como policies, o déjelo vacío para leerla entera.",
     "useConnection": "Usar el inicio de sesión de una conexión guardada",
     "useConnectionHelp": "Márquelo para iniciar sesión con una conexión que ya guardó, así no tiene que volver a escribir el inicio de sesión.",
-    "notInConnection": "Esta carpeta está fuera de la carpeta {{folder}} de la conexión guardada; escriba una carpeta dentro de ella."
+    "notInConnection": "Esta carpeta está fuera de la carpeta {{folder}} de la conexión guardada; escriba una carpeta dentro de ella.",
+    "writeTab": "Escribir",
+    "writeNewWhat": "el documento nuevo"
   }
 }

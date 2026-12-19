@@ -152,6 +152,8 @@
     "uriConnectionHelp": "輸入已儲存連線中的資料夾，例如 policies，留空則讀取全部內容。",
     "useConnection": "使用已儲存連線的登入",
     "useConnectionHelp": "剔選後以已儲存的連線登入，無需再次輸入登入資料。",
-    "notInConnection": "此資料夾位於已儲存連線的資料夾 {{folder}} 之外；請輸入其中的資料夾。"
+    "notInConnection": "此資料夾位於已儲存連線的資料夾 {{folder}} 之外；請輸入其中的資料夾。",
+    "writeTab": "編寫",
+    "writeNewWhat": "新文件"
   }
 }

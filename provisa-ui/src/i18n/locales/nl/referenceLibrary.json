@@ -152,6 +152,8 @@
     "uriConnectionHelp": "Typ een map binnen de opgeslagen verbinding, zoals policies, of laat leeg om alles te lezen.",
     "useConnection": "Aanmelding van een opgeslagen verbinding gebruiken",
     "useConnectionHelp": "Vink dit aan om aan te melden met een verbinding die u al hebt opgeslagen, zodat u de aanmelding niet opnieuw hoeft te typen.",
-    "notInConnection": "Deze map ligt buiten de map {{folder}} van de opgeslagen verbinding; typ een map daarbinnen."
+    "notInConnection": "Deze map ligt buiten de map {{folder}} van de opgeslagen verbinding; typ een map daarbinnen.",
+    "writeTab": "Schrijven",
+    "writeNewWhat": "het nieuwe document"
   }
 }

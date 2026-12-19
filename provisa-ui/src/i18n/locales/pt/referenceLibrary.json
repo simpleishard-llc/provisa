@@ -152,6 +152,8 @@
     "uriConnectionHelp": "Digite uma pasta dentro da conexão salva, como policies, ou deixe vazio para ler tudo.",
     "useConnection": "Usar o login de uma conexão salva",
     "useConnectionHelp": "Marque para fazer login com uma conexão que você já salvou, sem digitar o login de novo.",
-    "notInConnection": "Esta pasta está fora da pasta {{folder}} da conexão salva; digite uma pasta dentro dela."
+    "notInConnection": "Esta pasta está fora da pasta {{folder}} da conexão salva; digite uma pasta dentro dela.",
+    "writeTab": "Escrever",
+    "writeNewWhat": "o novo documento"
   }
 }

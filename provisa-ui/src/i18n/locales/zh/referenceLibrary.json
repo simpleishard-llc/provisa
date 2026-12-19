@@ -152,6 +152,8 @@
     "uriConnectionHelp": "输入已保存连接中的文件夹，例如 policies，留空则读取全部内容。",
     "useConnection": "使用已保存连接的登录",
     "useConnectionHelp": "勾选后用已保存的连接登录，无需再次输入登录信息。",
-    "notInConnection": "此文件夹位于已保存连接的文件夹 {{folder}} 之外；请输入其中的文件夹。"
+    "notInConnection": "此文件夹位于已保存连接的文件夹 {{folder}} 之外；请输入其中的文件夹。",
+    "writeTab": "编写",
+    "writeNewWhat": "新文档"
   }
 }

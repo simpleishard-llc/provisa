@@ -152,6 +152,8 @@
     "uriConnectionHelp": "Saisissez un dossier dans la connexion enregistrée, par exemple policies, ou laissez vide pour tout lire.",
     "useConnection": "Utiliser les identifiants d'une connexion enregistrée",
     "useConnectionHelp": "Cochez cette case pour vous connecter avec une connexion déjà enregistrée, sans saisir à nouveau les identifiants.",
-    "notInConnection": "Ce dossier est en dehors du dossier {{folder}} de la connexion enregistrée ; saisissez un dossier qu'il contient."
+    "notInConnection": "Ce dossier est en dehors du dossier {{folder}} de la connexion enregistrée ; saisissez un dossier qu'il contient.",
+    "writeTab": "Rédiger",
+    "writeNewWhat": "le nouveau document"
   }
 }
