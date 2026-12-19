@@ -31,7 +31,7 @@ import {
 } from "@mantine/core";
 import { DataMultiSelect as MultiSelect } from "../components/Select";
 import { ModalLayout } from "../components/modal/ModalLayout";
-import { Copy, Check } from "lucide-react";
+import { Copy, Check, GitBranch } from "lucide-react";
 import CodeMirror from "@uiw/react-codemirror";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { sql as sqlLang, PostgreSQL } from "@codemirror/lang-sql";
@@ -226,6 +226,8 @@ export function LineagePage(): React.ReactElement {
     <Stack p="md" gap="md" style={{ flex: 1, minHeight: 0 }}>
       {/* REQ-2277 rule 15: the work surface's one header, its primary action the statement trace. */}
       <WorkSurfaceHeader
+        icon={GitBranch}
+        title={t("lineagePage.title")}
         status={status}
         action={
           <Button

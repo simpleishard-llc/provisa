@@ -12647,7 +12647,6 @@
   "zh-HK/wikidataTable.json::wikidataTable.starters.languages": "Languages (ISO 639)",
   "zh-HK/wikidataTable.json::wikidataTable.starters.organizations": "Listed organizations (LEI, ticker, ISIN)",
   "zh-HK/wikidataTable.json::wikidataTable.useClass": "Use this class",
-  "zh-HK/workSurfaceHeader.json::workSurfaceHeader.breadcrumb": "Breadcrumb",
   "zh-HK/writeGrants.json::writeGrants.addGrant": "Add a write",
   "zh-HK/writeGrants.json::writeGrants.addPreset": "Set a column",
   "zh-HK/writeGrants.json::writeGrants.check": "Rows it may leave",

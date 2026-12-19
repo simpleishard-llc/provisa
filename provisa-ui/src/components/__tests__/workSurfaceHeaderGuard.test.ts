@@ -9,18 +9,20 @@
 // permission from the copyright holder.
 
 // REQ-2277 rule 15: every work surface of lib/workSurfaces.ts has one header, the shared
-// WorkSurfaceHeader (breadcrumb, status chip, primary action at the top right). This guard reads
-// the app's route table and fails:
+// WorkSurfaceHeader: the same head as every page (PageTitle: icon, name, (?) help), then the status
+// chip and the primary action at the right of that row, and no breadcrumb. This guard fails:
+// - a WorkSurfaceHeader that heads the surface without PageTitle, or draws a breadcrumb;
+// and it reads the app's route table and fails:
 // - a work-surface route whose page draws no WorkSurfaceHeader, or more than one, unless its page
 //   is still listed in NOT_YET_CONVERTED;
 // - a NOT_YET_CONVERTED entry that is converted already, or names no work-surface page: the list
 //   only shrinks, and each roll-out job takes its own pages off it;
 // - an object management page that draws a WorkSurfaceHeader (it keeps the standard PageTitle);
-// - a work-surface route the header cannot place in the navigation (its breadcrumb).
+// - a work-surface route the navigation cannot place.
 
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { relative } from "node:path";
+import { relative, resolve } from "node:path";
 import { WORK_SURFACE_FILES } from "../../lib/workSurfaces";
 import { surfaceTrail } from "../surfaceTrail";
 import { PAGE_ROUTES, SRC, appComponentFile, drawnClosure } from "./appRoutes";
@@ -51,6 +53,14 @@ export function headersDrawn(sources: readonly string[]): number {
   return sources.reduce((n, src) => n + (src.match(HEADER)?.length ?? 0), 0);
 }
 
+/** How a header's source breaks the one page head: no PageTitle, or a breadcrumb in its place. */
+export function headFaults(source: string): string[] {
+  const faults: string[] = [];
+  if (!/<PageTitle[\s>]/.test(source)) faults.push("no-page-title");
+  if (/<Breadcrumbs[\s/>]/.test(source)) faults.push("breadcrumb");
+  return faults;
+}
+
 const rel = (path: string) => relative(SRC, path);
 
 const ROUTES = PAGE_ROUTES.map((r) => {
@@ -64,6 +74,26 @@ const ROUTES = PAGE_ROUTES.map((r) => {
   };
 });
 const SURFACES = ROUTES.filter((r) => r.workSurface);
+
+describe("the work surface header is the one page head (REQ-2277 rule 15)", () => {
+  it("draws PageTitle and no breadcrumb", () => {
+    const source = readFileSync(resolve(SRC, "components/WorkSurfaceHeader.tsx"), "utf8");
+    expect(headFaults(source)).toEqual([]);
+  });
+
+  it("fails a header without PageTitle, or with a breadcrumb", () => {
+    expect(headFaults(`<div className="page-header"><PageTitle icon={I}>{t}</PageTitle></div>`)).toEqual(
+      [],
+    );
+    expect(headFaults(`<Group><Title order={2}>{t}</Title><Badge /></Group>`)).toEqual([
+      "no-page-title",
+    ]);
+    expect(
+      headFaults(`<nav><Breadcrumbs><Text>{s}</Text><Title>{t}</Title></Breadcrumbs></nav>`),
+    ).toEqual(["no-page-title", "breadcrumb"]);
+    expect(headFaults(`import { PageTitle } from "./PageTitle";`)).toEqual(["no-page-title"]);
+  });
+});
 
 describe("one header for every work surface (REQ-2277 rule 15)", () => {
   it("reads the work-surface routes", () => {
