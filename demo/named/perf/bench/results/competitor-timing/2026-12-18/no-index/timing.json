@@ -1,0 +1,4040 @@
+{
+  "configuration": "lean",
+  "missing": {},
+  "facts": {
+    "cpu_model": "Intel(R) Xeon(R) CPU @ 2.80GHz",
+    "kernel": "7.0.0-1021-gcp",
+    "logical_cpus": 16,
+    "plan": {
+      "system": [
+        0,
+        8
+      ],
+      "postgresql": [
+        1,
+        2,
+        9,
+        10
+      ],
+      "product": [
+        3,
+        4,
+        11,
+        12
+      ],
+      "harness": [
+        5,
+        6,
+        7,
+        13,
+        14,
+        15
+      ]
+    },
+    "commit": "8505beff5f57389c727bed6de7f118350431ef91",
+    "pools": {
+      "provisa": "4 workers, pool 10 each, 40 in all",
+      "hasura": "pool_settings.max_connections 40",
+      "postgraphile": "PM2 cluster mode: 4 instances, pool 10 each, 40 in all",
+      "apollo": "PM2 cluster mode: 4 instances, pool 10 each, 40 in all",
+      "constellation": "pool_max_conns 40 in its database URL"
+    },
+    "cores": {
+      "provisa": {
+        "product": "provisa",
+        "cpuset": "3,4,11,12",
+        "cpus": 4,
+        "mode": "configured",
+        "setting": "PROVISA_WORKERS=4: one uvicorn worker process a CPU; pool 10 each, 40 in all",
+        "unit": "process",
+        "busy": 4,
+        "idle": [],
+        "outside": {},
+        "units": [
+          {
+            "id": 181968,
+            "name": "default-executo,event_engine,grpc_global_tim,grpcpp_sync_ser,iou-sqp-181968,iou-sqp-182236,iou-sqp-183490,iou-sqp-183492,iou-sqp-183508,iou-sqp-183516,iou-sqp-183519,iou-sqp-183521,iou-sqp-183523,iou-sqp-183525,iou-sqp-183527,iou-sqp-183529,iou-sqp-183610,iou-sqp-183612,iou-sqp-183818,iou-sqp-183820,iou-sqp-184071,iou-sqp-185532,iou-sqp-185588,iou-sqp-185589,iou-sqp-185591,iou-sqp-185594,iou-sqp-185596,iou-sqp-185597,jemalloc_bg_thd,lifeguard,provisa-http,python,resolver-execut",
+            "cpu_s": 4.47,
+            "cpus": [
+              3,
+              4,
+              11,
+              12
+            ],
+            "busy": true
+          },
+          {
+            "id": 181969,
+            "name": "default-executo,event_engine,grpc_global_tim,grpcpp_sync_ser,iou-sqp-181969,iou-sqp-182238,iou-sqp-183501,iou-sqp-183503,iou-sqp-183659,iou-sqp-183668,iou-sqp-183670,iou-sqp-183673,iou-sqp-183675,iou-sqp-183677,iou-sqp-183679,iou-sqp-183681,iou-sqp-183774,iou-sqp-183776,iou-sqp-183866,iou-sqp-185529,iou-sqp-185530,iou-sqp-185533,iou-sqp-185553,iou-sqp-185576,iou-sqp-185635,iou-sqp-185639,iou-sqp-185654,jemalloc_bg_thd,lifeguard,provisa-http,python,resolver-execut",
+            "cpu_s": 4.06,
+            "cpus": [
+              3,
+              4,
+              11,
+              12
+            ],
+            "busy": true
+          },
+          {
+            "id": 181966,
+            "name": "default-executo,event_engine,grpc_global_tim,grpcpp_sync_ser,iou-sqp-181966,iou-sqp-182240,iou-sqp-183497,iou-sqp-183499,iou-sqp-183513,iou-sqp-183533,iou-sqp-183536,iou-sqp-183556,iou-sqp-183558,iou-sqp-183560,iou-sqp-183562,iou-sqp-183564,iou-sqp-183662,iou-sqp-183664,iou-sqp-183824,iou-sqp-183826,iou-sqp-185506,iou-sqp-185516,iou-sqp-185518,iou-sqp-185519,iou-sqp-185521,iou-sqp-185524,iou-sqp-185526,iou-sqp-185535,iou-sqp-185612,iou-sqp-185623,jemalloc_bg_thd,lifeguard,provisa-http,python,resolver-execut",
+            "cpu_s": 3.93,
+            "cpus": [
+              3,
+              4,
+              11,
+              12
+            ],
+            "busy": true
+          },
+          {
+            "id": 181967,
+            "name": "default-executo,event_engine,grpc_global_tim,grpcpp_sync_ser,iou-sqp-181967,iou-sqp-182234,iou-sqp-182677,iou-sqp-182679,iou-sqp-182804,iou-sqp-182806,iou-sqp-182809,iou-sqp-182811,iou-sqp-182813,iou-sqp-182815,iou-sqp-182817,iou-sqp-182863,iou-sqp-182865,iou-sqp-182869,iou-sqp-183063,iou-sqp-185502,iou-sqp-185561,iou-sqp-185562,iou-sqp-185565,iou-sqp-185570,iou-sqp-185573,iou-sqp-185616,iou-sqp-185630,iou-sqp-185642,iou-sqp-185643,jemalloc_bg_thd,lifeguard,provisa-http,python,resolver-execut",
+            "cpu_s": 3.89,
+            "cpus": [
+              3,
+              4,
+              11,
+              12
+            ],
+            "busy": true
+          },
+          {
+            "id": 181961,
+            "name": "python",
+            "cpu_s": 0.0,
+            "cpus": [],
+            "busy": false
+          },
+          {
+            "id": 181965,
+            "name": "python",
+            "cpu_s": 0.0,
+            "cpus": [],
+            "busy": false
+          }
+        ],
+        "window_s": 5.13198952699986,
+        "warm_up": {
+          "requests": 43725,
+          "errors": 0,
+          "error_samples": [],
+          "connections": 64,
+          "seconds": 5.0
+        }
+      },
+      "hasura": {
+        "product": "hasura",
+        "cpuset": "3,4,11,12",
+        "cpus": 4,
+        "mode": "automatic",
+        "setting": "GHC RTS -N, built in (-N -I0 -T -kc8K --disable-delayed-os-memory-return); 4 capabilities, read back (+RTS -s); pool_settings.max_connections 40",
+        "unit": "cpu",
+        "busy": 4,
+        "idle": [],
+        "outside": {},
+        "units": [
+          {
+            "id": 4,
+            "name": "ghc_worker",
+            "cpu_s": 2.95,
+            "cpus": [
+              4
+            ],
+            "busy": true
+          },
+          {
+            "id": 11,
+            "name": "ghc_worker",
+            "cpu_s": 2.76,
+            "cpus": [
+              11
+            ],
+            "busy": true
+          },
+          {
+            "id": 3,
+            "name": "ghc_worker",
+            "cpu_s": 2.71,
+            "cpus": [
+              3
+            ],
+            "busy": true
+          },
+          {
+            "id": 12,
+            "name": "ghc_ticker,ghc_worker,sh",
+            "cpu_s": 2.68,
+            "cpus": [
+              12
+            ],
+            "busy": true
+          }
+        ],
+        "window_s": 5.040602807999676,
+        "warm_up": {
+          "requests": 8977,
+          "errors": 0,
+          "error_samples": [],
+          "connections": 64,
+          "seconds": 5.0
+        }
+      },
+      "postgraphile": {
+        "product": "postgraphile",
+        "cpuset": "3,4,11,12",
+        "cpus": 4,
+        "mode": "configured",
+        "setting": "PM2 cluster mode (pm2-runtime, instances 4 in pm2.config.cjs): 4 instances, one a CPU; pool 10 each, 40 in all",
+        "unit": "process",
+        "busy": 4,
+        "idle": [],
+        "outside": {},
+        "units": [
+          {
+            "id": 184441,
+            "name": "DelayedTaskSche,libuv-worker,node,node /app/serve",
+            "cpu_s": 5.06,
+            "cpus": [
+              3,
+              4,
+              11,
+              12
+            ],
+            "busy": true
+          },
+          {
+            "id": 184434,
+            "name": "DelayedTaskSche,libuv-worker,node,node /app/serve",
+            "cpu_s": 4.97,
+            "cpus": [
+              3,
+              4,
+              11,
+              12
+            ],
+            "busy": true
+          },
+          {
+            "id": 184453,
+            "name": "DelayedTaskSche,libuv-worker,node,node /app/serve",
+            "cpu_s": 4.96,
+            "cpus": [
+              3,
+              4,
+              11,
+              12
+            ],
+            "busy": true
+          },
+          {
+            "id": 184409,
+            "name": "DelayedTaskSche,libuv-worker,node,node /app/serve",
+            "cpu_s": 4.85,
+            "cpus": [
+              3,
+              4,
+              11,
+              12
+            ],
+            "busy": true
+          },
+          {
+            "id": 184313,
+            "name": "DelayedTaskSche,libuv-worker,node",
+            "cpu_s": 0.03,
+            "cpus": [
+              11
+            ],
+            "busy": false
+          },
+          {
+            "id": 186440,
+            "name": "runc:[2:INIT],sh",
+            "cpu_s": 0.02,
+            "cpus": [
+              3,
+              4
+            ],
+            "busy": false
+          },
+          {
+            "id": 186446,
+            "name": "wget",
+            "cpu_s": 0.0,
+            "cpus": [],
+            "busy": false
+          }
+        ],
+        "window_s": 5.044380285000443,
+        "warm_up": {
+          "requests": 10288,
+          "errors": 0,
+          "error_samples": [],
+          "connections": 64,
+          "seconds": 5.0
+        }
+      },
+      "constellation": {
+        "product": "constellation",
+        "cpuset": "3,4,11,12",
+        "cpus": 4,
+        "mode": "automatic",
+        "setting": "its runtime's own threads; no setting; pool_max_conns 40",
+        "unit": "cpu",
+        "busy": 4,
+        "idle": [],
+        "outside": {},
+        "units": [
+          {
+            "id": 12,
+            "name": "constellation",
+            "cpu_s": 3.02,
+            "cpus": [
+              12
+            ],
+            "busy": true
+          },
+          {
+            "id": 4,
+            "name": "constellation",
+            "cpu_s": 2.96,
+            "cpus": [
+              4
+            ],
+            "busy": true
+          },
+          {
+            "id": 11,
+            "name": "constellation",
+            "cpu_s": 2.82,
+            "cpus": [
+              11
+            ],
+            "busy": true
+          },
+          {
+            "id": 3,
+            "name": "constellation",
+            "cpu_s": 2.61,
+            "cpus": [
+              3
+            ],
+            "busy": true
+          }
+        ],
+        "window_s": 5.021616007000375,
+        "warm_up": {
+          "requests": 35994,
+          "errors": 0,
+          "error_samples": [],
+          "connections": 64,
+          "seconds": 5.0
+        }
+      },
+      "apollo": {
+        "product": "apollo",
+        "cpuset": "3,4,11,12",
+        "cpus": 4,
+        "mode": "configured",
+        "setting": "PM2 cluster mode (pm2-runtime, instances 4 in pm2.config.cjs): 4 instances, one a CPU; pool 10 each, 40 in all",
+        "unit": "process",
+        "busy": 4,
+        "idle": [],
+        "outside": {},
+        "units": [
+          {
+            "id": 185172,
+            "name": "DelayedTaskSche,libuv-worker,node,node /app/serve",
+            "cpu_s": 5.17,
+            "cpus": [
+              3,
+              4,
+              11,
+              12
+            ],
+            "busy": true
+          },
+          {
+            "id": 185160,
+            "name": "DelayedTaskSche,libuv-worker,node,node /app/serve",
+            "cpu_s": 5.03,
+            "cpus": [
+              3,
+              4,
+              11,
+              12
+            ],
+            "busy": true
+          },
+          {
+            "id": 185146,
+            "name": "DelayedTaskSche,libuv-worker,node,node /app/serve",
+            "cpu_s": 4.89,
+            "cpus": [
+              3,
+              4,
+              11,
+              12
+            ],
+            "busy": true
+          },
+          {
+            "id": 185153,
+            "name": "DelayedTaskSche,libuv-worker,node,node /app/serve",
+            "cpu_s": 4.86,
+            "cpus": [
+              3,
+              4,
+              11,
+              12
+            ],
+            "busy": true
+          },
+          {
+            "id": 184991,
+            "name": "DelayedTaskSche,libuv-worker,node",
+            "cpu_s": 0.03,
+            "cpus": [
+              3,
+              4,
+              11
+            ],
+            "busy": false
+          },
+          {
+            "id": 187085,
+            "name": "runc:[2:INIT],sh",
+            "cpu_s": 0.02,
+            "cpus": [
+              3
+            ],
+            "busy": false
+          },
+          {
+            "id": 187091,
+            "name": "wget",
+            "cpu_s": 0.0,
+            "cpus": [],
+            "busy": false
+          }
+        ],
+        "window_s": 5.084209620000365,
+        "warm_up": {
+          "requests": 3807,
+          "errors": 0,
+          "error_samples": [],
+          "connections": 64,
+          "seconds": 5.0
+        }
+      }
+    },
+    "placement": {
+      "postgresql": "1,2,9,10",
+      "hasura": "3,4,11,12",
+      "postgraphile": "3,4,11,12",
+      "constellation": "3,4,11,12",
+      "apollo": "3,4,11,12",
+      "provisa_processes": {
+        "181961": "3,4,11,12",
+        "181965": "3,4,11,12",
+        "181966": "3,4,11,12",
+        "181968": "3,4,11,12",
+        "181969": "3,4,11,12",
+        "187145": "3,4,11,12"
+      },
+      "harness": "5,6,7,13,14,15"
+    },
+    "trip_rows": 2964624,
+    "load": {
+      "zones": 265,
+      "trips": 2964624,
+      "files": [
+        "yellow_tripdata_2024-01.parquet"
+      ]
+    },
+    "child_index": false,
+    "indexes_dropped": [
+      "taxi_trips_pickup_zone_id_idx"
+    ],
+    "indexes": [
+      "CREATE UNIQUE INDEX taxi_trips_pkey ON public.taxi_trips USING btree (trip_id)",
+      "CREATE UNIQUE INDEX taxi_zones_pkey ON public.taxi_zones USING btree (location_id)"
+    ],
+    "limits": {
+      "host_ram_bytes": 67416543232,
+      "host_cpus": 16,
+      "mem_limit": "16g",
+      "memory_limit_bytes": {
+        "hasura": "17179869184",
+        "postgraphile": "17179869184",
+        "constellation": "17179869184",
+        "apollo": "17179869184",
+        "provisa": "17179869184"
+      },
+      "postgresql": {
+        "shared_buffers": "2GB",
+        "work_mem": "4MB",
+        "statement_timeout": "0",
+        "temp_file_limit": "-1",
+        "max_connections": "1000",
+        "server_version": "16.16 (Debian 16.16-1.pgdg13+1)"
+      },
+      "images": {
+        "hasura": "hasura/graphql-engine:v2.51.9",
+        "postgraphile": "provisa-perf-postgraphile:5.2.2",
+        "constellation": "nhost/constellation:0.8.2@sha256:bcd69e028a8eb1c889019ebb02db27f837c6a4cb5553b84beac678418235854c",
+        "apollo": "provisa-perf-apollo:5.5.4-prisma-7.10.1"
+      },
+      "postgraphile_node_max_string_length": 536870888,
+      "postgraphile_node_heap_limit_bytes": 4345298944
+    },
+    "provisa_start_s": [
+      47.07516521399975
+    ],
+    "provisa_hung_stops": 0,
+    "provisa_workers": 4
+  },
+  "settings": {
+    "configuration": "lean",
+    "sizes": [
+      1,
+      10,
+      100,
+      1000,
+      10000,
+      100000
+    ],
+    "concurrency": [
+      1,
+      4,
+      16,
+      64
+    ],
+    "warmup_s": 2.0,
+    "window_s": 8.0,
+    "cold_restarts": 0,
+    "compile_shapes": 0,
+    "compile_size": 10,
+    "startup_form": "trips_10.startup",
+    "warm_iterations": {
+      "1": 200,
+      "10": 200,
+      "100": 100,
+      "1000": 50,
+      "10000": 20,
+      "100000": 10
+    },
+    "warm_discarded": 2,
+    "mem_limit": "16g",
+    "months": [
+      "2024-01"
+    ],
+    "mixed": {
+      "internal": "internal: not for publication",
+      "seed": 1911,
+      "concurrency": 4,
+      "requests_per_connection": 400,
+      "buckets": [
+        1,
+        10,
+        100,
+        1000,
+        10000
+      ],
+      "shapes": [
+        "flat",
+        "filter",
+        "join"
+      ],
+      "small_buckets": [
+        1,
+        10,
+        100
+      ],
+      "settle_s": 6.0
+    }
+  },
+  "zone": 132,
+  "gate": [
+    "zone_trips_1: 1 rows, equal on every product (provisa, hasura, postgraphile, constellation; baseline Apollo Server + Prisma)",
+    "zone_trips_10: 10 rows, equal on every product (provisa, hasura, postgraphile, constellation; baseline Apollo Server + Prisma)",
+    "zone_trips_100: 100 rows, equal on every product (provisa, hasura, postgraphile, constellation; baseline Apollo Server + Prisma)",
+    "zone_trips_1000: 1000 rows, equal on every product (provisa, hasura, postgraphile, constellation; baseline Apollo Server + Prisma)",
+    "zone_trips_10000: 10000 rows, equal on every product (provisa, hasura, postgraphile, constellation; baseline Apollo Server + Prisma)",
+    "zone_trips_100000: 100000 rows, equal on every product (provisa, hasura, postgraphile, constellation; baseline Apollo Server + Prisma)",
+    "trips_10.startup: 10 rows, equal on every product (provisa, hasura, postgraphile, constellation; baseline Apollo Server + Prisma)"
+  ],
+  "latency": [
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 0.7509770002798177,
+        "p95_ms": 0.9499239995420794,
+        "p99_ms": 1.107073999264685,
+        "mean_ms": 0.7734768250429624,
+        "rows": 1,
+        "payload_bytes": 226,
+        "rows_per_s": 1292.8635579281324,
+        "mb_per_s": 0.278651393977888
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 0.7812180001565139,
+        "p95_ms": 0.9905240003718063,
+        "p99_ms": 1.1762990006900509,
+        "mean_ms": 0.818830349980999,
+        "rows": 10,
+        "payload_bytes": 1562,
+        "rows_per_s": 12212.541951128278,
+        "mb_per_s": 1.819228222624051
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 100,
+        "p50_ms": 1.3546629998018034,
+        "p95_ms": 1.5376549999928102,
+        "p99_ms": 1.802611999664805,
+        "mean_ms": 1.4034483500290662,
+        "rows": 100,
+        "payload_bytes": 14994,
+        "rows_per_s": 71253.06748761289,
+        "mb_per_s": 10.188755930988956
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 50,
+        "p50_ms": 5.343818999790528,
+        "p95_ms": 5.7583470006647985,
+        "p99_ms": 5.885205000595306,
+        "mean_ms": 5.388085820050037,
+        "rows": 1000,
+        "payload_bytes": 150412,
+        "rows_per_s": 185594.6681990142,
+        "mb_per_s": 26.622452958250165
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 20,
+        "p50_ms": 29.867186000046786,
+        "p95_ms": 237.3088149997784,
+        "p99_ms": 237.46544400000857,
+        "mean_ms": 61.006141550069515,
+        "rows": 10000,
+        "payload_bytes": 1508606,
+        "rows_per_s": 163917.92278475288,
+        "mb_per_s": 23.58317964750432
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 10,
+        "p50_ms": 376.2782640005753,
+        "p95_ms": 391.0954840002887,
+        "p99_ms": 391.0954840002887,
+        "mean_ms": 377.278758400098,
+        "rows": 100000,
+        "payload_bytes": 15200057,
+        "rows_per_s": 265056.0037465762,
+        "mb_per_s": 38.42226376667187
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 1.398962000166648,
+        "p95_ms": 1.7110869994212408,
+        "p99_ms": 1.9425930004217662,
+        "mean_ms": 1.4372078850237813,
+        "rows": 1,
+        "payload_bytes": 235,
+        "rows_per_s": 695.7935664146827,
+        "mb_per_s": 0.15593670664544146
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 1.5577889998894534,
+        "p95_ms": 1.8926319999081898,
+        "p99_ms": 2.149992000340717,
+        "mean_ms": 1.6122912649825594,
+        "rows": 10,
+        "payload_bytes": 1643,
+        "rows_per_s": 6202.353270274755,
+        "mb_per_s": 0.9718386099873947
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 100,
+        "p50_ms": 2.408564999313967,
+        "p95_ms": 2.8090570003769244,
+        "p99_ms": 3.1961449994923896,
+        "mean_ms": 2.482772710009158,
+        "rows": 100,
+        "payload_bytes": 15795,
+        "rows_per_s": 40277.54920813155,
+        "mb_per_s": 6.067122361587886
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 50,
+        "p50_ms": 9.841218000474328,
+        "p95_ms": 10.413408000204072,
+        "p99_ms": 10.585301999526564,
+        "mean_ms": 9.93198250000205,
+        "rows": 1000,
+        "payload_bytes": 158413,
+        "rows_per_s": 100684.83306326743,
+        "mb_per_s": 15.210901699115166
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 20,
+        "p50_ms": 280.0857330003055,
+        "p95_ms": 286.1351289993763,
+        "p99_ms": 288.17442000035953,
+        "mean_ms": 281.1908592000236,
+        "rows": 10000,
+        "payload_bytes": 1588607,
+        "rows_per_s": 35563.03369337676,
+        "mb_per_s": 5.387848307279031
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 10,
+        "p50_ms": 702.8712960000121,
+        "p95_ms": 711.81863899983,
+        "p99_ms": 711.81863899983,
+        "mean_ms": 704.8281377000421,
+        "rows": 100000,
+        "payload_bytes": 16000058,
+        "rows_per_s": 141878.55826289044,
+        "mb_per_s": 21.649028407694114
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 1.4065530003790627,
+        "p95_ms": 2.08327400014241,
+        "p99_ms": 2.539558999160363,
+        "mean_ms": 1.5234443099961936,
+        "rows": 1,
+        "payload_bytes": 265,
+        "rows_per_s": 656.4073221701807,
+        "mb_per_s": 0.1658896831274966
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 1.3403339999058517,
+        "p95_ms": 1.6199820001929766,
+        "p99_ms": 2.527683000153047,
+        "mean_ms": 1.3718002349969538,
+        "rows": 10,
+        "payload_bytes": 1628,
+        "rows_per_s": 7289.691126217226,
+        "mb_per_s": 1.1317841676217695
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 100,
+        "p50_ms": 2.728468999521283,
+        "p95_ms": 3.306511000118917,
+        "p99_ms": 3.792155000155617,
+        "mean_ms": 2.819929469987983,
+        "rows": 100,
+        "payload_bytes": 15330,
+        "rows_per_s": 35461.87983220238,
+        "mb_per_s": 5.184465578343033
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 50,
+        "p50_ms": 12.340150000454742,
+        "p95_ms": 12.801287999536726,
+        "p99_ms": 15.52507699943817,
+        "mean_ms": 12.407086799976241,
+        "rows": 1000,
+        "payload_bytes": 153448,
+        "rows_per_s": 80599.09760620962,
+        "mb_per_s": 11.794824914434102
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 20,
+        "p50_ms": 295.82300199945166,
+        "p95_ms": 302.38344600002165,
+        "p99_ms": 310.8019159999458,
+        "mean_ms": 296.6346300999703,
+        "rows": 10000,
+        "payload_bytes": 1538642,
+        "rows_per_s": 33711.50562100537,
+        "mb_per_s": 4.946702807590003
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 10,
+        "p50_ms": 1013.6475099998279,
+        "p95_ms": 1087.0601899996473,
+        "p99_ms": 1087.0601899996473,
+        "mean_ms": 1024.9997857998096,
+        "rows": 100000,
+        "payload_bytes": 15500093,
+        "rows_per_s": 97560.99599764284,
+        "mb_per_s": 14.421506034241599
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "constellation",
+      "label": "Constellation (Nhost)",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 0.9233620003215037,
+        "p95_ms": 1.1427330000515212,
+        "p99_ms": 1.379203999931633,
+        "mean_ms": 0.9546274050035208,
+        "rows": 1,
+        "payload_bytes": 235,
+        "rows_per_s": 1047.5291142477854,
+        "mb_per_s": 0.2347653788072868
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "constellation",
+      "label": "Constellation (Nhost)",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 1.1397799999031122,
+        "p95_ms": 1.4288829997894936,
+        "p99_ms": 1.8751959996734513,
+        "mean_ms": 1.1883463550066153,
+        "rows": 10,
+        "payload_bytes": 1643,
+        "rows_per_s": 8415.055053494343,
+        "mb_per_s": 1.3185439541712956
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "constellation",
+      "label": "Constellation (Nhost)",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 100,
+        "p50_ms": 1.8212799996035756,
+        "p95_ms": 2.1091339995109593,
+        "p99_ms": 2.432210000733903,
+        "mean_ms": 1.8796565000593546,
+        "rows": 100,
+        "payload_bytes": 15795,
+        "rows_per_s": 53201.20990023563,
+        "mb_per_s": 8.013850311033458
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "constellation",
+      "label": "Constellation (Nhost)",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 50,
+        "p50_ms": 8.550358000320557,
+        "p95_ms": 9.014160000333504,
+        "p99_ms": 9.267254999940633,
+        "mean_ms": 8.576183759996638,
+        "rows": 1000,
+        "payload_bytes": 158413,
+        "rows_per_s": 116601.97915353344,
+        "mb_per_s": 17.6155751453864
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "constellation",
+      "label": "Constellation (Nhost)",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 20,
+        "p50_ms": 274.2347079993124,
+        "p95_ms": 280.5594450001081,
+        "p99_ms": 295.965869999236,
+        "mean_ms": 275.54940480004007,
+        "rows": 10000,
+        "payload_bytes": 1588607,
+        "rows_per_s": 36291.1326455478,
+        "mb_per_s": 5.498156295647216
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "constellation",
+      "label": "Constellation (Nhost)",
+      "group": "generated API",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 10,
+        "p50_ms": 590.6600719999915,
+        "p95_ms": 600.8506179996402,
+        "p99_ms": 600.8506179996402,
+        "mean_ms": 591.2593143998492,
+        "rows": 100000,
+        "payload_bytes": 16000058,
+        "rows_per_s": 169130.52795033564,
+        "mb_per_s": 25.807364051589886
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 2.6977360003002104,
+        "p95_ms": 4.24261900025158,
+        "p99_ms": 4.553452999971341,
+        "mean_ms": 2.836420845023895,
+        "rows": 1,
+        "payload_bytes": 238,
+        "rows_per_s": 352.5569915883113,
+        "mb_per_s": 0.08002144241143998
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 200,
+        "p50_ms": 2.3256670001501334,
+        "p95_ms": 3.5296840005685226,
+        "p99_ms": 4.969139999957406,
+        "mean_ms": 2.4851524950236126,
+        "rows": 10,
+        "payload_bytes": 1663,
+        "rows_per_s": 4023.8979378627573,
+        "mb_per_s": 0.638174273554398
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 100,
+        "p50_ms": 5.181092999919201,
+        "p95_ms": 8.453411000118649,
+        "p99_ms": 11.81926899971586,
+        "mean_ms": 5.751911049992486,
+        "rows": 100,
+        "payload_bytes": 16089,
+        "rows_per_s": 17385.526154847375,
+        "mb_per_s": 2.667577078870196
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 50,
+        "p50_ms": 29.430567999952473,
+        "p95_ms": 36.66080299990426,
+        "p99_ms": 51.44138600007864,
+        "mean_ms": 30.46055337998041,
+        "rows": 1000,
+        "payload_bytes": 161024,
+        "rows_per_s": 32829.34448122108,
+        "mb_per_s": 5.0414203317109525
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 20,
+        "p50_ms": 251.09302599958028,
+        "p95_ms": 274.55889100019704,
+        "p99_ms": 276.338907000536,
+        "mean_ms": 255.87892244993782,
+        "rows": 10000,
+        "payload_bytes": 1612004,
+        "rows_per_s": 39080.98371000636,
+        "mb_per_s": 6.008024412580975
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "warm": {
+        "status": "measured",
+        "n": 10,
+        "p50_ms": 2876.391808000335,
+        "p95_ms": 3045.390806000796,
+        "p99_ms": 3045.390806000796,
+        "mean_ms": 2900.6139383001027,
+        "rows": 100000,
+        "payload_bytes": 16239433,
+        "rows_per_s": 34475.46006712108,
+        "mb_per_s": 5.339259375612147
+      },
+      "startup": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      },
+      "first_compile": {
+        "status": "NA",
+        "reason": "not measured: cold start is not a target (REQ-2403, amended 2026-12-18); the run does not restart for it"
+      }
+    }
+  ],
+  "throughput": [
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 12740,
+          "answered": 15771,
+          "cpu_ms_per_request": {
+            "provisa": 0.2575265994547045,
+            "postgresql": 0.08256762412022026
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1592.5,
+          "p50_ms": 0.6005899995216168,
+          "p95_ms": 0.8035230002860771,
+          "p99_ms": 0.9213670000463026,
+          "harness_cpu_share": 0.719523972875,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 39445,
+          "answered": 49182,
+          "cpu_ms_per_request": {
+            "provisa": 0.28016172583465465,
+            "postgresql": 0.09469395307226205
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 4930.625,
+          "p50_ms": 0.8047929995882441,
+          "p95_ms": 1.009847999739577,
+          "p99_ms": 1.1767510004574433,
+          "harness_cpu_share": 0.7313686245,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 63380,
+          "answered": 78193,
+          "cpu_ms_per_request": {
+            "provisa": 0.32774327625235067,
+            "postgresql": 0.10360818743365768
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 7922.5,
+          "p50_ms": 1.7938949995368603,
+          "p95_ms": 3.6326700001154677,
+          "p99_ms": 5.139916999723937,
+          "harness_cpu_share": 0.9412913554791666,
+          "client_limited": true,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 66301,
+          "answered": 80553,
+          "cpu_ms_per_request": {
+            "provisa": 0.3290982210470129,
+            "postgresql": 0.10384699514605297
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 8287.625,
+          "p50_ms": 6.744163999428565,
+          "p95_ms": 16.516224000042712,
+          "p99_ms": 23.896401000456535,
+          "harness_cpu_share": 0.9911716411458333,
+          "client_limited": true,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 10506,
+          "answered": 13144,
+          "cpu_ms_per_request": {
+            "provisa": 0.26895747108946866,
+            "postgresql": 0.15831040779062697
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1313.25,
+          "p50_ms": 0.7327960001930478,
+          "p95_ms": 0.948586000049545,
+          "p99_ms": 1.0678170001483522,
+          "harness_cpu_share": 0.640698673125,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 34723,
+          "answered": 43267,
+          "cpu_ms_per_request": {
+            "provisa": 0.2800862551135931,
+            "postgresql": 0.1813730556775373
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 4340.375,
+          "p50_ms": 0.8945479994508787,
+          "p95_ms": 1.1711039996953332,
+          "p99_ms": 1.3405820000116364,
+          "harness_cpu_share": 0.66319188125,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 57763,
+          "answered": 71789,
+          "cpu_ms_per_request": {
+            "provisa": 0.336143308863475,
+            "postgresql": 0.21469117831422657
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 7220.375,
+          "p50_ms": 1.9575999995140592,
+          "p95_ms": 4.059533000145166,
+          "p99_ms": 5.540486999962013,
+          "harness_cpu_share": 0.9009180925208334,
+          "client_limited": true,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 64624,
+          "answered": 78395,
+          "cpu_ms_per_request": {
+            "provisa": 0.34171178008801595,
+            "postgresql": 0.2168568148478857
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 8078.0,
+          "p50_ms": 6.980782999562507,
+          "p95_ms": 16.731196000364434,
+          "p99_ms": 23.976192000191077,
+          "harness_cpu_share": 0.9942055688333333,
+          "client_limited": true,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 5891,
+          "answered": 7336,
+          "cpu_ms_per_request": {
+            "provisa": 0.32430152671758017,
+            "postgresql": 0.6789926390403482
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 736.375,
+          "p50_ms": 1.3216529996498139,
+          "p95_ms": 1.5650479999749223,
+          "p99_ms": 1.7312899999524234,
+          "harness_cpu_share": 0.400025607625,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 17127,
+          "answered": 21310,
+          "cpu_ms_per_request": {
+            "provisa": 0.3230195682778102,
+            "postgresql": 1.0536706241201315
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2140.875,
+          "p50_ms": 1.852014999712992,
+          "p95_ms": 2.4025560005611624,
+          "p99_ms": 2.6225520005027647,
+          "harness_cpu_share": 0.34494975112500004,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 22601,
+          "answered": 28191,
+          "cpu_ms_per_request": {
+            "provisa": 0.3426133163066289,
+            "postgresql": 1.4132112731013449
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2825.125,
+          "p50_ms": 5.09530699946481,
+          "p95_ms": 10.220926999863877,
+          "p99_ms": 12.601536000147462,
+          "harness_cpu_share": 0.34457182104166667,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 22455,
+          "answered": 27984,
+          "cpu_ms_per_request": {
+            "provisa": 0.3573960834762784,
+            "postgresql": 1.427692895940538
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2806.875,
+          "p50_ms": 21.313145999556582,
+          "p95_ms": 41.81072899973515,
+          "p99_ms": 47.741045000293525,
+          "harness_cpu_share": 0.35329404564583333,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 1401,
+          "answered": 1761,
+          "cpu_ms_per_request": {
+            "provisa": 0.8200993753549325,
+            "postgresql": 4.418837024417934
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 175.125,
+          "p50_ms": 5.654270999912114,
+          "p95_ms": 6.174904000545212,
+          "p99_ms": 6.453324999711185,
+          "harness_cpu_share": 0.17283351437500002,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 3254,
+          "answered": 4058,
+          "cpu_ms_per_request": {
+            "provisa": 0.7883950221783791,
+            "postgresql": 8.246232873336611
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 406.75,
+          "p50_ms": 9.627284999623953,
+          "p95_ms": 11.453025999799138,
+          "p99_ms": 12.293116000364535,
+          "harness_cpu_share": 0.11531583015625,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 3472,
+          "answered": 4346,
+          "cpu_ms_per_request": {
+            "provisa": 0.7968456051541825,
+            "postgresql": 9.210897376898306
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 434.0,
+          "p50_ms": 36.03761799968197,
+          "p95_ms": 52.10572099986166,
+          "p99_ms": 57.77015199964808,
+          "harness_cpu_share": 0.07717157927083333,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 3471,
+          "answered": 4374,
+          "cpu_ms_per_request": {
+            "provisa": 0.7830992226794559,
+            "postgresql": 9.230591220850473
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 433.875,
+          "p50_ms": 149.51139300046634,
+          "p95_ms": 194.0430880003987,
+          "p99_ms": 207.4469549997957,
+          "harness_cpu_share": 0.07278012129166667,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 265,
+          "answered": 297,
+          "cpu_ms_per_request": {
+            "provisa": 5.127599326599519,
+            "postgresql": 28.823558922559027
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 33.125,
+          "p50_ms": 29.951572000754823,
+          "p95_ms": 30.822475000604754,
+          "p99_ms": 32.48923999944964,
+          "harness_cpu_share": 0.09073436562499998,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 597,
+          "answered": 648,
+          "cpu_ms_per_request": {
+            "provisa": 5.107736111110878,
+            "postgresql": 55.71776388888884
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 74.625,
+          "p50_ms": 51.20218200045201,
+          "p95_ms": 55.44854900017526,
+          "p99_ms": 71.03248499970505,
+          "harness_cpu_share": 0.05314591415625,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 278,
+          "answered": 344,
+          "cpu_ms_per_request": {
+            "provisa": 5.523406976744069,
+            "postgresql": 120.0234680232558
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 34.75,
+          "p50_ms": 219.70963200055849,
+          "p95_ms": 2156.652740000027,
+          "p99_ms": 2312.5302700000248,
+          "harness_cpu_share": 0.019920485770833333,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 286,
+          "answered": 400,
+          "cpu_ms_per_request": {
+            "provisa": 6.95715000000007,
+            "postgresql": 121.45479500000006
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 35.75,
+          "p50_ms": 1282.1854120002172,
+          "p95_ms": 6400.362158000462,
+          "p99_ms": 6492.321027999424,
+          "harness_cpu_share": 0.019290692270833337,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 22,
+          "answered": 28,
+          "cpu_ms_per_request": {
+            "provisa": 61.62460714286259,
+            "postgresql": 316.1371428571442
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2.75,
+          "p50_ms": 358.30623600031686,
+          "p95_ms": 368.1594939998831,
+          "p99_ms": 369.33170599968435,
+          "harness_cpu_share": 0.04978594762499999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 48,
+          "answered": 61,
+          "cpu_ms_per_request": {
+            "provisa": 64.45132786885164,
+            "postgresql": 600.0139180327875
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 6.0,
+          "p50_ms": 656.1302210002395,
+          "p95_ms": 696.4201360005973,
+          "p99_ms": 721.5423170000577,
+          "harness_cpu_share": 0.030332909593750002,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 47,
+          "answered": 68,
+          "cpu_ms_per_request": {
+            "provisa": 70.11905882352961,
+            "postgresql": 653.1583235294116
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 5.875,
+          "p50_ms": 2570.2563380000356,
+          "p95_ms": 3962.2061359996223,
+          "p99_ms": 3999.0893630001665,
+          "harness_cpu_share": 0.025050306541666668,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 41,
+          "answered": 105,
+          "cpu_ms_per_request": {
+            "provisa": 79.62980000000114,
+            "postgresql": 650.1410952380952
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 5.125,
+          "p50_ms": 7364.477350000016,
+          "p95_ms": 7696.541700000125,
+          "p99_ms": 9416.601724999964,
+          "harness_cpu_share": 0.03684445514583333,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 5565,
+          "answered": 6951,
+          "cpu_ms_per_request": {
+            "hasura": 0.8144128902316216,
+            "postgresql": 0.1216755862465866
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 695.625,
+          "p50_ms": 1.4024259999132482,
+          "p95_ms": 1.6494990004503052,
+          "p99_ms": 1.7893240001285449,
+          "harness_cpu_share": 0.35536882124999997,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 17449,
+          "answered": 21708,
+          "cpu_ms_per_request": {
+            "hasura": 0.9422621614151465,
+            "postgresql": 0.11413566427123219
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2181.125,
+          "p50_ms": 1.7607399995540618,
+          "p95_ms": 2.4066790001597838,
+          "p99_ms": 2.775431000372919,
+          "harness_cpu_share": 0.30932794309375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 16777,
+          "answered": 20994,
+          "cpu_ms_per_request": {
+            "hasura": 1.167491616652377,
+            "postgresql": 0.13325921691911932
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2097.125,
+          "p50_ms": 7.80018299974472,
+          "p95_ms": 9.330533999673207,
+          "p99_ms": 10.435529999995197,
+          "harness_cpu_share": 0.24096989285416667,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 15752,
+          "answered": 19379,
+          "cpu_ms_per_request": {
+            "hasura": 1.2953326281025854,
+            "postgresql": 0.1481896898704829
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1969.0,
+          "p50_ms": 31.81859199958126,
+          "p95_ms": 37.82667100040271,
+          "p99_ms": 40.06407399992895,
+          "harness_cpu_share": 0.2663214971666667,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 5078,
+          "answered": 6347,
+          "cpu_ms_per_request": {
+            "hasura": 0.849685993382702,
+            "postgresql": 0.19671340790925607
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 634.75,
+          "p50_ms": 1.5378570005850634,
+          "p95_ms": 1.7855050000434858,
+          "p99_ms": 1.9169779998264858,
+          "harness_cpu_share": 0.340895579625,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 16029,
+          "answered": 19946,
+          "cpu_ms_per_request": {
+            "hasura": 0.9806072896821421,
+            "postgresql": 0.2060550486313028
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2003.625,
+          "p50_ms": 1.926807000018016,
+          "p95_ms": 2.57125099960831,
+          "p99_ms": 2.9294850000951556,
+          "harness_cpu_share": 0.30151181778124997,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 15315,
+          "answered": 19194,
+          "cpu_ms_per_request": {
+            "hasura": 1.2477013129102839,
+            "postgresql": 0.24742778993435652
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1914.375,
+          "p50_ms": 8.336434999364428,
+          "p95_ms": 9.904839000228094,
+          "p99_ms": 11.004660000253352,
+          "harness_cpu_share": 0.24036841714583335,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 14331,
+          "answered": 17985,
+          "cpu_ms_per_request": {
+            "hasura": 1.3497100361412295,
+            "postgresql": 0.27649997219905414
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1791.375,
+          "p50_ms": 34.74683100012044,
+          "p95_ms": 42.042596000101184,
+          "p99_ms": 47.56157199972222,
+          "harness_cpu_share": 0.247222636875,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 3306,
+          "answered": 4132,
+          "cpu_ms_per_request": {
+            "hasura": 0.9721060019361137,
+            "postgresql": 0.8805050822846028
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 413.25,
+          "p50_ms": 2.3801790002835332,
+          "p95_ms": 2.676305000022694,
+          "p99_ms": 2.9012239992880495,
+          "harness_cpu_share": 0.24939664037499998,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 10632,
+          "answered": 13268,
+          "cpu_ms_per_request": {
+            "hasura": 1.051893804642749,
+            "postgresql": 1.1327018390111536
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1329.0,
+          "p50_ms": 2.9267410000102245,
+          "p95_ms": 3.7937590004730737,
+          "p99_ms": 4.196400999717298,
+          "harness_cpu_share": 0.2287407775,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 17767,
+          "answered": 22105,
+          "cpu_ms_per_request": {
+            "hasura": 1.2927026916987112,
+            "postgresql": 1.6936272788961777
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2220.875,
+          "p50_ms": 6.807402000049478,
+          "p95_ms": 11.296915000457375,
+          "p99_ms": 13.896838000619027,
+          "harness_cpu_share": 0.3005463787916667,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 12527,
+          "answered": 15734,
+          "cpu_ms_per_request": {
+            "hasura": 1.5021151010550395,
+            "postgresql": 1.4877719588153098
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1565.875,
+          "p50_ms": 40.27865300031408,
+          "p95_ms": 46.780188999946404,
+          "p99_ms": 49.125319000268064,
+          "harness_cpu_share": 0.22086586927083332,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 794,
+          "answered": 992,
+          "cpu_ms_per_request": {
+            "hasura": 2.598098790322582,
+            "postgresql": 6.721517137096742
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 99.25,
+          "p50_ms": 10.006434000388253,
+          "p95_ms": 10.494364999431127,
+          "p99_ms": 11.011111999323475,
+          "harness_cpu_share": 0.109554377875,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 2160,
+          "answered": 2696,
+          "cpu_ms_per_request": {
+            "hasura": 2.7056984421365025,
+            "postgresql": 10.99506454005935
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 270.0,
+          "p50_ms": 14.930144999198092,
+          "p95_ms": 17.65284300017811,
+          "p99_ms": 18.621922000420454,
+          "harness_cpu_share": 0.08141545087499999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 2437,
+          "answered": 3055,
+          "cpu_ms_per_request": {
+            "hasura": 2.8969034369885365,
+            "postgresql": 13.0946628477905
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 304.625,
+          "p50_ms": 52.72886200054927,
+          "p95_ms": 68.00463400031731,
+          "p99_ms": 78.1194900000628,
+          "harness_cpu_share": 0.063894394375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 2429,
+          "answered": 3071,
+          "cpu_ms_per_request": {
+            "hasura": 3.6746733962878526,
+            "postgresql": 13.159862911103884
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 303.625,
+          "p50_ms": 180.08519300019543,
+          "p95_ms": 388.61748999988777,
+          "p99_ms": 542.459740000595,
+          "harness_cpu_share": 0.06188224875,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 28,
+          "answered": 36,
+          "cpu_ms_per_request": {
+            "hasura": 15.97100000000119,
+            "postgresql": 265.65538888889114
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 3.5,
+          "p50_ms": 278.08946299956006,
+          "p95_ms": 292.7782409997235,
+          "p99_ms": 293.40518600020005,
+          "harness_cpu_share": 0.020763699875,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 58,
+          "answered": 74,
+          "cpu_ms_per_request": {
+            "hasura": 15.55691891891874,
+            "postgresql": 537.6192702702715
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 7.25,
+          "p50_ms": 545.342654999331,
+          "p95_ms": 586.2373609998031,
+          "p99_ms": 608.1413339998107,
+          "harness_cpu_share": 0.0137447661875,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 55,
+          "answered": 77,
+          "cpu_ms_per_request": {
+            "hasura": 16.508935064935002,
+            "postgresql": 550.4212207792206
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 6.875,
+          "p50_ms": 2450.429823000377,
+          "p95_ms": 3110.4804449996664,
+          "p99_ms": 3128.0341009996846,
+          "harness_cpu_share": 0.01100797995833333,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 56,
+          "answered": 120,
+          "cpu_ms_per_request": {
+            "hasura": 19.521699999999953,
+            "postgresql": 552.9302333333343
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 7.0,
+          "p50_ms": 6645.8627299998625,
+          "p95_ms": 8969.68270599973,
+          "p99_ms": 9023.247170000104,
+          "harness_cpu_share": 0.009887861020833333,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 12,
+          "answered": 15,
+          "cpu_ms_per_request": {
+            "hasura": 131.9058000000003,
+            "postgresql": 566.2533333333309
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1.5,
+          "p50_ms": 696.8876939999973,
+          "p95_ms": 724.1580740001154,
+          "p99_ms": 724.1580740001154,
+          "harness_cpu_share": 0.052198127374999986,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 28,
+          "answered": 36,
+          "cpu_ms_per_request": {
+            "hasura": 161.00969444444343,
+            "postgresql": 1009.6303333333354
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 3.5,
+          "p50_ms": 1214.1560210002353,
+          "p95_ms": 1333.7690250000378,
+          "p99_ms": 1342.0802470000126,
+          "harness_cpu_share": 0.033173988375000005,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 26,
+          "answered": 42,
+          "cpu_ms_per_request": {
+            "hasura": 176.77102380952462,
+            "postgresql": 1084.8295476190515
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 3.25,
+          "p50_ms": 4494.75054999948,
+          "p95_ms": 5185.394388000532,
+          "p99_ms": 5270.831337000345,
+          "harness_cpu_share": 0.024859069333333334,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 0,
+          "answered": 64,
+          "cpu_ms_per_request": {
+            "hasura": 197.8143281250002,
+            "postgresql": 1093.9321875000019
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 0.0,
+          "p50_ms": null,
+          "p95_ms": null,
+          "p99_ms": null,
+          "harness_cpu_share": 0.003654606833333333,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 7098,
+          "answered": 8473,
+          "cpu_ms_per_request": {
+            "postgraphile": 0.8180933553640974,
+            "postgresql": 0.1030273810928632
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 887.25,
+          "p50_ms": 1.0649010000634007,
+          "p95_ms": 1.3754229994447087,
+          "p99_ms": 2.3653270000068005,
+          "harness_cpu_share": 0.42142182924999994,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 21246,
+          "answered": 24628,
+          "cpu_ms_per_request": {
+            "postgraphile": 1.0397216176709438,
+            "postgresql": 0.10224236641220774
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2655.75,
+          "p50_ms": 1.3776149999102927,
+          "p95_ms": 2.1528460001718486,
+          "p99_ms": 3.7660110001525027,
+          "harness_cpu_share": 0.38899854375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 40096,
+          "answered": 49570,
+          "cpu_ms_per_request": {
+            "postgraphile": 0.7702172685091789,
+            "postgresql": 0.10655239055880514
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 5012.0,
+          "p50_ms": 2.896204000535363,
+          "p95_ms": 5.5197430001499015,
+          "p99_ms": 7.464852999873983,
+          "harness_cpu_share": 0.6125407542708333,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 43092,
+          "answered": 53347,
+          "cpu_ms_per_request": {
+            "postgraphile": 0.748906592685624,
+            "postgresql": 0.1266776763454389
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 5386.5,
+          "p50_ms": 11.231103000682197,
+          "p95_ms": 18.646389999958046,
+          "p99_ms": 22.729951999281184,
+          "harness_cpu_share": 0.7212936759166667,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 6270,
+          "answered": 7772,
+          "cpu_ms_per_request": {
+            "postgraphile": 0.70280867215646,
+            "postgresql": 0.18230905815747894
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 783.75,
+          "p50_ms": 1.220651000039652,
+          "p95_ms": 1.526645999547327,
+          "p99_ms": 2.268019999974058,
+          "harness_cpu_share": 0.40092368549999996,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 19363,
+          "answered": 23838,
+          "cpu_ms_per_request": {
+            "postgraphile": 0.912683530497524,
+            "postgresql": 0.18556053360181848
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2420.375,
+          "p50_ms": 1.5732100000604987,
+          "p95_ms": 2.0788229994650465,
+          "p99_ms": 2.9894330000388436,
+          "harness_cpu_share": 0.37639873318749995,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 35282,
+          "answered": 43497,
+          "cpu_ms_per_request": {
+            "postgraphile": 0.8878232521783112,
+            "postgresql": 0.20807614318228404
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 4410.25,
+          "p50_ms": 3.328500999487005,
+          "p95_ms": 5.961370000477473,
+          "p99_ms": 7.901228000264382,
+          "harness_cpu_share": 0.5476390258958334,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 36271,
+          "answered": 44866,
+          "cpu_ms_per_request": {
+            "postgraphile": 0.8914551776400838,
+            "postgresql": 0.23373953550573232
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 4533.875,
+          "p50_ms": 13.594488999842724,
+          "p95_ms": 19.971759999862115,
+          "p99_ms": 23.436389000380586,
+          "harness_cpu_share": 0.6205363020833333,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 3276,
+          "answered": 4032,
+          "cpu_ms_per_request": {
+            "postgraphile": 1.3258586309523837,
+            "postgresql": 0.7458420138888416
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 409.5,
+          "p50_ms": 2.3762820001138607,
+          "p95_ms": 2.854521000699606,
+          "p99_ms": 3.176971000357298,
+          "harness_cpu_share": 0.2452970205,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 9891,
+          "answered": 12245,
+          "cpu_ms_per_request": {
+            "postgraphile": 1.7188956308697427,
+            "postgresql": 0.9691330338913741
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1236.375,
+          "p50_ms": 3.107624000222131,
+          "p95_ms": 4.1390149999642745,
+          "p99_ms": 4.714549999334849,
+          "harness_cpu_share": 0.2118221380625,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 17545,
+          "answered": 21834,
+          "cpu_ms_per_request": {
+            "postgraphile": 1.8108460199688576,
+            "postgresql": 1.156593890262897
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2193.125,
+          "p50_ms": 6.911197000590619,
+          "p95_ms": 9.193711999614607,
+          "p99_ms": 10.923651999291906,
+          "harness_cpu_share": 0.2724232657291667,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 17540,
+          "answered": 21700,
+          "cpu_ms_per_request": {
+            "postgraphile": 1.844042857142858,
+            "postgresql": 1.2856677880184342
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2192.5,
+          "p50_ms": 29.391336999651685,
+          "p95_ms": 37.847585000235995,
+          "p99_ms": 52.748445000361244,
+          "harness_cpu_share": 0.2747381675625,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 656,
+          "answered": 822,
+          "cpu_ms_per_request": {
+            "postgraphile": 7.407459854014598,
+            "postgresql": 4.906846715328416
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 82.0,
+          "p50_ms": 12.054296999849612,
+          "p95_ms": 12.75384699965798,
+          "p99_ms": 16.451905999929295,
+          "harness_cpu_share": 0.09184084075000001,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 1988,
+          "answered": 2469,
+          "cpu_ms_per_request": {
+            "postgraphile": 9.558824625354386,
+            "postgresql": 6.237233697853418
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 248.5,
+          "p50_ms": 15.71457600039139,
+          "p95_ms": 21.207749000495824,
+          "p99_ms": 23.228957000355877,
+          "harness_cpu_share": 0.07157277940625,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 2332,
+          "answered": 2932,
+          "cpu_ms_per_request": {
+            "postgraphile": 11.178145975443396,
+            "postgresql": 8.612268758526602
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 291.5,
+          "p50_ms": 50.211967999530316,
+          "p95_ms": 87.52862700021069,
+          "p99_ms": 102.34237500026211,
+          "harness_cpu_share": 0.05515912197916667,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 2290,
+          "answered": 2894,
+          "cpu_ms_per_request": {
+            "postgraphile": 13.94667449896337,
+            "postgresql": 8.221636489288175
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 286.25,
+          "p50_ms": 228.85345299982873,
+          "p95_ms": 395.72328599933826,
+          "p99_ms": 468.7547839994295,
+          "harness_cpu_share": 0.051686360729166665,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 27,
+          "answered": 34,
+          "cpu_ms_per_request": {
+            "postgraphile": 97.29850000000043,
+            "postgresql": 240.16732352940969
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 3.375,
+          "p50_ms": 297.12375799954316,
+          "p95_ms": 311.87498399958713,
+          "p99_ms": 314.11413200021343,
+          "harness_cpu_share": 0.016684650999999995,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 66,
+          "answered": 83,
+          "cpu_ms_per_request": {
+            "postgraphile": 108.80639759036156,
+            "postgresql": 415.1269879518091
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 8.25,
+          "p50_ms": 477.6806799991391,
+          "p95_ms": 506.68939000024693,
+          "p99_ms": 515.5167240000083,
+          "harness_cpu_share": 0.01220163484375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 63,
+          "answered": 86,
+          "cpu_ms_per_request": {
+            "postgraphile": 116.57730232558129,
+            "postgresql": 484.55145348837215
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 7.875,
+          "p50_ms": 2119.4709510000393,
+          "p95_ms": 2719.0886640000826,
+          "p99_ms": 2789.4059220006966,
+          "harness_cpu_share": 0.009785859833333336,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 65,
+          "answered": 129,
+          "cpu_ms_per_request": {
+            "postgraphile": 116.15497674418604,
+            "postgresql": 489.0190387596905
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 8.125,
+          "p50_ms": 5223.713744000634,
+          "p95_ms": 9590.233538000575,
+          "p99_ms": 9878.587139999581,
+          "harness_cpu_share": 0.009573432624999998,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 8,
+          "answered": 10,
+          "cpu_ms_per_request": {
+            "postgraphile": 928.8340999999946,
+            "postgresql": 355.3857999999991
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1.0,
+          "p50_ms": 1015.1349760008088,
+          "p95_ms": 1049.8300540002674,
+          "p99_ms": 1049.8300540002674,
+          "harness_cpu_share": 0.026237698749999996,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 23,
+          "answered": 27,
+          "cpu_ms_per_request": {
+            "postgraphile": 1267.0976296296296,
+            "postgresql": 451.4422962962962
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2.875,
+          "p50_ms": 1550.55941000046,
+          "p95_ms": 2417.604760999893,
+          "p99_ms": 2435.0853080004526,
+          "harness_cpu_share": 0.021145241656249997,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 18,
+          "answered": 34,
+          "cpu_ms_per_request": {
+            "postgraphile": 1291.4693823529399,
+            "postgresql": 676.8753235294098
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2.25,
+          "p50_ms": 8006.031046999851,
+          "p95_ms": 8988.411659999656,
+          "p99_ms": 8988.411659999656,
+          "harness_cpu_share": 0.015105743333333331,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 0,
+          "answered": 64,
+          "cpu_ms_per_request": {
+            "postgraphile": 1327.548015625,
+            "postgresql": 603.5129374999997
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 0.0,
+          "p50_ms": null,
+          "p95_ms": null,
+          "p99_ms": null,
+          "harness_cpu_share": 0.004302116770833332,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "constellation",
+      "label": "Constellation (Nhost)",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 8413,
+          "answered": 10407,
+          "cpu_ms_per_request": {
+            "constellation": 0.43293734986067056,
+            "postgresql": 0.1464393196886617
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1051.625,
+          "p50_ms": 0.9160460003840853,
+          "p95_ms": 1.1576699998840922,
+          "p99_ms": 1.322388000517094,
+          "harness_cpu_share": 0.5417328778749999,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 29031,
+          "answered": 36260,
+          "cpu_ms_per_request": {
+            "constellation": 0.3723120242691671,
+            "postgresql": 0.15971869829012245
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 3628.875,
+          "p50_ms": 1.0644049998518312,
+          "p95_ms": 1.3695779998670332,
+          "p99_ms": 1.6293319995384081,
+          "harness_cpu_share": 0.58470877809375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 54149,
+          "answered": 67086,
+          "cpu_ms_per_request": {
+            "constellation": 0.3300603851772351,
+            "postgresql": 0.18311352592195274
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 6768.625,
+          "p50_ms": 2.141366000614653,
+          "p95_ms": 4.2778829993039835,
+          "p99_ms": 5.571943999711948,
+          "harness_cpu_share": 0.8792851857916667,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 60629,
+          "answered": 73171,
+          "cpu_ms_per_request": {
+            "constellation": 0.322979910073663,
+            "postgresql": 0.18361743040275527
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 7578.625,
+          "p50_ms": 7.395222000013746,
+          "p95_ms": 17.9402019994086,
+          "p99_ms": 25.062912999601394,
+          "harness_cpu_share": 0.9813161806666667,
+          "client_limited": true,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "constellation",
+      "label": "Constellation (Nhost)",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 7709,
+          "answered": 9523,
+          "cpu_ms_per_request": {
+            "constellation": 0.41460201617137493,
+            "postgresql": 0.2343161818754621
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 963.625,
+          "p50_ms": 1.0013209994212957,
+          "p95_ms": 1.2817450005968567,
+          "p99_ms": 1.4558809998561628,
+          "harness_cpu_share": 0.50229048,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 25396,
+          "answered": 31524,
+          "cpu_ms_per_request": {
+            "constellation": 0.4037114262149471,
+            "postgresql": 0.2812808653724128
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 3174.5,
+          "p50_ms": 1.2175259998912225,
+          "p95_ms": 1.5841090007597813,
+          "p99_ms": 1.863364999735495,
+          "harness_cpu_share": 0.523565606125,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 49622,
+          "answered": 61505,
+          "cpu_ms_per_request": {
+            "constellation": 0.354411007235184,
+            "postgresql": 0.3364587919681325
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 6202.75,
+          "p50_ms": 2.3550550004074466,
+          "p95_ms": 4.492513000514009,
+          "p99_ms": 5.685443999936979,
+          "harness_cpu_share": 0.8341233882083333,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 57218,
+          "answered": 68587,
+          "cpu_ms_per_request": {
+            "constellation": 0.3450449939492906,
+            "postgresql": 0.34351534547363083
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 7152.25,
+          "p50_ms": 7.740415999251127,
+          "p95_ms": 18.72618500055978,
+          "p99_ms": 25.86944199993013,
+          "harness_cpu_share": 0.9694667177291666,
+          "client_limited": true,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "constellation",
+      "label": "Constellation (Nhost)",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 4470,
+          "answered": 5543,
+          "cpu_ms_per_request": {
+            "constellation": 0.5127867580732454,
+            "postgresql": 0.9064438029948035
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 558.75,
+          "p50_ms": 1.7525970006317948,
+          "p95_ms": 2.0152389997747377,
+          "p99_ms": 2.2808120002082433,
+          "harness_cpu_share": 0.3305733445,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 12917,
+          "answered": 16149,
+          "cpu_ms_per_request": {
+            "constellation": 0.5061197597374449,
+            "postgresql": 1.3954350114558134
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1614.625,
+          "p50_ms": 2.469590000146127,
+          "p95_ms": 3.1012620002002222,
+          "p99_ms": 3.470427000138443,
+          "harness_cpu_share": 0.2969673650625,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 17136,
+          "answered": 21329,
+          "cpu_ms_per_request": {
+            "constellation": 0.4942414084110834,
+            "postgresql": 1.8123370528388647
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2142.0,
+          "p50_ms": 7.250374999784981,
+          "p95_ms": 11.972505999437999,
+          "p99_ms": 14.467846999650646,
+          "harness_cpu_share": 0.31856588820833337,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 17206,
+          "answered": 21479,
+          "cpu_ms_per_request": {
+            "constellation": 0.5227938917081807,
+            "postgresql": 1.8593172400949776
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2150.75,
+          "p50_ms": 29.64901799987274,
+          "p95_ms": 35.110421999888786,
+          "p99_ms": 39.365212000120664,
+          "harness_cpu_share": 0.3225665393333333,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "constellation",
+      "label": "Constellation (Nhost)",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 948,
+          "answered": 1185,
+          "cpu_ms_per_request": {
+            "constellation": 1.2892641350210832,
+            "postgresql": 6.833847257383985
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 118.5,
+          "p50_ms": 8.355496000149287,
+          "p95_ms": 8.913140000004205,
+          "p99_ms": 9.40013200033718,
+          "harness_cpu_share": 0.12835471262499998,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 2257,
+          "answered": 2811,
+          "cpu_ms_per_request": {
+            "constellation": 1.2456641764496543,
+            "postgresql": 12.343005336179257
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 282.125,
+          "p50_ms": 14.079794000281254,
+          "p95_ms": 15.925793999485904,
+          "p99_ms": 16.991196000162745,
+          "harness_cpu_share": 0.0869896984375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 2379,
+          "answered": 2979,
+          "cpu_ms_per_request": {
+            "constellation": 1.2853168848606906,
+            "postgresql": 13.428099697885184
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 297.375,
+          "p50_ms": 53.77301299995452,
+          "p95_ms": 65.18283500008692,
+          "p99_ms": 71.6836069996134,
+          "harness_cpu_share": 0.06301443558333332,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 2399,
+          "answered": 3030,
+          "cpu_ms_per_request": {
+            "constellation": 1.298028382838288,
+            "postgresql": 13.365387788778909
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 299.875,
+          "p50_ms": 211.15706700038572,
+          "p95_ms": 263.9709649993165,
+          "p99_ms": 277.25221200034866,
+          "harness_cpu_share": 0.05959274779166668,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "constellation",
+      "label": "Constellation (Nhost)",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 29,
+          "answered": 37,
+          "cpu_ms_per_request": {
+            "constellation": 6.286648648648759,
+            "postgresql": 274.4417837837847
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 3.625,
+          "p50_ms": 274.54145899992,
+          "p95_ms": 290.95264300030976,
+          "p99_ms": 291.2549780003246,
+          "harness_cpu_share": 0.018599575999999993,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 59,
+          "answered": 75,
+          "cpu_ms_per_request": {
+            "constellation": 6.0918533333335745,
+            "postgresql": 541.9554666666652
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 7.375,
+          "p50_ms": 546.417477000432,
+          "p95_ms": 575.2839880005922,
+          "p99_ms": 607.2674759998336,
+          "harness_cpu_share": 0.013650970593749995,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 66,
+          "answered": 83,
+          "cpu_ms_per_request": {
+            "constellation": 5.8857590361445675,
+            "postgresql": 553.939457831323
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 8.25,
+          "p50_ms": 2074.5782209996833,
+          "p95_ms": 2585.699780000141,
+          "p99_ms": 2721.0745310003404,
+          "harness_cpu_share": 0.011341106562500002,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 52,
+          "answered": 116,
+          "cpu_ms_per_request": {
+            "constellation": 5.778448275862047,
+            "postgresql": 554.0910086206912
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 6.5,
+          "p50_ms": 6284.540525999546,
+          "p95_ms": 9969.364443999439,
+          "p99_ms": 9993.500517999564,
+          "harness_cpu_share": 0.008571376312499998,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "constellation",
+      "label": "Constellation (Nhost)",
+      "group": "generated API",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 13,
+          "answered": 17,
+          "cpu_ms_per_request": {
+            "constellation": 33.09382352941103,
+            "postgresql": 565.9704117647112
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1.625,
+          "p50_ms": 588.955220000571,
+          "p95_ms": 613.7795229997209,
+          "p99_ms": 613.7795229997209,
+          "harness_cpu_share": 0.041480936125000006,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 30,
+          "answered": 38,
+          "cpu_ms_per_request": {
+            "constellation": 37.09110526315765,
+            "postgresql": 1041.645789473681
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 3.75,
+          "p50_ms": 1100.0888580001629,
+          "p95_ms": 1149.1921110000476,
+          "p99_ms": 1176.1031129999537,
+          "harness_cpu_share": 0.024813839718749998,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 26,
+          "answered": 42,
+          "cpu_ms_per_request": {
+            "constellation": 38.40376190476171,
+            "postgresql": 1070.2318333333312
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 3.25,
+          "p50_ms": 4498.780404999707,
+          "p95_ms": 5685.5835520000255,
+          "p99_ms": 5689.57300800048,
+          "harness_cpu_share": 0.018440322125000002,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 16,
+          "answered": 80,
+          "cpu_ms_per_request": {
+            "constellation": 38.63668750000002,
+            "postgresql": 1089.5825375000015
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2.0,
+          "p50_ms": 8811.956977000591,
+          "p95_ms": 8928.405002000545,
+          "p99_ms": 8928.405002000545,
+          "harness_cpu_share": 0.014765691104166668,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_1",
+      "size": 1,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 3825,
+          "answered": 4568,
+          "cpu_ms_per_request": {
+            "apollo": 1.847124343257444,
+            "postgresql": 0.36750218914186433
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 478.125,
+          "p50_ms": 1.9818250002572313,
+          "p95_ms": 2.6910200003840146,
+          "p99_ms": 3.789337999478448,
+          "harness_cpu_share": 0.267922884,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 10536,
+          "answered": 12357,
+          "cpu_ms_per_request": {
+            "apollo": 2.368790806830137,
+            "postgresql": 0.4064741442097655
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1317.0,
+          "p50_ms": 2.7189719994566985,
+          "p95_ms": 4.907060000732599,
+          "p99_ms": 7.649515000593965,
+          "harness_cpu_share": 0.22982905431249998,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 21461,
+          "answered": 25952,
+          "cpu_ms_per_request": {
+            "apollo": 1.5234651279284834,
+            "postgresql": 0.4540937499999899
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2682.625,
+          "p50_ms": 5.452771000818757,
+          "p95_ms": 10.572908000540338,
+          "p99_ms": 15.745071999845095,
+          "harness_cpu_share": 0.34691077558333333,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 21587,
+          "answered": 26705,
+          "cpu_ms_per_request": {
+            "apollo": 1.4953847594083507,
+            "postgresql": 0.5310636959370942
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2698.375,
+          "p50_ms": 23.00324099996942,
+          "p95_ms": 33.02118600004178,
+          "p99_ms": 61.62837500050955,
+          "harness_cpu_share": 0.3625972666875,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_10",
+      "size": 10,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 3330,
+          "answered": 4182,
+          "cpu_ms_per_request": {
+            "apollo": 1.7045274988044055,
+            "postgresql": 0.45336967957919794
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 416.25,
+          "p50_ms": 2.2747140001229127,
+          "p95_ms": 3.221065999241546,
+          "p99_ms": 4.775739000251633,
+          "harness_cpu_share": 0.25641791049999996,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 9587,
+          "answered": 11802,
+          "cpu_ms_per_request": {
+            "apollo": 2.1970671072699526,
+            "postgresql": 0.517777664802567
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1198.375,
+          "p50_ms": 3.0975179997767555,
+          "p95_ms": 4.796491999513819,
+          "p99_ms": 6.823137000537827,
+          "harness_cpu_share": 0.2298873945625,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 15249,
+          "answered": 18893,
+          "cpu_ms_per_request": {
+            "apollo": 2.0645966230879167,
+            "postgresql": 0.5641854655163376
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 1906.125,
+          "p50_ms": 7.7380689999699825,
+          "p95_ms": 14.475856999524694,
+          "p99_ms": 26.21777199965436,
+          "harness_cpu_share": 0.25140612091666664,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 16042,
+          "answered": 19720,
+          "cpu_ms_per_request": {
+            "apollo": 2.024784989858011,
+            "postgresql": 0.6072017748478585
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 2005.25,
+          "p50_ms": 30.45755499988445,
+          "p95_ms": 49.79741500028467,
+          "p99_ms": 68.80951600032859,
+          "harness_cpu_share": 0.258196458625,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_100",
+      "size": 100,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 1517,
+          "answered": 1891,
+          "cpu_ms_per_request": {
+            "apollo": 4.89027815970387,
+            "postgresql": 1.1241787414066478
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 189.625,
+          "p50_ms": 4.898995999610634,
+          "p95_ms": 6.981460999668343,
+          "p99_ms": 8.283029999802238,
+          "harness_cpu_share": 0.14588445137499997,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 3755,
+          "answered": 4678,
+          "cpu_ms_per_request": {
+            "apollo": 7.120413210773841,
+            "postgresql": 1.302969858914035
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 469.375,
+          "p50_ms": 7.776190999720711,
+          "p95_ms": 12.951642999723845,
+          "p99_ms": 18.93108000058419,
+          "harness_cpu_share": 0.10330081559375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 4705,
+          "answered": 5856,
+          "cpu_ms_per_request": {
+            "apollo": 6.797178790983608,
+            "postgresql": 1.444337431693986
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 588.125,
+          "p50_ms": 26.31009700053255,
+          "p95_ms": 38.08442900026421,
+          "p99_ms": 59.28563700035738,
+          "harness_cpu_share": 0.08446118870833334,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 4509,
+          "answered": 5639,
+          "cpu_ms_per_request": {
+            "apollo": 7.1006135839687925,
+            "postgresql": 1.4039590352899436
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 563.625,
+          "p50_ms": 109.26341399954254,
+          "p95_ms": 150.64838099988265,
+          "p99_ms": 165.9396619998006,
+          "harness_cpu_share": 0.08120199989583333,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_1000",
+      "size": 1000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 264,
+          "answered": 331,
+          "cpu_ms_per_request": {
+            "apollo": 37.330676737160076,
+            "postgresql": 5.660761329305344
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 33.0,
+          "p50_ms": 29.330185000617348,
+          "p95_ms": 32.9393110005185,
+          "p99_ms": 51.12861599991447,
+          "harness_cpu_share": 0.039025144750000004,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 574,
+          "answered": 719,
+          "cpu_ms_per_request": {
+            "apollo": 53.37194297635609,
+            "postgresql": 5.96753268428327
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 71.75,
+          "p50_ms": 53.68411699964781,
+          "p95_ms": 67.26672399963718,
+          "p99_ms": 102.41490399948816,
+          "harness_cpu_share": 0.022834697750000004,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 570,
+          "answered": 723,
+          "cpu_ms_per_request": {
+            "apollo": 56.37187275242048,
+            "postgresql": 8.79644951590592
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 71.25,
+          "p50_ms": 219.467457999599,
+          "p95_ms": 319.3484189996525,
+          "p99_ms": 365.9846350001317,
+          "harness_cpu_share": 0.0157822849375,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 561,
+          "answered": 757,
+          "cpu_ms_per_request": {
+            "apollo": 57.127544253632735,
+            "postgresql": 7.7882800528401095
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 70.125,
+          "p50_ms": 920.0997460002327,
+          "p95_ms": 1060.5899299998782,
+          "p99_ms": 1234.5276079995529,
+          "harness_cpu_share": 0.01517067089583334,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_10000",
+      "size": 10000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 31,
+          "answered": 39,
+          "cpu_ms_per_request": {
+            "apollo": 385.87156410256415,
+            "postgresql": 32.706794871792695
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 3.875,
+          "p50_ms": 251.0766989998956,
+          "p95_ms": 286.78029000002425,
+          "p99_ms": 292.00495400073123,
+          "harness_cpu_share": 0.015646695749999995,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 58,
+          "answered": 74,
+          "cpu_ms_per_request": {
+            "apollo": 542.7575540540549,
+            "postgresql": 31.63763513513815
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 7.25,
+          "p50_ms": 545.5941620002704,
+          "p95_ms": 621.745142000691,
+          "p99_ms": 642.6281530002598,
+          "harness_cpu_share": 0.010575175906250001,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 63,
+          "answered": 88,
+          "cpu_ms_per_request": {
+            "apollo": 545.1620909090916,
+            "postgresql": 45.65789772727219
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 7.875,
+          "p50_ms": 2185.4059150000467,
+          "p95_ms": 3374.1705229995205,
+          "p99_ms": 3713.9869140000883,
+          "harness_cpu_share": 0.009297368708333332,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 43,
+          "answered": 110,
+          "cpu_ms_per_request": {
+            "apollo": 539.1693636363635,
+            "postgresql": 46.86970909090798
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 5.375,
+          "p50_ms": 4385.509966000427,
+          "p95_ms": 8673.88724599914,
+          "p99_ms": 9015.310868000597,
+          "harness_cpu_share": 0.008050155312499996,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    },
+    {
+      "form": "zone_trips_100000",
+      "size": 100000,
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "mode": "uncached",
+      "steps": [
+        {
+          "concurrency": 1,
+          "processes": 1,
+          "requests": 3,
+          "answered": 4,
+          "cpu_ms_per_request": {
+            "apollo": 4221.550750000006,
+            "postgresql": 552.551249999965
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 0.375,
+          "p50_ms": 2881.52565099972,
+          "p95_ms": 2900.0985189995845,
+          "p99_ms": 2900.0985189995845,
+          "harness_cpu_share": 0.016165527,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 4,
+          "processes": 4,
+          "requests": 4,
+          "answered": 8,
+          "cpu_ms_per_request": {
+            "apollo": 6042.633749999994,
+            "postgresql": 659.5598750000136
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 0.5,
+          "p50_ms": 6737.152778999189,
+          "p95_ms": 7031.193675000395,
+          "p99_ms": 7031.193675000395,
+          "harness_cpu_share": 0.0075148338437500024,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 16,
+          "processes": 6,
+          "requests": 4,
+          "answered": 20,
+          "cpu_ms_per_request": {
+            "apollo": 5881.963200000001,
+            "postgresql": 651.3805000000048
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 0.5,
+          "p50_ms": 7739.280359000077,
+          "p95_ms": 8282.207702999585,
+          "p99_ms": 8282.207702999585,
+          "harness_cpu_share": 0.006161451229166666,
+          "client_limited": false,
+          "alive_after": true
+        },
+        {
+          "concurrency": 64,
+          "processes": 6,
+          "requests": 0,
+          "answered": 64,
+          "cpu_ms_per_request": {
+            "apollo": 5802.703687499999,
+            "postgresql": 600.4294062500009
+          },
+          "errors": 0,
+          "error_samples": [],
+          "rps": 0.0,
+          "p50_ms": null,
+          "p95_ms": null,
+          "p99_ms": null,
+          "harness_cpu_share": 0.004154401687499999,
+          "client_limited": false,
+          "alive_after": true
+        }
+      ]
+    }
+  ],
+  "first_compile_stream": [
+    {
+      "product": "provisa",
+      "label": "Provisa",
+      "group": "generated API",
+      "first_compile": {
+        "status": "NA",
+        "reason": "not played: the run asked for no first-compile shapes"
+      }
+    },
+    {
+      "product": "hasura",
+      "label": "Hasura v2 Community Edition",
+      "group": "generated API",
+      "first_compile": {
+        "status": "NA",
+        "reason": "not played: the run asked for no first-compile shapes"
+      }
+    },
+    {
+      "product": "postgraphile",
+      "label": "PostGraphile v5",
+      "group": "generated API",
+      "first_compile": {
+        "status": "NA",
+        "reason": "not played: the run asked for no first-compile shapes"
+      }
+    },
+    {
+      "product": "constellation",
+      "label": "Constellation (Nhost)",
+      "group": "generated API",
+      "first_compile": {
+        "status": "NA",
+        "reason": "not played: the run asked for no first-compile shapes"
+      }
+    },
+    {
+      "product": "apollo",
+      "label": "Apollo Server + Prisma",
+      "group": "hand-written baseline",
+      "first_compile": {
+        "status": "NA",
+        "reason": "not played: the run asked for no first-compile shapes"
+      }
+    }
+  ],
+  "mixed": []
+}

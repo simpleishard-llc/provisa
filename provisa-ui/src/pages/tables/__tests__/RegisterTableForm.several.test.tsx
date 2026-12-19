@@ -111,7 +111,13 @@ beforeEach(() => {
 });
 
 function renderForm(
-  over: { pickReady?: boolean; registered?: string[]; source?: string; domains?: string[] } = {},
+  over: {
+    pickReady?: boolean;
+    registered?: string[];
+    source?: string;
+    domains?: string[];
+    domainsEnabled?: boolean;
+  } = {},
 ) {
   const onRegisteredMany = vi.fn();
   const onContinue = vi.fn();
@@ -123,7 +129,7 @@ function renderForm(
       domainHints={over.domains ?? ["sales"]}
       domainAccess={["*"]}
       checkedDomains={new Set<string>()}
-      domainsEnabled={true}
+      domainsEnabled={over.domainsEnabled ?? true}
       tables={(over.registered ?? []).map(
         (name, i) => ({ id: i + 1, sourceId: "pg", tableName: name, columns: [] }) as never,
       )}
@@ -362,5 +368,29 @@ describe("the Tables field", () => {
       ),
     );
     expect(onRegisteredMany).not.toHaveBeenCalled();
+  });
+});
+
+// Issue #435, REQ-2400: with domains off (a fresh install, naming.use_domains=false) the one domain
+// is the default one: the step asks no domain and registers the tables, which the server places in
+// that domain (domain_policy.table_domain_id).
+describe("with domains off", () => {
+  it("asks no domain and registers the tables picked", async () => {
+    registerTables.mockResolvedValue([
+      { tableName: "orders", result: { success: true, message: "", params: { id: 11 } } },
+      { tableName: "refunds", result: { success: true, message: "", params: { id: 13 } } },
+    ]);
+    const { onRegisteredMany, setError } = renderForm({ domains: [], domainsEnabled: false });
+    const user = await opened();
+    expect(screen.queryByTestId("register-table-domain-select")).toBeNull();
+    await user.click(option("orders"));
+    await user.click(option("refunds"));
+    await user.click(submit());
+    await waitFor(() => expect(registerTables).toHaveBeenCalledTimes(1));
+    const inputs = registerTables.mock.calls[0][0];
+    expect(inputs.map((i: { tableName: string }) => i.tableName)).toEqual(["orders", "refunds"]);
+    expect(inputs[0]).toMatchObject({ sourceId: "pg", domainId: "", schemaName: "public" });
+    expect(onRegisteredMany).toHaveBeenCalledWith(await registerTables.mock.results[0].value);
+    expect(setError).not.toHaveBeenCalledWith("Choose the domain the tables are registered in.");
   });
 });
