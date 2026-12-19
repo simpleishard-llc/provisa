@@ -60,35 +60,33 @@ async def test_a_list_over_the_writes_cte_renamed_by_its_alias_reads_the_renamed
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "read",
+    ("read", "answered"),
     [
-        "SELECT count(*) AS n FROM w",
-        "SELECT id FROM w WHERE region = 'nowhere'",
-        "SELECT id FROM w LIMIT 0",
+        ("SELECT count(*) AS n FROM w", [(1,)]),
+        ("SELECT id FROM w WHERE region = 'nowhere'", []),
+        ("SELECT id FROM w LIMIT 0", []),
     ],
 )
 async def test_a_write_in_two_steps_read_in_a_query_of_its_own_is_never_answered_with_its_rows(
     read,
+    answered,
 ):
     """A source that cannot run a write led by WITH writes in two steps. A statement reading the
-    rows written in a query of its own is answered as asked or refused by name -- never answered
-    with the rows the write returns, the outer query dropped."""
+    rows written in a query of its own is answered as asked (lead decision 2026-12-19: as
+    PostgreSQL answers it) -- never answered with the rows the write returns, the outer query
+    dropped."""
+    from provisa.pgwire.keyed_writes import answer
+
     sql = (
         "WITH w AS (UPDATE sales.orders SET region = 'east' WHERE id = 1 RETURNING id, region) "
         + read
     )
-    try:
-        plan = await _plan(sql, two_steps=True, reads=[])
-    except PermissionError as refused:
-        assert "[V006]" in str(refused), refused
-        return
+    plan = await _plan(sql, two_steps=True, reads=[])
     assert plan is not None, "a write led by WITH on a two-step source is written in two steps"
     two_steps = plan.keyed_write[0]
-    returning = two_steps.write.args.get("returning")
-    asked = [e.alias_or_name for e in returning.expressions] if returning is not None else []
-    assert asked != ["id", "region"], (
-        f"answered with the rows written: {two_steps.write.sql(dialect='postgres')}"
-    )
+    written = [(1, "east")]
+    names, rows = answer(two_steps, list(written), None)
+    assert rows == answered, f"answered {names} {rows}: {two_steps.write.sql(dialect='postgres')}"
 
 
 def _conflict_gov():
