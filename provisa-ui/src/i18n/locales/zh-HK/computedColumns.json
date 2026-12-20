@@ -2,7 +2,7 @@
   "computedColumns": {
     "title": "計算欄",
     "badge": "計算",
-    "add": "新增計算欄",
+    "add": "計算欄",
     "addTitle": "新增計算欄",
     "editTitle": "編輯計算欄",
     "edit": "編輯 {{name}}",

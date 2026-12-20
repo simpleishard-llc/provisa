@@ -150,7 +150,7 @@
         "minted_pgwire": "मिंट किए गए टोकन के लिए PostgreSQL wire",
         "minted_flight": "मिंट किए गए टोकन के लिए Arrow Flight"
       },
-      "addRow": "पंक्ति जोड़ें",
+      "addRow": "पंक्ति",
       "removeRow": "पंक्ति हटाएँ"
     },
     "transportHelp": {

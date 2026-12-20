@@ -150,7 +150,7 @@
         "minted_pgwire": "PostgreSQL wire לאסימונים שהונפקו",
         "minted_flight": "Arrow Flight לאסימונים שהונפקו"
       },
-      "addRow": "הוספת שורה",
+      "addRow": "שורה",
       "removeRow": "הסרת שורה"
     },
     "transportHelp": {

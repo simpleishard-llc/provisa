@@ -14,7 +14,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Button, Group, NumberInput, Stack, Text, TextInput } from "@mantine/core";
-import { Plus, SlidersHorizontal, Trash2 } from "lucide-react";
+import { SlidersHorizontal, Trash2 } from "lucide-react";
 import {
   correctReadingProfile,
   type HeadingStyle,
@@ -25,6 +25,7 @@ import {
 import { Select } from "../../components/Select";
 import { FieldGroup, FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
 import { ModalLayout } from "../../components/modal/ModalLayout";
+import { CreateButton } from "../../components/CreateButton";
 
 const FLAGS = ["bold", "italic", "caps"] as const;
 type Flag = (typeof FLAGS)[number];
@@ -330,15 +331,13 @@ export function CorrectReadingProfile({
             </Stack>
           ))}
           <Group>
-            <Button
+            <CreateButton
               variant="subtle"
               size="xs"
-              leftSection={<Plus size={14} />}
               data-testid="reflib-reading-add-level"
               onClick={() => setDraft((d) => ({ ...d, levels: [...d.levels, BLANK_LEVEL] }))}
-            >
-              {t("referenceLibrary.readingAddLevel")}
-            </Button>
+              label={t("referenceLibrary.readingAddLevel")}
+            />
           </Group>
           <FormFooter
             onSave={save}
