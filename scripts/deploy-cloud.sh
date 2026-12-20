@@ -1500,8 +1500,27 @@ SQL
 # awake until the script exits (wake_and_hold), so the walk runs inside the hold.
 # While a release tests a new coordinator, the walk goes to its private address (SITE_CONNECT).
 verify_sandbox_demos() {
+  local named=""
   echo "== verifying every published demo opens and answers its tour"
-  (cd "$REPO" && .venv/bin/python -m scripts.demo_walk verify --site "$SITE" ${SITE_CONNECT:+--connect "$SITE_CONNECT"})
+  if [ -n "$RELEASE_TAG" ]; then
+    named="$(release_demos)" || exit 1
+  fi
+  (cd "$REPO" && .venv/bin/python -m scripts.demo_walk verify --site "$SITE" ${SITE_CONNECT:+--connect "$SITE_CONNECT"} \
+    ${named:+--named "$named"})
+}
+
+# A release's demos as its tag holds them, for its walk: the slot runs the tag's demo image, whose
+# demos, tours and example queries are the tag's, not this checkout's. Walked from the checkout, the
+# 519 release asked for realcustomers, published on main after the tag, and was refused it
+# (sandbox.unknown_org), and walked main's tours against 519's demos. Prints the demo/named directory.
+release_demos() {
+  local out="$STAGE/release-demos"
+  git -C "$REPO" fetch -q origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG" \
+    || { echo "release demos: cannot fetch tag $RELEASE_TAG" >&2; exit 1; }
+  rm -rf "$out" && mkdir -p "$out"
+  git -C "$REPO" archive "$RELEASE_TAG" demo/named | tar -x -C "$out" \
+    || { echo "release demos: cannot read demo/named at $RELEASE_TAG" >&2; exit 1; }
+  printf '%s\n' "$out/demo/named"
 }
 
 # The coordinator's API up and answering before the sandbox reset changes its control plane: the

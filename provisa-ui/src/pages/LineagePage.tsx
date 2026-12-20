@@ -31,6 +31,7 @@ import {
 } from "@mantine/core";
 import { DataMultiSelect as MultiSelect } from "../components/Select";
 import { ModalLayout } from "../components/modal/ModalLayout";
+import { CollapsibleItem, Collapsibles } from "../components/collapsible/Collapsible";
 import { Copy, Check, GitBranch } from "lucide-react";
 import CodeMirror from "@uiw/react-codemirror";
 import { oneDark } from "@codemirror/theme-one-dark";
@@ -240,9 +241,19 @@ export function LineagePage(): React.ReactElement {
           </Button>
         }
       />
-      <Text c="dimmed" size="sm">
-        <Trans i18nKey="lineagePage.intro" components={{ b: <b /> }} />
-      </Text>
+      {/* REQ-2277 (maintainer 2026-12-20): the intro folds away, closed until this viewer opens it. */}
+      <Collapsibles id="lineage.intro" testId="lineage-intro">
+        <CollapsibleItem
+          value="intro"
+          title={t("lineagePage.introTitle")}
+          defaultOpen={false}
+          controlTestId="lineage-intro-toggle"
+        >
+          <Text c="dimmed" size="sm">
+            <Trans i18nKey="lineagePage.intro" components={{ b: <b /> }} />
+          </Text>
+        </CollapsibleItem>
+      </Collapsibles>
       {/* The editor stretches to the height of the control column beside it, so the two read as
           one row whatever the query's length. */}
       <Group align="stretch" wrap="wrap">

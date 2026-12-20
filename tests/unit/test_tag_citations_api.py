@@ -577,3 +577,41 @@ async def test_saving_citations_with_a_tag_asks_the_rights_that_edit_the_tag(lib
     hidden = await Mutation().create_tag(curator, NEW_TAG, citations=[_cite(ids["hr"])])
     assert (hidden.success, hidden.code) == (False, "reference_library.not_found")
     assert "fresh" not in await _tag_ids(db)
+
+
+async def test_a_column_assignment_saved_with_citations_is_listed_by_the_documents_cited_by(
+    library, monkeypatch
+):
+    """The column's tag form saves the assignment and its citations in one assignTag call (the
+    call TagControl makes); the cited document's Cited by lists the assignment, for the whole
+    document and for the cited section."""
+    db, ids = library
+    sales = ids["sales"]
+    async with db.acquire() as conn:
+        await tag_repo.upsert(conn, Tag(id="traced", applies_to=["column"], description="Traced"))
+        orders = (
+            await conn.execute_core(
+                insert(registered_tables)
+                .values(
+                    source_id="pg", domain_id="sales", schema_name="public", table_name="orders"
+                )
+                .returning(registered_tables.c.id)
+            )
+        ).scalar_one()
+    on_column = TagAssignmentInput(
+        tag_id="traced", object_type="column", table_id=orders, column_name="email"
+    )
+    editor, everyone = _scoped(monkeypatch, ["*"], "table_registration", "glossary_read")
+    done = await Mutation().assign_tag(editor, on_column, citations=[_whole(sales), _cite(sales)])
+    assert done.success, done.message
+    key = f"column:{orders}:email"
+    cited = await router.cited_by(sales, everyone)
+    assert {(a["object_key"], a["section_heading"]) for a in cited["tag_assignments"]} == {
+        (key, None),
+        (key, SCOPE),
+    }
+    assert {a["object_name"] for a in cited["tag_assignments"]} == {"sales.orders.email"}
+    in_section = await router.cited_by(sales, everyone, section_heading=SCOPE)
+    assert [(a["object_key"], a["section_heading"]) for a in in_section["tag_assignments"]] == [
+        (key, SCOPE)
+    ]

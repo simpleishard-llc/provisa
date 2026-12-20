@@ -9,27 +9,89 @@
 // permission from the copyright holder.
 
 // REQ-1795 (amended 2026-12-17, AVATARS AND EMOJI): every message carries its author's avatar.
-// Polly's is a parrot head drawn as an icon (amended 2026-12-19, POLLY ROWS AND HEAD), a bot's a default bot avatar, a person's their sign-in picture when
-// they have one and otherwise a default person avatar showing their initials.
+// Polly's is the parrot emoji (amended 2026-12-20, POLLY AVATAR IS THE EMOJI, LARGER), a bot's a
+// default bot avatar, a person's their sign-in picture when they have one and otherwise a default
+// person avatar showing their initials. Every avatar is larger than before (24px) and sits on a
+// filled background that contrasts at least 3:1 with the conversation panel in light and dark.
 
 import { describe, it, expect } from "vitest";
 import { render, screen } from "../test-utils/render";
 import { ChatAvatar } from "../components/ChatAvatar";
-import { personName } from "../components/chatAuthor";
+import { personName, type ChatAuthor } from "../components/chatAuthor";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { theme } from "../theme/theme";
+import { BRAND, SCALES } from "../theme/palette";
+
+// The conversation panel draws no background of its own: it shows the page body, painted with the
+// --bg token tokens.css sets per scheme (measured in the rendered panel: #ffffff light, #0f1117 dark).
+const TOKENS = readFileSync(resolve(__dirname, "../theme/tokens.css"), "utf8");
+function panelBg(scheme: "light" | "dark"): string {
+  const block = new RegExp(
+    `:root\\[data-mantine-color-scheme="${scheme}"\\]\\s*\\{[^}]*?--bg:\\s*(#[0-9a-fA-F]{6})`,
+  ).exec(TOKENS);
+  expect(block, `tokens.css sets --bg for ${scheme}`).not.toBeNull();
+  return block![1];
+}
+const PANEL_BG = { light: panelBg("light"), dark: panelBg("dark") };
+const MD_AVATAR = "calc(2.375rem * var(--mantine-scale))"; // Mantine's md avatar, 38px
+
+function luminance(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(a: string, b: string): number {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+
+/** The hex a `var(--mantine-color-<name>-<shade>)` background resolves to in the app's theme. */
+function tokenHex(cssVar: string): string {
+  const m = /^var\(--mantine-color-([a-z]+)-(\d)\)$/.exec(cssVar);
+  expect(m, `a fixed theme token, got ${cssVar}`).not.toBeNull();
+  const [, name, shade] = m!;
+  const scale = name === "brand" ? BRAND : (SCALES as Record<string, readonly string[]>)[name];
+  expect(theme.colors?.[name], `${name} is a theme colour`).toBeDefined();
+  return scale[Number(shade)];
+}
+
+const AUTHORS: ChatAuthor[] = [
+  { kind: "polly" },
+  { kind: "bot", name: "Release bot" },
+  { kind: "person", name: "Ada Lovelace", picture: null },
+  { kind: "person", name: null, picture: null },
+];
 
 describe("ChatAvatar", () => {
-  it("shows Polly as the parrot-head icon, not the full-body parrot emoji", () => {
+  it("shows Polly as the parrot emoji, not a drawn parrot head", () => {
     render(<ChatAvatar author={{ kind: "polly" }} />);
     const avatar = screen.getByTestId("chat-avatar");
     expect(avatar).toHaveAttribute("data-author-kind", "polly");
-    expect(avatar).not.toHaveTextContent("🦜");
-    const icon = avatar.querySelector('svg[data-icon="parrot-head"]');
-    expect(icon).not.toBeNull();
-    // The app's icon style: a 24 grid stroked in the text colour, so it follows the theme.
-    expect(icon).toHaveAttribute("viewBox", "0 0 24 24");
-    expect(icon).toHaveAttribute("stroke", "currentColor");
+    expect(avatar).toHaveTextContent("🦜");
+    expect(avatar.querySelector('svg[data-icon="parrot-head"]')).toBeNull();
     expect(avatar).toHaveAccessibleName("Polly");
   });
+
+  it.each(AUTHORS)("draws the $kind avatar at Mantine's md size, larger than before", (author) => {
+    render(<ChatAvatar author={author} />);
+    const avatar = screen.getByTestId("chat-avatar");
+    expect(avatar.style.getPropertyValue("--avatar-size")).toBe(MD_AVATAR);
+  });
+
+  it.each(AUTHORS)(
+    "puts the $kind avatar on a filled theme colour contrasting 3:1 with the panel in both themes",
+    (author) => {
+      render(<ChatAvatar author={author} />);
+      const avatar = screen.getByTestId("chat-avatar");
+      const bg = tokenHex(avatar.style.getPropertyValue("--avatar-bg"));
+      expect(contrast(bg, PANEL_BG.light)).toBeGreaterThanOrEqual(3);
+      expect(contrast(bg, PANEL_BG.dark)).toBeGreaterThanOrEqual(3);
+    },
+  );
 
   it("shows a bot as the default bot avatar", () => {
     render(<ChatAvatar author={{ kind: "bot", name: "Release bot" }} />);

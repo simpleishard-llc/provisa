@@ -2,6 +2,7 @@
   "lineagePage": {
     "title": "Linaje de datos",
     "intro": "Pegue una consulta abajo y Provisa rastrea cada columna del resultado a través de sus transformaciones y llamadas a comandos hasta las columnas de origen, para que vea qué alimenta una columna antes de publicar una vista o un comando. O elija <b>Linaje completo</b> para ver la procedencia en todas las vistas y conjuntos de datos registrados.",
+    "introTitle": "Cómo funciona el linaje",
     "queryLabel": "Consulta a analizar",
     "queryHelp": "Cualquier SELECT que lea sus tablas, vistas o comandos registrados. Se analiza y nunca se ejecuta, así que no se lee ningún dato.",
     "copy": "Copiar consulta",
