@@ -13,6 +13,7 @@
 // assignment's are a field of its one form, saved with its reason and expiry by one assignTag.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import userEvent from "@testing-library/user-event";
 import { fireEvent, render, screen, waitFor, within } from "../test-utils/render";
 import { offeredTagsFor } from "../test-utils/offeredTags";
 import i18n from "../i18n";
@@ -432,5 +433,71 @@ describe("TagControl: one form for an assignment and its citations", () => {
     expect(screen.queryByTestId("tag-apply-finance")).toBeNull();
     expect(screen.queryByTestId("tag-citations-finance-confirm-3-h:Retention")).toBeNull();
     expect(screen.queryByTestId("tag-citations-finance-picker-add")).toBeNull();
+  });
+
+  // A pick is a mouse press then a click (a real pointer, not fireEvent.click alone): the popover
+  // the form sits in closes on a press outside it, so a pick in a dropdown drawn in a portal closed
+  // the form, and nothing it cited was saved.
+  async function pickWithPointer(
+    user: ReturnType<typeof userEvent.setup>,
+    testId: string,
+    label: string,
+  ) {
+    const input = screen.getByTestId(testId);
+    await user.click(input);
+    const listbox = document.getElementById(input.getAttribute("aria-controls") as string);
+    await user.click(
+      within(listbox as HTMLElement).getByRole("option", { name: label, hidden: true }),
+    );
+    // The popover holding the form is still open: its opener says so.
+    const popover = screen.getByTestId("tag-form-finance").closest(".mantine-Popover-dropdown");
+    const opener = document.querySelector(`[aria-controls="${popover?.id}"]`);
+    expect(opener).toHaveAttribute("aria-expanded", "true");
+  }
+
+  it("cites a whole document and a section from a column's new tag, picked with a pointer", async () => {
+    const user = userEvent.setup();
+    mockTags = [tag({ appliesTo: ["column"] })];
+    mockAssignments = [];
+    render(<TagControl objectType="column" tableId={7} columnName="email" />);
+    await user.click(screen.getByTestId("tag-picker-toggle"));
+    await user.click(await screen.findByTestId("tag-option-finance"));
+    await screen.findByTestId("tag-form-finance");
+    await pickWithPointer(user, "tag-citations-finance-picker-document", "Data Policy");
+    await user.click(screen.getByTestId("tag-citations-finance-picker-add"));
+    await pickWithPointer(user, "tag-citations-finance-picker-document", "Data Policy");
+    await pickWithPointer(user, "tag-citations-finance-picker-section", "Scope");
+    await user.click(screen.getByTestId("tag-citations-finance-picker-add"));
+    await user.click(screen.getByTestId("tag-apply-finance"));
+    await waitFor(() => expect(assignTag).toHaveBeenCalledTimes(1));
+    const [assignment, cited] = assignTag.mock.calls[0];
+    expect(assignment).toMatchObject({
+      tagId: "finance",
+      objectType: "column",
+      tableId: 7,
+      columnName: "email",
+    });
+    expect(cited).toEqual([
+      { documentId: 3, sectionHeading: null, sectionPage: null },
+      { documentId: 3, sectionHeading: "Scope", sectionPage: null },
+    ]);
+  });
+
+  it("cites a document from a column tag's chip, picked with a pointer", async () => {
+    const user = userEvent.setup();
+    mockTags = [tag({ appliesTo: ["column"] })];
+    mockAssignments = [
+      { tagId: "finance", objectType: "column", tableId: 7, columnName: "email", citations: [] },
+    ];
+    render(<TagControl objectType="column" tableId={7} columnName="email" />);
+    await user.click(screen.getByTestId("tag-pill-finance"));
+    await screen.findByTestId("tag-form-finance");
+    await pickWithPointer(user, "tag-citations-finance-picker-document", "Data Policy");
+    await user.click(screen.getByTestId("tag-citations-finance-picker-add"));
+    await user.click(screen.getByTestId("tag-apply-finance"));
+    await waitFor(() => expect(assignTag).toHaveBeenCalledTimes(1));
+    expect(assignTag.mock.calls[0][1]).toEqual([
+      { documentId: 3, sectionHeading: null, sectionPage: null },
+    ]);
   });
 });
