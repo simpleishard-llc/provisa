@@ -29077,3 +29077,15 @@ Maintainer 2026-12-20 (relates to [REQ-779](#REQ-779), [REQ-1386](#REQ-1386)). P
 **Code:** —
 
 **Tests:** —
+
+## 3. Source Registration & Data Modeling
+
+### REQ-2426 · Relationships {#REQ-2426}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-20 (relates to [REQ-2281](#REQ-2281)). OPTIONAL RELATIONSHIPS. A relationship has an attribute optional (default false). When the reader cannot read an optional relationship's target table, the relationship is left out for that reader: the query runs and returns everything else, as if the relationship had no matching rows, and nothing in the result marks the omission, so a restricted reader cannot tell the target exists. Query explain and lineage show that it was skipped for lack of rights. Rights are unchanged: optional only replaces the refusal a traversal into an unreadable table gives today. It applies to relationship traversal in every protocol (GraphQL, Cypher, SPARQL, REST and the SQL generated from them); a hand-written SQL join to an unreadable table is still refused. A non-optional relationship behaves as today. The attribute is set on the Relationships page and in config, and generated relationships may set it.
+
+**Code:** —
+
+**Tests:** —
