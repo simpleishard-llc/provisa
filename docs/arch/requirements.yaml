@@ -101803,7 +101803,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   description: 'Maintainer 2026-12-17 (relates to REQ-2419, REQ-2407, REQ-1008). GOLDEN PROMPT TESTS. A team keeps a set of golden prompts: a question, the expected answer (rows, a value, or the tables and terms it must use), and optional rephrasings of the same question. A run asks each prompt and its rephrasings through the MCP tools as a named role with a chosen model, and records for each the answer, the tools and context it used, its tokens and time, and whether it matched; a rephrasing that answers differently from the original is reported as wording sensitivity. Runs are kept per model version and per model, so a change to the context or a switch of model shows what got better or worse. A run reads only what its role may read. Results are observations of model behaviour, reported beside the structural scores of REQ-2419, never merged into them.'
   scenario: 'Given a golden prompt with two rephrasings and an expected total; When a steward runs the set as the analyst role with one model and then another; Then each run records each answer, the tools used, tokens and whether it matched; And a rephrasing whose answer differs is flagged as wording sensitivity; And the two runs are shown side by side.'
 - id: REQ-2421
-  status: proposed
+  status: in-progress
   target: "2027-Q1"
   group: 11. Platform, Infrastructure & Delivery
   category: Infrastructure
