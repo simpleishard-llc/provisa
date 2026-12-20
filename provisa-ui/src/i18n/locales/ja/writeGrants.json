@@ -27,7 +27,7 @@
     "presetLiteral": "{{column}} ← {{value}}",
     "addPreset": "列を設定",
     "removePreset": "この列を削除",
-    "addGrant": "書き込みを追加",
+    "addGrant": "書き込み",
     "removeGrant": "この書き込みを削除",
     "save": "書き込みを保存",
     "saved": "書き込みを保存しました。",

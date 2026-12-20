@@ -190,7 +190,7 @@
     "readingAny": "任意",
     "readingYes": "是",
     "readingNo": "否",
-    "readingAddLevel": "添加标题级别",
+    "readingAddLevel": "标题级别",
     "uriConnectionHelp": "输入已保存连接中的文件夹，例如 policies，留空则读取全部内容。",
     "useConnection": "使用已保存连接的登录",
     "useConnectionHelp": "勾选后用已保存的连接登录，无需再次输入登录信息。",
