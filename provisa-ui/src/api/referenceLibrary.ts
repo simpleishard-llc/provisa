@@ -188,6 +188,9 @@ export interface LibraryTagCitedBy extends LibraryTagCitation {
 export interface LibraryAssignmentCitedBy extends LibraryTagCitedBy {
   object_type: string;
   object_key: string;
+  /** The object as a user names it (a column as domain.table.column, a section by its document's
+   *  title), never its internal id. */
+  object_name: string;
 }
 
 export interface LibraryCitedBy {
