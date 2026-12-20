@@ -346,7 +346,7 @@ export function TableReadView({
               consequence={t("tableReadView.withdrawConsequence")}
               region={table.region}
               putBackRegions={putBackRegions}
-              scope={table.viewSql != null ? "view" : "table"}
+              scope={table.viewSql != null || table.viewSqlWithheld != null ? "view" : "table"}
               onWithdraw={() => onWithdraw(table.id)}
               onPutBack={(region) => onPutBack(table.id, region)}
               testId="table-read-view"
