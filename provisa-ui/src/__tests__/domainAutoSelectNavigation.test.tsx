@@ -8,13 +8,14 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2277 (amended 2026-12-18): a system domain is selected only by the user; (amended
-// 2026-12-19) entities is never in the selection at all. Maintainer
+// REQ-2277 (amended 2026-12-18): a system domain is selected only by the user. REQ-2281 (amended
+// 2026-12-20, ENTITIES IS A DOMAIN YOU CAN VIEW, superseding REQ-2277's ENTITIES IS NEVER A
+// SELECTION): entities is listed and selected like any domain, never by default. Maintainer
 // 2026-12-19: with pet-store and shelter selected, following a Documents Cited-by link to a column
 // (/tables?table=299) ticked the system domain "entities" in the navbar's Domains picker.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link, Route, Routes } from "react-router-dom";
 import { render } from "../test-utils/render";
@@ -265,37 +266,56 @@ describe("following a Documents Cited-by link to a column's table (REQ-2277)", (
     expect(getStoredJson<string[]>(CHOSEN_SYSTEM_DOMAINS_KEY) ?? []).toEqual([]);
   });
 
-  it("opens an entities table whatever the picker holds, selecting nothing", async () => {
-    // REQ-2277 (amended 2026-12-19, ENTITIES IS NEVER A SELECTION): an entities table is not
-    // narrowed by the domain filter, so rule 9 has nothing to say and no Add entities action.
+  it("says why a table of the unselected Entities domain is not listed, selecting nothing", async () => {
+    // REQ-2281 (amended 2026-12-20, ENTITIES IS A DOMAIN YOU CAN VIEW): an entities table follows
+    // the domain filter like every other table, so rule 9 says why and offers to add Entities.
     TABLES.tables = [view(299, "t299", { domainId: "entities", sourceId: "sales-pg" })];
     renderApp();
     expect(await checked()).toBe("pet-store,shelter");
     await userEvent.click(screen.getByRole("link", { name: "name" }));
+    expect(await screen.findByTestId("detail-out-of-list")).toHaveTextContent(
+      "its domain (entities) is not in view",
+    );
+    expect(screen.getByTestId("detail-out-of-list-show")).toHaveTextContent(
+      "Add entities to the view",
+    );
+    expect(await checked()).toBe("pet-store,shelter");
+    expect(getStoredJson<string[]>(CHOSEN_SYSTEM_DOMAINS_KEY) ?? []).toEqual([]);
+  });
+
+  it("adds Entities to the view when the reader takes rule 9's action", async () => {
+    TABLES.tables = [view(299, "t299", { domainId: "entities", sourceId: "sales-pg" })];
+    renderApp();
+    expect(await checked()).toBe("pet-store,shelter");
+    await userEvent.click(screen.getByRole("link", { name: "name" }));
+    await userEvent.click(await screen.findByTestId("detail-out-of-list-show"));
     await waitFor(() =>
       expect(document.querySelector('[data-table-row="sales-pg.t299"]')).toHaveAttribute(
         "aria-selected",
         "true",
       ),
     );
-    expect(screen.queryByTestId("detail-out-of-list")).toBeNull();
-    expect(screen.queryByText("Add entities to the view")).toBeNull();
-    expect(await checked()).toBe("pet-store,shelter");
-    expect(getStoredJson<string[]>(CHOSEN_SYSTEM_DOMAINS_KEY) ?? []).toEqual([]);
+    expect(await checked()).toBe("entities,pet-store,shelter");
+    expect(getStoredJson<string[]>(CHOSEN_SYSTEM_DOMAINS_KEY)).toEqual(["entities"]);
   });
 });
 
-describe("entities is never in the domain selection (REQ-2277, amended 2026-12-19)", () => {
-  it("restores a stored selection and chosen list without entities", async () => {
+describe("Entities is a domain you can view (REQ-2281, amended 2026-12-20)", () => {
+  it("is never selected by default, on a first visit or when first seen", async () => {
+    localStorage.clear();
+    renderApp();
+    expect(await checked()).toBe("pet-store,shelter");
+  });
+
+  it("restores a stored selection the reader made with Entities in it", async () => {
     setStored(CHECKED_DOMAINS_KEY, JSON.stringify(["pet-store", "shelter", "entities", "meta"]));
     setStored(CHOSEN_SYSTEM_DOMAINS_KEY, JSON.stringify(["entities", "meta"]));
     renderApp();
-    expect(await checked()).toBe("meta,pet-store,shelter");
-    expect(getStoredJson<string[]>(CHOSEN_SYSTEM_DOMAINS_KEY)).toEqual(["meta"]);
-    expect(getStoredJson<string[]>(CHECKED_DOMAINS_KEY)).not.toContain("entities");
+    expect(await checked()).toBe("entities,meta,pet-store,shelter");
+    expect(getStoredJson<string[]>(CHOSEN_SYSTEM_DOMAINS_KEY)).toEqual(["entities", "meta"]);
   });
 
-  it("refuses to check entities", async () => {
+  it("is checked by ensureDomainChecked", async () => {
     const grabbed: { ensure: ((id: string) => void) | null } = { ensure: null };
     function Grab() {
       const { ensureDomainChecked } = useDomainFilter();
@@ -311,12 +331,14 @@ describe("entities is never in the domain selection (REQ-2277, amended 2026-12-1
       </DomainFilterProvider>,
     );
     expect(await checked()).toBe("pet-store,shelter");
-    expect(() => grabbed.ensure!("entities")).toThrow(/entities/);
-    expect(await checked()).toBe("pet-store,shelter");
-    expect(getStoredJson<string[]>(CHOSEN_SYSTEM_DOMAINS_KEY) ?? []).toEqual([]);
+    act(() => grabbed.ensure!("entities"));
+    await waitFor(() =>
+      expect(screen.getByTestId("checked").textContent).toBe("entities,pet-store,shelter"),
+    );
+    expect(getStoredJson<string[]>(CHOSEN_SYSTEM_DOMAINS_KEY)).toEqual(["entities"]);
   });
 
-  it("is not listed in the navbar Domains picker", () => {
+  it("is listed in the navbar Domains picker under System, unchecked", () => {
     render(
       <Menu opened withinPortal={false}>
         <Menu.Dropdown>
@@ -330,6 +352,58 @@ describe("entities is never in the domain selection (REQ-2277, amended 2026-12-1
     );
     expect(screen.getByTestId("navbar-domain-item-meta")).toBeInTheDocument();
     expect(screen.getByTestId("navbar-domain-item-pet-store")).toBeInTheDocument();
-    expect(screen.queryByTestId("navbar-domain-item-entities")).toBeNull();
+    const entities = screen.getAllByTestId("navbar-domain-item-entities");
+    expect(entities.length).toBeGreaterThan(0);
+    const box = entities.find((el) => el instanceof HTMLInputElement) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+  });
+});
+
+// REQ-2281 (amended 2026-12-20): the entity hub and values tables hide while Entities is unchecked.
+describe("the Tables page over banksecrecy and Entities (REQ-2281, amended 2026-12-20)", () => {
+  const BANK_SERVED = ["banksecrecy", "entities"];
+  function renderTables() {
+    return render(
+      <DomainFilterProvider>
+        <Selection />
+        <Routes>
+          <Route path="/tables" element={<TablesPage />} />
+        </Routes>
+      </DomainFilterProvider>,
+      { initialEntries: ["/tables"] },
+    );
+  }
+  beforeEach(() => {
+    localStorage.clear();
+    setStored(CHECKED_DOMAINS_KEY, JSON.stringify(["banksecrecy"]));
+    setStored(KNOWN_DOMAINS_KEY, JSON.stringify(BANK_SERVED));
+    // @ts-expect-error -- jsdom has no fetch; the provider asks /data/domains as each role
+    global.fetch = vi.fn(() => Promise.resolve({ json: () => Promise.resolve(BANK_SERVED) }));
+    TABLES.tables = [
+      view(401, "cash_transactions", { domainId: "banksecrecy", sourceId: "sales-pg" }),
+      view(402, "customer", { domainId: "entities", sourceId: "sales-pg" }),
+    ];
+  });
+
+  it("hides the customer hub with banksecrecy only selected", async () => {
+    renderTables();
+    expect(await checked()).toBe("banksecrecy");
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-table-row="sales-pg.cash_transactions"]'),
+      ).not.toBeNull(),
+    );
+    expect(document.querySelector('[data-table-row="sales-pg.customer"]')).toBeNull();
+  });
+
+  it("shows the customer hub once Entities is selected", async () => {
+    setStored(CHECKED_DOMAINS_KEY, JSON.stringify(["banksecrecy", "entities"]));
+    setStored(CHOSEN_SYSTEM_DOMAINS_KEY, JSON.stringify(["entities"]));
+    renderTables();
+    expect(await checked()).toBe("banksecrecy,entities");
+    await waitFor(() =>
+      expect(document.querySelector('[data-table-row="sales-pg.customer"]')).not.toBeNull(),
+    );
+    expect(document.querySelector('[data-table-row="sales-pg.cash_transactions"]')).not.toBeNull();
   });
 });
