@@ -532,7 +532,7 @@ def test_a_release_wakes_and_holds_its_slot_before_its_first_ssh_step():
     tail = _top_level(_HOTPATCH.read_text())
     dispatch = tail[tail.index("esac") :]
     arm = _case_arms(dispatch[: dispatch.index("\nesac")])["release"]
-    wake = "phase_reached closed || release_wake_slot"
+    wake = "{ phase_reached closed || release_wake_slot; }"
     assert arm.index("release_create") < arm.index(wake) < arm.index("release_configure"), arm
     assert arm.index('NODE="$(slot_coordinator "$SLOT")"') < arm.index(wake)
     body = _release_step(_HOTPATCH.read_text(), "release_wake_slot")

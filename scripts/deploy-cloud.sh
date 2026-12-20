@@ -2395,6 +2395,16 @@ release_create() {
   release_set PHASE created
 }
 
+# The new pair woken and held before any step reaches it over ssh (cloud-node-lib.sh
+# wake_slot_and_hold): created by this run, or left by an earlier one that the cost guard and the
+# sandbox VM's idle suspend have stopped since. Its hold is let go with every other one, at the
+# cutover, the rollback and the rollback window's wait before the finish.
+release_wake_slot() {
+  local address
+  address="$(slot_address "$(slot_coordinator_address "$SLOT")")" || exit 1
+  wake_slot_and_hold "$NODE" "$address" ${HAS_SANDBOX:+"$SANDBOX_NODE"}
+}
+
 # The new pair's own startup scripts run to their end, then what a release install adds to the
 # release's own stack: the engine images and billing keys in the environment the stack is
 # recreated with, then the private plugin pushed into it. The stack is
@@ -2705,12 +2715,13 @@ case "$TARGET" in
   release)
     # REQ-2421. The old coordinator is held awake while the new pair is built and tested beside it:
     # the cost guard scales every engine to zero once the coordinator it names is down. NODE and
-    # SANDBOX_NODE are the new pair's, which every configure and verify step reaches. No cutover
+    # SANDBOX_NODE are the new pair's, which every configure and verify step reaches, woken and held
+    # (release_wake_slot) before the first of them, until the cutover lets every hold go. No cutover
     # before every verify has passed; no delete before the rollback window has passed.
     release_preflight; release_begin
     phase_reached closed || wake_and_hold "$(slot_coordinator "$OLD_SLOT")"
     NODE="$(slot_coordinator "$SLOT")" SANDBOX_NODE="$(slot_sandbox "$SLOT")"
-    release_create; release_configure; release_site_env; release_verify; release_cutover; release_verify_live; release_record
+    release_create; { phase_reached closed || release_wake_slot; }; release_configure; release_site_env; release_verify; release_cutover; release_verify_live; release_record
     release_wait_window
     [ "$PHASE" != recorded ] || release_finish ;;
   release-rollback)
