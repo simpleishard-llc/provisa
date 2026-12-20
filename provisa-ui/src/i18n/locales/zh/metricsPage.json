@@ -3,6 +3,7 @@
     "title": "指标",
     "filterPlaceholder": "筛选指标…",
     "newMetric": "+ 指标",
+    "addLabel": "指标",
     "loading": "正在加载...",
     "empty": "还没有指标。添加一个指标，只需定义一次度量，所有客户端都一致使用。",
     "emptyReadOnly": "拥有 create_view 权限的角色可在 数据 › 指标 中添加指标。",

@@ -249,11 +249,14 @@ def test_the_tool_description_says_what_each_state_means_for_a_condition():
     assert "REQ-" not in text
 
 
-async def test_every_surface_listing_describe_table_says_the_same():
+async def test_every_surface_listing_describe_table_says_the_same(monkeypatch):
+    """The server and Polly carry DESCRIBE_TABLE whole; the MCP status card summarizes the tool the
+    server registers by its first sentence, so it reads the same text, never a second copy."""
+    import provisa.api.app as app_mod
     from provisa.api.mcp import chat
     from provisa.api.mcp.column_state import DESCRIBE_TABLE
     from provisa.api.mcp.server import build_mcp_server
-    from provisa.api.mcp.status import _TOOLS as STATUS_TOOLS
+    from provisa.api.mcp.status import exposed_tools
 
     listed = {t.name: t.description for t in await build_mcp_server(RoleState()).list_tools()}
     assert listed["describe_table"] == DESCRIBE_TABLE
@@ -261,7 +264,7 @@ async def test_every_surface_listing_describe_table_says_the_same():
         next(t for t in chat._TOOLS if t["name"] == "describe_table")["description"]
         == DESCRIBE_TABLE
     )
-    assert (
-        next(t for t in STATUS_TOOLS if t["name"] == "describe_table")["description"]
-        == DESCRIBE_TABLE
-    )
+    monkeypatch.setattr(app_mod, "state", RoleState())
+    status = next(t for t in exposed_tools(None) if t["name"] == "describe_table")["description"]
+    head = " ".join(DESCRIBE_TABLE.split()).split(". ")[0]
+    assert status == head + "."

@@ -103,7 +103,9 @@ function Page({ spies }: { spies: Spies }) {
       }
     >
       {open === null ? null : (
-        <PanelRowActions itemKey={open} actions={actionsOf(open)} testId={`head-${open}`} />
+        <PanelRowActions itemKey={open} actions={actionsOf(open)} testId={`head-${open}`}>
+          <p data-testid={`body-${open}`}>{open}</p>
+        </PanelRowActions>
       )}
     </SplitPane>
   );
@@ -145,6 +147,17 @@ describe("PanelRowActions (REQ-2277 rule 13)", () => {
       (label) => label.firstChild?.textContent,
     );
     expect(inMenu).toEqual(["Edit orders", "Archive", "Share", "Delete"]);
+  });
+
+  it("lays the panel's body out with PanelBody, apart from the head (REQ-2277 rule 7)", async () => {
+    const user = userEvent.setup();
+    render(<Page spies={spiesOf()} />);
+    await user.click(screen.getByTestId("row-orders"));
+
+    const part = await screen.findByTestId("body-orders");
+    const body = part.parentElement;
+    expect(body?.classList.contains("panel-body")).toBe(true);
+    expect(within(screen.getByTestId("split-actions")).queryByTestId("body-orders")).toBeNull();
   });
 
   it("runs an action from the head, asks first where it confirms, and disables a blocked one", async () => {

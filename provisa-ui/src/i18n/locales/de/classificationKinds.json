@@ -11,7 +11,7 @@
     "enabledAria": "Auf {{kind}} prüfen",
     "sensitive": "Sensibel",
     "noMask": "Keine",
-    "addKind": "+ Art",
+    "addKind": "Art",
     "closeForm": "Schließen",
     "createTitle": "Neue Art",
     "editAria": "{{kind}} bearbeiten",

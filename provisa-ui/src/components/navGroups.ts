@@ -90,6 +90,8 @@ export interface DropdownItem {
   shortLabelKey?: string;
   // i18n key of the cluster the page stands in, beside the pages next to it with the same one.
   cluster?: string;
+  // REQ-1559: a divider above the entry in its section's list, which starts a new run of pages there.
+  divider?: boolean;
   comingSoon?: boolean;
   // REQ-1412: the surface exists only where the commercial plugin is installed — its router is
   // mounted by that plugin, so an installed Provisa would link to a 404. Resolved from the same
@@ -188,6 +190,7 @@ export const NAV_GROUPS: NavGroup[] = [
       },
       {
         to: "/views",
+        divider: true, // REQ-1559: Sources, Tables and Relations above; Views, Metrics and Commands
         labelKey: "navBar.itemViews",
         shortLabelKey: "navBar.shortViews",
         icon: Layers,
@@ -208,6 +211,7 @@ export const NAV_GROUPS: NavGroup[] = [
       // naming it here hid Lineage from every org role while the endpoint required nothing.
       {
         to: "/lineage",
+        divider: true, // REQ-1559: Lineage stands on its own below Commands.
         labelKey: "navBar.itemLineage",
         shortLabelKey: "navBar.shortLineage",
         icon: GitBranch,
@@ -467,6 +471,7 @@ export const NAV_GROUPS: NavGroup[] = [
         // REQ-1327: the org's cache settings and the operations on its materialized views, each
         // tab to the right that holds it. The deployment's stores are on the Platform page.
         to: "/admin/cache",
+        divider: true, // REQ-1559: engines and runtime, below the organization.
         labelKey: "navBar.itemCache",
         icon: DatabaseZap,
         capability: "org_settings",
@@ -505,8 +510,16 @@ export const NAV_GROUPS: NavGroup[] = [
         capability: "org_settings",
         commercial: true,
       },
+      // REQ-1559 (ADMIN RAIL GROUPS): with the engines and runtime. REQ-2225: the cluster a Spark source connects to when it names no cluster.
+      {
+        to: "/admin/spark-cluster",
+        labelKey: "navBar.itemSparkCluster",
+        icon: Zap,
+        capability: "org_settings",
+      },
       {
         to: "/admin/security",
+        divider: true, // REQ-1559: security.
         labelKey: "navBar.itemSecurity",
         shortLabelKey: "navBar.shortSecurity",
         icon: Shield,
@@ -541,6 +554,7 @@ export const NAV_GROUPS: NavGroup[] = [
       // too, and each half of the page shows only to a holder of its own right.
       {
         to: "/admin/email",
+        divider: true, // REQ-1559: platform and deployment.
         labelKey: "navBar.itemEmail",
         icon: Mail,
         capability: "org_settings",
@@ -607,17 +621,11 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Container,
         capability: "org_settings",
       },
-      // REQ-2225: the cluster a Spark source connects to when it names no cluster.
-      {
-        to: "/admin/spark-cluster",
-        labelKey: "navBar.itemSparkCluster",
-        icon: Zap,
-        capability: "org_settings",
-      },
       // REQ-1483, REQ-1327: an import writes objects of several layers; any one of their rights
       // opens the page, and applying checks each declared object's own right.
       {
         to: "/admin/import",
+        divider: true, // REQ-1559: model setup.
         labelKey: "navBar.itemImport",
         icon: FileInput,
         capability: "table_registration",
@@ -643,6 +651,7 @@ export const NAV_GROUPS: NavGroup[] = [
       },
       {
         to: "/admin/reports",
+        divider: true, // REQ-1559: monitoring.
         labelKey: "navBar.itemReports",
         icon: FileBarChart,
         capability: "observability",

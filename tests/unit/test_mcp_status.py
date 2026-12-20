@@ -18,16 +18,16 @@ from __future__ import annotations
 
 import pytest
 
+from provisa.api.mcp.server import build_mcp_server
 from provisa.api.mcp.status import get_mcp_server, mcp_status
+from tests.role_state import RoleState
 
-_TOOL_NAMES = {
-    "list_schemas",
-    "list_tables",
-    "describe_table",
-    "run_sql",
-    "explain_sql",
-    "search_catalog",
-}
+
+def _registered_names() -> set[str]:
+    """The tools the MCP server registers, read from the server the status describes."""
+    from provisa.api.app import state
+
+    return {t.name for t in build_mcp_server(state)._tool_manager.list_tools()}
 
 
 class _FakeURL:
@@ -66,7 +66,63 @@ def test_disabled_when_port_unset(monkeypatch):
     assert s["stdio_role"] is None
     assert s["max_rows"] == 1000
     assert s["enable_env_var"] == "PROVISA_MCP_PORT"
-    assert {t["name"] for t in s["tools"]} == _TOOL_NAMES
+
+
+# -- The exposed tools are the ones the server registers, not a second list ----------------------
+
+
+def test_tools_are_the_servers_registered_tools(monkeypatch):
+    monkeypatch.delenv("PROVISA_MCP_ROLE", raising=False)
+    tools = mcp_status()["tools"]
+    assert {t["name"] for t in tools} == _registered_names()
+    assert len(tools) == len(_registered_names())
+
+
+def test_each_tool_carries_the_first_sentence_of_its_registered_description(monkeypatch):
+    from provisa.api.app import state
+
+    monkeypatch.delenv("PROVISA_MCP_ROLE", raising=False)
+    registered = {t.name: t.description for t in build_mcp_server(state)._tool_manager.list_tools()}
+    for tool in mcp_status()["tools"]:
+        assert tool["description"]
+        assert registered[tool["name"]].startswith(tool["description"])
+
+
+def _command(name: str, visible_to: list[str]) -> dict:
+    return {
+        "name": name,
+        "domain_id": "sales",
+        "kind": "query",
+        "impl_kind": "python",
+        "visible_to": visible_to,
+        "arguments": [],
+        "description": f"The {name} command. Ranks regions.",
+    }
+
+
+def test_the_bound_roles_command_tools_are_listed(monkeypatch):
+    import provisa.api.app as app_mod
+
+    state = RoleState(
+        roles={
+            "analyst": {
+                "id": "analyst",
+                "capabilities": ["command_execution"],
+                "domain_access": ["*"],
+            }
+        },
+        tracked_functions={
+            "top_regions": _command("top_regions", ["analyst"]),
+            "restock": _command("restock", ["steward"]),
+        },
+        tracked_webhooks={},
+    )
+    monkeypatch.setattr(app_mod, "state", state)
+    monkeypatch.setenv("PROVISA_MCP_ROLE", "analyst")
+    tools = {t["name"]: t["description"] for t in mcp_status()["tools"]}
+    assert tools["top_regions"] == "The top_regions command."
+    assert "restock" not in tools
+    assert set(tools) == _registered_names() | {"top_regions"}
 
 
 def test_disabled_when_port_zero(monkeypatch):

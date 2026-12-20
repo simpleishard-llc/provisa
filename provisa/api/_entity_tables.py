@@ -304,53 +304,11 @@ async def build_golden_records(names: set[str]) -> None:
             await activate_view_mv(row.schema_name, row.table_name)
 
 
-async def _declared() -> list[dict]:
-    """Every grounding feeding an entity, as the bound org environment's model holds it."""
-    from provisa.api.app import state
-    from provisa.entities.groundings import entity_sources
-
-    assert state.model_db is not None, "an org's entities are its model"
-    async with state.model_db.acquire() as conn:
-        return await entity_sources(conn)
-
-
-async def _declarations() -> list[dict]:
-    """Every relationship and document text stating edges, as the bound org environment's model
-    holds it."""
-    from provisa.api.app import state
-    from provisa.entities.mention_edges import stating
-
-    assert state.model_db is not None, "an org's entities are its model"
-    async with state.model_db.acquire() as conn:
-        return await stating(conn)
-
-
-async def refresh_fed_by(key: tuple[str, str, str]) -> None:
-    """REQ-2281: the table ``key`` (source, schema, table) changed, as its change signal reported:
-    refresh each entity one of its grounded columns feeds, and the edges when it states some."""
-    from provisa.entities.schedule import entities_fed_by
-
-    names = entities_fed_by(await _declared(), key)
-    stated = bool(entities_fed_by(_as_fed(await _declarations()), key))
-    if names or stated:
-        await refresh_entities(names, edges=stated)
-
-
-def _as_fed(declarations: list[dict]) -> list[dict]:
-    """Declarations in the shape :func:`entities_fed_by` reads (each names an "entity")."""
-    return [{**d, "entity": f"#{d['id']}"} for d in declarations]
-
-
 async def relationship_kind_changed() -> None:
     """REQ-2281 (amended 2026-12-01): a relationship's kind changed (or a relationship was made)
     in an org that lists a relationship type, so the entity edges that follow from the kinds are
     derived again and the edge tables refreshed."""
     await refresh_entities(set(), edges=True)
-
-
-async def refresh_all() -> None:
-    """REQ-2281: every entity in service, on the views' cadence (``entities.schedule``)."""
-    await refresh_entities()
 
 
 async def entity_links(name: str, domains: list[str]) -> "list[Link]":

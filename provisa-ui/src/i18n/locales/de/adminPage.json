@@ -213,6 +213,7 @@
     "domainAliasPlaceholder": "GQL-Alias (optional)",
     "domainAliasPlaceholderDefault": "Alias (Standard: {{alias}})",
     "addDomain": "Domäne hinzufügen",
+    "addDomainLabel": "Domäne",
     "domainAdded": "„{{id}}“ hinzugefügt",
     "domainDeleted": "„{{id}}“ gelöscht",
     "policyApplied": "Domänenrichtlinie angewendet.",

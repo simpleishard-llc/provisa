@@ -3,6 +3,7 @@
     "title": "指標",
     "filterPlaceholder": "篩選指標…",
     "newMetric": "+ 指標",
+    "addLabel": "指標",
     "loading": "正在載入…",
     "empty": "尚未有指標。新增一個指標，只需定義一次度量，所有用戶端都一致使用。",
     "emptyReadOnly": "擁有 create_view 權限的角色可在 數據 › 指標 中新增指標。",

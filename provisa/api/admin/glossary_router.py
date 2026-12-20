@@ -38,6 +38,7 @@ from provisa.api.errors import ApiError
 from provisa.compiler.context import ModelNotServable
 from provisa.core import relationship_consistency
 from provisa.core.repositories import glossary as glossary_repo
+from provisa.core.repositories import metric as metric_repo
 from provisa.entities.groundings import entity_of_term
 from provisa.discovery.analyzer import read_answer_list
 from provisa.security.rights import Capability
@@ -405,10 +406,18 @@ async def get_term(request: Request, term_id: int) -> dict:
         # caller may make it one (Make an entity: table registration in the Entities domain).
         term["entity"] = await entity_of_term(_conn, term_id)
         term["can_make_entity"] = _is_entity_steward(request)
+        metrics = await metric_repo.list_all(_conn)
     from provisa.api.admin.read_rights import reader_for_request
 
     # REQ-2152: the refs, and the counts, of the columns and tables its caller is served.
     reader = reader_for_request(request)
+    # REQ-2243 (amended 2026-12-19, MEASURED BY): the metrics that name the term, as its caller
+    # may read metrics. The link is the metric's own; the term holds no metric field.
+    term["measured_by"] = [
+        {"name": m["name"], "description": m["description"]}
+        for m in metrics
+        if m["term_id"] == term_id and reader.metric(m)
+    ]
     term["refs"] = [r for r in term["refs"] if reader.column(r["table_id"], r["column_name"])]
     term["ref_count"] = len(term["refs"])
     # REQ-1159: and the command output columns of the commands it reads.

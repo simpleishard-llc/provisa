@@ -15,7 +15,7 @@ import {
   type DomainSelectionKeys,
 } from "../lib/domainFilterKeys";
 import { getStoredJson, setStored } from "../lib/browserStorage";
-import { isInternalDomain } from "../lib/internalDomains";
+import { ENTITIES_DOMAIN_ID, isInternalDomain } from "../lib/internalDomains";
 
 interface DomainFilterContextValue {
   domains: string[];
@@ -62,6 +62,8 @@ interface DomainFilterContextValue {
 // REQ-2277 (amended 2026-12-18): a system domain (isInternalDomain) is never checked by default --
 // not on a first visit, not when first seen, not when the stored selection is restored. It is
 // checked only while it is one the user selected (`chosenSystem`).
+// REQ-2277 (amended 2026-12-19, ENTITIES IS NEVER A SELECTION): entities is never checked, even
+// where a stored selection or chosen list names it.
 export function mergeCheckedDomains(
   available: string[],
   savedChecked: string[] | null,
@@ -69,7 +71,9 @@ export function mergeCheckedDomains(
   chosenSystem: readonly string[],
 ): Set<string> {
   const business = available.filter((d) => !isInternalDomain(d));
-  const chosen = available.filter((d) => isInternalDomain(d) && chosenSystem.includes(d));
+  const chosen = available.filter(
+    (d) => d !== ENTITIES_DOMAIN_ID && isInternalDomain(d) && chosenSystem.includes(d),
+  );
   if (!savedChecked || !savedKnown) return new Set([...business, ...chosen]);
   const restored = new Set(savedChecked.filter((d) => business.includes(d)));
   for (const d of business) if (!savedKnown.includes(d)) restored.add(d);
@@ -81,11 +85,16 @@ export function mergeCheckedDomains(
 // are saved as restored: saving only the known set made a new domain "known but not checked" on the
 // next load, so it read as unchecked by the user and its tables vanished from every list.
 export function restoreCheckedDomains(available: string[], keys: DomainSelectionKeys): Set<string> {
+  // REQ-2277 (amended 2026-12-19): a stored chosen list naming entities is restored without it.
+  const chosenSystem = (getStoredJson<string[]>(keys.chosenSystem) ?? []).filter(
+    (d) => d !== ENTITIES_DOMAIN_ID,
+  );
+  setStored(keys.chosenSystem, JSON.stringify(chosenSystem));
   const merged = mergeCheckedDomains(
     available,
     getStoredJson(keys.checked),
     getStoredJson(keys.known),
-    getStoredJson<string[]>(keys.chosenSystem) ?? [],
+    chosenSystem,
   );
   setStored(keys.known, JSON.stringify(available));
   setStored(keys.checked, JSON.stringify([...merged]));
@@ -145,6 +154,9 @@ function selectionActions(
   // sets too.
   function ensure(id: string) {
     if (!id) return;
+    // REQ-2277 (amended 2026-12-19, ENTITIES IS NEVER A SELECTION): no action checks entities.
+    if (id === ENTITIES_DOMAIN_ID)
+      throw new Error("REQ-2277: the entities domain is never in the domain selection");
     rememberSystemChoice(keys, id, true);
     setDomains((prev) => (prev.includes(id) ? prev : [...prev, id]));
     setChecked((prev) => {

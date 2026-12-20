@@ -4,7 +4,7 @@
     "title": "Связи",
     "filterPlaceholder": "Фильтр по источнику или цели…",
     "closeForm": "Закрыть форму",
-    "addRelationship": "+ Связь",
+    "addRelationship": "Связь",
     "sqlModelingTool": "Инструмент моделирования SQL",
     "viewErd": "Показать ERD",
     "discovering": "Поиск связей выполняется. Откройте его, чтобы увидеть ход выполнения.",

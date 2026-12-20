@@ -75,6 +75,7 @@ const TERM = {
   tags: [],
   pending_on: [],
   curatable: true,
+  measured_by: [],
 } as unknown as GlossaryTermDetail;
 
 const VALUES = ["net revenue", "Revenue after refunds and discounts.", "net revenue-copy"];

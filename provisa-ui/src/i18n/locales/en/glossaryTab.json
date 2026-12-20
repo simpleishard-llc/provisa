@@ -12,6 +12,7 @@
     "definitionLabel": "Definition",
     "calculationMethodLabel": "Calculation method",
     "calculationMethodPlaceholder": "How it is computed, in business terms",
+    "measuredByLabel": "Measured by",
     "domainsLabel": "Domains",
     "domainsHint": "A concept has no columns to derive its domains from, so name them here. Whoever reaches any one of them may read and curate the term.",
     "rename": "Rename",

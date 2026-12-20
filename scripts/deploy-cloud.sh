@@ -40,6 +40,9 @@
 #                                          # no reset
 #   scripts/deploy-cloud.sh sandbox-reset  # the sandbox tier alone: its orgs -> none, no build
 #                                          # (the only arm that resets the sandbox tier)
+#   scripts/deploy-cloud.sh commerce       # REQ-2424: the node's STRIPE_ values brought to the
+#                                          # deployment's .env, the stack recreated only if one
+#                                          # differed; no build, no reset
 #   scripts/deploy-cloud.sh verify-demos   # every published demo walked, no build/push/restart
 #   scripts/deploy-cloud.sh release <tag>  # REQ-2421: the release blue/green on new instances, tested
 #                                          # on their private addresses, the front door switched,
@@ -108,8 +111,7 @@ report_stop() {
 }
 trap 'report_stop "${BASH_SOURCE[0]}" "$LINENO" "$?" "$BASH_COMMAND"' ERR
 # The node, its ssh, the engine and commerce gates, the reset, the verifies and the wake and hold:
-# shared with scripts/deploy-cloud-release.sh, which installs a release's own artifacts on the
-# same node.
+# the shared library, which every arm here uses, the release arms included.
 # shellcheck source=cloud-node-lib.sh
 . "$REPO/scripts/cloud-node-lib.sh"
 trap 'release_awake; close_private_site; end_run' EXIT
@@ -541,7 +543,7 @@ stage_runtime_deps() {
 }
 
 # The plugin's tree onto the host disk beside provisa/, which render_overlay mounts at
-# /app/provisa_commercial wherever push_plugins used to copy it: copied into a container, it was
+# /app/provisa_commercial on the services node_containers names: copied into a container, it was
 # gone at the next recreate, and the arm's one restart recreates whenever a compose changed.
 push_plugin_tree() {
   if [ ! -f "$COMMERCIAL_DIR/deploy-plugin.sh" ]; then
@@ -562,7 +564,7 @@ push_plugin_tree() {
 render_overlay() {
   local ORG_BASE PLUGIN_MOUNT=""
   ORG_BASE="$(org_base_domain)" || exit 1
-  # The services push_plugins reached (node_containers' API, UI and sandbox tier), only for a
+  # The services the plugin was copied into (node_containers' API, UI and sandbox tier), only for a
   # checkout that carries the plugin: push_plugin_tree puts it on the host first.
   [ ! -f "$COMMERCIAL_DIR/deploy-plugin.sh" ] || PLUGIN_MOUNT="
       - ${OVERLAY_DIR}/provisa_commercial:/app/provisa_commercial"
@@ -962,6 +964,17 @@ CP_HOME="/root/.provisa"
 CP_YML="$CP_HOME/compose-control-plane.yml"
 STORE_CREDENTIALS="$CP_HOME/store-credentials.env"
 
+# Whether node $1's startup script stopped exactly at the stack's start (wait_for_startup stack): its
+# first-launch wrote the control-plane compose, and the start of provisa.service that followed
+# failed. Read from this boot's journal of the script and matched here, since grep -q on the node
+# stops reading at its first match. With no compose on the node the journal is not read.
+startup_stopped_at_stack() {
+  local journal
+  journal="$(NODE="$1" ssh_node "if sudo test -s $CP_YML; then sudo journalctl -u google-startup-scripts.service -b --no-pager; fi")" \
+    || { echo "startup_stopped_at_stack: reading $1's startup journal failed" >&2; exit 1; }
+  [[ "$journal" == *'Job for provisa.service failed'* ]]
+}
+
 # Writes write_control_plane_compose's output for the node to $1.
 render_control_plane_compose() {
   local fn home="$STAGE/cp-home"
@@ -1015,7 +1028,7 @@ push_unit_restart() {
 # The control-plane compose the arm's restart will create the API container from, for
 # preflight_commerce: "rendered" is the one push_cp_compose installs, "installed" the node's own
 # (the reset arm installs none), "running" the container already created from the release's own
-# compose (the release arm, after its recreate, as scripts/deploy-cloud-release.sh reads it).
+# compose (a release's new pair, after its configure step's recreate).
 COMMERCE_COMPOSE=""
 stage_commerce_compose() {
   COMMERCE_COMPOSE="$STAGE/commerce-compose.yml"
@@ -2056,8 +2069,8 @@ stage_tree_builds() {
 # that stopped it. Run from a checkout of the tag: the verifies are this checkout's. Never run
 # against cloud-dev without the maintainer's go.
 GITHUB_REPO="${GITHUB_REPO:-simpleishard-llc/provisa}"
-# Where the deployment is applied from (as scripts/deploy-cloud-release.sh): its terraform.tfvars,
-# state and initialised providers, in the primary checkout.
+# Where the deployment is applied from: its terraform.tfvars, state and initialised providers, in
+# the primary checkout.
 CLOUD_TF_DIR="${CLOUD_TF_DIR:-$(git -C "$REPO" worktree list --porcelain | sed -n '1s/^worktree //p')/terraform/gcp-saas}"
 # var.coordinator_slots and var.active_slot, which only this script writes.
 SLOTS_FILE="$CLOUD_TF_DIR/blue-green.auto.tfvars.json"
@@ -2219,10 +2232,45 @@ for name in required:
 PY
 }
 
+# The value terraform gives variable $1 in CLOUD_TF_DIR, from the sources tf_unset_variables reads,
+# in terraform's precedence (the later wins): TF_VAR_<name>, terraform.tfvars, terraform.tfvars.json,
+# then the *.auto.tfvars and *.auto.tfvars.json files in lexical order. Only a string assigned at
+# the top level is read; none fails.
+tf_variable_value() {
+  python3 - "$CLOUD_TF_DIR" "$1" <<'PY'
+import glob, json, os, re, sys
+
+tf_dir, name = sys.argv[1:]
+value = os.environ.get(f"TF_VAR_{name}")
+files = [os.path.join(tf_dir, "terraform.tfvars"), os.path.join(tf_dir, "terraform.tfvars.json")]
+auto = glob.glob(os.path.join(tf_dir, "*.auto.tfvars")) + glob.glob(os.path.join(tf_dir, "*.auto.tfvars.json"))
+files += sorted(auto, key=os.path.basename)
+for path in files:
+    if not os.path.exists(path):
+        continue
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    if path.endswith(".json"):
+        data = json.loads(text)
+        if name in data:
+            value = data[name]
+    else:
+        for found in re.finditer(rf'^{re.escape(name)}\s*=\s*"([^"]*)"\s*$', text, re.M):
+            value = found.group(1)
+if not isinstance(value, str):
+    sys.exit(1)
+print(value)
+PY
+}
+
 # The deployment's terraform, as the release's applies run it in CLOUD_TF_DIR: its state with
-# initialised providers, its terraform.tfvars, and a value for every variable the module requires.
+# initialised providers, its terraform.tfvars, and a value for every variable the module requires,
+# tls_domain the org base domain of $SITE: the new slot's startup derives VITE_ORG_BASE_DOMAIN and
+# PROVISA_PUBLIC_URL (https://cloud.<tls_domain>) from it (main.tf base_startup), and the 519 slot,
+# created with tls_domain=cloud.provisa.dev, carried cloud.provisa.dev and
+# https://cloud.cloud.provisa.dev (2026-12-19).
 release_terraform_ready() {
-  local ok=0 unset name
+  local ok=0 unset name base domain
   [ -f "$CLOUD_TF_DIR/terraform.tfstate" ] && [ -d "$CLOUD_TF_DIR/.terraform/providers" ] \
     || { echo "release: no terraform state with initialised providers in $CLOUD_TF_DIR (CLOUD_TF_DIR)" >&2; ok=1; }
   [ -f "$CLOUD_TF_DIR/terraform.tfvars" ] \
@@ -2233,6 +2281,16 @@ release_terraform_ready() {
     echo "release: terraform variable $name has no value: set it in $CLOUD_TF_DIR/terraform.tfvars (or TF_VAR_$name)" >&2
     ok=1
   done
+  # A tls_domain with no value is named above.
+  if ! grep -qx tls_domain <<<"$unset"; then
+    base="$(org_base_domain)" || exit 1
+    domain="$(tf_variable_value tls_domain)" \
+      || { echo "release: cannot read terraform variable tls_domain in $CLOUD_TF_DIR" >&2; return 1; }
+    [ "$domain" = "$base" ] || {
+      echo "release: terraform variable tls_domain is '$domain', not '$base', the org base domain of $SITE: the slot would carry VITE_ORG_BASE_DOMAIN=$domain and PROVISA_PUBLIC_URL=https://cloud.$domain" >&2
+      ok=1
+    }
+  fi
   return "$ok"
 }
 
@@ -2338,28 +2396,74 @@ release_create() {
 }
 
 # The new pair's own startup scripts run to their end, then what a release install adds to the
-# release's own stack (scripts/deploy-cloud-release.sh): the engine images and billing keys in the
-# environment the stack is recreated with, then the private plugin pushed into it.
+# release's own stack: the engine images and billing keys in the environment the stack is
+# recreated with, and the private plugin mounted from the host (push_plugin_mount), so the recreate
+# starts it with the plugin and no later recreate drops it. The stack is
+# recreated from this checkout's control-plane compose (push_cp_compose), not only the one the
+# release's AppImage wrote, so a compose fix on main reaches a slot without a new AppImage. A node
+# whose startup stopped at its stack's start goes on from there (wait_for_startup stack): the
+# coordinator's run is recorded once its API answers, then the sandbox VM's stack, which reads the
+# coordinator's control DB, is started again and its run recorded once the start succeeds
+# (record_startup_run).
 release_configure() {
   phase_reached configured && return 0
   local address
-  wait_for_startup "$NODE"
-  [ -z "$HAS_SANDBOX" ] || wait_for_startup "$SANDBOX_NODE"
+  wait_for_startup "$NODE" stack
+  [ -z "$HAS_SANDBOX" ] || wait_for_startup "$SANDBOX_NODE" stack
   preflight_plugin
   push_engine_env "$TAG"
   push_commerce_env
+  push_cp_compose
+  push_plugin_mount
   echo "== recreate: the stack on $NODE"
   ssh_node "sudo systemctl restart provisa" || { echo "recreate: systemctl restart provisa failed on $NODE" >&2; exit 1; }
   address="$(slot_address "$(slot_coordinator_address "$SLOT")")" || exit 1
   open_private_site "$NODE" "$address"
   verify_api
+  ! startup_at_stack "$NODE" || record_startup_run "$NODE"
+  if [ -n "$HAS_SANDBOX" ] && startup_at_stack "$SANDBOX_NODE"; then
+    echo "== start: the stack on $SANDBOX_NODE"
+    NODE="$SANDBOX_NODE" ssh_node "sudo systemctl restart provisa" \
+      || { echo "start: systemctl restart provisa failed on $SANDBOX_NODE" >&2; exit 1; }
+    record_startup_run "$SANDBOX_NODE"
+  fi
   preflight_engine
   stage_commerce_compose running
   preflight_commerce
-  push_plugins
-  echo "== restarting $(node_containers)"
-  ssh_node "sudo docker restart $(node_containers)"
   release_set PHASE configured
+}
+
+# The values the new pair's startup derived from tls_domain (site_env_want) brought to $SITE's on
+# both VMs, before the verifies: each differing provisa.env value written, and each VM that
+# differed anywhere has its stack recreated (the coordinator first: the sandbox VM's tier reads its
+# control DB), then read back. A rerun from any phase before verified does it again, and a pair
+# whose values are $SITE's changes nothing. Neither VM's startup script runs again: the run each
+# recorded (STARTUP_DONE) is of the metadata the slot was created with, which this leaves as it is
+# (a slot's metadata is what its release created, main.tf ignore_changes), so first-launch never
+# rewrites provisa.env over these values.
+# The coordinator's plugin mount is brought to the checkout's the same way, recreated with them
+# when it differed, and proven after: a pair configured before the mount (519, whose copied plugin
+# this step's recreate dropped) gets it on a resume from configured.
+release_site_env() {
+  phase_reached verified && return 0
+  local node
+  SITE_ENV_RESTART=""
+  for node in "$NODE" ${HAS_SANDBOX:+"$SANDBOX_NODE"}; do
+    NODE="$node" push_site_env
+  done
+  push_plugin_mount
+  if [ -n "$PLUGIN_MOUNT_CHANGED" ] && [[ " $SITE_ENV_RESTART " != *" $NODE "* ]]; then
+    SITE_ENV_RESTART="$NODE $SITE_ENV_RESTART"
+  fi
+  for node in $SITE_ENV_RESTART; do
+    echo "== recreate: the stack on $node"
+    NODE="$node" ssh_node "sudo systemctl restart provisa" \
+      || { echo "recreate: systemctl restart provisa failed on $node" >&2; exit 1; }
+  done
+  check_plugin_mount
+  for node in "$NODE" ${HAS_SANDBOX:+"$SANDBOX_NODE"}; do
+    NODE="$node" verify_site_env
+  done
 }
 
 # The deploy's verify steps, against the new pair's private addresses. The cutover is reached only
@@ -2613,7 +2717,7 @@ case "$TARGET" in
     release_preflight; release_begin
     phase_reached closed || wake_and_hold "$(slot_coordinator "$OLD_SLOT")"
     NODE="$(slot_coordinator "$SLOT")" SANDBOX_NODE="$(slot_sandbox "$SLOT")"
-    release_create; release_configure; release_verify; release_cutover; release_verify_live; release_record
+    release_create; release_configure; release_site_env; release_verify; release_cutover; release_verify_live; release_record
     release_wait_window
     [ "$PHASE" != recorded ] || release_finish ;;
   release-rollback)

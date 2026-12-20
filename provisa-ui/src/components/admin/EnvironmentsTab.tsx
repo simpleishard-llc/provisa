@@ -26,7 +26,7 @@ import {
 import { Select } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
 import { notifications } from "@mantine/notifications";
-import { GitBranch, X } from "lucide-react";
+import { GitBranch } from "lucide-react";
 import { PageTitle } from "../PageTitle";
 import { DetailFields } from "../detail/DetailFields";
 import { SplitPane } from "../list/SplitPane";
@@ -79,6 +79,7 @@ import { SortGroupTable } from "../list/SortGroupTable";
 import { Tip } from "../Tip";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
+import { CreateButton } from "../CreateButton";
 
 const PROD = "prod";
 
@@ -669,14 +670,13 @@ export function EnvironmentsTab({ title }: { title: string }) {
         <PageActions>
           {onList && (
             <PageCommand description={t("pageCommands.addEnvironment")} docs="environments/">
-              <Button
-                variant={adding ? "outline" : "filled"}
-                aria-label={adding ? t("environmentsTab.closeForm") : undefined}
+              <CreateButton
+                label={t("environmentsTab.addLabel")}
+                open={adding}
+                closeLabel={t("environmentsTab.closeForm")}
                 onClick={() => (adding ? setAdding(false) : openAdd())}
                 data-testid="env-create-open"
-              >
-                {adding ? <X size={14} /> : t("environmentsTab.newEnvironment")}
-              </Button>
+              />
             </PageCommand>
           )}
         </PageActions>

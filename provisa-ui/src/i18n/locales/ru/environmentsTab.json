@@ -162,6 +162,7 @@
     "filterPlaceholder": "Фильтр окружений",
     "closeForm": "Закрыть форму",
     "newEnvironment": "Новое окружение",
+    "addLabel": "Окружение",
     "panelLabel": "Окружение"
   }
 }

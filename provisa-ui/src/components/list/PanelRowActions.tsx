@@ -14,11 +14,14 @@
 // this draws it in the panel's head (PanelActions), each action an icon named by its label, in
 // the same order. A delete (`deletes`) is the panel's Delete (PanelDelete, REQ-2198): the panel is
 // locked and the row marked until it settles. The guard: panelRowActionsGuard.test.ts.
+// Under the head it lays the panel's body out with PanelBody (REQ-2277 rule 7), as TermHeadActions
+// does: the caller gives the body's parts as children.
 
-import { useState, type MouseEvent } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 import { ActionIcon, Group } from "@mantine/core";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Tip } from "../Tip";
+import { PanelBody } from "./PanelBody";
 import { PanelDelete } from "./PanelDelete";
 import type { RowAction } from "./RowMenu";
 import { PanelActions } from "./SplitPane";
@@ -30,42 +33,47 @@ export interface PanelRowActionsProps {
   actions: readonly RowAction[];
   /** Each action's test id is `<testId>-<id>` unless it sets its own. */
   testId?: string;
+  /** The panel's body: its parts, set apart by the standard rhythm. */
+  children: ReactNode;
 }
 
-export function PanelRowActions({ itemKey, actions, testId }: PanelRowActionsProps) {
+export function PanelRowActions({ itemKey, actions, testId, children }: PanelRowActionsProps) {
   const [asking, setAsking] = useState<RowAction | null>(null);
   const idOf = (a: RowAction) =>
     a.testId ?? (testId === undefined ? undefined : `${testId}-${a.id}`);
   return (
-    <PanelActions>
-      <fieldset className="panel-action-set">
-        <Group gap="xs">
-          {actions.map((a) =>
-            a.deletes ? (
-              <HeadDelete key={a.id} action={a} itemKey={itemKey} testId={idOf(a)} />
-            ) : (
-              <Tip key={a.id} text={a.disabledReason ?? a.label} named={!a.disabledReason}>
-                {/* A disabled button takes no pointer: the tip is held by its wrapper. */}
-                <span>
-                  <ActionIcon
-                    aria-label={a.label}
-                    color={a.danger ? "red" : undefined}
-                    disabled={a.disabledReason !== undefined}
-                    data-testid={idOf(a)}
-                    onClick={(e: MouseEvent) => {
-                      e.stopPropagation();
-                      if (a.confirm) setAsking(a);
-                      else void a.onSelect();
-                    }}
-                  >
-                    {iconOf(a)}
-                  </ActionIcon>
-                </span>
-              </Tip>
-            ),
-          )}
-        </Group>
-      </fieldset>
+    <>
+      <PanelActions>
+        <fieldset className="panel-action-set">
+          <Group gap="xs">
+            {actions.map((a) =>
+              a.deletes ? (
+                <HeadDelete key={a.id} action={a} itemKey={itemKey} testId={idOf(a)} />
+              ) : (
+                <Tip key={a.id} text={a.disabledReason ?? a.label} named={!a.disabledReason}>
+                  {/* A disabled button takes no pointer: the tip is held by its wrapper. */}
+                  <span>
+                    <ActionIcon
+                      aria-label={a.label}
+                      color={a.danger ? "red" : undefined}
+                      disabled={a.disabledReason !== undefined}
+                      data-testid={idOf(a)}
+                      onClick={(e: MouseEvent) => {
+                        e.stopPropagation();
+                        if (a.confirm) setAsking(a);
+                        else void a.onSelect();
+                      }}
+                    >
+                      {iconOf(a)}
+                    </ActionIcon>
+                  </span>
+                </Tip>
+              ),
+            )}
+          </Group>
+        </fieldset>
+      </PanelActions>
+      {/* A dialog, not an action of the head: it stays out of the head's row and its (...) menu. */}
       {asking?.confirm && (
         <ConfirmDialog
           opened
@@ -81,7 +89,8 @@ export function PanelRowActions({ itemKey, actions, testId }: PanelRowActionsPro
           }}
         />
       )}
-    </PanelActions>
+      <PanelBody>{children}</PanelBody>
+    </>
   );
 }
 

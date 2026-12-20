@@ -64,6 +64,7 @@ const term: GlossaryTermDetail = {
   tags: [],
   pending_on: [],
   curatable: true,
+  measured_by: [],
   iri: null,
   entity: null,
   can_make_entity: false,
@@ -284,5 +285,51 @@ describe("a term's grounded columns", () => {
     expect(within(row()).queryByRole("link")).toBeNull();
     for (const name of ["customer_id", "orders", "sales-pg", "sales"])
       expect(within(row()).getByText(name)).toBeInTheDocument();
+  });
+});
+
+// REQ-2243 (amended 2026-12-19, MEASURED BY): under its calculation method, a term names each
+// metric that names it, linked to the metric's panel; the server lists only those its reader reads.
+describe("a term's Measured by", () => {
+  beforeEach(() => window.localStorage.clear());
+
+  const measured: GlossaryTermDetail = {
+    ...term,
+    calculation_method: "Active accounts over all accounts.",
+    measured_by: [
+      { name: "adoption_rate", description: "Active share of accounts" },
+      { name: "weekly_adoption", description: null },
+    ],
+  };
+
+  it("sits under the calculation method, each metric linked to its panel", () => {
+    auth.capabilities = ["create_view"];
+    render(view(measured));
+    const labels = cells().map(([label]) => label);
+    expect(labels.indexOf("Measured by")).toBe(labels.indexOf("Calculation method") + 1);
+    const row = screen.getByTestId("glossary-detail-measured-by");
+    expect(within(row).getByRole("link", { name: "adoption_rate" })).toHaveAttribute(
+      "href",
+      "/metrics?metric=adoption_rate",
+    );
+    expect(within(row).getByRole("link", { name: "weekly_adoption" })).toHaveAttribute(
+      "href",
+      "/metrics?metric=weekly_adoption",
+    );
+  });
+
+  it("names each as plain text to a reader who cannot open the metrics page", () => {
+    auth.capabilities = ["glossary_read"];
+    render(view(measured));
+    const row = screen.getByTestId("glossary-detail-measured-by");
+    expect(within(row).queryByRole("link")).toBeNull();
+    expect(row).toHaveTextContent("adoption_rate");
+    expect(row).toHaveTextContent("weekly_adoption");
+  });
+
+  it("is not shown when no metric the reader reads names the term", () => {
+    render(view({ ...term, calculation_method: "Active accounts over all accounts." }));
+    expect(screen.queryByTestId("glossary-detail-measured-by")).toBeNull();
+    expect(cells().map(([label]) => label)).not.toContain("Measured by");
   });
 });

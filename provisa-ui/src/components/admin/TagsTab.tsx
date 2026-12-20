@@ -85,6 +85,7 @@ import { CommandColumnTags } from "./CommandColumnTags";
 import { ColumnRules } from "./ColumnRules";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
+import { CreateButton } from "../CreateButton";
 
 // REQ-1634, REQ-2145, REQ-2208: a data product, a glossary term, a row rule, a role, a metric, and a
 // reference library document and its sections are tagged as the other objects are.
@@ -820,14 +821,13 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
               description={t("pageCommands.addTag")}
               docs="admin/#tags-library-sections-and-objects"
             >
-              <Button
-                variant={createOpen ? "outline" : "filled"}
+              <CreateButton
+                label={t("tagsTab.addTag")}
+                open={createOpen}
+                closeLabel={t("tagsTab.closeForm")}
                 onClick={() => (createOpen ? closeForm() : openCreate())}
                 data-testid="tags-create-button"
-                aria-label={createOpen ? t("tagsTab.closeForm") : undefined}
-              >
-                {createOpen ? <X size={14} /> : t("tagsTab.addTag")}
-              </Button>
+              />
             </PageCommand>
           )}
         </PageActions>

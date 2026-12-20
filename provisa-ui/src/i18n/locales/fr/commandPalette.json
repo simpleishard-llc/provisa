@@ -1,0 +1,22 @@
+{
+  "commandPalette": {
+    "placeholder": "Aller à une page ou un objet, ou exécuter une commande",
+    "pages": "Pages",
+    "commands": "Commandes de cette page",
+    "objects": "Objets",
+    "searching": "Recherche des noms…",
+    "failed": "La recherche de noms a échoué : {{message}}",
+    "nothing": "Aucun résultat. Essayez une partie d'un nom.",
+    "kind": {
+      "source": "Source",
+      "table": "Table",
+      "view": "Vue",
+      "term": "Terme",
+      "metric": "Métrique",
+      "product": "Produit de données",
+      "document": "Document",
+      "role": "Rôle",
+      "tag": "Étiquette"
+    }
+  }
+}

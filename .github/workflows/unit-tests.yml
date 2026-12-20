@@ -99,6 +99,10 @@ jobs:
           PROVISA_COLLECTED_IDS: ${{ github.workspace }}/ids.txt
           PROVISA_UNIT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           PROVISA_UNIT_SECONDS: ${{ github.workspace }}/unit-seconds.json
+          # Where a test's launched servers leave their logs (tests/integration/
+          # worker_boot_harness.py, isolated_server.py), as in lane.yml: a server-side reason
+          # ("a GraphQL read is not kept: ...") is read from them, not inferred from a timing.
+          PROVISA_TEST_SERVER_LOG_DIR: ${{ github.workspace }}/results/unit/server-logs
         run: |
           python3 scripts/ci/unit_shard.py files "$PROVISA_UNIT_SHARD" "$PROVISA_UNIT_SECONDS" > /dev/null
           start=$SECONDS
@@ -125,6 +129,15 @@ jobs:
           name: unit-junit-${{ matrix.shard }}
           path: unit-junit.xml
           if-no-files-found: warn
+
+      # The server logs the shard's tests wrote (PROVISA_TEST_SERVER_LOG_DIR), kept when it fails.
+      - name: Upload the server logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-logs-unit-${{ matrix.shard }}
+          path: ${{ github.workspace }}/results/unit/server-logs
+          if-no-files-found: ignore
 
   # The full collection of tests/unit the check compares the shards with, beside the shards.
   collect:

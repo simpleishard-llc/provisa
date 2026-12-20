@@ -31,7 +31,7 @@
     "citedByDriftedHelp": "As palavras citadas não estão mais neste documento. Revise esta citação.",
     "citedByDriftedCount": "Citações divergentes: {{n}}",
     "intro": "Documentos em que os assistentes da organização se baseiam e que citam: políticas, regulamentos, contratos, especificações e padrões. Um assistente que atua por um papel usa um documento cujos domínios o papel lê, e todo documento da organização inteira.",
-    "add": "+ Documento",
+    "add": "Documento",
     "addTitle": "Adicionar um documento",
     "loading": "Carregando os documentos...",
     "empty": "Ainda não há documentos.",

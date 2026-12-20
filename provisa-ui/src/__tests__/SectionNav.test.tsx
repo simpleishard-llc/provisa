@@ -13,7 +13,7 @@
 // widens or narrows it, kept per section.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, within } from "../test-utils/render";
+import { fireEvent, render, screen, waitFor, within } from "../test-utils/render";
 import { SectionNav } from "../components/SectionNav";
 import { NAV_GROUPS } from "../components/navGroups";
 
@@ -36,6 +36,7 @@ const EVERY_RIGHT = [
 
 beforeEach(() => {
   auth.capabilities = EVERY_RIGHT;
+  auth.billing = false;
   localStorage.clear();
 });
 
@@ -48,6 +49,16 @@ const hrefs = (list: HTMLElement) =>
     .getAllByRole("link")
     .map((a) => a.getAttribute("href"));
 const pagesOf = (id: string) => NAV_GROUPS.find((g) => g.id === id)!.items;
+/** The list's links in runs, a divider (an hr or separator) ending each run. */
+function runsOf(list: HTMLElement): string[][] {
+  const pages = list.querySelector(".section-nav__pages")!;
+  const runs: string[][] = [[]];
+  for (const el of pages.querySelectorAll("a, hr, [role='separator']")) {
+    if (el.matches("hr, [role='separator']")) runs.push([]);
+    else runs.at(-1)!.push(el.getAttribute("href")!);
+  }
+  return runs;
+}
 
 describe("the section's list", () => {
   it.each(["data", "security", "explore", "context"])(
@@ -105,6 +116,75 @@ describe("the section's list", () => {
       "Notebooks",
     ]);
     expect(hrefs(groups[1])).toEqual(["/query", "/graph", "/sparql", "/sql"]);
+  });
+
+  // REQ-1559 (amended 2026-12-19, DATA RAIL DIVIDERS): Sources, Tables and Relations; Views,
+  // Metrics and Commands; Lineage, a divider between each, in both widths.
+  it.each([true, false])("divides Data after Relations and after Commands (full: %s)", (full) => {
+    const { list } = listAt("/tables");
+    if (!full) fireEvent.click(screen.getByRole("button", { name: "Narrow the list" }));
+    expect(list).toHaveAttribute("data-width", full ? "full" : "narrow");
+    expect(runsOf(list)).toEqual([
+      ["/sources", "/tables", "/relationships"],
+      ["/views", "/metrics", "/commands"],
+      ["/lineage"],
+    ]);
+  });
+
+  // REQ-1559 (amended 2026-12-19, ADMIN RAIL GROUPS): organization; engines and runtime (Spark
+  // cluster moved up into it); security; platform and deployment; model setup; monitoring.
+  // Federation is the installed deployment's entry and Org engine the hosted one's.
+  it.each([false, true])("divides Admin into its six groups (hosted: %s)", async (hosted) => {
+    auth.billing = hosted;
+    const { list } = listAt("/admin/orgs");
+    await within(list).findByRole("link", { name: "Spark cluster" });
+    await waitFor(() =>
+      expect(runsOf(list)).toEqual([
+        ["/admin/orgs", "/team", "/admin/overview", "/admin/domains", "/admin/environments"],
+        [
+          "/admin/cache",
+          "/admin/scheduled-tasks",
+          hosted ? "/admin/org-engine" : "/admin/federation-engine",
+          "/admin/spark-cluster",
+        ],
+        ["/admin/security", "/admin/secrets", "/admin/my-secrets"],
+        [
+          "/admin/email",
+          "/admin/maintenance",
+          "/admin/deployment-settings",
+          "/admin/platform",
+          "/admin/ai-models",
+          "/admin/package-registries",
+          "/admin/container-registries",
+        ],
+        ["/admin/import", "/admin/tags", "/admin/classification-kinds"],
+        [
+          "/admin/reports",
+          "/admin/observability",
+          "/admin/platform-observability",
+          "/admin/requests",
+        ],
+      ]),
+    );
+  });
+
+  // A divider shows only between groups that each have an entry the reader can see: no divider
+  // leads or ends the list, and a group with none of the reader's entries leaves no second one.
+  it.each([
+    [[], [["/admin/my-secrets"], ["/admin/requests"]]],
+    [
+      ["observability"],
+      [
+        ["/admin/overview"],
+        ["/admin/my-secrets"],
+        ["/admin/reports", "/admin/observability", "/admin/requests"],
+      ],
+    ],
+  ])("divides only the Admin groups %j can see", async (rights, expected) => {
+    auth.capabilities = rights;
+    const { list } = listAt("/admin/requests");
+    await within(list).findByRole("link", { name: "Requests" });
+    await waitFor(() => expect(runsOf(list)).toEqual(expected));
   });
 
   it("keeps a widened or narrowed list for its section alone", () => {

@@ -43,6 +43,7 @@ import {
   retryLibraryDocument,
   setLibraryDomains,
   uploadLibraryVersion,
+  type LibraryAssignmentCitedBy,
   type LibraryCitedBy,
   type LibraryDocument,
   type LibraryDocumentDetail,
@@ -55,7 +56,7 @@ import { PanelDuplicate } from "../../components/list/PanelDuplicate";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { PanelActions } from "../../components/list/SplitPane";
 import { TagControl } from "../../components/TagControl";
-import { objectHref, objectName } from "../../components/tagObjectLink";
+import { objectHref, sectionOf } from "../../components/tagObjectLink";
 import { detailHref } from "../../components/list/useDetailParam";
 import { Link, useSearchParams } from "react-router-dom";
 import { sectionMark } from "../../lib/entityHref";
@@ -189,6 +190,15 @@ function CitedByTab({ cited }: { cited: LibraryCitedBy | null }) {
     (c.section_page !== null
       ? t("tagCitations.page", { page: c.section_page })
       : t("tagCitations.citedByWholeDocument"));
+  // A tagged object by the name the server gives it; a section's after its document's title, a
+  // row rule's (its target) with its role.
+  const targetName = (c: LibraryAssignmentCitedBy) => {
+    if (c.rls_rule !== null)
+      return `${c.object_name} · ${t("tagsTab.scope_role")} ${c.rls_rule.role_id}`;
+    if (c.object_type !== "section") return c.object_name;
+    const { heading, page } = sectionOf(c.object_key);
+    return `${c.object_name} · ${heading ?? t("tagCitations.page", { page })}`;
+  };
   const mark = (c: { state: string; needs_review: boolean }) =>
     c.needs_review && (
       <Badge
@@ -306,7 +316,7 @@ function CitedByTab({ cited }: { cited: LibraryCitedBy | null }) {
                 </Table.Td>
                 <Table.Td>
                   <Anchor size="xs" component={Link} to={objectHref(c.object_type, c.object_key)}>
-                    {t(`tagsTab.scope_${c.object_type}`)} · {objectName(c.object_key)}
+                    {t(`tagsTab.scope_${c.object_type}`)} · {targetName(c)}
                   </Anchor>
                 </Table.Td>
                 <Table.Td>

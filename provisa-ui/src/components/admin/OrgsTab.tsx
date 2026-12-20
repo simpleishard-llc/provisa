@@ -58,6 +58,7 @@ import { useRequiredFields } from "../form/useRequiredFields";
 import { ModalLayout } from "../modal/ModalLayout";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
+import { CreateButton } from "../CreateButton";
 
 const VIEWS = ["orgs", "invites"] as const;
 type View = (typeof VIEWS)[number];
@@ -799,28 +800,26 @@ export function OrgsTab({ title }: { title: string }) {
               description={t("pageCommands.addOrg")}
               docs="access-model/#three-layers-of-administration"
             >
-              <Button
-                variant={creating ? "outline" : "filled"}
+              <CreateButton
+                label={t("orgsTab.addOrg")}
+                open={creating}
+                closeLabel={t("orgsTab.closeFormLabel")}
                 onClick={() => (creating ? closeForm() : openForm("org"))}
-                aria-label={creating ? t("orgsTab.closeFormLabel") : undefined}
                 data-testid="org-create-toggle"
-              >
-                {creating ? <X size={14} /> : t("orgsTab.addOrg")}
-              </Button>
+              />
             </PageCommand>
           ) : (
             <PageCommand
               description={t("pageCommands.addInvite")}
               docs="access-model/#three-layers-of-administration"
             >
-              <Button
-                variant={creating ? "outline" : "filled"}
+              <CreateButton
+                label={t("orgsTab.addInvite")}
+                open={creating}
+                closeLabel={t("orgsTab.closeFormLabel")}
                 onClick={() => (creating ? closeForm() : openForm("invite"))}
-                aria-label={creating ? t("orgsTab.closeFormLabel") : undefined}
                 data-testid="invite-create-toggle"
-              >
-                {creating ? <X size={14} /> : t("orgsTab.addInvite")}
-              </Button>
+              />
             </PageCommand>
           )}
         </PageActions>

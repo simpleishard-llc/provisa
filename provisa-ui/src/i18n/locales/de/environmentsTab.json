@@ -162,6 +162,7 @@
     "filterPlaceholder": "Umgebungen filtern",
     "closeForm": "Formular schließen",
     "newEnvironment": "Neue Umgebung",
+    "addLabel": "Umgebung",
     "panelLabel": "Umgebung"
   }
 }

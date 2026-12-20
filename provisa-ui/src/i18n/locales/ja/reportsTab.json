@@ -3,6 +3,7 @@
     "title": "レポート",
     "add": "追加",
     "addTitle": "レポートを追加",
+    "addLabel": "レポート",
     "addHint": "レポートは ops ドメインのガバナンス管理されたビューです。その SQL はロールとドメインのアクセス制御の下でクエリパイプラインを通じて実行されます。",
     "nameLabel": "名前",
     "descriptionLabel": "説明",

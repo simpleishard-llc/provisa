@@ -87,7 +87,13 @@ export const DETAIL_VIEWS = {
   },
   derived: { route: "/security/roles", param: "derived", replaces: ["role", "section"] },
   rls: { route: "/security/rls", param: "rule" },
-  commands: { route: "/commands", param: "command", tab: { param: "section", first: "command" } },
+  // `column` marks an output column's row on the Columns section (a Cited by link names it).
+  commands: {
+    route: "/commands",
+    param: "command",
+    tab: { param: "section", first: "command" },
+    alsoClears: ["column"],
+  },
   // REQ-2240: a domain's row is marked on its list, where it is changed.
   domains: { route: "/admin/domains", param: "domain" },
   // REQ-2277: a tag's panel, on Admin's Tags (where it is changed) and the Context group's.
