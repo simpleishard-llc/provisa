@@ -12,7 +12,6 @@
     "definitionLabel": "Definición",
     "calculationMethodLabel": "Método de cálculo",
     "calculationMethodPlaceholder": "Cómo se calcula, en términos de negocio",
-    "measuredByLabel": "Medido por",
     "domainsLabel": "Dominios",
     "domainsHint": "Un concepto no tiene columnas de las que derivar sus dominios, así que nómbrelos aquí. Quien alcance cualquiera de ellos puede leer y mantener el término.",
     "rename": "Renombrar",
@@ -191,6 +190,8 @@
     "groundingValue_grounded": "Anclado",
     "groundingValue_grounded_pending": "Anclado · a través de un borrador",
     "groundingValue_not_grounded": "No anclado",
+    "groundingThroughMetrics_one": "A través de la métrica {{metrics}}",
+    "groundingThroughMetrics_other": "A través de las métricas {{metrics}}",
     "pendingOn": "Aprobar {{terms}} lo ancla.",
     "filterStatus": "Estado",
     "filterStatusHint": "Mostrar solo estos estados",
@@ -309,6 +310,7 @@
     "groundingReachColumns_many": "Anclado: llega a los datos en {{count}} de columnas",
     "groundingReachTables_many": "Anclado: llega a los datos en {{count}} de tablas",
     "piiOnTip_many": "PII: activado. Marca {{count}} de columnas. Desactívelo para desmarcar el término.",
-    "definedTitle": "Definido en"
+    "definedTitle": "Definido en",
+    "measuredByLabel": "Medido por"
   }
 }

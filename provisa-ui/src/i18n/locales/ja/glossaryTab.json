@@ -12,7 +12,6 @@
     "definitionLabel": "定義",
     "calculationMethodLabel": "計算方法",
     "calculationMethodPlaceholder": "業務用語での計算方法",
-    "measuredByLabel": "測定するメトリクス",
     "domainsLabel": "ドメイン",
     "domainsHint": "概念にはドメインを導く列がないため、ここで指定します。いずれかに到達できる人は用語を閲覧・管理できます。",
     "rename": "名前を変更",
@@ -191,6 +190,8 @@
     "groundingValue_grounded": "紐付け済み",
     "groundingValue_grounded_pending": "紐付け済み · 下書き経由",
     "groundingValue_not_grounded": "未紐付け",
+    "groundingThroughMetrics_one": "メトリクス {{metrics}} 経由",
+    "groundingThroughMetrics_other": "メトリクス {{metrics}} 経由",
     "pendingOn": "{{terms}} を承認すると紐付け済みになります。",
     "filterStatus": "ステータス",
     "filterStatusHint": "これらのステータスのみ表示",
@@ -295,6 +296,7 @@
     "rejectEdge": "却下",
     "rejectedEdges": "却下済み",
     "restoreEdge": "復元",
-    "definedTitle": "定義箇所"
+    "definedTitle": "定義箇所",
+    "measuredByLabel": "測定するメトリクス"
   }
 }

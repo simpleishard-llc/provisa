@@ -1,0 +1,46 @@
+/* REQ-1795 (amended 2026-12-19): Polly's working mark, three dots pulsing in turn while she answers
+   and has written nothing yet. Under reduced motion the dots stand still. */
+.chat-working-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 1.5em;
+  padding-inline: 2px;
+}
+
+@keyframes chat-working-mark-pulse {
+  0%,
+  60%,
+  100% {
+    opacity: 0.3;
+    transform: scale(0.8);
+  }
+  30% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.chat-working-mark-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--mantine-color-dimmed);
+  animation: chat-working-mark-pulse 1.2s ease-in-out infinite both;
+}
+
+.chat-working-mark-dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.chat-working-mark-dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-working-mark-dot {
+    animation: none;
+    opacity: 0.6;
+    transform: none;
+  }
+}

@@ -3513,6 +3513,8 @@
   "pt/glossaryTab.json::glossaryTab.groundingReachColumns_other": "Grounded: reaches data in {{count}} columns",
   "pt/glossaryTab.json::glossaryTab.groundingReachTables_one": "Grounded: reaches data in {{count}} table",
   "pt/glossaryTab.json::glossaryTab.groundingReachTables_other": "Grounded: reaches data in {{count}} tables",
+  "pt/glossaryTab.json::glossaryTab.groundingThroughMetrics_one": "Through the metric {{metrics}}",
+  "pt/glossaryTab.json::glossaryTab.groundingThroughMetrics_other": "Through the metrics {{metrics}}",
   "pt/glossaryTab.json::glossaryTab.groundingValue_grounded": "Grounded",
   "pt/glossaryTab.json::glossaryTab.groundingValue_grounded_pending": "Grounded · via a draft",
   "pt/glossaryTab.json::glossaryTab.groundingValue_not_grounded": "Not grounded",
