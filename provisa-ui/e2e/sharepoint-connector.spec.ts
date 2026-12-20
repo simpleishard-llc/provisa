@@ -159,7 +159,7 @@ test("sharepoint connector: add source and verify calendar list is available", a
   await page.waitForSelector(".page-header", { timeout: 30000 });
 
   // Open the add-table form
-  await page.getByRole("button", { name: "+ Table" }).first().click();
+  await page.getByTestId("tables-add-toggle").click();
   await page.waitForSelector(".form-card", { timeout: 5000 });
 
   // Wait for source to appear in dropdown — Apollo cache-and-network may serve stale

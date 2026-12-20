@@ -219,8 +219,8 @@ async def load(log: logging.Logger) -> None:
     await text_runtime.refresh_all(state, only=nothing)
     log.warning("demo context: %d documents loaded", await load_documents(state, directory))
     await text_runtime.refresh_all(state, only=nothing)
-    # The entities are not built here: the scheduler's first build does that once as the demo
-    # starts (provisa/events/app_wiring.py, _register_entity_refresh).
+    # The entities are not built here: each entity view gets its first build after the schema
+    # build that registered it (provisa/api/app.py, entities.views.first_builds).
     # Each on its own: a column whose source is down does not hold back the others.
     async with state.model_db.acquire() as conn:
         tables = sorted({t.table_id for t in await load_targets(conn)})

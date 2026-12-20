@@ -250,7 +250,7 @@ test("splunk connector: add source and query internal_server", async ({ page }) 
   await page.goto("/tables");
   await page.waitForSelector(".page-header", { timeout: 15000 });
 
-  await page.getByRole("button", { name: "+ Table" }).first().click();
+  await page.getByTestId("tables-add-toggle").click();
   await page.waitForSelector(".form-card", { timeout: 5000 });
 
   // Wait for source to appear in dropdown — Apollo cache-and-network may serve stale

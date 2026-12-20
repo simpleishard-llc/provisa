@@ -13,17 +13,7 @@ import { PageTitle } from "../components/PageTitle";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import {
-  Alert,
-  Badge,
-  Button,
-  Group,
-  Switch,
-  Table,
-  Text,
-  Textarea,
-  TextInput,
-} from "@mantine/core";
+import { Alert, Badge, Group, Switch, Table, Text, Textarea, TextInput } from "@mantine/core";
 import { Select } from "../components/Select";
 import {
   FormChecks,
@@ -77,6 +67,7 @@ import { PageCommand } from "../components/PageCommand";
 import { EmptyState } from "../components/list/EmptyState";
 import { undoNarrowingAction } from "../components/list/emptyStateAction";
 import { hasCapability } from "../lib/capabilities";
+import { CreateButton } from "../components/CreateButton";
 
 interface MetricForm {
   name: string;
@@ -617,9 +608,11 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
           {/* The opener is hidden while a metric form is open (the form ends in Save, Cancel). */}
           {!readOnly && !creating && editingName === null && (
             <PageCommand description={t("pageCommands.addMetric")} docs="modeling/#metrics">
-              <Button onClick={openCreate} data-testid="metrics-new-button">
-                {t("metricsPage.newMetric")}
-              </Button>
+              <CreateButton
+                label={t("metricsPage.addLabel")}
+                onClick={openCreate}
+                data-testid="metrics-new-button"
+              />
             </PageCommand>
           )}
         </PageActions>

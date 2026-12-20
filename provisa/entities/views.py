@@ -40,8 +40,10 @@ domain's link and entity edge table is a registered materialized view.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
@@ -91,6 +93,13 @@ log = logging.getLogger(__name__)
 #: The order the views of a refresh are built in: a hub reads its link views' observations, a
 #: values view is its hub's, an edge reads the link tables.
 BUILD_ORDER = (LINKS, HUB, VALUES, EDGES)
+
+#: The ids of the view builds :func:`build` ran for the refresh this task is making
+#: (:func:`_refresh`); None outside one.
+_BUILT_HERE: ContextVar["set[str] | None"] = ContextVar("entity_view_builds", default=None)
+
+#: How often a refresh whose view another refresh holds the claim to asks whether it has ended.
+CLAIM_POLL_S = 0.25
 
 
 def _node(catalog: str, schema: str, table: str) -> exp.Table:
@@ -239,12 +248,41 @@ async def declared(conn: "Connection") -> list[Declared]:
 
 
 async def _role_ids(conn: "Connection") -> list[str]:
-    """Every role of the org: each column of a view is granted to all of them, so who reads it is
-    who reaches its domain, as for any domain-scoped column (``rights.column_served``); a steward
-    narrows it as on any table."""
+    """Every data-plane role of the org: each column of a view is granted to all of them, so who
+    reads it is who reaches its domain, as for any domain-scoped column (``rights.column_served``);
+    a steward narrows it as on any table. A control-plane role (``cross_org``) holds no column
+    grant (REQ-1337)."""
     from provisa.core.schema_org import roles
+    from provisa.security.rights import Capability
 
-    return sorted(r.id for r in (await conn.execute_core(sa_select(roles.c.id))).fetchall())
+    rows = (await conn.execute_core(sa_select(roles.c.id, roles.c.capabilities))).fetchall()
+    return sorted(r.id for r in rows if Capability.CROSS_ORG.value not in (r.capabilities or []))
+
+
+async def _regrant(conn: "Connection", table_id: int, role_ids: list[str]) -> bool:
+    """REQ-2281 (amended 2026-12-19): view ``table_id``'s columns granted to the org's role set as
+    it is now, its definition unchanged. A role the view's columns name none of (one created since)
+    is granted every column; a role gone is taken off each; a column a steward narrowed stays
+    narrowed to the roles still there. True when a grant changed."""
+    from provisa.core.repositories import table as table_repo
+    from provisa.core.schema_org import table_columns
+
+    rows = (
+        await conn.execute_core(
+            sa_select(table_columns.c.id, table_columns.c.visible_to).where(
+                table_columns.c.table_id == table_id
+            )
+        )
+    ).fetchall()
+    wanted = set(role_ids)
+    granted = {role for r in rows for role in (r.visible_to or [])}
+    if granted == wanted:
+        return False
+    new = wanted - granted
+    await table_repo.set_column_readers(
+        conn, {r.id: sorted((set(r.visible_to or []) & wanted) | new) for r in rows}
+    )
+    return True
 
 
 def _registration(view: ServedTable, sql: str, role_ids: list[str]) -> Any:
@@ -296,13 +334,14 @@ async def registered(conn: "Connection") -> dict[str, dict]:
 
 async def sync(conn: "Connection") -> bool:
     """Register each entity view the model declares, and remove each it no longer declares. A
-    view registered with the same definition, alias and domain is left as it is. True when a
-    registration changed."""
+    view registered with the same definition, alias and domain keeps its registration, its grants
+    brought to the org's role set (:func:`_regrant`). True when a registration or a grant
+    changed."""
     from provisa.core.repositories import table as table_repo
 
     wanted = {d.view.table_name: d for d in await declared(conn)}
     held = await registered(conn)
-    role_ids: list[str] | None = None
+    role_ids = await _role_ids(conn)
     changed = False
     for name in sorted(wanted):
         d = wanted[name]
@@ -316,9 +355,8 @@ async def sync(conn: "Connection") -> bool:
             and row["alias"] == d.view.alias
             and row["domain_id"] == d.view.domain_id
         ):
+            changed = await _regrant(conn, row["id"], role_ids) or changed
             continue
-        if role_ids is None:
-            role_ids = await _role_ids(conn)
         await table_repo.upsert(conn, _registration(d.view, d.sql, role_ids))
         changed = True
     for name in sorted(set(held) - set(wanted)):
@@ -434,6 +472,9 @@ async def build(state: Any, kind: str, key: str) -> None:
 
     book = scan_book()
     view = entity_view(kind, key)
+    ran = _BUILT_HERE.get()
+    if ran is not None:
+        ran.add(view.mv_id)
     try:
         await _build(state, kind, key, view, book)
     except Exception as exc:
@@ -590,22 +631,61 @@ def _registered_builds(state: Any) -> list[tuple[ServedTable, "MVDefinition"]]:
     return sorted(out, key=lambda vm: (BUILD_ORDER.index(vm[0].kind), vm[0].table_name))
 
 
-async def _refresh(state: Any, mv: "MVDefinition") -> None:
+async def _refresh(state: Any, mv: "MVDefinition") -> bool:
     """``mv`` refreshed by the materialized view machinery, one refresh of it at a time in this
-    process: a second (a steward's, while the build a registration started runs) waits for the
-    first and then finds the view current, rather than losing the refresh's claim to it and
-    returning with nothing built (``mv.coordination.claim_refresh``)."""
+    process. Whether its build ran.
+
+    The machinery returns with nothing built when another refresh holds the view's claim
+    (``mv.coordination.claim_refresh``: another worker's, or one this process started outside
+    this lock). That refresh is waited for, and the view refreshed again: what changed since it
+    started (a steward's exclusion) is no input signal, so its build may not have seen it. Any
+    other return with nothing built (a refusal the machinery records on the view) is False."""
     from provisa.api._entity_tables import ENTITY_LOCKS, bound, held
     from provisa.mv.refresh import refresh_mv
 
     async with held(ENTITY_LOCKS, (*bound(), mv.id)):
-        await refresh_mv(
-            state.federation_engine,
-            mv,
-            state.mv_registry,
-            store=state.model_db,
-            ledger=state.tenant_db,
-        )
+        while True:
+            ran: set[str] = set()
+            token = _BUILT_HERE.set(ran)
+            try:
+                await refresh_mv(
+                    state.federation_engine,
+                    mv,
+                    state.mv_registry,
+                    store=state.model_db,
+                    ledger=state.tenant_db,
+                )
+            finally:
+                _BUILT_HERE.reset(token)
+            if mv.id in ran:
+                return True
+            holder = await _claim_holder(state, mv)
+            if holder is None:
+                return False
+            log.info("entity view %s: refresh waits for %s's refresh of it", mv.id, holder)
+            await asyncio.sleep(CLAIM_POLL_S)
+
+
+async def _claim_holder(state: Any, mv: "MVDefinition") -> str | None:
+    """The writer holding a live claim to refresh ``mv`` in this region (its build row in the
+    state store: refreshing, its lease not run out), or None."""
+    from provisa.mv.coordination import _mvt
+
+    if state.tenant_db is None:
+        return None
+    async with state.tenant_db.acquire() as conn:
+        row = (
+            await conn.execute_core(
+                sa_select(_mvt.c.status, _mvt.c.writer, _mvt.c.lease_until).where(
+                    _mvt.c.mv_id == mv.id
+                )
+            )
+        ).first()
+    if row is None or row.status != "refreshing" or row.lease_until is None:
+        return None
+    if row.lease_until <= datetime.now(timezone.utc):
+        return None
+    return str(row.writer)
 
 
 async def first_builds(state: Any) -> list[str]:
@@ -688,14 +768,22 @@ async def refresh(state: Any, names: set[str] | None, *, edges: bool) -> set[str
         or (view.kind in (HUB, VALUES) and view.key in entities)
         or (view.kind == EDGES and edges)
     ]
+    # An entity asked for whose hub no registration holds is not refreshed: said, by its name.
+    unregistered = sorted(entities - {v.key for v, _ in wanted if v.kind == HUB})
+    if unregistered:
+        raise EntityRefreshFailed(", ".join(unregistered), "its hub view is not registered")
     if not wanted:
         return set()
     store = entity_store(state, "entity refresh")
     newly: set[str] = set()
     for view, mv in wanted:
         stood = view.kind != HUB or await store.exists(view)
-        await _refresh(state, mv)
+        built = await _refresh(state, mv)
         _answer(view, mv, book)
+        if not built:
+            # A refresh answers for its views' builds: one the machinery returned from with
+            # nothing built is never answered with the build before it.
+            raise EntityRefreshFailed(view.key, f"view {mv.id} was not built ({mv.status.value})")
         if not stood and await store.exists(view):
             newly.add(view.key)
     return newly

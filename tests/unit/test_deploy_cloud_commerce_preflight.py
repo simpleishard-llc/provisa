@@ -101,7 +101,7 @@ def _preflight(tmp_path: Path, env: dict[str, str]) -> subprocess.CompletedProce
                     _keys_block("COMMERCE_KEYS"),
                     _function("commerce_mode_keys"),
                     _function("running_commerce_env"),
-                    # deploy-cloud-release.sh's: the running container, after its recreate.
+                    # a release's new pair: the running container, after its recreate.
                     "commerce_env() { running_commerce_env; }",
                     _function("preflight_commerce"),
                     "preflight_commerce",

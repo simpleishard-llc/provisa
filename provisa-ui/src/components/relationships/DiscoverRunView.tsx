@@ -31,6 +31,7 @@ import { runFraction, runLine, runStatus } from "./runLine";
 import { waitingCount } from "./useDiscoveryRun";
 import type { RunProposalsState } from "./useRunProposals";
 import type { ListedTable } from "../../types/admin";
+import { CreateButton } from "../CreateButton";
 
 /** What the dialog needs of the page to show and decide a run's proposals. */
 export interface SuggestionActions {
@@ -201,9 +202,12 @@ export function DiscoverRunView({
           tables={suggestions.tables}
           newRun={
             <>
-              <Button variant="default" onClick={onNewRun} data-testid="discover-new-run">
-                {t("discoverDialog.newRun")}
-              </Button>
+              <CreateButton
+                label={t("discoverDialog.newRun")}
+                variant="default"
+                onClick={onNewRun}
+                data-testid="discover-new-run"
+              />
               {onDone && (
                 <Button variant="default" onClick={onDone} data-testid="discover-done">
                   {t("discoverDialog.reviewDone")}

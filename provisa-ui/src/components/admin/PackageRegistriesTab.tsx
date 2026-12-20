@@ -29,7 +29,6 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ActionIcon,
   Alert,
-  Button,
   Checkbox,
   Group,
   PasswordInput,
@@ -40,7 +39,7 @@ import {
   TextInput,
 } from "@mantine/core";
 import { Select } from "../Select";
-import { Package, Pencil, X } from "lucide-react";
+import { Package, Pencil } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   addPackageRegistry,
@@ -66,6 +65,7 @@ import { useUrlFilter } from "../list/useUrlFilter";
 import { FilterInput } from "./FilterInput";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
+import { CreateButton } from "../CreateButton";
 
 const KINDS: readonly RegistryKind[] = ["npm", "pypi", "goproxy", "cargo", "git"];
 
@@ -431,14 +431,13 @@ export function PackageRegistriesTab({ title }: { title: string }) {
             description={t("pageCommands.addPackageRegistry")}
             docs="package-registries/"
           >
-            <Button
-              variant={mode === "create" ? "outline" : "filled"}
+            <CreateButton
+              label={t("packageRegistries.addLabel")}
+              open={mode === "create"}
+              closeLabel={t("packageRegistries.closeForm")}
               onClick={() => (mode === "create" ? closeForm() : openForm("create", blank("npm")))}
-              aria-label={mode === "create" ? t("packageRegistries.closeForm") : undefined}
               data-testid="package-registries-add"
-            >
-              {mode === "create" ? <X size={14} /> : t("packageRegistries.add")}
-            </Button>
+            />
           </PageCommand>
         </PageActions>
       </div>
