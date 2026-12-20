@@ -35,14 +35,18 @@
     "graphCaption": "Nodi: {{nodes}} · Relazioni: {{relationships}}",
     "downloadPng": "Scarica PNG",
     "openOnGraphPage": "Apri nella pagina Grafo",
-    "choiceClosed": "(chiuso senza scegliere)",
     "attach": "Allega un file da far leggere a Polly: un CSV, una specifica API, un archivio di codice o un documento, fino a {{limit}} MB",
     "attachTooLarge": "{{name}} supera {{limit}} MB, la dimensione massima di un file allegato per Polly.",
     "attachTooMany": "Una conversazione può contenere {{max}} file allegati. Rimuovine uno per allegarne un altro.",
     "removeAttachment": "Rimuovi {{name}}",
     "download": "Scarica",
+    "choiceClosed": "(chiuso senza scegliere)",
     "emoji": "Inserisci un'emoji",
     "emojiReplies": "Risposte",
+    "queued": "In coda",
+    "queuedSend": "Invia ora",
+    "queuedEdit": "Modifica la richiesta in coda",
+    "queuedRemove": "Rimuovi la richiesta in coda",
     "replyEmoji": {
       "yes": "sì, d’accordo",
       "no": "no, non d’accordo",
@@ -56,10 +60,6 @@
       "later": "non ora, più tardi",
       "change": "modificalo",
       "delete": "eliminalo"
-    },
-    "queued": "In coda",
-    "queuedSend": "Invia ora",
-    "queuedEdit": "Modifica la richiesta in coda",
-    "queuedRemove": "Rimuovi la richiesta in coda"
+    }
   }
 }

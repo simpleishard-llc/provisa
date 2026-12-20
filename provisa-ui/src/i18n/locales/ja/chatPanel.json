@@ -35,14 +35,18 @@
     "graphCaption": "ノード: {{nodes}} · リレーションシップ: {{relationships}}",
     "downloadPng": "PNG をダウンロード",
     "openOnGraphPage": "グラフページで開く",
-    "choiceClosed": "(選択せずに閉じました)",
     "attach": "Polly に読ませるファイルを添付します: CSV、API 仕様、コードアーカイブ、またはドキュメント (最大 {{limit}} MB)",
     "attachTooLarge": "{{name}} は {{limit}} MB を超えています。Polly に添付できるファイルの上限です。",
     "attachTooMany": "1 つの会話に添付できるファイルは {{max}} 個までです。別のファイルを添付するには 1 つ削除してください。",
     "removeAttachment": "{{name}} を削除",
     "download": "ダウンロード",
+    "choiceClosed": "(選択せずに閉じました)",
     "emoji": "絵文字を挿入",
     "emojiReplies": "返信",
+    "queued": "待機中",
+    "queuedSend": "今すぐ送信",
+    "queuedEdit": "待機中のプロンプトを編集",
+    "queuedRemove": "待機中のプロンプトを削除",
     "replyEmoji": {
       "yes": "はい、賛成",
       "no": "いいえ、反対",
@@ -56,10 +60,6 @@
       "later": "今はやめて、後で",
       "change": "変更して",
       "delete": "削除して"
-    },
-    "queued": "待機中",
-    "queuedSend": "今すぐ送信",
-    "queuedEdit": "待機中のプロンプトを編集",
-    "queuedRemove": "待機中のプロンプトを削除"
+    }
   }
 }

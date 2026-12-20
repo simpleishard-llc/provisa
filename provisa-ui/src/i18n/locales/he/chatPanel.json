@@ -35,14 +35,18 @@
     "graphCaption": "צמתים: {{nodes}} · קשרים: {{relationships}}",
     "downloadPng": "הורדת PNG",
     "openOnGraphPage": "פתיחה בדף הגרף",
-    "choiceClosed": "(נסגר ללא בחירה)",
     "attach": "צרף קובץ ש-Polly תקרא: קובץ CSV, מפרט API, ארכיון קוד או מסמך, עד {{limit}} MB",
     "attachTooLarge": "{{name}} גדול מ-{{limit}} MB, הגודל המרבי של קובץ שמצורף ל-Polly.",
     "attachTooMany": "שיחה יכולה להכיל {{max}} קבצים מצורפים. הסר אחד כדי לצרף קובץ אחר.",
     "removeAttachment": "הסר את {{name}}",
     "download": "הורדה",
+    "choiceClosed": "(נסגר ללא בחירה)",
     "emoji": "הוספת אמוג'י",
     "emojiReplies": "תגובות",
+    "queued": "בתור",
+    "queuedSend": "שליחה עכשיו",
+    "queuedEdit": "עריכת ההנחיה שבתור",
+    "queuedRemove": "הסרת ההנחיה מהתור",
     "replyEmoji": {
       "yes": "כן, מסכים",
       "no": "לא, לא מסכים",
@@ -56,10 +60,6 @@
       "later": "לא עכשיו, אחר כך",
       "change": "שנה את זה",
       "delete": "מחק את זה"
-    },
-    "queued": "בתור",
-    "queuedSend": "שליחה עכשיו",
-    "queuedEdit": "עריכת ההנחיה שבתור",
-    "queuedRemove": "הסרת ההנחיה מהתור"
+    }
   }
 }
