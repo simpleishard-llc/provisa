@@ -3298,6 +3298,13 @@ reference_documents = Table(
     ),
     Column("member_path", Text, nullable=True),
     Column("member_stamp", Text, nullable=True),
+    # REQ-2389 (amended 2026-12-19): how a PDF's sections were found (declared, numbered, visual,
+    # profile, position); its reading profile, by the org's model or a steward's correction, kept
+    # for its content (its content_sha256) so an unchanged file is never sent again; and, for a PDF
+    # the rules found no structure in, its lines, so a correction is applied without the file.
+    Column("structure", Text, nullable=True),
+    Column("reading_profile", JSON(none_as_null=True), nullable=True),
+    Column("reading_lines", LargeBinary, nullable=True),
     Column("tenant_id", Uuid),
     CheckConstraint(
         "source_kind IN ('file', 'url', 'folder', 'github')", name="reference_documents_kind_check"

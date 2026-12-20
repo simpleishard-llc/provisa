@@ -170,6 +170,9 @@ def test_overridable_keys_exclude_every_deployment_wide_concern():
         "columns",
         # REQ-2281 (amended 2026-11-30): the org's text scan configuration.
         "text_scan",
+        # REQ-2389 (amended 2026-12-19): whether the org's own model reads its unstructured PDFs'
+        # structure (library.pdf_structure_by_model); the deployment config has no library block.
+        "library",
     }
     for deployment_wide in (
         "federation_engine",

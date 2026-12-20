@@ -284,14 +284,14 @@ def test_ecfr_definitions_are_each_read_under_their_own_heading():
     assert "Link to an amendment" not in text and "75 FR 65812" not in text
 
 
-async def test_an_ecfr_api_address_is_read_into_passages_with_their_sections():
+async def test_an_ecfr_api_address_is_read_into_passages_with_their_sections(db):
     url = (
         "https://www.ecfr.gov/api/versioner/v1/full/2026-10-15/title-31.xml"
         "?part=1010&section=1010.311"
     )
     media, charset = extract.media_type_of_response("text/xml", url)
     content = library.Content((ECFR / "31-cfr-1010.311.xml").read_bytes(), media, charset, url)
-    read = await library._read(content)
+    read = await library.read_content(content, db)
     assert read.title == "§ 1010.311 Filing obligations for reports of transactions in currency."
     assert [p.section for p in read.passages] == [read.title]
     assert read.passages[0].text.startswith("Each financial institution other than a casino")
@@ -394,7 +394,9 @@ def _file(name: str, data: bytes) -> library.Content:
     return library.file_content(name, data)
 
 
-async def _add(conn, name: str, data: bytes, scope: list[str], status: str = store.KEPT) -> int:
+async def _add(  # noqa: PLR0913 -- the model database ``conn`` is from, stated
+    db, conn, name: str, data: bytes, scope: list[str], status: str = store.KEPT
+) -> int:
     return await library.add(
         conn,
         _file(name, data),
@@ -402,14 +404,15 @@ async def _add(conn, name: str, data: bytes, scope: list[str], status: str = sto
         domains=scope,
         status=status,
         added_by="alice",
+        model_db=db,
     )
 
 
 async def test_a_role_draws_on_the_documents_whose_domains_it_reads_and_every_whole_org_one(db):
     async with db.acquire() as conn:
-        policy = await _add(conn, "policy.html", POLICY, ["sales"])
-        await _add(conn, "spec.md", SPEC, ["finance"])
-        whole = await _add(conn, "glossary.txt", b"A contract binds a client.", ["*"])
+        policy = await _add(db, conn, "policy.html", POLICY, ["sales"])
+        await _add(db, conn, "spec.md", SPEC, ["finance"])
+        whole = await _add(db, conn, "glossary.txt", b"A contract binds a client.", ["*"])
 
         sales = await _retrieve(conn, "What is a client?", frozenset({"sales"}), EMBEDDER)
         assert {c.document_id for c in sales} == {policy, whole}
@@ -431,7 +434,7 @@ async def test_a_role_draws_on_the_documents_whose_domains_it_reads_and_every_wh
 
 async def test_a_proposed_document_is_not_drawn_on_until_it_is_kept(db):
     async with db.acquire() as conn:
-        proposed = await _add(conn, "policy.html", POLICY, ["*"], status=store.PROPOSED)
+        proposed = await _add(db, conn, "policy.html", POLICY, ["*"], status=store.PROPOSED)
         assert await _retrieve(conn, "client", None, EMBEDDER) == []
         await library.keep(conn, proposed)
         assert {c.document_id for c in await _retrieve(conn, "client", None, EMBEDDER)} == {
@@ -443,19 +446,22 @@ async def test_a_proposed_document_is_not_drawn_on_until_it_is_kept(db):
 
 async def test_a_document_already_in_the_library_is_not_added_again(db):
     async with db.acquire() as conn:
-        first = await _add(conn, "policy.html", POLICY, ["sales"])
+        first = await _add(db, conn, "policy.html", POLICY, ["sales"])
         with pytest.raises(library.AlreadyInLibrary) as refused:
-            await _add(conn, "copy-of-policy.html", POLICY, ["finance"])
+            await _add(db, conn, "copy-of-policy.html", POLICY, ["finance"])
         assert refused.value.document_id == first
         assert len(await store.documents(conn)) == 1
 
 
 async def test_a_new_version_replaces_the_content_and_keeps_place_status_and_domains(db):
     async with db.acquire() as conn:
-        document_id = await _add(conn, "policy.html", POLICY, ["sales"])
+        document_id = await _add(db, conn, "policy.html", POLICY, ["sales"])
         before = await store.document(conn, document_id)
         await library.new_version(
-            conn, document_id, _file("policy-v2.md", b"# Policy\n\nA payment settles.")
+            conn,
+            document_id,
+            _file("policy-v2.md", b"# Policy\n\nA payment settles."),
+            model_db=db,
         )
         after = await store.document(conn, document_id)
         assert after is not None and before is not None
@@ -470,7 +476,7 @@ async def test_a_new_version_replaces_the_content_and_keeps_place_status_and_dom
         texts = [p.text for p in await store.passages(conn, document_id)]
         assert texts == ["A payment settles."]
         with pytest.raises(library.LibraryRefused, match="uploaded as a file"):
-            await library.refresh(conn, document_id, None)
+            await library.refresh(conn, document_id, None, model_db=db)
 
 
 async def test_refresh_fetches_a_url_document_again(db, monkeypatch):
@@ -489,6 +495,7 @@ async def test_refresh_fetches_a_url_document_again(db, monkeypatch):
             domains=["finance"],
             status=store.KEPT,
             added_by=None,
+            model_db=db,
         )
         with pytest.raises(library.AlreadyInLibrary):
             await library.add(
@@ -498,21 +505,22 @@ async def test_refresh_fetches_a_url_document_again(db, monkeypatch):
                 domains=["finance"],
                 status=store.KEPT,
                 added_by=None,
+                model_db=db,
             )
         served["body"] = b"# Payments standard\n\nA payment settles on the same day."
-        await library.refresh(conn, document_id, None)
+        await library.refresh(conn, document_id, None, model_db=db)
         held = await store.document(conn, document_id)
         assert held is not None and held.refreshed_at is not None and held.source == url
         assert [p.text for p in await store.passages(conn, document_id)] == [
             "A payment settles on the same day."
         ]
         with pytest.raises(library.LibraryRefused, match="added from its URL"):
-            await library.new_version(conn, document_id, _file("x.txt", b"other"))
+            await library.new_version(conn, document_id, _file("x.txt", b"other"), model_db=db)
 
 
 async def test_removing_a_document_takes_its_passages_with_it(db):
     async with db.acquire() as conn:
-        document_id = await _add(conn, "policy.html", POLICY, ["*"])
+        document_id = await _add(db, conn, "policy.html", POLICY, ["*"])
         await library.remove(conn, document_id)
         assert await _retrieve(conn, "client", None, EMBEDDER) == []
         held = (await conn.execute_core(select(reference_passages.c.id))).fetchall()
@@ -526,7 +534,7 @@ async def test_sections_embedded_by_another_model_are_ranked_by_keyword_alone(db
     model's question vector until the companion's rebuild replaces them; the question's words
     still find them."""
     async with db.acquire() as conn:
-        policy = await _add(conn, "policy.html", POLICY, ["*"])
+        policy = await _add(db, conn, "policy.html", POLICY, ["*"])
         other = library.Embedder(model="other-embed", embed=_embed)
         held = await caller_library(conn, None, EMBEDDER)
         stale = retrieve.Library(held.tables, held._store, other.model, held._read)
@@ -594,7 +602,7 @@ async def test_search_reads_the_sections_companion_embeddings_through_search_tex
     sections tables: read back by key as the caller, so a section its row rules hide is never
     given, though its embedding is in the companion."""
     async with db.acquire() as conn:
-        accounts = await _add(conn, "accounts.md", ACCOUNTS, ["*"])
+        accounts = await _add(db, conn, "accounts.md", ACCOUNTS, ["*"])
         sent: list[str] = []
         settlement = retrieve.section_key(accounts, 3)
         held = await caller_library(conn, None, EMBEDDER, reads=sent)
@@ -609,7 +617,7 @@ async def test_search_reads_the_sections_companion_embeddings_through_search_tex
 
 async def test_a_section_several_domains_hold_is_one_passage(db):
     async with db.acquire() as conn:
-        accounts = await _add(conn, "accounts.md", ACCOUNTS, ["*"])
+        accounts = await _add(db, conn, "accounts.md", ACCOUNTS, ["*"])
         held = await caller_library(conn, None, EMBEDDER, domains=("sales", "finance"))
         found = await retrieve.retrieve(conn, "When does a payment settle?", held, EMBEDDER, k=3)
         keys = [(c.document_id, c.ordinal) for c in found]
@@ -767,8 +775,8 @@ async def test_the_mcp_tool_searches_for_the_callers_role(db, monkeypatch):
     from provisa.api.mcp import tools
 
     async with db.acquire() as conn:
-        await _add(conn, "policy.html", POLICY, ["sales"])
-        await _add(conn, "spec.md", SPEC, ["finance"])
+        await _add(db, conn, "policy.html", POLICY, ["sales"])
+        await _add(db, conn, "spec.md", SPEC, ["finance"])
 
     async def embedder(state):
         return EMBEDDER
@@ -843,9 +851,9 @@ async def test_each_passage_is_placed_in_the_section_the_sections_view_numbers(d
     from provisa.api import _meta_views
 
     async with db.acquire() as conn:
-        accounts = await _add(conn, "accounts.md", ACCOUNTS, ["*"])
+        accounts = await _add(db, conn, "accounts.md", ACCOUNTS, ["*"])
         repeated = await _add(
-            conn, "repeated.md", b"# A\n\nfirst\n\n# B\n\nsecond\n\n# A\n\nthird\n", ["*"]
+            db, conn, "repeated.md", b"# A\n\nfirst\n\n# B\n\nsecond\n\n# A\n\nthird\n", ["*"]
         )
         placed = await store.passage_sections(conn, [accounts, repeated])
         assert [placed[(accounts, o)] for o in range(5)] == [(accounts, o) for o in range(5)]
@@ -868,8 +876,8 @@ async def test_each_passage_is_placed_in_the_section_the_sections_view_numbers(d
 
 async def test_the_sections_nearest_a_section_are_those_the_cosine_says_but_itself(db):
     async with db.acquire() as conn:
-        await _add(conn, "accounts.md", ACCOUNTS, ["*"])
-        await _add(conn, "policy.html", POLICY, ["*"])
+        await _add(db, conn, "accounts.md", ACCOUNTS, ["*"])
+        await _add(db, conn, "policy.html", POLICY, ["*"])
         held = await caller_library(conn, None, EMBEDDER)
         sections = {r[0]: r[5] for r in await _sections(conn)}
         for seed in sorted(sections)[:3]:
@@ -889,7 +897,7 @@ def _keys(found: list[retrieve.Citation]) -> list[tuple[int, int]]:
 
 async def test_neighbours_fill_the_budget_after_the_question_s_passages_in_order(db):
     async with db.acquire() as conn:
-        accounts = await _add(conn, "accounts.md", ACCOUNTS, ["*"])
+        accounts = await _add(db, conn, "accounts.md", ACCOUNTS, ["*"])
         question = "When does a payment settle?"
         (hit,) = await _retrieve(conn, question, None, EMBEDDER, k=1)
         assert (hit.ordinal, hit.reached) == (3, retrieve.NEAREST_QUESTION)
@@ -925,7 +933,7 @@ async def test_neighbours_fill_the_budget_after_the_question_s_passages_in_order
 
 async def test_neighbours_never_displace_the_question_s_passages_nor_repeat_them(db):
     async with db.acquire() as conn:
-        await _add(conn, "accounts.md", ACCOUNTS, ["*"])
+        await _add(db, conn, "accounts.md", ACCOUNTS, ["*"])
         question = "payment currency"
         hits = await _retrieve(conn, question, None, EMBEDDER, k=2)
         # the two nearest the question sit side by side: each is the other's neighbour
@@ -947,8 +955,8 @@ async def test_neighbours_never_displace_the_question_s_passages_nor_repeat_them
 
 async def test_a_role_never_gets_a_neighbour_from_a_document_it_cannot_read(db):
     async with db.acquire() as conn:
-        accounts = await _add(conn, "accounts.md", ACCOUNTS, ["sales"])
-        settlement = await _add(conn, "settlement.md", SETTLEMENT, ["finance"])
+        accounts = await _add(db, conn, "accounts.md", ACCOUNTS, ["sales"])
+        settlement = await _add(db, conn, "settlement.md", SETTLEMENT, ["finance"])
         question = "When does a payment settle?"
 
         everyone = await _with_neighbours(conn, question, None, EMBEDDER, k=1, budget=20)
@@ -984,8 +992,8 @@ async def test_the_labels_reach_the_assistant_in_the_tool_result(db, monkeypatch
     from provisa.api.mcp import chat
 
     async with db.acquire() as conn:
-        await _add(conn, "accounts.md", ACCOUNTS, ["sales"])
-        await _add(conn, "settlement.md", SETTLEMENT, ["finance"])
+        await _add(db, conn, "accounts.md", ACCOUNTS, ["sales"])
+        await _add(db, conn, "settlement.md", SETTLEMENT, ["finance"])
     from provisa.api.mcp import tool_commands
     from tests.system_commands import grant_system_commands
 

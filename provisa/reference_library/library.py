@@ -252,33 +252,54 @@ class _Read:
     title: str | None
     sha256: str
     passages: list[store.StoredPassage]
+    #: How a PDF was read (REQ-2389, amended 2026-12-19); none of it for any other format.
+    reading: store.Reading = store.UNREAD
 
 
-async def read_content(content: Content) -> _Read:
-    """``content`` read into its title, digest and passages; nothing is written."""
-    return await _read(content)
+async def read_content(content: Content, model_db: Database) -> _Read:
+    """``content`` read into its title, digest and passages; nothing is written. ``model_db``:
+    the org's model database the caller holds, where a PDF's kept reading profile and the org's
+    model for reading PDFs are found (REQ-2389, amended 2026-12-19)."""
+    return await _read(content, model_db)
 
 
-async def _read(content: Content) -> _Read:
-    document = _readable(
-        lambda: extract.read(content.data, content.media_type, content.name, content.charset)
-    )
-    return _Read(
-        title=document.title,
-        sha256=hashlib.sha256(content.data).hexdigest(),
-        passages=[
-            store.StoredPassage(
-                p.ordinal,
-                p.section,
-                p.page,
-                p.text,
-                heading_path=store.PATH_SEPARATOR.join(p.path) or None,
-                parent_ordinal=p.parent,
-                continues=p.continues,
+async def _read(content: Content, model_db: Database) -> _Read:
+    from provisa.reference_library import structure_model
+
+    sha256 = hashlib.sha256(content.data).hexdigest()
+    reading = store.UNREAD
+    if content.media_type == extract.PDF:
+        # REQ-2389 (amended 2026-12-19): a PDF the rules find no structure in may be read by a
+        # profile from the org's model, kept for its content.
+        try:
+            document, reading = await structure_model.read_pdf(
+                content.data, content.name, sha256, model_db
             )
-            for p in cut(document)
-        ],
+        except (extract.UnreadableDocument, structure_model.ModelUnavailable) as exc:
+            raise LibraryRefused(str(exc)) from None
+    else:
+        document = _readable(
+            lambda: extract.read(content.data, content.media_type, content.name, content.charset)
+        )
+    return _Read(
+        title=document.title, sha256=sha256, passages=stored_passages(document), reading=reading
     )
+
+
+def stored_passages(document: extract.Document) -> list[store.StoredPassage]:
+    """``document`` cut into its passages, as the library holds them."""
+    return [
+        store.StoredPassage(
+            p.ordinal,
+            p.section,
+            p.page,
+            p.text,
+            heading_path=store.PATH_SEPARATOR.join(p.path) or None,
+            parent_ordinal=p.parent,
+            continues=p.continues,
+        )
+        for p in cut(document)
+    ]
 
 
 def name_title(name: str) -> str:
@@ -305,16 +326,19 @@ async def add(
     domains: Sequence[str],
     status: str,
     added_by: str | None,
+    model_db: Database,
     title: Any = None,
 ) -> int:
-    """Add a document; its id. ``domains`` are checked (:func:`check_domains`) by the caller."""
+    """Add a document; its id. ``domains`` are checked (:func:`check_domains`) by the caller.
+    ``model_db``: the org's model database ``conn`` is from, where a PDF is read
+    (:func:`read_content`)."""
     if status not in store.STATUSES:
         raise LibraryRefused(f"a document's status is proposed or kept, not {status!r}")
     if source_kind == store.URL:
         existing = await store.find_url(conn, content.name)
         if existing is not None:
             raise AlreadyInLibrary(existing, content.name)
-    read = await _read(content)
+    read = await _read(content, model_db)
     existing = await store.find_content(conn, read.sha256)
     if existing is not None:
         raise AlreadyInLibrary(existing, f"the content of {content.name!r}")
@@ -330,6 +354,7 @@ async def add(
             added_by=added_by,
             domains=domains,
             passages=read.passages,
+            reading=read.reading,
         )
 
 
@@ -417,7 +442,7 @@ async def index_pending(
         else:
             content = Content(pending, held.media_type, None, held.source)
         await report("indexing")
-        read = await _read(content)
+        read = await _read(content, pool)
         async with pool.acquire() as conn:
             other = await store.find_content(conn, read.sha256)
             if other is not None and other != document_id:
@@ -431,6 +456,7 @@ async def index_pending(
                     media_type=content.media_type,
                     content_sha256=read.sha256,
                     passages=read.passages,
+                    reading=read.reading,
                 )
             return await store.document(conn, document_id) if finished else None
     except (_IndexingEnded, DocumentNotFound):
@@ -478,7 +504,9 @@ async def _ready(conn: Connection, document_id: int) -> store.DocumentRow:
     return held
 
 
-async def refresh(conn: Connection, document_id: int, org_id: str | None) -> None:
+async def refresh(
+    conn: Connection, document_id: int, org_id: str | None, *, model_db: Database
+) -> None:
     """Fetch a URL document again and replace its content with what the URL serves now."""
     held = await _ready(conn, document_id)
     _not_a_member(held)
@@ -487,7 +515,7 @@ async def refresh(conn: Connection, document_id: int, org_id: str | None) -> Non
             f"document {document_id} was uploaded as a file: upload a new version of it instead"
         )
     content = await fetch(held.source, org_id)
-    await _replace(conn, held, content, await _read(content), source=None, refreshed=True)
+    await _replace(conn, held, content, await _read(content, model_db), source=None, refreshed=True)
 
 
 def _not_a_member(held: store.DocumentRow) -> None:
@@ -537,12 +565,46 @@ async def _replace(
             refreshed=refreshed,
             stamp=stamp,
             markdown=markdown,
+            reading=read.reading,
         )
         if current:
             await citations.keep_current(conn, current)
 
 
-async def new_version(conn: Connection, document_id: int, content: Content) -> None:
+async def correct_reading(
+    conn: Connection, document_id: int, profile: Any, by: str | None
+) -> store.Reading:
+    """REQ-2389 (amended 2026-12-19): a steward's correction of a PDF's reading profile, its
+    sections found again by it from the lines kept for it. Its content is unchanged, so its
+    citations that were current stay so. Refused naming why when the document is not a PDF the
+    rules found no structure in, or the profile is not one or does not fit it."""
+    from provisa.reference_library import citations, structure_model
+
+    held = await _ready(conn, document_id)
+    reading = await store.reading(conn, document_id)
+    assert reading is not None
+    try:
+        document, corrected = structure_model.correct(reading, profile, held.source, by)
+    except (extract.ProfileRefused, extract.UnreadableDocument) as exc:
+        raise LibraryRefused(str(exc)) from None
+    assert corrected.structure is not None and corrected.profile is not None
+    async with conn.transaction():
+        current = await citations.current_ids(conn, document_id)
+        await store.restructure(
+            conn,
+            document_id,
+            structure=corrected.structure,
+            profile=corrected.profile,
+            passages=stored_passages(document),
+        )
+        if current:
+            await citations.keep_current(conn, current)
+    return corrected
+
+
+async def new_version(
+    conn: Connection, document_id: int, content: Content, *, model_db: Database
+) -> None:
     """Replace a file document's content with an uploaded file, which names it from now on."""
     held = await _ready(conn, document_id)
     _not_a_member(held)
@@ -554,14 +616,14 @@ async def new_version(conn: Connection, document_id: int, content: Content) -> N
         raise LibraryRefused(
             f"document {document_id} was written in Provisa: edit its Markdown instead"
         )
-    read = await _read(content)
+    read = await _read(content, model_db)
     other = await store.find_content(conn, read.sha256)
     if other is not None and other != document_id:
         raise AlreadyInLibrary(other, f"the content of {content.name!r}")
     await _replace(conn, held, content, read, source=content.name, refreshed=False)
 
 
-async def rewrite(conn: Connection, document_id: int, text: Any) -> None:
+async def rewrite(conn: Connection, document_id: int, text: Any, *, model_db: Database) -> None:
     """REQ-2185 (amended 2026-12-18): a document written in Provisa saved again with its edited
     Markdown, read and indexed as its ``<title>.md`` file is. An uploaded or fetched document is
     not edited in place; a folder's Markdown file is edited on its mount (amended 2026-12-19,
@@ -570,7 +632,7 @@ async def rewrite(conn: Connection, document_id: int, text: Any) -> None:
     if not held.authored:
         raise _not_written_here(document_id)
     content = written_content(held.title, text)
-    read = await _read(content)
+    read = await _read(content, model_db)
     other = await store.find_content(conn, read.sha256)
     if other is not None and other != document_id:
         raise AlreadyInLibrary(other, f"the content of {content.name!r}")
@@ -605,13 +667,15 @@ class MountEdit:
     read: _Read
 
 
-async def prepare_mount_edit(conn: Connection, document_id: int, text: Any) -> MountEdit:
+async def prepare_mount_edit(
+    conn: Connection, document_id: int, text: Any, *, model_db: Database
+) -> MountEdit:
     """REQ-2185 (amended 2026-12-19): the edited Markdown of a mount's file, read and checked
     before anything is written: it is text, it reads, and no other document holds it."""
     held = await _ready(conn, document_id)
     path = require_mount_markdown(held)
     content = Content(_markdown(text).encode("utf-8"), extract.MARKDOWN, None, path)
-    read = await _read(content)
+    read = await _read(content, model_db)
     other = await store.find_content(conn, read.sha256)
     if other is not None and other != document_id:
         raise AlreadyInLibrary(other, f"the content of {path!r}")

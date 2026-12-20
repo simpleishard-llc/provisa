@@ -22,7 +22,8 @@
     "ai_models": {
       "vector_model_fields_required": "каждая запись vector_models требует id, provider и dimensions",
       "embedding_library_missing": "Модель эмбеддингов {{model}} использует провайдер {{provider}}, которому нужен дополнительный пакет {{extra}} (модуль {{module}} не установлен): pip install 'provisa[{{extra}}]'.",
-      "vector_model_batch_invalid": "Векторная модель {{model}}: {{field}} должно быть целым числом больше нуля"
+      "vector_model_batch_invalid": "Векторная модель {{model}}: {{field}} должно быть целым числом больше нуля",
+      "library_setting_invalid": "library.pdf_structure_by_model принимает значение true или false"
     },
     "ai": {
       "key_required": "У {{vendor}} нет ключа. Задайте его в разделе Администрирование, Модели ИИ.",
