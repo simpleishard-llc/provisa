@@ -42,6 +42,7 @@ AI_ROLES = (
     "table_selection",
     "mcp_chat",
     "glossary_term_finding",
+    "library_pdf_structure",
 )
 
 
