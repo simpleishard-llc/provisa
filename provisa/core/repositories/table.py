@@ -1735,7 +1735,14 @@ async def record_granted_roles(  # REQ-2281
     conn: "Connection", table_id: int, role_ids: list[str]
 ) -> None:
     """Record ``role_ids`` as the roles entity view ``table_id`` was granted at this sync: derived
-    by the sync, not authored, so no change is named for it."""
+    by the sync, not authored, so no change is named for it. The save passes the consequences gate
+    (REQ-1969) as every save of a table does; it neither deletes the view nor drops a column."""
+    assessment = await assess(conn, Change(ObjectRef("table", table_id)))
+    if not assessment.passes(None):
+        raise RuntimeError(
+            f"entity view {table_id}: the consequences gate did not pass recording its granted "
+            f"roles ({assessment.verdict.value})"
+        )
     await conn.execute_core(
         update(registered_tables)
         .where(registered_tables.c.id == table_id)
