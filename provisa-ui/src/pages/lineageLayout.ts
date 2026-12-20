@@ -33,3 +33,7 @@ export const LINEAGE_CONTROLS_PANEL_STYLE: CSSProperties = {
   flexBasis: 0,
   minWidth: LINEAGE_CONTROLS_MIN_WIDTH,
 };
+
+// The role picker's pill area holds at most three lines of its size-xs pills (18px each, 6px apart:
+// 3 x 18 + 2 x 6, measured in the 1280 and 1900 renders) and scrolls inside beyond that.
+export const LINEAGE_ROLE_PILLS_MAX_HEIGHT = "66px";
