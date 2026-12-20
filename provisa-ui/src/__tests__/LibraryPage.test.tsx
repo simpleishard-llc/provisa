@@ -664,6 +664,35 @@ describe("LibraryPage", () => {
     await waitFor(() => expect(screen.queryByTestId("reflib-row-2")).toBeNull());
   });
 
+  // REQ-2277 (amended 2026-12-20): the status strip counts the kept and the proposed documents.
+  it("counts all documents, the kept and the proposed", async () => {
+    render(<LibraryPage />);
+    const strip = await screen.findByTestId("reflib-counts");
+    await waitFor(() =>
+      expect(within(strip).getByTestId("reflib-counts-total")).toHaveTextContent("All2"),
+    );
+    expect(within(strip).getByTestId("reflib-counts-kept")).toHaveTextContent("Kept1");
+    expect(within(strip).getByTestId("reflib-counts-proposed")).toHaveTextContent("Proposed1");
+  });
+
+  it("lists only the proposed documents once its chip is clicked, and all again on All", async () => {
+    render(<LibraryPage />);
+    await screen.findByTestId("reflib-row-3");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Proposed/ }));
+    await waitFor(() => expect(screen.queryByTestId("reflib-row-3")).toBeNull());
+    expect(screen.getByTestId("reflib-row-2")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: /All/ }));
+    expect(await screen.findByTestId("reflib-row-3")).toBeInTheDocument();
+  });
+
+  it("opens narrowed to the status a link names, and opens no document it hides", async () => {
+    render(<LibraryPage />, { initialEntries: ["/context/documents?status=kept&document=2"] });
+    await screen.findByTestId("reflib-row-3");
+    expect(screen.queryByTestId("reflib-row-2")).toBeNull();
+    expect(screen.getByRole("checkbox", { name: /Kept/ })).toBeChecked();
+    expect(screen.queryByTestId("reflib-detail-2")).toBeNull();
+  });
+
   it("offers eCFR's XML as a file it reads, as it reads an eCFR URL", async () => {
     render(<LibraryPage />);
     fireEvent.click(await screen.findByTestId("reflib-add"));
