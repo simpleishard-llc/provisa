@@ -29065,3 +29065,15 @@ Maintainer 2026-12-19. Provisa cloud bills through the maintainer's main Stripe 
 **Code:** —
 
 **Tests:** —
+
+## 10. UI & Admin Surfaces
+
+### REQ-2425 · Graph Explorer {#REQ-2425}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-20 (relates to [REQ-779](#REQ-779), [REQ-1386](#REQ-1386)). PINS: FAVORITES FROM ANY AUTHORING SURFACE. Every authoring surface (SQL Explorer, GraphQL, Cypher and the Graph Explorer, SPARQL, the other query explorers, and the pages of views, metrics and reports a user may read) has one shared pin control that saves the current item as a favorite: a query with its language and a label, or a reference to a view, metric or report. Pins are kept per user on the server, not in the browser, so they follow the user across machines and browsers. The upper-right user menu lists My pins, grouped by kind; opening one returns to its surface with the query loaded, or opens the view or report and runs it as the user under the usual role and domain rules. A pin never grants access: an item the user can no longer read shows as unavailable. Pins can be renamed and removed. The Graph Explorer Favorites ([REQ-779](#REQ-779), kept in localStorage) become pins of the same kind, shown in that panel from the server list. Admin reports stay readable only by those who may read the ops domain. A personal dashboard of pins (tiles on a grid) is a later step, not part of this requirement.
+
+**Code:** —
+
+**Tests:** —
