@@ -87,6 +87,7 @@ vi.mock("../components/lineage/LineageDag", () => ({
 }));
 
 import { LineagePage } from "../pages/LineagePage";
+import { LINEAGE_DEMO_SQL } from "../tour/tourSteps";
 import { LINEAGE_ROLE_PILLS_MAX_HEIGHT } from "../pages/lineageLayout";
 
 // The page is mounted at its own route: its title reads the page help from it (REQ-2277 rule 8).
@@ -193,6 +194,27 @@ describe("LineagePage — REQ-1160/1161", () => {
     fireEvent.click(screen.getByTestId("stub-open-modal"));
     // REQ-1627: the modal hosts a second view of the same graph.
     await waitFor(() => expect(screen.getAllByTestId("lineage-dag-stub")).toHaveLength(2));
+  });
+
+  // REQ-1161 (amended 2026-12-20): the page opens with a statement that traces in the default demo.
+  it("opens with the product tour's traced statement, which the build sends", async () => {
+    render(<LineagePage />, { initialEntries: LINEAGE });
+    fireEvent.click(screen.getByTestId("lineage-build"));
+    await waitFor(() => expect(fetchLineageGraph).toHaveBeenCalled());
+    expect(fetchLineageGraph.mock.calls[0][0]).toBe(LINEAGE_DEMO_SQL);
+    expect(LINEAGE_DEMO_SQL).toContain('"pet_store"."inquiries"');
+  });
+
+  // REQ-1161 (amended 2026-12-20): a refused statement shows why and no graph -- never an empty box.
+  it("shows the refusal and no graph when Statement Lineage refuses the statement", async () => {
+    const refusal =
+      "Statement Lineage cannot trace this statement: the model holds no relation orders";
+    fetchLineageGraph.mockRejectedValueOnce(new Error(refusal));
+    render(<LineagePage />, { initialEntries: LINEAGE });
+    fireEvent.click(screen.getByTestId("lineage-build"));
+    expect(await screen.findByTestId("lineage-error")).toHaveTextContent(refusal);
+    expect(screen.queryByTestId("lineage-dag-stub")).toBeNull();
+    expect(screen.queryByTestId("lineage-empty")).toBeNull();
   });
 
   it("auto-builds from a ?sql= deep link (the show-lineage entry point)", async () => {

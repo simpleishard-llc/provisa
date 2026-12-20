@@ -51,6 +51,7 @@ vi.mock("../../../tables/ColumnGlossaryHover", () => ({
 }));
 
 import { OffersTab } from "../OffersTab";
+import type { LifecycleStatus } from "../../../../types/lifecycle";
 
 const offer = (over: Partial<Offer>): Offer => ({
   id: 1,
@@ -114,13 +115,14 @@ const handlers = () => ({
   onBid: vi.fn(),
 });
 
-function tab(owner: boolean, canEdit = owner) {
+function tab(owner: boolean, canEdit = owner, status: LifecycleStatus = "live") {
   const h = handlers();
   render(
     <OffersTab
       productId="c360"
       owner={owner}
       canEdit={canEdit}
+      status={status}
       datasets={[{ id: 7, name: "sales.customers" }]}
       views={[]}
       {...h}
@@ -350,6 +352,34 @@ describe("a product's offers", () => {
     tab(false);
     await screen.findByTestId("data-product-offers-empty");
     expect(screen.queryByTestId("add-offer-open-button")).toBeNull();
+  });
+
+  // REQ-2180 (amended 2026-12-20, OFFERS ONLY ON A LIVE PRODUCT): no Add on a product that is not
+  // live; one line says why, and offers already made stay listed.
+  it.each([
+    ["draft", "Publish this product to make an offer."],
+    ["deprecated", "A deprecated product takes no new offers."],
+    ["retired", "A retired product takes no new offers."],
+  ] as const)("offer no Add on a %s product, and say why", async (status, why) => {
+    api.offers.mockResolvedValue([]);
+    tab(true, true, status);
+    expect(await screen.findByTestId("add-offer-not-live")).toHaveTextContent(why);
+    expect(screen.queryByTestId("add-offer-open-button")).toBeNull();
+  });
+
+  it("keep a deprecated product's offers listed with no Add", async () => {
+    api.offers.mockResolvedValue([offer({})]);
+    tab(true, true, "deprecated");
+    expect(await screen.findByTestId("offer-card-1")).toBeInTheDocument();
+    expect(screen.getByTestId("add-offer-not-live")).toBeInTheDocument();
+    expect(screen.queryByTestId("add-offer-open-button")).toBeNull();
+  });
+
+  it("say nothing of publishing to a reader who may not edit", async () => {
+    api.offers.mockResolvedValue([]);
+    tab(false, false, "draft");
+    await screen.findByTestId("data-product-offers-empty");
+    expect(screen.queryByTestId("add-offer-not-live")).toBeNull();
   });
 });
 

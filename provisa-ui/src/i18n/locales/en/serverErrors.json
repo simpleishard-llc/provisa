@@ -944,7 +944,10 @@
       },
       "owner_not_eligible": "{{owner}} holds no role with the data_product_owner capability, so cannot be named an owner of data product {{data_product}}. Grant them such a role first.",
       "owner_role_not_eligible": "Role {{role}} does not hold the data_product_owner capability, so cannot be named an owner of data product {{data_product}}. Give the role that capability first.",
-      "owners_change_refused": "Only an org admin or a current owner of data product {{data_product}} may change its owners."
+      "owners_change_refused": "Only an org admin or a current owner of data product {{data_product}} may change its owners.",
+      "offer": {
+        "product_not_live": "An offer is made only on a live data product; {{data_product}} is {{status}}."
+      }
     },
     "erd": {
       "database_unavailable": "The ERD layouts cannot be read: the database is unavailable",

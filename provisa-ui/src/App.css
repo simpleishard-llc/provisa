@@ -868,6 +868,12 @@ main {
   width: 1px;
   background: var(--border);
 }
+/* The SQL modeling dialog's schema tree: its collapse tab (z-index 30) is positioned at the tree's edge
+ * over the editor, so the splitter is positioned above it to keep its grip at the divider's middle (REQ-2277). */
+.schema-sidebar .split-pane__handle--vertical {
+  position: relative;
+  z-index: 31;
+}
 .split-pane__handle:focus-visible > div,
 .split-pane__handle:hover > div {
   width: 3px;
@@ -1702,33 +1708,20 @@ main {
   border-radius: 4px;
   font-size: 0.875rem;
 }
+/* The magnifier is the input's own left section (FilterInput), centred on the box. In a column (a
+ * Stack in a stretched grid cell) flex: 1 grows the block axis; max-height keeps the wrapper to the
+ * box's height there, so nothing below it is pushed down. */
 .search-wrap {
   position: relative;
   display: flex;
   flex: 1;
   min-width: 12rem;
+  max-height: max-content;
 }
 /* The Mantine input root is the wrapper's only flex child; without this it sizes to its content. */
 .search-wrap > * {
   flex: 1;
   min-width: 0;
-}
-.search-wrap::before {
-  content: "";
-  position: absolute;
-  inset-inline-start: 0.55rem;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 14px;
-  height: 14px;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23888' stroke-width='1.5'%3E%3Ccircle cx='6.5' cy='6.5' r='4'/%3E%3Cline x1='10' y1='10' x2='14' y2='14'/%3E%3C/svg%3E")
-    no-repeat center;
-  pointer-events: none;
-}
-.search-wrap .approvals-search {
-  flex: 1;
-  max-width: none;
-  padding-inline-start: 1.9rem;
 }
 .approvals-count {
   color: var(--text-muted);
