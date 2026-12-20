@@ -17,8 +17,8 @@
 
 import { useMemo, useState } from "react";
 import { PanelBody } from "../../components/list/PanelBody";
+import { SqlExplorerButton } from "../../components/SqlExplorerButton";
 import { usePanelDirty } from "../../components/list/panelLeave";
-import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Alert, Button, SegmentedControl, Text, Textarea, TextInput } from "@mantine/core";
 import { Select } from "../../components/Select";
@@ -63,7 +63,6 @@ export function ViewDefinitionForm({
   onCancel,
 }: ViewDefinitionFormProps) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const { metrics } = useMetrics();
 
   // A metric view opens in Metrics mode prefilled; a free-hand view opens in SQL mode.
@@ -183,18 +182,15 @@ export function ViewDefinitionForm({
             onCancel={onCancel}
             cancelProps={{ "data-testid": "view-definition-cancel" }}
             action={
-              <Button
+              <SqlExplorerButton
+                sql={editing ? editing.viewSql : null}
+                viewTable={editing ?? undefined}
                 data-testid="view-definition-open-sql"
-                onClick={() =>
-                  editing
-                    ? navigate("/sql", { state: { sql: editing.viewSql, viewTable: editing } })
-                    : navigate("/sql")
-                }
               >
                 {editing
                   ? t("viewDefinitionForm.editInSqlEditor")
                   : t("viewDefinitionForm.openSqlEditor")}
-              </Button>
+              </SqlExplorerButton>
             }
           />
         </FormLayout>
