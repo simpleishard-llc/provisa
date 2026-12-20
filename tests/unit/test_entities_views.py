@@ -439,3 +439,123 @@ def test_an_entity_view_has_no_scheduler_of_its_own():
     import importlib.util
 
     assert importlib.util.find_spec("provisa.entities.schedule") is None
+
+
+class _NoConn:
+    async def __aenter__(self):
+        return SimpleNamespace()
+
+    async def __aexit__(self, *exc):
+        return None
+
+
+class _ModelDb:
+    def acquire(self):
+        return _NoConn()
+
+
+class _Stored:
+    async def exists(self, view) -> bool:
+        return True
+
+
+def _refresh_state(monkeypatch, *mvs: MVDefinition) -> SimpleNamespace:
+    """A runtime holding entity party's view builds ``mvs``, its plan grounding domain crm."""
+    from provisa.entities import plans
+
+    async def load_plans(conn, node):
+        return [SimpleNamespace(entity=SimpleNamespace(name="party"), domains={"crm"})]
+
+    monkeypatch.setattr(plans, "load_plans", load_plans)
+    monkeypatch.setattr(views, "entity_store", lambda state, reason: _Stored())
+    registry = MVRegistry()
+    for mv in mvs:
+        registry.register(mv)
+    return SimpleNamespace(
+        model_db=_ModelDb(), tenant_db=None, mv_registry=registry, federation_engine=None
+    )
+
+
+def _hub_mv() -> MVDefinition:
+    view = served.hub_table("party")
+    return _view_mv(view, "SELECT 1")
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_whose_view_the_machinery_did_not_build_is_never_answered_as_built(
+    monkeypatch,
+):
+    """REQ-2281: a steward's refresh answers for its views' builds. A refresh of the machinery
+    that returns with nothing built (its claim not won, say) is not an entity built: the refresh
+    fails by the entity's name rather than answer with the build before it."""
+    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.entities.runner import EntityRefreshFailed
+
+    async def built_nothing(engine, mv, registry, **kw):
+        return None
+
+    async def no_holder(state, mv):
+        return None
+
+    monkeypatch.setattr("provisa.mv.refresh.refresh_mv", built_nothing)
+    monkeypatch.setattr(views, "_claim_holder", no_holder, raising=False)
+    state = _refresh_state(monkeypatch, _hub_mv())
+    token = set_current_org("org-refresh-unbuilt")
+    try:
+        with pytest.raises(EntityRefreshFailed, match="party"):
+            await views.refresh(state, {"party"}, edges=False)
+    finally:
+        reset_current_org(token)
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_whose_view_another_refresh_is_building_waits_and_builds_it(monkeypatch):
+    """REQ-2281: while another refresh holds the view's claim, a steward's refresh waits for it to
+    end and then builds the view itself: what the steward changed (an exclusion) is no input
+    signal, so the build under way may not have seen it."""
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    built: list[tuple[str, str]] = []
+    calls: list[str] = []
+    holders = ["another-worker", "another-worker", None]
+
+    async def build(state, kind, key):
+        built.append((kind, key))
+
+    async def refresh_mv(engine, mv, registry, **kw):
+        calls.append(mv.id)
+        if holders[0] is None:
+            # The claim is free: the machinery builds the view (``refresh.refresh_mv``).
+            await views.build(state, *mv.entity_view)
+
+    async def claim_holder(state, mv):
+        return holders.pop(0)
+
+    monkeypatch.setattr(views, "CLAIM_POLL_S", 0.0, raising=False)
+    monkeypatch.setattr("provisa.mv.refresh.refresh_mv", refresh_mv)
+    monkeypatch.setattr(views, "_claim_holder", claim_holder, raising=False)
+    monkeypatch.setattr(views, "_build", lambda *a: build(*a[:3]))
+    state = _refresh_state(monkeypatch, _hub_mv())
+    token = set_current_org("org-refresh-waits")
+    try:
+        await views.refresh(state, {"party"}, edges=False)
+    finally:
+        reset_current_org(token)
+    assert built == [(served.HUB, "party")]
+    assert len(calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_of_an_entity_whose_hub_is_not_registered_fails_by_its_name(monkeypatch):
+    """REQ-2281: an entity asked for whose hub view no registration holds is not refreshed, and
+    the refresh says so rather than answer with nothing built."""
+    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.entities.runner import EntityRefreshFailed
+
+    state = _refresh_state(monkeypatch)
+    token = set_current_org("org-refresh-unregistered")
+    try:
+        with pytest.raises(EntityRefreshFailed, match="party"):
+            await views.refresh(state, {"party"}, edges=False)
+    finally:
+        reset_current_org(token)
