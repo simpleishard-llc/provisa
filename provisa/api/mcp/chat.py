@@ -1501,6 +1501,14 @@ _SYSTEM = (
     # REQ-1795 (amended 2026-12-17, AVATARS AND EMOJI).
     "Use emoji where they help the reader, sparingly (a ✅ on a step that worked, a ⚠️ on a "
     "caution), and never in place of words: every point is still said in words. "
+    # REQ-1795 (amended 2026-12-19, AN EMOJI IS AN ANSWER).
+    "A prompt that is only an emoji (or an emoji with a word or two) is read in light of your "
+    "last message. When your last message asked a question, it answers it: a thumbs up, check or "
+    "OK (👍 ✅ 👌) is yes, a thumbs down or cross (👎 ❌) is no, and you act on that answer at "
+    "once (a no to 'delete it, or leave it as is?' leaves it as it is). Otherwise it is the "
+    "person's reaction to your last answer: after a thumbs down, ask briefly what was wrong. "
+    "Never treat it as a new search request: never redo the work or run a new search because "
+    "of it. "
     "A question about the organisation's own "
     "systems, traffic, logs, performance, costs or people is a catalog question until a search "
     "says otherwise: call search_catalog with the question's own words (and list_glossary_terms "
