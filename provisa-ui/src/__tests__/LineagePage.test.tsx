@@ -13,6 +13,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "../test-utils/render";
 import type { LineageGraphData } from "../api/lineage";
+import { readCollapsibleStates } from "../components/collapsible/collapsibleState";
 
 const graph: LineageGraphData = {
   nodes: [
@@ -197,6 +198,25 @@ describe("LineagePage — REQ-1160/1161", () => {
     render(<LineagePage />, { initialEntries: ["/lineage?sql=SELECT%20a%20FROM%20t"] });
     await waitFor(() => expect(fetchLineageGraph).toHaveBeenCalledWith("SELECT a FROM t"));
     expect(await screen.findByTestId("lineage-dag-stub")).toBeInTheDocument();
+  });
+
+  // REQ-2277 (maintainer 2026-12-20): the intro is an expandable panel, closed until opened, and it
+  // opens again as this viewer left it.
+  it("folds the intro into a collapsible panel, closed by default and remembered when opened", () => {
+    localStorage.clear();
+    const { unmount } = render(<LineagePage />, { initialEntries: LINEAGE });
+    const toggle = screen.getByTestId("lineage-intro-toggle");
+    expect(toggle).toHaveTextContent("How lineage works");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("lineage-intro")).toHaveAttribute("data-collapsible-id", "lineage.intro");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(/maps each result column back/)).toBeInTheDocument();
+    expect(readCollapsibleStates()["lineage.intro"]).toEqual({ intro: true });
+    unmount();
+    render(<LineagePage />, { initialEntries: LINEAGE });
+    expect(screen.getByTestId("lineage-intro-toggle")).toHaveAttribute("aria-expanded", "true");
+    localStorage.clear();
   });
 
   it("auto-loads the federation graph focused from a ?focus= deep link", async () => {

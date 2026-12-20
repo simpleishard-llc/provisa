@@ -12,7 +12,6 @@
     "definitionLabel": "Définition",
     "calculationMethodLabel": "Méthode de calcul",
     "calculationMethodPlaceholder": "Comment la valeur est calculée, en termes métier",
-    "measuredByLabel": "Mesuré par",
     "domainsLabel": "Domaines",
     "domainsHint": "Un concept n’a pas de colonnes dont dériver ses domaines : nommez-les ici. Quiconque atteint l’un d’eux peut lire et gérer le terme.",
     "rename": "Renommer",
@@ -191,6 +190,8 @@
     "groundingValue_grounded": "Ancré",
     "groundingValue_grounded_pending": "Ancré · via un brouillon",
     "groundingValue_not_grounded": "Non ancré",
+    "groundingThroughMetrics_one": "Par la métrique {{metrics}}",
+    "groundingThroughMetrics_other": "Par les métriques {{metrics}}",
     "pendingOn": "Approuver {{terms}} l'ancre.",
     "filterStatus": "Statut",
     "filterStatusHint": "Afficher uniquement ces statuts",
@@ -309,6 +310,7 @@
     "groundingReachColumns_many": "Ancré : atteint les données dans {{count}} de colonnes",
     "groundingReachTables_many": "Ancré : atteint les données dans {{count}} de tables",
     "piiOnTip_many": "PII : activé. Marque {{count}} de colonnes. Désactivez pour retirer la marque du terme.",
-    "definedTitle": "Défini dans"
+    "definedTitle": "Défini dans",
+    "measuredByLabel": "Mesuré par"
   }
 }

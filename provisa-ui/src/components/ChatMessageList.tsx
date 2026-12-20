@@ -14,8 +14,8 @@
 //
 // REQ-1795 (amended 2026-12-19, POLLY ROWS AND HEAD): a message with no text and nothing attached
 // (a step that only ran tools) draws no row, except the live last one while Polly answers, which
-// shows her working mark. Consecutive rows by one author show the avatar once, on the first; the
-// rest keep its room so the text column holds.
+// shows her working mark (ChatWorkingMark, animated: amended 2026-12-19). Consecutive rows by one
+// author show the avatar once, on the first; the rest keep its room so the text column holds.
 
 import { ActionIcon, Box, CopyButton, Group } from "@mantine/core";
 import { Check, Copy } from "lucide-react";
@@ -26,6 +26,7 @@ import { ChatArtifact } from "./ChatArtifact";
 import { CHAT_AVATAR_SIZE, ChatAvatar } from "./ChatAvatar";
 import type { ChatAuthor } from "./chatAuthor";
 import { MarkdownLink } from "./DocsLink";
+import { ChatWorkingMark } from "./ChatWorkingMark";
 import { Tip } from "./Tip";
 import { WRAP } from "./chatWrap";
 
@@ -72,9 +73,13 @@ export function ChatMessageList({ messages, busy, me }: Props) {
           fontSize: "var(--mantine-font-size-xs)",
         }}
       >
-        <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
-          {m.text || (live && !m.artifacts?.length ? "…" : "")}
-        </ReactMarkdown>
+        {m.text ? (
+          <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
+            {m.text}
+          </ReactMarkdown>
+        ) : (
+          live && !m.artifacts?.length && <ChatWorkingMark />
+        )}
         {m.artifacts?.map((a, j) => (
           <ChatArtifact key={j} artifact={a} />
         ))}

@@ -444,6 +444,22 @@ variable "askamerica_api_key" {
   sensitive   = true
 }
 
+variable "encryption_key" {
+  # REQ-918 (amended 2026-12-20, ONE DEPLOYMENT KEY OUTSIDE THE VMS): the deployment's master
+  # encryption key, stored in Secret Manager (secrets.tf) and read by every VM of every release
+  # slot at boot as PROVISA_ENCRYPTION_KEY. Set at apply time (TF_VAR_encryption_key), never in a
+  # committed file: for cloud-dev it is the key the control plane's recorded fingerprint names
+  # (docs/ops/release-deploy.md, "The deployment's encryption key").
+  description = "The deployment's master encryption key: 32 bytes, base64 (PROVISA_ENCRYPTION_KEY)."
+  type        = string
+  sensitive   = true
+  validation {
+    # 32 bytes in standard base64 is 43 characters and one "=" (generate_master_key_b64).
+    condition     = can(regex("^[A-Za-z0-9+/]{43}=$", var.encryption_key))
+    error_message = "encryption_key must be a 32-byte key in standard base64 (44 characters ending in \"=\")."
+  }
+}
+
 variable "mail_from_address" {
   description = "Sender for outbound invite mail."
   type        = string
