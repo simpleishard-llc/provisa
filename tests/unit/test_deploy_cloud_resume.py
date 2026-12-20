@@ -879,3 +879,81 @@ def test_a_describe_that_fails_otherwise_ends_the_deploy_by_name(tmp_path):
     assert done.returncode == 1
     assert "cannot tell whether the sandbox VM s exists" in done.stderr
     assert done.stdout.strip() == ""
+
+
+# ---- a release resumed at configured ----
+
+_RELEASE_STAND_INS = (
+    "wait_for_startup",
+    "preflight_plugin",
+    "push_engine_env",
+    "push_commerce_env",
+    "push_cp_compose",
+    "open_private_site",
+    "close_private_site",
+    "verify",
+    "verify_api",
+    "verify_engine",
+    "verify_org_base",
+    "verify_commerce",
+    "verify_sandbox_demos",
+    "push_site_env",
+    "verify_site_env",
+    "check_plugin_mount",
+)
+
+
+def test_a_release_resumed_at_configured_mounts_the_plugin_before_it_verifies_commerce(tmp_path):
+    """The 519 pair stopped at verify_commerce with PHASE=configured and its site values already
+    right: its copied plugin was dropped by release_site_env's recreate. The resume configures
+    nothing again, mounts the plugin, recreates the coordinator once and proves the mount, all
+    before verify_commerce."""
+    log = tmp_path / "log"
+    log.write_text("")
+    stand_ins = [f'{name}() {{ echo "{name} $NODE" >> "$LOG"; }}' for name in _RELEASE_STAND_INS]
+    script = "\n".join(
+        [
+            "set -Eeuo pipefail",
+            *stand_ins,
+            'push_plugin_mount() { echo "push_plugin_mount $NODE" >> "$LOG"; PLUGIN_MOUNT_CHANGED=1; }',
+            'ssh_node() { echo "ssh $NODE $1" >> "$LOG"; }',
+            "slot_address() { echo 10.128.0.9; }",
+            _function("slot_coordinator_address"),
+            _assignment("RELEASE_KEYS"),
+            _assignment("RELEASE_PHASES"),
+            f'RELEASE_DIR="{tmp_path}" RELEASE_STATE="{tmp_path}/state"',
+            "TAG=v0.1.0-alpha.519 SLOT=v0-1-0-alpha-519 OLD_SLOT=base CTL_COPY='' OBJ_COPY='' "
+            "HAS_SANDBOX=1 PHASE=configured CUTOVER_AT=''",
+            "NODE=coord SANDBOX_NODE=sandbox SITE_CONNECT=''",
+            _function("phase_index"),
+            _function("phase_reached"),
+            _function("release_set"),
+            _function("release_configure"),
+            _function("release_site_env"),
+            _function("release_verify"),
+            "release_configure",
+            "release_site_env",
+            "release_verify",
+        ]
+    )
+    done = subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={"PATH": "/usr/bin:/bin", "LOG": str(log)},
+    )
+    assert done.returncode == 0, done.stderr
+    calls = log.read_text().splitlines()
+    # Nothing of the configure step runs again.
+    for step in ("wait_for_startup", "preflight_plugin", "push_cp_compose", "push_engine_env"):
+        assert not any(c.startswith(step) for c in calls), (step, calls)
+    restarts = [c for c in calls if "systemctl restart provisa" in c]
+    assert restarts == ["ssh coord sudo systemctl restart provisa"], calls
+    assert (
+        calls.index("push_plugin_mount coord")
+        < calls.index(restarts[0])
+        < calls.index("check_plugin_mount coord")
+        < calls.index("verify_commerce coord")
+    ), calls
+    assert "PHASE=verified" in (tmp_path / "state").read_text()

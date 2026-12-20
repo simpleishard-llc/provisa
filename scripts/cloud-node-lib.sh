@@ -349,21 +349,102 @@ preflight_plugin() {
   esac
 }
 
-# Distributions that are not part of this source tree but that the deployed node runs on top of it.
-# provisa.core.commerce is the ONE seam they bind to (REQ-1473) and every hook there no-ops when the
-# import fails, so a checkout without them deploys a node that runs — it just has no billing. The
-# hook is sourced rather than executed: it patches the same containers through ssh_node/scp_node and
-# has no business re-deriving the node, the zone or the container list.
-push_plugins() {
-  local hook="$COMMERCIAL_DIR/deploy-plugin.sh"
-  if [ ! -f "$hook" ]; then
+# The private plugin on a release slot (REQ-1473: provisa.core.commerce is the one seam it binds
+# to, and every hook there no-ops when the import fails). A release slot runs its image's own code
+# and no overlay, so the plugin is a host tree of its own, mounted at /app/provisa_commercial by an
+# extension compose the launcher reads (scripts/provisa: extensions/*/docker-compose.*.yml). Copied
+# into the containers, as it was, it was gone at the next recreate: 519 stopped at verify_commerce
+# after release_site_env's. A later source deploy's overlay mounts its own tree at the same target
+# and wins it: compose merges a service's volumes by target, the later file's kept, and overlay/
+# sorts after commercial/.
+PLUGIN_HOST_DIR="/root/.provisa/commercial"
+PLUGIN_EXT="/root/.provisa/extensions/commercial/docker-compose.commercial.yml"
+
+# One digest of the checkout's plugin tree, compiled files aside: the node records it beside the
+# tree it unpacked (push_plugin_mount).
+plugin_tree_digest() {
+  python3 - "$COMMERCIAL_DIR/provisa_commercial" <<'PY'
+import hashlib
+import os
+import sys
+
+root = sys.argv[1]
+paths = []
+for here, dirs, files in os.walk(root):
+    dirs[:] = [d for d in dirs if d != "__pycache__"]
+    paths += [os.path.join(here, f) for f in files if not f.endswith(".pyc")]
+digest = hashlib.sha256()
+for path in sorted(paths):
+    digest.update(os.path.relpath(path, root).encode() + b"\0")
+    with open(path, "rb") as fh:
+        digest.update(fh.read())
+    digest.update(b"\0")
+print(digest.hexdigest())
+PY
+}
+
+# Writes $STAGE/docker-compose.commercial.yml: the plugin's mount on each service this node runs
+# (node_containers, compose-<service>-1), the ones the plugin was copied into. A service the node's
+# compose lacks is never named: an extension that names one stops the stack.
+render_plugin_mount() {
+  local c
+  {
+    echo "# Installed by scripts/deploy-cloud.sh: the private plugin, on the host disk, so that a"
+    echo "# container recreate does not drop it."
+    echo "services:"
+    for c in $(node_containers); do
+      c="${c#compose-}"
+      printf '  %s:\n    volumes:\n      - %s/provisa_commercial:/app/provisa_commercial\n' \
+        "${c%-1}" "$PLUGIN_HOST_DIR"
+    done
+  } > "$STAGE/docker-compose.commercial.yml"
+}
+
+# The checkout's plugin tree and its mount on $NODE, each replaced whole when it is not what the
+# node has; PLUGIN_MOUNT_CHANGED says whether it was, for the caller to recreate the stack that
+# mounts it. Nothing for a checkout without the plugin: preflight_plugin has refused that on a node
+# that runs one.
+# shellcheck disable=SC2034  # read by the scripts that source this library
+PLUGIN_MOUNT_CHANGED=""
+push_plugin_mount() {
+  PLUGIN_MOUNT_CHANGED=""
+  if [ ! -f "$COMMERCIAL_DIR/deploy-plugin.sh" ]; then
     echo "== no private plugins at $COMMERCIAL_DIR; the node deploys without them"
     return 0
   fi
-  # shellcheck source=/dev/null
-  . "$hook"
-  # The hook reads the plugin's tree under $REPO: the checkout COMMERCIAL_DIR is in.
-  REPO="${COMMERCIAL_DIR%/.claude/commercial}" CONTAINERS="$(node_containers)" push_commercial
+  render_plugin_mount
+  local digest have
+  digest="$(plugin_tree_digest)"
+  # A node without the mount is the case this installs: a missing file is a probe result, not an
+  # abort.
+  have="$(ssh_node "sudo cat $PLUGIN_HOST_DIR/.digest $PLUGIN_EXT 2>/dev/null" | tr -d '\r')" || have=""
+  if [ "$have" = "$(printf '%s\n' "$digest"; cat "$STAGE/docker-compose.commercial.yml")" ]; then
+    echo "== private plugin: mounted on $NODE, up to date"
+    return 0
+  fi
+  tar czf "$STAGE/commercial-mount.tgz" -C "$COMMERCIAL_DIR" \
+    --exclude='__pycache__' --exclude='*.pyc' provisa_commercial
+  echo "== private plugin: mounting provisa_commercial from $PLUGIN_HOST_DIR on $NODE ($(du -h "$STAGE/commercial-mount.tgz" | cut -f1))"
+  scp_node "$STAGE/commercial-mount.tgz" /tmp/provisa-commercial-mount.tgz
+  scp_node "$STAGE/docker-compose.commercial.yml" /tmp/docker-compose.commercial.yml
+  # Unpacked beside the live tree and moved over it, so a module the plugin deleted is gone.
+  ssh_node "set -e; sudo rm -rf $PLUGIN_HOST_DIR.next; sudo mkdir -p $PLUGIN_HOST_DIR.next; \
+    sudo tar xzf /tmp/provisa-commercial-mount.tgz -C $PLUGIN_HOST_DIR.next; \
+    echo $digest | sudo tee $PLUGIN_HOST_DIR.next/.digest >/dev/null; \
+    sudo rm -rf $PLUGIN_HOST_DIR; sudo mv $PLUGIN_HOST_DIR.next $PLUGIN_HOST_DIR; \
+    sudo mkdir -p $(dirname "$PLUGIN_EXT"); sudo cp /tmp/docker-compose.commercial.yml $PLUGIN_EXT"
+  PLUGIN_MOUNT_CHANGED=1
+}
+
+# The mount proven rather than assumed, after the recreate that made it: a file written in the host
+# tree is read inside the API container.
+check_plugin_mount() {
+  [ -f "$COMMERCIAL_DIR/deploy-plugin.sh" ] || return 0
+  ssh_node "sudo touch $PLUGIN_HOST_DIR/provisa_commercial/.mount-probe \
+    && sudo docker exec $API_CONTAINER test -f /app/provisa_commercial/.mount-probe \
+    && sudo rm -f $PLUGIN_HOST_DIR/provisa_commercial/.mount-probe" \
+    || { echo "$API_CONTAINER on $NODE does not mount $PLUGIN_HOST_DIR/provisa_commercial at /app/provisa_commercial" >&2; exit 1; }
+  echo "== private plugin: $API_CONTAINER mounts it"
 }
 
 # Runs SQL against the control plane, the control-db service on the coordinator. A throwaway psql
@@ -1126,9 +1207,10 @@ verify_api() {
 # node: a hosted deployment whose seam is off mounts no /billing routes at all, so the signup page's
 # GET /billing/catalog has no route and "Get started" cannot create an organization. The seam is
 # silent by design, so the deploy is what has to speak. Asserted AFTER the restart, because
-# push_plugins is what lands the tree and the import is resolved once per process.
+# the import is resolved once per process.
 #
-# Only when the deploy carries the plugin (COMMERCIAL_DIR): push_plugins already treats its absence
+# Only when the deploy carries the plugin (COMMERCIAL_DIR): push_plugin_tree and push_plugin_mount
+# already treat its absence
 # as a deliberate no-billing deploy, and this verify holds to the same rule. Both deploys refuse it
 # on a node that runs the plugin (preflight_plugin).
 verify_commerce() {
