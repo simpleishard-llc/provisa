@@ -944,7 +944,10 @@
       },
       "owner_not_eligible": "ל-{{owner}} אין תפקיד עם היכולת data_product_owner, ולכן לא ניתן למנות אותו לבעלים של מוצר הנתונים {{data_product}}. הקצו לו תפקיד כזה תחילה.",
       "owner_role_not_eligible": "לתפקיד {{role}} אין את היכולת data_product_owner, ולכן לא ניתן למנות אותו לבעלים של מוצר הנתונים {{data_product}}. הוסיפו לתפקיד יכולת זו תחילה.",
-      "owners_change_refused": "רק מנהל הארגון או בעלים נוכחי של מוצר הנתונים {{data_product}} רשאים לשנות את בעליו."
+      "owners_change_refused": "רק מנהל הארגון או בעלים נוכחי של מוצר הנתונים {{data_product}} רשאים לשנות את בעליו.",
+      "offer": {
+        "product_not_live": "הצעה ניתנת רק על מוצר נתונים פעיל; {{data_product}} במצב {{status}}."
+      }
     },
     "erd": {
       "database_unavailable": "לא ניתן לקרוא את פריסות ה-ERD: מסד הנתונים אינו זמין",

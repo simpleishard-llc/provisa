@@ -944,7 +944,10 @@
       },
       "owner_not_eligible": "{{owner}} heeft geen rol met de capability data_product_owner en kan dus niet worden aangewezen als eigenaar van dataproduct {{data_product}}. Geef eerst zo'n rol.",
       "owner_role_not_eligible": "Rol {{role}} heeft de capability data_product_owner niet en kan dus niet worden aangewezen als eigenaar van dataproduct {{data_product}}. Geef de rol eerst die capability.",
-      "owners_change_refused": "Alleen een organisatiebeheerder of een huidige eigenaar van dataproduct {{data_product}} kan de eigenaren ervan wijzigen."
+      "owners_change_refused": "Alleen een organisatiebeheerder of een huidige eigenaar van dataproduct {{data_product}} kan de eigenaren ervan wijzigen.",
+      "offer": {
+        "product_not_live": "Een aanbieding wordt alleen gemaakt op een actief dataproduct; {{data_product}} is {{status}}."
+      }
     },
     "erd": {
       "database_unavailable": "De ERD-indelingen kunnen niet worden gelezen: de database is niet beschikbaar",

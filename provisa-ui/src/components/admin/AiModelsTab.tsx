@@ -626,7 +626,11 @@ export function AiModelsTab() {
                   {k === "library_pdf_structure" && (
                     // REQ-2389: the org setting that lets this model read unstructured PDFs.
                     <FormChecks>
-                      <FormField size="long" help={t("aiModelsTab.libraryPdfStructureHint")}>
+                      <FormField
+                        size="long"
+                        docs="architecture/#reading-an-unstructured-pdf"
+                        help={t("aiModelsTab.libraryPdfStructureHint")}
+                      >
                         <Checkbox
                           label={t("aiModelsTab.libraryPdfStructureLabel")}
                           data-testid="ai-models-library-pdf-structure"
