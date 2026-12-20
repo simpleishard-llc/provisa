@@ -137,23 +137,27 @@ def test_the_mysql_reading_runs_where_a_backslash_precedes_a_quote():
 
 
 def _took(text: str) -> float:
-    # CPU time of this process, best of three: time the process spends descheduled while a loaded
-    # CI runner serves other work is not counted, so the ratio measures the code, not the machine.
-    best = float("inf")
-    for _ in range(3):
-        start = time.process_time()
-        _kept(text)
-        best = min(best, time.process_time() - start)
-    return best
+    # CPU time of this process: time the process spends descheduled while a loaded CI runner
+    # serves other work is not counted, so the ratio measures the code, not the machine.
+    start = time.process_time()
+    _kept(text)
+    return time.process_time() - start
 
 
 def _doubling_times(unit: str) -> list[float]:
+    # Best of five rounds, each round timing every size once. A sibling worker sharing the core
+    # slows the CPU time of a stretch of consecutive calls; interleaving the sizes spreads that
+    # stretch across sizes, so each size keeps an uncontended round.
     texts = [unit * (size // len(unit)) for size in (50_000, 100_000, 200_000)]
     gc.collect()
     gc.freeze()
     try:
         _kept(texts[0])
-        return [_took(text) for text in texts]
+        best = [float("inf")] * len(texts)
+        for _ in range(5):
+            for i, text in enumerate(texts):
+                best[i] = min(best[i], _took(text))
+        return best
     finally:
         gc.unfreeze()
 
@@ -190,4 +194,28 @@ def test_time_the_process_spends_descheduled_is_not_counted(monkeypatch):
         return redact(sql, org)
 
     monkeypatch.setattr(redaction, "redact", descheduled)
+    _assert_each_doubling_at_most_about_doubles(_doubling_times(unit))
+
+
+def test_contention_over_consecutive_measurements_inflates_no_size(monkeypatch):
+    # Under `-n auto` a sibling xdist worker on the same physical core (SMT) slows this process's
+    # CPU time for a stretch of consecutive measurements (run 50558833575, control_words:
+    # [0.121, 0.381, 0.498] for a linear scan). CPU burned in the three timed calls starting with
+    # the first one on the middle text stands in for that.
+    unit = "('a' = pass1) OR "
+    middle = len(unit * (100_000 // len(unit)))
+    redact = redaction.redact
+    calls = {"made": 0, "burst_from": 0}
+
+    def contended(sql: str, org: str) -> str:
+        calls["made"] += 1
+        if len(sql) == middle and not calls["burst_from"]:
+            calls["burst_from"] = calls["made"]
+        if calls["burst_from"] and calls["made"] < calls["burst_from"] + 3:
+            spin_until = time.process_time() + 0.5
+            while time.process_time() < spin_until:
+                pass
+        return redact(sql, org)
+
+    monkeypatch.setattr(redaction, "redact", contended)
     _assert_each_doubling_at_most_about_doubles(_doubling_times(unit))
