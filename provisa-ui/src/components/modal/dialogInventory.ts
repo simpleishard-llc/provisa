@@ -271,6 +271,10 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
     kind: "form",
     what: "a request to the org admins for a document's new readers",
   },
+  "pages/library/LibraryReading.tsx::referenceLibrary.readingCorrect": {
+    kind: "form",
+    what: "the reading profile a document's PDF is read by, corrected",
+  },
   "pages/tables/ComputedColumnRows.tsx::computedColumns.editTitle": {
     kind: "form",
     what: "a table's computed column, added or edited",

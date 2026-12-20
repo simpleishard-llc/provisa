@@ -161,6 +161,7 @@ class _Model:
 
     def __init__(self) -> None:
         self.prompts: list[str] = []
+        self.schemas: list[Any] = []
         self.answer: Any = PROFILE
         self.on = True
         self.named = True
@@ -186,8 +187,9 @@ def model(monkeypatch) -> _Model:
             return None
 
         async def complete_detailed(self, prompt: str, **asked: Any) -> Any:
-            assert asked["json_schema"] == structure_model.SCHEMA
+            assert asked["json_schema"] in (structure_model.SCHEMA, structure_model.TEXT_SCHEMA)
             fake.prompts.append(prompt)
+            fake.schemas.append(asked["json_schema"])
             return types.SimpleNamespace(text=json.dumps(fake.answer))
 
     async def resolved(model_db: Any) -> dict[str, Any]:
@@ -265,7 +267,8 @@ async def test_a_structured_pdf_or_any_other_format_never_calls_the_model(db, mo
     bookmarked = pdf([_page("Client records", "Retention")], marks=[Mark("Client records", 0)])
     await _add(db, bookmarked, "bookmarked.pdf")
     await _add(db, b"# Policy\n\nClient records are kept.\n", "policy.md")
-    await _add(db, b"Client records are kept seven years.\n", "policy.txt")
+    # Plain text with structure (a heading in capitals standing alone) is read by the rules.
+    await _add(db, b"POLICY\n\nClient records are kept seven years.\n", "policy.txt")
 
     assert model.prompts == []
 
