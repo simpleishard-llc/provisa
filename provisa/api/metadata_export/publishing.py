@@ -709,6 +709,8 @@ def definitions_withheld(state: Any, snapshot: "MetadataSnapshot", role: str) ->
     are the view's SQL expressions."""
     from provisa.api.view_definitions import withheld_views
 
+    if not any(e.transforms for e in snapshot.lineage):
+        return snapshot  # no transform text to cut: the role's views need not be judged
     hidden = withheld_views(state, role)
     if not hidden:
         return snapshot
