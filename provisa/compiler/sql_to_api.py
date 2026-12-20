@@ -561,7 +561,7 @@ def read_tree(
     return SqlRead(
         meta=meta,
         domain_id=str(path["domain_id"]),
-        table_name=str(path["table_name"]),
+        table_name=str(path["path_name"]),
         columns=tuple(columns) if not (aggregates or group_by) else (),
         where=condition,
         order=tuple(order),

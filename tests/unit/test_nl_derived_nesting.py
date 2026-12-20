@@ -58,8 +58,12 @@ from tests.helpers import stand_in_plan
 _ROLE = "admin"
 _GRAPHQL = "{ inspections { id result buildingPermit { permitNumber streetAddress } } }"
 _PATH_MAP = {
-    "inspections": {"domain_id": "city", "table_name": "inspections"},
-    "buildingPermits": {"domain_id": "city", "table_name": "building_permits"},
+    "inspections": {"domain_id": "city", "table_name": "inspections", "path_name": "inspections"},
+    "buildingPermits": {
+        "domain_id": "city",
+        "table_name": "building_permits",
+        "path_name": "building_permits",
+    },
 }
 
 
