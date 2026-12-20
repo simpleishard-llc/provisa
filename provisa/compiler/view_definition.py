@@ -25,7 +25,7 @@ view's inputs are. It fails closed: a definition that does not parse, a referenc
 table answers to, and a call (whose inputs its command names, not the definition) all withhold it.
 A reference several tables answer to is read as each of them. A column is named when its name, as
 registered or as the model spells it, is a column reference anywhere in the definition (its
-projection, a filter, a join, a grouping); a ``*`` in a projection names every column of every
+projection, a filter, a join's ON or USING, a grouping); a ``*`` in a projection names every column of every
 table the view reads.
 """
 
@@ -132,6 +132,9 @@ class DefinitionJudge:
             for column in tree.find_all(exp.Column)
             if not isinstance(column.this, exp.Star)
         }
+        # A join's USING names its columns as identifiers, not column references.
+        for join in tree.find_all(exp.Join):
+            named |= {ident.name.lower() for ident in join.args.get("using") or []}
         every = _star_projected(tree)
         return {
             table_id: frozenset(

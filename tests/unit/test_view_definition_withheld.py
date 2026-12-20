@@ -122,6 +122,15 @@ def test_a_column_only_filtered_or_joined_on_is_referenced():
     }
 
 
+def test_a_column_joined_on_by_using_is_referenced():
+    tables = _tables(secret_to=("auditor",))
+    judge = DefinitionJudge(tables)
+    sql = "SELECT o.amount FROM sales.orders o JOIN sales.orders p USING (secret)"
+    assert judge.references(sql) == {_ORDERS: frozenset({"amount", "secret"})}
+    assert judge.withheld(sql, _served(tables, "analyst")) == WITHHELD_REASON
+    assert judge.withheld(sql, _served(tables, "auditor")) is None
+
+
 def test_a_table_read_only_for_a_count_must_be_readable():
     tables = _tables(secret_to=())
     judge = DefinitionJudge(tables)
@@ -190,6 +199,30 @@ def test_the_meta_view_sql_is_null_on_a_withheld_views_row():
     assert [ref for ref, _ in rule.by_source] == [str(_VIEW)]
     governed = _meta_read(gov)
     assert "CASE" in governed and f"'{_VIEW}'" in governed and "NULL" in governed
+
+
+def _run_on_duckdb(governed: str) -> list[tuple]:
+    import duckdb
+
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA org_e2e")
+    db.execute(
+        "CREATE TABLE org_e2e.registered_tables_meta "
+        "(id INTEGER, view_sql VARCHAR, withdrawn BOOLEAN DEFAULT FALSE)"
+    )
+    # Another view's row (as if one the reader is shown), and a table's row with no SQL.
+    db.execute(
+        "INSERT INTO org_e2e.registered_tables_meta (id, view_sql) VALUES (?, ?), (?, ?), (?, NULL)",
+        [_VIEW, _VIEW_SQL, _CUSTOMERS, "SELECT 1 AS one", _ORDERS],
+    )
+    return sorted(db.execute(governed).fetchall())
+
+
+def test_the_withheld_row_reads_null_and_the_others_their_sql_when_run():
+    rows = _run_on_duckdb(_meta_read(_meta_governance("analyst", _tables(secret_to=("auditor",)))))
+    assert rows == [(_ORDERS, None), (_CUSTOMERS, "SELECT 1 AS one"), (_VIEW, None)]
+    shown = _run_on_duckdb(_meta_read(_meta_governance("auditor", _tables(secret_to=("auditor",)))))
+    assert shown == [(_ORDERS, None), (_CUSTOMERS, "SELECT 1 AS one"), (_VIEW, _VIEW_SQL)]
 
 
 def test_the_meta_view_sql_is_read_as_stored_for_a_reader_of_everything():
@@ -332,3 +365,32 @@ def test_explain_of_a_statement_reading_a_withheld_view_is_refused(monkeypatch):
         refuse_withheld_explain(_model_state(tables), "analyst", (_VIEW,))
     refuse_withheld_explain(_model_state(tables), "auditor", (_VIEW,))
     refuse_withheld_explain(_model_state(tables), "analyst", (_ORDERS,))
+
+
+def test_a_published_catalog_carries_no_transform_of_a_withheld_view(monkeypatch):
+    """REQ-2426: a catalog published as a role (REQ-2152) carries lineage into a view whose
+    definition that role is not shown with its ends and no transform text."""
+    from dataclasses import dataclass
+
+    from provisa.api.metadata_export.model import AssetKind, AssetRef, LineageEdge
+    from provisa.api.metadata_export.publishing import definitions_withheld
+
+    @dataclass(frozen=True)
+    class _Snapshot:
+        lineage: list
+
+    tables = _tables(secret_to=("auditor",))
+    _served_by(tables, monkeypatch)
+    edge = LineageEdge(
+        upstream=AssetRef(kind=AssetKind.COLUMN, parts=("pg", "public", "orders", "amount")),
+        downstream=AssetRef(
+            kind=AssetKind.COLUMN, parts=("__derived__", "sales", "big_orders", "amount")
+        ),
+        transforms=("(SELECT MAX(secret))",),
+    )
+    state = _model_state(tables)
+    cut = definitions_withheld(state, _Snapshot(lineage=[edge]), "analyst")
+    assert [e.transforms for e in cut.lineage] == [()]
+    assert cut.lineage[0].upstream == edge.upstream
+    shown = definitions_withheld(state, _Snapshot(lineage=[edge]), "auditor")
+    assert [e.transforms for e in shown.lineage] == [("(SELECT MAX(secret))",)]

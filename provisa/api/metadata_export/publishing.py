@@ -699,7 +699,31 @@ async def for_entry(
     published = for_role(
         for_domains(snapshot, domains), await role_reader(state, role), role_reach(state, role)
     )
+    published = definitions_withheld(state, published, role)
     return dataclasses.replace(published, profiles=await entry_profiles(state, published, role))
+
+
+def definitions_withheld(state: Any, snapshot: "MetadataSnapshot", role: str) -> "MetadataSnapshot":
+    """``snapshot`` with no transform text of a view whose definition ``role`` is not shown
+    (REQ-2426): each lineage edge into such a view keeps its ends and loses its transforms, which
+    are the view's SQL expressions."""
+    from provisa.api.view_definitions import withheld_views
+
+    hidden = withheld_views(state, role)
+    if not hidden:
+        return snapshot
+    refs = {
+        (t["source_id"], t["schema_name"], t["table_name"])
+        for t in state.tables
+        if int(t["id"]) in hidden
+    }
+    return dataclasses.replace(
+        snapshot,
+        lineage=[
+            dataclasses.replace(e, transforms=()) if tuple(e.downstream.parts[:3]) in refs else e
+            for e in snapshot.lineage
+        ],
+    )
 
 
 async def entry_snapshot(org_id: str, domains: list[str], role: str) -> "MetadataSnapshot":
