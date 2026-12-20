@@ -3,6 +3,7 @@
     "title": "Rapports",
     "add": "Ajouter",
     "addTitle": "Ajouter un rapport",
+    "addLabel": "Rapport",
     "addHint": "Un rapport est une vue gouvernée dans le domaine ops. Son SQL s'exécute via le pipeline de requêtes sous contrôle d'accès par rôle et domaine.",
     "nameLabel": "Nom",
     "descriptionLabel": "Description",

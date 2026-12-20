@@ -150,7 +150,7 @@
         "minted_pgwire": "PostgreSQL wire voor uitgegeven tokens",
         "minted_flight": "Arrow Flight voor uitgegeven tokens"
       },
-      "addRow": "Rij toevoegen",
+      "addRow": "Rij",
       "removeRow": "Rij verwijderen"
     },
     "transportHelp": {
@@ -213,6 +213,7 @@
     "domainAliasPlaceholder": "gql-alias (optioneel)",
     "domainAliasPlaceholderDefault": "alias (standaard: {{alias}})",
     "addDomain": "Domein toevoegen",
+    "addDomainLabel": "Domein",
     "domainAdded": "\"{{id}}\" toegevoegd",
     "domainDeleted": "\"{{id}}\" verwijderd",
     "policyApplied": "Domeinbeleid toegepast.",

@@ -217,7 +217,7 @@ def db(control_plane):
     return control_plane.org()
 
 
-async def _add(conn, name: str, data: bytes, scope: list[str]) -> int:
+async def _add(db, conn, name: str, data: bytes, scope: list[str]) -> int:
     return await library.add(
         conn,
         library.file_content(name, data),
@@ -225,6 +225,7 @@ async def _add(conn, name: str, data: bytes, scope: list[str]) -> int:
         domains=scope,
         status=store.KEPT,
         added_by="alice",
+        model_db=db,
     )
 
 
@@ -340,10 +341,10 @@ Fees are charged quarterly.
 """
 
 
-async def _library(conn) -> dict[str, int]:
+async def _library(db, conn) -> dict[str, int]:
     """Two documents, the terms client > account > ledger, and their citations."""
-    policy = await _add(conn, "policy.md", POLICY, ["*"])
-    rules = await _add(conn, "accounts.md", ACCOUNTS, ["*"])
+    policy = await _add(db, conn, "policy.md", POLICY, ["*"])
+    rules = await _add(db, conn, "accounts.md", ACCOUNTS, ["*"])
     client = await _term(conn, "client", "A party the bank serves.", {"sales"})
     account = await _term(conn, "account", "Where a client's money is held.", {"sales"})
     ledger = await _term(conn, "ledger", "The books.", {"sales"})
@@ -363,7 +364,7 @@ async def _library(conn) -> dict[str, int]:
 
 async def test_a_reached_term_offers_at_most_two_of_its_passages_nearest_the_question_first(db):
     async with db.acquire() as conn:
-        ids = await _library(conn)
+        ids = await _library(db, conn)
         question = "What does the client policy say about a person's account closing?"
         found = await _with_neighbours(conn, question, None, EMBEDDER, k=1, budget=6)
         via_account = [c for c in found if c.term == "account"]
@@ -387,7 +388,7 @@ async def test_graph_candidates_come_after_the_question_s_passages_and_before_ne
     db, named_only
 ):
     async with db.acquire() as conn:
-        ids = await _library(conn)
+        ids = await _library(db, conn)
         question = "Who is a client?"
         hits = await _retrieve(conn, question, None, EMBEDDER, k=1)
         assert _keys(hits) == [(ids["policy"], 0)]
@@ -425,7 +426,7 @@ async def test_a_domain_whose_embeddings_are_not_set_up_yet_is_answered_without(
     """Its sections table stands and its embeddings table does not: the question's passages, the
     citations of its terms and the passages near them come from the domains that are ready."""
     async with db.acquire() as conn:
-        await _library(conn)
+        await _library(db, conn)
         question = "Who is a client?"
         domains = ("sales", "finance")
         ready = await caller_library(conn, None, EMBEDDER, domains=("sales",))
@@ -441,7 +442,7 @@ async def test_a_domain_whose_embeddings_are_not_set_up_yet_is_answered_without(
 
 async def test_a_library_with_no_embeddings_set_up_yet_offers_no_passage(db):
     async with db.acquire() as conn:
-        await _library(conn)
+        await _library(db, conn)
         held = await caller_library(conn, None, EMBEDDER, not_ready=("d",))
         assert await held.vectors() == {}
         assert (
@@ -454,7 +455,7 @@ async def test_a_library_with_no_embeddings_set_up_yet_offers_no_passage(db):
 
 async def test_an_embeddings_table_that_stands_and_cannot_be_read_is_still_an_error(db):
     async with db.acquire() as conn:
-        await _library(conn)
+        await _library(db, conn)
         held = await caller_library(conn, None, EMBEDDER)
         companion = held.tables[0].column.companion
         name = f'"{companion.schema_name}"."{companion.name}"'
@@ -469,8 +470,8 @@ async def test_a_question_the_glossary_reaches_nothing_for_is_answered_by_nearne
     cite none of its passages, the walk offers nothing, and what is given is what passage
     retrieval gave: the passages nearest the question, then their neighbours."""
     async with db.acquire() as conn:
-        await _add(conn, "policy.md", POLICY, ["*"])
-        await _add(conn, "accounts.md", ACCOUNTS, ["*"])
+        await _add(db, conn, "policy.md", POLICY, ["*"])
+        await _add(db, conn, "accounts.md", ACCOUNTS, ["*"])
         await _term(conn, "ledger", "The books.", {"sales"})
         question = "Who is a client?"
         found = await _with_neighbours(conn, question, None, EMBEDDER, k=1, budget=8)
@@ -482,7 +483,7 @@ async def test_a_question_the_glossary_reaches_nothing_for_is_answered_by_nearne
 async def test_the_terms_citing_the_question_s_passages_seed_the_walk(db, monkeypatch):
     monkeypatch.setattr(retrieve, "NEAREST_TERMS", 0)
     async with db.acquire() as conn:
-        ids = await _library(conn)
+        ids = await _library(db, conn)
         # "dormant" names no term; the question's passage is the account rules' dormancy, which
         # account cites, so account seeds the walk and offers its other passages
         question = "When is a holding dormant?"
@@ -496,7 +497,7 @@ async def test_the_terms_citing_the_question_s_passages_seed_the_walk(db, monkey
 
 async def test_the_term_nearest_the_question_seeds_the_walk(db, named_only):
     async with db.acquire() as conn:
-        ids = await _library(conn)
+        ids = await _library(db, conn)
         # no term is named and the question's passage is cited by none: ledger ("The books.")
         # is the term nearest it
         question = "Which books?"
@@ -512,7 +513,7 @@ async def test_the_term_nearest_the_question_seeds_the_walk(db, named_only):
 
 async def test_a_citation_of_a_passage_no_longer_held_is_not_offered(db):
     async with db.acquire() as conn:
-        ids = await _library(conn)
+        ids = await _library(db, conn)
         # a new version of the account rules left no passage 9; the draft still names it
         await _cite(conn, ids["client"], ids["rules"], [9])
         found = await _with_neighbours(conn, "Who is a client?", None, EMBEDDER, k=1, budget=20)
@@ -522,7 +523,7 @@ async def test_a_citation_of_a_passage_no_longer_held_is_not_offered(db):
 
 async def test_a_draft_awaiting_review_cites_nothing(db):
     async with db.acquire() as conn:
-        rules = await _add(conn, "accounts.md", ACCOUNTS, ["*"])
+        rules = await _add(db, conn, "accounts.md", ACCOUNTS, ["*"])
         account = await _term(conn, "account", None, {"sales"})
         await _cite(conn, account, rules, [1], status="draft")
         assert await terms.citations(conn, [rules]) == {}
@@ -532,9 +533,9 @@ async def test_a_draft_awaiting_review_cites_nothing(db):
 
 async def test_a_role_walks_only_the_terms_relationships_and_documents_it_may_read(db, named_only):
     async with db.acquire() as conn:
-        ids = await _library(conn)
+        ids = await _library(db, conn)
         secret = await _add(
-            conn, "secret.md", b"# Secret\n\nA client account ledger secret.", ["finance"]
+            db, conn, "secret.md", b"# Secret\n\nA client account ledger secret.", ["finance"]
         )
         hidden = await _term(conn, "vault", "A finance-only term.", {"finance"})
         await glossary_repo.add_edge(conn, hidden, ids["client"], "SYNONYM_OF")
@@ -668,7 +669,7 @@ async def test_every_term_is_embedded_again_when_the_model_changes(db):
 
 async def test_graph_retrieval_refreshes_the_terms_before_it_seeds_from_them(db):
     async with db.acquire() as conn:
-        ids = await _library(conn)
+        ids = await _library(db, conn)
         await _with_neighbours(conn, "Who is a client?", None, EMBEDDER, k=1)
         assert set(await _held_vectors(conn)) == {ids["client"], ids["account"], ids["ledger"]}
         await glossary_repo.set_definition(conn, ids["ledger"], "The bank's books of account.")
@@ -714,7 +715,7 @@ async def test_the_assistant_s_tool_walks_the_glossary(api, monkeypatch):
         roles={"analyst": {"id": "analyst", "domain_access": ["sales"], "capabilities": []}},
     )
     async with api.acquire() as conn:
-        await _library(conn)
+        await _library(api, conn)
     question = "Who is a client?"
     found = await search_commands.search_reference_library(
         cast(Any, state), "analyst", question, k=2
@@ -778,7 +779,7 @@ async def _demo_glossary(conn) -> dict[str, int]:
     return ids
 
 
-async def _ecfr(conn, section: str) -> int:
+async def _ecfr(db, conn, section: str) -> int:
     """31 CFR ``section`` as eCFR's API serves it, read into the library as the demo's scans do."""
     url = (
         "https://www.ecfr.gov/api/versioner/v1/full/2026-10-15/title-31.xml"
@@ -792,6 +793,7 @@ async def _ecfr(conn, section: str) -> int:
         domains=["banksecrecy"],
         status=store.KEPT,
         added_by="alice",
+        model_db=db,
     )
 
 
@@ -824,11 +826,11 @@ CITED = {
 }
 
 
-async def _demo_library(conn) -> dict[str, tuple[int, int]]:
+async def _demo_library(db, conn) -> dict[str, tuple[int, int]]:
     """The demo's glossary, the bank's library and the scans' citations; the section holding each
     cited passage, by the passage's CFR section and opening."""
     ids = await _demo_glossary(conn)
-    documents = {section: await _ecfr(conn, section) for section in SECTIONS}
+    documents = {section: await _ecfr(db, conn, section) for section in SECTIONS}
     keys: dict[str, tuple[int, int]] = {}
     for name, cited in CITED.items():
         for section, opening in cited:
@@ -865,7 +867,7 @@ async def test_both_retrievals_answer_which_deposits_need_a_report_with_the_aggr
     nearest the question, so graph retrieval holds it from there too, and the walk's offer of it
     is not given twice."""
     async with db.acquire() as conn:
-        cited = await _demo_library(conn)
+        cited = await _demo_library(db, conn)
         rule = cited["1010.313 (b) Multiple transactions."]
         by_passage, by_graph = await _both(
             conn, "which cash deposits need a currency transaction report"
@@ -904,7 +906,7 @@ async def test_graph_retrieval_finds_structuring_where_nearness_finds_only_the_r
     structuring to the suspicious activity report, so the walk reaches both, and the report's
     filing procedures beside them."""
     async with db.acquire() as conn:
-        cited = await _demo_library(conn)
+        cited = await _demo_library(db, conn)
         by_passage, by_graph = await _both(
             conn, "a customer keeps depositing cash just under $10,000; what must the bank do"
         )

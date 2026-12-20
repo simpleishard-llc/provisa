@@ -1,0 +1,54 @@
+/* REQ-2185 (amended 2026-12-19): the Markdown form in the Library's panel fills the panel's
+ * height and grows with it. Each box from the panel's body down to the editor and the preview
+ * takes the height left to it. */
+.reflib-fill,
+.split-pane__body > .reflib-fill {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The Markdown's row takes what the fields above it leave; on a short panel it keeps room to
+ * write in and the panel's body scrolls instead. */
+/* One line, not wrapped: a single-line row is as tall as the box, where a wrapped one would be as
+ * tall as the editor's whole text and push the panel's body to scroll. */
+.reflib-write__text.form-layout {
+  flex: 1 1 auto;
+  min-height: 24rem;
+  flex-wrap: nowrap;
+  align-items: stretch;
+}
+.reflib-write__text > .form-field {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.reflib-write__text-area {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.reflib-write__panes {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--mantine-spacing-md);
+}
+.reflib-write__pane {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.reflib-write__preview {
+  flex: 1 1 auto;
+  min-height: 9rem;
+  overflow: auto;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  padding: var(--mantine-spacing-sm);
+}

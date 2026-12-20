@@ -24,7 +24,6 @@ import {
   ActionIcon,
   Alert,
   Badge,
-  Button,
   Group,
   Stack,
   Table,
@@ -54,6 +53,7 @@ import { isReference } from "../../pages/sources/sourceDuplicate";
 import { useListSortGroup, type ListColumn } from "../list/useListSortGroup";
 import { Tip } from "../Tip";
 import { PurposeBadges, PurposesLegend } from "./RegionPurposes";
+import { CreateButton } from "../CreateButton";
 
 type Kind = "region" | "store";
 /** What the panel shows: an item, or a new one (`id` null); `editing` for its form. */
@@ -270,20 +270,18 @@ export function GrantEditor({ data: given, onSave, storageKey }: GrantEditorProp
       {!readOnly && (
         <Group justify="flex-end" wrap="nowrap" align="flex-start">
           <Group gap="xs" wrap="nowrap" data-toolbar>
-            <Button
+            <CreateButton
+              label={t("orgRegions.addRegionLabel")}
               size="xs"
               data-testid="org-regions-add-region"
               onClick={() => setPicked({ kind: "region", id: null, editing: true })}
-            >
-              {t("orgRegions.addRegion")}
-            </Button>
-            <Button
+            />
+            <CreateButton
+              label={t("orgRegions.addStoreLabel")}
               size="xs"
               data-testid="org-regions-add-store"
               onClick={() => setPicked({ kind: "store", id: null, editing: true })}
-            >
-              {t("orgRegions.addStore")}
-            </Button>
+            />
           </Group>
         </Group>
       )}

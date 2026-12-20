@@ -339,7 +339,7 @@ def _seam(runtime: EngineRuntime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
 def _resolve_all(store: Any) -> None:
     """Every case's resolution, as the runner runs it."""
     for case in CASES.values():
-        targets = targets_of(store, {case[0].name: 7})
+        targets = targets_of(store)
         asyncio.run(_resolve(_resolution(case, targets), store))
 
 
@@ -401,7 +401,7 @@ def test_a_clickhouse_resolution_reads_no_text_at_the_engine_seam(monkeypatch, n
     case = CASES[name]
 
     def resolve() -> None:
-        asyncio.run(_resolve(_resolution(case, targets_of(store, {case[0].name: 7})), store))
+        asyncio.run(_resolve(_resolution(case, targets_of(store)), store))
 
     if name not in PHONETIC_CASES:
         resolve()  # warm-up: the lowering's modules read their templates
@@ -425,7 +425,7 @@ def test_a_broader_mapping_reads_no_text_at_the_engine_seam(monkeypatch, engine_
     runtime = _runtime(engine_name)
     sent = _seam(runtime, monkeypatch)
     store = EngineStore(runtime, catalog=None, reason="test")
-    targets = targets_of(store, {"customer": 7, "party": 8})
+    targets = targets_of(store)
     customer, party = Entity(name="customer"), Entity(name="party")
     statements = broader_statements(customer, party, ["crm"], ["crm", "ap"], targets)
     asyncio.run(_run(store, statements))  # warm-up: the lowering's modules read their templates

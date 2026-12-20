@@ -25,7 +25,7 @@ import {
 } from "@mantine/core";
 import { Select } from "../../components/Select";
 import { DateTimePicker } from "@mantine/dates";
-import { Play, Copy, Check, X, Sparkles, GitBranch, ArrowRightLeft } from "lucide-react";
+import { Play, Copy, Check, X, BrushCleaning, GitBranch, ArrowRightLeft } from "lucide-react";
 import { format as formatSql } from "sql-formatter";
 import CodeMirror from "@uiw/react-codemirror";
 import { oneDark } from "@codemirror/theme-one-dark";
@@ -38,6 +38,7 @@ import { serverMessage } from "../../i18n/serverMessage";
 import type { MutationResult, RegisteredTable } from "../../types/admin";
 import { Tip } from "../../components/Tip";
 import { StopButton } from "../../components/StopButton";
+import { ShortcutButton } from "../../components/shortcut/ShortcutButton";
 import {
   CanvasControls,
   CanvasButton,
@@ -363,7 +364,7 @@ export function SqlEditorPanel({
         <CanvasControls testId="sql-editor">
           <CanvasButton
             label={t("sqlEditorPanel.prettify")}
-            icon={<Sparkles size={CONTROL_ICON} />}
+            icon={<BrushCleaning size={CONTROL_ICON} />}
             onClick={() => {
               try {
                 setSqlText(formatSql(sqlText, { language: "postgresql" }));
@@ -416,7 +417,8 @@ export function SqlEditorPanel({
         {running ? (
           <StopButton onClick={handleStop} tip={t("common.stopQuery")} testId="sql-stop" />
         ) : (
-          <Button
+          <ShortcutButton
+            shortcut="run"
             size="xs"
             leftSection={<Play size={11} />}
             onClick={handleRun}
@@ -424,7 +426,7 @@ export function SqlEditorPanel({
             style={{ flexShrink: 0 }}
           >
             {t("sqlEditorPanel.run")}
-          </Button>
+          </ShortcutButton>
         )}
         {/* REQ-1519: describe the statement instead of running it — the engine's plan for the
             routed SQL, with the Provisa rewrites that produced it called out. */}

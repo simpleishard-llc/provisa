@@ -15,6 +15,7 @@ import { CommandQueryLinks } from "../components/commands/CommandQueryLinks";
 import { servedSchemasChanged } from "../api/metaGraph";
 import React, { useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router-dom";
 import {
   ActionIcon,
   Alert,
@@ -32,7 +33,7 @@ import { Select } from "../components/Select";
 import { useAuth } from "../context/AuthContext";
 import { useCapability } from "../hooks/useCapability";
 import { useDomainFilter } from "../context/DomainFilterContext";
-import { Pencil, Plus, Terminal } from "lucide-react";
+import { Pencil, Terminal } from "lucide-react";
 import { FilterInput } from "../components/admin/FilterInput";
 import {
   fetchActions,
@@ -106,6 +107,7 @@ import { MultiSelect } from "../components/MultiSelect";
 import { PageActions } from "../components/PageActions";
 import { PageCommand } from "../components/PageCommand";
 import { notifySuccess } from "../lib/notifySuccess";
+import { CreateButton } from "../components/CreateButton";
 
 /** A function's or a webhook's row, as the list's narrowings read it. */
 /** REQ-1159 (amended 2026-11-28): a function's Returns as its row shows it: the registered table
@@ -229,6 +231,10 @@ export function CommandsPage() {
     ),
   );
   const fnSection = (detail.tab ?? "command") as CommandSection;
+  // `?column=<name>` with `?command=`: that output column's row on Columns is marked and brought
+  // into view, as a column's is on the Tables page (a Cited by link names it).
+  const [searchParams] = useSearchParams();
+  const columnParam = searchParams.get("column") ?? undefined;
   const setFnSection = detail.setTab;
   const openCommand = (kind: ActionType, name: string | null) =>
     name === null ? detail.close() : detail.open(commandId(kind, name));
@@ -742,7 +748,12 @@ export function CommandsPage() {
               {fnSection === "bindings" ? (
                 <CommandBindingsRead name={fn.name} bindings={fn.languageBindings ?? {}} />
               ) : fnSection === "columns" ? (
-                <CommandColumnsRead name={fn.name} columns={fn.outputColumns ?? []} roles={roles} />
+                <CommandColumnsRead
+                  name={fn.name}
+                  columns={fn.outputColumns ?? []}
+                  roles={roles}
+                  column={columnParam}
+                />
               ) : (
                 <>
                   <CommandQueryLinks call={fn} actingRole={actingRoles} tables={tables} />
@@ -924,13 +935,11 @@ export function CommandsPage() {
               description={t("pageCommands.addCommand")}
               docs="commands/#authoring-a-command"
             >
-              <Button
-                leftSection={<Plus size={14} />}
+              <CreateButton
+                label={t("commandsPage.addCommand")}
                 data-testid="commands-toggle-form"
                 onClick={openCreate}
-              >
-                {t("commandsPage.addCommand")}
-              </Button>
+              />
             </PageCommand>
           )}
         </PageActions>

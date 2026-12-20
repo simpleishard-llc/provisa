@@ -2,7 +2,7 @@
   "orgsTab": {
     "orgsHeading": "Organizações",
     "orgsFilterPlaceholder": "Filtrar por ID ou nome…",
-    "addOrg": "+ Org",
+    "addOrg": "Org",
     "orgIdLabel": "ID (slug)",
     "orgIdPlaceholder": "my-org",
     "orgNameLabel": "Nome",
@@ -27,7 +27,7 @@
     "inviteRoleLabel": "Função concedida no registo",
     "inviteRoleDescription": "org_admin entrega a organização à pessoa convidada; as restantes funções admitem-na como membro comum.",
     "colRole": "Função",
-    "addInvite": "+ Link de convite",
+    "addInvite": "Link de convite",
     "orgSelectLabel": "Organização",
     "orgSelectPlaceholder": "Selecionar org…",
     "generateInvite": "Gerar link de convite",

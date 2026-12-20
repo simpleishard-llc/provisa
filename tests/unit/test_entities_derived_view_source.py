@@ -143,7 +143,7 @@ def test_an_entity_grounded_on_a_derived_view_builds_from_the_views_rows(monkeyp
     status = book.status("neighborhood")
     assert status.state == "built", status.error
     hub = con.execute(
-        f"SELECT hub_key FROM {store_ref(store, hub_table('neighborhood', 5))}"
+        f"SELECT hub_key FROM {store_ref(store, hub_table('neighborhood'))}"
     ).fetchall()
     assert len(hub) == 2
     links = con.execute(

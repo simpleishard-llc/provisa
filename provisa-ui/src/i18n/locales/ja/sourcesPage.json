@@ -11,7 +11,7 @@
     "title": "ソース",
     "loading": "ソースを読み込み中...",
     "filterPlaceholder": "ソースIDまたはタイプで絞り込み…",
-    "addSource": "+ ソース",
+    "addSource": "ソース",
     "schemaRefreshFailed": "スキーマの更新に失敗しました: {{message}}",
     "idLabel": "ID",
     "idPlaceholder": "例: sales-pg",
@@ -48,6 +48,7 @@
     "registrationMissing": "{{list}} にソース {{source}} の登録がありません。",
     "duplicateCredentialsNote": "{{source}} の認証情報はコピーされません。ここで入力するか、シークレットへの参照を入力してください。",
     "withdrawn": "取り下げ中",
-    "withdrawnTitle": "本番外：戻すまで、そのテーブルはどのロールにも提供されません"
+    "withdrawnTitle": "本番外：戻すまで、そのテーブルはどのロールにも提供されません",
+    "active": "有効"
   }
 }

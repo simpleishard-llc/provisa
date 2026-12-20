@@ -203,4 +203,6 @@ export interface AuthState {
   displayName: string | null;
   givenName: string | null;
   familyName: string | null;
+  /** REQ-1795: the picture the sign-in provider gives, the person's avatar; null when it gives none. */
+  picture: string | null;
 }

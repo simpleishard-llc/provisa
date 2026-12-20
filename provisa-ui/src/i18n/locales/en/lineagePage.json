@@ -2,6 +2,7 @@
   "lineagePage": {
     "title": "Data Lineage",
     "intro": "Paste a query below and Provisa maps each result column back through its transforms and command calls to the original source columns, so you can see what feeds a column before you publish a view or command. Or choose <b>Complete Lineage</b> to see provenance across every registered view and dataset.",
+    "introTitle": "How lineage works",
     "queryLabel": "Query to analyze",
     "queryHelp": "Any SELECT that reads your registered tables, views, or commands. It is analyzed and never run, so no data is read.",
     "copy": "Copy query",
@@ -15,6 +16,8 @@
     "cycleFeedback": "(legal: crosses a materialized boundary)",
     "cycleError": "(no materialization boundary: likely a design error)",
     "emptyTitle": "Nothing to show",
-    "emptyBody": "No lineage was found. Complete Lineage spans your registered views, and none are defined yet. Register a view (Data → Views), or analyze a query above to see its lineage."
+    "emptyBody": "No lineage was found. Complete Lineage spans your registered views, and none are defined yet. Register a view (Data → Views), or analyze a query above to see its lineage.",
+    "statusNone": "Not analyzed",
+    "statusTracing": "Analyzing"
   }
 }

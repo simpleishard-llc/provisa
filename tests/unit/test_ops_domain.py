@@ -618,15 +618,15 @@ async def test_report_views_functional(control_plane):
 
 
 async def test_an_audit_row_naming_an_entity_hub_table_is_read_by_the_usage_spine(control_plane):
-    """REQ-1386, REQ-2281: an entity's hub table id lies at or below -(1 << 40), past a 32-bit
-    integer, and the audit log records it; the usage spine every report reads carries it whole."""
+    """REQ-1386, REQ-2281: a table id past a 32-bit integer (a Class table's, an entity hub's before
+    its hub was a registered view, REQ-2281 amended 2026-12-01) is recorded by the audit log, and
+    the usage spine every report reads carries it whole."""
     from sqlalchemy import insert, text
 
     from provisa.api.startup_seed import _adapt_view_ddl
     from provisa.core.schema_org import query_audit_log
-    from provisa.entities.served import hub_table_id
 
-    hub = hub_table_id(12)
+    hub = -(1 << 40) - 12
     db = control_plane.org()
     try:
         async with db.acquire() as conn:

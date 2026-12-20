@@ -3303,7 +3303,7 @@ reference_documents = Table(
     # for its content (its content_sha256) so an unchanged file is never sent again; and, for a PDF
     # the rules found no structure in, its lines, so a correction is applied without the file.
     Column("structure", Text, nullable=True),
-    Column("reading_profile", JSON, nullable=True),
+    Column("reading_profile", JSON(none_as_null=True), nullable=True),
     Column("reading_lines", LargeBinary, nullable=True),
     Column("tenant_id", Uuid),
     CheckConstraint(

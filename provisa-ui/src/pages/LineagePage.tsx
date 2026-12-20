@@ -12,8 +12,12 @@
 // (command boundaries spliced continuous to source columns, transforms named), or load the
 // federation-wide provenance graph over every view/MV with cycles characterized.
 
-import { PageTitle } from "../components/PageTitle";
-import { LINEAGE_EDITOR_PANEL_STYLE, LINEAGE_CONTROLS_PANEL_STYLE } from "./lineageLayout";
+import { WorkSurfaceHeader, type WorkSurfaceStatus } from "../components/WorkSurfaceHeader";
+import {
+  LINEAGE_EDITOR_PANEL_STYLE,
+  LINEAGE_CONTROLS_PANEL_STYLE,
+  LINEAGE_ROLE_PILLS_MAX_HEIGHT,
+} from "./lineageLayout";
 import { Trans, useTranslation } from "react-i18next";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -31,6 +35,7 @@ import {
 } from "@mantine/core";
 import { DataMultiSelect as MultiSelect } from "../components/Select";
 import { ModalLayout } from "../components/modal/ModalLayout";
+import { CollapsibleItem, Collapsibles } from "../components/collapsible/Collapsible";
 import { Copy, Check, GitBranch } from "lucide-react";
 import CodeMirror from "@uiw/react-codemirror";
 import { oneDark } from "@codemirror/theme-one-dark";
@@ -211,16 +216,71 @@ export function LineagePage(): React.ReactElement {
     [],
   );
 
+  // What the surface shows now: nothing yet, a trace under way, a failure, or which lineage.
+  const status: WorkSurfaceStatus = loading
+    ? { label: t("lineagePage.statusTracing"), color: "blue" }
+    : error
+      ? { label: t("lineagePage.error"), color: "red" }
+      : graph
+        ? { label: t(complete ? "lineagePage.complete" : "lineagePage.statement"), color: "green" }
+        : { label: t("lineagePage.statusNone"), color: "gray" };
+
   return (
     // The graph panel grows to the bottom of the page rather than ending at a fixed height, so the
-    // canvas is as tall as the window allows and the DAG is not read through a letterbox.
-    <Stack p="md" gap="md" style={{ flex: 1, minHeight: 0 }}>
-      <div className="page-header">
-        <PageTitle icon={GitBranch}>{t("lineagePage.title")}</PageTitle>
-      </div>
-      <Text c="dimmed" size="sm">
-        <Trans i18nKey="lineagePage.intro" components={{ b: <b /> }} />
-      </Text>
+    // canvas is as tall as the window allows and the DAG is not read through a letterbox. Its
+    // padding is the page gutter every page has, so its head stands where theirs do.
+    <Stack gap="md" style={{ flex: 1, minHeight: 0, padding: "var(--page-gutter)" }}>
+      {/* REQ-2277 rule 15: the work surface's one header, its primary action the statement trace. */}
+      <WorkSurfaceHeader
+        icon={GitBranch}
+        title={t("lineagePage.title")}
+        status={status}
+        action={
+          <>
+            {/* REQ-2277 (maintainer 2026-12-20): Complete Lineage is a page action, beside the
+                statement trace, read through the roles picked below. */}
+            <CapabilityGate capability="view_governance">
+              <Button
+                variant="light"
+                onClick={() =>
+                  run(
+                    () =>
+                      fetchFederationGraph({
+                        domains: Array.from(checkedDomains),
+                        roles: lineageRoles,
+                      }),
+                    true,
+                  )
+                }
+                loading={loading}
+                data-testid="lineage-federation"
+              >
+                {t("lineagePage.complete")}
+              </Button>
+            </CapabilityGate>
+            <Button
+              onClick={() => run(() => fetchLineageGraph(sql))}
+              loading={loading}
+              data-testid="lineage-build"
+            >
+              {t("lineagePage.statement")}
+            </Button>
+          </>
+        }
+      />
+      {/* REQ-2277 (maintainer 2026-12-20): the intro folds away, closed until this viewer opens it. */}
+      <Collapsibles id="lineage.intro" testId="lineage-intro">
+        <CollapsibleItem
+          value="intro"
+          title={t("lineagePage.introTitle")}
+          defaultOpen={false}
+          controlTestId="lineage-intro-toggle"
+        >
+          <Text c="dimmed" size="sm">
+            <Trans i18nKey="lineagePage.intro" components={{ b: <b /> }} />
+          </Text>
+        </CollapsibleItem>
+      </Collapsibles>
       {/* The editor stretches to the height of the control column beside it, so the two read as
           one row whatever the query's length. */}
       <Group align="stretch" wrap="wrap">
@@ -311,38 +371,18 @@ export function LineagePage(): React.ReactElement {
               onChange={setLineageRoles}
               searchable
               clearable
+              // REQ-2277 (maintainer 2026-12-20): every role picked shows at most three lines of
+              // pills; beyond that the pills scroll inside, as the shared MultiSelect does.
+              styles={{
+                pillsList: {
+                  maxHeight: LINEAGE_ROLE_PILLS_MAX_HEIGHT,
+                  overflowY: "auto",
+                  flexWrap: "wrap",
+                },
+              }}
               data-testid="lineage-roles"
             />
           </CapabilityGate>
-          {/* The panel's actions: their natural width, at the start of the line. */}
-          <Group gap="xs" justify="flex-start">
-            <Button
-              onClick={() => run(() => fetchLineageGraph(sql))}
-              loading={loading}
-              data-testid="lineage-build"
-            >
-              {t("lineagePage.statement")}
-            </Button>
-            <CapabilityGate capability="view_governance">
-              <Button
-                variant="light"
-                onClick={() =>
-                  run(
-                    () =>
-                      fetchFederationGraph({
-                        domains: Array.from(checkedDomains),
-                        roles: lineageRoles,
-                      }),
-                    true,
-                  )
-                }
-                loading={loading}
-                data-testid="lineage-federation"
-              >
-                {t("lineagePage.complete")}
-              </Button>
-            </CapabilityGate>
-          </Group>
         </Stack>
       </Group>
 

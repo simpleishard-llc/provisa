@@ -11,7 +11,7 @@
     "title": "数据源",
     "loading": "正在加载数据源…",
     "filterPlaceholder": "按数据源 ID 或类型筛选…",
-    "addSource": "+ 数据源",
+    "addSource": "数据源",
     "schemaRefreshFailed": "架构刷新失败：{{message}}",
     "idLabel": "ID",
     "idPlaceholder": "例如 sales-pg",
@@ -48,6 +48,7 @@
     "registrationMissing": "{{list}} 中没有数据源 {{source}} 的注册。",
     "duplicateCredentialsNote": "{{source}} 的凭据不会被复制：请在此输入，或输入对密钥的引用。",
     "withdrawn": "已撤回",
-    "withdrawnTitle": "已停止生产使用：在恢复之前，其任何表都不为任何角色提供服务"
+    "withdrawnTitle": "已停止生产使用：在恢复之前，其任何表都不为任何角色提供服务",
+    "active": "活动"
   }
 }

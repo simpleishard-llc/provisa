@@ -2,7 +2,7 @@
   "orgsTab": {
     "orgsHeading": "Организации",
     "orgsFilterPlaceholder": "Фильтр по идентификатору или имени…",
-    "addOrg": "+ Организация",
+    "addOrg": "Организация",
     "orgIdLabel": "Идентификатор (slug)",
     "orgIdPlaceholder": "my-org",
     "orgNameLabel": "Имя",
@@ -27,7 +27,7 @@
     "inviteRoleLabel": "Роль, выдаваемая при регистрации",
     "inviteRoleDescription": "org_admin передаёт организацию приглашённому; остальные роли принимают его как обычного участника.",
     "colRole": "Роль",
-    "addInvite": "+ Пригласительная ссылка",
+    "addInvite": "Пригласительная ссылка",
     "orgSelectLabel": "Организация",
     "orgSelectPlaceholder": "Выберите организацию…",
     "generateInvite": "Создать пригласительную ссылку",

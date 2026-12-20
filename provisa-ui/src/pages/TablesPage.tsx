@@ -21,7 +21,7 @@ import { RegionSelector } from "../components/RegionSelector";
 import { useState, useEffect, Fragment, useCallback, useRef, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, ChevronDown, FileSpreadsheet, X, Layers, Table2 } from "lucide-react";
+import { ArrowLeft, ChevronDown, FileSpreadsheet, Layers, Table2 } from "lucide-react";
 import {
   ActionIcon,
   Alert,
@@ -139,10 +139,17 @@ import {
   shownBy,
 } from "../components/list/leftOut";
 import { useListSelection } from "../components/list/listSelection";
+import { CountStrip } from "../components/list/CountStrip";
+import { statusNarrowing, useStatusFilter } from "../components/list/statusFilter";
 import { ListBulkBar } from "../components/list/ListBulkBar";
 import { assignableDomainIds } from "../lib/internalDomains";
 import { PageActions } from "../components/PageActions";
 import { PageCommand } from "../components/PageCommand";
+import { CreateButton } from "../components/CreateButton";
+
+/** REQ-1921: a table is withdrawn by itself or through its source, as its row's badge says. */
+const tableStatusOf = (t: RegisteredTable) =>
+  t.withdrawn || t.sourceWithdrawn ? "withdrawn" : "active";
 
 const columnTypes = (cols: { name: string; dataType: string }[]): Record<string, string> =>
   Object.fromEntries(cols.map((c) => [c.name, c.dataType]));
@@ -258,6 +265,14 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       tableRowTexts,
     ),
   ];
+  // REQ-2277 (amended 2026-12-20): the count strip's status chip narrows the list, named in the URL.
+  const [tableStatus, setTableStatus] = useStatusFilter();
+  const statusNarrowed = statusNarrowing<RegisteredTable>(
+    translate,
+    tableStatus,
+    tableStatusOf,
+    () => setTableStatus(""),
+  );
   const detail = useRememberedDetail(
     viewsOnly ? "views" : "tables",
     detailListOf(
@@ -265,7 +280,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       tablesLoading ? null : listableTables,
       (t) => String(t.id),
       (t) => `${t.sourceId}.${t.tableName}`,
-      erd.on ? [] : tableNarrowings,
+      erd.on ? [] : [...tableNarrowings, statusNarrowed],
     ),
   );
   const section: TableSection =
@@ -376,9 +391,11 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
     [translate],
   );
   const nameSearchActive = tableSearch.trim().length > 0;
-  const { visible: regionTables, hidden: regionHidden } = nameSearchActive
+  // The tables the count strip counts: every narrowing but its own status chip.
+  const { visible: countedTables, hidden: regionHidden } = nameSearchActive
     ? { visible: filteredTables, hidden: 0 }
     : filterByRegion(filteredTables, regionSel, connected, (t) => t.region ?? null);
+  const regionTables = shownBy(countedTables, [statusNarrowed]);
   const sortGroup = useListSortGroup(regionTables, listColumns, "tables");
   // REQ-2240: tables selected and deleted together; the header's box takes every table shown.
   const shownTableIds = useMemo(() => regionTables.map((tbl) => tbl.id), [regionTables]);
@@ -1271,10 +1288,12 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
               description={translate("pageCommands.addTable")}
               docs="configuration/#tables"
             >
-              <Button
+              <CreateButton
+                label={translate("tablesPage.addTable")}
+                open={showForm}
+                closeLabel={translate("tablesPage.closeForm")}
                 data-tour="tables-add"
                 data-testid="tables-add-toggle"
-                variant={showForm ? "outline" : "filled"}
                 onClick={() =>
                   leave.guard(() => {
                     // The form opens with no problem of its own yet.
@@ -1282,10 +1301,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
                     setShowForm(!showForm);
                   })
                 }
-                aria-label={showForm ? translate("tablesPage.closeForm") : undefined}
-              >
-                {showForm ? <X size={14} /> : translate("tablesPage.addTable")}
-              </Button>
+              />
             </PageCommand>
           )}
           {!hidingOnly && !(viewsOnly && showViewForm) && (
@@ -1297,7 +1313,8 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
               )}
               docs="configuration/#views-governed-computed-datasets"
             >
-              <Button
+              <CreateButton
+                label={translate("tablesPage.addView")}
                 // On the Views page "+ View" is the page's own add, so the filled primary as
                 // "+ Table" is on the Tables page; beside "+ Table" it is a secondary.
                 variant={viewsOnly ? "filled" : "default"}
@@ -1305,9 +1322,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
                 onClick={() =>
                   leave.guard(() => (viewsOnly ? setShowViewForm(true) : navigate("/sql")))
                 }
-              >
-                {translate("tablesPage.addView")}
-              </Button>
+              />
             </PageCommand>
           )}
           {!viewsOnly && !hidingOnly && (
@@ -1315,13 +1330,12 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
             // the method: Entity/Fact, or the Star Schema or Data Vault wizard.
             <PageCommand description={translate("tablesPage.modelTitle")} docs="modeling/">
               <Button.Group>
-                <Button
+                <CreateButton
+                  label={translate("tablesPage.model")}
                   variant="default"
                   data-testid="tables-model-toggle"
                   onClick={() => leave.guard(() => setShowModeling("entityFact"))}
-                >
-                  {translate("tablesPage.model")}
-                </Button>
+                />
                 <Menu position="bottom-end" withinPortal transitionProps={{ duration: 0 }}>
                   <Menu.Target>
                     <Button
@@ -1450,6 +1464,19 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
             />
           ) : (
             <>
+              <CountStrip
+                items={countedTables}
+                status={{
+                  of: tableStatusOf,
+                  values: [
+                    { value: "active", label: translate("tablesPage.active") },
+                    { value: "withdrawn", label: translate("tablesPage.withdrawn"), color: "gray" },
+                  ],
+                  active: tableStatus,
+                  onSelect: setTableStatus,
+                }}
+                testId="tables-counts"
+              />
               {/* REQ-1327: the bulk bar and the row checkboxes are for the page's editor. */}
               {tableEditor && (
                 <ListBulkBar

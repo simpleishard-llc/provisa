@@ -116,6 +116,8 @@ describe("the navbar's domain selector", () => {
 
   // REQ-2277 (amended 2026-11-27): business domains first, alphabetically, then a divider and a
   // System label over the internal domains; the count on the trigger is every domain.
+  // REQ-2277 (amended 2026-12-19, ENTITIES IS NEVER A SELECTION): entities is never listed; the
+  // System label still shows over the other system domains.
   it("lists the business domains alphabetically, then the system domains under a System label", async () => {
     renderWithProviders(<NavBar />, { initialEntries: ["/graph"] });
     const trigger = screen.getByTestId("navbar-domain-trigger");
@@ -140,12 +142,12 @@ describe("the navbar's domain selector", () => {
       "navbar-domain-item-pet-store",
       "navbar-domain-system-divider",
       "navbar-domain-system-label",
-      "navbar-domain-item-entities",
       "navbar-domain-item-meta",
       "navbar-domain-item-ontology",
       "navbar-domain-item-ops",
     ]);
     expect(within(menu).getByTestId("navbar-domain-system-label")).toHaveTextContent("System");
+    expect(screen.queryByTestId("navbar-domain-item-entities")).toBeNull();
     expect(trigger).toHaveTextContent("Domains (2/7)");
   });
 
@@ -173,16 +175,18 @@ describe("the navbar's domain selector", () => {
     expect(screen.queryByTestId("navbar-domain-system-divider")).toBeNull();
   });
 
-  // REQ-2277 (amended 2026-12-16): the Entities page's data is the Entities domain's, so it keeps
-  // Entities, in the System group; the technical domains stay out (REQ-2141).
-  it("keeps Entities in the System group on the Entities page", async () => {
+  // REQ-2277 (amended 2026-12-16): the Entities page keeps the technical domains out (REQ-2141).
+  // (Amended 2026-12-19, ENTITIES IS NEVER A SELECTION) Entities is not listed there either, so no
+  // system domain is left and the page shows no System label or divider.
+  it("lists no Entities and no System group on the Entities page", async () => {
     renderWithProviders(<NavBar />, { initialEntries: ["/context/entities"] });
     const trigger = screen.getByTestId("navbar-domain-trigger");
     expect(trigger).toHaveTextContent("Domains (1/4)");
     await userEvent.click(trigger);
-    expect(await screen.findByTestId("navbar-domain-system-label")).toBeInTheDocument();
-    expect(screen.getAllByTestId("navbar-domain-item-entities")).not.toHaveLength(0);
-    for (const id of ["meta", "ontology", "ops"]) {
+    expect(await screen.findAllByTestId("navbar-domain-item-hr")).not.toHaveLength(0);
+    expect(screen.queryByTestId("navbar-domain-system-label")).toBeNull();
+    expect(screen.queryByTestId("navbar-domain-system-divider")).toBeNull();
+    for (const id of ["entities", "meta", "ontology", "ops"]) {
       expect(screen.queryByTestId(`navbar-domain-item-${id}`)).toBeNull();
     }
   });

@@ -11,7 +11,7 @@
     "title": "Fontes",
     "loading": "Carregando fontes...",
     "filterPlaceholder": "Filtrar por ID ou tipo de fonte…",
-    "addSource": "+ Fonte",
+    "addSource": "Fonte",
     "schemaRefreshFailed": "Falha na atualização do esquema: {{message}}",
     "idLabel": "ID",
     "idPlaceholder": "ex.: sales-pg",
@@ -48,6 +48,7 @@
     "registrationMissing": "{{list}} não contém nenhum registro da fonte {{source}}.",
     "duplicateCredentialsNote": "As credenciais de {{source}} não são copiadas: introduza-as aqui, ou uma referência a um segredo.",
     "withdrawn": "Retirada",
-    "withdrawnTitle": "Fora de produção: nenhuma de suas tabelas atende a nenhum papel até que seja restabelecida"
+    "withdrawnTitle": "Fora de produção: nenhuma de suas tabelas atende a nenhum papel até que seja restabelecida",
+    "active": "Ativa"
   }
 }

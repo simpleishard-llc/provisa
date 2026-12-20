@@ -11,7 +11,7 @@
     "title": "數據來源",
     "loading": "正在載入數據來源…",
     "filterPlaceholder": "按數據來源 ID 或類型篩選…",
-    "addSource": "+ 數據來源",
+    "addSource": "數據來源",
     "schemaRefreshFailed": "重新整理結構描述失敗：{{message}}",
     "idLabel": "ID",
     "idPlaceholder": "例如 sales-pg",
@@ -48,6 +48,7 @@
     "registrationMissing": "{{list}} 中沒有資料來源 {{source}} 的註冊。",
     "duplicateCredentialsNote": "{{source}} 的憑證不會被複製：請在此輸入，或輸入對密鑰的引用。",
     "withdrawn": "已撤回",
-    "withdrawnTitle": "已停止生產使用：在恢復之前，其任何數據表都不為任何角色提供服務"
+    "withdrawnTitle": "已停止生產使用：在恢復之前，其任何數據表都不為任何角色提供服務",
+    "active": "啟用中"
   }
 }

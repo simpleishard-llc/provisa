@@ -1020,6 +1020,13 @@ services:
       PROVISA_EMAIL_API_KEY: "\${PROVISA_EMAIL_API_KEY:-}"
       PROVISA_MAIL_FROM: "\${PROVISA_MAIL_FROM:-}"
       PROVISA_MAIL_BASE_URL: "\${PROVISA_MAIL_BASE_URL:-}"
+      # REQ-918 (amended 2026-12-20, ONE DEPLOYMENT KEY OUTSIDE THE VMS): the deployment's master
+      # encryption key (terraform/gcp-saas: the provisa-encryption-key secret, persisted into
+      # provisa.env by write_env_file), the one key every app container of every VM holds, the
+      # sandbox and regions tiers included (they merge this anchor). Passed through with no value:
+      # unset on the node, it stays unset in the container, and an app whose control plane records
+      # a key's fingerprint refuses at start (secrets_store.require_the_deployments_key_at_start).
+      PROVISA_ENCRYPTION_KEY:
       # REQ-1455/REQ-1474: the merchant of record, Stripe. This base REPLACES docker-compose.app.yml
       # and forwards no variable it does not name, so the commercial plugin's settings have to be
       # listed here or they never enter the container — provisa.env holding them is not enough.
@@ -1324,11 +1331,14 @@ services:
   minio:
     profiles: ["control"]
     restart: unless-stopped
-    # Docker Hub's minio/minio repo now denies anonymous pulls ("pull access denied ... may
-    # require 'docker login'") — verified live, and CI's "UI e2e (Trino lane)" has failed on this
-    # exact error since at least 2026-09-12. quay.io/minio/minio is MinIO's own current public
-    # distribution (verified pullable); same for minio/mc below.
-    image: quay.io/minio/minio:latest
+    # REQ-1837: quay.io/minio/minio and docker.io/minio/minio deny anonymous pulls on every tag,
+    # and no release stages MinIO, so a node pulls it: bitnamilegacy/minio is the anonymous
+    # mirror REQ-1837 chose (the 519 blue/green node failed at boot on quay.io's 401).
+    image: bitnamilegacy/minio:latest
+    # Root, as quay.io's image ran: the object-store disk an older node wrote is root-owned, and
+    # the image's default uid 1001 could not write it. "server" in the command makes the image's
+    # entrypoint exec minio directly, skipping Bitnami's setup.sh (which would chown the data).
+    user: "0:0"
     # Published, but only on the VPC address: the engine pods run outside this VM and read
     # the OTel Iceberg tables straight from here, so the port has to leave the compose
     # network. Binding to the node's internal IP rather than 0.0.0.0 keeps it off the
@@ -1355,7 +1365,8 @@ services:
       start_period: 60s
   minio-init:
     profiles: ["control"]
-    image: quay.io/minio/mc:latest
+    # REQ-1837: quay.io/minio/mc denies anonymous pulls; bitnamilegacy/minio-client is the mirror.
+    image: bitnamilegacy/minio-client:latest
     depends_on:
       minio:
         condition: service_healthy
@@ -1468,6 +1479,7 @@ write_env_file() {
              PROVISA_SANDBOX_REGIONS_PUBLISH PROVISA_SANDBOX_REGIONS_WAREHOUSE_PUBLISH \
              PROVISA_SANDBOX_INSTANCE PROVISA_SANDBOX_IDLE_STOP_SECONDS \
              ASKAMERICA_API_KEY \
+             PROVISA_ENCRYPTION_KEY \
              TRINO_HOST TRINO_PORT \
              PROVISA_ISOLATED_ENGINE_HOST_TEMPLATE PROVISA_ISOLATED_ENGINE_PORT; do
     if [ -n "${!var:-}" ]; then

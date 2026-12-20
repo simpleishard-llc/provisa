@@ -13,6 +13,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "../test-utils/render";
 import type { LineageGraphData } from "../api/lineage";
+import { readCollapsibleStates } from "../components/collapsible/collapsibleState";
 
 const graph: LineageGraphData = {
   nodes: [
@@ -86,6 +87,10 @@ vi.mock("../components/lineage/LineageDag", () => ({
 }));
 
 import { LineagePage } from "../pages/LineagePage";
+import { LINEAGE_ROLE_PILLS_MAX_HEIGHT } from "../pages/lineageLayout";
+
+// The page is mounted at its own route: its title reads the page help from it (REQ-2277 rule 8).
+const LINEAGE = ["/lineage"];
 
 describe("LineagePage — REQ-1160/1161", () => {
   beforeEach(() => {
@@ -96,7 +101,7 @@ describe("LineagePage — REQ-1160/1161", () => {
 
   it("gives the query and button panels a proportional share with a floor each, wrapping below both", () => {
     // jsdom does no layout: this proves the style contract, not how the page looks when narrow.
-    render(<LineagePage />);
+    render(<LineagePage />, { initialEntries: LINEAGE });
     const editor = screen.getByTestId("lineage-editor-panel");
     const controls = screen.getByTestId("lineage-controls-panel");
     expect(editor.style.flexGrow).toBe("3");
@@ -109,21 +114,37 @@ describe("LineagePage — REQ-1160/1161", () => {
   });
 
   it("builds a statement graph and renders the DAG", async () => {
-    render(<LineagePage />);
+    render(<LineagePage />, { initialEntries: LINEAGE });
     fireEvent.click(screen.getByTestId("lineage-build"));
     await waitFor(() => expect(fetchLineageGraph).toHaveBeenCalled());
     expect(await screen.findByTestId("lineage-dag-stub")).toBeInTheDocument();
   });
 
+  // REQ-2277 rule 15: the work-surface header carries the trace as its primary action and says
+  // what the surface shows in its status chip.
+  it("heads the page with the work-surface header: the trace at the right, its state as a chip", async () => {
+    render(<LineagePage />, { initialEntries: LINEAGE });
+    const header = screen.getByTestId("work-surface-header");
+    // The same head as every page: its icon, its name and the (?) help (PageTitle), no breadcrumb.
+    expect(header).toContainElement(screen.getByTestId("page-title"));
+    expect(screen.getByRole("heading", { level: 2, name: "Data Lineage" })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+    expect(header).toContainElement(screen.getByTestId("lineage-build"));
+    expect(screen.getByTestId("work-surface-status")).toHaveTextContent("Not analyzed");
+    fireEvent.click(screen.getByTestId("lineage-build"));
+    await screen.findByTestId("lineage-dag-stub");
+    expect(screen.getByTestId("work-surface-status")).toHaveTextContent("Statement Lineage");
+  });
+
   it("characterizes a boundary-less cycle as an error", async () => {
-    render(<LineagePage />);
+    render(<LineagePage />, { initialEntries: LINEAGE });
     fireEvent.click(screen.getByTestId("lineage-build"));
     expect(await screen.findByText(/no materialization boundary/i)).toBeInTheDocument();
     expect(screen.getByText("error")).toBeInTheDocument();
   });
 
   it("loads the federation graph on demand, through the picked role", async () => {
-    render(<LineagePage />);
+    render(<LineagePage />, { initialEntries: LINEAGE });
     fireEvent.click(screen.getByTestId("lineage-federation"));
     // REQ-1625: the role is the analytic lens, so it travels with the request. It opens on the
     // user's own role and is changed with the page's own picker.
@@ -135,7 +156,7 @@ describe("LineagePage — REQ-1160/1161", () => {
   });
 
   it("offers every role in the org as a lineage perspective, not only the held ones", async () => {
-    render(<LineagePage />);
+    render(<LineagePage />, { initialEntries: LINEAGE });
     await waitFor(() => expect(fetchOrgRoles).toHaveBeenCalledWith("acme"));
     fireEvent.click(screen.getByTestId("lineage-roles"));
     // REQ-1628: "vet" is a role the user does not hold; analysing its lineage is the point.
@@ -145,7 +166,7 @@ describe("LineagePage — REQ-1160/1161", () => {
   it("withholds the perspective controls from a caller without view_governance", async () => {
     auth.capabilities = [];
     try {
-      render(<LineagePage />);
+      render(<LineagePage />, { initialEntries: LINEAGE });
       expect(screen.queryByTestId("lineage-roles")).not.toBeInTheDocument();
       expect(screen.queryByTestId("lineage-federation")).not.toBeInTheDocument();
     } finally {
@@ -154,7 +175,7 @@ describe("LineagePage — REQ-1160/1161", () => {
   });
 
   it("collapses every relation when the federation loads, and expands on demand", async () => {
-    render(<LineagePage />);
+    render(<LineagePage />, { initialEntries: LINEAGE });
     fireEvent.click(screen.getByTestId("lineage-federation"));
     // REQ-1627: a federation arrives collapsed — one node per relation, not one per column.
     expect(await screen.findByText("orders")).toBeInTheDocument();
@@ -165,7 +186,7 @@ describe("LineagePage — REQ-1160/1161", () => {
   });
 
   it("opens the near-fullscreen view over the same graph", async () => {
-    render(<LineagePage />);
+    render(<LineagePage />, { initialEntries: LINEAGE });
     fireEvent.click(screen.getByTestId("lineage-build"));
     await screen.findByTestId("lineage-dag-stub");
     expect(screen.getAllByTestId("lineage-dag-stub")).toHaveLength(1);
@@ -178,6 +199,49 @@ describe("LineagePage — REQ-1160/1161", () => {
     render(<LineagePage />, { initialEntries: ["/lineage?sql=SELECT%20a%20FROM%20t"] });
     await waitFor(() => expect(fetchLineageGraph).toHaveBeenCalledWith("SELECT a FROM t"));
     expect(await screen.findByTestId("lineage-dag-stub")).toBeInTheDocument();
+  });
+
+  // REQ-2277 (maintainer 2026-12-20): the intro is an expandable panel, closed until opened, and it
+  // opens again as this viewer left it.
+  it("folds the intro into a collapsible panel, closed by default and remembered when opened", () => {
+    localStorage.clear();
+    const { unmount } = render(<LineagePage />, { initialEntries: LINEAGE });
+    const toggle = screen.getByTestId("lineage-intro-toggle");
+    expect(toggle).toHaveTextContent("How lineage works");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("lineage-intro")).toHaveAttribute("data-collapsible-id", "lineage.intro");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(/maps each result column back/)).toBeInTheDocument();
+    expect(readCollapsibleStates()["lineage.intro"]).toEqual({ intro: true });
+    unmount();
+    render(<LineagePage />, { initialEntries: LINEAGE });
+    expect(screen.getByTestId("lineage-intro-toggle")).toHaveAttribute("aria-expanded", "true");
+    localStorage.clear();
+  });
+
+  // REQ-2277 (maintainer 2026-12-20): Complete Lineage is a page action, in the head beside the
+  // statement trace, not a button under the role picker.
+  it("puts Complete Lineage in the head's action bar beside Statement Lineage", () => {
+    render(<LineagePage />, { initialEntries: LINEAGE });
+    const actions = screen.getByTestId("work-surface-action");
+    expect(actions).toContainElement(screen.getByTestId("lineage-federation"));
+    expect(actions).toContainElement(screen.getByTestId("lineage-build"));
+    expect(screen.getByTestId("lineage-controls-panel")).not.toContainElement(
+      screen.getByTestId("lineage-federation"),
+    );
+  });
+
+  // REQ-2277 (maintainer 2026-12-20): with every role picked, the picker shows at most three lines
+  // of role pills and scrolls inside beyond that; the open list is unchanged.
+  it("bounds the role picker's pills to three lines, scrolling inside beyond that", () => {
+    render(<LineagePage />, { initialEntries: LINEAGE });
+    const pills = screen
+      .getByTestId("lineage-roles")
+      .closest(".mantine-MultiSelect-pillsList") as HTMLElement | null;
+    expect(pills).not.toBeNull();
+    expect(pills?.style.maxHeight).toBe(LINEAGE_ROLE_PILLS_MAX_HEIGHT);
+    expect(pills?.style.overflowY).toBe("auto");
   });
 
   it("auto-loads the federation graph focused from a ?focus= deep link", async () => {

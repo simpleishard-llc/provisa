@@ -2,6 +2,7 @@
   "lineagePage": {
     "title": "Datenherkunft",
     "intro": "Fügen Sie unten eine Abfrage ein, und Provisa führt jede Ergebnisspalte über ihre Transformationen und Befehlsaufrufe auf die ursprünglichen Quellspalten zurück. So sehen Sie, was eine Spalte speist, bevor Sie eine Sicht oder einen Befehl veröffentlichen. Oder wählen Sie <b>Vollständige Lineage</b>, um die Herkunft über alle registrierten Sichten und Datasets zu sehen.",
+    "introTitle": "So funktioniert die Datenherkunft",
     "queryLabel": "Zu analysierende Abfrage",
     "queryHelp": "Jedes SELECT, das Ihre registrierten Tabellen, Sichten oder Befehle liest. Es wird analysiert und nie ausgeführt, daher werden keine Daten gelesen.",
     "copy": "Abfrage kopieren",
@@ -15,6 +16,8 @@
     "cycleFeedback": "(zulässig: überschreitet eine Materialisierungsgrenze)",
     "cycleError": "(keine Materialisierungsgrenze: wahrscheinlich ein Entwurfsfehler)",
     "emptyTitle": "Nichts anzuzeigen",
-    "emptyBody": "Keine Lineage gefunden. Die vollständige Lineage umfasst Ihre registrierten Sichten, und bisher ist keine definiert. Registrieren Sie eine Sicht (Daten → Sichten) oder analysieren Sie oben eine Abfrage, um ihre Lineage zu sehen."
+    "emptyBody": "Keine Lineage gefunden. Die vollständige Lineage umfasst Ihre registrierten Sichten, und bisher ist keine definiert. Registrieren Sie eine Sicht (Daten → Sichten) oder analysieren Sie oben eine Abfrage, um ihre Lineage zu sehen.",
+    "statusNone": "Nicht analysiert",
+    "statusTracing": "Wird analysiert"
   }
 }

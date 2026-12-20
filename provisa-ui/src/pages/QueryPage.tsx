@@ -761,11 +761,13 @@ export function QueryPage() {
 
   useEffect(() => {
     /* eslint-disable react-hooks/set-state-in-effect -- deliberate reset of externally-fetched schema state when prerequisites are absent; the effect's job is to sync domainSchema to a network introspection fetch */
-    if (roleHeader === null || checkedDomains.size === 0 || serverSchemaVersion === null) {
+    if (roleHeader === null || serverSchemaVersion === null) {
       setDomainSchema(null);
       return;
     }
     /* eslint-enable react-hooks/set-state-in-effect */
+    // No domain checked narrows nothing, as on the SQL page: the role's whole schema, asked for
+    // with no domain.
     const domain = [...checkedDomains].sort().join(",");
     const cacheKey = storageKey(`introspection:${roleHeader}:${domain}:${serverSchemaVersion}`, {
       session: true,
@@ -778,7 +780,8 @@ export function QueryPage() {
     }
     const controller = new AbortController();
     setSchemaError(null);
-    fetch(`/data/introspection?domain=${encodeURIComponent(domain)}`, {
+    const query = domain ? `?domain=${encodeURIComponent(domain)}` : "";
+    fetch(`/data/introspection${query}`, {
       headers: { "X-Provisa-Role": roleHeader },
       signal: controller.signal,
     })
@@ -1082,7 +1085,10 @@ export function QueryPage() {
           fetcher={fetcher}
           plugins={plugins}
           forcedTheme={graphiqlTheme}
-          schema={domainSchema ?? undefined}
+          // The checked domains' schema, or none while it loads or when it failed. Never undefined:
+          // GraphiQL would then introspect through the fetcher, which answers with the role's
+          // whole schema, every domain the navbar's Domains filter left out included.
+          schema={domainSchema}
           visiblePlugin={initialVisiblePlugin}
           onTogglePluginVisibility={onPluginVisibilityChange}
           defaultEditorToolsVisibility={initialEditorTab}

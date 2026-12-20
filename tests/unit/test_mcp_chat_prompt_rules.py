@@ -369,3 +369,46 @@ class TestRecommendedOptionsArriveSelected:
         s = _flat(chat_mod._SYSTEM)
         assert "Whenever you recommend some of the options, list them in `recommended`" in s
         assert "they arrive already selected" in s
+
+
+class TestEmojiSparingly:
+    # REQ-1795 (amended 2026-12-17, AVATARS AND EMOJI): Polly uses emoji where they help, sparingly
+    # and never in place of words, as her system prompt says.
+
+    def test_the_prompt_says_emoji_help_sparingly_never_instead_of_words(self):
+        s = _flat(chat_mod._SYSTEM)
+        assert "Use emoji where they help the reader, sparingly" in s
+        assert "never in place of words" in s
+
+
+class TestAnEmojiIsAnAnswer:
+    # REQ-1795 (amended 2026-12-19, AN EMOJI IS AN ANSWER): a prompt that is only an emoji is read
+    # in light of Polly's last message: it answers her question when she asked one, and otherwise
+    # it is the person's reaction; never a new search request.
+
+    def test_the_rule_sits_beside_the_emoji_rule(self):
+        s = _flat(chat_mod._SYSTEM)
+        sparingly = s.index("Use emoji where they help the reader, sparingly")
+        answer = s.index("A prompt that is only an emoji")
+        assert 0 < answer - sparingly < 400
+
+    def test_an_emoji_answers_her_last_question_and_she_acts_on_it(self):
+        s = _flat(chat_mod._SYSTEM)
+        assert (
+            "A prompt that is only an emoji (or an emoji with a word or two) is read in light of "
+            "your last message" in s
+        )
+        assert "When your last message asked a question, it answers it" in s
+        assert "a thumbs up, check or OK (👍 ✅ 👌) is yes" in s
+        assert "a thumbs down or cross (👎 ❌) is no" in s
+        assert "act on that answer at once" in s
+
+    def test_otherwise_it_is_a_reaction_and_a_thumbs_down_gets_a_brief_question(self):
+        s = _flat(chat_mod._SYSTEM)
+        assert "Otherwise it is the person's reaction to your last answer" in s
+        assert "after a thumbs down, ask briefly what was wrong" in s
+
+    def test_it_is_never_a_redo_or_a_new_search(self):
+        s = _flat(chat_mod._SYSTEM)
+        assert "Never treat it as a new search request" in s
+        assert "never redo the work or run a new search because of it" in s

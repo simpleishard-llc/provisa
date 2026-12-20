@@ -11,7 +11,7 @@
     "enabledAria": "{{kind}} を検査する",
     "sensitive": "機微",
     "noMask": "なし",
-    "addKind": "+ 種類",
+    "addKind": "種類",
     "closeForm": "閉じる",
     "createTitle": "新しい種類",
     "editAria": "{{kind}} を編集",

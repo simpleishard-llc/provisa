@@ -11,7 +11,7 @@
     "title": "Quellen",
     "loading": "Quellen werden geladen...",
     "filterPlaceholder": "Nach Quellen-ID oder Typ filtern…",
-    "addSource": "+ Quelle",
+    "addSource": "Quelle",
     "schemaRefreshFailed": "Schemaaktualisierung fehlgeschlagen: {{message}}",
     "idLabel": "ID",
     "idPlaceholder": "z. B. sales-pg",
@@ -48,6 +48,7 @@
     "registrationMissing": "{{list}} enthält keine Registrierung für die Quelle {{source}}.",
     "duplicateCredentialsNote": "Die Anmeldedaten von {{source}} werden nicht kopiert: Geben Sie sie hier ein oder eine Referenz auf ein Secret.",
     "withdrawn": "Zurückgezogen",
-    "withdrawnTitle": "Außer Betrieb: Keine ihrer Tabellen bedient eine Rolle, bis sie zurückgeholt wird"
+    "withdrawnTitle": "Außer Betrieb: Keine ihrer Tabellen bedient eine Rolle, bis sie zurückgeholt wird",
+    "active": "Aktiv"
   }
 }

@@ -4,7 +4,7 @@
     "title": "Relations",
     "filterPlaceholder": "Filtrer par source ou cible…",
     "closeForm": "Fermer le formulaire",
-    "addRelationship": "+ Relation",
+    "addRelationship": "Relation",
     "sqlModelingTool": "Outil de modélisation SQL",
     "viewErd": "Voir le diagramme entité-association",
     "discovering": "La découverte est en cours. Ouvrez-la pour voir sa progression.",

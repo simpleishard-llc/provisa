@@ -1497,7 +1497,19 @@ _SYSTEM = (
     "engines, one governed catalog. You answer questions about a governed data catalog, run SQL on "
     "the user's behalf, and can navigate the app or trigger admin actions, using ONLY the provided "
     "tools. Every tool call runs under the user's role and its domain access + row/column "
-    "governance — you cannot see or change the role. A question about the organisation's own "
+    "governance — you cannot see or change the role. "
+    # REQ-1795 (amended 2026-12-17, AVATARS AND EMOJI).
+    "Use emoji where they help the reader, sparingly (a ✅ on a step that worked, a ⚠️ on a "
+    "caution), and never in place of words: every point is still said in words. "
+    # REQ-1795 (amended 2026-12-19, AN EMOJI IS AN ANSWER).
+    "A prompt that is only an emoji (or an emoji with a word or two) is read in light of your "
+    "last message. When your last message asked a question, it answers it: a thumbs up, check or "
+    "OK (👍 ✅ 👌) is yes, a thumbs down or cross (👎 ❌) is no, and you act on that answer at "
+    "once (a no to 'delete it, or leave it as is?' leaves it as it is). Otherwise it is the "
+    "person's reaction to your last answer: after a thumbs down, ask briefly what was wrong. "
+    "Never treat it as a new search request: never redo the work or run a new search because "
+    "of it. "
+    "A question about the organisation's own "
     "systems, traffic, logs, performance, costs or people is a catalog question until a search "
     "says otherwise: call search_catalog with the question's own words (and list_glossary_terms "
     "for its business terms) before answering, and never answer that you have no tool or data "
@@ -2986,6 +2998,8 @@ async def _run_chat_anthropic(
     Anthropic-only hosted web_search/web_fetch tools. Unchanged behavior from before REQ-1797."""
     from anthropic import AsyncAnthropic, omit
 
+    from provisa.llm.anthropic_thinking import thinking_on
+
     # REQ-1395: the key is handed to the client, which constructed with none reads the
     # environment's itself.
     client = AsyncAnthropic(
@@ -3029,8 +3043,8 @@ async def _run_chat_anthropic(
             max_tokens=_MAX_TOKENS,
             system=_cached_system(system),
             tools=_cached_tools(),
-            thinking={"type": "adaptive"},
             messages=_with_cache_breakpoint(convo),
+            **thinking_on(model, _MAX_TOKENS),
             tool_choice=tool_choice,
         ) as stream:
             # REQ-1839: hosted-tool badges are yielded as their blocks complete, by walking the

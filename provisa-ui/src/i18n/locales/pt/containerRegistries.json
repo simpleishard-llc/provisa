@@ -2,6 +2,7 @@
   "containerRegistries": {
     "help": "Os registros para os quais a imagem construída de uma fonte de código pode ser enviada, para executá-la em um host remoto. Cada campo pode conter um valor ou uma referência a um segredo como ${secret:registry_token}. Sem registro, a imagem construída é baixada em vez disso.",
     "add": "Adicionar registro de contêineres",
+    "addLabel": "Registro",
     "none": "Nenhum registro de contêineres. As imagens construídas ainda podem ser baixadas.",
     "noMatch": "Nenhum registro de contêineres corresponde ao filtro.",
     "address": "Registro e namespace",

@@ -11,7 +11,7 @@
     "title": "Orígenes",
     "loading": "Cargando orígenes...",
     "filterPlaceholder": "Filtrar por ID o tipo de origen…",
-    "addSource": "+ Origen",
+    "addSource": "Origen",
     "schemaRefreshFailed": "Error al actualizar el esquema: {{message}}",
     "idLabel": "ID",
     "idPlaceholder": "p. ej. sales-pg",
@@ -48,6 +48,7 @@
     "registrationMissing": "{{list}} no contiene ningún registro de la fuente {{source}}.",
     "duplicateCredentialsNote": "Las credenciales de {{source}} no se copian: introdúzcalas aquí, o una referencia a un secreto.",
     "withdrawn": "Retirado",
-    "withdrawnTitle": "Fuera de producción: ninguna de sus tablas sirve a ningún rol hasta que se restituya"
+    "withdrawnTitle": "Fuera de producción: ninguna de sus tablas sirve a ningún rol hasta que se restituya",
+    "active": "Activo"
   }
 }

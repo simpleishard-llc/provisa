@@ -2,6 +2,7 @@
   "containerRegistries": {
     "help": "Les registres vers lesquels l'image construite d'une source de code peut être poussée, pour l'exécuter sur un hôte distant. Chaque champ peut contenir une valeur ou une référence de secret comme ${secret:registry_token}. Sans registre, l'image construite est téléchargée à la place.",
     "add": "Ajouter un registre de conteneurs",
+    "addLabel": "Registre",
     "none": "Aucun registre de conteneurs. Les images construites peuvent toujours être téléchargées.",
     "noMatch": "Aucun registre de conteneurs ne correspond au filtre.",
     "address": "Registre et espace de noms",

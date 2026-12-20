@@ -2,6 +2,7 @@
   "lineagePage": {
     "title": "Linhagem de dados",
     "intro": "Cole uma consulta abaixo e o Provisa rastreia cada coluna do resultado através de suas transformações e chamadas de comando até as colunas de origem, para que você veja o que alimenta uma coluna antes de publicar uma exibição ou um comando. Ou escolha <b>Linhagem completa</b> para ver a procedência em todas as exibições e conjuntos de dados registrados.",
+    "introTitle": "Como funciona a linhagem",
     "queryLabel": "Consulta a analisar",
     "queryHelp": "Qualquer SELECT que leia suas tabelas, exibições ou comandos registrados. Ele é analisado e nunca executado, então nenhum dado é lido.",
     "copy": "Copiar consulta",
@@ -15,6 +16,8 @@
     "cycleFeedback": "(válido: cruza um limite materializado)",
     "cycleError": "(sem limite de materialização: provavelmente um erro de projeto)",
     "emptyTitle": "Nada a mostrar",
-    "emptyBody": "Nenhuma linhagem encontrada. A linhagem completa abrange suas exibições registradas, e nenhuma está definida ainda. Registre uma exibição (Dados → Exibições) ou analise uma consulta acima para ver sua linhagem."
+    "emptyBody": "Nenhuma linhagem encontrada. A linhagem completa abrange suas exibições registradas, e nenhuma está definida ainda. Registre uma exibição (Dados → Exibições) ou analise uma consulta acima para ver sua linhagem.",
+    "statusNone": "Não analisado",
+    "statusTracing": "Analisando"
   }
 }

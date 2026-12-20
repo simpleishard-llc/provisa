@@ -104,6 +104,9 @@ async def _reconcile_mv_store_schemas(
             # (domain_tables.first_builds), which takes a table that is there as built. Made here,
             # empty, it was never filled.
             continue
+        if getattr(mv, "entity_view", None) is not None:
+            # REQ-2281: an entity view's build writes its own store table's shape.
+            continue
         if getattr(mv, "bitemporal", None) is not None:
             # REQ-1162: bitemporal MVs manage their own store schema (sys cols included) via
             # _refresh_bitemporal — reconcile_mv_table only knows business columns and would
@@ -711,14 +714,25 @@ def _wire_replica_builds(scheduler: Any, state: Any, log: Any) -> None:
         )
 
 
-def _views_built_here(registry: Any) -> list[Any]:
-    """The enabled views this region builds (REQ-1921): every one naming no region, and those
-    naming this one. One naming another region is built and kept only there."""
+def _views_built_here(registry: Any, org_id: str) -> list[Any]:
+    """The enabled views this region builds of org ``org_id`` (REQ-1921): every one naming no
+    region, and those naming this one. One naming another region is built and kept only there.
+
+    REQ-2281: a demo template's entity views are left out: they are built by its preparation alone
+    (demo_templates.build_entities). Nobody reads the template, and a refresh of one would rewrite
+    the tables its sandboxes are copied from."""
+    from provisa.core.org_ids import is_template_org
+    from provisa.entities.views import view_of_build
     from provisa.federation.replica_converge import builds_here
 
     if registry is None:
         return []
-    return [mv for mv in registry.get_enabled() if builds_here(mv.region)]
+    template = is_template_org(org_id)
+    return [
+        mv
+        for mv in registry.get_enabled()
+        if builds_here(mv.region) and not (template and view_of_build(mv) is not None)
+    ]
 
 
 def _lineage(mvs: list[Any], state: Any, log: Any) -> dict[str, set[str]]:
@@ -759,7 +773,7 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
             log.info("event loop: no materialization store configured — skipping")
             return 0
 
-        mvs = _views_built_here(getattr(state, "mv_registry", None))
+        mvs = _views_built_here(getattr(state, "mv_registry", None), wired_for()[0])
 
         # The fan-out set: each view's inputs resolved against the model (REQ-939), never matched
         # by the spelling its SQL uses. A view whose input does not resolve is refused alone, named
@@ -825,11 +839,19 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
 
         _mv_cols: dict[str, list[tuple[str, str]]] = {}
         _unbuilt = {view_node(m) for m in mvs if getattr(m, "last_refresh_at", None) is None}
+        from provisa.entities.views import columns as _entity_columns
+
         for _m in mvs:
             _sql = getattr(_m, "sql", None)
             if not _sql:
                 continue
             _key = view_node(_m)
+            _entity_cols = _entity_columns(_m)
+            if _entity_cols is not None:
+                # REQ-2281: an entity view's columns are its build's; its definition names only
+                # its inputs, and it is wired whether or not they are built.
+                _mv_cols[_key] = _entity_cols
+                continue
             _waits_on = sorted(graph.get(_key, set()) & _unbuilt)
             if _waits_on:
                 # A view over a view not built yet has nothing to read: no probe, it is wired when
@@ -872,6 +894,7 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
         def mv_columns(mv: Any) -> list[tuple[str, str]] | None:
             return _mv_cols.get(view_node(mv))
 
+        from provisa.entities.views import generate as entity_generate
         from provisa.mv.change_refresh import change_generate
 
         def mv_admit_deltas(mv: Any) -> Any:
@@ -999,6 +1022,7 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
             mv_refreshed=mv_refreshed,
             mv_started=mv_refreshed.started,
             mv_change=lambda mv: change_generate(state, engine, mv),  # REQ-2249
+            mv_entity=lambda mv: entity_generate(state, mv),  # REQ-2281
         )
         processors = build_processors(
             specs, db=db, dependents_of=dependents_of, on_event=node_event_triggers(state)
@@ -1038,9 +1062,6 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
         )
         from provisa.core import settings_registry
 
-        _register_entity_refresh(
-            scheduler, seconds=settings_registry.value("materialized_views.default_ttl"), seed=seed
-        )
         # REQ-2282: the text scanner's cycle, on the same cadence.
         from provisa.api._entity_text import register_scan_job
 
@@ -1067,28 +1088,6 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
     except Exception:
         log.exception("event loop wiring failed — the app runs without it")
         return 0
-
-
-def _register_entity_refresh(scheduler: Any, *, seconds: int, seed: bool) -> None:
-    """REQ-2281: the entity hubs and links of the org wired are refreshed like a view, on the
-    views' default cadence (and at once on a tagged table's change, scheduler.table_triggers).
-    ``seed``: this is its runtime's first wiring.
-
-    A demo's are built as it starts too, not an interval later: its tour reads them minutes in. A
-    demo template's are built by its preparation alone (demo_templates.build_entities): nobody
-    reads the template, and a refresh of it would rewrite the tables its sandboxes are copied
-    from."""
-    from provisa.api._entity_tables import refresh_all
-    from provisa.core.demo import is_demo
-    from provisa.core.org_ids import is_template_org
-    from provisa.entities.schedule import register_first_build, register_refresh_job
-
-    wiring = wired_for()
-    if is_template_org(wiring[0]):
-        return
-    register_refresh_job(scheduler, wiring=wiring, seconds=seconds, refresh=refresh_all)
-    if seed and is_demo():
-        register_first_build(scheduler, wiring=wiring, seconds=seconds, refresh=refresh_all)
 
 
 def node_event_triggers(state: Any) -> Any:
@@ -1208,7 +1207,7 @@ async def wire_new_poll_jobs(*, state: Any, log: Any) -> int:
 
             return _fetch
 
-        mvs = _views_built_here(getattr(state, "mv_registry", None))
+        mvs = _views_built_here(getattr(state, "mv_registry", None), wired_for()[0])
         graph = _lineage(mvs, state, log)
         try:
             dependents_of = supervisor.dependents_of(graph)

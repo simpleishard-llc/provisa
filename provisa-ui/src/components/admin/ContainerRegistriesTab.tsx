@@ -16,11 +16,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
-  ActionIcon,
   Alert,
-  Button,
   Checkbox,
-  Group,
   PasswordInput,
   Stack,
   Table,
@@ -28,7 +25,7 @@ import {
   Textarea,
   TextInput,
 } from "@mantine/core";
-import { Container, Pencil, X } from "lucide-react";
+import { Container, Pencil, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   addContainerRegistry,
@@ -39,20 +36,21 @@ import {
 } from "../../api/containerRegistries";
 import { useAuth } from "../../context/AuthContext";
 import { PageTitle } from "../PageTitle";
-import { Tip } from "../Tip";
 import { FormChecks, FormField, FormFooter, FormLayout, FormRead } from "../form/FormLayout";
 import { useRequiredFields } from "../form/useRequiredFields";
-import { ListRow } from "../list/ListTable";
-import { PanelDelete } from "../list/PanelDelete";
-import { PanelDuplicate } from "../list/PanelDuplicate";
+import { ListActionsHead, ListRow } from "../list/ListTable";
+import { duplicateAction } from "../list/duplicateAction";
+import { PanelRowActions } from "../list/PanelRowActions";
+import { RowMenu, type RowAction } from "../list/RowMenu";
 import { SortGroupTable } from "../list/SortGroupTable";
-import { PanelActions, SplitPane } from "../list/SplitPane";
+import { SplitPane } from "../list/SplitPane";
 import { useRememberedDetail } from "../list/useDetailParam";
 import { detailListOf, searchNarrowing, shownBy } from "../list/leftOut";
 import { useUrlFilter } from "../list/useUrlFilter";
 import { FilterInput } from "./FilterInput";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
+import { CreateButton } from "../CreateButton";
 
 /** An entry as the form holds it. */
 interface Draft {
@@ -77,7 +75,8 @@ const BLANK: Draft = { address: "", username: "", credential: "", isDefault: fal
 type Mode = "create" | "edit" | null;
 
 /** REQ-2277: the object management anatomy -- the header (title, filter, Add), the list, and a row
- * opening the registry's panel (?registry=<id>), read, with Edit, Duplicate and Delete in its head. */
+ * opening the registry's panel (?registry=<id>), read, with Edit, Duplicate and Delete in its head
+ * and, the same list (rule 13), in its row's menu. */
 export function ContainerRegistriesTab({ title }: { title: string }) {
   const { t } = useTranslation();
   const { activeOrgId } = useAuth();
@@ -274,40 +273,42 @@ export function ContainerRegistriesTab({ title }: { title: string }) {
     </FormLayout>
   );
 
+  // REQ-2277 rule 13: one list per registry, its row's menu and its panel's head.
+  const actionsOf = (r: ContainerRegistry): RowAction[] => [
+    {
+      id: "edit",
+      label: t("containerRegistries.edit", { name: r.address }),
+      icon: <Pencil size={14} />,
+      onSelect: () => {
+        detail.open(r.id);
+        openForm("edit", draftOf(r));
+      },
+    },
+    duplicateAction(t, () => openForm("create", { ...draftOf(r), isDefault: false })),
+    {
+      id: "remove",
+      label: t("containerRegistries.remove"),
+      icon: <Trash2 size={14} />,
+      danger: true,
+      deletes: true,
+      confirm: {
+        title: t("containerRegistries.remove"),
+        consequence: t("containerRegistries.removeConfirm", { name: r.address }),
+        confirmLabel: t("common.delete"),
+      },
+      onSelect: () => remove(r),
+    },
+  ];
+
   const readView = (r: ContainerRegistry) => (
     <Stack gap="sm" data-testid={`container-registry-detail-${r.id}`}>
-      <PanelActions>
-        <fieldset className="panel-action-set">
-          <Group gap="xs">
-            <Tip text={t("containerRegistries.edit", { name: r.address })} named>
-              <ActionIcon
-                aria-label={t("containerRegistries.edit", { name: r.address })}
-                data-testid={`container-registry-edit-${r.id}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openForm("edit", draftOf(r));
-                }}
-              >
-                <Pencil size={14} />
-              </ActionIcon>
-            </Tip>
-            <PanelDuplicate
-              name={r.address}
-              onDuplicate={() => openForm("create", { ...draftOf(r), isDefault: false })}
-              testId={`container-registry-duplicate-${r.id}`}
-            />
-            <PanelDelete
-              itemKey={r.id}
-              title={t("containerRegistries.remove")}
-              consequence={t("containerRegistries.removeConfirm", { name: r.address })}
-              ariaLabel={t("containerRegistries.remove")}
-              testId={`container-registry-remove-${r.id}`}
-              onDelete={() => remove(r)}
-            />
-          </Group>
-        </fieldset>
-      </PanelActions>
-      <FormRead testId={`container-registry-read-${r.id}`}>{fields(draftOf(r), false)}</FormRead>
+      <PanelRowActions
+        itemKey={r.id}
+        actions={actionsOf(r)}
+        testId={`container-registry-panel-${r.id}`}
+      >
+        <FormRead testId={`container-registry-read-${r.id}`}>{fields(draftOf(r), false)}</FormRead>
+      </PanelRowActions>
     </Stack>
   );
 
@@ -338,14 +339,13 @@ export function ContainerRegistriesTab({ title }: { title: string }) {
             description={t("pageCommands.addContainerRegistry")}
             docs="code-sources/#deployment"
           >
-            <Button
-              variant={mode === "create" ? "outline" : "filled"}
+            <CreateButton
+              label={t("containerRegistries.addLabel")}
+              open={mode === "create"}
+              closeLabel={t("containerRegistries.closeForm")}
               onClick={() => (mode === "create" ? closeForm() : openForm("create", BLANK))}
-              aria-label={mode === "create" ? t("containerRegistries.closeForm") : undefined}
               data-testid="container-registries-add"
-            >
-              {mode === "create" ? <X size={14} /> : t("containerRegistries.add")}
-            </Button>
+            />
           </PageCommand>
         </PageActions>
       </div>
@@ -395,8 +395,13 @@ export function ContainerRegistriesTab({ title }: { title: string }) {
                   groupValue: (r) => (r.default ? yes : t("detailFields.no")),
                 },
               ]}
-              headers={[{ col: "address" }, { col: "username" }, { col: "default" }]}
-              colSpan={3}
+              headers={[
+                { col: "address" },
+                { col: "username" },
+                { col: "default" },
+                <ListActionsHead key="actions" />,
+              ]}
+              colSpan={4}
               rowKey={(r) => r.id}
               // A list a filter emptied says so, never that none is kept.
               empty={
@@ -416,6 +421,11 @@ export function ContainerRegistriesTab({ title }: { title: string }) {
                   <Table.Td>{r.address}</Table.Td>
                   <Table.Td>{r.username}</Table.Td>
                   <Table.Td>{r.default ? yes : ""}</Table.Td>
+                  <RowMenu
+                    name={r.address}
+                    actions={actionsOf(r)}
+                    testId={`container-registry-menu-${r.id}`}
+                  />
                 </ListRow>
               )}
             />

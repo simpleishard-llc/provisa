@@ -1071,6 +1071,30 @@ class TestCurrentRoute:  # REQ-1800
         system = holder["client"].messages.calls[0]["system"]
         assert "/admin/sources" in system[0]["text"]
 
+    async def test_an_emoji_reply_reaches_the_model_after_her_question(self, monkeypatch):
+        """REQ-1795 (amended 2026-12-19, AN EMOJI IS AN ANSWER): the history sent with an emoji
+        reply carries Polly's last message, the question it answers, in order before it."""
+        resp = SimpleNamespace(
+            content=[_block(type="text", text="Left as it is.")], stop_reason="end_turn"
+        )
+        holder = _install_fake_anthropic(monkeypatch, [resp])
+        question = "Would you like me to delete it, or leave it as is?"
+        history = [
+            {"role": "user", "content": "is there a duplicate revenue term?"},
+            {"role": "assistant", "content": question},
+            {"role": "user", "content": "👎"},
+        ]
+
+        async for _ in chat_mod.run_chat(_state(), "analyst", history):
+            pass
+
+        call = holder["client"].messages.calls[0]
+        sent = call["messages"]
+        assert sent[-2] == {"role": "assistant", "content": question}
+        assert sent[-1]["role"] == "user"
+        assert [b["text"] for b in sent[-1]["content"]] == ["👎"]
+        assert "A prompt that is only an emoji" in " ".join(call["system"][0]["text"].split())
+
 
 class TestModelResolution:
     async def test_env_override_wins(self, monkeypatch):
@@ -1413,6 +1437,35 @@ class TestEveryCallIsCapped:
         async for _ in chat_mod.run_chat(_state(), "analyst", [{"role": "user", "content": "hi"}]):
             pass
         assert holder["client"].messages.calls[0]["max_tokens"] == chat_mod._MAX_TOKENS
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("model", "thinking"),
+        [
+            ("claude-opus-5-5", {"type": "adaptive"}),
+            ("claude-sonnet-5-5", {"type": "adaptive"}),
+            ("claude-opus-4-8", {"type": "adaptive"}),
+            # Haiku 4.5 takes no adaptive thinking: a thinking budget, half the cap.
+            (
+                "claude-haiku-4-5-20251001",
+                {"type": "enabled", "budget_tokens": chat_mod._MAX_TOKENS // 2},
+            ),
+        ],
+    )
+    async def test_an_anthropic_call_asks_for_thinking_as_its_model_takes_it(
+        self, monkeypatch, model, thinking
+    ):
+        async def _model(_state):
+            return model
+
+        monkeypatch.setattr(chat_mod, "_resolve_model", _model)
+        holder = _install_fake_anthropic(
+            monkeypatch,
+            [SimpleNamespace(content=[_block(type="text", text="hi")], stop_reason="end_turn")],
+        )
+        async for _ in chat_mod.run_chat(_state(), "analyst", [{"role": "user", "content": "hi"}]):
+            pass
+        assert holder["client"].messages.calls[0]["thinking"] == thinking
 
 
 def test_polly_searches_before_saying_it_has_no_tool():

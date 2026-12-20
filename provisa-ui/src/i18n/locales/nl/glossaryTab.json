@@ -190,6 +190,8 @@
     "groundingValue_grounded": "Verankerd",
     "groundingValue_grounded_pending": "Verankerd · via een concept",
     "groundingValue_not_grounded": "Niet verankerd",
+    "groundingThroughMetrics_one": "Via de metriek {{metrics}}",
+    "groundingThroughMetrics_other": "Via de metrieken {{metrics}}",
     "pendingOn": "Goedkeuring van {{terms}} verankert hem.",
     "filterStatus": "Status",
     "filterStatusHint": "Alleen deze statussen tonen",
@@ -294,6 +296,7 @@
     "rejectEdge": "Afwijzen",
     "rejectedEdges": "Afgewezen",
     "restoreEdge": "Herstellen",
-    "definedTitle": "Gedefinieerd in"
+    "definedTitle": "Gedefinieerd in",
+    "measuredByLabel": "Gemeten door"
   }
 }

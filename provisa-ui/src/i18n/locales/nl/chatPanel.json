@@ -40,6 +40,11 @@
     "attachTooLarge": "{{name}} is groter dan {{limit}} MB, het maximum voor een bestand dat aan Polly wordt toegevoegd.",
     "attachTooMany": "Een gesprek kan {{max}} bijgevoegde bestanden bevatten. Verwijder er een om een ander toe te voegen.",
     "removeAttachment": "{{name}} verwijderen",
-    "download": "Downloaden"
+    "download": "Downloaden",
+    "emoji": "Emoji invoegen",
+    "queued": "In de wachtrij",
+    "queuedSend": "Nu verzenden",
+    "queuedEdit": "Vraag in de wachtrij bewerken",
+    "queuedRemove": "Vraag uit de wachtrij verwijderen"
   }
 }

@@ -150,7 +150,7 @@
         "minted_pgwire": "PostgreSQL wire for minted tokens",
         "minted_flight": "Arrow Flight for minted tokens"
       },
-      "addRow": "Add row",
+      "addRow": "Row",
       "removeRow": "Remove row"
     },
     "transportHelp": {
@@ -213,6 +213,7 @@
     "domainAliasPlaceholder": "gql alias (optional)",
     "domainAliasPlaceholderDefault": "alias (default: {{alias}})",
     "addDomain": "Add Domain",
+    "addDomainLabel": "Domain",
     "domainAdded": "Added \"{{id}}\"",
     "domainDeleted": "Deleted \"{{id}}\"",
     "policyApplied": "Domain policy applied.",

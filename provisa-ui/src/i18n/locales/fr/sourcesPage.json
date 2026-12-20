@@ -11,7 +11,7 @@
     "title": "Sources",
     "loading": "Chargement des sources...",
     "filterPlaceholder": "Filtrer par ID ou type de source…",
-    "addSource": "+ Source",
+    "addSource": "Source",
     "schemaRefreshFailed": "Échec de l'actualisation du schéma : {{message}}",
     "idLabel": "ID",
     "idPlaceholder": "p. ex. sales-pg",
@@ -48,6 +48,7 @@
     "registrationMissing": "{{list}} ne contient aucun enregistrement pour la source {{source}}.",
     "duplicateCredentialsNote": "Les identifiants de {{source}} ne sont pas copiés : saisissez-les ici, ou une référence de secret.",
     "withdrawn": "Retirée",
-    "withdrawnTitle": "Hors production : aucune de ses tables n'est servie à aucun rôle tant qu'elle n'est pas remise"
+    "withdrawnTitle": "Hors production : aucune de ses tables n'est servie à aucun rôle tant qu'elle n'est pas remise",
+    "active": "Active"
   }
 }
