@@ -190,7 +190,7 @@
     "readingAny": "Beliebig",
     "readingYes": "Ja",
     "readingNo": "Nein",
-    "readingAddLevel": "Überschriftenebene hinzufügen",
+    "readingAddLevel": "Überschriftenebene",
     "uriConnectionHelp": "Geben Sie einen Ordner innerhalb der gespeicherten Verbindung ein, etwa policies, oder lassen Sie das Feld leer, um alles zu lesen.",
     "useConnection": "Anmeldung einer gespeicherten Verbindung verwenden",
     "useConnectionHelp": "Aktivieren Sie dies, um sich mit einer bereits gespeicherten Verbindung anzumelden, damit Sie die Anmeldung nicht erneut eingeben müssen.",

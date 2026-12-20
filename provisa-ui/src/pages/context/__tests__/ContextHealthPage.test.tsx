@@ -649,6 +649,25 @@ describe("the stewardship summary's three lists", () => {
     expect(rowsOf("stewardship-waiting")).toEqual([9]);
   });
 
+  // REQ-2277 (amended 2026-12-20): the list with a status column counts each status.
+  it("counts the terms agents see by status, and narrows to a status chip", async () => {
+    render(<ContextHealthPage />);
+    const strip = await screen.findByTestId("stewardship-agent-visible-counts");
+    expect(within(strip).getByTestId("stewardship-agent-visible-counts-total")).toHaveTextContent(
+      "All3",
+    );
+    expect(
+      within(strip).getByTestId("stewardship-agent-visible-counts-approved"),
+    ).toHaveTextContent("Approved2");
+    expect(within(strip).getByTestId("stewardship-agent-visible-counts-draft")).toHaveTextContent(
+      "Draft1",
+    );
+    fireEvent.click(within(strip).getByRole("checkbox", { name: /Draft/ }));
+    await waitFor(() => expect(rowsOf("stewardship-agent-visible")).toEqual([4]));
+    // The other lists are not narrowed by it.
+    expect(rowsOf("stewardship-approved-not-grounded")).toEqual([10, 3]);
+  });
+
   it("opens with the filters a link names", async () => {
     render(<ContextHealthPage />, { initialEntries: ["/context/health?noDataSearch=attr"] });
     await screen.findByTestId("stewardship-approved-not-grounded");

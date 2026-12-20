@@ -87,6 +87,7 @@
     "definition": "Определение",
     "save": "Сохранить",
     "addAlignment": "Добавить сопоставление",
+    "alignment": "Сопоставление",
     "addAlignmentTitle": "Сопоставить {{name}}",
     "withTerm": "С термином глоссария",
     "withItem": "С другим элементом",

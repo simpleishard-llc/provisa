@@ -13,19 +13,11 @@
 // words; the colours are the lifecycle's.
 
 import { Badge } from "@mantine/core";
-import type { LifecycleStatus } from "../../types/lifecycle";
+import { STATUS_COLOUR, type LifecycleStatus } from "../../types/lifecycle";
 import { Tip } from "../Tip";
 
 /** A badge's status: the lifecycle's, or a term's approved (REQ-1387), which takes live's place. */
 type BadgeStatus = LifecycleStatus | "approved";
-
-const COLOUR: Record<BadgeStatus, string> = {
-  draft: "yellow",
-  live: "green",
-  approved: "green",
-  deprecated: "gray",
-  retired: "orange",
-};
 
 /** A status, named by ``label``; ``help``, where given, behind it as a tip. */
 export function StatusBadge({
@@ -43,7 +35,7 @@ export function StatusBadge({
     <Badge
       size="xs"
       variant="light"
-      color={COLOUR[status]}
+      color={STATUS_COLOUR[status]}
       data-status={status}
       data-testid={testId}
     >

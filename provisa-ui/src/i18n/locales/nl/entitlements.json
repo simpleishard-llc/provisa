@@ -95,6 +95,7 @@
       "editList": "Lijst {{kind}} bewerken",
       "endList": "Lijst {{kind}} beëindigen",
       "addList": "Lijst toevoegen",
+      "list": "Lijst",
       "endPrompt": "Lijst {{kind}} beëindigen. De standaard van de rol geldt weer.",
       "endButton": "Lijst beëindigen",
       "noRoles": "Deze persoon heeft geen rol die u beheert.",

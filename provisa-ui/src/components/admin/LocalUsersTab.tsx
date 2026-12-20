@@ -24,7 +24,7 @@ import {
 } from "@mantine/core";
 import { ModalLayout } from "../modal/ModalLayout";
 import { notifications } from "@mantine/notifications";
-import { ChevronDown, ChevronRight, Plus, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Trash2, X } from "lucide-react";
 import {
   fetchLocalUsers,
   createLocalUser,
@@ -42,6 +42,7 @@ import { SortGroupTable } from "../list/SortGroupTable";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
 import { useRequiredFields } from "../form/useRequiredFields";
 import { MemberAccessForm } from "./MemberAccessForm";
+import { CreateButton } from "../CreateButton";
 
 /**
  * A user's row opens and closes on its name. The name asks for no more than a list column's cap;
@@ -273,13 +274,11 @@ export function LocalUsersTab({ allRoles, allDomains }: LocalUsersTabProps) {
         </>
       ) : (
         <FormFooter>
-          <Button
-            leftSection={<Plus size={14} />}
+          <CreateButton
             onClick={() => setCreating(true)}
             data-testid="local-user-add"
-          >
-            {t("localUsers.createButton")}
-          </Button>
+            label={t("localUsers.createButton")}
+          />
         </FormFooter>
       )}
 

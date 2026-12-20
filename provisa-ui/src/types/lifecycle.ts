@@ -10,3 +10,21 @@
 
 // The lifecycle every governed object shares -- a glossary term (REQ-2144), a data product.
 export type LifecycleStatus = "draft" | "live" | "deprecated" | "retired";
+
+/** The lifecycle's statuses, in order. */
+export const LIFECYCLE_STATUSES: readonly LifecycleStatus[] = [
+  "draft",
+  "live",
+  "deprecated",
+  "retired",
+];
+
+/** A status's colour: the lifecycle's, or a term's approved (REQ-1387), which takes live's place.
+ *  Its badge (StatusBadge) and its count strip chip (CountStrip) share it. */
+export const STATUS_COLOUR: Record<LifecycleStatus | "approved", string> = {
+  draft: "yellow",
+  live: "green",
+  approved: "green",
+  deprecated: "gray",
+  retired: "orange",
+};

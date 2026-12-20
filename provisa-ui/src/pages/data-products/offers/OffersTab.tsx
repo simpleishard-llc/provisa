@@ -13,12 +13,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Loader, Paper, Stack, Text, Title } from "@mantine/core";
-import { Plus } from "lucide-react";
+import { Alert, Loader, Paper, Stack, Text, Title } from "@mantine/core";
 import { fetchBids, fetchOffers, type Bid, type Offer } from "../../../api/dataProductOffers";
 import { AddOfferForm, type OfferDataset } from "./AddOfferForm";
 import { OfferCard } from "./OfferCard";
 import type { ContractContext } from "./OfferContracts";
+import { CreateButton } from "../../../components/CreateButton";
 
 export function OffersTab({
   productId,
@@ -136,15 +136,13 @@ export function OffersTab({
           </Paper>
         ) : (
           <div>
-            <Button
+            <CreateButton
               size="xs"
               variant="light"
-              leftSection={<Plus size={13} />}
               onClick={() => setAdding(true)}
               data-testid="add-offer-open-button"
-            >
-              {t("dataProductOffers.add")}
-            </Button>
+              label={t("dataProductOffers.add")}
+            />
           </div>
         ))}
     </Stack>
