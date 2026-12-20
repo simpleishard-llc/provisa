@@ -8222,6 +8222,7 @@
   "es/serverErrors.json::serverErrors.data_product.finding.retirement_blocked": "This data product was due to retire on {{retire_on}} but still has members. Retire it with a successor to take them.",
   "es/serverErrors.json::serverErrors.data_product.finding.successor_retired": "The data product that took this one's members, '{{successor}}', has been retired too.",
   "es/serverErrors.json::serverErrors.data_product.members.domain_has_members": "Data product {{data_product}} cannot move to domain {{domain}} while it has members from another domain: {{members}}. Take them out of the product first.",
+  "es/serverErrors.json::serverErrors.data_product.offer.product_not_live": "An offer is made only on a live data product; {{data_product}} is {{status}}.",
   "es/serverErrors.json::serverErrors.data_product.owner_not_eligible": "{{owner}} holds no role with the data_product_owner capability, so cannot be named an owner of data product {{data_product}}. Grant them such a role first.",
   "es/serverErrors.json::serverErrors.data_product.owner_role_not_eligible": "Role {{role}} does not hold the data_product_owner capability, so cannot be named an owner of data product {{data_product}}. Give the role that capability first.",
   "es/serverErrors.json::serverErrors.data_product.owners_change_refused": "Only an org admin or a current owner of data product {{data_product}} may change its owners.",
