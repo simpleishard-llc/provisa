@@ -79,7 +79,7 @@ describe("ReportsTab SQL field", () => {
     expect(field.querySelector(".cm-content")).not.toBeNull();
   });
 
-  it("opens the SQL Explorer from the Add form with the SQL as it stands", () => {
+  it("opens the SQL Explorer from the Add form (empty: as it is)", () => {
     render(<ReportsTab title="Admin — Reports" />);
     fireEvent.click(screen.getByTestId("add-report-btn"));
     fireEvent.click(screen.getByTestId("report-sql-explorer"));
