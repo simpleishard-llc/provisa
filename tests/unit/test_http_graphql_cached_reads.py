@@ -789,9 +789,21 @@ def test_a_cached_answer_of_the_engines_is_given_and_recorded_as_python_does(
 @pytest.mark.usefixtures("_no_federated_answer")
 @pytest.mark.parametrize("name", FEDERATED)
 def test_a_cached_answer_of_the_engines_ends_with_its_time_and_its_tables(federated, store, name):
-    query = FEDERATED[name].replace("{", "query @cached(ttl: 2) {", 1)
+    """The entry keeps the time the request asked for, and once that time is over the adapter
+    gives the request to Python. Its time is ended in the store, as Redis ends it, rather than
+    waited for: an entry of a few seconds could end before ``_hit`` reached the adapter on a
+    loaded runner."""
+    query = FEDERATED[name].replace("{", "query @cached(ttl: 60) {", 1)
     whole = _hit(federated, query)
-    time.sleep(2.2)
+    held = redis.Redis.from_url(store.url(4))
+    # The rows a landed table was read into are entries too, of their own time.
+    metas = {key: json.loads(held.get(key)) for key in held.scan_iter("*:meta")}
+    asked = [key for key, kept in metas.items() if kept["ttl"] == 60]
+    assert len(asked) == 1, metas
+    (meta,) = asked
+    entry = meta.removesuffix(b":meta")
+    assert 0 < held.pttl(entry) <= 60_000
+    held.delete(entry, meta)
     again = _is_pythons(federated, query)
     assert ("x-provisa-cache", "MISS") in again.headers
     assert again.body == whole.body
