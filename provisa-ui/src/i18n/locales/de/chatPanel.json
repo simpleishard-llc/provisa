@@ -40,6 +40,11 @@
     "attachTooLarge": "{{name}} ist größer als {{limit}} MB, die maximale Größe einer an Polly angehängten Datei.",
     "attachTooMany": "Eine Unterhaltung kann {{max}} angehängte Dateien enthalten. Entfernen Sie eine, um eine weitere anzuhängen.",
     "removeAttachment": "{{name}} entfernen",
-    "download": "Herunterladen"
+    "download": "Herunterladen",
+    "emoji": "Emoji einfügen",
+    "queued": "In Warteschlange",
+    "queuedSend": "Jetzt senden",
+    "queuedEdit": "Wartende Eingabe bearbeiten",
+    "queuedRemove": "Wartende Eingabe entfernen"
   }
 }

@@ -59,7 +59,9 @@ test.describe("ChatPanel streaming does not freeze mid-reply", () => {
     );
     const sendBtn = page.getByTestId("chat-panel-send");
     await sendBtn.click();
-    await expect(sendBtn).toHaveText("Stop", { timeout: 5000 });
+    // REQ-1795 (amended 2026-12-17): while Polly answers, Stop is an icon in the prompt box.
+    const stop = page.getByTestId("chat-panel-stop");
+    await expect(stop).toBeVisible({ timeout: 5000 });
 
     const lastMessage = panel.locator(".chat-message").last();
 
@@ -70,7 +72,7 @@ test.describe("ChatPanel streaming does not freeze mid-reply", () => {
     const earlyText = (await lastMessage.textContent()) ?? "";
 
     // Real turns here run tool calls + adaptive thinking + a full explanation — budget generously.
-    await expect(sendBtn).toHaveText("Send", { timeout: 120000 });
+    await expect(stop).toBeHidden({ timeout: 120000 });
 
     const finalText = (await lastMessage.textContent()) ?? "";
 
@@ -124,7 +126,7 @@ test.describe("ChatPanel streaming does not freeze mid-reply", () => {
     const beforeAnswer = await messages.count();
 
     await choice.getByRole("button", { name: "Yes", exact: true }).click();
-    await expect(sendBtn).toHaveText("Send", { timeout: 120000 });
+    await expect(page.getByTestId("chat-panel-stop")).toBeHidden({ timeout: 120000 });
 
     const roundTwo = messages.filter({ hasText: "ROUND-TWO" }).filter({ hasNotText: PROMPT });
     await expect(roundTwo).toHaveCount(1);
@@ -166,17 +168,17 @@ test.describe("ChatPanel streaming does not freeze mid-reply", () => {
     await choice.click({ position: { x: 5, y: 5 } });
     await expect(choice).toBeHidden();
     await expect(panel.getByText("(closed without choosing)")).toBeVisible();
-    await expect(sendBtn).toHaveText("Send", { timeout: 120000 });
+    await expect(page.getByTestId("chat-panel-stop")).toBeHidden({ timeout: 120000 });
 
     await textarea.fill('Reply with exactly the word "AFTER-CLOSE" and nothing else.');
     await sendBtn.click();
-    await expect(sendBtn).toHaveText("Send", { timeout: 120000 });
-    await expect(panel.getByTestId("chat-panel-error")).toHaveCount(0);
     await expect(
       panel
         .locator(".chat-message")
         .filter({ hasText: "AFTER-CLOSE" })
         .filter({ hasNotText: "Reply with" }),
-    ).toHaveCount(1);
+    ).toHaveCount(1, { timeout: 120000 });
+    await expect(page.getByTestId("chat-panel-stop")).toBeHidden({ timeout: 120000 });
+    await expect(panel.getByTestId("chat-panel-error")).toHaveCount(0);
   });
 });

@@ -369,3 +369,13 @@ class TestRecommendedOptionsArriveSelected:
         s = _flat(chat_mod._SYSTEM)
         assert "Whenever you recommend some of the options, list them in `recommended`" in s
         assert "they arrive already selected" in s
+
+
+class TestEmojiSparingly:
+    # REQ-1795 (amended 2026-12-17, AVATARS AND EMOJI): Polly uses emoji where they help, sparingly
+    # and never in place of words, as her system prompt says.
+
+    def test_the_prompt_says_emoji_help_sparingly_never_instead_of_words(self):
+        s = _flat(chat_mod._SYSTEM)
+        assert "Use emoji where they help the reader, sparingly" in s
+        assert "never in place of words" in s

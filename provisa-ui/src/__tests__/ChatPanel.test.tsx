@@ -684,8 +684,8 @@ describe("ChatPanel — present_choice 'Something else' free text (REQ-1816)", (
   });
 });
 
-describe("ChatPanel — Stop/Go send control (REQ-1815)", () => {
-  it("shows Stop while busy; clicking it aborts the request and refocuses the prompt", async () => {
+describe("ChatPanel — Stop control (REQ-1815; REQ-1795 amended 2026-12-17)", () => {
+  it("shows the Stop icon while busy; clicking it aborts the request and refocuses the prompt", async () => {
     fetchMcpChatStatus.mockResolvedValue({ configured: true, reason: "" });
     let capturedSignal: AbortSignal | undefined;
     vi.spyOn(globalThis, "fetch").mockImplementation(
@@ -704,10 +704,13 @@ describe("ChatPanel — Stop/Go send control (REQ-1815)", () => {
     fireEvent.change(textarea, { target: { value: "do something slow" } });
     fireEvent.keyDown(textarea, { key: "Enter" });
 
-    await waitFor(() => screen.getByText("Stop"));
-    fireEvent.click(screen.getByTestId("chat-panel-send"));
+    // REQ-1795 (amended 2026-12-17): Stop is an icon button in the prompt box's corner.
+    const stop = await screen.findByRole("button", { name: "Stop" });
+    expect(stop).toHaveAttribute("data-testid", "chat-panel-stop");
+    fireEvent.click(stop);
 
-    await waitFor(() => screen.getByText("Send"));
+    await waitFor(() => expect(screen.queryByTestId("chat-panel-stop")).toBeNull());
+    expect(capturedSignal?.aborted).toBe(true);
     expect(textarea).toHaveFocus();
   });
 });

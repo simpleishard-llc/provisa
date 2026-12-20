@@ -40,6 +40,11 @@
     "attachTooLarge": "{{name}} は {{limit}} MB を超えています。Polly に添付できるファイルの上限です。",
     "attachTooMany": "1 つの会話に添付できるファイルは {{max}} 個までです。別のファイルを添付するには 1 つ削除してください。",
     "removeAttachment": "{{name}} を削除",
-    "download": "ダウンロード"
+    "download": "ダウンロード",
+    "emoji": "絵文字を挿入",
+    "queued": "待機中",
+    "queuedSend": "今すぐ送信",
+    "queuedEdit": "待機中のプロンプトを編集",
+    "queuedRemove": "待機中のプロンプトを削除"
   }
 }
