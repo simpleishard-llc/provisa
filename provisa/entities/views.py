@@ -261,7 +261,8 @@ async def _role_ids(conn: "Connection") -> list[str]:
 
 async def _granted_roles(conn: "Connection", table_id: int) -> list[str]:
     """The roles view ``table_id`` was granted at its last sync. Every entity view's registration
-    records them (:func:`_record`), so a view without the record is a defect, raised."""
+    records them (``table_repo.record_granted_roles``), so a view without the record is a defect,
+    raised."""
     from provisa.core.schema_org import registered_tables as rt
 
     record = (
@@ -270,17 +271,6 @@ async def _granted_roles(conn: "Connection", table_id: int) -> list[str]:
     if record is None:
         raise RuntimeError(f"entity view {table_id} has no record of the roles it was granted")
     return list(record)
-
-
-async def _record(conn: "Connection", table_id: int, role_ids: list[str]) -> None:
-    """Record ``role_ids`` as the roles view ``table_id`` was granted at this sync."""
-    from sqlalchemy import update
-
-    from provisa.core.schema_org import registered_tables as rt
-
-    await conn.execute_core(
-        update(rt).where(rt.c.id == table_id).values(granted_roles=sorted(role_ids))
-    )
 
 
 async def _removed(conn: "Connection", table_id: int) -> set[str]:
@@ -321,7 +311,7 @@ async def _regrant(conn: "Connection", table_id: int, role_ids: list[str]) -> bo
     if grants_changed:
         await table_repo.set_column_readers(conn, readers)
     if recorded != wanted:
-        await _record(conn, table_id, role_ids)
+        await table_repo.record_granted_roles(conn, table_id, role_ids)
     return grants_changed or recorded != wanted
 
 
@@ -404,7 +394,7 @@ async def sync(conn: "Connection") -> bool:
         )
         if table_id is None:
             raise RuntimeError(f"entity view {name} was not registered")
-        await _record(conn, table_id, role_ids)
+        await table_repo.record_granted_roles(conn, table_id, role_ids)
         changed = True
     for name in sorted(set(held) - set(wanted)):
         await table_repo.discard(conn, held[name]["id"])

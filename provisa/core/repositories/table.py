@@ -1731,6 +1731,18 @@ async def set_clusters(  # REQ-1919, REQ-2308
         )
 
 
+async def record_granted_roles(  # REQ-2281
+    conn: "Connection", table_id: int, role_ids: list[str]
+) -> None:
+    """Record ``role_ids`` as the roles entity view ``table_id`` was granted at this sync: derived
+    by the sync, not authored, so no change is named for it."""
+    await conn.execute_core(
+        update(registered_tables)
+        .where(registered_tables.c.id == table_id)
+        .values(granted_roles=sorted(role_ids))
+    )
+
+
 async def save_table_row(  # REQ-1919, REQ-2308
     conn: "Connection",
     values: dict[str, Any],
