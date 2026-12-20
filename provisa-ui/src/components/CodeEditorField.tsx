@@ -63,6 +63,10 @@ interface EditorProps {
   placeholder?: string;
   /** It takes the height of the box it is in, and grows with it, instead of its own. */
   fill?: boolean;
+  /** Leaving the editor (a required field marks itself empty from then on). */
+  onBlur?: () => void;
+  /** Its typing surface, focused when a required field is pressed empty. */
+  inputRef?: (el: HTMLElement | null) => void;
   "data-testid"?: string;
 }
 
@@ -74,6 +78,8 @@ function CodeEditor({
   onChange,
   placeholder,
   fill = false,
+  onBlur,
+  inputRef,
   "data-testid": testId,
 }: EditorProps) {
   const { colorScheme } = useMantineColorScheme();
@@ -100,6 +106,8 @@ function CodeEditor({
       readOnly={readOnly}
       placeholder={placeholder}
       editable={!readOnly}
+      onBlur={onBlur}
+      onCreateEditor={inputRef ? (view) => inputRef(view.contentDOM) : undefined}
       height={fill ? "100%" : undefined}
       minHeight={readOnly ? undefined : "9rem"}
       maxHeight={fill ? undefined : "36rem"}
@@ -127,6 +135,11 @@ type Props = {
   required?: boolean;
   /** False when the label draws the required mark itself (a FormField with help does). */
   withAsterisk?: boolean;
+  /** The field's message under it: a required field left empty. With onBlur and ref, what
+   * useRequiredFields' `.field(name)` spreads. */
+  error?: ReactNode;
+  onBlur?: () => void;
+  ref?: (el: HTMLElement | null) => void;
   placeholder?: string;
   /** The editor fills the height of the box the field is in (a flex column), and grows with it. */
   fill?: boolean;
@@ -143,6 +156,9 @@ export function CodeEditorField({
   language,
   required,
   withAsterisk,
+  error,
+  onBlur,
+  ref,
   readOnly,
   placeholder,
   fill = false,
@@ -159,6 +175,7 @@ export function CodeEditorField({
       label={label}
       required={required}
       withAsterisk={withAsterisk}
+      error={error}
       style={
         fill
           ? { display: "flex", flexDirection: "column", flex: "1 1 auto", minHeight: 0 }
@@ -172,6 +189,8 @@ export function CodeEditorField({
         onChange={readOnly ? undefined : onChange}
         placeholder={placeholder}
         fill={fill}
+        onBlur={onBlur}
+        inputRef={ref}
         data-testid={testId}
       />
     </Input.Wrapper>

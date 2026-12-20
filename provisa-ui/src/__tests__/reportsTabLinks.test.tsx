@@ -37,13 +37,21 @@ vi.mock("../hooks/useAdminQueries", () => ({
         alias: null,
         sourceId: "x",
       },
-      { id: 3, domainId: "ops", tableName: "zz_my_report", alias: null, sourceId: "__derived__" },
+      {
+        id: 3,
+        domainId: "ops",
+        tableName: "zz_my_report",
+        alias: null,
+        sourceId: "__derived__",
+        viewSql: "select 1 as n",
+      },
     ],
     loading: false,
     refetch: vi.fn(),
   }),
   useRegisterTable: () => ({ registerTable: vi.fn() }),
   useDeleteTable: () => ({ deleteTable: vi.fn() }),
+  useReadTableDetails: () => vi.fn(),
 }));
 vi.mock("../components/GovernedTableViewer", () => ({
   GovernedTableViewer: ({

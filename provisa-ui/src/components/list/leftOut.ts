@@ -15,7 +15,6 @@
 
 import type { TFunction } from "i18next";
 import { matchesQuery } from "../../lib/searchItems";
-import { ENTITIES_DOMAIN_ID } from "../../lib/internalDomains";
 import type { DetailList, LeftOut } from "./useDetailParam";
 
 /** One narrowing a list applies. */
@@ -144,12 +143,11 @@ export function domainNarrowing<T>(
   t: TFunction,
   viewDomains: ReadonlySet<string> | null,
   addDomain: (domain: string) => void,
-  allDomainsOf: (item: T) => readonly string[],
+  domainsOf: (item: T) => readonly string[],
 ): Narrowing<T> | null {
   if (viewDomains === null) return null;
-  // REQ-2277 (amended 2026-12-19, ENTITIES IS NEVER A SELECTION): the domain filter does not narrow
-  // by entities, so an item of entities alone is never hidden and no action adds entities.
-  const domainsOf = (item: T) => allDomainsOf(item).filter((d) => d !== ENTITIES_DOMAIN_ID);
+  // REQ-2281 (amended 2026-12-20, ENTITIES IS A DOMAIN YOU CAN VIEW): entities narrows like every
+  // domain, so an entity hub or values table hides while Entities is unchecked.
   return {
     hides: (item) => {
       const own = domainsOf(item);
