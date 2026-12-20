@@ -79542,7 +79542,7 @@
     refuses and the operator supplies the key out of band through PROVISA_ENCRYPTION_KEY. (Amended 2026-10-07, maintainer:
     provision only.) A key is provisioned only while none exists: once a key is present for the key id, or the deployment
     has recorded the key its secrets are written under, provisioning is refused and the key is shown by its fingerprint.
-    No surface offers to replace a master key, because replacing it loses every secret written under it.'
+    No surface offers to replace a master key, because replacing it loses every secret written under it. (Amended 2026-12-20, maintainer, ONE DEPLOYMENT KEY OUTSIDE THE VMS:) A cloud deployment''s master encryption key is one key held outside its VMs, as a terraform-managed cloud secret, and given as PROVISA_ENCRYPTION_KEY to every VM of every release slot (coordinator, sandbox VM and its region tiers), so a blue/green release''s fresh VMs read the vaults the copied control plane already holds. For cloud-dev it is set to the key the recorded deployment fingerprint names, so existing vault entries stay readable. No VM mints its own key while a fingerprint is recorded; a VM given no key, or the wrong one, refuses at start with the fingerprint mismatch, never at first use.'
   use_case: A platform administrator selects an encryption provider and provisions its master key, and
     sees whether a key is present, without the key ever being shown.
   code:
