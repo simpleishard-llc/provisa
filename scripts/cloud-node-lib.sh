@@ -1362,6 +1362,12 @@ wake_vm() {
         [ "$status" = SUSPENDED ] && verb=resume
         echo "== wake: $name $status; $verb"
         if ! err="$(remote_retry "$verb $name" gcloud compute instances "$verb" "$name" --zone "$ZONE" --project "$PROJECT" 2>&1 >/dev/null)"; then
+          # A refusal for quota (the project's IN_USE_ADDRESSES, when a release's slot and the
+          # active pair hold every address) is no race: nothing else can start the VM either.
+          if grep -qE "Quota '|QUOTA_EXCEEDED|IN_USE_ADDRESSES" <<<"$err"; then
+            echo "wake: $verb $name refused for quota: $(grep -E "Quota '|QUOTA_EXCEEDED|IN_USE_ADDRESSES" <<<"$err" | sed 's/^[ -]*//' | tr '\n' ' ')" >&2
+            exit 1
+          fi
           # The front door (or the UI server, for the sandbox VM) may have woken it first: a
           # refusal that found it moved on is that race, asked again; one that did not is the
           # deploy's failure.
@@ -1412,7 +1418,8 @@ hold_url() {
 }
 
 # One request to $1 a minute until release_awake, or until the deploy's own process is gone. Its
-# answer is not checked: a restart in progress refuses it, and the next minute's asks again.
+# answer is not checked: a restart in progress refuses it, and the next minute's asks again. It
+# replaces every hold before it. KEEPALIVE_PID lists each hold's process (hold_slot adds one).
 KEEPALIVE_PID=""
 hold_awake() {
   release_awake
@@ -1422,8 +1429,10 @@ hold_awake() {
   KEEPALIVE_PID=$!
 }
 
+# Every hold let go.
 release_awake() {
-  [ -z "$KEEPALIVE_PID" ] || kill "$KEEPALIVE_PID" 2>/dev/null
+  local pid
+  for pid in $KEEPALIVE_PID; do kill "$pid" 2>/dev/null || true; done
   KEEPALIVE_PID=""
 }
 
@@ -1439,4 +1448,36 @@ wake_and_hold() {
     url="$(hold_url "$vm")"
     wake_vm "$vm" "$url"
   done
+}
+
+# ── A release's new pair (REQ-2421) ─────────────────────────────────────────────────────────────
+# Until the cutover the front door sends the site to the old pair, so hold_url's requests never
+# reach the new one: its coordinator falls to the cost guard's rule for any other VM (stopped,
+# TERMINATED) and its sandbox VM suspends itself once its tier sees no use (stop_idle_sandbox_vm).
+# A resumed 519 release found both down and failed on ssh 255 (cloud-519-release-11, -13).
+
+# The release's coordinator $1 (VPC address $2) and its sandbox VM $3, if it has one, woken
+# (wake_vm: TERMINATED started, SUSPENDED resumed) and held with hold_slot, beside any hold already
+# running (the old coordinator's). The hold is what hold_url asks for, sent through the new pair.
+wake_slot_and_hold() {
+  local coordinator="$1" address="$2" sandbox="${3:-}" url
+  wake_vm "$coordinator"
+  [ -z "$sandbox" ] || wake_vm "$sandbox"
+  if [ -n "$sandbox" ]; then url="$SITE/public/demos/$(sandbox_demo)/status"; else url="$SITE/health"; fi
+  hold_slot "$coordinator" "$address" "$url"
+}
+
+# One request to $3 a minute, asked on the node $1 to its VPC address $2 under the site's name (as
+# open_private_site's tunnel asks it), until release_awake or the deploy's exit. Its answer is not
+# checked, as hold_awake's is not. The sandbox tier counts its status probe as use, and the UI server
+# resumes the tier's VM on a request that finds it down (provisa/sandbox_wake.py). Added to the
+# holds running, not in place of them.
+hold_slot() {
+  local parent=$$ node="$1" connect url="$3"
+  connect="$(site_host):443:$2:443"
+  ( while kill -0 "$parent" 2>/dev/null; do
+      NODE="$node" REMOTE_ATTEMPTS=1 ssh_node "curl -s -o /dev/null --max-time 20 --connect-to $connect $url" || true
+      sleep 60
+    done ) </dev/null >/dev/null 2>&1 &
+  KEEPALIVE_PID="${KEEPALIVE_PID:+$KEEPALIVE_PID }$!"
 }
