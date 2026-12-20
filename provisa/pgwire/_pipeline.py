@@ -5786,6 +5786,13 @@ async def _execute_plan(plan: _Plan, state: Any | None = None) -> QueryResult:  
     require_governed_plan(plan)  # SECURITY: refuse any plan the top of the pipeline did not mint
     if state is None:
         from provisa.api.app import state  # type: ignore[assignment]
+    if plan.engine_explain is not None or plan.direct_explain is not None:
+        from provisa.api.view_definitions import refuse_withheld_explain
+
+        # REQ-2426: a view's plan is its definition, expanded: described only to a reader shown it.
+        refuse_withheld_explain(
+            state, plan.role_id, (*plan.table_ids, *(plan.read_table_ids or ()))
+        )
     if plan.cache_hit is not None:
         # REQ-1897: answered before routing — nothing to wake, land or execute.
         return await cached_result(plan, state)
