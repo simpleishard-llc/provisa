@@ -64,6 +64,7 @@ import { CommandCallPanel } from "./jsonapi/CommandCallPanel";
 import { useCommandCall } from "./jsonapi/useCommandCall";
 import { dataColumnsOf, useJsonApiParams } from "./jsonapi/useJsonApiParams";
 import { getStoredJson, setStored } from "../lib/browserStorage";
+import { modelTableName } from "../naming";
 
 const JSONAPI_SETTINGS_KEY = "provisa.jsonapi.settings";
 const FILTER_OPS = ["eq", "neq", "gt", "gte", "lt", "lte", "like"];
@@ -184,6 +185,9 @@ export function JsonApiPage() {
     [filteredTables, selectedDomainId, selectedTableName],
   );
 
+  // REQ-2281: the name the table's requests address it by, its model name (never a stored name).
+  const pathTableName = tableObj ? modelTableName(tableObj) : "";
+
   // Derived: "" when selectedTable is no longer present in filteredTables, avoiding a
   // setState-in-effect to reset it. tableObj encodes the "found in filtered list" check.
   const effectiveSelectedTable = selectedTable && tableObj ? selectedTable : "";
@@ -288,9 +292,9 @@ export function JsonApiPage() {
   // (the server's actual source of truth for valid `by` columns), not the table's full column
   // set — offering every column yields runtime 400s for columns the enum excludes (e.g. RLS-hidden).
   useEffect(() => {
-    if (!roleId || !selectedDomainId || !selectedTableName) return;
+    if (!roleId || !selectedDomainId || !pathTableName) return;
     let cancelled = false;
-    fetch(`/data/jsonapi-group-by-columns/${roleId}/${selectedDomainId}/${selectedTableName}`)
+    fetch(`/data/jsonapi-group-by-columns/${roleId}/${selectedDomainId}/${pathTableName}`)
       .then((res) => (res.ok ? res.json() : []))
       .then((cols) => {
         if (!cancelled) setFetchedGroupByColumns(cols);
@@ -301,14 +305,14 @@ export function JsonApiPage() {
     return () => {
       cancelled = true;
     };
-  }, [roleId, selectedDomainId, selectedTableName]);
+  }, [roleId, selectedDomainId, pathTableName]);
 
   // With no table selected there is nothing to offer, and the previous table's columns must not
   // linger. Deriving that rather than clearing state in the effect keeps the fetch the only
   // writer, so no render is spent on an intermediate value.
   const groupByColumnOptions = useMemo(
-    () => (roleId && selectedDomainId && selectedTableName ? fetchedGroupByColumns : []),
-    [roleId, selectedDomainId, selectedTableName, fetchedGroupByColumns],
+    () => (roleId && selectedDomainId && pathTableName ? fetchedGroupByColumns : []),
+    [roleId, selectedDomainId, pathTableName, fetchedGroupByColumns],
   );
 
   // The hand-off whose pickers have been seeded. State, not a ref: the auto-run below must see the
@@ -317,7 +321,7 @@ export function JsonApiPage() {
   useEffect(() => {
     if (!parsedNav || !nav || tables.length === 0 || navInitSeq === nav.seq) return;
     const match = tables.find(
-      (t) => t.domainId === parsedNav.domainId && t.tableName === parsedNav.tableName,
+      (t) => t.domainId === parsedNav.domainId && modelTableName(t) === parsedNav.tableName,
     );
     if (!match) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- seeds the pickers from a handed URL once the tables list has loaded, once per hand-off; cannot synchronize before tables are available
@@ -413,7 +417,7 @@ export function JsonApiPage() {
   );
 
   const url = useMemo(() => {
-    if (!effectiveSelectedTable || !selectedDomainId || !selectedTableName) return "";
+    if (!effectiveSelectedTable || !selectedDomainId || !pathTableName) return "";
     // REQ-1359/REQ-1361: aggregate/group-by picker (seeded from the nav URL when navigated from
     // an NL "Open in JSON:API" aggregate query, see the navInitSeq effect above) is the
     // single source of truth for the fetch URL — no separate nav-only branch, so there's no
@@ -430,7 +434,7 @@ export function JsonApiPage() {
         // relationship name pulls its whole related row, a "rel.col" dot-path just that column.
         if (includeParam) aggParams.set("include", includeParam);
       }
-      return `/data/jsonapi/${selectedDomainId}/${selectedTableName}?${aggParams.toString()}`;
+      return `/data/jsonapi/${selectedDomainId}/${pathTableName}?${aggParams.toString()}`;
     }
     const params = new URLSearchParams(handedParams);
     if (roleId) params.set("role", roleId);
@@ -447,14 +451,14 @@ export function JsonApiPage() {
     // REQ-1197: the server counts the total only when asked; the result count ("N of TOTAL") and
     // the last-page link shown here depend on it.
     params.set("page[total]", "true");
-    if (sparseFieldsParam) params.set(`fields[${selectedTableName}]`, sparseFieldsParam);
+    if (sparseFieldsParam) params.set(`fields[${pathTableName}]`, sparseFieldsParam);
     if (includeParam) params.set("include", includeParam);
     const qs = params.toString();
-    return `/data/jsonapi/${selectedDomainId}/${selectedTableName}${qs ? "?" + qs : ""}`;
+    return `/data/jsonapi/${selectedDomainId}/${pathTableName}${qs ? "?" + qs : ""}`;
   }, [
     effectiveSelectedTable,
     selectedDomainId,
-    selectedTableName,
+    pathTableName,
     roleId,
     paramsParam,
     filterField,
