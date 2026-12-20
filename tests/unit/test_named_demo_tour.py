@@ -1134,6 +1134,32 @@ def test_every_step_has_its_words_in_every_language(path):
         assert menu["title"] and menu["summary"], locale.name
 
 
+def test_the_banksecrecy_tour_shows_the_regulation_it_read_and_adds_no_document():
+    """REQ-2201 (maintainer 2026-12-20): the tour adds no document. Its Documents step shows the
+    regulation its Find terms step read, which the demo's setup keeps, and says what a document is
+    for in this story: the source the law's terms were found in, cited when Polly answers, read
+    again when the regulation changes."""
+    home = _NAMED / "banksecrecy"
+    steps = yaml.safe_load((home / "tour.yaml").read_text())["steps"]
+    found = next(s["find_terms"]["url"] for s in steps if "find_terms" in s)
+    shown = [s for s in steps if "library" in s]
+    assert [s["key"] for s in shown] == ["banksecrecyLibrary"]
+    assert shown[0]["library"] == found
+    kept = {
+        s["scan"]["url"]
+        for s in yaml.safe_load((home / "setup.yaml").read_text())["steps"]
+        if "scan" in s and s["scan"].get("keep")
+    }
+    assert found in kept
+    words = json.loads((_LOCALES / "en" / "tour.json").read_text())["tour"]["steps"]
+    library = words["banksecrecyLibrary"]["description"]
+    for said in ("Documents", "source", "found in its passages", "cites", "read again"):
+        assert said in library, f"banksecrecyLibrary does not say {said!r}: {library}"
+    for step in steps:
+        text = " ".join(words[step["key"]].values()).lower()
+        assert not re.search(r"\b(add|upload)(s|ed|ing)? (a|the|your) document", text), step["key"]
+
+
 def test_the_setup_status_carries_the_started_demo_s_tour(monkeypatch):
     monkeypatch.setenv(demo.NAMED_DEMO_DIR_ENV, str(_NAMED / "weblogs"))
     steps = demo.demo_tour(demo.started_demo_directory())
