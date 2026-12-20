@@ -5,6 +5,7 @@
     "restartNote": "Les modifications de cette page prennent effet au redémarrage des nœuds : les régions de la plateforme, l'attribution par défaut et les régions et stockages de chaque organisation.",
     "restartPending": "Enregistré. Les nœuds continuent sur ce qu'ils avaient lu jusqu'à leur redémarrage.",
     "add": "Ajouter une région",
+    "addLabel": "Région",
     "editTitle": "Modifier la région {{id}}",
     "detailPanel": "Détails de la région de la plateforme",
     "colRegion": "Région",

@@ -3,6 +3,7 @@
     "title": "Metriken",
     "filterPlaceholder": "Metriken filtern…",
     "newMetric": "+ Metrik",
+    "addLabel": "Metrik",
     "loading": "Wird geladen...",
     "empty": "Noch keine Metriken. Fügen Sie eine hinzu, um eine Kennzahl einmal und für jeden Client gleich zu definieren.",
     "emptyReadOnly": "Eine Rolle mit dem Recht create_view fügt Metriken hinzu, unter Daten › Metriken.",

@@ -69,7 +69,7 @@
     "unreadTable": "{{table}}: {{reason}}",
     "waiting_one": "{{count}} Vorschlag wartet auf eine Entscheidung.",
     "waiting_other": "{{count}} Vorschläge warten auf eine Entscheidung.",
-    "newRun": "Neuer Lauf",
+    "newRun": "Lauf",
     "noSuggestions": "Keine Vorschläge dieses Laufs warten auf eine Entscheidung.",
     "restore": {
       "fromLastRun": "Dies sind die Felder Ihres letzten Laufs.",

@@ -28,7 +28,7 @@ export async function openSourcesForm(page: Page) {
 
 /** "+ Source" opens the type picker first; choosing `type` there opens the create form with it. */
 export async function addSourceOfType(page: Page, type: string) {
-  await page.getByRole("button", { name: /\+ Source/i }).click();
+  await page.getByTestId("sources-add-toggle").click();
   // a type chosen before is listed under Recent too: either row picks it
   await page.getByTestId(`source-type-option-${type}`).first().click();
   await page.waitForSelector(".form-card", { timeout: 5000 });
@@ -182,7 +182,7 @@ export async function openTablesPage(page: Page) {
 /** Opens the Tables page's Register Table form, nothing chosen in it. */
 export async function openTablesAddForm(page: Page) {
   await openTablesPage(page);
-  await page.getByRole("button", { name: /\+ Table/i }).click();
+  await page.getByTestId("tables-add-toggle").click();
   await page.waitForSelector(".form-card", { timeout: 5000 });
 }
 

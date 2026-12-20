@@ -213,6 +213,7 @@
     "domainAliasPlaceholder": "gql 别名（可选）",
     "domainAliasPlaceholderDefault": "别名（默认：{{alias}}）",
     "addDomain": "添加域",
+    "addDomainLabel": "域",
     "domainAdded": "已添加“{{id}}”",
     "domainDeleted": "已删除“{{id}}”",
     "policyApplied": "域策略已应用。",

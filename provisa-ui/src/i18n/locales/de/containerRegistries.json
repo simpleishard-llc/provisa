@@ -2,6 +2,7 @@
   "containerRegistries": {
     "help": "Die Registries, in die das gebaute Image einer Code-Quelle gepusht werden kann, um es auf einem Remote-Host auszuführen. Jedes Feld kann einen Wert oder eine Secret-Referenz wie ${secret:registry_token} enthalten. Ohne Registry wird ein gebautes Image stattdessen heruntergeladen.",
     "add": "Container-Registry hinzufügen",
+    "addLabel": "Registry",
     "none": "Keine Container-Registries. Gebaute Images können weiterhin heruntergeladen werden.",
     "noMatch": "Keine Container-Registries entsprechen dem Filter.",
     "address": "Registry und Namespace",

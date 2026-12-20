@@ -3,6 +3,7 @@
     "title": "Métricas",
     "filterPlaceholder": "Filtrar métricas…",
     "newMetric": "+ Métrica",
+    "addLabel": "Métrica",
     "loading": "Cargando...",
     "empty": "Aún no hay métricas. Añada una para definir una medida una sola vez, igual para todos los clientes.",
     "emptyReadOnly": "Un rol con el permiso create_view añade métricas, en Datos › Métricas.",

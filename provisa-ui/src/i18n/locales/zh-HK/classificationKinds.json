@@ -11,7 +11,7 @@
     "enabledAria": "檢驗 {{kind}}",
     "sensitive": "敏感",
     "noMask": "無",
-    "addKind": "+ 類型",
+    "addKind": "類型",
     "closeForm": "關閉",
     "createTitle": "新類型",
     "editAria": "編輯 {{kind}}",

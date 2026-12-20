@@ -31,7 +31,7 @@
     "citedByDriftedHelp": "Les mots cités ne figurent plus dans ce document. Vérifiez cette citation.",
     "citedByDriftedCount": "Citations dérivées : {{n}}",
     "intro": "Documents sur lesquels s'appuient et que citent les assistants de l'organisation : politiques, réglementations, contrats, spécifications et normes. Un assistant agissant pour un rôle utilise un document dont le rôle lit les domaines, et tout document de l'organisation entière.",
-    "add": "+ Document",
+    "add": "Document",
     "addTitle": "Ajouter un document",
     "loading": "Chargement des documents...",
     "empty": "Il n'y a pas encore de documents.",
