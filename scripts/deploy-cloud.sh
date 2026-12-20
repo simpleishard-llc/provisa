@@ -966,10 +966,13 @@ STORE_CREDENTIALS="$CP_HOME/store-credentials.env"
 
 # Whether node $1's startup script stopped exactly at the stack's start (wait_for_startup stack): its
 # first-launch wrote the control-plane compose, and the start of provisa.service that followed
-# failed. Read on the node, from this boot's journal of the script.
+# failed. Read from this boot's journal of the script and matched here, since grep -q on the node
+# stops reading at its first match. With no compose on the node the journal is not read.
 startup_stopped_at_stack() {
-  NODE="$1" ssh_node "sudo test -s $CP_YML && sudo journalctl -u google-startup-scripts.service -b --no-pager \
-    | grep -q 'Job for provisa.service failed'"
+  local journal
+  journal="$(NODE="$1" ssh_node "if sudo test -s $CP_YML; then sudo journalctl -u google-startup-scripts.service -b --no-pager; fi")" \
+    || { echo "startup_stopped_at_stack: reading $1's startup journal failed" >&2; exit 1; }
+  [[ "$journal" == *'Job for provisa.service failed'* ]]
 }
 
 # Writes write_control_plane_compose's output for the node to $1.
