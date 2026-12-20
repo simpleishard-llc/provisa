@@ -190,6 +190,66 @@ async def test_a_role_removed_is_taken_off_and_a_narrowed_column_stays_narrowed(
     )
 
 
+async def _take_off(conn, table_id: int, role: str) -> None:
+    """A steward removes ``role`` from every column of view ``table_id``."""
+    rows = (
+        await conn.execute_core(
+            select(table_columns.c.id, table_columns.c.visible_to).where(
+                table_columns.c.table_id == table_id
+            )
+        )
+    ).fetchall()
+    for r in rows:
+        await conn.execute_core(
+            update(table_columns)
+            .where(table_columns.c.id == r.id)
+            .values(visible_to=sorted(set(r.visible_to) - {role}))
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_role_a_steward_removed_from_every_column_stays_removed(control_plane):
+    """REQ-2281 (amended 2026-12-19): a role a steward removed from every column of an entity view
+    is not granted it again by a sync; a role new to the org since the last sync still is."""
+    async with _conn(control_plane) as conn:
+        await conn.execute_core(insert(roles).values(id="clerk", description="reads"))
+        await _party(conn)
+        await views.sync(conn)
+        hub = _held(await table_repo.list_all(conn))[(served.HUB, "party")]
+        await _take_off(conn, hub["id"], "clerk")
+        assert await views.sync(conn) is False
+        await conn.execute_core(insert(roles).values(id="auditor", description="reads"))
+        assert await views.sync(conn) is True
+        grants = _grants(_held(await table_repo.list_all(conn)))
+        assert await views.sync(conn) is False
+    assert all("clerk" not in r for r in grants[(served.HUB, "party")].values())
+    assert all("auditor" in r for cols in grants.values() for r in cols.values())
+    assert all(
+        "clerk" in r
+        for k, cols in grants.items()
+        if k != (served.HUB, "party")
+        for r in cols.values()
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_removed_role_stays_removed_when_the_views_definition_changes(control_plane):
+    """REQ-2281 (amended 2026-12-19): registering a view again for a changed definition keeps a
+    role a steward removed from every column off it."""
+    async with _conn(control_plane) as conn:
+        await conn.execute_core(insert(roles).values(id="clerk", description="reads"))
+        term_id = await _party(conn)
+        await views.sync(conn)
+        hub = _held(await table_repo.list_all(conn))[(served.HUB, "party")]
+        await _take_off(conn, hub["id"], "clerk")
+        await _billing_grounding(conn, term_id)
+        assert await views.sync(conn) is True
+        held = _held(await table_repo.list_all(conn))
+    assert held[(served.HUB, "party")]["view_sql"] != hub["view_sql"]
+    assert all("clerk" not in r for r in _grants(held)[(served.HUB, "party")].values())
+    assert all("clerk" in r for r in _grants(held)[(served.LINKS, "billing")].values())
+
+
 @pytest.mark.asyncio
 async def test_a_control_plane_role_is_never_granted_an_entity_view(control_plane):
     async with _conn(control_plane) as conn:
