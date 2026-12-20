@@ -1,316 +1,489 @@
 {
-  "version": "v0.1.0-alpha.517",
-  "previous": "v0.1.0-alpha.516",
-  "date": "2026-12-11",
+  "version": "v0.1.0-alpha.519",
+  "previous": "v0.1.0-alpha.518",
+  "date": "2026-12-18",
   "features": [],
   "changes": [
     {
+      "scope": "admin",
+      "entries": [
+        "Read and set the approval flag of a table and a source"
+      ]
+    },
+    {
       "scope": "api",
       "entries": [
-        "Write JSON responses without orjson.dumps (PYSEC-2026-4406)",
-        "A client disconnect mid-request is cancellation, not a logged query failure"
+        "A server that crashes in native code writes its threads stacks",
+        "A runtime's after-answer pass is let go once it ends, so a deleted org's model is freed",
+        "The session and scan keepers hold no runtime between passes; the probe tells what is held unseen",
+        "A retired runtime drops its kept plans, which held it for the process's life",
+        "A rebuilt model lets go of the plans made from the one it replaces",
+        "A rebuild lets go of what was worked out from the replaced model's lists"
+      ]
+    },
+    {
+      "scope": "approval-flag",
+      "entries": [
+        "The bench saves a table's approval flag as the editor does; stored-source rows carry it"
+      ]
+    },
+    {
+      "scope": "audit",
+      "entries": [
+        "A retired runtime's table list is held no more; the demo check says the tier's peak memory and longest wait",
+        "A read of a replica says so, and a cached answer names what it was built from",
+        "A row names stored views, a hit's region, and a GraphQL request's reads"
+      ]
+    },
+    {
+      "scope": "auth",
+      "entries": [
+        "Approval hook asks again when a kept connection's answer names another question"
       ]
     },
     {
       "scope": "bench",
       "entries": [
-        "Hasura v2 and PostGraphile v5 beside Provisa on the bench database, same-rows gate",
-        "Type fidelity tables and grading for Provisa, Hasura v2 and PostGraphile v5",
-        "Types config declares each column data_type from the catalogue",
-        "NYC TLC trips loaded and served by Provisa, Hasura and PostGraphile; volumes 1 to 100,000 rows and the limits probe",
-        "Close the PostGraphile nested TLC form selection set; parse every product query",
-        "The four competitor forms read the NYC TLC tables; no generated data",
-        "Grade types by the output function's text, json by its JSON text",
-        "Competitor limits probe at scale, past 2 GiB, with per-component resource usage",
-        "Apollo Server 5 + Prisma beside Hasura and PostGraphile, reported apart as the hand-written-resolver baseline",
-        "Limits probe report tables",
-        "A NULL is no value's text in the equality answer",
-        "The limits probe's harness usage is its own process; anon memory beside memory.current; Node's string limit",
-        "Name PostgreSQL's 1 GB string buffer and a bare 500 from the product's own log",
-        "Types filters spell Provisa's jsonb operators, enum values and money numbers",
-        "Apollo's Prisma schema gets only the relations of the dataset the bench database holds",
-        "Read only a scalar column's value as a number in its equality filter",
-        "The TLC trips table enables its aggregate root for the aggregate form",
-        "Timed competitor run on a whole-core split, warm/cold latency and fixed-concurrency throughput",
-        "setup-effort comparison report, Provisa vs Hasura, PostGraphile, Apollo + Prisma",
-        "The timed run serves Provisa with one worker a product CPU, as its load-test deployment does",
-        "Types bench compares the generated products and builds the competitor compose file with its dataset",
-        "element_texts writes format's % as %% beside its parameter",
-        "Provisa admin-UI setup path counted beside Hasura's console",
-        "element_texts reads each array element by subscript, so a composite stays whole",
-        "startup, first compile and warm timed apart; distinct-shape first-compile stream",
-        "Seeded mixed workload across all four candidates with interference ratio"
+        "Fetch size sweep on the PostgreSQL engine picks the default"
+      ]
+    },
+    {
+      "scope": "bigquery",
+      "entries": [
+        "Every comparison with ANY and ALL answers as PostgreSQL does",
+        "A NULL written in a list compared with ANY or ALL answers null",
+        "A null whose type the statement does not say is refused by name again"
+      ]
+    },
+    {
+      "scope": "bolt",
+      "entries": [
+        "Read the sign-in again with the deployment's org bound",
+        "Undecodable sign-in and reset state",
+        "A role granted mid-read keeps the open results"
       ]
     },
     {
       "scope": "cache",
       "entries": [
-        "A hot table an engine cannot hold exactly is read direct, not inlined"
+        "A cached row result holds the values its miss was given",
+        "An answer an entry cannot hold is served and not kept",
+        "A cached GraphQL answer is given before routing, and its record names its sources",
+        "A cached entry is the same whichever protocol wrote it, on every engine"
       ]
     },
     {
-      "scope": "cli",
+      "scope": "channels",
       "entries": [
-        "Provisa env bind sets an environment source's binding"
+        "Channel refusal texts in every locale",
+        "Pass the ratchet's four guards"
+      ]
+    },
+    {
+      "scope": "clickhouse",
+      "entries": [
+        "Type a bound list from a tree, its decimals at one scale",
+        "A bound list of dates is one of dates, and a null is one over native TCP",
+        "Turn the query condition cache off on every connection",
+        "A declared native port attaches the pg engine over the binary driver"
       ]
     },
     {
       "scope": "codesource",
       "entries": [
-        "One source that cannot be prepared never stops the server"
+        "A sidecar that exits before its hello is ServerExited with its last words"
+      ]
+    },
+    {
+      "scope": "columns",
+      "entries": [
+        "A staged CTE joined to a derived relation is read by its keys"
       ]
     },
     {
       "scope": "compiler",
       "entries": [
-        "A registered column of any PostgreSQL type is read as that type",
-        "Order a read that can repeat a root by its root key",
-        "Jsonb equality, held-as-text subtypes compared by text, composite values cast to their type",
-        "Refuse order_by on a to-many relationship; key a columnless root by its primary key",
-        "A where's enum value compares its label, a money amount compares as money",
-        "A held-as-text column read through its governed relation is compared by its text",
-        "A column type is read from the engine the state runs on now"
+        "A list is ordered by a related object's field as its reader is served it",
+        "Key node marks per process",
+        "A rule's own-name mark is keyed like every governance mark"
       ]
     },
     {
       "scope": "config",
       "entries": [
-        "Settle natively nested columns at config load as registration does",
-        "An apply on a first start with no config file yet writes a built-in source's code with the declared graphql_remote limits"
+        "The written model names no include, so it reads back each command once",
+        "A landed table renames its tags table_ref; read_config reads includes as the start does",
+        "A save on an included config keeps includes; the including file overrides its fragments"
+      ]
+    },
+    {
+      "scope": "copies",
+      "entries": [
+        "Every copy holds a decimal at the size a replica does"
       ]
     },
     {
       "scope": "core",
       "entries": [
-        "untyped-column refusal names the config fix; quickstart step 3 in the loader's shape"
+        "A waiting loop and an idle worker or request thread keep no deleted org's runtime",
+        "A retired runtime's table list and command map leave every cache keyed by them",
+        "A request that stops waiting never costs a request slot",
+        "What a replaced model's statement works out after the rebuild is not kept"
       ]
     },
     {
       "scope": "cypher",
       "entries": [
-        "A root read ordered by its root key keeps its Cypher form"
+        "Combine rows over a hop several relationships serve",
+        "An expression count or a WHERE ends at a UNION",
+        "A parsed expression leaves its caller's frames to go"
       ]
     },
     {
-      "scope": "demo",
+      "scope": "data-products",
       "entries": [
-        "Declare same-entity dim_pet<->pets and orders<->Order so demos have no identity gap",
-        "Visitor walk reads the image record, not the removed ready marker; insurance storm_damage declares no key (county-less rows)",
-        "Correct relationships whose data contradicts their cardinality or kind"
+        "A product's member name is read in the product's own domain"
+      ]
+    },
+    {
+      "scope": "demos",
+      "entries": [
+        "A bundle whose region view builds name no completion time is refused by name"
+      ]
+    },
+    {
+      "scope": "deploy-cloud",
+      "entries": [
+        "Pushes replace the directories they ship whole"
       ]
     },
     {
       "scope": "discovery",
       "entries": [
-        "Measure key values only past the cutoff; a shared name is no evidence",
-        "A key-values-only run measures every candidate pair",
-        "Relationships from declared foreign keys at registration, config and UI, 1:1 or 1:N from the key",
-        "A junction relationship's keys are not tracked as FK relationships",
-        "A declared key registered already is found by a run and is a junction's leg",
-        "A foreign key between two domains registers no relationship by itself",
-        "A foreign key on an unregistered column is not tracked as a relationship"
+        "Read each table's declared keys once a start (#428)"
       ]
     },
     {
-      "scope": "domains",
+      "scope": "encoders",
       "entries": [
-        "Demos state use_domains true; turning domains on always allowed, off refused while 2+ domains hold tables"
-      ]
-    },
-    {
-      "scope": "duckdb-ext",
-      "entries": [
-        "A checkout stages the patched extensions from provisa-duckdb-ext on the package index"
+        "DuckDB's own types and its UNION are answered as their values"
       ]
     },
     {
       "scope": "entities",
       "entries": [
-        "Make an entity lists only columns that take a role; foreign keys under Referenced by",
-        "Record Not a source as withdrawn when making an entity"
+        "Entity reads follow the rules of the tables they come from",
+        "Kept entity values judged through views and every feeding domain",
+        "View inputs judged by every table behind them; weights by identifiers"
       ]
     },
     {
-      "scope": "executor",
+      "scope": "federation",
       "entries": [
-        "Read every date and time PostgreSQL holds on the direct driver"
+        "A URL engine's schema is made by the quoted name its tables are made in",
+        "Exasol reads its landed tables by name, HANA text is compared",
+        "openGauss's session setting, and live reads on the other psycopg2 engines",
+        "A freshness-gated read asks the source's probe before it asks for a rebuild",
+        "A far timestamp Redshift writes with a trailing zero reads as PostgreSQL writes it",
+        "Type a row stream with no rows from its described columns",
+        "Every PostgreSQL source's engine pool is its pool_max, capped share when smaller"
       ]
     },
     {
-      "scope": "gleif",
+      "scope": "find-terms",
       "entries": [
-        "legal_entities reads one row per LEI, a DISTINCT view over the landed table (govdata-ops #1582)"
+        "Defined tag listed after nl_timestamp, entity library refusals have texts, Polly names entity-defined"
+      ]
+    },
+    {
+      "scope": "flight",
+      "entries": [
+        "A slice of a union is exported whole, and a uncached read asks the cache for no reader",
+        "An uncached PostgreSQL Flight read is typed as the kept one"
       ]
     },
     {
       "scope": "glossary",
       "entries": [
-        "Findings name tables and columns logically",
-        "A keyed view of its own grain proposes its Class under lineage"
+        "No automatic terms for library documents and sections tables"
+      ]
+    },
+    {
+      "scope": "google-workspace",
+      "entries": [
+        "Calendar and task writes and reads follow Google's own answers"
+      ]
+    },
+    {
+      "scope": "google_workspace",
+      "entries": [
+        "List assigned tasks; name an all-day occurrence by its day"
+      ]
+    },
+    {
+      "scope": "graph-session",
+      "entries": [
+        "Log the reconnection before counting the worker connected"
       ]
     },
     {
       "scope": "graphql",
       "entries": [
-        "Subscriptions over WebSocket with graphql-transport-ws",
-        "Hasura v2 where operators _nin, patterns, jsonb and array containment",
-        "PostGraphile naming preset with connection-filter operators",
-        "Rows stream from the cursor unbuffered; answers land as Redis parts",
-        "An array's _eq and _neq of a list, element by element in order"
+        "An answer that runs no statement drops the tables landed for it",
+        "Jsonb _eq and _neq compare documents on engines with no jsonb (#420,)",
+        "Jsonb equality on Trino compares a number by its digits (#420,)"
       ]
     },
     {
-      "scope": "graphql-ws",
+      "scope": "hot",
       "entries": [
-        "A stream refused before execution is one error message",
-        "Hold /data/graphql to and tell WS error texts through client_text"
+        "Size a hot-table candidate without scanning it whole"
       ]
     },
     {
-      "scope": "i18n",
+      "scope": "keys",
       "entries": [
-        "gleifFamilyGraph walks SUBSIDIARY_OF in all locales"
+        "A stated key is the only one for mail, Jira and ServiceNow"
       ]
     },
     {
-      "scope": "install",
+      "scope": "leak-probe",
       "entries": [
-        "Ship install configs with domains off; Admin > Domains switch turns them on",
-        "Quick start drops its domain step; stale expectations follow"
+        "A widely held object is traced in one pass a level; Go comes from the host that holds it",
+        "No mark, nothing grown: the heap is not walked before a mark"
       ]
     },
     {
-      "scope": "json",
+      "scope": "library",
       "entries": [
-        "Write a BC date or a year past 9999 as ISO 8601 with an expanded year on JSON surfaces"
+        "Folder and GitHub repository documents",
+        "Library page adds, lists, rescans and removes folders and repositories",
+        "Gate a folder removal, reset a rescan report, layout spec",
+        "The folders list fits beside the panel; the layout spec picks a segment by its label",
+        "The folders list truncates its titles to fit beside the panel",
+        "A scan badge keeps its whole label beside the panel",
+        "The add form marks every field that blocks submit required",
+        "The folder and repository fields link their docs"
       ]
     },
     {
-      "scope": "json-encoder",
+      "scope": "masking",
       "entries": [
-        "Stateful GraphQL field writer, open/push/finish",
-        "A float's NaN and infinities are PostgreSQL's text; stream_rows reads as the pool does",
-        "Finite floats as PostgreSQL's float4out/float8out on every JSON surface; result_records writes float text",
-        "A finite float is its shortest JSON number on every JSON surface, a real at its own width; pgwire keeps float4out/float8out"
+        "A constant mask reads as NULL of its column's declared type"
       ]
     },
     {
-      "scope": "jsonapi",
+      "scope": "meta",
       "entries": [
-        "A key column named after a relationship stays an attribute"
+        "REQ ids out of the meta view SQL; glossary view fixture has lineage_edges"
       ]
     },
     {
-      "scope": "lineage",
+      "scope": "microsoft-365",
       "entries": [
-        "Trace columns through CTEs, subqueries, command writes and reported copies",
-        "Tests and demos follow the wider lineage trace"
+        "A moved occurrence is read whole, a series names its cancelled ones, and a task is found in its own list"
       ]
     },
     {
-      "scope": "metrics",
+      "scope": "model",
       "entries": [
-        "A join declared from both its ends is one dimension path"
+        "A table reference keeps its table once a second takes the name"
       ]
     },
     {
-      "scope": "naming",
+      "scope": "mv",
       "entries": [
-        "An org built for another takes its naming from that org, not the node's file",
-        "An org's naming is its own settings only; the file's is written at the seed"
+        "An average read from a view's totals keeps their digits",
+        "Stored rows answer only the definition their region's record names",
+        "A worker behind the stored model records why it did not build",
+        "An MV refresh hands the DuckDB store the engine's own read, not an Arrow client's"
       ]
     },
     {
-      "scope": "ontology",
+      "scope": "mysql",
       "entries": [
-        "/2141 identity gap leaves parameterized tables out",
-        "Unlinked tables offers one fix per relationship it needs"
+        "Kill reads the server thread without the connection's lock"
       ]
     },
     {
-      "scope": "orgs",
+      "scope": "nested",
       "entries": [
-        "destroy_org drops each runtime's schemas under its rebuild lock",
-        "The registry view refresh commits as a change of root's model"
+        "A grouped read answers each parent once",
+        "A two-dimensional decimal array keeps its dimensions nested"
       ]
     },
     {
-      "scope": "pg-ext",
+      "scope": "packaging",
       "entries": [
-        "pg_analytics and parquet_fdw work side by side in one database"
+        "The macOS UI build runs tsc with a 4096 MB Node heap"
+      ]
+    },
+    {
+      "scope": "pg-engine",
+      "entries": [
+        "postgres_fdw servers fetch engine.pg_fdw_fetch_size rows a round trip",
+        "Each fetch size statement carries its writer mark; analyze test answers the wrapper"
       ]
     },
     {
       "scope": "pgwire",
       "entries": [
-        "Send PostgreSQL's text of a date or time Python cannot hold in both formats"
+        "A date past Python's calendar from a URL engine is described as a date, not text",
+        "A kept plan is asked under the routes and bindings in force"
       ]
     },
     {
-      "scope": "registration",
+      "scope": "pipeline",
       "entries": [
-        "Aggregates on by default for a registered table"
+        "A statement whose routing fails drops the tables it landed"
       ]
     },
     {
-      "scope": "relationships",
+      "scope": "redaction",
       "entries": [
-        "Containment is hierarchical"
+        "A count of model tokens is no credential; an in-word apostrophe opens no quote",
+        "A log line's literals, like its numbers, begin at its first SQL word",
+        "A line with no SQL word and a credential call keep hiding every literal",
+        "A credential word hides the literals of its own line in a record",
+        "A credential call in a record is hidden to its end; scope reads stay linear",
+        "Line breaks read per reading; a credential call keeps to its argument line",
+        "Only the line a statement begins on extends its scope; continued runs read once"
       ]
     },
     {
-      "scope": "requests",
+      "scope": "redshift",
       "entries": [
-        "Approve and deny links in request notices"
+        "A test run removes only its own inbound rule and dead runs' ones",
+        "The e2e script deletes its cluster when `up` fails and tags it with its run",
+        "A delete AWS refuses is asked for until it is taken"
       ]
     },
     {
-      "scope": "rest",
+      "scope": "release",
       "entries": [
-        "A float array's OpenAPI element is a number or NaN/Infinity/-Infinity, as the body writes it"
+        "Build named legs alone and publish legs across runs",
+        "The gate counts a green run of the same code from any ref",
+        "Every publication needs the full set; publish_from_run attaches to the draft first",
+        "attach-from-run is a reusable, dispatchable workflow",
+        "Carry unchanged required files from the newest published release",
+        "A green run on any ref at an ancestor commit counts"
+      ]
+    },
+    {
+      "scope": "sandbox",
+      "entries": [
+        "A tier of every demo in one process builds a role's surface when it is first acted as"
+      ]
+    },
+    {
+      "scope": "scheduler",
+      "entries": [
+        "Trigger load view"
       ]
     },
     {
       "scope": "search",
       "entries": [
-        "Parentheses group page-search items"
+        "Each org gets its share of the search places",
+        "Keyword search looks for every dictionary form of a word",
+        "Keyword read returns the rows matching most words first",
+        "Read the word forms before the search's time limit is taken",
+        "Context Search also searches the library documents the role may read",
+        "Document hits translated and covered by the layout spec"
+      ]
+    },
+    {
+      "scope": "site",
+      "entries": [
+        "Home hero shows the product beside the headline",
+        "The product definition is a band of its own under the hero",
+        "Limit the mail the site forms send per visitor and per address",
+        "Confirm links show a Confirm button; only its POST confirms"
+      ]
+    },
+    {
+      "scope": "smoke",
+      "entries": [
+        "Stage mcp_pin with the tests modules it imports on the installed host"
+      ]
+    },
+    {
+      "scope": "sources",
+      "entries": [
+        "Declare prose by field type for customer-owned app tables"
+      ]
+    },
+    {
+      "scope": "sparql",
+      "entries": [
+        "A column grounded to a Class term keeps its own property IRI"
+      ]
+    },
+    {
+      "scope": "tags",
+      "entries": [
+        "plain-words description for the identifier system tag"
+      ]
+    },
+    {
+      "scope": "text-search",
+      "entries": [
+        "Leave common words of every UI language out of keyword search"
+      ]
+    },
+    {
+      "scope": "tour",
+      "entries": [
+        "A statement step waits until its page has taken the hand-off"
       ]
     },
     {
       "scope": "transpiler",
       "entries": [
-        "SIMILAR TO on DuckDB, Trino and MySQL matches PostgreSQL's ARE; refused by name on Snowflake",
-        "An anonymous row answered on DuckDB names its fields f1, f2"
+        "Db2 and SAP HANA bind a value used twice or out of order",
+        "DuckDB and ClickHouse compare with ANY and ALL as PostgreSQL does"
       ]
     },
     {
-      "scope": "trino",
+      "scope": "trigger-load",
       "entries": [
-        "per-tier resource groups generated by trino_setup"
+        "locales, ClientText run type, trigger command stub answers a tuple"
       ]
     },
     {
       "scope": "ui",
       "entries": [
-        "A junction suggestion's row names its junction and its two legs",
-        "Search hint names (…) grouping in every locale",
-        "Isolate the (…) runs in the Hebrew search hint",
-        "/2141 ontology graph unlinked tables leave parameterized tables out",
-        "A lookup relationship draws dotted in the 2D graph, keyed in a legend",
-        "Lookup legend takes the shared legend position, top right",
-        "Line menu shows dotted for a lookup type; graphFrame legend keys in 12 locales"
+        "A section lists its pages down the left side",
+        "A page header keeps its filter centred beside the section list",
+        "Title the minted-token setting groups in every locale",
+        "The tour declares its hand-off count once",
+        "Network grouping takes server.<t>_ports keys with their transport",
+        "MCP and OData explore pages drop their page title",
+        "Relationship chip returns its end nodes",
+        "Type the site/functions modules the site tests import",
+        "Form dialogs ignore outside clicks; Polly above dialogs",
+        "Polly can use pickers (#434)",
+        "Polly reads and chooses in a picker drawn as a button (SummaryMultiSelect); an open list is not pressed again (#434)",
+        "Term and entity pages list the sections that define the term",
+        "Every MultiSelect is a combobox; entitlement and Kaggle pickers readable by Polly (#434)",
+        "Computed columns on the table page's Columns section",
+        "Computed column actions beside the expression; e2e layout spec; fixtures carry computedColumns"
       ]
     },
     {
-      "scope": "ui-tests",
+      "scope": "ui,docs",
       "entries": [
-        "Follow search hint and aggregates default"
+        "A revocation is recorded at once and holds within 5 seconds [WIP]"
       ]
     },
     {
       "scope": "",
       "entries": [
-        "Every row is answered, equal to another or not"
+        "A DuckDB nested value, VARINT and HUGEINT have one form on every protocol (WIP)",
+        "A nested value has one form from Arrow and rows on every protocol",
+        "A nested REAL, 24:00:00, a nested TIMESTAMP_NS and a struct- or list-keyed map read alike from Arrow and rows",
+        "Pgwire widens a REAL to its shortest text only where a list, struct or map holds it",
+        "Cascade 518 onto main: org-bound service reads, start traceback, CI structure tests"
       ]
     }
   ]
