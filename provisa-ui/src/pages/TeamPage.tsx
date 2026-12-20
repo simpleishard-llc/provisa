@@ -30,6 +30,7 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
+import { DetailTabList } from "../components/detail/DetailTabList";
 import { Select } from "../components/Select";
 import { ModalLayout } from "../components/modal/ModalLayout";
 import { notifications } from "@mantine/notifications";
@@ -660,14 +661,14 @@ export function TeamPage() {
                     keepMounted={false}
                     data-testid="team-member-tabs"
                   >
-                    <Tabs.List>
+                    <DetailTabList>
                       <Tabs.Tab value="attributes" data-testid="team-member-tab-attributes">
                         {t("teamPage.attributesTab")}
                       </Tabs.Tab>
                       <Tabs.Tab value="access" data-testid="team-member-tab-access">
                         {t("teamPage.accessTab")}
                       </Tabs.Tab>
-                    </Tabs.List>
+                    </DetailTabList>
                     <Tabs.Panel value="attributes" pt="sm">
                       <MemberAttributes key={selectedMemberId} userId={selectedMemberId} />
                     </Tabs.Panel>

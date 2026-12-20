@@ -865,8 +865,12 @@ for fd in sys.argv[1].removeprefix("fd:").split(","):
     body = b"J" + json.dumps(hello).encode()
     sock.sendall(struct.pack(">I", len(body)) + body)
     socks.append(sock)
-import select
-select.select(socks, [], [])
+import selectors
+# a selector, not select(): an inherited fd keeps its number, past FD_SETSIZE in a busy suite
+waiting = selectors.DefaultSelector()
+for sock in socks:
+    waiting.register(sock, selectors.EVENT_READ)
+waiting.select()
 sys.exit("killed at its memory limit")
 """
 
