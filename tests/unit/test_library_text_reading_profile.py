@@ -208,7 +208,7 @@ async def test_unstructured_text_is_read_by_the_models_profile_in_one_call(db, m
     assert reading.lines is not None
 
     async with db.acquire() as conn:
-        await library.new_version(conn, document_id, _text_file())
+        await library.new_version(conn, document_id, _text_file(), model_db=db)
     assert len(model.prompts) == 1, "the profile kept for its content is applied again"
 
 
@@ -261,14 +261,14 @@ async def test_a_stewards_correction_of_text_wins_until_the_file_changes(db, mod
     model.on = True
     model.answer = {"levels": [{"size": 14}]}
     async with db.acquire() as conn:
-        await library.new_version(conn, document_id, _text_file())
+        await library.new_version(conn, document_id, _text_file(), model_db=db)
     assert model.prompts == [], "the correction is kept for the unchanged file"
     assert await _sections(db, document_id) == list(TITLES)
 
     changed = UNSTRUCTURED + b"\n" + _block("Disposal").encode()
     model.answer = PROFILE
     async with db.acquire() as conn:
-        await library.new_version(conn, document_id, _text_file(changed))
+        await library.new_version(conn, document_id, _text_file(changed), model_db=db)
     assert len(model.prompts) == 1, "a changed file is read afresh"
     assert (await _reading(db, document_id)).profile["source"] == "model"
     assert (await _sections(db, document_id))[-1] == "Disposal"
