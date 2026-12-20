@@ -20,6 +20,7 @@ import { Plus } from "lucide-react";
 import { fetchBids, fetchOffers, type Bid, type Offer } from "../../../api/dataProductOffers";
 import { AddOfferForm, type OfferDataset } from "./AddOfferForm";
 import { OfferCard } from "./OfferCard";
+import { EmptyState } from "../../../components/list/EmptyState";
 import type { ContractContext } from "./OfferContracts";
 import type { LifecycleStatus } from "../../../types/lifecycle";
 
@@ -89,6 +90,15 @@ export function OffersTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- read again on these, not on a new callback.
   }, [productId, owner, version, readAgain]);
 
+  // Only an editor is told why no offer can be added; a reader sees the offers alone.
+  const notLive = canEdit && status !== "live";
+  const notLiveReason = {
+    draft: t("dataProductOffers.notLive_draft"),
+    deprecated: t("dataProductOffers.notLive_deprecated"),
+    retired: t("dataProductOffers.notLive_retired"),
+    live: null,
+  }[status];
+
   const viewName = (id: number) => views.find((v) => v.id === id)?.name ?? String(id);
 
   return (
@@ -99,10 +109,17 @@ export function OffersTab({
         </Alert>
       )}
       {offers === null && !error && <Loader size="sm" data-testid="data-product-offers-loading" />}
-      {offers !== null && offers.length === 0 && (
+      {offers !== null && offers.length === 0 && !notLive && (
         <Text size="sm" c="dimmed" data-testid="data-product-offers-empty">
           {t("dataProductOffers.none")}
         </Text>
+      )}
+      {offers !== null && offers.length === 0 && notLive && (
+        <EmptyState
+          testId="data-product-offers-empty"
+          message={t("dataProductOffers.none")}
+          readOnlyReason={<span data-testid="add-offer-not-live">{notLiveReason}</span>}
+        />
       )}
       {offers?.map((offer) => (
         <OfferCard
@@ -123,9 +140,9 @@ export function OffersTab({
           context={context}
         />
       ))}
-      {canEdit && status !== "live" && (
+      {notLive && offers !== null && offers.length > 0 && (
         <Text size="sm" c="dimmed" data-testid="add-offer-not-live">
-          {t(`dataProductOffers.notLive_${status}`)}
+          {notLiveReason}
         </Text>
       )}
       {canEdit &&
