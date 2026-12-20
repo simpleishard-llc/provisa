@@ -20,7 +20,6 @@ import {
   ActionIcon,
   Alert,
   Badge,
-  Button,
   Code,
   Group,
   Loader,
@@ -32,7 +31,7 @@ import {
   TextInput,
 } from "@mantine/core";
 import { Select } from "../Select";
-import { Pencil, ScanSearch, X } from "lucide-react";
+import { Pencil, ScanSearch } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   changeClassificationKind,
@@ -63,6 +62,7 @@ import { FilterInput } from "./FilterInput";
 import { ColumnRules } from "./ColumnRules";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
+import { CreateButton } from "../CreateButton";
 
 /** A kind as either read answers it: the Admin list, or the Context page's, which adds where the
  * kind was detected (REQ-2259). */
@@ -572,14 +572,13 @@ export function ClassificationKindsTab({
               description={t("pageCommands.addClassificationKind")}
               docs="test-data/#profile-a-table"
             >
-              <Button
-                variant={creating ? "outline" : "filled"}
+              <CreateButton
+                label={t("classificationKinds.addKind")}
+                open={creating}
+                closeLabel={t("classificationKinds.closeForm")}
                 onClick={() => (creating ? closeForm() : openCreate())}
                 data-testid="classification-kinds-create"
-                aria-label={creating ? t("classificationKinds.closeForm") : undefined}
-              >
-                {creating ? <X size={14} /> : t("classificationKinds.addKind")}
-              </Button>
+              />
             </PageCommand>
           </PageActions>
         )}

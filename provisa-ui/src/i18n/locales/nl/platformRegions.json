@@ -5,6 +5,7 @@
     "restartNote": "Wijzigingen op deze pagina gaan in wanneer de nodes herstarten: de regio's van het platform, de standaardtoekenning en de regio's en opslagen van elke organisatie.",
     "restartPending": "Opgeslagen. De nodes werken tot de herstart verder met wat ze eerder lazen.",
     "add": "Regio toevoegen",
+    "addLabel": "Regio",
     "editTitle": "Regio {{id}} bewerken",
     "detailPanel": "Details van platformregio",
     "colRegion": "Regio",

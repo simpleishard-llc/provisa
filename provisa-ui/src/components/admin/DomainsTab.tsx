@@ -12,9 +12,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Group, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
+import { Alert, Group, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
 import { Select } from "../Select";
-import { FolderTree, X } from "lucide-react";
+import { FolderTree } from "lucide-react";
 import { PeopleMultiPicker } from "../entitlements/PeoplePicker";
 import {
   useCreateDomain,
@@ -54,6 +54,7 @@ import { TagControl } from "../TagControl";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
 import { notifySuccess } from "../../lib/notifySuccess";
+import { CreateButton } from "../CreateButton";
 
 /** REQ-2219 (amended 2026-11-24): what a domain's Steward field names, people and roles as
  * entered. */
@@ -407,14 +408,13 @@ export function DomainsTab({
               description={t("pageCommands.addDomain")}
               docs="access-model/#domain-hierarchy"
             >
-              <Button
-                variant={adding ? "outline" : "filled"}
+              <CreateButton
+                label={t("adminPage.addDomainLabel")}
+                open={adding}
+                closeLabel={t("adminPage.closeForm")}
                 onClick={() => (adding ? closeAdd() : setAdding(true))}
-                aria-label={adding ? t("adminPage.closeForm") : undefined}
                 data-testid="new-domain-open"
-              >
-                {adding ? <X size={14} /> : t("adminPage.addDomain")}
-              </Button>
+              />
             </PageCommand>
           )}
         </PageActions>

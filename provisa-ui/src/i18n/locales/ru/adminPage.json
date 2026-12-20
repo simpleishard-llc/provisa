@@ -213,6 +213,7 @@
     "domainAliasPlaceholder": "псевдоним gql (необязательно)",
     "domainAliasPlaceholderDefault": "псевдоним (по умолчанию: {{alias}})",
     "addDomain": "Добавить домен",
+    "addDomainLabel": "Домен",
     "domainAdded": "Добавлен «{{id}}»",
     "domainDeleted": "Удалён «{{id}}»",
     "policyApplied": "Политика доменов применена.",

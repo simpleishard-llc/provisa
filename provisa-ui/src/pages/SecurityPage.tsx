@@ -15,7 +15,6 @@ import { useTranslation } from "react-i18next";
 import { Pencil, Shield } from "lucide-react";
 import {
   Alert,
-  Button,
   Group,
   ActionIcon,
   Menu,
@@ -90,6 +89,7 @@ import { useListSelection } from "../components/list/listSelection";
 import { ListBulkBar } from "../components/list/ListBulkBar";
 import { PageActions } from "../components/PageActions";
 import { PageCommand } from "../components/PageCommand";
+import { CreateButton } from "../components/CreateButton";
 /** A role may be saved once it lists a domain, or holds no capability to apply in one (REQ-2155). */
 /** REQ-2367: a row of the Roles list: a plain role, or a derived role's parent or value row. */
 type RoleListRow = { kind: "role"; role: Role } | { kind: "derived"; row: DerivedListRow };
@@ -766,7 +766,7 @@ export function SecurityRolesPage() {
             >
               <Menu position="bottom-end" withinPortal>
                 <Menu.Target>
-                  <Button data-testid="toggle-role-form">{t("securityPage.addRole")}</Button>
+                  <CreateButton label={t("securityPage.addRole")} data-testid="toggle-role-form" />
                 </Menu.Target>
                 <Menu.Dropdown>
                   <Menu.Item

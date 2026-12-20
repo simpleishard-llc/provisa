@@ -213,6 +213,7 @@
     "domainAliasPlaceholder": "gql उपनाम (वैकल्पिक)",
     "domainAliasPlaceholderDefault": "उपनाम (डिफ़ॉल्ट: {{alias}})",
     "addDomain": "डोमेन जोड़ें",
+    "addDomainLabel": "डोमेन",
     "domainAdded": "\"{{id}}\" जोड़ा गया",
     "domainDeleted": "\"{{id}}\" हटाया गया",
     "policyApplied": "डोमेन नीति लागू की गई।",

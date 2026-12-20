@@ -74,7 +74,7 @@
     "waiting_one": "{{count}} sugerencia espera una decisión.",
     "waiting_many": "{{count}} de sugerencias esperan una decisión.",
     "waiting_other": "{{count}} sugerencias esperan una decisión.",
-    "newRun": "Nueva ejecución",
+    "newRun": "Ejecución",
     "noSuggestions": "No queda ninguna sugerencia pendiente de esta ejecución.",
     "restore": {
       "fromLastRun": "Estos son los campos de su última ejecución.",

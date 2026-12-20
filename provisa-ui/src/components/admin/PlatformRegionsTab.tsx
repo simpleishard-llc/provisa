@@ -37,7 +37,7 @@ import {
   TextInput,
 } from "@mantine/core";
 import { Select, TagsInput } from "../Select";
-import { Globe, Info, Pencil, TriangleAlert, X } from "lucide-react";
+import { Globe, Info, Pencil, TriangleAlert } from "lucide-react";
 import { PageTitle } from "../PageTitle";
 import { FilterInput } from "./FilterInput";
 import { useRememberedDetail, type RememberedDetailParam } from "../list/useDetailParam";
@@ -75,6 +75,7 @@ import { PlatformOrgEngines } from "./PlatformOrgEngine";
 import { PurposeBadges, PurposesLegend } from "./RegionPurposes";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
+import { CreateButton } from "../CreateButton";
 
 interface Picked {
   /** null: a new region. */
@@ -273,9 +274,10 @@ export function PlatformRegionsTab({ title }: { title: string }) {
               description={t("pageCommands.addRegion")}
               docs="regions/#declaring-and-assigning-regions"
             >
-              <Button
-                variant={creating !== null ? "outline" : "filled"}
-                aria-label={creating !== null ? t("platformRegions.closeForm") : undefined}
+              <CreateButton
+                label={t("platformRegions.addLabel")}
+                open={creating !== null}
+                closeLabel={t("platformRegions.closeForm")}
                 data-testid="platform-regions-add"
                 onClick={() => {
                   if (creating !== null) setCreating(null);
@@ -284,9 +286,7 @@ export function PlatformRegionsTab({ title }: { title: string }) {
                     setCreating({});
                   }
                 }}
-              >
-                {creating !== null ? <X size={14} /> : t("platformRegions.add")}
-              </Button>
+              />
             </PageCommand>
           )}
         </PageActions>

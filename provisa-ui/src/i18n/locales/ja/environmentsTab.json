@@ -162,6 +162,7 @@
     "filterPlaceholder": "環境を絞り込む",
     "closeForm": "フォームを閉じる",
     "newEnvironment": "新しい環境",
+    "addLabel": "環境",
     "panelLabel": "環境"
   }
 }

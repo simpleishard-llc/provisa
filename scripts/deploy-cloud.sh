@@ -40,6 +40,9 @@
 #                                          # no reset
 #   scripts/deploy-cloud.sh sandbox-reset  # the sandbox tier alone: its orgs -> none, no build
 #                                          # (the only arm that resets the sandbox tier)
+#   scripts/deploy-cloud.sh commerce       # REQ-2424: the node's STRIPE_ values brought to the
+#                                          # deployment's .env, the stack recreated only if one
+#                                          # differed; no build, no reset
 #   scripts/deploy-cloud.sh verify-demos   # every published demo walked, no build/push/restart
 #   scripts/deploy-cloud.sh release <tag>  # REQ-2421: the release blue/green on new instances, tested
 #                                          # on their private addresses, the front door switched,
@@ -108,8 +111,7 @@ report_stop() {
 }
 trap 'report_stop "${BASH_SOURCE[0]}" "$LINENO" "$?" "$BASH_COMMAND"' ERR
 # The node, its ssh, the engine and commerce gates, the reset, the verifies and the wake and hold:
-# shared with scripts/deploy-cloud-release.sh, which installs a release's own artifacts on the
-# same node.
+# the shared library, which every arm here uses, the release arms included.
 # shellcheck source=cloud-node-lib.sh
 . "$REPO/scripts/cloud-node-lib.sh"
 trap 'release_awake; close_private_site; end_run' EXIT
@@ -964,10 +966,13 @@ STORE_CREDENTIALS="$CP_HOME/store-credentials.env"
 
 # Whether node $1's startup script stopped exactly at the stack's start (wait_for_startup stack): its
 # first-launch wrote the control-plane compose, and the start of provisa.service that followed
-# failed. Read on the node, from this boot's journal of the script.
+# failed. Read from this boot's journal of the script and matched here, since grep -q on the node
+# stops reading at its first match. With no compose on the node the journal is not read.
 startup_stopped_at_stack() {
-  NODE="$1" ssh_node "sudo test -s $CP_YML && sudo journalctl -u google-startup-scripts.service -b --no-pager \
-    | grep -q 'Job for provisa.service failed'"
+  local journal
+  journal="$(NODE="$1" ssh_node "if sudo test -s $CP_YML; then sudo journalctl -u google-startup-scripts.service -b --no-pager; fi")" \
+    || { echo "startup_stopped_at_stack: reading $1's startup journal failed" >&2; exit 1; }
+  [[ "$journal" == *'Job for provisa.service failed'* ]]
 }
 
 # Writes write_control_plane_compose's output for the node to $1.
@@ -1023,7 +1028,7 @@ push_unit_restart() {
 # The control-plane compose the arm's restart will create the API container from, for
 # preflight_commerce: "rendered" is the one push_cp_compose installs, "installed" the node's own
 # (the reset arm installs none), "running" the container already created from the release's own
-# compose (the release arm, after its recreate, as scripts/deploy-cloud-release.sh reads it).
+# compose (a release's new pair, after its configure step's recreate).
 COMMERCE_COMPOSE=""
 stage_commerce_compose() {
   COMMERCE_COMPOSE="$STAGE/commerce-compose.yml"
@@ -2064,8 +2069,8 @@ stage_tree_builds() {
 # that stopped it. Run from a checkout of the tag: the verifies are this checkout's. Never run
 # against cloud-dev without the maintainer's go.
 GITHUB_REPO="${GITHUB_REPO:-simpleishard-llc/provisa}"
-# Where the deployment is applied from (as scripts/deploy-cloud-release.sh): its terraform.tfvars,
-# state and initialised providers, in the primary checkout.
+# Where the deployment is applied from: its terraform.tfvars, state and initialised providers, in
+# the primary checkout.
 CLOUD_TF_DIR="${CLOUD_TF_DIR:-$(git -C "$REPO" worktree list --porcelain | sed -n '1s/^worktree //p')/terraform/gcp-saas}"
 # var.coordinator_slots and var.active_slot, which only this script writes.
 SLOTS_FILE="$CLOUD_TF_DIR/blue-green.auto.tfvars.json"
@@ -2391,8 +2396,8 @@ release_create() {
 }
 
 # The new pair's own startup scripts run to their end, then what a release install adds to the
-# release's own stack (scripts/deploy-cloud-release.sh): the engine images and billing keys in the
-# environment the stack is recreated with, then the private plugin pushed into it. The stack is
+# release's own stack: the engine images and billing keys in the environment the stack is
+# recreated with, then the private plugin pushed into it. The stack is
 # recreated from this checkout's control-plane compose (push_cp_compose), not only the one the
 # release's AppImage wrote, so a compose fix on main reaches a slot without a new AppImage. A node
 # whose startup stopped at its stack's start goes on from there (wait_for_startup stack): the

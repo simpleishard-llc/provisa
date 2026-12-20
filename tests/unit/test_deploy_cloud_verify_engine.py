@@ -10,8 +10,8 @@
 
 """verify_engine proves the cloud node's engine path with no account and no token.
 
-A release deploy (deploy-cloud-release.sh) and the hot-patch's reset arm run reset_state before
-verify_engine, which leaves zero accounts: a check that asks the public site as an org_admin by a
+The hot-patch's reset arm runs reset_state before verify_engine, which leaves zero accounts, and a
+release verifies a new pair before anyone has signed in to it: a check that asks the public site as an org_admin by a
 personal access token can never pass after it. verify_engine instead sends
 scripts/cloud_engine_probe.py to the API container, which runs the app's own engine resolution:
 the selected engine must be the pin, the boot shard is woken as a query wakes it, and the statement
@@ -38,7 +38,6 @@ pytestmark = pytest.mark.unit
 _REPO = Path(__file__).resolve().parents[2]
 _PROBE = _REPO / "scripts" / "cloud_engine_probe.py"
 _LIB = _REPO / "scripts" / "cloud-node-lib.sh"
-_RELEASE = _REPO / "scripts" / "deploy-cloud-release.sh"
 _HOTPATCH = _REPO / "scripts" / "deploy-cloud.sh"
 
 _COORDINATOR = "abcde"
@@ -252,13 +251,19 @@ def test_verify_engine_fails_the_deploy_when_the_probe_fails(tmp_path):
     assert "the engine probe in compose-provisa-1 failed" in done.stderr
 
 
-@pytest.mark.parametrize("path", [_LIB, _RELEASE, _HOTPATCH], ids=lambda p: p.name)
+@pytest.mark.parametrize("path", [_LIB, _HOTPATCH], ids=lambda p: p.name)
 def test_no_deploy_reads_an_account_token(path):
     assert "PROVISA_CLOUD_ORG_ADMIN_PAT" not in path.read_text()
 
 
 def test_every_hot_patch_arm_runs_the_one_engine_check():
-    arms = [line for line in _HOTPATCH.read_text().splitlines() if "verify_api;" in line]
+    # The commerce arm (REQ-2424) brings only the node's STRIPE_ values over and checks the
+    # commercial seam; it changes no engine setting, so it has no engine to check.
+    arms = [
+        line
+        for line in _HOTPATCH.read_text().splitlines()
+        if "verify_api;" in line and not line.lstrip().startswith("push_commerce_replace;")
+    ]
     assert arms
     for arm in arms:
         assert re.search(r"\bverify_engine;", arm), arm

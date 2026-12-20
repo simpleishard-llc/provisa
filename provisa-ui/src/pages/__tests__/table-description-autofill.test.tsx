@@ -238,7 +238,7 @@ async function openForm() {
   await waitFor(() => {
     expect(screen.getByRole("heading", { name: /^tables$/i })).toBeInTheDocument();
   });
-  await userEvent.click(screen.getByRole("button", { name: "+ Table" }));
+  await userEvent.click(screen.getByRole("button", { name: "Table" }));
   // One domain is offered here, so it is the domain and is not asked: there is no select.
   expect(screen.queryByTestId("register-table-domain-select")).toBeNull();
 }

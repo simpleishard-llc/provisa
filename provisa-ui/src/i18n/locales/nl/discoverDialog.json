@@ -69,7 +69,7 @@
     "unreadTable": "{{table}}: {{reason}}",
     "waiting_one": "{{count}} voorstel wacht op een beslissing.",
     "waiting_other": "{{count}} voorstellen wachten op een beslissing.",
-    "newRun": "Nieuwe run",
+    "newRun": "Run",
     "noSuggestions": "Er wachten geen voorstellen van deze run.",
     "restore": {
       "fromLastRun": "Dit zijn de velden van uw laatste run.",
