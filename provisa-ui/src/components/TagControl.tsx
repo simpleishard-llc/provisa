@@ -10,7 +10,19 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ActionIcon, Badge, Checkbox, Group, Loader, Popover, Stack, Text } from "@mantine/core";
+import {
+  ActionIcon,
+  Badge,
+  Checkbox,
+  Combobox,
+  Group,
+  Loader,
+  MantineThemeProvider,
+  Popover,
+  Stack,
+  Text,
+  createTheme,
+} from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { Pencil, Tag as TagIcon } from "lucide-react";
 import type { MutationResult, Tag, TagAssignment, TagObjectType, TagTarget } from "../types/admin";
@@ -79,6 +91,14 @@ function isPastDate(isoDate: string): boolean {
   // ISO yyyy-mm-dd strings compare correctly lexicographically.
   return isoDate < new Date().toISOString().slice(0, 10);
 }
+
+/** The assignment form sits in a popover (a chip's, or the picker's), which closes on a mouse
+ * press outside it. Its dropdowns -- a citation's document and section, a tag's parameter -- open
+ * in place, not in a portal, so picking an option is a press inside and the form stays open with
+ * what was picked (a pick in a portal closed the form and lost the citation). */
+const IN_POPOVER = createTheme({
+  components: { Combobox: Combobox.extend({ defaultProps: { withinPortal: false } }) },
+});
 
 export function TagControl({
   objectType,
@@ -331,14 +351,16 @@ export function TagControl({
     read: boolean,
     close: () => void,
   ) => (
-    <TagAssignmentForm
-      tag={tag}
-      assignment={assignment}
-      readOnly={read}
-      onApply={(draft) => handleApply(tag, draft)}
-      onConfirm={(c) => citeAssignment(buildInput(assignment?.tagId ?? tag.id), c)}
-      onCancel={close}
-    />
+    <MantineThemeProvider theme={IN_POPOVER}>
+      <TagAssignmentForm
+        tag={tag}
+        assignment={assignment}
+        readOnly={read}
+        onApply={(draft) => handleApply(tag, draft)}
+        onConfirm={(c) => citeAssignment(buildInput(assignment?.tagId ?? tag.id), c)}
+        onCancel={close}
+      />
+    </MantineThemeProvider>
   );
 
   return (
