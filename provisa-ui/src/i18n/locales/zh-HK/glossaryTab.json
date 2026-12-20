@@ -12,6 +12,7 @@
     "definitionLabel": "定義",
     "calculationMethodLabel": "計算方法",
     "calculationMethodPlaceholder": "以業務語言說明其計算方式",
+    "measuredByLabel": "由以下指標衡量",
     "domainsLabel": "領域",
     "domainsHint": "概念沒有可推導其域的欄，因此請在此指定。能存取其中任一域的人都可以閱讀和維護該術語。",
     "rename": "重新命名",

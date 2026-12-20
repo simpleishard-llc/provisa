@@ -12,6 +12,7 @@
     "definitionLabel": "הגדרה",
     "calculationMethodLabel": "שיטת חישוב",
     "calculationMethodPlaceholder": "איך הערך מחושב, במונחים עסקיים",
+    "measuredByLabel": "נמדד על ידי",
     "domainsLabel": "תחומים",
     "domainsHint": "למושג אין עמודות שמהן נגזרים התחומים שלו, לכן ציינו אותם כאן. מי שמגיע לאחד מהם רשאי לקרוא ולנהל את המונח.",
     "rename": "שנה שם",

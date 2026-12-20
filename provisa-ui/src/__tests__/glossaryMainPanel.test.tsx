@@ -77,6 +77,7 @@ const TERM = {
   tags: [],
   pending_on: [],
   curatable: true,
+  measured_by: [],
 } as unknown as GlossaryTermDetail;
 
 // REQ-2260: the term left open, remembered for the viewer as every list page's item is.

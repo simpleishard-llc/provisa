@@ -82,6 +82,7 @@ const TERM = {
   tags: [],
   pending_on: [],
   curatable: true,
+  measured_by: [],
 } as unknown as GlossaryTermDetail;
 
 async function openGenerateMenu() {

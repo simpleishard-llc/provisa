@@ -119,6 +119,7 @@ const NEIGHBORHOOD = {
   pending_on: [],
   export_excluded: false,
   curatable: true,
+  measured_by: [],
 } as unknown as GlossaryTermDetail;
 
 async function openTerm(detail: GlossaryTermDetail = NEIGHBORHOOD) {
