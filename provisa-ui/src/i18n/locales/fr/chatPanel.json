@@ -35,16 +35,31 @@
     "graphCaption": "Nœuds : {{nodes}} · Relations : {{relationships}}",
     "downloadPng": "Télécharger le PNG",
     "openOnGraphPage": "Ouvrir dans la page Graphe",
-    "choiceClosed": "(fermé sans choisir)",
     "attach": "Joindre un fichier à lire par Polly : un CSV, une spécification d'API, une archive de code ou un document, jusqu'à {{limit}} Mo",
     "attachTooLarge": "{{name}} dépasse {{limit}} Mo, la taille maximale d'un fichier joint pour Polly.",
     "attachTooMany": "Une conversation peut contenir {{max}} fichiers joints. Retirez-en un pour en joindre un autre.",
     "removeAttachment": "Retirer {{name}}",
     "download": "Télécharger",
+    "choiceClosed": "(fermé sans choisir)",
     "emoji": "Insérer un emoji",
+    "emojiReplies": "Réponses",
     "queued": "En attente",
     "queuedSend": "Envoyer maintenant",
     "queuedEdit": "Modifier la question en attente",
-    "queuedRemove": "Retirer la question en attente"
+    "queuedRemove": "Retirer la question en attente",
+    "replyEmoji": {
+      "yes": "oui, d’accord",
+      "no": "non, pas d’accord",
+      "done": "fait, approuvé",
+      "cancel": "non, annuler",
+      "unclear": "pas clair, explique davantage",
+      "question": "j’ai une question",
+      "look": "regarde ça",
+      "thanks": "merci",
+      "wellDone": "bien joué",
+      "later": "pas maintenant, plus tard",
+      "change": "modifie-le",
+      "delete": "supprime-le"
+    }
   }
 }
