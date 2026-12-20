@@ -10209,7 +10209,7 @@
   "zh-HK/suspendedAccess.json::suspendedAccess.statementNeedsRight": "Reading a statement needs the view_governance right.",
   "zh-HK/syncingTab.json::syncingTab.acceptCatalog": "Accept the catalog's",
   "zh-HK/syncingTab.json::syncingTab.acceptProvisa": "Accept Provisa's",
-  "zh-HK/syncingTab.json::syncingTab.addEntry": "Add",
+  "zh-HK/syncingTab.json::syncingTab.addSystem": "System",
   "zh-HK/syncingTab.json::syncingTab.always_export": "Always, on Export",
   "zh-HK/syncingTab.json::syncingTab.always_import": "Always, on Import",
   "zh-HK/syncingTab.json::syncingTab.apiKey": "API key",
