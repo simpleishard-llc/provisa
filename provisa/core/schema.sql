@@ -3976,21 +3976,17 @@ CREATE TABLE IF NOT EXISTS channel_posts (
 -- to a view, metric or report (object_id: a view's or report's registered table id, a metric's
 -- name). object_id is no foreign key: a target withdrawn or deleted leaves its pin, shown as
 -- unavailable. A pin grants nothing; it is read, renamed and removed only by its own user_id.
--- Mirrors schema_org.pins.
+-- Kind and target are checked by repositories/pin.py, not here: the kinds grow with REQ-2425's
+-- later pieces, and a table created before them keeps its constraints. Mirrors schema_org.pins.
 CREATE TABLE IF NOT EXISTS pins (
     id          BIGSERIAL PRIMARY KEY,
     user_id     TEXT NOT NULL,
-    kind        TEXT NOT NULL CONSTRAINT pins_kind_check
-                    CHECK (kind IN ('query', 'view', 'metric', 'report')),
+    kind        TEXT NOT NULL,          -- query, view, metric, report (repositories/pin.py)
     label       TEXT NOT NULL,
-    language    TEXT,
-    text        TEXT,
-    object_id   TEXT,
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT pins_target_check CHECK (
-        (kind = 'query' AND language IS NOT NULL AND text IS NOT NULL AND object_id IS NULL)
-        OR (kind <> 'query' AND object_id IS NOT NULL AND language IS NULL AND text IS NULL)
-    )
+    language    TEXT,                   -- a query's
+    text        TEXT,                   -- a query's
+    object_id   TEXT,                   -- a view's, metric's or report's
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS pins_user ON pins (user_id);
 

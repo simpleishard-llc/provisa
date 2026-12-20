@@ -3798,12 +3798,6 @@ pins = Table(
     Column("text", Text),
     Column("object_id", Text),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
-    CheckConstraint("kind IN ('query', 'view', 'metric', 'report')", name="pins_kind_check"),
-    CheckConstraint(
-        "(kind = 'query' AND language IS NOT NULL AND text IS NOT NULL AND object_id IS NULL)"
-        " OR (kind <> 'query' AND object_id IS NOT NULL AND language IS NULL AND text IS NULL)",
-        name="pins_target_check",
-    ),
     Index("pins_user", "user_id"),
 )
 
