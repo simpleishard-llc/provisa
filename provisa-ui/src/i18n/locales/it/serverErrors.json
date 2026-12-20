@@ -1148,6 +1148,14 @@
       "scan_running": "{{title}} è in fase di scansione; ripeti la scansione al termine di quella in corso",
       "read_only": "Questo documento non si modifica qui: {{reason}}",
       "source_changed": "{{address}} è cambiato alla fonte da quando è stato aperto per la modifica; non è stato sovrascritto: riaprilo per modificare ciò che contiene ora"
+    },
+    "pin": {
+      "database_unavailable": "L'archivio dei pin non è disponibile",
+      "label_required": "Un pin richiede un'etichetta",
+      "not_found": "Non hai questo pin",
+      "sign_in_required": "Accedi per conservare i pin",
+      "target_invalid": "Un pin di query conserva un linguaggio e il suo testo; un pin di vista, metrica o report indica ciò che conserva",
+      "target_not_found": "Non esiste un oggetto ({{kind}}) di questo tipo che puoi leggere"
     }
   }
 }

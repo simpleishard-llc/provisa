@@ -3786,6 +3786,27 @@ access_review_rows = Table(
     UniqueConstraint("review_id", "user_id", "role_id", "domain_id"),
 )
 
+# REQ-2425: pins, each person's favorites. See the matching block in schema.sql.
+pins = Table(
+    "pins",
+    metadata,
+    Column("id", BigInteger(), primary_key=True, autoincrement=True),
+    Column("user_id", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("label", Text, nullable=False),
+    Column("language", Text),
+    Column("text", Text),
+    Column("object_id", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint("kind IN ('query', 'view', 'metric', 'report')", name="pins_kind_check"),
+    CheckConstraint(
+        "(kind = 'query' AND language IS NOT NULL AND text IS NOT NULL AND object_id IS NULL)"
+        " OR (kind <> 'query' AND object_id IS NOT NULL AND language IS NULL AND text IS NULL)",
+        name="pins_target_check",
+    ),
+    Index("pins_user", "user_id"),
+)
+
 # REQ-2411: shared channels, their members, invitations and posts. See the matching block in
 # schema.sql.
 channels = Table(

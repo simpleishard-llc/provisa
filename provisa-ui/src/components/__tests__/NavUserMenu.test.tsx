@@ -58,6 +58,23 @@ vi.mock("../../tour/useTour", () => ({
 vi.mock("../OrgSwitcher", () => ({ OrgSwitcher: () => null }));
 vi.mock("../EnvSwitcher", () => ({ EnvSwitcher: () => null }));
 vi.mock("../RoleSelector", () => ({ RoleSelector: () => null }));
+vi.mock("../../api/pins", () => ({
+  fetchPins: vi.fn(async () => ({
+    pins: [
+      {
+        id: 1,
+        kind: "query",
+        label: "Orders",
+        language: "sql",
+        text: "SELECT 1",
+        objectId: null,
+        createdAt: "2026-12-20T00:00:00Z",
+        available: true,
+        target: null,
+      },
+    ],
+  })),
+}));
 
 import { NavBar } from "../NavBar";
 
@@ -93,7 +110,7 @@ describe("Admin and Docs in the user menu", () => {
   it("are in the user menu below a divider after What's new", async () => {
     render(<NavBar />);
     await openUserMenu();
-    expect(menuLabels()).toEqual(["Profile", "What's new", "Admin", "Docs", "Logout"]);
+    expect(menuLabels()).toEqual(["Profile", "My pins", "What's new", "Admin", "Docs", "Logout"]);
     // REQ-1327: Admin is the one way into administration, so there is no Settings entry.
     expect(menuLabels()).not.toContain("Settings");
     const divider = document.querySelector('[data-testid="navbar-menu-divider"]');
@@ -120,6 +137,20 @@ describe("Admin and Docs in the user menu", () => {
     auth.capabilities = ["query_development"];
     render(<NavBar />);
     await openUserMenu();
-    expect(menuLabels()).toEqual(["Profile", "What's new", "Admin", "Docs", "Logout"]);
+    expect(menuLabels()).toEqual(["Profile", "My pins", "What's new", "Admin", "Docs", "Logout"]);
+  });
+});
+
+// REQ-2425: My pins sits after Profile and opens the person's pins, read from the server.
+describe("My pins in the user menu", () => {
+  beforeEach(() => {
+    auth.capabilities = ["query_development"];
+  });
+
+  it("opens My pins with the person's pins", async () => {
+    render(<NavBar />);
+    await openUserMenu();
+    await userEvent.click(screen.getByTestId("navbar-my-pins"));
+    expect(await screen.findByTestId("my-pin-1")).toHaveTextContent("Orders");
   });
 });

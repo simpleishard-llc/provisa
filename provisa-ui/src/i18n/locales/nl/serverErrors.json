@@ -1148,6 +1148,14 @@
       "scan_running": "{{title}} wordt nu gescand; scan het opnieuw zodra die scan is afgelopen",
       "read_only": "Dit document wordt hier niet bewerkt: {{reason}}",
       "source_changed": "{{address}} is bij de bron gewijzigd sinds het voor bewerking werd geopend; het is niet overschreven: open het opnieuw om te bewerken wat het nu bevat"
+    },
+    "pin": {
+      "database_unavailable": "De pinopslag is niet beschikbaar",
+      "label_required": "Een pin heeft een label nodig",
+      "not_found": "U hebt zo'n pin niet",
+      "sign_in_required": "Meld u aan om pins te bewaren",
+      "target_invalid": "Een querypin bewaart een taal en de tekst; een pin van een view, metriek of rapport noemt wat hij bewaart",
+      "target_not_found": "Er is geen zodanig object ({{kind}}) dat u kunt lezen"
     }
   }
 }
