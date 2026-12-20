@@ -192,6 +192,8 @@ describe("a glossary term's tags", () => {
     command_refs: [],
     experts: [],
     measured_by: [],
+    // REQ-1387 (amended 2026-12-19): the server always sends it (glossary_router.get_term).
+    grounding_metrics: [],
     export_excluded: false,
   } as unknown as GlossaryTermDetail;
 
