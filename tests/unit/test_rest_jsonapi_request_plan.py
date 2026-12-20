@@ -162,6 +162,7 @@ def surface(monkeypatch, amount_type):
                 "orders": {
                     "domain_id": "sales",
                     "table_name": "orders",
+                    "path_name": "orders",
                     "write_ops": ["delete", "insert", "update"],
                     "write_returns_rows": True,
                     "write_refused_forms": [],
@@ -169,6 +170,7 @@ def surface(monkeypatch, amount_type):
                 "customers": {
                     "domain_id": "sales",
                     "table_name": "customers",
+                    "path_name": "customers",
                     "write_ops": ["delete", "insert", "update"],
                     "write_returns_rows": True,
                     "write_refused_forms": [],
@@ -676,7 +678,7 @@ async def test_the_nl_generated_request_reports_the_total(surface):
     """The NL layer's JSON:API request always asks for the total; served as written."""
     from provisa.nl.runner import _generate_jsonapi_query
 
-    node = SimpleNamespace(type_name="Orders", domain_id="sales", table_name="orders")
+    node = SimpleNamespace(type_name="Orders", domain_id="sales", table_name="orders", alias="")
     url, error = _generate_jsonapi_query(None, {"Orders"}, {"Orders": node})
     assert error is None and url is not None
 
