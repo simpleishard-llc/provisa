@@ -8,21 +8,20 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-1319: a metric's Query it line, the one tables and commands draw (QuerySurfaceRow), one link
+// REQ-1319: a metric's Query it line, the one tables and commands draw (QueryIt), one link
 // per surface the metric is served on to the acting role (metricQueries.ts). Choosing one opens
 // that Explore tab with the metric's grand total filled in and run, asking nothing (amended
 // 2026-12-04). GraphQL is offered wherever provisa.query_metric's GraphQL field is served
-// (amended 2026-12-05; metricQueries.ts states the one rule). Beside it an optional grain (amended 2026-12-04): a picker of the metric's
+// (amended 2026-12-05; metricQueries.ts states the one rule). Beneath it an optional grain (amended 2026-12-04): a picker of the metric's
 // dimensions as the server states them; with any chosen, the link opens the same surface's query
 // grouped by them. Choosing nothing is never required.
 
 import { useState } from "react";
-import { Group } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { FormField, FormLayout } from "../../components/form/FormLayout";
 import { MultiSelect } from "../../components/MultiSelect";
-import { QuerySurfaceRow } from "../../components/relationships/RelationshipQueryLinks";
+import { QueryIt } from "../../components/QueryIt";
 import { useRelationshipSurfaces } from "../../components/relationships/useRelationshipSurfaces";
 import { servedCommand } from "../../components/commands/commandQueries";
 import {
@@ -60,8 +59,8 @@ export function MetricQueryLinks({
     navigate(link.to, { state: link.state });
   };
   return (
-    <Group align="flex-start" gap="md" wrap="wrap" data-testid="metric-query-it">
-      <QuerySurfaceRow
+    <div data-testid="metric-query-it">
+      <QueryIt
         surfaces={surfaces}
         onChoose={open}
         labelOf={(surface) =>
@@ -74,7 +73,7 @@ export function MetricQueryLinks({
         testIdPrefix="metric"
       />
       {dimensions.length > 0 && (
-        <FormLayout style={{ flex: "1 1 16rem" }}>
+        <FormLayout>
           <FormField size="long" hint={t("metricsPage.queryGrainHint")}>
             <MultiSelect
               label={t("metricsPage.queryGrain")}
@@ -85,6 +84,6 @@ export function MetricQueryLinks({
           </FormField>
         </FormLayout>
       )}
-    </Group>
+    </div>
   );
 }

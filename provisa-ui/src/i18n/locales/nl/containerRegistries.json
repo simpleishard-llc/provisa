@@ -2,6 +2,7 @@
   "containerRegistries": {
     "help": "De registers waarnaar de gebouwde image van een codebron kan worden gepusht, om die op een externe host te draaien. Elk veld kan een waarde of een secretverwijzing zoals ${secret:registry_token} bevatten. Zonder register wordt een gebouwde image in plaats daarvan gedownload.",
     "add": "Containerregister toevoegen",
+    "addLabel": "Register",
     "none": "Geen containerregisters. Gebouwde images kunnen nog steeds worden gedownload.",
     "noMatch": "Geen containerregisters komen overeen met het filter.",
     "address": "Register en namespace",

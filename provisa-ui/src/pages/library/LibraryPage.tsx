@@ -79,6 +79,7 @@ import {
 } from "./libraryParts";
 import { PageActions } from "../../components/PageActions";
 import { PageCommand } from "../../components/PageCommand";
+import { CreateButton } from "../../components/CreateButton";
 
 /** How often the list is read again while a document is indexing, in milliseconds. */
 const POLL_MS = 3000;
@@ -355,7 +356,8 @@ export function LibraryPage() {
               description={t("pageCommands.addDocument")}
               docs="ontology/#finding-terms-in-documents-and-tables"
             >
-              <Button
+              <CreateButton
+                label={t("referenceLibrary.add")}
                 data-testid="reflib-add"
                 onClick={() =>
                   leave.guard(() => {
@@ -364,9 +366,7 @@ export function LibraryPage() {
                     setSelected(null);
                   })
                 }
-              >
-                {t("referenceLibrary.add")}
-              </Button>
+              />
             </PageCommand>
           )}
           {canEdit && writing === null && (

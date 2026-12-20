@@ -3,6 +3,7 @@
     "title": "Berichte",
     "add": "Hinzufügen",
     "addTitle": "Bericht hinzufügen",
+    "addLabel": "Bericht",
     "addHint": "Ein Bericht ist eine Governance-kontrollierte Sicht in der Ops-Domäne. Sein SQL läuft durch die Abfrage-Pipeline unter Rollen- und Domänenzugriffskontrolle.",
     "nameLabel": "Name",
     "descriptionLabel": "Beschreibung",

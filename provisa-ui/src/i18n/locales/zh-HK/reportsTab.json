@@ -3,6 +3,7 @@
     "title": "報表",
     "add": "新增",
     "addTitle": "新增報表",
+    "addLabel": "報表",
     "addHint": "報表是 ops 網域中受治理的檢視。其 SQL 在角色與網域存取控制下透過查詢管線執行。",
     "nameLabel": "名稱",
     "descriptionLabel": "描述",

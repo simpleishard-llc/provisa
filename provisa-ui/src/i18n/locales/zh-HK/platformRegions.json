@@ -5,6 +5,7 @@
     "restartNote": "此頁面上的變更在節點重新啟動後生效:平台的區域、預設授予,以及每個組織的區域和儲存。",
     "restartPending": "已儲存。重新啟動前,節點會繼續使用先前讀取的內容運行。",
     "add": "新增區域",
+    "addLabel": "區域",
     "editTitle": "編輯區域 {{id}}",
     "detailPanel": "平台區域詳情",
     "colRegion": "區域",

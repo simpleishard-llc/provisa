@@ -31,7 +31,7 @@
     "citedByDriftedHelp": "Las palabras citadas ya no están en este documento. Revise esta cita.",
     "citedByDriftedCount": "Citas desviadas: {{n}}",
     "intro": "Documentos en los que se basan y que citan los asistentes de la organización: políticas, normativas, contratos, especificaciones y estándares. Un asistente que actúa para un rol usa un documento cuyos dominios lee el rol, y todos los documentos de toda la organización.",
-    "add": "+ Documento",
+    "add": "Documento",
     "addTitle": "Añadir un documento",
     "loading": "Cargando los documentos...",
     "empty": "Todavía no hay documentos.",

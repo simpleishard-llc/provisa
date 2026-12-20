@@ -5,6 +5,7 @@
     "restartNote": "Changes on this page take effect when the nodes restart: the platform's regions, the default grant, and each organization's regions and stores.",
     "restartPending": "Saved. The nodes keep running on what they read before until they restart.",
     "add": "Add region",
+    "addLabel": "Region",
     "editTitle": "Edit region {{id}}",
     "detailPanel": "Platform region details",
     "colRegion": "Region",

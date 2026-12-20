@@ -5,6 +5,7 @@
     "restartNote": "Los cambios en esta página surten efecto cuando se reinician los nodos: las regiones de la plataforma, la concesión predeterminada y las regiones y almacenes de cada organización.",
     "restartPending": "Guardado. Los nodos siguen funcionando con lo que leyeron antes hasta que se reinicien.",
     "add": "Añadir región",
+    "addLabel": "Región",
     "editTitle": "Editar región {{id}}",
     "detailPanel": "Detalles de la región de la plataforma",
     "colRegion": "Región",

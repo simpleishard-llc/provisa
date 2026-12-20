@@ -11,7 +11,7 @@
     "enabledAria": "检验 {{kind}}",
     "sensitive": "敏感",
     "noMask": "无",
-    "addKind": "+ 类型",
+    "addKind": "类型",
     "closeForm": "关闭",
     "createTitle": "新类型",
     "editAria": "编辑 {{kind}}",

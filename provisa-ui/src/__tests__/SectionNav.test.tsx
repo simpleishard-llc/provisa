@@ -107,6 +107,25 @@ describe("the section's list", () => {
     expect(hrefs(groups[1])).toEqual(["/query", "/graph", "/sparql", "/sql"]);
   });
 
+  // REQ-1559 (amended 2026-12-19, DATA RAIL DIVIDERS): Sources, Tables and Relations; Views,
+  // Metrics and Commands; Lineage, a divider between each, in both widths.
+  it.each([true, false])("divides Data after Relations and after Commands (full: %s)", (full) => {
+    const { list } = listAt("/tables");
+    if (!full) fireEvent.click(screen.getByRole("button", { name: "Narrow the list" }));
+    expect(list).toHaveAttribute("data-width", full ? "full" : "narrow");
+    const pages = list.querySelector(".section-nav__pages")!;
+    const runs: string[][] = [[]];
+    for (const el of pages.querySelectorAll("a, hr, [role='separator']")) {
+      if (el.matches("hr, [role='separator']")) runs.push([]);
+      else runs.at(-1)!.push(el.getAttribute("href")!);
+    }
+    expect(runs).toEqual([
+      ["/sources", "/tables", "/relationships"],
+      ["/views", "/metrics", "/commands"],
+      ["/lineage"],
+    ]);
+  });
+
   it("keeps a widened or narrowed list for its section alone", () => {
     const explore = listAt("/graph");
     fireEvent.click(screen.getByRole("button", { name: "Widen the list" }));
