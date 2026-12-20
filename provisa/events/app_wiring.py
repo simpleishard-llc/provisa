@@ -714,14 +714,25 @@ def _wire_replica_builds(scheduler: Any, state: Any, log: Any) -> None:
         )
 
 
-def _views_built_here(registry: Any) -> list[Any]:
-    """The enabled views this region builds (REQ-1921): every one naming no region, and those
-    naming this one. One naming another region is built and kept only there."""
+def _views_built_here(registry: Any, org_id: str) -> list[Any]:
+    """The enabled views this region builds of org ``org_id`` (REQ-1921): every one naming no
+    region, and those naming this one. One naming another region is built and kept only there.
+
+    REQ-2281: a demo template's entity views are left out: they are built by its preparation alone
+    (demo_templates.build_entities). Nobody reads the template, and a refresh of one would rewrite
+    the tables its sandboxes are copied from."""
+    from provisa.core.org_ids import is_template_org
+    from provisa.entities.views import view_of_build
     from provisa.federation.replica_converge import builds_here
 
     if registry is None:
         return []
-    return [mv for mv in registry.get_enabled() if builds_here(mv.region)]
+    template = is_template_org(org_id)
+    return [
+        mv
+        for mv in registry.get_enabled()
+        if builds_here(mv.region) and not (template and view_of_build(mv) is not None)
+    ]
 
 
 def _lineage(mvs: list[Any], state: Any, log: Any) -> dict[str, set[str]]:
@@ -762,7 +773,7 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
             log.info("event loop: no materialization store configured — skipping")
             return 0
 
-        mvs = _views_built_here(getattr(state, "mv_registry", None))
+        mvs = _views_built_here(getattr(state, "mv_registry", None), wired_for()[0])
 
         # The fan-out set: each view's inputs resolved against the model (REQ-939), never matched
         # by the spelling its SQL uses. A view whose input does not resolve is refused alone, named
@@ -1051,9 +1062,6 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
         )
         from provisa.core import settings_registry
 
-        _register_entity_refresh(
-            scheduler, seconds=settings_registry.value("materialized_views.default_ttl"), seed=seed
-        )
         # REQ-2282: the text scanner's cycle, on the same cadence.
         from provisa.api._entity_text import register_scan_job
 
@@ -1080,28 +1088,6 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
     except Exception:
         log.exception("event loop wiring failed — the app runs without it")
         return 0
-
-
-def _register_entity_refresh(scheduler: Any, *, seconds: int, seed: bool) -> None:
-    """REQ-2281: the entity hubs and links of the org wired are refreshed like a view, on the
-    views' default cadence (and at once on a tagged table's change, scheduler.table_triggers).
-    ``seed``: this is its runtime's first wiring.
-
-    A demo's are built as it starts too, not an interval later: its tour reads them minutes in. A
-    demo template's are built by its preparation alone (demo_templates.build_entities): nobody
-    reads the template, and a refresh of it would rewrite the tables its sandboxes are copied
-    from."""
-    from provisa.api._entity_tables import refresh_all
-    from provisa.core.demo import is_demo
-    from provisa.core.org_ids import is_template_org
-    from provisa.entities.schedule import register_first_build, register_refresh_job
-
-    wiring = wired_for()
-    if is_template_org(wiring[0]):
-        return
-    register_refresh_job(scheduler, wiring=wiring, seconds=seconds, refresh=refresh_all)
-    if seed and is_demo():
-        register_first_build(scheduler, wiring=wiring, seconds=seconds, refresh=refresh_all)
 
 
 def node_event_triggers(state: Any) -> Any:
@@ -1221,7 +1207,7 @@ async def wire_new_poll_jobs(*, state: Any, log: Any) -> int:
 
             return _fetch
 
-        mvs = _views_built_here(getattr(state, "mv_registry", None))
+        mvs = _views_built_here(getattr(state, "mv_registry", None), wired_for()[0])
         graph = _lineage(mvs, state, log)
         try:
             dependents_of = supervisor.dependents_of(graph)
