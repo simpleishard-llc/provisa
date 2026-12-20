@@ -879,14 +879,14 @@ export function ChatPanel() {
               {busy && (
                 <Tip text={t("chatPanel.stop")} named>
                   <ActionIcon
-                    variant="filled"
+                    variant="subtle"
                     color="red"
                     size="sm"
                     data-testid="chat-panel-stop"
                     aria-label={t("chatPanel.stop")}
                     onClick={stopSend}
                   >
-                    <Square size={10} fill="currentColor" className="chat-panel-stop-icon" />
+                    <Square size={12} fill="currentColor" className="chat-panel-stop-icon" />
                   </ActionIcon>
                 </Tip>
               )}
