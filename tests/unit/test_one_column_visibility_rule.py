@@ -54,6 +54,7 @@ _NOT_COLUMN_VISIBILITY: dict[tuple[str, str], str] = {
     ("core/repositories/grants.py", "grant_read"): "writes an approved request's grant (REQ-2340)",
     ("api/startup_seed.py", "_ensure_ops_steward_grant"): "writes the ops stewards' grant",
     ("api/demo_templates.py", "_sandbox_sees_what_its_rights_cover"): "writes a demo's grants",
+    ("entities/views.py", "_regrant"): "writes an entity view's grants (REQ-2281)",
     # calcite's: the lineage roles lens moves to the shared read-rights filter (REQ-2152).
     ("api/admin/lineage_router.py", "_role_seeds"): "calcite's lineage lens, being moved",
 }
