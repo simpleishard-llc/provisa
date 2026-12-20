@@ -213,6 +213,7 @@
     "domainAliasPlaceholder": "gqlエイリアス（任意）",
     "domainAliasPlaceholderDefault": "エイリアス（デフォルト: {{alias}}）",
     "addDomain": "ドメインを追加",
+    "addDomainLabel": "ドメイン",
     "domainAdded": "「{{id}}」を追加しました",
     "domainDeleted": "「{{id}}」を削除しました",
     "policyApplied": "ドメインポリシーを適用しました。",

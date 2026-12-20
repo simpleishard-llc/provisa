@@ -180,6 +180,7 @@ import { useListSelection } from "../components/list/listSelection";
 import { ListBulkBar } from "../components/list/ListBulkBar";
 import { PageActions } from "../components/PageActions";
 import { PageCommand } from "../components/PageCommand";
+import { CreateButton } from "../components/CreateButton";
 
 /** A source's status, as the count strip counts it. */
 const sourceStatusOf = (s: Source) => (s.withdrawn ? "withdrawn" : "active");
@@ -1959,13 +1960,12 @@ export function SourcesPage() {
           {/* Not shown while its form is open: the panel has its own close. */}
           {!editingSourceId && !showForm && (
             <PageCommand description={t("pageCommands.addSource")} docs="sources/">
-              <Button
+              <CreateButton
+                label={t("sourcesPage.addSource")}
                 data-tour="sources-add"
                 data-testid="sources-add-toggle"
                 onClick={() => setAddPickerOpen(true)}
-              >
-                {t("sourcesPage.addSource")}
-              </Button>
+              />
             </PageCommand>
           )}
         </PageActions>

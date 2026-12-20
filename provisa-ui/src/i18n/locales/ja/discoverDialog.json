@@ -69,7 +69,7 @@
     "unreadTable": "{{table}}: {{reason}}",
     "waiting_one": "{{count}} 件の提案が判断を待っています。",
     "waiting_other": "{{count}} 件の提案が判断を待っています。",
-    "newRun": "新しい実行",
+    "newRun": "実行",
     "noSuggestions": "この実行の提案で保留中のものはありません。",
     "restore": {
       "fromLastRun": "これは前回の実行のフィールドです。",

@@ -2,7 +2,7 @@
   "orgsTab": {
     "orgsHeading": "組織",
     "orgsFilterPlaceholder": "ID または名前でフィルター…",
-    "addOrg": "+ 組織",
+    "addOrg": "組織",
     "orgIdLabel": "ID(スラッグ)",
     "orgIdPlaceholder": "my-org",
     "orgNameLabel": "名前",
@@ -27,7 +27,7 @@
     "inviteRoleLabel": "サインアップ時に付与するロール",
     "inviteRoleDescription": "org_admin は組織を招待相手に引き継ぎます。その他のロールは通常のメンバーとして参加させます。",
     "colRole": "ロール",
-    "addInvite": "+ 招待リンク",
+    "addInvite": "招待リンク",
     "orgSelectLabel": "組織",
     "orgSelectPlaceholder": "組織を選択…",
     "generateInvite": "招待リンクを生成",

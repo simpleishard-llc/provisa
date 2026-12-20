@@ -3,6 +3,7 @@
     "title": "报表",
     "add": "添加",
     "addTitle": "添加报表",
+    "addLabel": "报表",
     "addHint": "报表是 ops 域中受治理的视图。其 SQL 在角色和域访问控制下通过查询管道执行。",
     "nameLabel": "名称",
     "descriptionLabel": "描述",

@@ -2,6 +2,7 @@
   "containerRegistries": {
     "help": "The registries a code source's built image can be pushed to, for running it on a remote host. Each field can hold a value or a secret reference such as ${secret:registry_token}. With no registry, a built image is downloaded instead.",
     "add": "Add container registry",
+    "addLabel": "Registry",
     "none": "No container registries. Built images can still be downloaded.",
     "noMatch": "No container registries match the filter.",
     "address": "Registry and namespace",

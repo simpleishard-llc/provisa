@@ -5,6 +5,7 @@
     "restartNote": "Änderungen auf dieser Seite werden wirksam, wenn die Knoten neu starten: die Regionen der Plattform, die Standardfreigabe und die Regionen und Speicher jeder Organisation.",
     "restartPending": "Gespeichert. Die Knoten arbeiten bis zum Neustart mit dem weiter, was sie zuvor gelesen haben.",
     "add": "Region hinzufügen",
+    "addLabel": "Region",
     "editTitle": "Region {{id}} bearbeiten",
     "detailPanel": "Details zur Plattformregion",
     "colRegion": "Region",
