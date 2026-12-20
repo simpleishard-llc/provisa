@@ -19,17 +19,7 @@ import { useCapability } from "../../hooks/useCapability";
 import { useNavPayload } from "../../hooks/useNavPayload";
 import { useTranslation } from "react-i18next";
 import { Pencil, ShieldCheck } from "lucide-react";
-import {
-  Alert,
-  Button,
-  Checkbox,
-  Group,
-  ActionIcon,
-  Stack,
-  Table,
-  Text,
-  Textarea,
-} from "@mantine/core";
+import { Alert, Checkbox, Group, ActionIcon, Stack, Table, Text, Textarea } from "@mantine/core";
 import { Select } from "../../components/Select";
 import { FilterInput } from "../../components/admin/FilterInput";
 import { EntityLink } from "../../components/EntityLink";
@@ -68,6 +58,7 @@ import { FormField, FormFooter, FormLayout } from "../../components/form/FormLay
 import { PageTitle } from "../../components/PageTitle";
 import { PageActions } from "../../components/PageActions";
 import { PageCommand } from "../../components/PageCommand";
+import { CreateButton } from "../../components/CreateButton";
 
 const EMPTY_RULE = {
   tableId: "",
@@ -710,15 +701,14 @@ export function SecurityRlsPage() {
               description={t("pageCommands.addRlsRule")}
               docs="security/#row-level-security-rls"
             >
-              <Button
+              <CreateButton
+                label={t("securityPage.addRls")}
                 data-testid="toggle-rule-form"
                 onClick={() => {
                   setExpandedRule(null);
                   handleNewRule();
                 }}
-              >
-                {t("securityPage.addRls")}
-              </Button>
+              />
             </PageCommand>
           )}
         </PageActions>

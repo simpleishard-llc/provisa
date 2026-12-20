@@ -13,7 +13,7 @@ import { listableRelationships, relName, relationshipNarrowings } from "./relati
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Code2, X, Link2 } from "lucide-react";
+import { ArrowLeft, Code2, Link2 } from "lucide-react";
 import { ActionIcon, Alert, Button, Table, Text } from "@mantine/core";
 import { ModalLayout } from "../components/modal/ModalLayout";
 import type { ColumnTagChange, TagLossResolution } from "../api/glossary";
@@ -85,6 +85,7 @@ import { ColumnFilterMenu } from "./sql/ColumnFilterMenu";
 import type { FilterSpec } from "./sql/columnFilter";
 import { PageActions } from "../components/PageActions";
 import { PageCommand } from "../components/PageCommand";
+import { CreateButton } from "../components/CreateButton";
 export function RelationshipsPage() {
   // REQ-1918: a delete is refused while anything depends on the object; this lists them.
   const refusal = useDependentsDialog();
@@ -778,11 +779,12 @@ export function RelationshipsPage() {
               description={t("pageCommands.addRelationship")}
               docs="configuration/#relationships"
             >
-              <Button
+              <CreateButton
+                label={t("relationshipsPage.addRelationship")}
+                open={showForm}
+                closeLabel={t("relationshipsPage.closeForm")}
                 data-tour="rels-add"
                 data-testid="rels-add-toggle"
-                variant={showForm ? "outline" : "filled"}
-                aria-label={showForm ? t("relationshipsPage.closeForm") : undefined}
                 onClick={() => {
                   // One thing in the panel at a time: the form replaces whatever row was open.
                   setSaveProblem("");
@@ -793,9 +795,7 @@ export function RelationshipsPage() {
                   setForm(EMPTY_FORM);
                   setShowForm(!showForm);
                 }}
-              >
-                {showForm ? <X size={14} /> : t("relationshipsPage.addRelationship")}
-              </Button>
+              />
             </PageCommand>
           )}
           {canManage && rejectedCount > 0 && (

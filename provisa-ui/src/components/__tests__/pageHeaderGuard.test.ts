@@ -279,7 +279,8 @@ export function checkObjectPage(source: string, creates: boolean): ObjectRule[] 
     creates &&
     !elements.some(
       (n) =>
-        tagName(n) === "Button" &&
+        // The create action is a Button, or the shared CreateButton that draws one (REQ-2277).
+        (tagName(n) === "Button" || tagName(n) === "CreateButton") &&
         (inside(n, "PageActions") || insideClass(n, "page-actions")) &&
         insideClass(n, "page-header"),
     )
@@ -310,6 +311,9 @@ describe("the admin object page rule fails what it is meant to fail", () => {
     ]);
     expect(checkObjectPage(whole.replace("<Button>Add</Button>", ""), true)).toEqual(["no-create"]);
     expect(checkObjectPage(whole.replace("<Button>Add</Button>", ""), false)).toEqual([]);
+    expect(
+      checkObjectPage(whole.replace("<Button>Add</Button>", '<CreateButton label="Add" />'), true),
+    ).toEqual([]);
   });
 
   it("fails a create action outside the header", () => {

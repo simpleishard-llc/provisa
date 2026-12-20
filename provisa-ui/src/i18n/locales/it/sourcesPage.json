@@ -11,7 +11,7 @@
     "title": "Origini",
     "loading": "Caricamento delle origini...",
     "filterPlaceholder": "Filtra per ID o tipo di origine…",
-    "addSource": "+ Origine",
+    "addSource": "Origine",
     "schemaRefreshFailed": "Aggiornamento dello schema non riuscito: {{message}}",
     "idLabel": "ID",
     "idPlaceholder": "es. sales-pg",

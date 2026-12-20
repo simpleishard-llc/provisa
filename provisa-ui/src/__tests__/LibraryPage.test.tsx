@@ -459,7 +459,7 @@ describe("LibraryPage", () => {
     expect(header).not.toBeNull();
     expect(filter.closest("[data-toolbar], .page-actions")).toBeNull();
     const add = screen.getByTestId("reflib-add");
-    expect(add).toHaveTextContent(/^\+ Document$/);
+    expect(add).toHaveTextContent(/^Document$/);
     expect(add.closest(".page-actions")?.parentElement).toBe(header);
   });
 
