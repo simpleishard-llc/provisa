@@ -120,7 +120,9 @@ async function walk(step: TourStep): Promise<HTMLElement> {
   await screen.findByTestId("glossary-item-100");
   if (step.clickBefore !== undefined) {
     const click = step.clickBefore;
-    await waitFor(() => expect(document.querySelector(click), `${step.key}: no row to click`).not.toBeNull());
+    await waitFor(() =>
+      expect(document.querySelector(click), `${step.key}: no row to click`).not.toBeNull(),
+    );
     fireEvent.click(document.querySelector<HTMLElement>(click)!);
   }
   await waitFor(() => expect(document.querySelector(step.element), step.key).not.toBeNull());
