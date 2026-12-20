@@ -12,7 +12,6 @@
     "definitionLabel": "Definizione",
     "calculationMethodLabel": "Metodo di calcolo",
     "calculationMethodPlaceholder": "Come viene calcolato, in termini di business",
-    "measuredByLabel": "Misurato da",
     "domainsLabel": "Domini",
     "domainsHint": "Un concetto non ha colonne da cui derivare i domini, quindi indicali qui. Chi raggiunge uno di essi può leggere e curare il termine.",
     "rename": "Rinomina",
@@ -191,6 +190,8 @@
     "groundingValue_grounded": "Ancorato",
     "groundingValue_grounded_pending": "Ancorato · tramite una bozza",
     "groundingValue_not_grounded": "Non ancorato",
+    "groundingThroughMetrics_one": "Tramite la metrica {{metrics}}",
+    "groundingThroughMetrics_other": "Tramite le metriche {{metrics}}",
     "pendingOn": "Approvare {{terms}} lo ancora.",
     "filterStatus": "Stato",
     "filterStatusHint": "Mostra solo questi stati",
@@ -309,6 +310,7 @@
     "groundingReachColumns_many": "Ancorato: raggiunge i dati in {{count}} di colonne",
     "groundingReachTables_many": "Ancorato: raggiunge i dati in {{count}} di tabelle",
     "piiOnTip_many": "PII: attivo. Marca {{count}} di colonne. Disattiva per togliere la marcatura dal termine.",
-    "definedTitle": "Definito in"
+    "definedTitle": "Definito in",
+    "measuredByLabel": "Misurato da"
   }
 }

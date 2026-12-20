@@ -276,6 +276,7 @@ const DETAIL_COMMON = {
   uncovered: [],
   tags: [],
   pending_on: [],
+  grounding_metrics: [],
   curatable: true,
   measured_by: [],
   iri: null,

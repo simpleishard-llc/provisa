@@ -122,6 +122,7 @@ const detailOf = (term: GlossaryTermSummary): GlossaryTermDetail => ({
   experts: [],
   tags: [],
   pending_on: [],
+  grounding_metrics: [],
   curatable: true,
   measured_by: [],
   iri: null,

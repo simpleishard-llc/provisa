@@ -699,6 +699,28 @@ def term_grounding(
     }
 
 
+def metric_groundings[T](
+    metrics: "Iterable[tuple[str, str, T]]", tables: "AbstractSet[str]"
+) -> "dict[T, list[str]]":
+    """Each term a metric grounds, with the metrics that ground it, by name (REQ-1387, amended
+    2026-12-19, A METRIC GROUNDS ITS TERM).
+
+    ``metrics`` are the metrics in service that name a term (REQ-2243), each as ``(name,
+    expression, term)``; ``tables`` the registered tables' virtual names (alias, else table name).
+    A metric grounds its term when its expression reads at least one of ``tables``, by the
+    reference extraction the metrics block uses (``metric_reference_tables``): its inputs are the
+    path to data. A metric composed only of other metrics reads no table of its own and, like one
+    reading no registered table, grounds nothing. A term grounded this way is rooted for its
+    grounding only: it is still a Concept, holding no column and no table (REQ-2141)."""
+    from provisa.compiler.metric_expand import metric_reference_tables
+
+    out: dict[T, list[str]] = {}
+    for name, expression, term in metrics:
+        if any(t in tables for t in metric_reference_tables(name, expression)):
+            out.setdefault(term, []).append(name)
+    return {term: sorted(names) for term, names in out.items()}
+
+
 def approvals_that_ground(
     terms: "Iterable[Mapping]", edges: "Iterable[tuple[int, int, str]]", rooted: "AbstractSet[int]"
 ) -> dict[int, list[int]]:
