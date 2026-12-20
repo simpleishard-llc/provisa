@@ -88,6 +88,7 @@ vi.mock("../components/lineage/LineageDag", () => ({
 
 import { LineagePage } from "../pages/LineagePage";
 import { LINEAGE_DEMO_SQL } from "../tour/tourSteps";
+import { LINEAGE_ROLE_PILLS_MAX_HEIGHT } from "../pages/lineageLayout";
 
 // The page is mounted at its own route: its title reads the page help from it (REQ-2277 rule 8).
 const LINEAGE = ["/lineage"];
@@ -239,6 +240,30 @@ describe("LineagePage — REQ-1160/1161", () => {
     render(<LineagePage />, { initialEntries: LINEAGE });
     expect(screen.getByTestId("lineage-intro-toggle")).toHaveAttribute("aria-expanded", "true");
     localStorage.clear();
+  });
+
+  // REQ-2277 (maintainer 2026-12-20): Complete Lineage is a page action, in the head beside the
+  // statement trace, not a button under the role picker.
+  it("puts Complete Lineage in the head's action bar beside Statement Lineage", () => {
+    render(<LineagePage />, { initialEntries: LINEAGE });
+    const actions = screen.getByTestId("work-surface-action");
+    expect(actions).toContainElement(screen.getByTestId("lineage-federation"));
+    expect(actions).toContainElement(screen.getByTestId("lineage-build"));
+    expect(screen.getByTestId("lineage-controls-panel")).not.toContainElement(
+      screen.getByTestId("lineage-federation"),
+    );
+  });
+
+  // REQ-2277 (maintainer 2026-12-20): with every role picked, the picker shows at most three lines
+  // of role pills and scrolls inside beyond that; the open list is unchanged.
+  it("bounds the role picker's pills to three lines, scrolling inside beyond that", () => {
+    render(<LineagePage />, { initialEntries: LINEAGE });
+    const pills = screen
+      .getByTestId("lineage-roles")
+      .closest(".mantine-MultiSelect-pillsList") as HTMLElement | null;
+    expect(pills).not.toBeNull();
+    expect(pills?.style.maxHeight).toBe(LINEAGE_ROLE_PILLS_MAX_HEIGHT);
+    expect(pills?.style.overflowY).toBe("auto");
   });
 
   it("auto-loads the federation graph focused from a ?focus= deep link", async () => {
