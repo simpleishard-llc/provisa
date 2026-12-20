@@ -2,6 +2,7 @@
   "lineagePage": {
     "title": "Data Lineage",
     "intro": "Paste a query below and Provisa maps each result column back through its transforms and command calls to the original source columns, so you can see what feeds a column before you publish a view or command. Or choose <b>Complete Lineage</b> to see provenance across every registered view and dataset.",
+    "introTitle": "How lineage works",
     "queryLabel": "Query to analyze",
     "queryHelp": "Any SELECT that reads your registered tables, views, or commands. It is analyzed and never run, so no data is read.",
     "copy": "Copy query",

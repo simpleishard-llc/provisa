@@ -4368,6 +4368,7 @@
   "ja/lineagePage.json::lineagePage.emptyTitle": "Nothing to show",
   "ja/lineagePage.json::lineagePage.error": "Lineage error",
   "ja/lineagePage.json::lineagePage.intro": "Paste a query below and Provisa maps each result column back through its transforms and command calls to the original source columns, so you can see what feeds a column before you publish a view or command. Or choose <b>Complete Lineage</b> to see provenance across every registered view and dataset.",
+  "ja/lineagePage.json::lineagePage.introTitle": "How lineage works",
   "ja/lineagePage.json::lineagePage.queryHelp": "Any SELECT that reads your registered tables, views, or commands. It is analyzed and never run, so no data is read.",
   "ja/lineagePage.json::lineagePage.queryLabel": "Query to analyze",
   "ja/lineagePage.json::lineagePage.roleLabel": "Lineage for role",
