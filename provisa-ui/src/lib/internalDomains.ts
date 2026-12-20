@@ -18,6 +18,13 @@
  * Not `Domain.isSystem`: that also marks the default domain of a single-domain org, which is where
  * everything of that org goes.
  */
+/**
+ * REQ-2277 (amended 2026-12-19, ENTITIES IS NEVER A SELECTION): Provisa's bookkeeping domain for
+ * entities. The navbar picker never lists it, nothing checks it, and the domain filter never
+ * narrows what is in it.
+ */
+export const ENTITIES_DOMAIN_ID = "entities";
+
 export const INTERNAL_DOMAIN_IDS: readonly string[] = ["entities", "meta", "ontology", "ops"];
 
 export function isInternalDomain(domainId: string): boolean {
