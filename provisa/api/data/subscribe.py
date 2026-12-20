@@ -63,7 +63,7 @@ def _tables_key(table: str, tables: dict, state) -> str | None:
         return table
     for path_map in (getattr(state, "table_path_maps", None) or {}).values():
         for gql_field, meta in path_map.items():
-            if meta.get("table_name") == table and gql_field in tables:
+            if meta.get("path_name") == table and gql_field in tables:
                 return gql_field
     return None
 

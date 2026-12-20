@@ -501,6 +501,7 @@ def _make_state(enable_aggregates: bool = True, enable_group_by: bool = True):
         "orders": {
             "domain_id": "sales",
             "table_name": "orders",
+            "path_name": "orders",
             "write_ops": ["delete", "insert", "update"],
             "write_returns_rows": True,
             "write_refused_forms": [],

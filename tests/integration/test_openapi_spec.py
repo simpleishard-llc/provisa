@@ -88,6 +88,7 @@ def _make_app_and_state(role_id: str = "admin"):
             "orders": {
                 "schema_name": "public",
                 "table_name": "orders",
+                "path_name": "orders",
                 "domain_id": "default",
                 "table_description": "Sales orders",
                 "domain_description": "Default domain",
@@ -179,6 +180,7 @@ class TestSpecEndpoint:
                 "orders": {
                     "schema_name": "public",
                     "table_name": "orders",
+                    "path_name": "orders",
                     "domain_id": "sales",
                     "table_description": None,
                     "domain_description": None,
@@ -186,6 +188,7 @@ class TestSpecEndpoint:
                 "products": {
                     "schema_name": "public",
                     "table_name": "products",
+                    "path_name": "products",
                     "domain_id": "catalog",
                     "table_description": None,
                     "domain_description": None,

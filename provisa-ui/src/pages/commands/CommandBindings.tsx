@@ -13,6 +13,7 @@
 // since every language compiles to it.
 
 import { Checkbox, Table, Tabs, Text, TextInput } from "@mantine/core";
+import { DetailTabList } from "../../components/detail/DetailTabList";
 import { useTranslation } from "react-i18next";
 import type { LanguageBinding } from "../../api/actions";
 import {
@@ -34,13 +35,13 @@ export function CommandSectionTabs({
   const { t } = useTranslation();
   return (
     <Tabs value={value} onChange={(v) => v && onChange(v as CommandSection)} mb="sm">
-      <Tabs.List aria-label={t("commandBindings.sectionsLabel")}>
+      <DetailTabList aria-label={t("commandBindings.sectionsLabel")}>
         {COMMAND_SECTIONS.map((section) => (
           <Tabs.Tab key={section} value={section} data-testid={`command-section-${section}`}>
             {t(`commandBindings.section_${section}`)}
           </Tabs.Tab>
         ))}
-      </Tabs.List>
+      </DetailTabList>
     </Tabs>
   );
 }

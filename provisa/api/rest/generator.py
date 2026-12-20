@@ -630,7 +630,7 @@ def rest_read_graphql(  # REQ-222, REQ-2222
         (
             gql_field
             for gql_field, meta in path_map.items()
-            if meta["domain_id"] == domain_id and meta["table_name"] == table_name
+            if meta["domain_id"] == domain_id and meta["path_name"] == table_name
         ),
         None,
     )

@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Group, Loader, Tabs } from "@mantine/core";
+import { DetailTabList } from "../detail/DetailTabList";
 import { useUrlTab } from "../list/useUrlFilter";
 import { fetchEntity, type EntityDetail } from "../../api/entities";
 import { notifySuccess } from "../../lib/notifySuccess";
@@ -42,14 +43,14 @@ export function TermDetailTabs({
   if (entity === null) return <>{children}</>;
   return (
     <Tabs value={tab} onChange={(v) => v && setTab(v as TermTab)} keepMounted={false}>
-      <Tabs.List aria-label={t("termEntity.tabs")} data-testid="term-detail-tabs">
+      <DetailTabList aria-label={t("termEntity.tabs")} data-testid="term-detail-tabs">
         <Tabs.Tab value="term" data-testid="term-detail-tab-term">
           {t("termEntity.tabTerm")}
         </Tabs.Tab>
         <Tabs.Tab value="entity" data-testid="term-detail-tab-entity">
           {t("termEntity.tabEntity")}
         </Tabs.Tab>
-      </Tabs.List>
+      </DetailTabList>
       <Tabs.Panel value="term" pt="sm">
         {children}
       </Tabs.Panel>
