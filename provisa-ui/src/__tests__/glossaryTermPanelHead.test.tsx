@@ -120,6 +120,7 @@ const NEIGHBORHOOD = {
   grounding_metrics: [],
   export_excluded: false,
   curatable: true,
+  measured_by: [],
 } as unknown as GlossaryTermDetail;
 
 async function openTerm(detail: GlossaryTermDetail = NEIGHBORHOOD) {

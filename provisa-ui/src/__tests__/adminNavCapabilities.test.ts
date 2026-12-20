@@ -330,16 +330,18 @@ describe("admin surface capabilities", () => {
       ).toBe(false);
     }
     const context = NAV_GROUPS.find((g) => g.id === "context")!;
+    // REQ-1559 (amended 2026-12-19, CONTEXT RAIL GROUPS): Entities beside Metrics, Documents
+    // leading the last group.
     expect(context.items.map((i) => i.to)).toEqual([
       "/context/health",
       "/context/glossary",
       "/context/ontology",
       "/context/metrics",
+      "/context/entities", // REQ-2281
       "/context/tags",
       "/context/classification",
-      "/context/search",
-      "/context/entities", // REQ-2281
       "/context/documents",
+      "/context/search",
       "/context/sync",
     ]);
   });

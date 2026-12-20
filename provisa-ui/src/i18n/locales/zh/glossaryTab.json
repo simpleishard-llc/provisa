@@ -296,6 +296,7 @@
     "rejectEdge": "拒绝",
     "rejectedEdges": "已拒绝",
     "restoreEdge": "恢复",
-    "definedTitle": "定义于"
+    "definedTitle": "定义于",
+    "measuredByLabel": "由以下指标衡量"
   }
 }

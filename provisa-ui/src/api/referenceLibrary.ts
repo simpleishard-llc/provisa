@@ -75,6 +75,52 @@ export interface LibraryDocumentDetail extends LibraryDocument {
    * folder's Markdown file on a mount Provisa writes to -- and, when not, why. */
   editable: boolean;
   read_only_reason: string | null;
+  /** REQ-2389 (amended 2026-12-19): how a PDF's structure was read; null for any other format. */
+  reading: LibraryReading | null;
+}
+
+/** One heading level's style in a PDF's reading profile: a field left out says nothing. */
+export interface HeadingStyle {
+  size?: number;
+  bold?: boolean;
+  italic?: boolean;
+  caps?: boolean;
+  /** An example of the level's heading number: 1.2, A., (a), Article 1. */
+  numbered?: string;
+  font?: string;
+}
+
+/** The pages (from 1) a PDF's table of contents or index runs over. */
+export interface PageSpan {
+  first_page: number;
+  last_page: number;
+}
+
+/** REQ-2389 (amended 2026-12-19): how a PDF is read: where its table of contents and index run,
+ * and the style of each heading level, outermost first. */
+export interface ReadingProfile {
+  contents: PageSpan | null;
+  index: PageSpan | null;
+  levels: HeadingStyle[];
+}
+
+/** How a PDF's structure was read: by what its author declared, its heading numbers, the lines
+ * set apart from its body text, a reading profile, or position alone. */
+export type ReadingStructure = "declared" | "numbered" | "visual" | "profile" | "position";
+
+export interface LibraryReading {
+  structure: ReadingStructure;
+  /** The profile kept for its content: the org's model's (with its name, and why it was not used
+   * when it did not fit) or a steward's correction (with who made it). */
+  profile: {
+    source: "model" | "steward";
+    profile: ReadingProfile | null;
+    model?: string;
+    refused?: string | null;
+    by?: string | null;
+  } | null;
+  /** Whether a steward may correct its profile: a PDF the rules found no structure in. */
+  correctable: boolean;
 }
 
 /** The Markdown a document's editor opens: a written document's text, or a folder's Markdown
@@ -191,6 +237,15 @@ export interface LibraryAssignmentCitedBy extends LibraryTagCitedBy {
   /** The object as a user names it (a column as domain.table.column, a section by its document's
    *  title), never its internal id. */
   object_name: string;
+  /** A row rule as a configuration names it: its role and its target; null on any other object. */
+  rls_rule: {
+    role_id: string;
+    table_id?: string;
+    domain_id?: string;
+    action_name?: string;
+    tag_id?: string;
+    rights: string[];
+  } | null;
 }
 
 export interface LibraryCitedBy {
@@ -258,6 +313,17 @@ export async function uploadLibraryVersion(id: number, file: File): Promise<Libr
   return ok(
     await fetch(`${BASE}/${id}/version`, send("POST", await upload(file))),
     "Upload new version",
+  );
+}
+
+/** REQ-2389 (amended 2026-12-19): a steward's correction of a PDF's reading profile. */
+export async function correctReadingProfile(
+  id: number,
+  profile: ReadingProfile,
+): Promise<{ reading: LibraryReading }> {
+  return ok(
+    await fetch(`${BASE}/${id}/reading-profile`, send("PUT", { profile })),
+    "Correct reading profile",
   );
 }
 

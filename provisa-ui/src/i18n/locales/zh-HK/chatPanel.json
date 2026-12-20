@@ -40,6 +40,11 @@
     "attachTooLarge": "{{name}} 超過 {{limit}} MB，即附加給 Polly 的檔案的上限。",
     "attachTooMany": "一個對話最多可附加 {{max}} 個檔案。請移除一個後再附加其他檔案。",
     "removeAttachment": "移除 {{name}}",
-    "download": "下載"
+    "download": "下載",
+    "emoji": "插入表情符號",
+    "queued": "排隊中",
+    "queuedSend": "立即傳送",
+    "queuedEdit": "編輯排隊的提示",
+    "queuedRemove": "移除排隊的提示"
   }
 }

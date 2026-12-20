@@ -543,7 +543,7 @@ stage_runtime_deps() {
 }
 
 # The plugin's tree onto the host disk beside provisa/, which render_overlay mounts at
-# /app/provisa_commercial wherever push_plugins used to copy it: copied into a container, it was
+# /app/provisa_commercial on the services node_containers names: copied into a container, it was
 # gone at the next recreate, and the arm's one restart recreates whenever a compose changed.
 push_plugin_tree() {
   if [ ! -f "$COMMERCIAL_DIR/deploy-plugin.sh" ]; then
@@ -564,7 +564,7 @@ push_plugin_tree() {
 render_overlay() {
   local ORG_BASE PLUGIN_MOUNT=""
   ORG_BASE="$(org_base_domain)" || exit 1
-  # The services push_plugins reached (node_containers' API, UI and sandbox tier), only for a
+  # The services the plugin was copied into (node_containers' API, UI and sandbox tier), only for a
   # checkout that carries the plugin: push_plugin_tree puts it on the host first.
   [ ! -f "$COMMERCIAL_DIR/deploy-plugin.sh" ] || PLUGIN_MOUNT="
       - ${OVERLAY_DIR}/provisa_commercial:/app/provisa_commercial"
@@ -2395,9 +2395,20 @@ release_create() {
   release_set PHASE created
 }
 
+# The new pair woken and held before any step reaches it over ssh (cloud-node-lib.sh
+# wake_slot_and_hold): created by this run, or left by an earlier one that the cost guard and the
+# sandbox VM's idle suspend have stopped since. Its hold is let go with every other one, at the
+# cutover, the rollback and the rollback window's wait before the finish.
+release_wake_slot() {
+  local address
+  address="$(slot_address "$(slot_coordinator_address "$SLOT")")" || exit 1
+  wake_slot_and_hold "$NODE" "$address" ${HAS_SANDBOX:+"$SANDBOX_NODE"}
+}
+
 # The new pair's own startup scripts run to their end, then what a release install adds to the
 # release's own stack: the engine images and billing keys in the environment the stack is
-# recreated with, then the private plugin pushed into it. The stack is
+# recreated with, and the private plugin mounted from the host (push_plugin_mount), so the recreate
+# starts it with the plugin and no later recreate drops it. The stack is
 # recreated from this checkout's control-plane compose (push_cp_compose), not only the one the
 # release's AppImage wrote, so a compose fix on main reaches a slot without a new AppImage. A node
 # whose startup stopped at its stack's start goes on from there (wait_for_startup stack): the
@@ -2413,6 +2424,7 @@ release_configure() {
   push_engine_env "$TAG"
   push_commerce_env
   push_cp_compose
+  push_plugin_mount
   echo "== recreate: the stack on $NODE"
   ssh_node "sudo systemctl restart provisa" || { echo "recreate: systemctl restart provisa failed on $NODE" >&2; exit 1; }
   address="$(slot_address "$(slot_coordinator_address "$SLOT")")" || exit 1
@@ -2428,9 +2440,6 @@ release_configure() {
   preflight_engine
   stage_commerce_compose running
   preflight_commerce
-  push_plugins
-  echo "== restarting $(node_containers)"
-  ssh_node "sudo docker restart $(node_containers)"
   release_set PHASE configured
 }
 
@@ -2442,6 +2451,9 @@ release_configure() {
 # recorded (STARTUP_DONE) is of the metadata the slot was created with, which this leaves as it is
 # (a slot's metadata is what its release created, main.tf ignore_changes), so first-launch never
 # rewrites provisa.env over these values.
+# The coordinator's plugin mount is brought to the checkout's the same way, recreated with them
+# when it differed, and proven after: a pair configured before the mount (519, whose copied plugin
+# this step's recreate dropped) gets it on a resume from configured.
 release_site_env() {
   phase_reached verified && return 0
   local node
@@ -2449,11 +2461,16 @@ release_site_env() {
   for node in "$NODE" ${HAS_SANDBOX:+"$SANDBOX_NODE"}; do
     NODE="$node" push_site_env
   done
+  push_plugin_mount
+  if [ -n "$PLUGIN_MOUNT_CHANGED" ] && [[ " $SITE_ENV_RESTART " != *" $NODE "* ]]; then
+    SITE_ENV_RESTART="$NODE $SITE_ENV_RESTART"
+  fi
   for node in $SITE_ENV_RESTART; do
     echo "== recreate: the stack on $node"
     NODE="$node" ssh_node "sudo systemctl restart provisa" \
       || { echo "recreate: systemctl restart provisa failed on $node" >&2; exit 1; }
   done
+  check_plugin_mount
   for node in "$NODE" ${HAS_SANDBOX:+"$SANDBOX_NODE"}; do
     NODE="$node" verify_site_env
   done
@@ -2705,12 +2722,13 @@ case "$TARGET" in
   release)
     # REQ-2421. The old coordinator is held awake while the new pair is built and tested beside it:
     # the cost guard scales every engine to zero once the coordinator it names is down. NODE and
-    # SANDBOX_NODE are the new pair's, which every configure and verify step reaches. No cutover
+    # SANDBOX_NODE are the new pair's, which every configure and verify step reaches, woken and held
+    # (release_wake_slot) before the first of them, until the cutover lets every hold go. No cutover
     # before every verify has passed; no delete before the rollback window has passed.
     release_preflight; release_begin
     phase_reached closed || wake_and_hold "$(slot_coordinator "$OLD_SLOT")"
     NODE="$(slot_coordinator "$SLOT")" SANDBOX_NODE="$(slot_sandbox "$SLOT")"
-    release_create; release_configure; release_site_env; release_verify; release_cutover; release_verify_live; release_record
+    release_create; { phase_reached closed || release_wake_slot; }; release_configure; release_site_env; release_verify; release_cutover; release_verify_live; release_record
     release_wait_window
     [ "$PHASE" != recorded ] || release_finish ;;
   release-rollback)

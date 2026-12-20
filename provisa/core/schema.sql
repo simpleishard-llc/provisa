@@ -3546,6 +3546,9 @@ CREATE TABLE IF NOT EXISTS reference_documents (
     collection_id   INTEGER REFERENCES reference_collections(id) ON DELETE CASCADE,
     member_path     TEXT,
     member_stamp    TEXT,
+    structure       TEXT,
+    reading_profile JSONB,
+    reading_lines   BYTEA,
     tenant_id       UUID,
     CONSTRAINT reference_documents_collection_id_member_path_key UNIQUE (collection_id, member_path)
 );
@@ -3566,6 +3569,11 @@ ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS collection_id INTEGER
     REFERENCES reference_collections(id) ON DELETE CASCADE;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS member_path TEXT;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS member_stamp TEXT;
+-- REQ-2389 (amended 2026-12-19): how a PDF's sections were found, its reading profile (the org's
+-- model's or a steward's), and the lines of a PDF the rules found no structure in.
+ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS structure TEXT;
+ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS reading_profile JSONB;
+ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS reading_lines BYTEA;
 ALTER TABLE reference_documents DROP CONSTRAINT IF EXISTS reference_documents_kind_check;
 ALTER TABLE reference_documents ADD CONSTRAINT reference_documents_kind_check
     CHECK (source_kind IN ('file', 'url', 'folder', 'github'));

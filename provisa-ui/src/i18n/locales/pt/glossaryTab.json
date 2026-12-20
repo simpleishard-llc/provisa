@@ -310,6 +310,7 @@
     "groundingReachColumns_many": "Ancorado: alcança dados em {{count}} de colunas",
     "groundingReachTables_many": "Ancorado: alcança dados em {{count}} de tabelas",
     "piiOnTip_many": "PII: ativado. Marca {{count}} de colunas. Desative para desmarcar o termo.",
-    "definedTitle": "Definido em"
+    "definedTitle": "Definido em",
+    "measuredByLabel": "Medido por"
   }
 }

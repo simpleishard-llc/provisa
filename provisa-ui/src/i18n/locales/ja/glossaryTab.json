@@ -296,6 +296,7 @@
     "rejectEdge": "却下",
     "rejectedEdges": "却下済み",
     "restoreEdge": "復元",
-    "definedTitle": "定義箇所"
+    "definedTitle": "定義箇所",
+    "measuredByLabel": "測定するメトリクス"
   }
 }

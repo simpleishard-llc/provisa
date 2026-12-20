@@ -296,6 +296,7 @@
     "rejectEdge": "Ablehnen",
     "rejectedEdges": "Abgelehnt",
     "restoreEdge": "Wiederherstellen",
-    "definedTitle": "Definiert in"
+    "definedTitle": "Definiert in",
+    "measuredByLabel": "Gemessen durch"
   }
 }

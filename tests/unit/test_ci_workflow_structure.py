@@ -5069,6 +5069,28 @@ def test_the_unit_suite_runs_in_twelve_shards():
     assert jobs["shard"]["strategy"]["matrix"]["shard"] == list(range(1, 13))
 
 
+def test_the_unit_shards_keep_the_logs_of_the_servers_their_tests_launch():
+    """A unit test that launches a server (tests/integration/worker_boot_harness.py,
+    isolated_server.py) copies its log to PROVISA_TEST_SERVER_LOG_DIR when the run names one, as
+    lane.yml does. Without it a server-side reason ("a GraphQL read is not kept: ...") never
+    reached the unit lane's artifacts, and a timing failure was inferred rather than read. A
+    failed shard uploads the directory under its own name."""
+    steps = _workflow_jobs("unit-tests.yml")["shard"]["steps"]
+    tests = _step_running(steps, "pytest -p unit_shard tests/unit")
+    log_dir = tests["env"]["PROVISA_TEST_SERVER_LOG_DIR"]
+    assert log_dir == "${{ github.workspace }}/results/unit/server-logs"
+    (upload,) = [
+        s
+        for s in steps
+        if str(s.get("uses", "")).startswith("actions/upload-artifact")
+        and str((s.get("with") or {}).get("name", "")).startswith("server-logs-")
+    ]
+    assert upload["if"] == "failure()"
+    assert upload["with"]["name"] == "server-logs-unit-${{ matrix.shard }}"
+    assert upload["with"]["path"] == log_dir
+    assert upload["with"]["if-no-files-found"] == "ignore"
+
+
 def test_the_nixos_unit_tests_run_in_shards_that_fit_the_guest():
     """In one guest tests/unit took over an hour, the deploy job's limit cut it off, and four xdist
     workers of 3 to 4.5 GB each outgrew the guest's 12 GB, so the kernel killed them (runs

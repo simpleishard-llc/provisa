@@ -278,6 +278,7 @@ const DETAIL_COMMON = {
   pending_on: [],
   grounding_metrics: [],
   curatable: true,
+  measured_by: [],
   iri: null,
   entity: null,
   can_make_entity: false,

@@ -296,6 +296,7 @@
     "rejectEdge": "Afwijzen",
     "rejectedEdges": "Afgewezen",
     "restoreEdge": "Herstellen",
-    "definedTitle": "Gedefinieerd in"
+    "definedTitle": "Gedefinieerd in",
+    "measuredByLabel": "Gemeten door"
   }
 }

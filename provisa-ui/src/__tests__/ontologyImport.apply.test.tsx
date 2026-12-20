@@ -128,6 +128,7 @@ describe("a term's IRI", () => {
     refs: [],
     command_refs: [],
     experts: [],
+    measured_by: [],
     export_excluded: false,
     iri: ACCOUNT.iri,
   } as unknown as GlossaryTermDetail;

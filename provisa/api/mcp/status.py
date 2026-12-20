@@ -29,39 +29,35 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from provisa.api.admin.capabilities import has_capability_request, require_capability_request
-from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.engine_error_names import client_text
 
 router = APIRouter()
 
-# The tools the MCP server exposes (server.build_mcp_server). Static: the tool
-# surface is fixed in code, not configuration.
-_TOOLS = [
-    {
-        "name": "list_schemas",
-        "description": "List catalog schemas with description and table count.",
-    },
-    {
-        "name": "list_tables",
-        "description": "List tables in a schema with description and column count.",
-    },
-    {
-        "name": "describe_table",
-        "description": DESCRIBE_TABLE,
-    },
-    {
-        "name": "run_sql",
-        "description": "Execute SQL through the governed pipeline; returns row-capped JSON rows.",
-    },
-    {
-        "name": "explain_sql",
-        "description": "Validate and govern a query without executing it; confirms it plans cleanly for your role.",
-    },
-    {
-        "name": "search_catalog",
-        "description": "Semantically search the catalog for datasets matching a natural-language query.",
-    },
-]
+
+def _first_sentence(name: str, description: str | None) -> str:
+    """A tool description's first sentence, its whitespace collapsed as the server lists it. Every
+    tool the server lists is described (FastMCP requires it; a command's tool always carries one)."""
+    if description is None:
+        raise RuntimeError(f"MCP tool {name} has no description")
+    text = " ".join(description.split())
+    head, stop, _rest = text.partition(". ")
+    return head + "." if stop else text
+
+
+def exposed_tools(role: str | None) -> list[dict]:
+    """The tools the MCP server exposes: every tool ``server.build_mcp_server`` registers, and,
+    with a bound stdio ``role``, the tool of each command that role sees (REQ-2246). Read from a
+    server built on the running state, so there is no second list to drift."""
+    from provisa.api.app import state
+    from provisa.api.mcp import command_tools
+    from provisa.api.mcp.server import build_mcp_server
+
+    builtins = build_mcp_server(state)._tool_manager.list_tools()
+    commands = command_tools.tools_for(state, role) if role is not None else []
+    return [
+        {"name": t.name, "description": _first_sentence(t.name, t.description)}
+        for t in [*builtins, *commands]
+    ]
 
 
 def bridge_command() -> str | None:
@@ -150,7 +146,7 @@ def mcp_status(request: Request | None = None) -> dict:
         # REQ-1105: the principal local calls act for, beside the role; null -> they are refused.
         "principal": settings_registry.value(local_principal.SETTING),
         "max_rows": max_rows,
-        "tools": _TOOLS,
+        "tools": exposed_tools(role),
         "enable_env_var": "PROVISA_MCP_PORT",
         "role_env_var": "PROVISA_MCP_ROLE",
         "principal_env_var": local_principal.ENV,

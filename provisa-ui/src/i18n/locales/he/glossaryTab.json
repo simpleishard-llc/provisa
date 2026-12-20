@@ -311,6 +311,7 @@
     "groundingReachColumns_two": "מעוגן: מגיע לנתונים ב-{{count}} עמודות",
     "groundingReachTables_two": "מעוגן: מגיע לנתונים ב-{{count}} טבלאות",
     "piiOnTip_two": "PII: פעיל. מסמן {{count}} עמודות. כבה כדי להסיר את הסימון מהמונח.",
-    "definedTitle": "מוגדר ב"
+    "definedTitle": "מוגדר ב",
+    "measuredByLabel": "נמדד על ידי"
   }
 }

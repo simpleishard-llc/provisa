@@ -375,9 +375,12 @@ async def get_document(document_id: int, request: Request) -> dict:
         # REQ-2185 (amended 2026-12-18): a written document's Markdown, for its editor.
         markdown = await store.markdown(conn, document_id) if found.authored else None
         reason = await _read_only_reason(conn, found, org_id)
+        reading = await store.reading(conn, document_id)
     return {
         **_document(found),
         "markdown": markdown,
+        # REQ-2389 (amended 2026-12-19): how a PDF's structure was read.
+        "reading": _reading(reading),
         # REQ-2185 (amended 2026-12-19): whether its editor saves it, and why not.
         "editable": reason is None,
         "read_only_reason": reason,
@@ -472,6 +475,9 @@ async def _cited_by_tags(
                         "object_type": r["object_type"],
                         "object_key": r["object_key"],
                         "object_name": names[r["object_key"]],
+                        # A row rule as a configuration names it (RowRuleRef): its role and its
+                        # target; None on every other object.
+                        "rls_rule": r["rls_rule"],
                         **_citation(c),
                     }
                 )
@@ -488,7 +494,8 @@ async def _object_names(conn: Connection, rows: list[dict]) -> dict[str, str]:  
     table as a statement names it (its domain's SQL name, then its virtual name), a column as its
     table's name then the column, a document or a section by the document's title (the section's
     heading or page is in its key), a command's output column as the command then the column, a
-    term by its name. Every other object's key already carries its name."""
+    term by its name, a row rule by its target (its role is on the answer's ``rls_rule``). Every
+    other object's key already carries its name."""
     from sqlalchemy import select
 
     from provisa.compiler.naming import domain_to_sql_name
@@ -525,6 +532,11 @@ async def _object_names(conn: Connection, rows: list[dict]) -> dict[str, str]:  
         # A table's virtual name is its alias when set, otherwise its table name (REQ-014).
         return f"{domain_to_sql_name(t.domain_id)}.{t.alias or t.table_name}"
 
+    def rule_target(ref: dict) -> str:
+        # A rule's target as RLSRule's description names it: its table, else its domain, its
+        # action or its tag (RowRuleRef carries only the ones set).
+        return next(ref[k] for k in ("table_id", "domain_id", "action_name", "tag_id") if k in ref)
+
     def name(r: dict) -> str:
         kind = r["object_type"]
         if kind == "table":
@@ -537,6 +549,8 @@ async def _object_names(conn: Connection, rows: list[dict]) -> dict[str, str]:  
             return f"{r['command_name']}.{r['column_name']}"
         if kind == "term":
             return r["term"]
+        if kind == "rls_rule":
+            return rule_target(r["rls_rule"])
         return r["object_key"].partition(":")[2]
 
     return {r["object_key"]: name(r) for r in rows}
@@ -894,10 +908,12 @@ async def edit_markdown(document_id: int, body: dict, request: Request) -> dict:
             document = await store.document(conn, document_id)
             assert document is not None
             if document.authored:
-                await library.rewrite(conn, document_id, body.get("markdown"))
+                await library.rewrite(conn, document_id, body.get("markdown"), model_db=pool)
             else:
                 mount, path = await _mount_file(conn, document, org_id)
-                edit = await library.prepare_mount_edit(conn, document_id, body.get("markdown"))
+                edit = await library.prepare_mount_edit(
+                    conn, document_id, body.get("markdown"), model_db=pool
+                )
                 written = await mount.write_back(path, edit.content.data, _stamp(body))
                 await library.finish_mount_edit(conn, edit, written.version)
                 stamp = written.stamp
@@ -929,6 +945,38 @@ async def retry_document(document_id: int, request: Request) -> dict:
     assert found is not None
     _launch(run_index(pool, document_id, org_id, _acting_role(request), _user_id(request)))
     return _document(found)
+
+
+def _reading(reading: store.Reading | None) -> dict[str, Any] | None:
+    """How a PDF's structure was read (REQ-2389, amended 2026-12-19): ``structure`` (declared,
+    numbered, visual, profile or position), its reading profile as kept, with who decided it,
+    and whether a steward may correct it (a PDF the rules found no structure in). None for a
+    document of any other format."""
+    if reading is None or reading.structure is None:
+        return None
+    return {
+        "structure": reading.structure,
+        "profile": reading.profile,
+        "correctable": reading.lines is not None,
+    }
+
+
+@router.put("/documents/{document_id}/reading-profile")
+async def correct_reading_profile(document_id: int, body: dict, request: Request) -> dict:
+    """REQ-2389 (amended 2026-12-19): a steward's correction of a PDF's reading profile
+    (``profile``: its table of contents' and index's pages and each heading level's style). Its
+    sections are found again by it, and it replaces the profile until the file changes."""
+    _guard(request)
+    by = getattr(getattr(request.state, "identity", None), "user_id", None)
+    try:
+        async with _pool().acquire() as conn:
+            held = await _held_domains(conn, document_id)
+            _require_writes(request, held)
+            reading = await library.correct_reading(conn, document_id, body.get("profile"), by)
+    except library.LibraryRefused as exc:
+        raise _refused(exc) from None
+    await domain_tables.refresh_document(document_id, held)  # REQ-2282
+    return {"reading": _reading(reading)}
 
 
 @router.patch("/documents/{document_id}")
@@ -977,10 +1025,11 @@ async def refresh_document(document_id: int, request: Request) -> dict:
     """Fetch a URL document again and replace its content."""
     org_id = _guard(request)
     try:
-        async with _pool().acquire() as conn:
+        pool = _pool()
+        async with pool.acquire() as conn:
             held = await _held_domains(conn, document_id)
             _require_writes(request, held)
-            await library.refresh(conn, document_id, org_id)
+            await library.refresh(conn, document_id, org_id, model_db=pool)
             found = await store.document(conn, document_id)
     except library.LibraryRefused as exc:
         raise _refused(exc) from None
@@ -995,10 +1044,11 @@ async def upload_version(document_id: int, body: dict, request: Request) -> dict
     _guard(request)
     try:
         content = _file(body)
-        async with _pool().acquire() as conn:
+        pool = _pool()
+        async with pool.acquire() as conn:
             held = await _held_domains(conn, document_id)
             _require_writes(request, held)
-            await library.new_version(conn, document_id, content)
+            await library.new_version(conn, document_id, content, model_db=pool)
             found = await store.document(conn, document_id)
     except library.LibraryRefused as exc:
         raise _refused(exc) from None

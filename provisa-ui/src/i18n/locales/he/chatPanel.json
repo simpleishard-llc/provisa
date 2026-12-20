@@ -40,6 +40,11 @@
     "attachTooLarge": "{{name}} גדול מ-{{limit}} MB, הגודל המרבי של קובץ שמצורף ל-Polly.",
     "attachTooMany": "שיחה יכולה להכיל {{max}} קבצים מצורפים. הסר אחד כדי לצרף קובץ אחר.",
     "removeAttachment": "הסר את {{name}}",
-    "download": "הורדה"
+    "download": "הורדה",
+    "emoji": "הוספת אמוג'י",
+    "queued": "בתור",
+    "queuedSend": "שליחה עכשיו",
+    "queuedEdit": "עריכת ההנחיה שבתור",
+    "queuedRemove": "הסרת ההנחיה מהתור"
   }
 }

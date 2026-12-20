@@ -9,7 +9,7 @@
     "none_ontology": "尚未有本體。",
     "none_custom": "尚未有自訂系統。",
     "noMatch": "沒有符合篩選條件的項目。",
-    "addEntry": "加入",
+    "addSystem": "系統",
     "newEntry": "新增",
     "duplicateCredentialsNote": "{{id}} 的認證不會被複製：請在此輸入。",
     "name": "名稱",
