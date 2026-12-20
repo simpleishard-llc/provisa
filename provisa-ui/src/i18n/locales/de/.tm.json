@@ -10209,7 +10209,7 @@
   "de/suspendedAccess.json::suspendedAccess.statementNeedsRight": "Reading a statement needs the view_governance right.",
   "de/syncingTab.json::syncingTab.acceptCatalog": "Accept the catalog's",
   "de/syncingTab.json::syncingTab.acceptProvisa": "Accept Provisa's",
-  "de/syncingTab.json::syncingTab.addEntry": "Add",
+  "de/syncingTab.json::syncingTab.addSystem": "System",
   "de/syncingTab.json::syncingTab.always_export": "Always, on Export",
   "de/syncingTab.json::syncingTab.always_import": "Always, on Import",
   "de/syncingTab.json::syncingTab.apiKey": "API key",
