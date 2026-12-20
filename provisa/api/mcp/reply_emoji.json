@@ -1,0 +1,14 @@
+[
+  {"emoji": "👍", "key": "yes", "meaning": "yes, agree"},
+  {"emoji": "👎", "key": "no", "meaning": "no, disagree"},
+  {"emoji": "✅", "key": "done", "meaning": "done, approved"},
+  {"emoji": "❌", "key": "cancel", "meaning": "no, cancel"},
+  {"emoji": "🤔", "key": "unclear", "meaning": "unclear, explain more"},
+  {"emoji": "❓", "key": "question", "meaning": "I have a question"},
+  {"emoji": "👀", "key": "look", "meaning": "look into this"},
+  {"emoji": "🙏", "key": "thanks", "meaning": "thanks"},
+  {"emoji": "🎉", "key": "wellDone", "meaning": "well done"},
+  {"emoji": "⏳", "key": "later", "meaning": "not now, later"},
+  {"emoji": "✏️", "key": "change", "meaning": "change it"},
+  {"emoji": "🗑️", "key": "delete", "meaning": "delete it"}
+]

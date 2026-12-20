@@ -399,9 +399,15 @@ class TestAnEmojiIsAnAnswer:
             "your last message" in s
         )
         assert "When your last message asked a question, it answers it" in s
-        assert "a thumbs up, check or OK (👍 ✅ 👌) is yes" in s
-        assert "a thumbs down or cross (👎 ❌) is no" in s
+        # REQ-1795 (amended 2026-12-20, THE MEANINGS TABLE IS THE ONLY LIST): yes and no are read
+        # from the reply emoji table alone; the rule names no emoji of its own.
+        assert "it answers it by that emoji's meaning in the REPLY EMOJI table below" in s
+        assert "a meaning that agrees or approves is yes, one that disagrees or cancels is no" in s
         assert "act on that answer at once" in s
+
+    def test_ok_hand_is_no_longer_a_yes(self):
+        # REQ-1795 (amended 2026-12-20): 👌 is outside the table, so it carries tone only.
+        assert "👌" not in chat_mod._SYSTEM
 
     def test_otherwise_it_is_a_reaction_and_a_thumbs_down_gets_a_brief_question(self):
         s = _flat(chat_mod._SYSTEM)
