@@ -20,7 +20,6 @@ import {
   Checkbox,
   CloseButton,
   Code,
-  CopyButton,
   FileButton,
   FileInput,
   Group,
@@ -40,7 +39,6 @@ import { POLLY_ATTR, POLLY_Z } from "./modal/pollyLayer";
 import { useApolloClient } from "@apollo/client/react";
 import {
   Check,
-  Copy,
   Eraser,
   GripHorizontal,
   MessageCircle,
@@ -53,9 +51,6 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import { MarkdownLink } from "./DocsLink";
-import remarkGfm from "remark-gfm";
 import { useAuth } from "../context/AuthContext";
 import {
   ATTACHMENT_ACCEPT,
@@ -77,8 +72,8 @@ import { gql } from "@apollo/client";
 import { useResizableSize } from "../hooks/useResizableSize";
 import { FormField, FormFooter, FormLayout } from "./form/FormLayout";
 import { Tip, TipSurface } from "./Tip";
-import { ChatArtifact } from "./ChatArtifact";
-import { ChatAvatar } from "./ChatAvatar";
+import { ChatMessageList } from "./ChatMessageList";
+import { WRAP } from "./chatWrap";
 import { personName, type ChatAuthor } from "./chatAuthor";
 import { EmojiPicker } from "./EmojiPicker";
 import { insertAtCaret } from "../lib/insertAtCaret";
@@ -109,12 +104,6 @@ const SUGGESTION_KEYS = ["name", "page", "sources", "inflation", "profile", "fak
  * set to the full admin_schema mutation surface, sharing this hook with McpExplorePage, and
  * persisting the panel's conversation are explicit follow-ups.
  */
-/** A code block wraps within the panel instead of running past it (a mutation, a long SQL). */
-const WRAP = { whiteSpace: "pre-wrap", wordBreak: "break-word" } as const;
-const MARKDOWN_COMPONENTS = {
-  pre: (props: React.ComponentPropsWithoutRef<"pre">) => <pre {...props} style={WRAP} />,
-  a: MarkdownLink,
-};
 
 export function ChatPanel() {
   const { t } = useTranslation();
@@ -126,7 +115,6 @@ export function ChatPanel() {
     name: personName({ givenName, familyName, displayName, email }),
     picture,
   };
-  const POLLY: ChatAuthor = { kind: "polly" };
   // REQ-1812: local-dev/demo (unsecured) auth reconstructs request.state.assignments purely from
   // this header, splitting it on commas (see provisa/auth/middleware.py) — sending only role?.id
   // (the single collapsed "acting" role) meant the "Role: All" case never actually carried the
@@ -716,56 +704,7 @@ export function ChatPanel() {
               ))}
             </Stack>
           )}
-          {messages.map((m, i) => (
-            <Group
-              key={i}
-              data-testid="chat-message"
-              align="flex-start"
-              gap={6}
-              wrap="nowrap"
-              mb="sm"
-            >
-              <ChatAvatar author={m.role === "user" ? me : POLLY} />
-              <Box
-                className="chat-message"
-                pos="relative"
-                p="xs"
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  borderRadius: 8,
-                  background: m.role === "user" ? "var(--mantine-color-blue-light)" : "transparent",
-                  fontSize: "var(--mantine-font-size-xs)",
-                }}
-              >
-                <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
-                  {m.text || (busy && i === messages.length - 1 && !m.artifacts ? "…" : "")}
-                </ReactMarkdown>
-                {m.artifacts?.map((a, j) => (
-                  <ChatArtifact key={j} artifact={a} />
-                ))}
-                {m.text && (
-                  <CopyButton value={m.text} timeout={1500}>
-                    {({ copied, copy }) => (
-                      <Tip text={copied ? "Copied" : "Copy"}>
-                        <ActionIcon
-                          className="chat-message-copy"
-                          size="xs"
-                          variant="subtle"
-                          color={copied ? "teal" : "gray"}
-                          onClick={copy}
-                          data-testid="chat-message-copy"
-                          style={{ position: "absolute", top: 2, right: 2 }}
-                        >
-                          {copied ? <Check size={12} /> : <Copy size={12} />}
-                        </ActionIcon>
-                      </Tip>
-                    )}
-                  </CopyButton>
-                )}
-              </Box>
-            </Group>
-          ))}
+          <ChatMessageList messages={messages} busy={busy} me={me} />
         </ScrollArea>
 
         {queue.length > 0 && (

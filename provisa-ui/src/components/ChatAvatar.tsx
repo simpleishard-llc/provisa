@@ -9,24 +9,25 @@
 // permission from the copyright holder.
 
 // REQ-1795 (amended 2026-12-17, AVATARS AND EMOJI): the avatar every message in a conversation
-// carries (Polly's panel, and channel posts under REQ-2411). Polly's is the parrot emoji, a bot's a
-// default bot avatar, a person's their sign-in picture when they have one and otherwise a default
+// carries (Polly's panel, and channel posts under REQ-2411). Polly's is a parrot head drawn as an
+// icon (amended 2026-12-19, POLLY ROWS AND HEAD), a bot's a default bot avatar, a person's their sign-in picture when they have one and otherwise a default
 // person avatar showing their initials.
 
 import { Avatar } from "@mantine/core";
 import { Bot } from "lucide-react";
 import type { ChatAuthor } from "./chatAuthor";
+import { ParrotHeadIcon } from "./ParrotHeadIcon";
 
-const SIZE = 24;
+/** The avatar's width: a message that shows none keeps this much room, so the text column holds. */
+export const CHAT_AVATAR_SIZE = 24;
+const SIZE = CHAT_AVATAR_SIZE;
 
 export function ChatAvatar({ author }: { author: ChatAuthor }) {
   const common = { size: SIZE, "data-testid": "chat-avatar", "data-author-kind": author.kind };
   if (author.kind === "polly") {
     return (
       <Avatar {...common} role="img" aria-label="Polly" color="teal" variant="light">
-        <span aria-hidden="true" style={{ fontSize: 15, lineHeight: 1 }}>
-          🦜
-        </span>
+        <ParrotHeadIcon size={18} />
       </Avatar>
     );
   }

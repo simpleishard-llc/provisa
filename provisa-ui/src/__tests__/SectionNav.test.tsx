@@ -187,6 +187,38 @@ describe("the section's list", () => {
     await waitFor(() => expect(runsOf(list)).toEqual(expected));
   });
 
+  // REQ-1559 (amended 2026-12-19, CONTEXT RAIL GROUPS): Context Health; Glossary, Ontology,
+  // Metrics, Entities; Tags, Classification; Documents, Search, Context Sync.
+  it.each([true, false])("divides Context into its four groups (full: %s)", (full) => {
+    const { list } = listAt("/context/health");
+    if (!full) fireEvent.click(screen.getByRole("button", { name: "Narrow the list" }));
+    expect(list).toHaveAttribute("data-width", full ? "full" : "narrow");
+    expect(runsOf(list)).toEqual([
+      ["/context/health"],
+      ["/context/glossary", "/context/ontology", "/context/metrics", "/context/entities"],
+      ["/context/tags", "/context/classification"],
+      ["/context/documents", "/context/search", "/context/sync"],
+    ]);
+  });
+
+  it.each([
+    [
+      ["glossary_read"],
+      [
+        ["/context/health"],
+        ["/context/glossary", "/context/ontology", "/context/metrics", "/context/entities"],
+        ["/context/tags", "/context/classification"],
+        ["/context/documents"],
+      ],
+    ],
+    [["catalog_read"], [["/context/search"]]],
+    [["catalog_read", "org_settings"], [["/context/search", "/context/sync"]]],
+  ])("divides only the Context groups %j can see", (rights, expected) => {
+    auth.capabilities = rights;
+    const { list } = listAt("/context/search");
+    expect(runsOf(list)).toEqual(expected);
+  });
+
   it("keeps a widened or narrowed list for its section alone", () => {
     const explore = listAt("/graph");
     fireEvent.click(screen.getByRole("button", { name: "Widen the list" }));
