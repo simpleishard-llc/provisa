@@ -309,6 +309,18 @@ async def _save(
     async with state.model_db.acquire() as conn:
         product = await _product(conn, product_id)
         require_right_in_domains_request(request, "data_product_rw", {product["domain_id"]})
+        if offer_id is None and product["status"] != "live":
+            # REQ-2180 (amended 2026-12-20, OFFERS ONLY ON A LIVE PRODUCT): a draft takes no offer
+            # until it is published, a deprecated or retired product no new one; offers already
+            # made stand.
+            raise ApiError(
+                409,
+                "data_product.offer.product_not_live",
+                f"an offer is made only on a live data product; {product_id!r} is "
+                f"{product['status']}",
+                data_product=product_id,
+                status=product["status"],
+            )
         refusal = may_grant(request, state, body.role_id)
         if refusal is not None:
             raise ApiError(403, "data_product.offer.role_not_grantable", refusal, role=body.role_id)
@@ -340,7 +352,7 @@ async def _save(
 
 @router.post("/{product_id}/offers")
 async def add_offer(product_id: str, body: DataProductOffer, request: Request) -> dict:
-    """Add an offer to the product, deriving its contracts."""
+    """Add an offer to the product, deriving its contracts; only a live product takes one."""
     return await _save(request, product_id, body, None)
 
 

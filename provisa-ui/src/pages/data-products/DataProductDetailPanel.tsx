@@ -371,6 +371,7 @@ export function DataProductDetailPanel({
             productId={p.id}
             owner={owner}
             canEdit={canEdit}
+            status={p.status}
             datasets={datasets}
             views={views}
             onShowQuality={() => setReveal("quality")}
