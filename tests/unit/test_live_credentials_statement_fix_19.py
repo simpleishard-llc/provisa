@@ -136,18 +136,31 @@ def test_the_mysql_reading_runs_where_a_backslash_precedes_a_quote():
     assert VALUE not in line, line
 
 
-def _timed(texts: list[str]) -> list[float]:
-    took = []
+def _took(text: str) -> float:
+    # CPU time of this process, best of three: time the process spends descheduled while a loaded
+    # CI runner serves other work is not counted, so the ratio measures the code, not the machine.
+    best = float("inf")
+    for _ in range(3):
+        start = time.process_time()
+        _kept(text)
+        best = min(best, time.process_time() - start)
+    return best
+
+
+def _doubling_times(unit: str) -> list[float]:
+    texts = [unit * (size // len(unit)) for size in (50_000, 100_000, 200_000)]
     gc.collect()
     gc.freeze()
     try:
-        for text in texts:
-            start = time.perf_counter()
-            _kept(text)
-            took.append(time.perf_counter() - start)
+        _kept(texts[0])
+        return [_took(text) for text in texts]
     finally:
         gc.unfreeze()
-    return took
+
+
+def _assert_each_doubling_at_most_about_doubles(took: list[float]) -> None:
+    for smaller, larger in zip(took, took[1:]):
+        assert not (larger > 3 * smaller and larger > 0.3), took
 
 
 @pytest.mark.parametrize(
@@ -161,7 +174,20 @@ def _timed(texts: list[str]) -> list[float]:
     ids=["statements", "control_words", "parenthesized", "backslashes"],
 )
 def test_each_doubling_at_most_about_doubles_the_time(unit):
-    texts = [unit * (size // len(unit)) for size in (50_000, 100_000, 200_000)]
-    took = _timed(texts)
-    for smaller, larger in zip(took, took[1:]):
-        assert not (larger > 3 * smaller and larger > 0.3), took
+    _assert_each_doubling_at_most_about_doubles(_doubling_times(unit))
+
+
+def test_time_the_process_spends_descheduled_is_not_counted(monkeypatch):
+    # A loaded CI runner took this process off the CPU during one measurement (run 50555159770:
+    # [0.284, 0.870, 0.995] for a linear scan); a sleep inside the timed call stands in for that.
+    unit = "('a' = pass1) OR "
+    middle = len(unit * (100_000 // len(unit)))
+    redact = redaction.redact
+
+    def descheduled(sql: str, org: str) -> str:
+        if len(sql) == middle:
+            time.sleep(0.5)
+        return redact(sql, org)
+
+    monkeypatch.setattr(redaction, "redact", descheduled)
+    _assert_each_doubling_at_most_about_doubles(_doubling_times(unit))
