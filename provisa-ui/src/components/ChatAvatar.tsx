@@ -27,7 +27,7 @@ export function ChatAvatar({ author }: { author: ChatAuthor }) {
   if (author.kind === "polly") {
     return (
       <Avatar {...common} role="img" aria-label="Polly" color="teal" variant="light">
-        <ParrotHeadIcon size={16} />
+        <ParrotHeadIcon size={18} />
       </Avatar>
     );
   }

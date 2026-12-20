@@ -17,17 +17,17 @@ import type { SVGProps } from "react";
 
 const PATHS = [
   // Crown, over the back of the head and down the nape.
-  "M8.5 8.3a6.5 6.5 0 0 1 12 2.7c0 4-2 7.5-5 10",
+  "M9 6.5a7 7 0 0 1 12 5c0 4-2 7.5-5 10.5",
   // Upper mandible, curving down to the hook.
-  "M8.5 8.3C5.5 8.5 4 10.8 4 13.5c0 1.2.6 2.3 1.6 2.8",
-  // Underside of the hook, back to the lower mandible.
-  "M5.6 16.3c-.1-1.9 1.3-3.3 3.4-3.3",
-  // Lower mandible and throat.
-  "M9 13c0 3.5 2 6 4 8",
+  "M9 6.5C5 6.5 2.5 9.5 2.5 13.2c0 1.3.5 2.4 1.5 3",
+  // Underside of the hook, back to the corner of the mouth.
+  "M4 16.2c.4-2.2 2.4-3.7 5.5-3.7",
+  // Throat.
+  "M9.5 12.5c-.3 4 .7 7 2.5 9.5",
   // Eye.
-  "M12.5 10h.01",
+  "M14 9.5h.01",
   // Crest feather.
-  "M15 4c.6-1.3 1.8-2 3.2-2",
+  "M15.5 3.5c.6-1.2 1.8-2 3.2-2",
 ];
 
 type Props = Omit<SVGProps<SVGSVGElement>, "stroke" | "viewBox"> & { size?: number };
