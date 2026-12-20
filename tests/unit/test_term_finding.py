@@ -1019,6 +1019,7 @@ async def test_a_library_document_is_picked_and_its_removal_is_marked_on_the_sca
             domains=["*"],
             status=store.KEPT,
             added_by="admin",
+            model_db=api.db,
         )
     listed = await router.list_documents(_request())
     assert [(d["id"], d["status"]) for d in listed["documents"]] == [(kept, "kept")]
@@ -1501,6 +1502,7 @@ async def test_each_batch_and_the_merging_step_is_recorded_as_the_scan_goes(api,
             domains=["*"],
             status=store.KEPT,
             added_by="admin",
+            model_db=api.db,
         )
         passages = len(await store.passages(conn, document))
     scan_id = await _running(api)
@@ -1858,6 +1860,7 @@ async def test_shutting_down_fails_a_running_scan_saying_so(api):
             domains=["*"],
             status=store.KEPT,
             added_by="admin",
+            model_db=api.db,
         )
     work = asyncio.ensure_future(
         router.run_scan(api.db, scan_id, document, "t", cast("Any", Stuck()))
