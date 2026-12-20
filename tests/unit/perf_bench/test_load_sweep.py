@@ -106,12 +106,40 @@ def test_a_request_held_up_behind_a_slow_answer_is_timed_from_its_scheduled_arri
     assert part["lag_ms_max"] >= 20.0
 
 
-def test_warm_up_requests_are_sent_on_the_schedule_and_not_timed() -> None:
+class _Clock:
+    """A clock that moves only when slept on: ``perf_counter`` starts at ``base``, so the schedule's
+    boundaries are compared at that magnitude, and no test reads the machine's clock or load."""
+
+    def __init__(self, base: float) -> None:
+        self.now = base
+
+    def perf_counter(self) -> float:
+        return self.now
+
+    def time(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def process_time(self) -> float:
+        return 0.0
+
+
+@pytest.mark.parametrize("base", [0.0, 1000.0, 833968.9719380072, 1.7e9])
+def test_warm_up_requests_are_sent_on_the_schedule_and_not_timed(
+    base: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At 200 a second, 50 ms of warm-up holds 10 arrivals and the 50 ms window the next 10, whatever
+    the clock reads: the arrival due at the window's end belongs to no step, even where the clock's
+    magnitude rounds ``start + 0.1`` below ``start + 0.05 + 0.05`` (base 833968.97...)."""
+    clock = _Clock(base)
+    monkeypatch.setattr(ls, "time", clock)
     out: queue.Queue[dict[str, Any]] = queue.Queue()
     ls.client(
         lambda: _Session(0.0),
         "select 1",
-        start_at=time.time() + 0.05,
+        start_at=clock.time() + 0.05,
         warm_s=0.05,
         window_s=0.05,
         rate=200.0,

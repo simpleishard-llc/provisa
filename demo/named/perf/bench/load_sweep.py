@@ -139,12 +139,14 @@ def client(
         return
     # this process's clock, read against the wall clock the step's processes share
     start = time.perf_counter() + (start_at - time.time())
-    timed_from = start + warm_s
     took: list[float] = []
     sent = errors = warm = 0
     lag = 0.0
     first_error = None
-    for due in client_schedule(start, rate, connections, index, timed_from + window_s):
+    # The schedule is read as offsets from the step's start and its boundaries compared there: at
+    # the clock's magnitude, start + 0.1 can round below start + 0.05 + 0.05 and add an arrival.
+    for offset in client_schedule(0.0, rate, connections, index, warm_s + window_s):
+        due = start + offset
         wait = due - time.perf_counter()
         if wait > 0:
             time.sleep(wait)
@@ -156,7 +158,7 @@ def client(
             ok = False
             first_error = first_error or f"{type(exc).__name__}: {str(exc)[:500]}"
         ended = time.perf_counter()
-        if due < timed_from:
+        if offset < warm_s:
             warm += 1
             continue
         sent += 1
