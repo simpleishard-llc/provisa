@@ -131,7 +131,7 @@ def test_a_release_checks_the_plugin_before_it_changes_the_new_pair():
         "push_engine_env",
         "push_commerce_env",
         "systemctl restart provisa",
-        "push_plugins",
+        "push_plugin_mount",
     ):
         assert plugin < body.index(change), change
 
