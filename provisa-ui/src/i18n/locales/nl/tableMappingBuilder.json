@@ -28,7 +28,7 @@
     "removeLabel": "Label {{label}} verwijderen",
     "addLabel": "Label toevoegen",
     "columns": "Kolommen",
-    "addColumn": "Toevoegen",
+    "addColumn": "Kolom",
     "columnName": "Naam",
     "columnType": "Type",
     "columnNamePlaceholder": "column_name",

@@ -34,7 +34,7 @@ import {
 } from "@mantine/core";
 import { Select } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
-import { Plus, X } from "lucide-react";
+import { X } from "lucide-react";
 import { fetchSettingsCatalog, updateSettingsCatalog } from "../../api/admin";
 import type { CatalogSetting, SettingsCatalog } from "../../api/admin";
 import { SaveRow } from "./settingsCards";
@@ -42,6 +42,7 @@ import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";
 import { CARD_GROUPS, GROUPS_OPEN_AT_FIRST } from "./settingGroups";
 import { FormChecks, FormField, FormFooter, FormLayout, LabelWithHelp } from "../form/FormLayout";
 import { useHelpNaming } from "../form/useHelpNaming";
+import { CreateButton } from "../CreateButton";
 
 const isLong = (s: CatalogSetting) => s.type === "list" || s.type === "map";
 
@@ -310,16 +311,14 @@ function TableRows({
         </Table.Tbody>
       </Table>
       <div>
-        <Button
+        <CreateButton
           variant="subtle"
           size="compact-xs"
-          leftSection={<Plus size={14} />}
           disabled={readOnly}
           onClick={() => setRows([...rows, Array<string>(columns.length).fill("")])}
           data-testid={`${id}-add`}
-        >
-          {t("adminPage.setting.addRow")}
-        </Button>
+          label={t("adminPage.setting.addRow")}
+        />
       </div>
     </Stack>
   );

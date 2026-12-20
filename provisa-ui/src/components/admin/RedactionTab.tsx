@@ -15,7 +15,6 @@ import {
   ActionIcon,
   Alert,
   Badge,
-  Button,
   Group,
   SegmentedControl,
   Stack,
@@ -24,7 +23,7 @@ import {
   TextInput,
   Title,
 } from "@mantine/core";
-import { Plus, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import {
   fetchRedaction,
   saveRedactionRules,
@@ -32,6 +31,7 @@ import {
   type RedactionState,
 } from "../../api/admin";
 import { FormFooter } from "../form/FormLayout";
+import { CreateButton } from "../CreateButton";
 
 type Kind = "pattern" | "reference";
 
@@ -167,14 +167,12 @@ function RulesEditor({
         saveProps={{ "data-testid": `redaction-${scope}-save` }}
         problem={error || undefined}
         action={
-          <Button
+          <CreateButton
             variant="default"
-            leftSection={<Plus size={14} />}
             onClick={() => setRows((rs) => [...rs, { name: "", kind: "pattern", value: "" }])}
             data-testid={`redaction-${scope}-add`}
-          >
-            {t("redactionTab.add")}
-          </Button>
+            label={t("redactionTab.add")}
+          />
         }
       />
     </Stack>
