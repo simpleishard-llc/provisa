@@ -73,7 +73,7 @@ async function sendPrompt(box: HTMLTextAreaElement, text: string) {
 }
 
 describe("ChatPanel avatars", () => {
-  it("shows the person's initials on their message and the parrot head on Polly's", async () => {
+  it("shows the person's initials on their message and the parrot emoji on Polly's", async () => {
     render(<ChatPanel />);
     const box = await openPrompt();
     await sendPrompt(box, "hi");
@@ -84,7 +84,8 @@ describe("ChatPanel avatars", () => {
     expect(myAvatar).toHaveTextContent("AL");
     const pollyAvatar = within(polly).getByTestId("chat-avatar");
     expect(pollyAvatar).toHaveAttribute("data-author-kind", "polly");
-    expect(pollyAvatar.querySelector('svg[data-icon="parrot-head"]')).not.toBeNull();
+    expect(pollyAvatar).toHaveTextContent("🦜");
+    expect(pollyAvatar.querySelector('svg[data-icon="parrot-head"]')).toBeNull();
   });
 
   it("shows the person's sign-in picture when the session has one", async () => {
