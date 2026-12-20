@@ -105,6 +105,7 @@ from provisa.gql.translator_helpers import (
     oriented_rel,
     via_column,
 )
+from provisa.gql.left_out import leave_out
 from provisa.gql.mistakes import refuse_unserved_ends, unknown_label
 from provisa.gql.translator_types import (
     CALL_MARKER,
@@ -132,6 +133,9 @@ def cypher_to_sql(  # REQ-345, REQ-347, REQ-352
 
     Returns (sql_ast, ordered_param_names, graph_vars).
     """
+    # REQ-2426: a hop along a relationship the reader cannot follow matches nothing, before
+    # anything else reads the statement (gql.left_out).
+    ast, _left_out = leave_out(ast, label_map)
     ast = _null_bound_matches(ast)
     # REQ-2176: a path over the session's graph starts from its more selective end.
     from provisa.gql.traversal_order import reordered

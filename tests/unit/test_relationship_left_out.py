@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: e2a60f75-e1c0-466b-841e-cc343c844085
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -21,7 +22,20 @@ import pytest
 
 from provisa.compiler.parser import GraphQLValidationError, parse_query
 from provisa.compiler.sql_gen import compile_query
+from provisa.compiler.sql_rewrite import make_semantic_sql
 from provisa.compiler.sql_types import LeftOut
+from provisa.cypher.parser import parse_cypher
+from provisa.gql.left_out import LeftOutNotAvailable, leave_out
+from provisa.gql.mistakes import UnservedHopRefused
+from provisa.gql.translator import cypher_to_sql
+from provisa.gql.translator_types import CypherTranslateError
+from provisa.sparql_query.compiler import compile_sparql
+from provisa.sparql_query.vocabulary import (
+    Grounding,
+    build_vocabulary,
+    column_iri,
+    column_types_of,
+)
 from tests.unit.test_far_end_served import (
     _PRODUCTS,
     _THROUGH_LINES,
@@ -106,3 +120,162 @@ def test_graphql_a_relationship_hiding_its_target_is_left_out_too():
     surfaces = _surfaces(relationships=({**_TO_PRODUCT, "hide_target_meta": True},))
     (root,) = _compiled(surfaces, "{ orders { id product { name } } }")
     assert root.left_out == (LeftOut("orders-to-products", "product", _PRODUCTS),)
+
+
+# --- Cypher ---------------------------------------------------------------------------------------
+
+
+def _cypher_sql(surfaces: _Surfaces, statement: str) -> str:
+    tree, _, _ = cypher_to_sql(parse_cypher(statement, surfaces.graph), surfaces.graph, {})
+    violations = surfaces._violations(make_semantic_sql(tree, surfaces.ctx))
+    assert violations == [], violations
+    return tree.sql(dialect="postgres")
+
+
+def _cypher_left_out(surfaces: _Surfaces, statement: str) -> tuple[LeftOut, ...]:
+    return leave_out(parse_cypher(statement, surfaces.graph), surfaces.graph)[1]
+
+
+@_UNSERVED
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "MATCH (o:Orders) OPTIONAL MATCH (o)-[:IS_PRODUCT]->(p:Products) RETURN o.id, p.name",
+        "MATCH (o:Orders) OPTIONAL MATCH (o)-[]->(p:Catalog:Products) RETURN o.id, p",
+        "MATCH (o:Orders) OPTIONAL MATCH (o)-[:IS_PRODUCT]->(p) RETURN o.id, collect(p.name)",
+    ],
+)
+def test_cypher_an_optional_hop_left_out_returns_the_parent_rows(scope, granted, statement):
+    surfaces = _surfaces(scope, granted)
+    sql = _cypher_sql(surfaces, statement)
+    assert "products" not in sql.lower()
+    assert "false" not in sql.lower()
+    assert _cypher_left_out(surfaces, statement) == (
+        LeftOut("orders-to-products", _cypher_said(statement), _PRODUCTS),
+    )
+
+
+def _cypher_said(statement: str) -> str:
+    return "IS_PRODUCT" if ":IS_PRODUCT" in statement else "Catalog:Products"
+
+
+@_UNSERVED
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "MATCH (o:Orders)-[]->(p:Products) RETURN o.id",
+        "MATCH (o:Orders)-[:IS_PRODUCT]->(p:Products) RETURN p.name",
+        "MATCH (o:Orders)-[:IS_PRODUCT]->(p) RETURN o.id",
+        "MATCH (p:Products)<-[]-(o:Orders) RETURN o.id",
+        "MATCH (o:Orders)-[:IS_PRODUCT]->(p) RETURN count(o)",
+    ],
+)
+def test_cypher_a_required_hop_left_out_matches_no_row(scope, granted, statement):
+    """As if the relationship had no rows: a MATCH through it matches nothing."""
+    sql = _cypher_sql(_surfaces(scope, granted), statement)
+    assert "products" not in sql.lower()
+    assert "false" in sql.lower()
+
+
+@pytest.mark.parametrize(
+    ("statement", "reads_as"),
+    [
+        ("MATCH (o:Orders) WHERE EXISTS { (o)-[]->(p:Products) } RETURN o.id", "false"),
+        ("MATCH (o:Orders) RETURN [(o)-[:IS_PRODUCT]->(p:Products) | p.id] AS ids", "array[]"),
+        ("MATCH (o:Orders) RETURN COUNT { (o)-[:IS_PRODUCT]->(p) } AS n", "0 as n"),
+    ],
+)
+def test_cypher_a_pattern_expression_over_a_left_out_hop_matches_nothing(statement, reads_as):
+    sql = _cypher_sql(_surfaces(), statement)
+    assert "products" not in sql.lower()
+    assert reads_as in sql.lower()
+
+
+def test_cypher_follows_the_hop_for_a_reader_of_its_target():
+    surfaces = _surfaces("public", ("seller",))
+    statement = "MATCH (o:Orders) OPTIONAL MATCH (o)-[:IS_PRODUCT]->(p:Products) RETURN p.name"
+    assert "products" in _cypher_sql(surfaces, statement).lower()
+    assert _cypher_left_out(surfaces, statement) == ()
+
+
+@pytest.mark.parametrize(
+    ("statement", "said"),
+    [
+        (
+            "MATCH (o:Orders) OPTIONAL MATCH (o)-[:IS_PRODUCT]->(p) RETURN sum(p.price) AS total",
+            "p is not available to you, so sum(p.price) cannot be computed",
+        ),
+        (
+            "MATCH (o:Orders)-[:IS_PRODUCT]->(p:Products) RETURN avg(p.price)",
+            "p is not available to you, so avg(p.price) cannot be computed",
+        ),
+    ],
+)
+def test_cypher_a_value_over_a_left_out_hop_names_only_what_the_statement_wrote(statement, said):
+    surfaces = _surfaces()
+    with pytest.raises(LeftOutNotAvailable) as refused:
+        cypher_to_sql(parse_cypher(statement, surfaces.graph), surfaces.graph, {})
+    assert str(refused.value) == said
+    assert not any(hidden in said for hidden in _HIDDEN), said
+
+
+def test_cypher_a_node_alone_of_an_unreadable_table_is_still_refused():
+    """No hop: naming the table itself, as a hand-written SQL read of it is, stays refused."""
+    with pytest.raises(UnservedHopRefused):
+        _surfaces().cypher("MATCH (p:Products) RETURN count(*)")
+
+
+def test_cypher_an_unapproved_relationship_type_is_never_followed():
+    surfaces = _surfaces(relationships=())
+    with pytest.raises(CypherTranslateError):
+        surfaces.cypher("MATCH (o:Orders)-[:IS_PRODUCT]->(p) RETURN o.id")
+
+
+# --- SPARQL ---------------------------------------------------------------------------------------
+
+_BASE = "https://data.example.com"
+
+
+def _sparql(surfaces: _Surfaces, where: str):
+    vocab = build_vocabulary(
+        surfaces.graph, _BASE, column_types_of(surfaces.graph, surfaces.ctx), Grounding()
+    )
+    text = (
+        f"PREFIX rel: <{_BASE}/vocab/rel/>\n"
+        f"SELECT ?id ?p WHERE {{ ?o <{column_iri(_BASE, 'sales', 'orders', 'id')}> ?id . {where} }}"
+    )
+    return compile_sparql(text, vocab, surfaces.graph)
+
+
+@pytest.fixture
+def public_url(monkeypatch):
+    monkeypatch.setenv("PROVISA_PUBLIC_URL", _BASE)
+
+
+_SPARQL_LEFT_OUT = (LeftOut("orders-to-products", "rel:IS_PRODUCT", _PRODUCTS),)
+
+
+@pytest.mark.usefixtures("public_url")
+def test_sparql_an_optional_edge_to_an_unreadable_table_is_left_out():
+    """The OPTIONAL matches nothing: the subjects are answered, ?p unbound, nothing of the hidden
+    table read."""
+    compiled = _sparql(_surfaces(), "OPTIONAL { ?o rel:IS_PRODUCT ?p }")
+    assert compiled.ast is not None and not compiled.empty
+    tree, _, _ = cypher_to_sql(compiled.ast, _surfaces().graph, {})
+    assert "products" not in tree.sql(dialect="postgres").lower()
+    assert compiled.left_out == _SPARQL_LEFT_OUT
+
+
+@pytest.mark.usefixtures("public_url")
+def test_sparql_a_required_edge_to_an_unreadable_table_matches_no_solution():
+    compiled = _sparql(_surfaces(), "?o rel:IS_PRODUCT ?p")
+    assert compiled.empty
+    assert compiled.left_out == _SPARQL_LEFT_OUT
+
+
+@pytest.mark.usefixtures("public_url")
+def test_sparql_follows_the_edge_for_a_reader_of_its_target():
+    """A reader of products.name reads the edge: it is followed, not left out, and then refused
+    as before for naming a subject whose key that reader cannot read."""
+    with pytest.raises(CypherTranslateError, match="key is not readable"):
+        _sparql(_surfaces("public", ("seller",)), "OPTIONAL { ?o rel:IS_PRODUCT ?p }")
