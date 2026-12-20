@@ -868,11 +868,11 @@ main {
   width: 1px;
   background: var(--border);
 }
-/* The SQL modeling dialog's schema tree: its collapse tab is positioned at the tree's edge, so the
- * splitter is positioned above it to keep its grip at the divider's middle (REQ-2277). */
+/* The SQL modeling dialog's schema tree: its collapse tab (z-index 30) is positioned at the tree's edge
+ * over the editor, so the splitter is positioned above it to keep its grip at the divider's middle (REQ-2277). */
 .schema-sidebar .split-pane__handle--vertical {
   position: relative;
-  z-index: 2;
+  z-index: 31;
 }
 .split-pane__handle:focus-visible > div,
 .split-pane__handle:hover > div {

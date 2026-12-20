@@ -155,10 +155,17 @@ describe("the Ontology page's term list column", () => {
     expect(list.style.width).toBe(`${TERM_LIST_MAX}px`);
   });
 
-  it("leaves the term detail its least width in a narrow row", async () => {
+  it("is dragged no wider than leaves the rest of its row its least width", async () => {
     const { list, handle } = await openList(1000);
     dragTo(handle, 100 + 900);
     expect(list.style.width).toBe(`${1000 - TERM_DETAIL_MIN}px`);
+  });
+
+  it("yields a width kept in a wider window to the rest of its row's least width", async () => {
+    setStored(TERM_LIST_WIDTH_KEY, String(TERM_LIST_MAX));
+    const { list } = await openList(900);
+    expect(list.style.maxWidth).toBe(`calc(100% - ${TERM_DETAIL_MIN}px)`);
+    expect(list.style.minWidth).toBe(`${TERM_LIST_MIN}px`);
   });
 
   it("opens at a kept width", async () => {

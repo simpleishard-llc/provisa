@@ -44,7 +44,16 @@ export function TermListColumn({ children }: { children: ReactNode }) {
     <>
       <div
         ref={ref}
-        style={{ width: size, flexShrink: 0, display: "flex", flexDirection: "column" }}
+        style={{
+          width: size,
+          // A width kept in a wider window yields to the least the rest of the row keeps; the
+          // list's least wins over that.
+          minWidth: TERM_LIST_MIN,
+          maxWidth: `calc(100% - ${TERM_DETAIL_MIN}px)`,
+          flexShrink: 0,
+          display: "flex",
+          flexDirection: "column",
+        }}
         data-testid="glossary-list"
       >
         {children}

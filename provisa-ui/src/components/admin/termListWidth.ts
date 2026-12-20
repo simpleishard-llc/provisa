@@ -17,7 +17,7 @@ export const TERM_LIST_WIDTH = 340;
 export const TERM_LIST_MIN = 280;
 /** The most the list may take. */
 export const TERM_LIST_MAX = 720;
-/** The least the list leaves the term detail beside it. */
+/** The least the list leaves the rest of its row: the splitter's gutter and the term detail. */
 export const TERM_DETAIL_MIN = 480;
 /** Where the browser keeps the dragged width. */
 export const TERM_LIST_WIDTH_KEY = "provisa.ontology.listWidth";

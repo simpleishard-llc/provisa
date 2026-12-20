@@ -85,9 +85,10 @@ export function SchemaSidebar({
             insetInlineEnd: -13,
             top: "50%",
             transform: "translateY(-50%)",
-            // Under the splitter (z-index 2, App.css .schema-sidebar): the splitter must win at the
-            // divider's middle, where the tab's inner edge meets it (REQ-2277).
-            zIndex: 1,
+            // Over the editor beside the tree, and under the splitter (App.css .schema-sidebar): the
+            // splitter must win at the divider's middle, where the tab's inner edge meets it
+            // (REQ-2277).
+            zIndex: 30,
             width: 13,
             height: 40,
             background: "var(--surface)",
