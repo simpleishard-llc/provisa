@@ -2411,6 +2411,8 @@
   "ru/detailInList.json::detailInList.showAll": "Show it in the list",
   "ru/detailInList.json::detailInList.title": "{{name}} is not in the list",
   "ru/detailInList.json::detailInList.why": "The link names it, but {{reasons}}.",
+  "ru/detailTabs.json::detailTabs.scrollEnd": "Scroll tabs forward",
+  "ru/detailTabs.json::detailTabs.scrollStart": "Scroll tabs back",
   "ru/discoverDialog.json::discoverDialog.containedAt": "Key match from",
   "ru/discoverDialog.json::discoverDialog.containedAtHint": "A pair whose source has this share of its values in a key column is a key relationship.",
   "ru/discoverDialog.json::discoverDialog.count": "At most {{count}} call to the model, covering {{pairs}}.",
