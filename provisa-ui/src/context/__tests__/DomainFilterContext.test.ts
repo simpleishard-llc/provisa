@@ -12,6 +12,7 @@ import { beforeEach, describe, it, expect } from "vitest";
 import { mergeCheckedDomains, restoreCheckedDomains } from "../DomainFilterContext";
 import {
   CHECKED_DOMAINS_KEY,
+  CHOSEN_SYSTEM_DOMAINS_KEY,
   KNOWN_DOMAINS_KEY,
   ROLE_DOMAIN_KEYS,
 } from "../../lib/domainFilterKeys";
@@ -112,5 +113,36 @@ describe("restoreCheckedDomains across page loads", () => {
   it("checks the first demo's domains again when it comes back", () => {
     restoreCheckedDomains(WEBLOGS, ROLE_DOMAIN_KEYS);
     expect(restoreCheckedDomains(PET_STORE, ROLE_DOMAIN_KEYS)).toEqual(new Set(PET_STORE));
+  });
+});
+
+// REQ-2281 (amended 2026-12-20, ENTITIES IS A DOMAIN YOU CAN VIEW, superseding REQ-2277's ENTITIES
+// IS NEVER A SELECTION): Entities is selected like a system domain -- never by default, checked
+// while the reader selected it.
+describe("the Entities domain in the selection", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("is never checked by default", () => {
+    expect(mergeCheckedDomains(["sales", "entities"], null, null, [])).toEqual(new Set(["sales"]));
+    expect(mergeCheckedDomains(["sales", "entities"], ["sales"], ["sales"], [])).toEqual(
+      new Set(["sales"]),
+    );
+  });
+
+  it("is checked while the reader selected it", () => {
+    expect(mergeCheckedDomains(["sales", "entities"], ["sales"], ["sales"], ["entities"])).toEqual(
+      new Set(["sales", "entities"]),
+    );
+  });
+
+  it("is restored on the next load when the reader selected it", () => {
+    localStorage.setItem(scopedKey(CHECKED_DOMAINS_KEY), JSON.stringify(["sales", "entities"]));
+    localStorage.setItem(scopedKey(KNOWN_DOMAINS_KEY), JSON.stringify(["sales", "entities"]));
+    localStorage.setItem(scopedKey(CHOSEN_SYSTEM_DOMAINS_KEY), JSON.stringify(["entities"]));
+    expect(restoreCheckedDomains(["sales", "entities"], ROLE_DOMAIN_KEYS)).toEqual(
+      new Set(["sales", "entities"]),
+    );
   });
 });
