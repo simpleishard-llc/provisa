@@ -273,8 +273,8 @@ async def graphql_field_names(state: Any, role: str, schema: str, table: str) ->
         # on — NOT the sql-safe `schema` this function was called with.
         # REQ-1854: same default page size provisa/nl/runner.py's equivalent no-plan branches
         # use (?page[size]=20 / ?limit=20) — otherwise a plain browse silently fetches every row.
-        "jsonapi_path": f"/data/jsonapi/{meta.domain_id}/{meta.table_name}?page[size]=20",
-        "openapi_path": f"GET /data/rest/{meta.domain_id}/{meta.table_name}?limit=20",
+        "jsonapi_path": f"/data/jsonapi/{meta.domain_id}/{meta.path_name}?page[size]=20",
+        "openapi_path": f"GET /data/rest/{meta.domain_id}/{meta.path_name}?limit=20",
         "columns": [
             {"name": c["name"], "graphql_name": apply_gql_name(c["name"])}
             for c in described["columns"]

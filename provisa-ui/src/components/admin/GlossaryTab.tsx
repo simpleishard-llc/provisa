@@ -36,7 +36,7 @@ import { DataMultiSelect as MultiSelect, Select } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { notifications } from "@mantine/notifications";
-import { BadgeCheck, BookOpen, ClipboardList, Plus, Sparkles } from "lucide-react";
+import { BadgeCheck, BookOpen, ClipboardList, Sparkles } from "lucide-react";
 import { useScreenInputs } from "../../mcp/screenState";
 import { OntologyToggle, OntologyView } from "../graph3d/OntologyGraph";
 import { FilterInput } from "./FilterInput";
@@ -46,6 +46,7 @@ import { TermReadView } from "./TermReadView";
 import { TermHeadActions } from "./TermHeadActions";
 import { TermPanel } from "./TermPanel";
 import { TermListBadges } from "./TermRoleBadge";
+import { TermStatusStrip } from "./TermStatusStrip";
 import { TermToReview, type FindingFix } from "./TermToReview";
 import { TermImpactPreview } from "./TermImpactPreview";
 import { defaultFindDomains, unlinkedTablesFixes, valueFindingFix } from "./termFindings";
@@ -105,6 +106,7 @@ import { DetailOutOfList } from "../list/DetailOutOfList";
 import { domainNarrowing, filterNarrowing, leftOutOf, type Narrowing } from "../list/leftOut";
 import { usePanelDeleting } from "../list/panelActions";
 import { ListPager } from "../list/ListTable";
+import { TermListColumn } from "./TermListColumn";
 import { useListSortGroup, type ListColumn } from "../list/useListSortGroup";
 import {
   readStoredBool,
@@ -116,6 +118,7 @@ import {
 } from "./useGlossaryPanel";
 import { assignableDomainIds } from "../../lib/internalDomains";
 import { termLabel, termOptions } from "./termLabel";
+import { CreateButton } from "../CreateButton";
 
 const NO_TERM_COLUMNS: ListColumn<GlossaryTermSummary>[] = [];
 
@@ -633,13 +636,11 @@ export function GlossaryTab() {
               description={t("pageCommands.addTerm")}
               docs="ontology/#building-a-glossary-that-grounds"
             >
-              <Button
-                leftSection={<Plus size={14} />}
+              <CreateButton
+                label={t("glossaryTab.newTerm")}
                 onClick={openNewTerm}
                 data-testid="glossary-new-btn"
-              >
-                {t("glossaryTab.newTerm")}
-              </Button>
+              />
             </PageCommand>
           )}
           <PageCommand
@@ -748,16 +749,9 @@ export function GlossaryTab() {
         <>
           <DetailOutOfList outOfList={outOfList} />
           <div style={{ display: "flex", gap: "0.75rem", flex: 1, minHeight: 0 }}>
-            <div
-              style={{
-                width: 340,
-                flexShrink: 0,
-                display: "flex",
-                flexDirection: "column",
-                borderInlineEnd: "1px solid var(--border)",
-              }}
-              data-testid="glossary-list"
-            >
+            <TermListColumn>
+              {/* REQ-2277 (amended 2026-12-20): the status strip drives the Status filter. */}
+              <TermStatusStrip terms={terms} filters={filters} onSelect={setStatusFilter} />
               {/* Each filter's label on one line; the filters wrap where a language's labels are long. */}
               <Group gap="sm" px="xs" pb={6} wrap="wrap">
                 <Checkbox
@@ -846,7 +840,7 @@ export function GlossaryTab() {
                 )}
                 <ListPager state={termList} />
               </div>
-            </div>
+            </TermListColumn>
 
             <div
               style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}

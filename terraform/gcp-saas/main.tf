@@ -344,6 +344,19 @@ locals {
     export PROVISA_GRAFANA_ADMIN_PASSWORD="${random_password.store["grafana"].result}"
   SHELL
 
+  # REQ-918 (amended 2026-12-20, ONE DEPLOYMENT KEY OUTSIDE THE VMS): the deployment's master
+  # encryption key, read from Secret Manager (secrets.tf) at every full run of the startup script
+  # and persisted by first-launch into provisa.env, from where the control-plane compose hands it
+  # to every app container (packaging/linux/first-launch.sh, the provisa_env anchor). The read is
+  # an assignment of its own: `export X="$(...)"` succeeds whatever the read did, and set -e would
+  # not stop on it. The key is never printed; this script's output is the serial console.
+  encryption_key_export = <<-SHELL
+    encryption_key="$(gcloud secrets versions access latest --secret=${local.encryption_key_secret} --project=${var.project})"
+    [ -n "$encryption_key" ] || { echo "startup: Secret Manager secret ${local.encryption_key_secret} holds an empty key" >&2; exit 1; }
+    export PROVISA_ENCRYPTION_KEY="$encryption_key"
+    unset encryption_key
+  SHELL
+
   external_db_exports = <<-SHELL
     export PROVISA_EXTERNAL_CONTROL_DB=1
     export CONFIG_DB_HOST=control-db
@@ -643,8 +656,13 @@ resource "google_compute_instance" "coordinator" {
     scopes = ["cloud-platform"]
   }
 
-  # Its certificate is read from Secret Manager at boot (secrets.tf).
-  depends_on = [google_secret_manager_secret_iam_member.tls_reader]
+  # Its certificate and the deployment's encryption key are read from Secret Manager at boot
+  # (secrets.tf).
+  depends_on = [
+    google_secret_manager_secret_iam_member.tls_reader,
+    google_secret_manager_secret_iam_member.encryption_key_reader,
+    google_secret_manager_secret_version.encryption_key,
+  ]
 
   # The front door suspends/resumes this instance (and starts it after a deploy's stop);
   # terraform must not "fix" the resulting SUSPENDED or TERMINATED state (or flag it as drift)
@@ -672,6 +690,7 @@ resource "google_compute_instance" "coordinator" {
       ${local.base_startup[each.key]}
       ${local.external_db_exports}
       ${local.store_credential_exports}
+      ${local.encryption_key_export}
       ${local.engine_cluster_exports[each.key]}
       ${local.object_store_mount}
       ${local.control_db_mount}

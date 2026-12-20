@@ -13,7 +13,11 @@
 // federation-wide provenance graph over every view/MV with cycles characterized.
 
 import { WorkSurfaceHeader, type WorkSurfaceStatus } from "../components/WorkSurfaceHeader";
-import { LINEAGE_EDITOR_PANEL_STYLE, LINEAGE_CONTROLS_PANEL_STYLE } from "./lineageLayout";
+import {
+  LINEAGE_EDITOR_PANEL_STYLE,
+  LINEAGE_CONTROLS_PANEL_STYLE,
+  LINEAGE_ROLE_PILLS_MAX_HEIGHT,
+} from "./lineageLayout";
 import { Trans, useTranslation } from "react-i18next";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -31,7 +35,8 @@ import {
 } from "@mantine/core";
 import { DataMultiSelect as MultiSelect } from "../components/Select";
 import { ModalLayout } from "../components/modal/ModalLayout";
-import { Copy, Check } from "lucide-react";
+import { CollapsibleItem, Collapsibles } from "../components/collapsible/Collapsible";
+import { Copy, Check, GitBranch } from "lucide-react";
 import CodeMirror from "@uiw/react-codemirror";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { sql as sqlLang, PostgreSQL } from "@codemirror/lang-sql";
@@ -50,10 +55,13 @@ import { useAuth } from "../context/AuthContext";
 import { CapabilityGate } from "../components/CapabilityGate";
 import { fetchOrgRoles } from "../api/admin";
 import { Tip } from "../components/Tip";
+import { LINEAGE_DEMO_SQL } from "../tour/tourSteps";
 import { getStored, getStoredJson, removeStored, setStored } from "../lib/browserStorage";
 
-const DEFAULT_SQL =
-  "SELECT o.id, e.embedding, upper(e.geo) AS geo_u\nFROM orders o JOIN enrich_grpc_set('main.public.orders') e ON o.id = e.id";
+// REQ-1161 (amended 2026-12-20): the page opens with a statement that traces in the default demo --
+// the product tour's own, over the demo's pet-store tables -- never one Statement Lineage refuses.
+// tests/unit/test_lineage_demo_queries.py runs it through Statement Lineage over that demo.
+const DEFAULT_SQL = LINEAGE_DEMO_SQL;
 // Persist the last query + rendered graph so leaving and returning to the page restores the view.
 const SQL_KEY = "provisa.lineage.sql";
 const GRAPH_KEY = "provisa.lineage.graph";
@@ -222,24 +230,60 @@ export function LineagePage(): React.ReactElement {
 
   return (
     // The graph panel grows to the bottom of the page rather than ending at a fixed height, so the
-    // canvas is as tall as the window allows and the DAG is not read through a letterbox.
-    <Stack p="md" gap="md" style={{ flex: 1, minHeight: 0 }}>
+    // canvas is as tall as the window allows and the DAG is not read through a letterbox. Its
+    // padding is the page gutter every page has, so its head stands where theirs do.
+    <Stack gap="md" style={{ flex: 1, minHeight: 0, padding: "var(--page-gutter)" }}>
       {/* REQ-2277 rule 15: the work surface's one header, its primary action the statement trace. */}
       <WorkSurfaceHeader
+        icon={GitBranch}
+        title={t("lineagePage.title")}
         status={status}
         action={
-          <Button
-            onClick={() => run(() => fetchLineageGraph(sql))}
-            loading={loading}
-            data-testid="lineage-build"
-          >
-            {t("lineagePage.statement")}
-          </Button>
+          <>
+            {/* REQ-2277 (maintainer 2026-12-20): Complete Lineage is a page action, beside the
+                statement trace, read through the roles picked below. */}
+            <CapabilityGate capability="view_governance">
+              <Button
+                variant="light"
+                onClick={() =>
+                  run(
+                    () =>
+                      fetchFederationGraph({
+                        domains: Array.from(checkedDomains),
+                        roles: lineageRoles,
+                      }),
+                    true,
+                  )
+                }
+                loading={loading}
+                data-testid="lineage-federation"
+              >
+                {t("lineagePage.complete")}
+              </Button>
+            </CapabilityGate>
+            <Button
+              onClick={() => run(() => fetchLineageGraph(sql))}
+              loading={loading}
+              data-testid="lineage-build"
+            >
+              {t("lineagePage.statement")}
+            </Button>
+          </>
         }
       />
-      <Text c="dimmed" size="sm">
-        <Trans i18nKey="lineagePage.intro" components={{ b: <b /> }} />
-      </Text>
+      {/* REQ-2277 (maintainer 2026-12-20): the intro folds away, closed until this viewer opens it. */}
+      <Collapsibles id="lineage.intro" testId="lineage-intro">
+        <CollapsibleItem
+          value="intro"
+          title={t("lineagePage.introTitle")}
+          defaultOpen={false}
+          controlTestId="lineage-intro-toggle"
+        >
+          <Text c="dimmed" size="sm">
+            <Trans i18nKey="lineagePage.intro" components={{ b: <b /> }} />
+          </Text>
+        </CollapsibleItem>
+      </Collapsibles>
       {/* The editor stretches to the height of the control column beside it, so the two read as
           one row whatever the query's length. */}
       <Group align="stretch" wrap="wrap">
@@ -330,31 +374,18 @@ export function LineagePage(): React.ReactElement {
               onChange={setLineageRoles}
               searchable
               clearable
+              // REQ-2277 (maintainer 2026-12-20): every role picked shows at most three lines of
+              // pills; beyond that the pills scroll inside, as the shared MultiSelect does.
+              styles={{
+                pillsList: {
+                  maxHeight: LINEAGE_ROLE_PILLS_MAX_HEIGHT,
+                  overflowY: "auto",
+                  flexWrap: "wrap",
+                },
+              }}
               data-testid="lineage-roles"
             />
           </CapabilityGate>
-          {/* The panel's actions: their natural width, at the start of the line. */}
-          <Group gap="xs" justify="flex-start">
-            <CapabilityGate capability="view_governance">
-              <Button
-                variant="light"
-                onClick={() =>
-                  run(
-                    () =>
-                      fetchFederationGraph({
-                        domains: Array.from(checkedDomains),
-                        roles: lineageRoles,
-                      }),
-                    true,
-                  )
-                }
-                loading={loading}
-                data-testid="lineage-federation"
-              >
-                {t("lineagePage.complete")}
-              </Button>
-            </CapabilityGate>
-          </Group>
         </Stack>
       </Group>
 

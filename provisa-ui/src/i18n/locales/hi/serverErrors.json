@@ -22,7 +22,8 @@
     "ai_models": {
       "vector_model_fields_required": "प्रत्येक vector_models प्रविष्टि के लिए id, provider और dimensions आवश्यक हैं",
       "embedding_library_missing": "एम्बेडिंग मॉडल {{model}} {{provider}} प्रदाता का उपयोग करता है, जिसके लिए {{extra}} एक्स्ट्रा आवश्यक है (मॉड्यूल {{module}} इंस्टॉल नहीं है): pip install 'provisa[{{extra}}]'.",
-      "vector_model_batch_invalid": "वेक्टर मॉडल {{model}}: {{field}} शून्य से बड़ी पूर्ण संख्या होनी चाहिए"
+      "vector_model_batch_invalid": "वेक्टर मॉडल {{model}}: {{field}} शून्य से बड़ी पूर्ण संख्या होनी चाहिए",
+      "library_setting_invalid": "library.pdf_structure_by_model true या false होता है"
     },
     "ai": {
       "key_required": "{{vendor}} की कोई कुंजी नहीं है। एडमिन, AI मॉडल में एक सेट करें।",
@@ -943,7 +944,10 @@
       },
       "owner_not_eligible": "{{owner}} के पास data_product_owner क्षमता वाली कोई भूमिका नहीं है, इसलिए उन्हें डेटा उत्पाद {{data_product}} का स्वामी नहीं बनाया जा सकता। पहले उन्हें ऐसी भूमिका दें।",
       "owner_role_not_eligible": "भूमिका {{role}} के पास data_product_owner क्षमता नहीं है, इसलिए उसे डेटा उत्पाद {{data_product}} का स्वामी नहीं बनाया जा सकता। पहले भूमिका को यह क्षमता दें।",
-      "owners_change_refused": "केवल संगठन व्यवस्थापक या डेटा उत्पाद {{data_product}} का वर्तमान स्वामी ही इसके स्वामी बदल सकता है।"
+      "owners_change_refused": "केवल संगठन व्यवस्थापक या डेटा उत्पाद {{data_product}} का वर्तमान स्वामी ही इसके स्वामी बदल सकता है।",
+      "offer": {
+        "product_not_live": "ऑफ़र केवल लाइव डेटा उत्पाद पर किया जाता है; {{data_product}} {{status}} है।"
+      }
     },
     "erd": {
       "database_unavailable": "ERD लेआउट पढ़े नहीं जा सकते: डेटाबेस उपलब्ध नहीं है",

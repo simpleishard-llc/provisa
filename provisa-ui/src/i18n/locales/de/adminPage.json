@@ -150,7 +150,7 @@
         "minted_pgwire": "PostgreSQL wire für ausgestellte Token",
         "minted_flight": "Arrow Flight für ausgestellte Token"
       },
-      "addRow": "Zeile hinzufügen",
+      "addRow": "Zeile",
       "removeRow": "Zeile entfernen"
     },
     "transportHelp": {
@@ -213,6 +213,7 @@
     "domainAliasPlaceholder": "GQL-Alias (optional)",
     "domainAliasPlaceholderDefault": "Alias (Standard: {{alias}})",
     "addDomain": "Domäne hinzufügen",
+    "addDomainLabel": "Domäne",
     "domainAdded": "„{{id}}“ hinzugefügt",
     "domainDeleted": "„{{id}}“ gelöscht",
     "policyApplied": "Domänenrichtlinie angewendet.",

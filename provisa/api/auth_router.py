@@ -88,6 +88,9 @@ async def me(request: Request):
             "user_id": uid,
             "email": None,
             "display_name": uid,
+            # REQ-1795 (amended 2026-12-17): no sign-in provider, so no picture; the UI shows
+            # initials. The payload has the same shape on every branch.
+            "picture": None,
             "dev_mode": True,
             "billing": billing,
             "control_plane_id": control_plane_id.current(),  # REQ-2008
@@ -157,6 +160,10 @@ async def me(request: Request):
         "user_id": identity.user_id,
         "email": identity.email,
         "display_name": identity.display_name,
+        # REQ-1795 (amended 2026-12-17, AVATARS AND EMOJI): the picture the sign-in provider gives
+        # (the OIDC/Firebase ``picture`` claim) is the person's avatar in Polly's panel. The claim is
+        # optional in OIDC; a provider that sends none has no picture and the UI shows initials.
+        "picture": _picture_claim(identity.raw_claims),
         "dev_mode": False,
         "billing": billing,
         # REQ-2008: the UI scopes what it saves in the browser by control plane and org.
@@ -187,6 +194,12 @@ async def me(request: Request):
             for rid, parent in sorted(_bound_derived_roles(identity).items())
         ],
     }
+
+
+def _picture_claim(raw_claims: dict) -> str | None:  # REQ-1795
+    """The picture URL the sign-in provider vouches for, or None when it sent no picture claim."""
+    picture = raw_claims.get("picture")
+    return picture if isinstance(picture, str) and picture else None
 
 
 def _bound_derived_roles(identity) -> dict[str, str]:

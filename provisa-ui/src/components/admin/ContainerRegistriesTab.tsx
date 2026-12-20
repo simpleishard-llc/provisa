@@ -17,7 +17,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   Alert,
-  Button,
   Checkbox,
   PasswordInput,
   Stack,
@@ -26,7 +25,7 @@ import {
   Textarea,
   TextInput,
 } from "@mantine/core";
-import { Container, Pencil, Trash2, X } from "lucide-react";
+import { Container, Pencil, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   addContainerRegistry,
@@ -51,6 +50,7 @@ import { useUrlFilter } from "../list/useUrlFilter";
 import { FilterInput } from "./FilterInput";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
+import { CreateButton } from "../CreateButton";
 
 /** An entry as the form holds it. */
 interface Draft {
@@ -306,8 +306,9 @@ export function ContainerRegistriesTab({ title }: { title: string }) {
         itemKey={r.id}
         actions={actionsOf(r)}
         testId={`container-registry-panel-${r.id}`}
-      />
-      <FormRead testId={`container-registry-read-${r.id}`}>{fields(draftOf(r), false)}</FormRead>
+      >
+        <FormRead testId={`container-registry-read-${r.id}`}>{fields(draftOf(r), false)}</FormRead>
+      </PanelRowActions>
     </Stack>
   );
 
@@ -338,14 +339,13 @@ export function ContainerRegistriesTab({ title }: { title: string }) {
             description={t("pageCommands.addContainerRegistry")}
             docs="code-sources/#deployment"
           >
-            <Button
-              variant={mode === "create" ? "outline" : "filled"}
+            <CreateButton
+              label={t("containerRegistries.addLabel")}
+              open={mode === "create"}
+              closeLabel={t("containerRegistries.closeForm")}
               onClick={() => (mode === "create" ? closeForm() : openForm("create", BLANK))}
-              aria-label={mode === "create" ? t("containerRegistries.closeForm") : undefined}
               data-testid="container-registries-add"
-            >
-              {mode === "create" ? <X size={14} /> : t("containerRegistries.add")}
-            </Button>
+            />
           </PageCommand>
         </PageActions>
       </div>

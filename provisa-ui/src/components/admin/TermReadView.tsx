@@ -143,6 +143,24 @@ export function TermReadView({
             size="full"
           />
         )}
+        {/* REQ-2243 (amended 2026-12-19, MEASURED BY): under the method, each metric that names
+            the term, linked to its panel, as the reader may read metrics. */}
+        {term.measured_by.length > 0 && (
+          <ReadRow
+            label={t("glossaryTab.measuredByLabel")}
+            size="full"
+            testId="glossary-detail-measured-by"
+            value={
+              <Group gap="xs">
+                {term.measured_by.map((m) => (
+                  <EntityLink key={m.name} kind="metric" id={m.name}>
+                    {m.name}
+                  </EntityLink>
+                ))}
+              </Group>
+            }
+          />
+        )}
         {/* REQ-1591: derived from the refs for a rooted term, declared for a concept; none means
             unscoped, which the create form names as the enterprise. */}
         <ReadRow
@@ -200,6 +218,16 @@ export function TermReadView({
                 tables={term.table_count}
               />
               <Text size="sm">{t(`glossaryTab.groundingValue_${term.grounding}`)}</Text>
+              {/* REQ-1387 (amended 2026-12-19): a metric naming the term grounds it through the
+                  tables it reads; the metric is named as the grounding. */}
+              {term.grounding_metrics.length > 0 && (
+                <Text size="sm" c="dimmed" data-testid="glossary-detail-grounding-metrics">
+                  {t("glossaryTab.groundingThroughMetrics", {
+                    count: term.grounding_metrics.length,
+                    metrics: term.grounding_metrics.join(", "),
+                  })}
+                </Text>
+              )}
             </Group>
           }
           {...groundingHint(term, t)}

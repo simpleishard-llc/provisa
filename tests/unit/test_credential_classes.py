@@ -16,11 +16,14 @@ credential stands (REQ-2087, amended 2026-12-14). Every value here is made up.""
 from __future__ import annotations
 
 import base64
+import gc
 import gzip
 import json
+import math
 import re
 import subprocess
 import sys
+import time
 import tomllib
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -463,9 +466,28 @@ def test_the_page_lists_the_rule_and_its_name_is_taken():
         redaction.parse_rules([{"name": "credential_field", "pattern": "x"}], "org")
 
 
-def test_a_long_hostile_text_is_read_in_time_that_follows_its_length():
-    import time
+def _cpu_seconds_to_redact(text: str) -> float:
+    """The least CPU time of three reads of ``text``, with the collector held off.
 
+    Processor time, not the wall clock: while a shared runner gives the core to another test
+    worker, no time passes for this read. The least of three drops a one-off burst, and the collector
+    is held off because a full collection costs time in proportion to the whole process heap, not to
+    this text.
+    """
+    gc.collect()
+    gc.disable()
+    try:
+        least = math.inf
+        for _ in range(3):
+            began = time.process_time()
+            redaction.redact(text, "acme")
+            least = min(least, time.process_time() - began)
+    finally:
+        gc.enable()
+    return least
+
+
+def test_a_long_hostile_text_is_read_in_time_that_follows_its_length():
     for unit in (
         "password=",
         "password: ",
@@ -476,10 +498,5 @@ def test_a_long_hostile_text_is_read_in_time_that_follows_its_length():
         "\0a",
         "password='",
     ):
-        took = []
-        for size in (40_000, 160_000):
-            text = unit * (size // len(unit))
-            began = time.perf_counter()
-            redaction.redact(text, "acme")
-            took.append(time.perf_counter() - began)
+        took = [_cpu_seconds_to_redact(unit * (size // len(unit))) for size in (40_000, 160_000)]
         assert took[1] < took[0] * 12, unit  # sixteen times as long where it grew as the square

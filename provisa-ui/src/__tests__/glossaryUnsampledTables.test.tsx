@@ -83,7 +83,9 @@ const TERM = {
   experts: [],
   tags: [],
   pending_on: [],
+  grounding_metrics: [],
   curatable: true,
+  measured_by: [],
 } as unknown as GlossaryTermDetail;
 
 function renderForm() {

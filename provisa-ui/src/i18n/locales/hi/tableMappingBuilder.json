@@ -28,7 +28,7 @@
     "removeLabel": "लेबल {{label}} हटाएँ",
     "addLabel": "लेबल जोड़ें",
     "columns": "कॉलम",
-    "addColumn": "जोड़ें",
+    "addColumn": "कॉलम",
     "columnName": "नाम",
     "columnType": "प्रकार",
     "columnNamePlaceholder": "column_name",

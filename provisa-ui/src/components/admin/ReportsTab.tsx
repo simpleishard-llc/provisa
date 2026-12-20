@@ -16,13 +16,20 @@
 
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Stack, Table, Text, TextInput, Textarea } from "@mantine/core";
+import { Alert, Stack, Table, Text, TextInput } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { FileBarChart, X } from "lucide-react";
-import { useDeleteTable, useRegisterTable, useTables } from "../../hooks/useAdminQueries";
+import { FileBarChart } from "lucide-react";
+import {
+  useDeleteTable,
+  useReadTableDetails,
+  useRegisterTable,
+  useTables,
+} from "../../hooks/useAdminQueries";
 import { DERIVED_SOURCE_ID } from "../../types/admin";
 import type { ListedTable } from "../../types/admin";
 import { GovernedTableViewer } from "../GovernedTableViewer";
+import { CodeEditorField } from "../CodeEditorField";
+import { SqlExplorerButton } from "../SqlExplorerButton";
 import { reportCellHref } from "../../lib/reportCellHref";
 import { useAuth } from "../../context/AuthContext";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
@@ -41,6 +48,7 @@ import { OntologyDriftPanel } from "./OntologyDriftPanel";
 import { FilterInput } from "./FilterInput";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
+import { CreateButton } from "../CreateButton";
 
 /** REQ-1386: drift is computed from the model's history and shown with this report. */
 const ONTOLOGY_QUALITY_REPORT = "ontology_quality";
@@ -61,6 +69,7 @@ export function ReportsTab({ title }: { title: string }) {
   const { tables, loading: tablesLoading, refetch: refetchTables } = useTables({ inPage: true });
   const { registerTable } = useRegisterTable();
   const { deleteTable } = useDeleteTable();
+  const readTableDetails = useReadTableDetails();
 
   const reports = useMemo(
     () =>
@@ -138,6 +147,13 @@ export function ReportsTab({ title }: { title: string }) {
     }
   };
 
+  const fullRowOf = async (report: ListedTable) => {
+    const full = (await readTableDetails()).find((tbl) => tbl.id === report.id);
+    // Listed a moment ago and gone from the full read: deleted in between.
+    if (full === undefined) throw new Error(`Report ${nameOf(report)} is no longer registered`);
+    return full;
+  };
+
   const handleDelete = async (report: ListedTable) => {
     const result = await deleteTable(report.id);
     if (!result.success) throw new Error(result.message);
@@ -176,16 +192,19 @@ export function ReportsTab({ title }: { title: string }) {
         />
       </FormField>
       <FormField size="full">
-        <Textarea
+        <CodeEditorField
           label={t("reportsTab.sqlLabel")}
           value={addSql}
-          onChange={(e) => setAddSql(e.currentTarget.value)}
-          autosize
-          minRows={5}
-          styles={{ input: { fontFamily: "monospace" } }}
+          onChange={setAddSql}
+          language="sql"
           data-testid="report-sql-input"
           {...required.field("sql")}
         />
+      </FormField>
+      <FormField size="full">
+        <SqlExplorerButton sql={addSql} data-testid="report-sql-explorer">
+          {t("viewDefinitionForm.openSqlEditor")}
+        </SqlExplorerButton>
       </FormField>
       {addError && (
         <FormField size="full">
@@ -215,6 +234,16 @@ export function ReportsTab({ title }: { title: string }) {
         <CapabilityGate capability="table_registration">
           <PanelActions>
             <fieldset className="panel-action-set">
+              {/* A custom report is a view: its SQL is edited in the Explorer, whose Update view
+                  saves the whole row back, so the row is read in full on the press. */}
+              <SqlExplorerButton
+                sql={report.viewSql}
+                viewTable={() => fullRowOf(report)}
+                tip={t("tableReadView.editSqlTitle")}
+                data-testid="report-edit-sql"
+              >
+                {t("tableReadView.editSqlButton")}
+              </SqlExplorerButton>
               <PanelDelete
                 itemKey={report.tableName}
                 title={t("reportsTab.delete")}
@@ -252,14 +281,13 @@ export function ReportsTab({ title }: { title: string }) {
               registering a table asks; reading the reports is the ops domain's right. */}
           <CapabilityGate capability="table_registration">
             <PageCommand description={t("pageCommands.addReport")} docs="admin/#reports-viewer">
-              <Button
-                variant={addOpen ? "outline" : "filled"}
+              <CreateButton
+                label={t("reportsTab.addLabel")}
+                open={addOpen}
+                closeLabel={t("reportsTab.closeForm")}
                 onClick={() => (addOpen ? setAddOpen(false) : openAdd())}
-                aria-label={addOpen ? t("reportsTab.closeForm") : undefined}
                 data-testid="add-report-btn"
-              >
-                {addOpen ? <X size={14} /> : t("reportsTab.addTitle")}
-              </Button>
+              />
             </PageCommand>
           </CapabilityGate>
         </PageActions>
@@ -269,17 +297,15 @@ export function ReportsTab({ title }: { title: string }) {
         testId="reports-split"
         storageKey="provisa.reportsTab.detailWidth"
         title={addOpen ? t("reportsTab.addTitle") : selected !== null ? nameOf(selected) : ""}
-        onClose={() => {
-          setAddOpen(false);
-          detail.close();
-        }}
+        // REQ-2277 rule 11: dismissing the panel collapses it and keeps the report; only a deleted
+        // report closes it.
+        onDeleted={() => detail.close()}
         closeOnEscape={!addOpen}
         labels={{
           panel: t("reportsTab.panelLabel"),
           resize: t("tablesPage.resizeDetail"),
           expand: t("tablesPage.expandDetail"),
           restore: t("tablesPage.restoreDetail"),
-          close: t("tablesPage.closeDetail"),
           backToList: t("tablesPage.backToList"),
         }}
         list={
@@ -319,8 +345,7 @@ export function ReportsTab({ title }: { title: string }) {
                   selected={!addOpen && report.tableName === detail.id}
                   onClick={() => {
                     setAddOpen(false);
-                    if (detail.id === report.tableName) detail.close();
-                    else detail.open(report.tableName);
+                    detail.open(report.tableName);
                   }}
                 >
                   <Table.Td>{nameOf(report)}</Table.Td>

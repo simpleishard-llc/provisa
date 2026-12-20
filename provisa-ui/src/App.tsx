@@ -25,6 +25,7 @@ import {
 } from "./context/NamedDemoContext";
 import { NavBar } from "./components/NavBar";
 import { SectionNav } from "./components/SectionNav";
+import { CommandPalette } from "./components/palette/CommandPalette";
 import {
   EVERY_MEMBER,
   NAV_GROUPS,
@@ -368,6 +369,8 @@ function App() {
                     the property of any one page. */}
                               <MaintenanceBanner />
                               <NavBar />
+                              {/* REQ-2277 rule 14: Cmd/Ctrl+K on every screen of the shell. */}
+                              <CommandPalette />
                               {/* REQ-2277: the section's pages are a list beside the page, so the row is
                     the shell for both. It renders nothing on a page of no section.
                     REQ-1803: the chat assistant panel is a flex sibling of `<main>` here too —

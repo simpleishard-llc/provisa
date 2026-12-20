@@ -11,7 +11,7 @@
     "enabledAria": "Проверять: {{kind}}",
     "sensitive": "Конфиденциально",
     "noMask": "Нет",
-    "addKind": "+ Вид",
+    "addKind": "Вид",
     "closeForm": "Закрыть",
     "createTitle": "Новый вид",
     "editAria": "Изменить {{kind}}",

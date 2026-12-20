@@ -1,0 +1,49 @@
+/* REQ-2277 rule 11: a collapsing detail panel (SplitPane given onDeleted) sits in a dock on the
+ * row's end. Pinned, the dock is the panel; collapsed, it is the edge bar, and a peeked panel is
+ * drawn over the list beside it. */
+.split-pane__dock {
+  flex: 0 0 auto;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  position: relative;
+}
+.split-pane__dock[data-alone] {
+  flex: 1 1 auto;
+}
+.split-pane__dock[data-collapsed] > .split-pane__panel {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  inset-inline-end: calc(100% + 0.25rem);
+  z-index: 20;
+  box-shadow: var(--mantine-shadow-lg);
+}
+.split-pane__panel[hidden] {
+  display: none;
+}
+
+/* REQ-2277 (amended 2026-12-19): a detail panel head's actions (PanelActions) are one row that
+ * never wraps. It fills the room the head gives it, never wider: what does not fit moves into its
+ * (...) menu (OverflowRow). Its own content does not size it, so it keeps only its (...) at least. */
+.panel-head-actions {
+  flex: 1 1 0;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.25rem;
+  contain: inline-size;
+  min-width: 1.625rem; /* the (...): the height of a head action */
+}
+.panel-head-actions > * {
+  flex-shrink: 0;
+}
+/* An action moved into the (...) menu, with its name beside it when the head named it by its tip
+ * alone; the name is the action's label, so it is clicked as the action is. */
+.panel-head-menu-action {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+  font-size: var(--mantine-font-size-sm);
+}

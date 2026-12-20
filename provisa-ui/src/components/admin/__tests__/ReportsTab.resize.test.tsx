@@ -32,6 +32,7 @@ vi.mock("../../../hooks/useAdminQueries", () => ({
   }),
   useRegisterTable: () => ({ registerTable: vi.fn() }),
   useDeleteTable: () => ({ deleteTable: vi.fn() }),
+  useReadTableDetails: () => vi.fn(),
 }));
 
 vi.mock("../../GovernedTableViewer", () => ({

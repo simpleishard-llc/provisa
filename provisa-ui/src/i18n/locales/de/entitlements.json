@@ -95,6 +95,7 @@
       "editList": "Liste {{kind}} bearbeiten",
       "endList": "Liste {{kind}} beenden",
       "addList": "Liste hinzufügen",
+      "list": "Liste",
       "endPrompt": "Liste {{kind}} beenden. Der Standard der Rolle gilt wieder.",
       "endButton": "Liste beenden",
       "noRoles": "Diese Person hat keine Rolle, die Sie verwalten.",

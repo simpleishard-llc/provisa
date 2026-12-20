@@ -2,6 +2,7 @@
   "lineagePage": {
     "title": "Lignage des données",
     "intro": "Collez une requête ci-dessous et Provisa remonte chaque colonne du résultat à travers ses transformations et appels de commandes jusqu'aux colonnes sources d'origine, pour que vous voyiez ce qui alimente une colonne avant de publier une vue ou une commande. Ou choisissez <b>Traçabilité complète</b> pour voir la provenance à travers toutes les vues et tous les jeux de données enregistrés.",
+    "introTitle": "Fonctionnement du lignage",
     "queryLabel": "Requête à analyser",
     "queryHelp": "Tout SELECT qui lit vos tables, vues ou commandes enregistrées. Il est analysé et jamais exécuté : aucune donnée n'est lue.",
     "copy": "Copier la requête",

@@ -121,8 +121,13 @@ resource "google_compute_instance" "sandbox" {
     scopes = ["cloud-platform"]
   }
 
-  # Its certificate is read from Secret Manager at boot (secrets.tf).
-  depends_on = [google_secret_manager_secret_iam_member.tls_reader]
+  # Its certificate and the deployment's encryption key are read from Secret Manager at boot
+  # (secrets.tf).
+  depends_on = [
+    google_secret_manager_secret_iam_member.tls_reader,
+    google_secret_manager_secret_iam_member.encryption_key_reader,
+    google_secret_manager_secret_version.encryption_key,
+  ]
 
   # It suspends itself and the coordinator resumes it; terraform must not undo either.
   desired_status = null
@@ -139,6 +144,7 @@ resource "google_compute_instance" "sandbox" {
       ${local.base_startup[each.key]}
       ${local.external_db_exports}
       ${local.store_credential_exports}
+      ${local.encryption_key_export}
       ${local.engine_cluster_exports[each.key]}
       ${local.sandbox_tier_exports}
       # The sandbox tier alone, against the coordinator's control plane.

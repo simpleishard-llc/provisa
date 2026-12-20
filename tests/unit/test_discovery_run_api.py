@@ -90,6 +90,9 @@ _TABLES = (
     "glossary_term_edges",
     "glossary_term_experts",
     "org_settings",  # REQ-2147: the org's classification kinds a run weighs and reads
+    # REQ-1387 (amended 2026-12-19, A METRIC GROUNDS ITS TERM): grounding reads the metrics
+    # naming a term.
+    "metrics",
 )
 _KEY_ENVS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "MISTRAL_API_KEY")
 

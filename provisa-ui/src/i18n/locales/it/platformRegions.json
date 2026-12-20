@@ -5,6 +5,7 @@
     "restartNote": "Le modifiche in questa pagina hanno effetto al riavvio dei nodi: le regioni della piattaforma, la concessione predefinita e le regioni e gli store di ogni organizzazione.",
     "restartPending": "Salvato. I nodi continuano con ciò che avevano letto fino al riavvio.",
     "add": "Aggiungi regione",
+    "addLabel": "Regione",
     "editTitle": "Modifica regione {{id}}",
     "detailPanel": "Dettagli della regione della piattaforma",
     "colRegion": "Regione",

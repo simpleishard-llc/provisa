@@ -38,7 +38,7 @@
     "vectorConcurrentRequests": "Solicitudes simultáneas",
     "vectorServiceLimit": "límite del servicio",
     "vectorEnabled": "Habilitado",
-    "addVectorModel": "Agregar modelo vectorial",
+    "addVectorModel": "Modelo vectorial",
     "removeVectorModel": "Quitar",
     "endpointsHeading": "Endpoints de IA personalizados",
     "endpointsIntro": "Dirija el proveedor de una asignación de rol a un gateway propio o de terceros (p. ej. OpenRouter, LiteLLM, un proxy interno) que no sea uno de los proveedores indicados arriba. El estilo selecciona el protocolo de comunicación que usa la URL base. Introduzca el id de este endpoint como proveedor de cualquier asignación de rol anterior.",
@@ -46,7 +46,7 @@
     "endpointStyle": "Estilo",
     "endpointBaseUrl": "URL base",
     "endpointApiKeyEnv": "Clave de API",
-    "addEndpoint": "Agregar endpoint",
+    "addEndpoint": "Endpoint",
     "removeEndpoint": "Quitar",
     "jevHeading": "Jev (TypeSafe AI)",
     "jevIntro": "Opcional. Si se define, Provisa puntúa las propuestas de tipos de relación de la ontología y las relaciones de clave foránea descubiertas con la API de decisión de confianza calibrada de Jev, además de la confianza que declara el propio modelo generador. Si no se define aquí, se usa la variable de entorno TYPESAFEAI_API_KEY del despliegue cuando existe. Sin ninguna de las dos, esas funciones usan solo la confianza del modelo.",
@@ -61,6 +61,9 @@
     "limitsDefaultNote": "Predeterminado: no se conoce ninguna cifra publicada para este modelo.",
     "limitsResetKnown": "Usar límites publicados",
     "limitsResetDefault": "Usar límites predeterminados",
-    "limitsIncomplete": "Introduzca ambos límites de {{model}} como números enteros mayores que cero."
+    "limitsIncomplete": "Introduzca ambos límites de {{model}} como números enteros mayores que cero.",
+    "role_library_pdf_structure": "Leer PDF sin estructura",
+    "libraryPdfStructureLabel": "Leer la estructura de los PDF sin estructura con este modelo",
+    "libraryPdfStructureHint": "En un PDF sin marcadores, sin números de encabezado y sin encabezados claros, el modelo decide dónde están su índice de contenido, su índice alfabético y sus encabezados, y las reglas lo leen así. Desactivado, o sin modelo, lo leen solo las reglas. Cada archivo se envía una vez."
   }
 }

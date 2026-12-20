@@ -1071,6 +1071,30 @@ class TestCurrentRoute:  # REQ-1800
         system = holder["client"].messages.calls[0]["system"]
         assert "/admin/sources" in system[0]["text"]
 
+    async def test_an_emoji_reply_reaches_the_model_after_her_question(self, monkeypatch):
+        """REQ-1795 (amended 2026-12-19, AN EMOJI IS AN ANSWER): the history sent with an emoji
+        reply carries Polly's last message, the question it answers, in order before it."""
+        resp = SimpleNamespace(
+            content=[_block(type="text", text="Left as it is.")], stop_reason="end_turn"
+        )
+        holder = _install_fake_anthropic(monkeypatch, [resp])
+        question = "Would you like me to delete it, or leave it as is?"
+        history = [
+            {"role": "user", "content": "is there a duplicate revenue term?"},
+            {"role": "assistant", "content": question},
+            {"role": "user", "content": "👎"},
+        ]
+
+        async for _ in chat_mod.run_chat(_state(), "analyst", history):
+            pass
+
+        call = holder["client"].messages.calls[0]
+        sent = call["messages"]
+        assert sent[-2] == {"role": "assistant", "content": question}
+        assert sent[-1]["role"] == "user"
+        assert [b["text"] for b in sent[-1]["content"]] == ["👎"]
+        assert "A prompt that is only an emoji" in " ".join(call["system"][0]["text"].split())
+
 
 class TestModelResolution:
     async def test_env_override_wins(self, monkeypatch):

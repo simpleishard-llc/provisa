@@ -4,9 +4,9 @@
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
 #
-# The cloud.provisa.dev node, shared by its two deploys: scripts/deploy-cloud.sh (a source
-# hot-patch between releases) and scripts/deploy-cloud-release.sh (REQ-1989: a release installed
-# from its own artifacts). Sourced, never executed. The caller sets REPO (the checkout) and STAGE
+# The cloud.provisa.dev node, for scripts/deploy-cloud.sh: its source hot-patch between releases,
+# and its release arms (REQ-2421: a release blue/green on new instances, docs/ops/release-deploy.md).
+# Sourced, never executed. The caller sets REPO (the checkout) and STAGE
 # (a scratch directory it removes on exit) before sourcing, and `set -euo pipefail` itself.
 #
 # Env overrides: NODE, ZONE, PROJECT, CONTAINERS, SITE, SQL_IMAGE, API_CONTAINER, SANDBOX_NODE.
@@ -86,7 +86,8 @@ remote_retry() {
 # config push. A step that recreated as it went started the sandbox VM's new compose on the code
 # from before it (2026-12-01: `provisa.sandbox_supervisor` not importable, the container
 # restart-looped and provisa.service failed). $1, when given, is a check the restart runs once the
-# stack is recreated. deploy-cloud-release.sh recreates the stack itself (recreate_stack).
+# stack is recreated. A release's new pair is recreated by its configure step itself
+# (deploy-cloud.sh release_configure).
 RECREATE=""
 RECREATE_CHECKS=""
 request_recreate() {
@@ -177,7 +178,7 @@ commerce_mode_keys() {
 # uses for PROVISA_EMAIL_API_KEY -- this is the fix, not a workaround: preflight_commerce below
 # stays a hard gate for the case this truly can't heal (the value is missing from .env too).
 # The deployment's own .env: the repo .env of the PRIMARY checkout, the checkout the deployment is
-# applied from (deploy-cloud-release.sh reads its terraform state there too, CLOUD_TF_DIR). Not
+# applied from (a release reads and applies its terraform state there too, CLOUD_TF_DIR). Not
 # $REPO/.env: a deploy run from a job worktree has a checkout with no .env at all. REPO_ENV
 # overrides it.
 REPO_ENV="${REPO_ENV:-$(git -C "$REPO" worktree list --porcelain | sed -n '1s/^worktree //p')/.env}"
@@ -277,7 +278,7 @@ push_commerce_replace() {
 # this defines commerce_env, which prints that environment's STRIPE_ settings one KEY=value per
 # line: deploy-cloud.sh the values the compose it installs will hand the recreated container,
 # BEFORE anything is pushed, so a node that cannot bill is refused before it changes;
-# deploy-cloud-release.sh the running container's, once its recreate has brought it up.
+# a release's configure step the running container's, once its recreate has brought it up.
 # A blank value is a missing value: compose forwards every declared variable, so an unset key
 # reaches the container as "" and the plugin would refuse it on first use. The publishable key is
 # asserted with the secret one because the embedded checkout cannot mount without it. Names and
@@ -305,7 +306,8 @@ preflight_commerce() {
     | sed -n 's/^\(STRIPE_[A-Z_]*\)=.*/   \1=<set>/p'
 }
 
-# The running API container's STRIPE_ settings: deploy-cloud-release.sh's commerce_env.
+# The running API container's STRIPE_ settings: commerce_env's for a release's new pair
+# (deploy-cloud.sh stage_commerce_compose running).
 running_commerce_env() {
   ssh_node "sudo docker exec $API_CONTAINER printenv | grep -E '^STRIPE_' || true" | tr -d '\r'
 }
@@ -347,21 +349,102 @@ preflight_plugin() {
   esac
 }
 
-# Distributions that are not part of this source tree but that the deployed node runs on top of it.
-# provisa.core.commerce is the ONE seam they bind to (REQ-1473) and every hook there no-ops when the
-# import fails, so a checkout without them deploys a node that runs — it just has no billing. The
-# hook is sourced rather than executed: it patches the same containers through ssh_node/scp_node and
-# has no business re-deriving the node, the zone or the container list.
-push_plugins() {
-  local hook="$COMMERCIAL_DIR/deploy-plugin.sh"
-  if [ ! -f "$hook" ]; then
+# The private plugin on a release slot (REQ-1473: provisa.core.commerce is the one seam it binds
+# to, and every hook there no-ops when the import fails). A release slot runs its image's own code
+# and no overlay, so the plugin is a host tree of its own, mounted at /app/provisa_commercial by an
+# extension compose the launcher reads (scripts/provisa: extensions/*/docker-compose.*.yml). Copied
+# into the containers, as it was, it was gone at the next recreate: 519 stopped at verify_commerce
+# after release_site_env's. A later source deploy's overlay mounts its own tree at the same target
+# and wins it: compose merges a service's volumes by target, the later file's kept, and overlay/
+# sorts after commercial/.
+PLUGIN_HOST_DIR="/root/.provisa/commercial"
+PLUGIN_EXT="/root/.provisa/extensions/commercial/docker-compose.commercial.yml"
+
+# One digest of the checkout's plugin tree, compiled files aside: the node records it beside the
+# tree it unpacked (push_plugin_mount).
+plugin_tree_digest() {
+  python3 - "$COMMERCIAL_DIR/provisa_commercial" <<'PY'
+import hashlib
+import os
+import sys
+
+root = sys.argv[1]
+paths = []
+for here, dirs, files in os.walk(root):
+    dirs[:] = [d for d in dirs if d != "__pycache__"]
+    paths += [os.path.join(here, f) for f in files if not f.endswith(".pyc")]
+digest = hashlib.sha256()
+for path in sorted(paths):
+    digest.update(os.path.relpath(path, root).encode() + b"\0")
+    with open(path, "rb") as fh:
+        digest.update(fh.read())
+    digest.update(b"\0")
+print(digest.hexdigest())
+PY
+}
+
+# Writes $STAGE/docker-compose.commercial.yml: the plugin's mount on each service this node runs
+# (node_containers, compose-<service>-1), the ones the plugin was copied into. A service the node's
+# compose lacks is never named: an extension that names one stops the stack.
+render_plugin_mount() {
+  local c
+  {
+    echo "# Installed by scripts/deploy-cloud.sh: the private plugin, on the host disk, so that a"
+    echo "# container recreate does not drop it."
+    echo "services:"
+    for c in $(node_containers); do
+      c="${c#compose-}"
+      printf '  %s:\n    volumes:\n      - %s/provisa_commercial:/app/provisa_commercial\n' \
+        "${c%-1}" "$PLUGIN_HOST_DIR"
+    done
+  } > "$STAGE/docker-compose.commercial.yml"
+}
+
+# The checkout's plugin tree and its mount on $NODE, each replaced whole when it is not what the
+# node has; PLUGIN_MOUNT_CHANGED says whether it was, for the caller to recreate the stack that
+# mounts it. Nothing for a checkout without the plugin: preflight_plugin has refused that on a node
+# that runs one.
+# shellcheck disable=SC2034  # read by the scripts that source this library
+PLUGIN_MOUNT_CHANGED=""
+push_plugin_mount() {
+  PLUGIN_MOUNT_CHANGED=""
+  if [ ! -f "$COMMERCIAL_DIR/deploy-plugin.sh" ]; then
     echo "== no private plugins at $COMMERCIAL_DIR; the node deploys without them"
     return 0
   fi
-  # shellcheck source=/dev/null
-  . "$hook"
-  # The hook reads the plugin's tree under $REPO: the checkout COMMERCIAL_DIR is in.
-  REPO="${COMMERCIAL_DIR%/.claude/commercial}" CONTAINERS="$(node_containers)" push_commercial
+  render_plugin_mount
+  local digest have
+  digest="$(plugin_tree_digest)"
+  # A node without the mount is the case this installs: a missing file is a probe result, not an
+  # abort.
+  have="$(ssh_node "sudo cat $PLUGIN_HOST_DIR/.digest $PLUGIN_EXT 2>/dev/null" | tr -d '\r')" || have=""
+  if [ "$have" = "$(printf '%s\n' "$digest"; cat "$STAGE/docker-compose.commercial.yml")" ]; then
+    echo "== private plugin: mounted on $NODE, up to date"
+    return 0
+  fi
+  tar czf "$STAGE/commercial-mount.tgz" -C "$COMMERCIAL_DIR" \
+    --exclude='__pycache__' --exclude='*.pyc' provisa_commercial
+  echo "== private plugin: mounting provisa_commercial from $PLUGIN_HOST_DIR on $NODE ($(du -h "$STAGE/commercial-mount.tgz" | cut -f1))"
+  scp_node "$STAGE/commercial-mount.tgz" /tmp/provisa-commercial-mount.tgz
+  scp_node "$STAGE/docker-compose.commercial.yml" /tmp/docker-compose.commercial.yml
+  # Unpacked beside the live tree and moved over it, so a module the plugin deleted is gone.
+  ssh_node "set -e; sudo rm -rf $PLUGIN_HOST_DIR.next; sudo mkdir -p $PLUGIN_HOST_DIR.next; \
+    sudo tar xzf /tmp/provisa-commercial-mount.tgz -C $PLUGIN_HOST_DIR.next; \
+    echo $digest | sudo tee $PLUGIN_HOST_DIR.next/.digest >/dev/null; \
+    sudo rm -rf $PLUGIN_HOST_DIR; sudo mv $PLUGIN_HOST_DIR.next $PLUGIN_HOST_DIR; \
+    sudo mkdir -p $(dirname "$PLUGIN_EXT"); sudo cp /tmp/docker-compose.commercial.yml $PLUGIN_EXT"
+  PLUGIN_MOUNT_CHANGED=1
+}
+
+# The mount proven rather than assumed, after the recreate that made it: a file written in the host
+# tree is read inside the API container.
+check_plugin_mount() {
+  [ -f "$COMMERCIAL_DIR/deploy-plugin.sh" ] || return 0
+  ssh_node "sudo touch $PLUGIN_HOST_DIR/provisa_commercial/.mount-probe \
+    && sudo docker exec $API_CONTAINER test -f /app/provisa_commercial/.mount-probe \
+    && sudo rm -f $PLUGIN_HOST_DIR/provisa_commercial/.mount-probe" \
+    || { echo "$API_CONTAINER on $NODE does not mount $PLUGIN_HOST_DIR/provisa_commercial at /app/provisa_commercial" >&2; exit 1; }
+  echo "== private plugin: $API_CONTAINER mounts it"
 }
 
 # Runs SQL against the control plane, the control-db service on the coordinator. A throwaway psql
@@ -859,12 +942,25 @@ close_private_site() {
   SITE_CONNECT=""
 }
 
+# Where a node's startup script records the sha256 of the script it ran, as its last line (main.tf
+# base_startup's startup_done): a boot whose metadata script has that sha skips the script.
+STARTUP_DONE="/var/lib/provisa-startup.sha256"
+
 # The node $1's own startup script run to its end: the run records the sha256 of the script it ran
 # as its last line (main.tf base_startup), compared on the node with the sha256 of the script its
 # metadata holds, so none of the script, which carries the deployment's secrets, leaves it. A run
-# that ended without recording is refused with its journal.
+# that ended without recording is refused with its journal. With $2 = stack (REQ-2421, a release's
+# new pair), a run that stopped exactly at the stack's start (startup_stopped_at_stack:
+# first-launch wrote the control-plane compose and provisa.service would not start) is the one end
+# the release goes on from: it pushes the checkout's compose to the coordinator, starts each stack
+# itself, and records each run once its stack is up (STARTUP_AT_STACK, record_startup_run). The 519
+# coordinator's AppImage named MinIO images no registry would serve anonymously (the fix is on
+# main), and its sandbox VM's stack, which reads the coordinator's control DB, failed with it.
+STARTUP_AT_STACK=""
+# Whether node $1's startup script stopped at the stack's start (wait_for_startup stack).
+startup_at_stack() { [[ " $STARTUP_AT_STACK " == *" $1 "* ]]; }
 wait_for_startup() {
-  local name="$1" i state unit started run
+  local name="$1" mode="${2:-}" i state unit started run
   echo "== wait: the startup script of $name"
   for i in $(seq 1 240); do
     # A failed poll (the VM still booting, an ssh hiccup) is asked again. The unit's start time is
@@ -872,7 +968,7 @@ wait_for_startup() {
     state="$(NODE="$name" REMOTE_ATTEMPTS=1 ssh_node "systemctl show -p ActiveState --value google-startup-scripts.service; \
       systemctl show -p ExecMainStartTimestampMonotonic --value google-startup-scripts.service; \
       want=\$(curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/attributes/startup-script | sha256sum | cut -d' ' -f1); \
-      if [ \"\$(sudo cat /var/lib/provisa-startup.sha256 2>/dev/null)\" = \"\$want\" ]; then echo complete; else echo running; fi" \
+      if [ \"\$(sudo cat $STARTUP_DONE 2>/dev/null)\" = \"\$want\" ]; then echo complete; else echo running; fi" \
       2>/dev/null | tr -d '\r' | tr '\n' ' ')" || state=""
     read -r unit started run _ <<<"$state"
     if [ "$run" = complete ]; then
@@ -880,6 +976,11 @@ wait_for_startup() {
       return 0
     fi
     if [ -n "$started" ] && [ "$started" != 0 ] && [ "$unit" != activating ]; then
+      if [ "$mode" = stack ] && startup_stopped_at_stack "$name"; then
+        echo "   $name: startup script stopped at the stack's start (provisa.service); the release pushes its compose and starts it"
+        STARTUP_AT_STACK="$STARTUP_AT_STACK $name"
+        return 0
+      fi
       echo "$name: its startup script ended ($unit) without recording its run; its journal:" >&2
       NODE="$name" ssh_node "sudo journalctl -u google-startup-scripts.service -b -n 60 --no-pager | sed '/BREAK-GLASS ACCOUNT/,+4d'" >&2 || true
       exit 1
@@ -887,6 +988,17 @@ wait_for_startup() {
     [ "$i" = 240 ] && { echo "$name: its startup script still ${unit:-unknown} after 3600s" >&2; exit 1; }
     sleep 15
   done
+}
+
+# Records on node $1 the run of its startup script as the script's own last line does: the sha256
+# of the script its metadata holds, in STARTUP_DONE. Only for a run that stopped at the stack's
+# start (wait_for_startup stack) once the release has started that stack and it is up: what the
+# script had left was that start and the wait for it. A later boot then skips the script, as after
+# any complete run, and does not rerun first-launch over the compose the release pushed.
+record_startup_run() {
+  NODE="$1" ssh_node "set -o pipefail; curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/attributes/startup-script \
+    | sha256sum | cut -d' ' -f1 | sudo tee $STARTUP_DONE >/dev/null"
+  echo "   $1: its startup script's run recorded"
 }
 
 # REQ-1330: the origin invite links are built from. It is not a per-node knob an operator sets — it
@@ -944,7 +1056,7 @@ engine_images() {
   printf '%s\n' "$IMAGE_REGISTRY/provisa-trino-engine:$1" "$IMAGE_REGISTRY/provisa-zaychik:$1"
 }
 
-# $1, when given, is the release to pin (deploy-cloud-release.sh passes the tag it installs);
+# $1, when given, is the release to pin (a release's configure step passes its tag);
 # without it the checkout's nearest tag is the release.
 push_engine_env() {
   echo "== engine image env"
@@ -1095,9 +1207,10 @@ verify_api() {
 # node: a hosted deployment whose seam is off mounts no /billing routes at all, so the signup page's
 # GET /billing/catalog has no route and "Get started" cannot create an organization. The seam is
 # silent by design, so the deploy is what has to speak. Asserted AFTER the restart, because
-# push_plugins is what lands the tree and the import is resolved once per process.
+# the import is resolved once per process.
 #
-# Only when the deploy carries the plugin (COMMERCIAL_DIR): push_plugins already treats its absence
+# Only when the deploy carries the plugin (COMMERCIAL_DIR): push_plugin_tree and push_plugin_mount
+# already treat its absence
 # as a deliberate no-billing deploy, and this verify holds to the same rule. Both deploys refuse it
 # on a node that runs the plugin (preflight_plugin).
 verify_commerce() {
@@ -1127,6 +1240,73 @@ verify_org_base() {
     exit 1
   fi
   echo "   VITE_ORG_BASE_DOMAIN=$have"
+}
+
+# REQ-1276, REQ-2135: what a node's startup (terraform/gcp-saas/main.tf base_startup) derives from
+# tls_domain and first-launch writes into provisa.env once, KEY=value a line: the org base domain
+# and the deployment's public address. Both are $SITE's: the base domain is its host without
+# `cloud.`, the public address $SITE itself (cloud.<tls_domain>).
+SITE_ENV_KEYS="VITE_ORG_BASE_DOMAIN PROVISA_PUBLIC_URL"
+site_env_want() {
+  local base
+  base="$(org_base_domain)" || exit 1
+  printf 'VITE_ORG_BASE_DOMAIN=%s\nPROVISA_PUBLIC_URL=%s\n' "$base" "$SITE"
+}
+
+# Every place on $NODE whose SITE_ENV_KEYS value is not site_env_want's, "<where> <KEY> <value>" a
+# line (<unset> for none): `env` for provisa.env, which must name each key, then each running
+# container whose environment names the key at all. The 519 slot was created with
+# tls_domain=cloud.provisa.dev (2026-12-19): its provisa.env and containers on both VMs carried
+# VITE_ORG_BASE_DOMAIN=cloud.provisa.dev and PROVISA_PUBLIC_URL=https://cloud.cloud.provisa.dev.
+site_env_drift() {
+  local want have keys key where value
+  want="$(site_env_want)" || exit 1
+  keys="$(tr ' ' '|' <<<"$SITE_ENV_KEYS")"
+  have="$(ssh_node "sudo sed -n -E 's/^($keys)=/env \\1 /p' $ENV_FILE; \
+for c in \$(sudo docker ps --format '{{.Names}}'); do \
+sudo docker inspect \$c --format '{{range .Config.Env}}{{println .}}{{end}}' | sed -n -E \"s/^($keys)=/\$c \\1 /p\"; done")" \
+    || { echo "cannot read $SITE_ENV_KEYS on $NODE" >&2; exit 1; }
+  have="$(tr -d '\r' <<<"$have")"
+  for key in $SITE_ENV_KEYS; do
+    grep -q "^env $key " <<<"$have" || echo "env $key <unset>"
+  done
+  while read -r where key value; do
+    [ -n "$where" ] || continue
+    [ "$key=$value" = "$(grep "^$key=" <<<"$want")" ] || echo "$where $key ${value:-<unset>}"
+  done <<<"$have"
+}
+
+# site_env_drift's places on $NODE brought to site_env_want: each provisa.env value that differs is
+# written (set_node_env), and the node is named in SITE_ENV_RESTART when any place differed, for
+# its stack to be recreated with them (systemctl restart provisa: compose recreates a container
+# whose environment changed). Values are printed: neither is a secret.
+SITE_ENV_RESTART=""
+push_site_env() {
+  echo "== site env on $NODE"
+  local drift where key value
+  drift="$(site_env_drift)" || exit 1
+  if [ -z "$drift" ]; then
+    echo "   $SITE_ENV_KEYS: up to date"
+    return 0
+  fi
+  while read -r where key value; do
+    echo "   $where: $key=$value, expected $(site_env_want | sed -n "s/^$key=//p")"
+    [ "$where" != env ] || set_node_env "$key" "$(site_env_want | sed -n "s/^$key=//p")"
+  done <<<"$drift"
+  SITE_ENV_RESTART="$SITE_ENV_RESTART $NODE"
+}
+
+# Refuses a node where any site_env_drift place remains, naming each.
+verify_site_env() {
+  echo "== site env verified on $NODE"
+  local drift
+  drift="$(site_env_drift)" || exit 1
+  if [ -n "$drift" ]; then
+    echo "$NODE still has $SITE_ENV_KEYS other than $SITE's:" >&2
+    sed 's/^/   /' <<<"$drift" >&2
+    exit 1
+  fi
+  echo "   $SITE_ENV_KEYS: $SITE's"
 }
 
 # The end-to-end signal for this topology: /health only proves the app started, and the app starts
@@ -1182,6 +1362,12 @@ wake_vm() {
         [ "$status" = SUSPENDED ] && verb=resume
         echo "== wake: $name $status; $verb"
         if ! err="$(remote_retry "$verb $name" gcloud compute instances "$verb" "$name" --zone "$ZONE" --project "$PROJECT" 2>&1 >/dev/null)"; then
+          # A refusal for quota (the project's IN_USE_ADDRESSES, when a release's slot and the
+          # active pair hold every address) is no race: nothing else can start the VM either.
+          if grep -qE "Quota '|QUOTA_EXCEEDED|IN_USE_ADDRESSES" <<<"$err"; then
+            echo "wake: $verb $name refused for quota: $(grep -E "Quota '|QUOTA_EXCEEDED|IN_USE_ADDRESSES" <<<"$err" | sed 's/^[ -]*//' | tr '\n' ' ')" >&2
+            exit 1
+          fi
           # The front door (or the UI server, for the sandbox VM) may have woken it first: a
           # refusal that found it moved on is that race, asked again; one that did not is the
           # deploy's failure.
@@ -1232,7 +1418,8 @@ hold_url() {
 }
 
 # One request to $1 a minute until release_awake, or until the deploy's own process is gone. Its
-# answer is not checked: a restart in progress refuses it, and the next minute's asks again.
+# answer is not checked: a restart in progress refuses it, and the next minute's asks again. It
+# replaces every hold before it. KEEPALIVE_PID lists each hold's process (hold_slot adds one).
 KEEPALIVE_PID=""
 hold_awake() {
   release_awake
@@ -1242,8 +1429,10 @@ hold_awake() {
   KEEPALIVE_PID=$!
 }
 
+# Every hold let go.
 release_awake() {
-  [ -z "$KEEPALIVE_PID" ] || kill "$KEEPALIVE_PID" 2>/dev/null
+  local pid
+  for pid in $KEEPALIVE_PID; do kill "$pid" 2>/dev/null || true; done
   KEEPALIVE_PID=""
 }
 
@@ -1259,4 +1448,36 @@ wake_and_hold() {
     url="$(hold_url "$vm")"
     wake_vm "$vm" "$url"
   done
+}
+
+# ── A release's new pair (REQ-2421) ─────────────────────────────────────────────────────────────
+# Until the cutover the front door sends the site to the old pair, so hold_url's requests never
+# reach the new one: its coordinator falls to the cost guard's rule for any other VM (stopped,
+# TERMINATED) and its sandbox VM suspends itself once its tier sees no use (stop_idle_sandbox_vm).
+# A resumed 519 release found both down and failed on ssh 255 (cloud-519-release-11, -13).
+
+# The release's coordinator $1 (VPC address $2) and its sandbox VM $3, if it has one, woken
+# (wake_vm: TERMINATED started, SUSPENDED resumed) and held with hold_slot, beside any hold already
+# running (the old coordinator's). The hold is what hold_url asks for, sent through the new pair.
+wake_slot_and_hold() {
+  local coordinator="$1" address="$2" sandbox="${3:-}" url
+  wake_vm "$coordinator"
+  [ -z "$sandbox" ] || wake_vm "$sandbox"
+  if [ -n "$sandbox" ]; then url="$SITE/public/demos/$(sandbox_demo)/status"; else url="$SITE/health"; fi
+  hold_slot "$coordinator" "$address" "$url"
+}
+
+# One request to $3 a minute, asked on the node $1 to its VPC address $2 under the site's name (as
+# open_private_site's tunnel asks it), until release_awake or the deploy's exit. Its answer is not
+# checked, as hold_awake's is not. The sandbox tier counts its status probe as use, and the UI server
+# resumes the tier's VM on a request that finds it down (provisa/sandbox_wake.py). Added to the
+# holds running, not in place of them.
+hold_slot() {
+  local parent=$$ node="$1" connect url="$3"
+  connect="$(site_host):443:$2:443"
+  ( while kill -0 "$parent" 2>/dev/null; do
+      NODE="$node" REMOTE_ATTEMPTS=1 ssh_node "curl -s -o /dev/null --max-time 20 --connect-to $connect $url" || true
+      sleep 60
+    done ) </dev/null >/dev/null 2>&1 &
+  KEEPALIVE_PID="${KEEPALIVE_PID:+$KEEPALIVE_PID }$!"
 }

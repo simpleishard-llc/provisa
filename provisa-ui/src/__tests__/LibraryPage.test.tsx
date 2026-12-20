@@ -297,6 +297,8 @@ describe("LibraryPage", () => {
           tag_id: "finance",
           object_type: "table",
           object_key: "table:7",
+          object_name: "sales.orders",
+          rls_rule: null,
           section_heading: null,
           heading_path: null,
           section_page: 4,
@@ -317,12 +319,97 @@ describe("LibraryPage", () => {
       "/admin/tags?tag=finance",
     );
     const onObject = screen.getByTestId("reflib-cite-assignment-finance-table:7");
-    expect(within(onObject).getByRole("link", { name: /7/ })).toHaveAttribute(
+    expect(within(onObject).getByRole("link", { name: /sales\.orders/ })).toHaveAttribute(
       "href",
       "/tables?table=7",
     );
     expect(onObject).toHaveTextContent("Page 4");
     expect(within(onObject).getByTestId("reflib-cite-drifted")).toBeInTheDocument();
+  });
+
+  it("names each cited object as a user queries it, never by its internal id", async () => {
+    const cite = {
+      tag_id: "pii",
+      section_heading: "Scope",
+      heading_path: null,
+      section_page: null,
+      state: "current",
+      needs_review: false,
+      text_sha256: "x",
+      cited_by: null,
+      cited_at: "2026-11-13T00:00:00",
+    };
+    api.fetchCitedBy.mockResolvedValue({
+      drifted: 0,
+      terms: [],
+      tags: [],
+      tag_assignments: [
+        {
+          ...cite,
+          object_type: "column",
+          object_key: "column:299:message",
+          object_name: "sales.orders.message",
+          rls_rule: null,
+        },
+        {
+          ...cite,
+          object_type: "section",
+          object_key: "section:12:heading:Retention",
+          object_name: "Records policy",
+          rls_rule: null,
+        },
+        {
+          ...cite,
+          object_type: "section",
+          object_key: "section:12:page:3",
+          object_name: "Records policy",
+          rls_rule: null,
+        },
+        {
+          ...cite,
+          object_type: "command_column",
+          object_key: "command_column:monthly_report:total",
+          object_name: "monthly_report.total",
+          rls_rule: null,
+        },
+        {
+          ...cite,
+          object_type: "rls_rule",
+          object_key: "rls_rule:41",
+          object_name: "orders",
+          rls_rule: { role_id: "eu_reader", table_id: "orders", rights: ["R"] },
+        },
+      ],
+    });
+    render(<LibraryPage />);
+    fireEvent.click(await screen.findByTestId("reflib-row-3"));
+    await screen.findByTestId("reflib-detail-3");
+    fireEvent.click(screen.getByTestId("reflib-tab-cited"));
+    const column = await screen.findByTestId("reflib-cite-assignment-pii-column:299:message");
+    const columnLink = within(column).getByRole("link", { name: /sales\.orders\.message/ });
+    expect(columnLink).not.toHaveTextContent("299");
+    expect(columnLink).toHaveAttribute("href", "/tables?table=299&section=columns&column=message");
+    const heading = screen.getByTestId("reflib-cite-assignment-pii-section:12:heading:Retention");
+    expect(
+      within(heading).getByRole("link", { name: /Records policy · Retention/ }),
+    ).toHaveAttribute("href", "/context/documents?document=12&tab=sections&at=h%3ARetention");
+    const page = screen.getByTestId("reflib-cite-assignment-pii-section:12:page:3");
+    expect(within(page).getByRole("link", { name: /Records policy · Page 3/ })).toHaveAttribute(
+      "href",
+      "/context/documents?document=12&tab=sections&at=p%3A3",
+    );
+    const output = screen.getByTestId(
+      "reflib-cite-assignment-pii-command_column:monthly_report:total",
+    );
+    expect(within(output).getByRole("link", { name: /monthly_report\.total/ })).toHaveAttribute(
+      "href",
+      "/commands?command=monthly_report&section=columns&column=total",
+    );
+    // A row rule by its table and its role, never its numeric id.
+    const rule = screen.getByTestId("reflib-cite-assignment-pii-rls_rule:41");
+    const ruleLink = within(rule).getByRole("link", { name: "Row rule · orders · Role eu_reader" });
+    expect(ruleLink).not.toHaveTextContent("41");
+    expect(ruleLink).toHaveAttribute("href", "/security/rls?rule=41");
   });
 
   it("says when nothing cites a document", async () => {
@@ -459,7 +546,7 @@ describe("LibraryPage", () => {
     expect(header).not.toBeNull();
     expect(filter.closest("[data-toolbar], .page-actions")).toBeNull();
     const add = screen.getByTestId("reflib-add");
-    expect(add).toHaveTextContent(/^\+ Document$/);
+    expect(add).toHaveTextContent(/^Document$/);
     expect(add.closest(".page-actions")?.parentElement).toBe(header);
   });
 
@@ -575,6 +662,35 @@ describe("LibraryPage", () => {
     fireEvent.click(await screen.findByTestId("reflib-confirm-confirm"));
     await waitFor(() => expect(api.removeLibraryDocument).toHaveBeenCalledWith(2));
     await waitFor(() => expect(screen.queryByTestId("reflib-row-2")).toBeNull());
+  });
+
+  // REQ-2277 (amended 2026-12-20): the status strip counts the kept and the proposed documents.
+  it("counts all documents, the kept and the proposed", async () => {
+    render(<LibraryPage />);
+    const strip = await screen.findByTestId("reflib-counts");
+    await waitFor(() =>
+      expect(within(strip).getByTestId("reflib-counts-total")).toHaveTextContent("All2"),
+    );
+    expect(within(strip).getByTestId("reflib-counts-kept")).toHaveTextContent("Kept1");
+    expect(within(strip).getByTestId("reflib-counts-proposed")).toHaveTextContent("Proposed1");
+  });
+
+  it("lists only the proposed documents once its chip is clicked, and all again on All", async () => {
+    render(<LibraryPage />);
+    await screen.findByTestId("reflib-row-3");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Proposed/ }));
+    await waitFor(() => expect(screen.queryByTestId("reflib-row-3")).toBeNull());
+    expect(screen.getByTestId("reflib-row-2")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: /All/ }));
+    expect(await screen.findByTestId("reflib-row-3")).toBeInTheDocument();
+  });
+
+  it("opens narrowed to the status a link names, and opens no document it hides", async () => {
+    render(<LibraryPage />, { initialEntries: ["/context/documents?status=kept&document=2"] });
+    await screen.findByTestId("reflib-row-3");
+    expect(screen.queryByTestId("reflib-row-2")).toBeNull();
+    expect(screen.getByRole("checkbox", { name: /Kept/ })).toBeChecked();
+    expect(screen.queryByTestId("reflib-detail-2")).toBeNull();
   });
 
   it("offers eCFR's XML as a file it reads, as it reads an eCFR URL", async () => {

@@ -35,6 +35,13 @@ const SHORTCUTS = {
     label: submitKeyLabel,
     ariaKeys: (mac: boolean) => (mac ? "Meta+Enter" : "Control+Enter"),
   },
+  /** REQ-2277 rule 11: collapse a list's detail panel to its edge bar, and pin it back. */
+  panel: {
+    hotkey: "mod+\\",
+    keymapKey: "Mod-\\",
+    label: (mac: boolean) => (mac ? "\u2318\\" : "Ctrl+\\"),
+    ariaKeys: (mac: boolean) => (mac ? "Meta+\\" : "Control+\\"),
+  },
 } satisfies Record<string, Shortcut>;
 
 export type ShortcutId = keyof typeof SHORTCUTS;

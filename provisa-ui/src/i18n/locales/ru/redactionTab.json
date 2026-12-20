@@ -18,7 +18,7 @@
     "kindReference": "Ссылка",
     "patternPlaceholder": "Регулярное выражение, например \\bEMP-\\d{6}\\b",
     "referencePlaceholder": "${secret:NAME} или ${env:NAME}",
-    "add": "Добавить правило",
+    "add": "Правило",
     "remove": "Удалить правило",
     "saved": "Сохранено. Правила действуют с этого момента."
   }

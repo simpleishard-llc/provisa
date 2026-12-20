@@ -11,7 +11,7 @@
     "enabledAria": "Comprobar {{kind}}",
     "sensitive": "Sensible",
     "noMask": "Ninguna",
-    "addKind": "+ Tipo",
+    "addKind": "Tipo",
     "closeForm": "Cerrar",
     "createTitle": "Nuevo tipo",
     "editAria": "Editar {{kind}}",

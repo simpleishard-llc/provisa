@@ -1,0 +1,22 @@
+{
+  "commandPalette": {
+    "placeholder": "ページやオブジェクトに移動、またはコマンドを実行",
+    "pages": "ページ",
+    "commands": "このページのコマンド",
+    "objects": "オブジェクト",
+    "searching": "名前を検索中…",
+    "failed": "名前の検索に失敗しました: {{message}}",
+    "nothing": "一致するものはありません。名前の一部を入力してください。",
+    "kind": {
+      "source": "ソース",
+      "table": "テーブル",
+      "view": "ビュー",
+      "term": "用語",
+      "metric": "メトリクス",
+      "product": "データプロダクト",
+      "document": "ドキュメント",
+      "role": "ロール",
+      "tag": "タグ"
+    }
+  }
+}

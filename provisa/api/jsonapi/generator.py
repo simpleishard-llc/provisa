@@ -884,7 +884,7 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
             (
                 gql
                 for gql, meta in path_map.items()
-                if meta["domain_id"] == domain_id and meta["table_name"] == table_name
+                if meta["domain_id"] == domain_id and meta["path_name"] == table_name
             ),
             None,
         )

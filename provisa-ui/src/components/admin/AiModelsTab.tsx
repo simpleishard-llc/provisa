@@ -27,7 +27,7 @@ import {
   TextInput,
 } from "@mantine/core";
 import { Autocomplete, Select } from "../Select";
-import { Plus, Trash2, TriangleAlert } from "lucide-react";
+import { Trash2, TriangleAlert } from "lucide-react";
 import {
   fetchAiModels,
   fetchModelLimits,
@@ -45,7 +45,8 @@ import {
 } from "../../api/aiModels";
 import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";
 import { ListTable, ListRow } from "../list/ListTable";
-import { FieldGroup, FormField, FormFooter, FormLayout } from "../form/FormLayout";
+import { FieldGroup, FormChecks, FormField, FormFooter, FormLayout } from "../form/FormLayout";
+import { CreateButton } from "../CreateButton";
 
 // REQ-464, REQ-419, REQ-500, REQ-370, REQ-1790: configure per-operation AI model assignments, the
 // embedding-model registry, custom AI endpoints (openai/anthropic style), and the NL rate limit.
@@ -57,6 +58,7 @@ const ROLE_KEYS: (keyof AiModelAssignments)[] = [
   "table_selection",
   "mcp_chat",
   "glossary_term_finding",
+  "library_pdf_structure",
 ];
 
 const PROVIDER_OPTIONS = [
@@ -337,6 +339,7 @@ export function AiModelsTab() {
         vector_models: s.vector_models,
         ai_endpoints: s.ai_endpoints,
         nl: s.nl,
+        library: s.library,
         ...(Object.keys(model_limits).length ? { model_limits } : {}),
         ...(Object.keys(api_keys).length ? { api_keys } : {}),
       });
@@ -620,6 +623,28 @@ export function AiModelsTab() {
                       {limitErrors[key] ?? t("aiModelsTab.limitsDefaultNote")}
                     </Text>
                   )}
+                  {k === "library_pdf_structure" && (
+                    // REQ-2389: the org setting that lets this model read unstructured PDFs.
+                    <FormChecks>
+                      <FormField
+                        size="long"
+                        docs="architecture/#reading-an-unstructured-pdf"
+                        help={t("aiModelsTab.libraryPdfStructureHint")}
+                      >
+                        <Checkbox
+                          label={t("aiModelsTab.libraryPdfStructureLabel")}
+                          data-testid="ai-models-library-pdf-structure"
+                          checked={s.library.pdf_structure_by_model}
+                          onChange={(e) =>
+                            setS({
+                              ...s,
+                              library: { pdf_structure_by_model: e.currentTarget.checked },
+                            })
+                          }
+                        />
+                      </FormField>
+                    </FormChecks>
+                  )}
                 </FormLayout>
               </Stack>
             );
@@ -722,7 +747,9 @@ export function AiModelsTab() {
                     allowDecimal={false}
                     allowNegative={false}
                     thousandSeparator={separator}
-                    onChange={(val) => setVector(i, { batch_texts: val === "" ? null : Number(val) })}
+                    onChange={(val) =>
+                      setVector(i, { batch_texts: val === "" ? null : Number(val) })
+                    }
                   />
                 </Table.Td>
                 <Table.Td>
@@ -734,7 +761,9 @@ export function AiModelsTab() {
                     allowDecimal={false}
                     allowNegative={false}
                     thousandSeparator={separator}
-                    onChange={(val) => setVector(i, { batch_tokens: val === "" ? null : Number(val) })}
+                    onChange={(val) =>
+                      setVector(i, { batch_tokens: val === "" ? null : Number(val) })
+                    }
                   />
                 </Table.Td>
                 <Table.Td>
@@ -770,14 +799,12 @@ export function AiModelsTab() {
           </Table.Tbody>
         </ListTable>
         <Group>
-          <Button
+          <CreateButton
+            label={t("aiModelsTab.addVectorModel")}
             variant="light"
-            leftSection={<Plus size={14} />}
             onClick={addVector}
             data-testid="ai-models-add-vector"
-          >
-            {t("aiModelsTab.addVectorModel")}
-          </Button>
+          />
         </Group>
       </Panel>
 
@@ -860,14 +887,12 @@ export function AiModelsTab() {
           </Table.Tbody>
         </ListTable>
         <Group>
-          <Button
+          <CreateButton
+            label={t("aiModelsTab.addEndpoint")}
             variant="light"
-            leftSection={<Plus size={14} />}
             onClick={addEndpoint}
             data-testid="ai-models-add-endpoint"
-          >
-            {t("aiModelsTab.addEndpoint")}
-          </Button>
+          />
         </Group>
       </Panel>
 

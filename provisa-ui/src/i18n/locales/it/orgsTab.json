@@ -2,7 +2,7 @@
   "orgsTab": {
     "orgsHeading": "Organizzazioni",
     "orgsFilterPlaceholder": "Filtra per ID o nome…",
-    "addOrg": "+ Org",
+    "addOrg": "Org",
     "orgIdLabel": "ID (slug)",
     "orgIdPlaceholder": "my-org",
     "orgNameLabel": "Nome",
@@ -27,7 +27,7 @@
     "inviteRoleLabel": "Ruolo concesso alla registrazione",
     "inviteRoleDescription": "org_admin cede l'organizzazione alla persona invitata; gli altri ruoli la ammettono come membro ordinario.",
     "colRole": "Ruolo",
-    "addInvite": "+ Link di invito",
+    "addInvite": "Link di invito",
     "orgSelectLabel": "Organizzazione",
     "orgSelectPlaceholder": "Seleziona org…",
     "generateInvite": "Genera link di invito",

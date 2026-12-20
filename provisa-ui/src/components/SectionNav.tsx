@@ -15,7 +15,7 @@
 // the person widens or narrows it, which is kept per section.
 
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { ActionIcon } from "@mantine/core";
 import { ChevronsLeft, ChevronsRight } from "lucide-react";
@@ -28,6 +28,12 @@ import { RegionReadableGate } from "./admin/RegionReadableGate";
 import { SandboxReadableGate } from "./admin/SandboxReadableGate";
 import { readCollapsibleStates, writeCollapsibleState } from "./collapsible/collapsibleState";
 import { useRegionChoices } from "../hooks/useRegionQueries";
+import { isDemoSandbox } from "../api/demoSandbox";
+import {
+  isDemonstrated,
+  meetsRequirement,
+  type CapabilityRequirement,
+} from "../lib/capabilities";
 import { NAV_GROUPS, activeGroupId, type DropdownItem, type NavGroup } from "./navGroups";
 
 /** The kept states' group the sections' lists are under: whether each is at its full width. */
@@ -67,6 +73,37 @@ function EntryGate({ item, children }: { item: DropdownItem; children: ReactNode
   );
 }
 
+/**
+ * REQ-1559: whether the entry's gate (EntryGate) draws it for this reader, so a divider stands only
+ * between runs that each show an entry. It answers as each gate does: CapabilityGate draws nothing
+ * while the rights load, and draws a held or demonstrated right; RegionReadableGate draws nothing
+ * while the regions load; SandboxReadableGate draws everything in a demo sandbox.
+ */
+function useEntryShown(): (item: DropdownItem) => boolean {
+  const { loading, capabilities, demonstrated, activeOrgId } = useAuth();
+  const regionChoices = useRegionChoices();
+  const capabilityGate = (req: CapabilityRequirement) =>
+    !loading &&
+    (meetsRequirement(capabilities, req) ||
+      (req.capability !== null && isDemonstrated(demonstrated, req)));
+  return (item) => {
+    if (item.comingSoon) return true;
+    if (item.regionsCapability) {
+      if (regionChoices.loading) return false;
+      const hasRegions = regionChoices.regions.length > 0;
+      if (hasRegions && (isDemoSandbox(activeOrgId) || meetsRequirement(capabilities, item))) {
+        return true;
+      }
+      return capabilityGate(hasRegions ? { capability: item.regionsCapability } : item);
+    }
+    if (item.sandboxReadable && item.capability !== null) {
+      if (isDemoSandbox(activeOrgId)) return true;
+      return capabilityGate({ capability: item.capability, andCapability: item.andCapability });
+    }
+    return capabilityGate(item);
+  };
+}
+
 function Entry({ item, narrow }: { item: DropdownItem; narrow: boolean }) {
   const { t } = useTranslation();
   const name = t(item.labelKey);
@@ -96,12 +133,13 @@ function Entry({ item, narrow }: { item: DropdownItem; narrow: boolean }) {
   );
 }
 
-/** The entries in their order, those next to each other in one cluster together. */
+/** The entries in their order, those next to each other in one cluster together; a divider
+ *  (REQ-1559) starts a new run too. */
 function clusters(items: DropdownItem[]): { cluster?: string; items: DropdownItem[] }[] {
   const out: { cluster?: string; items: DropdownItem[] }[] = [];
   for (const item of items) {
     const last = out.at(-1);
-    if (last && last.cluster === item.cluster) last.items.push(item);
+    if (last && !item.divider && last.cluster === item.cluster) last.items.push(item);
     else out.push({ cluster: item.cluster, items: [item] });
   }
   return out;
@@ -112,6 +150,7 @@ function SectionList({ group }: { group: NavGroup }) {
   const { billing } = useAuth();
   // REQ-1922: a connected region exists only where the platform declares regions.
   const regionsDeclared = useRegionChoices().connected !== null;
+  const shown = useEntryShown();
   const [full, setFull] = useState(
     () => readCollapsibleStates()[SECTION_LISTS]?.[group.id] ?? group.list === "full",
   );
@@ -125,6 +164,7 @@ function SectionList({ group }: { group: NavGroup }) {
       !(item.installedOnly && billing) &&
       !(item.regionsOnly && !regionsDeclared),
   );
+  const runs = clusters(items).filter((run) => run.items.some(shown));
   const widthLabel = t(full ? "navBar.listNarrow" : "navBar.listWiden");
   const WidthIcon = full ? ChevronsLeft : ChevronsRight;
 
@@ -137,22 +177,27 @@ function SectionList({ group }: { group: NavGroup }) {
       aria-label={t(group.labelKey)}
     >
       <div className="section-nav__pages">
-        {clusters(items).map(({ cluster, items: entries }) => (
-          <div
-            key={entries[0].to}
-            className="section-nav__cluster"
-            role={cluster ? "group" : undefined}
-            aria-label={cluster ? t(cluster) : undefined}
-          >
-            {cluster && full && (
-              <span className="section-nav__heading" aria-hidden>
-                {t(cluster)}
-              </span>
-            )}
-            {entries.map((item) => (
-              <Entry key={item.to} item={item} narrow={!full} />
-            ))}
-          </div>
+        {/* REQ-1559: a run with no entry the reader sees is left out, so no divider leads, ends
+            or doubles. */}
+        {runs.map(({ cluster, items: entries }, i) => (
+          <Fragment key={entries[0].to}>
+            {/* Between two runs of pages, in both widths (REQ-1559, REQ-2277). */}
+            {i > 0 && <hr className="section-nav__divider" />}
+            <div
+              className="section-nav__cluster"
+              role={cluster ? "group" : undefined}
+              aria-label={cluster ? t(cluster) : undefined}
+            >
+              {cluster && full && (
+                <span className="section-nav__heading" aria-hidden>
+                  {t(cluster)}
+                </span>
+              )}
+              {entries.map((item) => (
+                <Entry key={item.to} item={item} narrow={!full} />
+              ))}
+            </div>
+          </Fragment>
         ))}
       </div>
       <div className="section-nav__foot">

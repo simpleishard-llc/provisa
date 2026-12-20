@@ -476,7 +476,7 @@ def test_each_organisations_api_documents_list_its_own_tables():
     def _organisation(table: str) -> _State:
         state = _State()
         schema = build_schema(f"type Query {{ {table}: [Row] }} type Row {{ id: Int }}")
-        path_map = {table: {"domain_id": "sales", "table_name": table}}
+        path_map = {table: {"domain_id": "sales", "table_name": table, "path_name": table}}
         # The role's compilation context, as every built surface has (the JSON:API document
         # reads each table's id columns from it, REQ-1929).
         context = SimpleNamespace(

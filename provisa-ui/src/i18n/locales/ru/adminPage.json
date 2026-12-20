@@ -150,7 +150,7 @@
         "minted_pgwire": "PostgreSQL wire для выпущенных токенов",
         "minted_flight": "Arrow Flight для выпущенных токенов"
       },
-      "addRow": "Добавить строку",
+      "addRow": "Строка",
       "removeRow": "Удалить строку"
     },
     "transportHelp": {
@@ -213,6 +213,7 @@
     "domainAliasPlaceholder": "псевдоним gql (необязательно)",
     "domainAliasPlaceholderDefault": "псевдоним (по умолчанию: {{alias}})",
     "addDomain": "Добавить домен",
+    "addDomainLabel": "Домен",
     "domainAdded": "Добавлен «{{id}}»",
     "domainDeleted": "Удалён «{{id}}»",
     "policyApplied": "Политика доменов применена.",

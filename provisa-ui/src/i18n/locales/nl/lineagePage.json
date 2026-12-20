@@ -2,6 +2,7 @@
   "lineagePage": {
     "title": "Gegevensherkomst",
     "intro": "Plak hieronder een query en Provisa herleidt elke resultaatkolom via de transformaties en opdrachtaanroepen tot de oorspronkelijke bronkolommen, zodat zichtbaar is wat een kolom voedt voordat een view of opdracht wordt gepubliceerd. Of kies <b>Volledige lineage</b> om de herkomst over alle geregistreerde views en datasets te zien.",
+    "introTitle": "Zo werkt gegevensherkomst",
     "queryLabel": "Te analyseren query",
     "queryHelp": "Elke SELECT die geregistreerde tabellen, views of opdrachten leest. Hij wordt geanalyseerd en nooit uitgevoerd, dus er wordt geen data gelezen.",
     "copy": "Query kopiëren",

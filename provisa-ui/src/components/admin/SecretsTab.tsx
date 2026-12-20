@@ -26,7 +26,7 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
-import { Copy, KeyRound, X } from "lucide-react";
+import { Copy, KeyRound } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { PlatformRequired } from "./PlatformRequired";
 import { isForbidden } from "./isForbidden";
@@ -63,6 +63,7 @@ import { FilterInput } from "./FilterInput";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
 import { notifySuccess } from "../../lib/notifySuccess";
+import { CreateButton } from "../CreateButton";
 
 /**
  * REQ-1557, REQ-1558: the org's secrets — NAMES GO IN, VALUES NEVER COME BACK OUT.
@@ -353,14 +354,13 @@ function SecretsVault({ vault, title, header }: VaultProps) {
       <PageActions>
         {state !== null && state.provider.writable && (
           <PageCommand description={t("pageCommands.addSecret")} docs="secrets/#reference-syntax">
-            <Button
-              variant={form === "create" ? "outline" : "filled"}
+            <CreateButton
+              label={t("secretsTab.add")}
+              open={form === "create"}
+              closeLabel={t("secretsTab.closeForm")}
               data-testid="secrets-add"
-              aria-label={form === "create" ? t("secretsTab.closeForm") : undefined}
               onClick={() => (form === "create" ? closeForm() : openForm(null))}
-            >
-              {form === "create" ? <X size={14} /> : t("secretsTab.add")}
-            </Button>
+            />
           </PageCommand>
         )}
       </PageActions>

@@ -150,7 +150,7 @@
         "minted_pgwire": "PostgreSQL wire לאסימונים שהונפקו",
         "minted_flight": "Arrow Flight לאסימונים שהונפקו"
       },
-      "addRow": "הוספת שורה",
+      "addRow": "שורה",
       "removeRow": "הסרת שורה"
     },
     "transportHelp": {
@@ -213,6 +213,7 @@
     "domainAliasPlaceholder": "כינוי gql (אופציונלי)",
     "domainAliasPlaceholderDefault": "כינוי (ברירת מחדל: {{alias}})",
     "addDomain": "הוספת דומיין",
+    "addDomainLabel": "דומיין",
     "domainAdded": "\"{{id}}\" נוסף",
     "domainDeleted": "\"{{id}}\" נמחק",
     "policyApplied": "מדיניות הדומיינים הוחלה.",

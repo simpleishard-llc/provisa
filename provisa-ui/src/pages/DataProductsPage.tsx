@@ -13,9 +13,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useScreenInputs } from "../mcp/screenState";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Checkbox, Group, Table, Text } from "@mantine/core";
+import { Alert, Checkbox, Group, Table, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { Plus, Package } from "lucide-react";
+import { Package } from "lucide-react";
 import { useDomains, useTables, useRoles, useRelationships } from "../hooks/useAdminQueries";
 import { useOwnerField } from "../hooks/useOwnerField";
 import {
@@ -75,6 +75,9 @@ import { PageLoading } from "../components/PageLoading";
 import { SplitPane } from "../components/list/SplitPane";
 import { useListSelection } from "../components/list/listSelection";
 import { ListBulkBar } from "../components/list/ListBulkBar";
+import { CountStrip } from "../components/list/CountStrip";
+import { statusNarrowing, useStatusFilter } from "../components/list/statusFilter";
+import { LIFECYCLE_STATUSES, STATUS_COLOUR } from "../types/lifecycle";
 import type { SharingProduct } from "./data-products/tabs/RelatedTab";
 import { getStored, removeStored, setStored } from "../lib/browserStorage";
 import { useAuth } from "../context/AuthContext";
@@ -82,6 +85,7 @@ import { profileDialogInputs } from "./tables/useProfileRunsParam";
 import { heldRoles } from "../lib/roles";
 import { PageActions } from "../components/PageActions";
 import { PageCommand } from "../components/PageCommand";
+import { CreateButton } from "../components/CreateButton";
 
 // Exported for the tour, which clears it so the page mounts collapsed and its click on the first
 // row deterministically EXPANDS rather than toggling whatever a prior visit left open.
@@ -93,6 +97,8 @@ const TO_REVIEW_STORAGE_KEY = "provisa.data_products.toReview";
 // detail panel; Edit/Delete live inside it and edit swaps the panel for the inline form.
 /** REQ-2219 (amended 2026-11-24): a product's owners as its Owner field names them, people and
  * roles as entered: what the list shows, sorts, groups and searches by. */
+const productStatusOf = (p: DataProduct) => p.status;
+
 const ownerNames = (p: DataProduct) => p.namedOwners.map((o) => o.principal);
 
 export function DataProductsPage() {
@@ -277,6 +283,13 @@ export function DataProductsPage() {
       checkedProductDomains,
     ],
   );
+  // REQ-2277 (amended 2026-12-20): the count strip's status chip narrows the list, named in the URL.
+  const [productStatus, setProductStatus] = useStatusFilter();
+  const statusNarrowed = useMemo(
+    () =>
+      statusNarrowing<DataProduct>(t, productStatus, productStatusOf, () => setProductStatus("")),
+    [t, productStatus, setProductStatus],
+  );
   const detail = useRememberedDetail(
     "products",
     detailListOf(
@@ -284,7 +297,7 @@ export function DataProductsPage() {
       products.data === null ? null : dataProducts,
       (p) => p.id,
       (p) => p.name,
-      productNarrowings,
+      [...productNarrowings, statusNarrowed],
     ),
   );
   const expanded = detail.id;
@@ -548,9 +561,14 @@ export function DataProductsPage() {
   );
 
   // REQ-1940: sort and group are the shared list mechanism.
-  const filteredProducts = useMemo(
+  // The products the count strip counts: every narrowing but its own status chip.
+  const countedProducts = useMemo(
     () => shownBy(dataProducts, productNarrowings),
     [dataProducts, productNarrowings],
+  );
+  const filteredProducts = useMemo(
+    () => shownBy(countedProducts, [statusNarrowed]),
+    [countedProducts, statusNarrowed],
   );
   const productColumns = useMemo<ListColumn<DataProduct>[]>(
     () => [
@@ -679,13 +697,11 @@ export function DataProductsPage() {
           {/* Hidden while its form is open: the form ends with Save and Cancel. */}
           {canEdit && !creating && (
             <PageCommand description={t("pageCommands.addDataProduct")} docs="data-products/">
-              <Button
-                leftSection={<Plus size={13} />}
+              <CreateButton
+                label={t("dataProductsTab.newDataProduct")}
                 onClick={openCreate}
                 data-testid="data-products-new-button"
-              >
-                {t("dataProductsTab.newDataProduct")}
-              </Button>
+              />
             </PageCommand>
           )}
           <PageCommand description={t("pageCommands.productMap")} docs="data-products/">
@@ -758,6 +774,20 @@ export function DataProductsPage() {
             }}
             list={
               <>
+                <CountStrip
+                  items={countedProducts}
+                  status={{
+                    of: productStatusOf,
+                    values: LIFECYCLE_STATUSES.map((st) => ({
+                      value: st,
+                      label: t(`dataProductsTab.status_${st}`),
+                      color: STATUS_COLOUR[st],
+                    })),
+                    active: productStatus,
+                    onSelect: setProductStatus,
+                  }}
+                  testId="data-products-counts"
+                />
                 {/* REQ-1327: the bulk bar and the row checkboxes are for a holder of data_product_rw. */}
                 {canEdit && (
                   <ListBulkBar

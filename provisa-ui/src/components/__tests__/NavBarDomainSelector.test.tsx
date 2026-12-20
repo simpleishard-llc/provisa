@@ -11,17 +11,20 @@
 // The navbar's domain selector is on every page the selection narrows, the SPARQL page among them
 // (its vocabulary is narrowed by it, as the Cypher page's labels are).
 
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "../../test-utils/render";
 import { NavBar } from "../NavBar";
 
 // REQ-2277: unordered, business and internal domains mixed, as /data/domains answers them.
+// REQ-2281 (amended 2026-12-20, THE ENTITIES DOMAIN IS FOR VERIFYING): the server lists entities
+// only for a role holding rights in it; `served.domains` is what it answered.
 const DOMAINS = ["ops", "pet-store", "meta", "hr", "entities", "ontology", "finance"];
+const served = vi.hoisted(() => ({ domains: [] as string[] }));
 vi.mock("../../context/DomainFilterContext", () => ({
   useDomainFilter: () => ({
-    domains: DOMAINS,
+    domains: served.domains,
     checkedDomains: new Set(["hr", "ops"]),
     toggleDomain: () => {},
     domainsEnabled: true,
@@ -75,6 +78,10 @@ vi.mock("../../tour/useTour", () => ({
 }));
 
 describe("the navbar's domain selector", () => {
+  beforeEach(() => {
+    served.domains = DOMAINS;
+  });
+
   it.each(["/graph", "/sparql"])("is offered on %s", (path) => {
     renderWithProviders(<NavBar />, { initialEntries: [path] });
     expect(screen.getByTestId("navbar-domain-trigger")).toBeInTheDocument();
@@ -116,6 +123,9 @@ describe("the navbar's domain selector", () => {
 
   // REQ-2277 (amended 2026-11-27): business domains first, alphabetically, then a divider and a
   // System label over the internal domains; the count on the trigger is every domain.
+  // REQ-2281 (amended 2026-12-20, ENTITIES IS A DOMAIN YOU CAN VIEW, superseding REQ-2277's
+  // ENTITIES IS NEVER A SELECTION): Entities is listed under System, unchecked, and the count counts
+  // exactly the domains listed.
   it("lists the business domains alphabetically, then the system domains under a System label", async () => {
     renderWithProviders(<NavBar />, { initialEntries: ["/graph"] });
     const trigger = screen.getByTestId("navbar-domain-trigger");
@@ -149,6 +159,18 @@ describe("the navbar's domain selector", () => {
     expect(trigger).toHaveTextContent("Domains (2/7)");
   });
 
+  // REQ-2281 (amended 2026-12-20, THE ENTITIES DOMAIN IS FOR VERIFYING): a reader without rights in
+  // Entities never sees it listed or counted.
+  it("neither lists nor counts Entities for a reader the server does not list it for", async () => {
+    served.domains = DOMAINS.filter((d) => d !== "entities");
+    renderWithProviders(<NavBar />, { initialEntries: ["/tables"] });
+    const trigger = screen.getByTestId("navbar-domain-trigger");
+    expect(trigger).toHaveTextContent("Domains (2/6)");
+    await userEvent.click(trigger);
+    expect(await screen.findAllByTestId("navbar-domain-item-meta")).not.toHaveLength(0);
+    expect(screen.queryByTestId("navbar-domain-item-entities")).toBeNull();
+  });
+
   // REQ-2141 (amended 2026-12-08): no internal domain is part of the ontology, so a Context page's
   // picker offers none, and counts only what it offers; a Data page keeps the System group.
   // REQ-2277 (amended 2026-12-16): the Context pages that describe the business show no system
@@ -173,14 +195,16 @@ describe("the navbar's domain selector", () => {
     expect(screen.queryByTestId("navbar-domain-system-divider")).toBeNull();
   });
 
-  // REQ-2277 (amended 2026-12-16): the Entities page's data is the Entities domain's, so it keeps
-  // Entities, in the System group; the technical domains stay out (REQ-2141).
-  it("keeps Entities in the System group on the Entities page", async () => {
+  // REQ-2277 (amended 2026-12-16): the Entities page keeps the technical domains out (REQ-2141).
+  // REQ-2281 (amended 2026-12-20, ENTITIES IS A DOMAIN YOU CAN VIEW): Entities is listed there under
+  // System, and the count counts the four domains listed.
+  it("lists Entities alone under System on the Entities page", async () => {
     renderWithProviders(<NavBar />, { initialEntries: ["/context/entities"] });
     const trigger = screen.getByTestId("navbar-domain-trigger");
     expect(trigger).toHaveTextContent("Domains (1/4)");
     await userEvent.click(trigger);
-    expect(await screen.findByTestId("navbar-domain-system-label")).toBeInTheDocument();
+    expect(await screen.findAllByTestId("navbar-domain-item-hr")).not.toHaveLength(0);
+    expect(screen.getByTestId("navbar-domain-system-label")).toBeInTheDocument();
     expect(screen.getAllByTestId("navbar-domain-item-entities")).not.toHaveLength(0);
     for (const id of ["meta", "ontology", "ops"]) {
       expect(screen.queryByTestId(`navbar-domain-item-${id}`)).toBeNull();

@@ -196,7 +196,7 @@ test("a fresh install's admin UI sets up the bench API in the manifest's console
   // The source, and its two tables from its setup flow.
   await ui.click(page.getByRole("button", { name: "Data" }), "Click Data");
   await expect(page).toHaveURL(/\/sources/);
-  await ui.click(page.getByRole("button", { name: /\+ Source/i }), "Click + Source");
+  await ui.click(page.getByTestId("sources-add-toggle"), "Click + Source");
   await ui.pickOption(page.getByTestId("source-type-option-postgresql").first(), "Pick PostgreSQL");
   await ui.type(page.getByTestId("sources-id-input"), "tlc-pg", "Type the source id tlc-pg");
   const field = (label: RegExp) =>

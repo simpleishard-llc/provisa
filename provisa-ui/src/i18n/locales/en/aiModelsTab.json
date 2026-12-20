@@ -38,7 +38,7 @@
     "vectorConcurrentRequests": "Requests at a time",
     "vectorServiceLimit": "service limit",
     "vectorEnabled": "Enabled",
-    "addVectorModel": "Add vector model",
+    "addVectorModel": "Vector model",
     "removeVectorModel": "Remove",
     "endpointsHeading": "Custom AI Endpoints",
     "endpointsIntro": "Point a role assignment's vendor at a self-hosted or third-party gateway (e.g. OpenRouter, LiteLLM, an internal proxy) that isn't one of the named vendors above. Style selects which wire protocol the base URL speaks. Enter this endpoint's id as the vendor for any role assignment above.",
@@ -46,7 +46,7 @@
     "endpointStyle": "Style",
     "endpointBaseUrl": "Base URL",
     "endpointApiKeyEnv": "API key",
-    "addEndpoint": "Add endpoint",
+    "addEndpoint": "Endpoint",
     "removeEndpoint": "Remove",
     "jevHeading": "Jev (TypeSafe AI)",
     "jevIntro": "Optional. When set, Provisa scores ontology relationship-type proposals and discovered foreign-key relationships with Jev's calibrated-confidence decision API as well as the generating model's self-reported confidence. If unset here, the deployment's TYPESAFEAI_API_KEY env var is used when present. With neither, those features use the model's confidence alone.",
@@ -61,6 +61,9 @@
     "limitsDefaultNote": "Default: no published figure is known for this model.",
     "limitsResetKnown": "Use published limits",
     "limitsResetDefault": "Use default limits",
-    "limitsIncomplete": "Enter both limits for {{model}} as whole numbers above zero."
+    "limitsIncomplete": "Enter both limits for {{model}} as whole numbers above zero.",
+    "role_library_pdf_structure": "Read unstructured PDFs",
+    "libraryPdfStructureLabel": "Read the structure of unstructured PDFs with this model",
+    "libraryPdfStructureHint": "For a PDF with no bookmarks, no heading numbers and no clear headings, the model decides where its table of contents, index and headings are, and the rules read it by that. Off, or with no model set, the rules read it alone. Each file is sent once."
   }
 }
