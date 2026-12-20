@@ -81,6 +81,7 @@ const detailOf = (term: GlossaryTermSummary) =>
     tags: [],
     pending_on: [],
     curatable: false,
+    measured_by: [],
   }) as unknown as GlossaryTermDetail;
 
 beforeEach(() => {

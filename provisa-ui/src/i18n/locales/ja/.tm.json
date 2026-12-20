@@ -3537,6 +3537,7 @@
   "ja/glossaryTab.json::glossaryTab.lastAppliedTables": "Tables: {{tables}}",
   "ja/glossaryTab.json::glossaryTab.lastAppliedTo": "Last applied to",
   "ja/glossaryTab.json::glossaryTab.loses": "Loses: {{tags}}",
+  "ja/glossaryTab.json::glossaryTab.measuredByLabel": "Measured by",
   "ja/glossaryTab.json::glossaryTab.moveCarry": "Move and mark \"{{term}}\" {{tags}}",
   "ja/glossaryTab.json::glossaryTab.moveCarryUnnamed": "Move and mark their new terms {{tags}}",
   "ja/glossaryTab.json::glossaryTab.moveConfirm": "Move",

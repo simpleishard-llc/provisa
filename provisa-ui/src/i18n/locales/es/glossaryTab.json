@@ -12,6 +12,7 @@
     "definitionLabel": "Definición",
     "calculationMethodLabel": "Método de cálculo",
     "calculationMethodPlaceholder": "Cómo se calcula, en términos de negocio",
+    "measuredByLabel": "Medido por",
     "domainsLabel": "Dominios",
     "domainsHint": "Un concepto no tiene columnas de las que derivar sus dominios, así que nómbrelos aquí. Quien alcance cualquiera de ellos puede leer y mantener el término.",
     "rename": "Renombrar",
