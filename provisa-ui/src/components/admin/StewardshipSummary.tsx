@@ -42,6 +42,7 @@ import {
   listApprovableTerms,
   type StewardshipSummary as Summary,
   type TermRef,
+  type TermStatus,
 } from "../../api/glossary";
 import { EntityLink } from "../EntityLink";
 import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
@@ -49,6 +50,10 @@ import { ListRow } from "../list/ListTable";
 import { SortGroupTable } from "../list/SortGroupTable";
 import type { ListColumn } from "../list/useListSortGroup";
 import { useUrlFilter } from "../list/useUrlFilter";
+import { CountStrip } from "../list/CountStrip";
+import { useStatusFilter } from "../list/statusFilter";
+import { STATUS_COLOUR } from "../../types/lifecycle";
+import { TERM_STATUSES } from "./termListFilters";
 import { matchesQuery } from "../../lib/searchItems";
 import { FilterInput } from "./FilterInput";
 import { TermStatusBadge } from "./TermRoleBadge";
@@ -72,6 +77,7 @@ function TermList<T extends TermRef>({
   rows,
   columns,
   texts,
+  statusOf,
 }: {
   title: string;
   testId: string;
@@ -82,10 +88,17 @@ function TermList<T extends TermRef>({
   columns: { column: ListColumn<T>; cell: (row: T) => ReactNode }[];
   /** What the filter matches in a row besides the term's name. */
   texts: (row: T) => string[];
+  /** REQ-2277 (amended 2026-12-20): a row's status, for a list that shows one. Its count strip
+   *  then counts each status, and its chip, kept in the URL beside the filter, narrows the list. */
+  statusOf?: (row: T) => TermStatus;
 }) {
   const { t } = useTranslation();
   const [search, setSearch] = useUrlFilter(filterParam);
-  const shown = rows.filter((row) => matchesQuery([row.name, ...texts(row)], search));
+  const [status, setStatus] = useStatusFilter(`${filterParam}Status`);
+  // The rows the count strip counts: under the filter, not under its own status chip.
+  const counted = rows.filter((row) => matchesQuery([row.name, ...texts(row)], search));
+  const shown =
+    statusOf && status !== "" ? counted.filter((row) => statusOf(row) === status) : counted;
   const all: ListColumn<T>[] = [
     { key: "term", label: t("glossaryTab.stewardshipColTerm"), sortValue: (r) => r.name },
     ...columns.map((c) => c.column),
@@ -104,6 +117,22 @@ function TermList<T extends TermRef>({
         placeholder={t("glossaryTab.stewardshipFilter")}
         testId={`${testId}-filter`}
         remember={false}
+      />
+      <CountStrip
+        items={counted}
+        status={
+          statusOf && {
+            of: statusOf,
+            values: TERM_STATUSES.map((st) => ({
+              value: st,
+              label: t(`glossaryTab.status_${st}`),
+              color: STATUS_COLOUR[st],
+            })),
+            active: status,
+            onSelect: setStatus,
+          }
+        }
+        testId={`${testId}-counts`}
       />
       <div style={{ height: LIST_HEIGHT, overflowY: "auto" }} data-testid={`${testId}-scroll`}>
         <SortGroupTable
@@ -225,6 +254,7 @@ export function StewardshipSummary({
           filterParam="agentVisibleSearch"
           rows={summary.agent_visible}
           texts={(term) => [t(`glossaryTab.status_${term.status}`)]}
+          statusOf={(term) => term.status}
           columns={[
             {
               column: {

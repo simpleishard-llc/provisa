@@ -27,7 +27,7 @@
     "presetLiteral": "{{column}} como {{value}}",
     "addPreset": "Definir uma coluna",
     "removePreset": "Remover esta coluna",
-    "addGrant": "Adicionar uma gravação",
+    "addGrant": "Gravação",
     "removeGrant": "Remover esta gravação",
     "save": "Salvar gravações",
     "saved": "Gravações salvas.",

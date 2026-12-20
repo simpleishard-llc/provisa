@@ -95,6 +95,7 @@
       "editList": "编辑 {{kind}} 列表",
       "endList": "结束 {{kind}} 列表",
       "addList": "添加列表",
+      "list": "列表",
       "endPrompt": "结束 {{kind}} 列表。角色默认值将重新适用。",
       "endButton": "结束列表",
       "noRoles": "此人没有您管理的角色。",

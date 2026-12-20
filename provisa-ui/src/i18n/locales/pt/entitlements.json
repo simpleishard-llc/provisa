@@ -95,6 +95,7 @@
       "editList": "Editar a lista de {{kind}}",
       "endList": "Encerrar a lista de {{kind}}",
       "addList": "Adicionar lista",
+      "list": "Lista",
       "endPrompt": "Encerrar a lista de {{kind}}. O padrão da função volta a valer.",
       "endButton": "Encerrar lista",
       "noRoles": "Esta pessoa não tem nenhuma função que você administre.",

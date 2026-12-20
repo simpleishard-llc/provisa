@@ -18,7 +18,7 @@
     "kindReference": "Reference",
     "patternPlaceholder": "A regular expression, e.g. \\bEMP-\\d{6}\\b",
     "referencePlaceholder": "${secret:NAME} or ${env:NAME}",
-    "add": "Add rule",
+    "add": "Rule",
     "remove": "Remove rule",
     "saved": "Saved. The rules apply from now on."
   }

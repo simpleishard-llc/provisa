@@ -2,7 +2,7 @@
   "computedColumns": {
     "title": "Colunas calculadas",
     "badge": "calculada",
-    "add": "Adicionar coluna calculada",
+    "add": "Coluna calculada",
     "addTitle": "Adicionar uma coluna calculada",
     "editTitle": "Editar uma coluna calculada",
     "edit": "Editar {{name}}",

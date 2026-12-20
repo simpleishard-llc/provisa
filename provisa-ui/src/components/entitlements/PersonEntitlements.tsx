@@ -18,19 +18,9 @@
 import { DestructiveConfirmButton } from "../form/DestructiveConfirmButton";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  ActionIcon,
-  Alert,
-  Badge,
-  Button,
-  Group,
-  Stack,
-  Table,
-  Text,
-  TextInput,
-} from "@mantine/core";
+import { ActionIcon, Alert, Badge, Group, Stack, Table, Text, TextInput } from "@mantine/core";
 import { Select } from "../Select";
-import { Pencil, Plus, X } from "lucide-react";
+import { Pencil, X } from "lucide-react";
 import {
   endList,
   fetchEffective,
@@ -49,6 +39,7 @@ import { EntitlementListForm } from "./EntitlementListForm";
 import { ExpiryRules } from "./ExpiryRules";
 import { kindInfo, useEntitlementKinds } from "./kinds";
 import { roleLabel } from "./personRoles";
+import { CreateButton } from "../CreateButton";
 
 const SHOWN_ENTRIES = 8;
 
@@ -344,15 +335,13 @@ export function PersonEntitlements({
       )}
       {editable && mode === null && (
         <Group>
-          <Button
+          <CreateButton
             variant="default"
             size="xs"
-            leftSection={<Plus size={14} />}
             onClick={() => setMode({ type: "add" })}
             data-testid="person-entitlements-add"
-          >
-            {t("entitlements.person.addList")}
-          </Button>
+            label={t("entitlements.person.list")}
+          />
         </Group>
       )}
     </Stack>

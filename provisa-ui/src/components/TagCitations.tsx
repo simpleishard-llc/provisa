@@ -20,7 +20,7 @@ import { useTranslation } from "react-i18next";
 import { ActionIcon, Badge, Button, Group, Input, Stack, Text } from "@mantine/core";
 import { Select } from "./Select";
 import { notifications } from "@mantine/notifications";
-import { Check, Plus, X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { fetchLibrary, fetchLibraryDocument, type LibraryDocument } from "../api/referenceLibrary";
 import { citationKey, type CitationPlace } from "../hooks/useTagQueries";
 import type { LibraryCitation, MutationResult } from "../types/admin";
@@ -190,7 +190,6 @@ function AddCitation({
       <Group>
         <Button
           size="compact-xs"
-          leftSection={<Plus size={12} />}
           disabled={documentId === null}
           onClick={() => void add()}
           data-testid={`${testId}-add`}
