@@ -443,6 +443,9 @@ def test_a_control_plane_recording_no_key_lets_every_node_through_unread(tmp_pat
         ("reset", '"$NODE"'),
         ("sandbox", '"$SANDBOX_NODE"'),
         ("sandbox-reset", '"$SANDBOX_NODE"'),
+        # The ui arm recreates the stack when its overlay changes, commerce when a value does.
+        ("ui", '"$NODE"'),
+        ("commerce", '"$NODE"'),
     ],
 )
 def test_every_patch_arm_checks_the_nodes_it_recreates_in_its_preflight(target, nodes):
@@ -460,7 +463,11 @@ def test_every_patch_arm_checks_the_nodes_it_recreates_in_its_preflight(target, 
     assert arm is not None and "preflight_release" in arm.group(1)
     # Checked before anything is recreated.
     steps = arm.group(1)
-    recreates = [steps.index(s) for s in ("; restart;", "; deploy_sandbox_vm") if s in steps]
+    recreates = [
+        steps.index(s)
+        for s in ("; restart;", "; deploy_sandbox_vm", "commerce_recreate", "push_commerce_replace")
+        if s in steps
+    ]
     assert recreates and steps.index("preflight_release") < min(recreates)
 
 

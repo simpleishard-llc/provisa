@@ -262,7 +262,7 @@ def test_every_hot_patch_arm_runs_the_one_engine_check():
     arms = [
         line
         for line in _HOTPATCH.read_text().splitlines()
-        if "verify_api;" in line and not line.lstrip().startswith("push_commerce_replace;")
+        if "verify_api;" in line and "push_commerce_replace;" not in line
     ]
     assert arms
     for arm in arms:

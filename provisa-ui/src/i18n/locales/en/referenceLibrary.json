@@ -190,7 +190,7 @@
     "readingAny": "Any",
     "readingYes": "Yes",
     "readingNo": "No",
-    "readingAddLevel": "Add heading level",
+    "readingAddLevel": "Heading level",
     "uriConnectionHelp": "Type a folder inside the saved connection, such as policies, or leave it empty to read all of it.",
     "useConnection": "Use a saved connection's sign-in",
     "useConnectionHelp": "Tick this to sign in with a connection you already saved, so you need not type the sign-in again.",

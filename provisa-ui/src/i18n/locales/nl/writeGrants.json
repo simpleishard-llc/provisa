@@ -27,7 +27,7 @@
     "presetLiteral": "{{column}} op {{value}}",
     "addPreset": "Een kolom instellen",
     "removePreset": "Deze kolom verwijderen",
-    "addGrant": "Schrijfactie toevoegen",
+    "addGrant": "Schrijfactie",
     "removeGrant": "Deze schrijfactie verwijderen",
     "save": "Schrijfacties opslaan",
     "saved": "Schrijfacties opgeslagen.",

@@ -28,7 +28,7 @@
     "removeLabel": "Supprimer le label {{label}}",
     "addLabel": "Ajouter un label",
     "columns": "Colonnes",
-    "addColumn": "Ajouter",
+    "addColumn": "Colonne",
     "columnName": "Nom",
     "columnType": "Type",
     "columnNamePlaceholder": "column_name",

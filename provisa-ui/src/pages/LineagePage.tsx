@@ -13,7 +13,11 @@
 // federation-wide provenance graph over every view/MV with cycles characterized.
 
 import { WorkSurfaceHeader, type WorkSurfaceStatus } from "../components/WorkSurfaceHeader";
-import { LINEAGE_EDITOR_PANEL_STYLE, LINEAGE_CONTROLS_PANEL_STYLE } from "./lineageLayout";
+import {
+  LINEAGE_EDITOR_PANEL_STYLE,
+  LINEAGE_CONTROLS_PANEL_STYLE,
+  LINEAGE_ROLE_PILLS_MAX_HEIGHT,
+} from "./lineageLayout";
 import { Trans, useTranslation } from "react-i18next";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -232,13 +236,36 @@ export function LineagePage(): React.ReactElement {
         title={t("lineagePage.title")}
         status={status}
         action={
-          <Button
-            onClick={() => run(() => fetchLineageGraph(sql))}
-            loading={loading}
-            data-testid="lineage-build"
-          >
-            {t("lineagePage.statement")}
-          </Button>
+          <>
+            {/* REQ-2277 (maintainer 2026-12-20): Complete Lineage is a page action, beside the
+                statement trace, read through the roles picked below. */}
+            <CapabilityGate capability="view_governance">
+              <Button
+                variant="light"
+                onClick={() =>
+                  run(
+                    () =>
+                      fetchFederationGraph({
+                        domains: Array.from(checkedDomains),
+                        roles: lineageRoles,
+                      }),
+                    true,
+                  )
+                }
+                loading={loading}
+                data-testid="lineage-federation"
+              >
+                {t("lineagePage.complete")}
+              </Button>
+            </CapabilityGate>
+            <Button
+              onClick={() => run(() => fetchLineageGraph(sql))}
+              loading={loading}
+              data-testid="lineage-build"
+            >
+              {t("lineagePage.statement")}
+            </Button>
+          </>
         }
       />
       {/* REQ-2277 (maintainer 2026-12-20): the intro folds away, closed until this viewer opens it. */}
@@ -344,31 +371,18 @@ export function LineagePage(): React.ReactElement {
               onChange={setLineageRoles}
               searchable
               clearable
+              // REQ-2277 (maintainer 2026-12-20): every role picked shows at most three lines of
+              // pills; beyond that the pills scroll inside, as the shared MultiSelect does.
+              styles={{
+                pillsList: {
+                  maxHeight: LINEAGE_ROLE_PILLS_MAX_HEIGHT,
+                  overflowY: "auto",
+                  flexWrap: "wrap",
+                },
+              }}
               data-testid="lineage-roles"
             />
           </CapabilityGate>
-          {/* The panel's actions: their natural width, at the start of the line. */}
-          <Group gap="xs" justify="flex-start">
-            <CapabilityGate capability="view_governance">
-              <Button
-                variant="light"
-                onClick={() =>
-                  run(
-                    () =>
-                      fetchFederationGraph({
-                        domains: Array.from(checkedDomains),
-                        roles: lineageRoles,
-                      }),
-                    true,
-                  )
-                }
-                loading={loading}
-                data-testid="lineage-federation"
-              >
-                {t("lineagePage.complete")}
-              </Button>
-            </CapabilityGate>
-          </Group>
         </Stack>
       </Group>
 

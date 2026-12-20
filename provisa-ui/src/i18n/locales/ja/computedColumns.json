@@ -2,7 +2,7 @@
   "computedColumns": {
     "title": "計算列",
     "badge": "計算",
-    "add": "計算列を追加",
+    "add": "計算列",
     "addTitle": "計算列を追加",
     "editTitle": "計算列を編集",
     "edit": "{{name}} を編集",

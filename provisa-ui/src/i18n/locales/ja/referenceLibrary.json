@@ -190,7 +190,7 @@
     "readingAny": "指定なし",
     "readingYes": "はい",
     "readingNo": "いいえ",
-    "readingAddLevel": "見出しレベルを追加",
+    "readingAddLevel": "見出しレベル",
     "uriConnectionHelp": "保存済みの接続内のフォルダーを入力してください（例: policies）。空のままにするとすべてを読み取ります。",
     "useConnection": "保存済みの接続のサインインを使う",
     "useConnectionHelp": "保存済みの接続でサインインするにはチェックします。サインイン情報を入力し直す必要がありません。",
