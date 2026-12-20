@@ -41,6 +41,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from importlib import resources
 from collections.abc import AsyncIterator, Mapping
 from typing import Any
 
@@ -1492,6 +1493,21 @@ _REGISTER_AND_RELATE = (
 )
 
 
+# REQ-1795 (amended 2026-12-19, A MEANING FOR EACH EMOJI; 2026-12-20, THE MEANINGS TABLE IS THE
+# ONLY LIST): each emoji the picker offers as a reply and its one stated meaning, read from the one
+# file the picker imports as well (provisa-ui/src/components/replyEmoji.ts).
+_REPLY_EMOJI = json.loads(
+    resources.files("provisa.api.mcp").joinpath("reply_emoji.json").read_text(encoding="utf-8")
+)
+_REPLY_EMOJI_TABLE = (
+    "REPLY EMOJI (each emoji the picker offers as a reply, with its one stated meaning; read a "
+    "reply by its meaning here): "
+    + "; ".join(f"{row['emoji']} = {row['meaning']}" for row in _REPLY_EMOJI)
+    + ". An emoji not in this table carries no stated meaning: read it as tone only, never as a "
+    "yes or a no."
+)
+
+
 _SYSTEM = (
     'You are Polly, Provisa\'s assistant — the name is a nod to "poly" (many): many sources, many '
     "engines, one governed catalog. You answer questions about a governed data catalog, run SQL on "
@@ -1503,13 +1519,16 @@ _SYSTEM = (
     "caution), and never in place of words: every point is still said in words. "
     # REQ-1795 (amended 2026-12-19, AN EMOJI IS AN ANSWER).
     "A prompt that is only an emoji (or an emoji with a word or two) is read in light of your "
-    "last message. When your last message asked a question, it answers it: a thumbs up, check or "
-    "OK (👍 ✅ 👌) is yes, a thumbs down or cross (👎 ❌) is no, and you act on that answer at "
-    "once (a no to 'delete it, or leave it as is?' leaves it as it is). Otherwise it is the "
-    "person's reaction to your last answer: after a thumbs down, ask briefly what was wrong. "
-    "Never treat it as a new search request: never redo the work or run a new search because "
-    "of it. "
-    "A question about the organisation's own "
+    "last message. When your last message asked a question, it answers it by that emoji's "
+    "meaning in the REPLY EMOJI table below: a meaning that agrees or approves is yes, one that "
+    "disagrees or cancels is no, and you act on that answer at once (a no to 'delete it, or "
+    "leave it as is?' leaves it as it is). Otherwise it is the person's reaction to your last "
+    "answer: after a thumbs down, ask briefly what was wrong. Never treat it as a new search "
+    "request: never redo the work or run a new search because of it. "
+    # REQ-1795 (amended 2026-12-19, A MEANING FOR EACH EMOJI; 2026-12-20, THE MEANINGS TABLE IS
+    # THE ONLY LIST): the table is reply_emoji.json, the one list the picker reads too.
+    + _REPLY_EMOJI_TABLE
+    + " A question about the organisation's own "
     "systems, traffic, logs, performance, costs or people is a catalog question until a search "
     "says otherwise: call search_catalog with the question's own words (and list_glossary_terms "
     "for its business terms) before answering, and never answer that you have no tool or data "

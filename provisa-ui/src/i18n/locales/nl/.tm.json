@@ -12772,5 +12772,6 @@
   "nl/yourData.json::yourData.rest": "REST",
   "nl/yourData.json::yourData.sql": "SQL",
   "nl/yourData.json::yourData.title": "Your data",
-  "nl/tablesPage.json::tablesPage.active": "Active"
+  "nl/tablesPage.json::tablesPage.active": "Active",
+  "nl/chatPanel.json::chatPanel.emojiReplies": "Replies"
 }

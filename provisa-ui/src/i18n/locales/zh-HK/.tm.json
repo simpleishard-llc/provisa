@@ -12772,5 +12772,6 @@
   "zh-HK/yourData.json::yourData.rest": "REST",
   "zh-HK/yourData.json::yourData.sql": "SQL",
   "zh-HK/yourData.json::yourData.title": "Your data",
-  "zh-HK/tablesPage.json::tablesPage.active": "Active"
+  "zh-HK/tablesPage.json::tablesPage.active": "Active",
+  "zh-HK/chatPanel.json::chatPanel.emojiReplies": "Replies"
 }

@@ -12772,5 +12772,6 @@
   "zh/yourData.json::yourData.rest": "REST",
   "zh/yourData.json::yourData.sql": "SQL",
   "zh/yourData.json::yourData.title": "Your data",
-  "zh/tablesPage.json::tablesPage.active": "Active"
+  "zh/tablesPage.json::tablesPage.active": "Active",
+  "zh/chatPanel.json::chatPanel.emojiReplies": "Replies"
 }
