@@ -128,6 +128,28 @@ def term_graph(
     return ids, edges, rooted
 
 
+def metric_rooted(tree: Mapping[str, Mapping[str, Any]], ids: Mapping[str, int]) -> set[int]:
+    """The terms of a commit's tree (``ids``, :func:`term_graph`'s) a metric grounds (REQ-1387,
+    amended 2026-12-19, A METRIC GROUNDS ITS TERM): each metric in service naming a term whose
+    expression reads a table of the tree, by its virtual name (alias, else table name), as the
+    live model's ``repositories.glossary.metric_groundings_of`` finds them."""
+    from provisa.core.env_project import KIND_DIRS
+    from provisa.core.glossary import metric_groundings
+
+    metric_dir = f"{KIND_DIRS['metrics']}/"
+    tables = {
+        body.get("alias") or body["table_name"]
+        for path, body in tree.items()
+        if _is_table_path(path) and path not in ids
+    }
+    named = [
+        (body["name"], body["expression"], ids[body["term"]])
+        for path, body in tree.items()
+        if path.startswith(metric_dir) and not body.get("retired") and body.get("term") is not None
+    ]
+    return set(metric_groundings(named, tables))
+
+
 def _is_table_path(path: str) -> bool:
     """Whether ``path`` is a table's file (REQ-1385 ``<domain>/tables/<name>.yaml``)."""
     parts = path.split("/")
