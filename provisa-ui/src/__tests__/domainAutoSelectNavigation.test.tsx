@@ -8,7 +8,8 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2277 (amended 2026-12-18): a system domain is selected only by the user. Maintainer
+// REQ-2277 (amended 2026-12-18): a system domain is selected only by the user; (amended
+// 2026-12-19) entities is never in the selection at all. Maintainer
 // 2026-12-19: with pet-store and shelter selected, following a Documents Cited-by link to a column
 // (/tables?table=299) ticked the system domain "entities" in the navbar's Domains picker.
 
@@ -26,6 +27,9 @@ import {
   KNOWN_DOMAINS_KEY,
 } from "../lib/domainFilterKeys";
 import { objectHref } from "../components/tagObjectLink";
+import { NavBarDomainList } from "../components/NavBarDomainList";
+import { Menu } from "@mantine/core";
+import { useEffect } from "react";
 
 vi.mock("../context/AuthContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../context/AuthContext")>()),
@@ -261,19 +265,71 @@ describe("following a Documents Cited-by link to a column's table (REQ-2277)", (
     expect(getStoredJson<string[]>(CHOSEN_SYSTEM_DOMAINS_KEY) ?? []).toEqual([]);
   });
 
-  it("says why a table of an unselected system domain is not listed, selecting nothing", async () => {
+  it("opens an entities table whatever the picker holds, selecting nothing", async () => {
+    // REQ-2277 (amended 2026-12-19, ENTITIES IS NEVER A SELECTION): an entities table is not
+    // narrowed by the domain filter, so rule 9 has nothing to say and no Add entities action.
     TABLES.tables = [view(299, "t299", { domainId: "entities", sourceId: "sales-pg" })];
     renderApp();
     expect(await checked()).toBe("pet-store,shelter");
     await userEvent.click(screen.getByRole("link", { name: "name" }));
-    // REQ-2277 rule 9: no detail; the page says once why, with the action that adds the domain.
-    expect(await screen.findByTestId("detail-out-of-list")).toHaveTextContent(
-      "its domain (entities) is not in view",
+    await waitFor(() =>
+      expect(document.querySelector('[data-table-row="sales-pg.t299"]')).toHaveAttribute(
+        "aria-selected",
+        "true",
+      ),
     );
-    expect(screen.getByTestId("detail-out-of-list-show")).toHaveTextContent(
-      "Add entities to the view",
-    );
+    expect(screen.queryByTestId("detail-out-of-list")).toBeNull();
+    expect(screen.queryByText("Add entities to the view")).toBeNull();
     expect(await checked()).toBe("pet-store,shelter");
     expect(getStoredJson<string[]>(CHOSEN_SYSTEM_DOMAINS_KEY) ?? []).toEqual([]);
+  });
+});
+
+describe("entities is never in the domain selection (REQ-2277, amended 2026-12-19)", () => {
+  it("restores a stored selection and chosen list without entities", async () => {
+    setStored(CHECKED_DOMAINS_KEY, JSON.stringify(["pet-store", "shelter", "entities", "meta"]));
+    setStored(CHOSEN_SYSTEM_DOMAINS_KEY, JSON.stringify(["entities", "meta"]));
+    renderApp();
+    expect(await checked()).toBe("meta,pet-store,shelter");
+    expect(getStoredJson<string[]>(CHOSEN_SYSTEM_DOMAINS_KEY)).toEqual(["meta"]);
+    expect(getStoredJson<string[]>(CHECKED_DOMAINS_KEY)).not.toContain("entities");
+  });
+
+  it("refuses to check entities", async () => {
+    const grabbed: { ensure: ((id: string) => void) | null } = { ensure: null };
+    function Grab() {
+      const { ensureDomainChecked } = useDomainFilter();
+      useEffect(() => {
+        grabbed.ensure = ensureDomainChecked;
+      });
+      return null;
+    }
+    render(
+      <DomainFilterProvider>
+        <Selection />
+        <Grab />
+      </DomainFilterProvider>,
+    );
+    expect(await checked()).toBe("pet-store,shelter");
+    expect(() => grabbed.ensure!("entities")).toThrow(/entities/);
+    expect(await checked()).toBe("pet-store,shelter");
+    expect(getStoredJson<string[]>(CHOSEN_SYSTEM_DOMAINS_KEY) ?? []).toEqual([]);
+  });
+
+  it("is not listed in the navbar Domains picker", () => {
+    render(
+      <Menu opened withinPortal={false}>
+        <Menu.Dropdown>
+          <NavBarDomainList
+            domains={SERVED}
+            checkedDomains={new Set(["pet-store"])}
+            onToggle={() => {}}
+          />
+        </Menu.Dropdown>
+      </Menu>,
+    );
+    expect(screen.getByTestId("navbar-domain-item-meta")).toBeInTheDocument();
+    expect(screen.getByTestId("navbar-domain-item-pet-store")).toBeInTheDocument();
+    expect(screen.queryByTestId("navbar-domain-item-entities")).toBeNull();
   });
 });
