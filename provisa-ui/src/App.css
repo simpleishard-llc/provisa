@@ -898,7 +898,8 @@ main {
 .split-pane__head {
   flex: 0 0 auto;
   display: flex;
-  flex-wrap: wrap;
+  /* One line: actions that do not fit move into their (...) menu (PanelActions). */
+  flex-wrap: nowrap;
   align-items: center;
   gap: 0.25rem 0.5rem;
   padding: 0.5rem 0.75rem 0.5rem 1rem;
@@ -911,25 +912,26 @@ main {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* A thin line between the object's name and the head's actions: the name's own trailing edge,
- * so it stays with the name when the actions wrap to a second row. A head with no actions has
- * nothing for it to separate the name from. */
+/* A thin line between the object's name and the head's actions: the name's own trailing edge.
+ * A head with no actions has nothing for it to separate the name from. */
 .split-pane__head:has(> .split-pane__actions:not(:empty)) > .split-pane__title {
   line-height: 1.625rem; /* the height of a head action */
   padding-inline-end: 0.75rem;
   margin-inline-end: 0.25rem;
   border-inline-end: 1px solid var(--border);
 }
-/* One row: a page and the view in its panel may each put actions here, side by side. */
+/* One row: a page and the view in its panel may each put actions here, side by side. It takes
+ * the room the title leaves, so the actions give way before the title is cut short, and keeps
+ * what its rows need at least: each row's (...) (SplitPane.css). */
 .split-pane__actions {
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: min-content;
   /* A fieldset (a delete in progress disables it): none of a fieldset's own box. */
   border: 0;
   margin: 0;
   padding: 0;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 0.25rem;
 }
