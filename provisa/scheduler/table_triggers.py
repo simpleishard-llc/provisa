@@ -36,7 +36,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from provisa.core.connection_loop import spawn_background
-from provisa.federation.replica_state import ReplicaKey, TableKey, calling_region
+from provisa.federation.replica_state import ReplicaKey, calling_region
 
 #: The change signal of a table its source's own change feed follows (PostgreSQL logical
 #: replication, MongoDB and Cosmos DB change streams, REQ-929): a write to it reaches its
@@ -56,14 +56,6 @@ def table_changed(state: Any, key: ReplicaKey, *, changes: list[dict] | None = N
         _fire(state, table, "change", {"table": table, "changes": changes}, datetime.now(UTC)),
         name=f"triggers:change:{table}",
     )
-    # REQ-2281: and the entities its columns feed are refreshed, as a view over it is.
-    spawn_background(_refresh_entities((key[0], key[1], key[2])), name=f"entities:changed:{table}")
-
-
-async def _refresh_entities(key: TableKey) -> None:
-    from provisa.api._entity_tables import refresh_fed_by
-
-    await refresh_fed_by(key)
 
 
 def table_event(state: Any, key: ReplicaKey, event: str, payload: dict) -> None:
