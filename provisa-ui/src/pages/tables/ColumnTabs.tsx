@@ -13,6 +13,7 @@
 // its attributes follow. Every tab edits the same rows; the form's one Save sends them all.
 
 import { Badge, Tabs } from "@mantine/core";
+import { DetailTabList } from "../../components/detail/DetailTabList";
 import { useTranslation } from "react-i18next";
 import { COLUMN_TABS, type ColumnTab } from "./columnTopics";
 
@@ -42,7 +43,7 @@ export function ColumnTabs({
       mb="xs"
       className={nested ? "column-tabs--nested" : undefined}
     >
-      <Tabs.List aria-label={t("tableEditForm.columnTabs.label")}>
+      <DetailTabList aria-label={t("tableEditForm.columnTabs.label")}>
         {shown.map((tab) => {
           const count = errors[tab] ?? 0;
           return (
@@ -68,7 +69,7 @@ export function ColumnTabs({
             </Tabs.Tab>
           );
         })}
-      </Tabs.List>
+      </DetailTabList>
     </Tabs>
   );
 }

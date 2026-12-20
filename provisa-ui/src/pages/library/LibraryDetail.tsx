@@ -31,6 +31,7 @@ import {
   Tabs,
   Text,
 } from "@mantine/core";
+import { DetailTabList } from "../../components/detail/DetailTabList";
 import { DataMultiSelect as MultiSelect } from "../../components/Select";
 import { Check, Pencil, RefreshCw, RotateCw, Send, TriangleAlert, Upload, X } from "lucide-react";
 import {
@@ -696,7 +697,7 @@ export function LibraryDetail({
         keepMounted={false}
         className={editing ? "reflib-fill" : undefined}
       >
-        <Tabs.List aria-label={t("referenceLibrary.detailPanel")}>
+        <DetailTabList aria-label={t("referenceLibrary.detailPanel")}>
           <Tabs.Tab value="overview" data-testid="reflib-tab-overview">
             {t("referenceLibrary.tabOverview")}
           </Tabs.Tab>
@@ -726,7 +727,7 @@ export function LibraryDetail({
           <Tabs.Tab value="readers" disabled={editing} data-testid="reflib-tab-readers">
             {t("referenceLibrary.tabReaders")}
           </Tabs.Tab>
-        </Tabs.List>
+        </DetailTabList>
         <Tabs.Panel value="overview" pt="sm" className={editing ? "reflib-fill" : undefined}>
           {editing ? (
             <LibraryWriteForm doc={doc} onSaved={onChanged} onClose={() => setEditing(false)} />
