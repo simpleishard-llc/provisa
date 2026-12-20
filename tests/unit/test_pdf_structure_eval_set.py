@@ -8,10 +8,10 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2389 (amended 2026-12-19): the eval set of unstructured PDFs is what it says -- the rules
-find no structure in any of them -- and each expected outline is reachable: a profile naming the
-document's own heading styles and contents or index pages reads it exactly. The scoring of
-scripts/eval_pdf_structure.py is checked here too."""
+"""REQ-2389 (amended 2026-12-19): the eval set of unstructured PDFs and plain text is what it says
+-- the rules find no structure in any of them -- and each expected outline is reachable: a profile
+naming the document's own heading styles (or plain text's cues) and contents or index pages (or
+lines) reads it exactly. The scoring of scripts/eval_pdf_structure.py is checked here too."""
 
 # Requirements: REQ-2389
 
@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 
 from provisa.reference_library import extract
-from tests.fixtures.pdf_structure_eval import cases
+from tests.fixtures.pdf_structure_eval import cases, text_cases
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "eval_pdf_structure.py"
 _spec = importlib.util.spec_from_file_location("eval_pdf_structure", _SCRIPT)
@@ -41,6 +41,17 @@ ORACLE = {
     "bare-index": {"index": {"first_page": 2, "last_page": 2}, "levels": [{"size": 10.6}]},
     "letter": None,
     "titled": {"levels": [{"size": 10.9}, {"size": 10.5}]},
+}
+
+#: The profile a careful reader would give each plain text case.
+TEXT_ORACLE = {
+    "text-openers": {"levels": [{"words": 3}]},
+    "text-narrow": {"levels": [{"words": 4}]},
+    "text-excerpt": {"levels": [{"numbered": "1.2"}]},
+    "text-two-numbers": {"levels": [{"numbered": "1"}, {"numbered": "1.2"}]},
+    "text-contents": {"contents": {"first_line": 1, "last_line": 5}, "levels": [{"words": 2}]},
+    "text-index": {"index": {"first_line": 16, "last_line": 21}, "levels": [{"words": 2}]},
+    "text-note": None,
 }
 
 
@@ -64,3 +75,18 @@ def test_the_score_counts_level_and_heading_pairs():
     assert evaluation.score([], []) == (1.0, 1.0, 1.0, True)
     assert evaluation.score([(1, "A"), (1, "B")], expected) == (0.5, 0.5, 0.5, False)
     assert evaluation.score([], expected) == (0.0, 0.0, 0.0, False)
+
+
+@pytest.mark.parametrize("case", text_cases(), ids=lambda c: c.name)
+def test_each_eval_text_is_unstructured_and_its_outline_is_reachable(case):
+    lines = extract.text_lines(case.data, case.name)
+    assert case.media_type == extract.PLAIN
+    assert extract.read_pdf(lines, case.name).structure == extract.POSITION
+    raw = TEXT_ORACLE[case.name]
+    if raw is None:
+        assert evaluation.outline_of(extract.read_pdf(lines, case.name)) == list(case.outline)
+        return
+    profile = extract.ReadingProfile.from_json(raw)
+    assert extract.misfit(profile, lines) is None
+    read = extract.read_pdf(lines, case.name, profile)
+    assert evaluation.outline_of(read) == list(case.outline)
