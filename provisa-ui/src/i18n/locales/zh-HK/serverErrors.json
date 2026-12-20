@@ -944,7 +944,10 @@
       },
       "owner_not_eligible": "{{owner}} 沒有具備 data_product_owner 能力的角色，因此不能被指定為數據產品 {{data_product}} 的擁有者。請先授予其此類角色。",
       "owner_role_not_eligible": "角色 {{role}} 不具備 data_product_owner 能力，因此不能被指定為數據產品 {{data_product}} 的擁有者。請先為該角色授予此能力。",
-      "owners_change_refused": "只有組織管理員或數據產品 {{data_product}} 的現任擁有者可以更改其擁有者。"
+      "owners_change_refused": "只有組織管理員或數據產品 {{data_product}} 的現任擁有者可以更改其擁有者。",
+      "offer": {
+        "product_not_live": "只有已上線的數據產品可以新增方案；{{data_product}} 為 {{status}}。"
+      }
     },
     "erd": {
       "database_unavailable": "無法讀取 ERD 版面:資料庫無法使用",

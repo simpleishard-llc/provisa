@@ -379,7 +379,12 @@ def test_a_contract_and_a_field_name_resolve_with_no_role_built(builds, monkeypa
     )
     state._runtime.view_context = SimpleNamespace(tables={"sales__orders": meta}, parameters={})
     state._runtime.view_path_map = {
-        "sales__orders": {"domain_id": "sales", "schema_name": "public", "table_name": "orders"}
+        "sales__orders": {
+            "domain_id": "sales",
+            "schema_name": "public",
+            "table_name": "orders",
+            "path_name": "orders",
+        }
     }
     monkeypatch.setattr(app_module, "state", state)
     monkeypatch.setattr("provisa.dq.contract.meta_dataset", lambda m: "provisa/sales/orders")
