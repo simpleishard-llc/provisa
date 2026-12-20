@@ -9,6 +9,7 @@
 // permission from the copyright holder.
 
 import { Tabs } from "@mantine/core";
+import { DetailTabList } from "../../components/detail/DetailTabList";
 import { useTranslation } from "react-i18next";
 import type { SourceSection } from "./sourceSections";
 
@@ -25,13 +26,13 @@ export function SourceSectionTabs({
   const { t } = useTranslation();
   return (
     <Tabs value={value} onChange={(v) => v && onChange(v as SourceSection)}>
-      <Tabs.List aria-label={t("sourceSections.label")}>
+      <DetailTabList aria-label={t("sourceSections.label")}>
         {shown.map((section) => (
           <Tabs.Tab key={section} value={section} data-testid={`source-section-${section}`}>
             {t(`sourceSections.${section}`)}
           </Tabs.Tab>
         ))}
-      </Tabs.List>
+      </DetailTabList>
     </Tabs>
   );
 }

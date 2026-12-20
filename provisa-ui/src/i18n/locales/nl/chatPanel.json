@@ -35,16 +35,31 @@
     "graphCaption": "Knopen: {{nodes}} · Relaties: {{relationships}}",
     "downloadPng": "PNG downloaden",
     "openOnGraphPage": "Openen op de Graaf-pagina",
-    "choiceClosed": "(gesloten zonder te kiezen)",
     "attach": "Voeg een bestand toe dat Polly leest: een CSV, een API-specificatie, een codearchief of een document, tot {{limit}} MB",
     "attachTooLarge": "{{name}} is groter dan {{limit}} MB, het maximum voor een bestand dat aan Polly wordt toegevoegd.",
     "attachTooMany": "Een gesprek kan {{max}} bijgevoegde bestanden bevatten. Verwijder er een om een ander toe te voegen.",
     "removeAttachment": "{{name}} verwijderen",
     "download": "Downloaden",
+    "choiceClosed": "(gesloten zonder te kiezen)",
     "emoji": "Emoji invoegen",
+    "emojiReplies": "Antwoorden",
     "queued": "In de wachtrij",
     "queuedSend": "Nu verzenden",
     "queuedEdit": "Vraag in de wachtrij bewerken",
-    "queuedRemove": "Vraag uit de wachtrij verwijderen"
+    "queuedRemove": "Vraag uit de wachtrij verwijderen",
+    "replyEmoji": {
+      "yes": "ja, akkoord",
+      "no": "nee, niet akkoord",
+      "done": "klaar, goedgekeurd",
+      "cancel": "nee, annuleren",
+      "unclear": "onduidelijk, leg meer uit",
+      "question": "ik heb een vraag",
+      "look": "kijk hier eens naar",
+      "thanks": "bedankt",
+      "wellDone": "goed gedaan",
+      "later": "nu niet, later",
+      "change": "pas het aan",
+      "delete": "verwijder het"
+    }
   }
 }
