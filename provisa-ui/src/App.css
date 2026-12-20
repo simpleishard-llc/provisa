@@ -868,6 +868,12 @@ main {
   width: 1px;
   background: var(--border);
 }
+/* The SQL modeling dialog's schema tree: its collapse tab (z-index 30) is positioned at the tree's edge
+ * over the editor, so the splitter is positioned above it to keep its grip at the divider's middle (REQ-2277). */
+.schema-sidebar .split-pane__handle--vertical {
+  position: relative;
+  z-index: 31;
+}
 .split-pane__handle:focus-visible > div,
 .split-pane__handle:hover > div {
   width: 3px;
@@ -1702,33 +1708,20 @@ main {
   border-radius: 4px;
   font-size: 0.875rem;
 }
+/* The magnifier is the input's own left section (FilterInput), centred on the box. In a column (a
+ * Stack in a stretched grid cell) flex: 1 grows the block axis; max-height keeps the wrapper to the
+ * box's height there, so nothing below it is pushed down. */
 .search-wrap {
   position: relative;
   display: flex;
   flex: 1;
   min-width: 12rem;
+  max-height: max-content;
 }
 /* The Mantine input root is the wrapper's only flex child; without this it sizes to its content. */
 .search-wrap > * {
   flex: 1;
   min-width: 0;
-}
-.search-wrap::before {
-  content: "";
-  position: absolute;
-  inset-inline-start: 0.55rem;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 14px;
-  height: 14px;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23888' stroke-width='1.5'%3E%3Ccircle cx='6.5' cy='6.5' r='4'/%3E%3Cline x1='10' y1='10' x2='14' y2='14'/%3E%3C/svg%3E")
-    no-repeat center;
-  pointer-events: none;
-}
-.search-wrap .approvals-search {
-  flex: 1;
-  max-width: none;
-  padding-inline-start: 1.9rem;
 }
 .approvals-count {
   color: var(--text-muted);
@@ -3085,6 +3078,70 @@ main {
   word-break: break-all;
   /* A query or a script keeps its lines. */
   white-space: pre-wrap;
+}
+/* REQ-2277 (amended 2026-12-20): a detail panel's tabs (DetailTabList) stay on one row that
+ * scrolls sideways. An edge with hidden tabs fades, and its chevron stands beside it. */
+.detail-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.detail-tabs__chevron {
+  flex: none;
+}
+.detail-tabs__viewport {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.detail-tabs__viewport::-webkit-scrollbar {
+  display: none;
+}
+.detail-tabs__viewport .mantine-Tabs-tab {
+  flex: none;
+  white-space: nowrap;
+}
+/* The list is as wide as its tabs, so its underline runs under the ones scrolled out of view. */
+.detail-tabs__viewport .mantine-Tabs-list {
+  width: max-content;
+  min-width: 100%;
+}
+/* Right to left, the row's start is on the right: its chevrons point the other way. */
+.detail-tabs__chevron:dir(rtl) svg {
+  transform: scaleX(-1);
+}
+.detail-tabs__viewport[data-overflow-start="true"] {
+  mask-image: linear-gradient(to right, transparent, #000 24px);
+}
+.detail-tabs__viewport[data-overflow-end="true"] {
+  mask-image: linear-gradient(to left, transparent, #000 24px);
+}
+.detail-tabs__viewport[data-overflow-start="true"][data-overflow-end="true"] {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 24px,
+    #000 calc(100% - 24px),
+    transparent
+  );
+}
+.detail-tabs__viewport:dir(rtl)[data-overflow-start="true"] {
+  mask-image: linear-gradient(to left, transparent, #000 24px);
+}
+.detail-tabs__viewport:dir(rtl)[data-overflow-end="true"] {
+  mask-image: linear-gradient(to right, transparent, #000 24px);
+}
+.detail-tabs__viewport:dir(rtl)[data-overflow-start="true"][data-overflow-end="true"] {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 24px,
+    #000 calc(100% - 24px),
+    transparent
+  );
 }
 /* The column editor's topics inside the Columns section: a second, smaller row of tabs. */
 .column-tabs--nested .mantine-Tabs-tab {

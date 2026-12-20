@@ -610,7 +610,7 @@ The admin Strawberry GraphQL API is mounted at `/admin/graphql` (HTTP port 8001)
 
 Settings are **org-scoped**: each org's choices sit on top of the deployment config and apply from the next request, with no restart.
 
-**Per-operation model assignments.** Seven operations each have a configurable vendor and model string:
+**Per-operation model assignments.** Eight operations each have a configurable vendor and model string:
 
 | Operation | What it drives |
 | --------- | -------------- |
@@ -621,6 +621,7 @@ Settings are **org-scoped**: each org's choices sit on top of the deployment con
 | `table_selection` | Choosing which tables to include in the NL prompt |
 | `mcp_chat` | The chat assistant panel's tool-use loop |
 | `glossary_term_finding` | Find terms. It has no default: a scan is refused until one is chosen |
+| `library_pdf_structure` | Reading an unstructured PDF in the reference library. It has no default: see [Reading an unstructured PDF](#reading-an-unstructured-pdf) |
 
 The vendor field accepts any `aisuite`-compatible vendor (`anthropic`, `openai`, `groq`, `mistral`, `cohere`, and others) or a local endpoint (`ollama`, `lmstudio`). Blank model string removes the org's override and reverts to the deployment default.
 
@@ -629,6 +630,28 @@ The vendor field accepts any `aisuite`-compatible vendor (`anthropic`, `openai`,
 **Vector model registry.** A list of embedding models (fields: `id`, `provider`, `dimensions`, optional `api_key_env` and `base_url`, `enabled` flag). Full-list replacement: every entry must have `id`, `provider`, and `dimensions` or the write is rejected `400`.
 
 **API keys.** Each vendor's LLM API key is stored encrypted through `provisa.core.org_secrets` (see below). The `GET` response says only whether a key is set for each vendor and never returns the value. Sending a blank string for a vendor clears its key. On an install of one organization, calls to that vendor then use the deployment's environment variable. On a server of many organizations the vendor has no key, and its calls are refused. See [Where an AI key comes from](secrets.md#where-an-ai-key-comes-from).
+
+
+### Reading an unstructured PDF
+
+A PDF with bookmarks, heading numbers that run in sequence, or headings set clearly apart from the body text is read by the reference library's rules alone. A PDF with none of these is read by position, and its sections are guesses. For such a PDF the org's model can decide how the document is read.
+
+The model is shown a sample of the document's lines, each with its style (size, bold, italic, font, numbering) and position, and the reading rules. It answers with the PDF's reading profile:
+
+- the pages its table of contents runs over, or none;
+- the pages its index runs over, or none;
+- the style that marks each heading level, for example level 1 bold, 14 pt, all capitals, and level 2 numbered 1.2, bold.
+
+The rules then apply that profile to every line. The table of contents and the index are left out of the sections and passages, as they are in any other document. A profile that does not fit the document is not used, and the rules read the PDF alone: one whose table of contents or index runs past the last page, whose table of contents and index overlap, whose heading level is the body text's style, or that leaves out every page.
+
+The profile is kept with the document by its content, so an unchanged file is never sent again and its sections stay the same across rescans. A steward may correct the profile. The correction is checked the same way and replaces the model's profile until the file changes.
+
+Two settings on **Admin → AI Models** turn it on:
+
+- a model for `library_pdf_structure`, which has no default;
+- **Read the structure of unstructured PDFs with this model** (`library.pdf_structure_by_model` in `PUT /admin/ai-models`), off by default.
+
+The model is asked only about a PDF the rules find no structure in, and only while both are set. Otherwise the rules read the document alone.
 
 ## Per-Org Encrypted Secrets
 
