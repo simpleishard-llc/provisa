@@ -22,6 +22,7 @@ import {
   Stack,
   Text,
   createTheme,
+  type PopoverProps,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { Pencil, Tag as TagIcon } from "lucide-react";
@@ -82,6 +83,12 @@ const DEPRECATED_TAG_ID = "deprecated";
 const PII_TAG_ID = "pii";
 const TECHNICAL_TAG_ID = "technical";
 
+// REQ-2277: a dropdown stays on screen. Mantine's own floating-ui middlewares: flip to the side with
+// room, shift along the edge, and size the dropdown to the space left (its maxHeight/maxWidth), so a
+// long tag list or form scrolls inside rather than running off the window.
+const FIT_VIEWPORT: PopoverProps["middlewares"] = { flip: true, shift: true, size: { padding: 8 } };
+const FIT_VIEWPORT_DROPDOWN = { overflowY: "auto" } as const;
+
 function pillColor(tag: Tag): string {
   if (tag.isSystem) return tag.id === DEPRECATED_TAG_ID ? "red" : "indigo";
   return "gray";
@@ -95,9 +102,17 @@ function isPastDate(isoDate: string): boolean {
 /** The assignment form sits in a popover (a chip's, or the picker's), which closes on a mouse
  * press outside it. Its dropdowns -- a citation's document and section, a tag's parameter -- open
  * in place, not in a portal, so picking an option is a press inside and the form stays open with
- * what was picked (a pick in a portal closed the form and lost the citation). */
+ * what was picked (a pick in a portal closed the form and lost the citation). The popover itself is
+ * bounded to the window and scrolls inside (REQ-2277), so a dropdown in place is positioned fixed:
+ * the popover's overflow cannot clip it, and it flips to the side of the window with room (its list
+ * is already height-capped and scrolls, so it needs no size middleware). */
+const IN_POPOVER_FIT: PopoverProps["middlewares"] = { flip: true, shift: true };
 const IN_POPOVER = createTheme({
-  components: { Combobox: Combobox.extend({ defaultProps: { withinPortal: false } }) },
+  components: {
+    Combobox: Combobox.extend({
+      defaultProps: { withinPortal: false, floatingStrategy: "fixed", middlewares: IN_POPOVER_FIT },
+    }),
+  },
 });
 
 export function TagControl({
@@ -388,6 +403,7 @@ export function TagControl({
               position="bottom-start"
               shadow="md"
               width={480}
+              middlewares={FIT_VIEWPORT}
               opened={openChip === tag.id}
               onChange={(opened) => setOpenChip(opened ? tag.id : null)}
             >
@@ -445,7 +461,7 @@ export function TagControl({
                   </Badge>
                 </TipSurface>
               </Popover.Target>
-              <Popover.Dropdown onClick={(e) => e.stopPropagation()}>
+              <Popover.Dropdown style={FIT_VIEWPORT_DROPDOWN} onClick={(e) => e.stopPropagation()}>
                 <div data-testid={`tag-detail-${tag.id}`}>
                   {formFor(tag, assignment, !!readOnly || tag.derived || !assignment, () =>
                     setOpenChip(null),
@@ -481,6 +497,7 @@ export function TagControl({
           position="bottom-start"
           shadow="md"
           width={500}
+          middlewares={FIT_VIEWPORT}
           onOpen={() => setPickerOpened(true)}
         >
           <Popover.Target>
@@ -495,7 +512,7 @@ export function TagControl({
               </ActionIcon>
             </Tip>
           </Popover.Target>
-          <Popover.Dropdown onClick={(e) => e.stopPropagation()}>
+          <Popover.Dropdown style={FIT_VIEWPORT_DROPDOWN} onClick={(e) => e.stopPropagation()}>
             <Stack gap="0.35rem">
               {offered === null && offeredLoading && (
                 <Loader size="xs" data-testid="tag-picker-loading" />

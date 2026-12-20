@@ -483,6 +483,30 @@ describe("TagControl: one form for an assignment and its citations", () => {
     ]);
   });
 
+  // The form's popover is bounded to the window and scrolls inside (REQ-2277), so a dropdown drawn
+  // in place inside it is positioned fixed: the popover's overflow cannot clip it, and it flips and
+  // sizes to the window itself.
+  it("a citation dropdown inside the bounded popover is fixed-positioned and not clipped by it", async () => {
+    const user = userEvent.setup();
+    mockTags = [tag({ appliesTo: ["column"] })];
+    mockAssignments = [
+      { tagId: "finance", objectType: "column", tableId: 7, columnName: "email", citations: [] },
+    ];
+    render(<TagControl objectType="column" tableId={7} columnName="email" />);
+    await user.click(screen.getByTestId("tag-pill-finance"));
+    const form = await screen.findByTestId("tag-form-finance");
+    const popover = form.closest<HTMLElement>(".mantine-Popover-dropdown");
+    expect(popover!.style.overflowY).toBe("auto");
+    const input = screen.getByTestId("tag-citations-finance-picker-document");
+    await user.click(input);
+    const listbox = document.getElementById(input.getAttribute("aria-controls") as string);
+    // A Combobox dropdown is itself a Popover dropdown, drawn in place inside the form's.
+    const dropdown = listbox!.closest<HTMLElement>(".mantine-Popover-dropdown");
+    expect(dropdown).not.toBe(popover);
+    expect(popover!.contains(dropdown)).toBe(true);
+    expect(dropdown).toHaveAttribute("data-fixed");
+  });
+
   it("cites a document from a column tag's chip, picked with a pointer", async () => {
     const user = userEvent.setup();
     mockTags = [tag({ appliesTo: ["column"] })];
