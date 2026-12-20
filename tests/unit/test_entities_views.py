@@ -27,7 +27,7 @@ from sqlalchemy import insert, select, update
 from provisa.compiler.naming import source_to_catalog
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.repositories import table as table_repo
-from provisa.core.schema_org import entities, sources
+from provisa.core.schema_org import entities, roles, sources, table_columns
 from provisa.entities import groundings, served, store, views
 from provisa.entities.model import ENTITIES_DOMAIN_ID
 from provisa.mv.models import MVDefinition, MVStatus
@@ -137,6 +137,70 @@ async def test_registering_again_with_nothing_changed_changes_nothing(control_pl
         assert await views.sync(conn) is False
         again = {k: r["id"] for k, r in _held(await table_repo.list_all(conn)).items()}
     assert again == ids
+
+
+def _grants(held: dict) -> dict[tuple[str, str], dict[str, set[str]]]:
+    """Each held view's column grants, by column name."""
+    return {
+        key: {c["column_name"]: set(c["visible_to"]) for c in row["columns"]}
+        for key, row in held.items()
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_role_created_later_is_granted_every_entity_view(control_plane):
+    """REQ-2281 (amended 2026-12-19): every role of the org may read the entity views, and a role
+    created later is granted them when the role set changes, the definitions unchanged."""
+    async with _conn(control_plane) as conn:
+        await _party(conn)
+        await views.sync(conn)
+        await conn.execute_core(insert(roles).values(id="auditor", description="reads"))
+        assert await views.sync(conn) is True
+        grants = _grants(_held(await table_repo.list_all(conn)))
+        assert await views.sync(conn) is False
+    for columns in grants.values():
+        for readers in columns.values():
+            assert "auditor" in readers
+
+
+@pytest.mark.asyncio
+async def test_a_role_removed_is_taken_off_and_a_narrowed_column_stays_narrowed(control_plane):
+    async with _conn(control_plane) as conn:
+        await conn.execute_core(insert(roles).values(id="auditor", description="reads"))
+        await conn.execute_core(insert(roles).values(id="clerk", description="reads"))
+        await _party(conn)
+        await views.sync(conn)
+        hub = _held(await table_repo.list_all(conn))[(served.HUB, "party")]
+        # A steward narrows the hub's hub_key column: the clerk no longer reads it.
+        await conn.execute_core(
+            update(table_columns)
+            .where(table_columns.c.table_id == hub["id"], table_columns.c.column_name == "hub_key")
+            .values(visible_to=sorted(set(hub["columns"][0]["visible_to"]) - {"clerk"}))
+        )
+        await conn.execute_core(roles.delete().where(roles.c.id == "auditor"))
+        assert await views.sync(conn) is True
+        grants = _grants(_held(await table_repo.list_all(conn)))
+    assert all("auditor" not in r for cols in grants.values() for r in cols.values())
+    assert "clerk" not in grants[(served.HUB, "party")]["hub_key"]
+    assert all(
+        "clerk" in r
+        for k, cols in grants.items()
+        if k != (served.HUB, "party")
+        for r in cols.values()
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_control_plane_role_is_never_granted_an_entity_view(control_plane):
+    async with _conn(control_plane) as conn:
+        await conn.execute_core(
+            insert(roles).values(id="operator", description="ops", capabilities=["cross_org"])
+        )
+        await _party(conn)
+        await views.sync(conn)
+        assert await views.sync(conn) is False
+        grants = _grants(_held(await table_repo.list_all(conn)))
+    assert all("operator" not in r for cols in grants.values() for r in cols.values())
 
 
 @pytest.mark.asyncio
@@ -345,3 +409,153 @@ def test_an_entity_views_build_is_not_lowered_and_its_store_table_is_its_builds(
     registry.register(mv)
     compile_registry_mvs_to_physical(registry, None)
     assert mv.sql == "SELECT 1"
+
+
+def test_a_demo_templates_entity_views_are_left_out_of_the_event_loop():
+    """A template's entity views are built by its preparation alone (demo_templates.build_entities):
+    nobody reads the template, and a refresh of one would rewrite the tables its sandboxes are
+    copied from. Every other view of it, and every view of any other org, is wired."""
+    from provisa.core.org_ids import TEMPLATE_PREFIX
+    from provisa.events.app_wiring import _views_built_here
+
+    registry = MVRegistry()
+    hub = _entity_mv(entity_view=(served.HUB, "party"))
+    other = MVDefinition(
+        id="mv_other",
+        source_tables=[],
+        target_catalog="store",
+        target_schema="views_store",
+        target_table="mv_other",
+        sql="SELECT 1",
+    )
+    registry.register(hub)
+    registry.register(other)
+    assert sorted(v.id for v in _views_built_here(registry, "acme")) == sorted([hub.id, other.id])
+    template = f"{TEMPLATE_PREFIX}shop"
+    assert [v.id for v in _views_built_here(registry, template)] == [other.id]
+
+
+def test_an_entity_view_has_no_scheduler_of_its_own():
+    import importlib.util
+
+    assert importlib.util.find_spec("provisa.entities.schedule") is None
+
+
+class _NoConn:
+    async def __aenter__(self):
+        return SimpleNamespace()
+
+    async def __aexit__(self, *exc):
+        return None
+
+
+class _ModelDb:
+    def acquire(self):
+        return _NoConn()
+
+
+class _Stored:
+    async def exists(self, view) -> bool:
+        return True
+
+
+def _refresh_state(monkeypatch, *mvs: MVDefinition) -> SimpleNamespace:
+    """A runtime holding entity party's view builds ``mvs``, its plan grounding domain crm."""
+    from provisa.entities import plans
+
+    async def load_plans(conn, node):
+        return [SimpleNamespace(entity=SimpleNamespace(name="party"), domains={"crm"})]
+
+    monkeypatch.setattr(plans, "load_plans", load_plans)
+    monkeypatch.setattr(views, "entity_store", lambda state, reason: _Stored())
+    registry = MVRegistry()
+    for mv in mvs:
+        registry.register(mv)
+    return SimpleNamespace(
+        model_db=_ModelDb(), tenant_db=None, mv_registry=registry, federation_engine=None
+    )
+
+
+def _hub_mv() -> MVDefinition:
+    view = served.hub_table("party")
+    return _view_mv(view, "SELECT 1")
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_whose_view_the_machinery_did_not_build_is_never_answered_as_built(
+    monkeypatch,
+):
+    """REQ-2281: a steward's refresh answers for its views' builds. A refresh of the machinery
+    that returns with nothing built (its claim not won, say) is not an entity built: the refresh
+    fails by the entity's name rather than answer with the build before it."""
+    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.entities.runner import EntityRefreshFailed
+
+    async def built_nothing(engine, mv, registry, **kw):
+        return None
+
+    async def no_holder(state, mv):
+        return None
+
+    monkeypatch.setattr("provisa.mv.refresh.refresh_mv", built_nothing)
+    monkeypatch.setattr(views, "_claim_holder", no_holder, raising=False)
+    state = _refresh_state(monkeypatch, _hub_mv())
+    token = set_current_org("org-refresh-unbuilt")
+    try:
+        with pytest.raises(EntityRefreshFailed, match="party"):
+            await views.refresh(state, {"party"}, edges=False)
+    finally:
+        reset_current_org(token)
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_whose_view_another_refresh_is_building_waits_and_builds_it(monkeypatch):
+    """REQ-2281: while another refresh holds the view's claim, a steward's refresh waits for it to
+    end and then builds the view itself: what the steward changed (an exclusion) is no input
+    signal, so the build under way may not have seen it."""
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    built: list[tuple[str, str]] = []
+    calls: list[str] = []
+    holders = ["another-worker", "another-worker", None]
+
+    async def build(state, kind, key):
+        built.append((kind, key))
+
+    async def refresh_mv(engine, mv, registry, **kw):
+        calls.append(mv.id)
+        if holders[0] is None:
+            # The claim is free: the machinery builds the view (``refresh.refresh_mv``).
+            await views.build(state, *mv.entity_view)
+
+    async def claim_holder(state, mv):
+        return holders.pop(0)
+
+    monkeypatch.setattr(views, "CLAIM_POLL_S", 0.0, raising=False)
+    monkeypatch.setattr("provisa.mv.refresh.refresh_mv", refresh_mv)
+    monkeypatch.setattr(views, "_claim_holder", claim_holder, raising=False)
+    monkeypatch.setattr(views, "_build", lambda *a: build(*a[:3]))
+    state = _refresh_state(monkeypatch, _hub_mv())
+    token = set_current_org("org-refresh-waits")
+    try:
+        await views.refresh(state, {"party"}, edges=False)
+    finally:
+        reset_current_org(token)
+    assert built == [(served.HUB, "party")]
+    assert len(calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_of_an_entity_whose_hub_is_not_registered_fails_by_its_name(monkeypatch):
+    """REQ-2281: an entity asked for whose hub view no registration holds is not refreshed, and
+    the refresh says so rather than answer with nothing built."""
+    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.entities.runner import EntityRefreshFailed
+
+    state = _refresh_state(monkeypatch)
+    token = set_current_org("org-refresh-unregistered")
+    try:
+        with pytest.raises(EntityRefreshFailed, match="party"):
+            await views.refresh(state, {"party"}, edges=False)
+    finally:
+        reset_current_org(token)

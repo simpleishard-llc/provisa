@@ -134,11 +134,15 @@ def test_only_the_restart_restarts_the_stack():
         for name in set(_functions())
         if re.search(r"^[^#\n]*(systemctl|docker) restart", _function(name), re.M)
     }
-    # REQ-2421: a release's configure recreates the new node's own fresh stack once; no
-    # hot-patch arm calls it.
-    assert restarting == {"restart", "release_configure"}, restarting
+    # REQ-2421: a release's configure recreates the new node's own fresh stack once, and its
+    # site env step recreates the stack of each new VM whose provisa.env differed from $SITE's,
+    # after every push and before the verifies (test_deploy_cloud_site_env.py). Both act only on a
+    # release's own new pair, which serves nothing yet, and run outside the hot-patch arms, which
+    # have no restart of their own to defer to; no hot-patch arm calls either.
+    assert restarting == {"restart", "release_configure", "release_site_env"}, restarting
     for arm in ("ui", "api", "cfg", "all", "reset", "patch"):
-        assert "release_configure" not in _arm(arm), arm
+        for release_step in ("release_configure", "release_site_env"):
+            assert release_step not in _arm(arm), (arm, release_step)
     for name in (*_COMPOSE[:-1], "push_commerce_env"):
         assert "request_recreate" in _function(name), name
     assert "request_recreate check_overlay_mount" in _function("push_overlay")

@@ -26,6 +26,7 @@ import pytest
 from provisa.api import _entity_tables, demo_replicas, demo_sandbox, demo_templates
 from provisa.core import org_files
 from provisa.core.request_context import require_current_org
+from provisa.entities import views
 from provisa.entities.runner import EntityRefreshFailed, ScanStatus
 
 pytestmark = pytest.mark.unit
@@ -45,25 +46,39 @@ def books(monkeypatch) -> dict:
     return held
 
 
-def _refresh(monkeypatch, refresh) -> None:
-    monkeypatch.setattr(_entity_tables, "refresh_all", refresh)
+def _refresh(monkeypatch, refresh, built: list[str] | None = None) -> None:
+    """The template's entity views refreshed by ``refresh`` (``views.refresh``), and each other
+    view that does not stand yet built once after (``views.first_builds``), recorded in ``built``."""
+
+    async def first_builds(state) -> list[str]:
+        if built is not None:
+            built.append(require_current_org())
+        return []
+
+    monkeypatch.setattr(views, "refresh", refresh)
+    monkeypatch.setattr(views, "first_builds", first_builds)
 
 
 async def test_a_templates_entities_are_built_bound_to_it(monkeypatch, books):
-    bound: list[str] = []
+    bound: list[tuple[str, set[str] | None, bool]] = []
+    built: list[str] = []
 
-    async def refresh() -> None:
-        bound.append(require_current_org())
+    async def refresh(state, names, *, edges) -> set[str]:
+        bound.append((require_current_org(), names, edges))
         for name in ("customer", "document"):
             _entity_tables.scan_book().statuses[name] = ScanStatus("built")
+        return set()
 
-    _refresh(monkeypatch, refresh)
+    _refresh(monkeypatch, refresh, built)
     assert await demo_templates.build_entities(_config("Customer", "document"), _TEMPLATE) == []
-    assert bound == [_TEMPLATE]
+    # Its declared entities and every edge view, through the view machinery, then each entity
+    # view that still does not stand (a built-in text entity's).
+    assert bound == [(_TEMPLATE, {"customer", "document"}, True)]
+    assert built == [_TEMPLATE]
 
 
 async def test_a_demo_that_declares_no_entity_builds_none(monkeypatch, books):
-    async def refresh() -> None:
+    async def refresh(state, names, *, edges) -> set[str]:
         raise AssertionError("nothing to build")
 
     _refresh(monkeypatch, refresh)
@@ -71,7 +86,7 @@ async def test_a_demo_that_declares_no_entity_builds_none(monkeypatch, books):
 
 
 async def test_an_entity_that_cannot_be_built_is_named_with_why(monkeypatch, books):
-    async def refresh() -> None:
+    async def refresh(state, names, *, edges) -> set[str]:
         raise EntityRefreshFailed("customer", "no such table: customers")
 
     _refresh(monkeypatch, refresh)
@@ -81,8 +96,9 @@ async def test_an_entity_that_cannot_be_built_is_named_with_why(monkeypatch, boo
 
 
 async def test_an_entity_the_refresh_left_unbuilt_is_named(monkeypatch, books):
-    async def refresh() -> None:
+    async def refresh(state, names, *, edges) -> set[str]:
         _entity_tables.scan_book().statuses["customer"] = ScanStatus("built")
+        return set()
 
     _refresh(monkeypatch, refresh)
     config = _config("customer", "document")

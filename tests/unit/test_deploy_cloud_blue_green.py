@@ -192,6 +192,7 @@ def _run_release_arm(tmp_path: Path, fail: str) -> tuple[subprocess.CompletedPro
         "wake_and_hold",
         "release_create",
         "release_configure",
+        "release_site_env",
         "release_cutover",
         "release_verify_live",
         "release_record",

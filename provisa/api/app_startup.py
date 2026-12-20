@@ -392,12 +392,8 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
 
 def _start_after_ready() -> None:
     """Start the work of :data:`_AFTER_READY`, each on a background worker, or once the engine
-    serves while a provisioned one is still waking (REQ-1619), and the entities' first builds the
-    start held (REQ-2281, :func:`_start_background_tasks`)."""
-    from provisa.entities.schedule import start_first_builds
+    serves while a provisioned one is still waking (REQ-1619)."""
     from provisa.federation.engine_wake import defer_to_engine
-
-    start_first_builds()
 
     while _AFTER_READY:
         name, work = _AFTER_READY.pop(0)
@@ -501,13 +497,6 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
     #   temp-tables        NOT gated — a session's liveness is known only to the worker holding it;
     #                      each worker renews its own sessions and drops what gone ones left.
     _holder = _scheduler_holders(state).region
-
-    # REQ-2281: a demo's entities are first built once this worker reports ready
-    # (_start_after_ready), not beside the start's own work, which they slowed by seconds. Held
-    # here, before the scheduler starts and before any runtime of this process is wired to it.
-    from provisa.entities.schedule import hold_first_builds
-
-    hold_first_builds()
 
     # REQ-1915: spool files a build left when its process died are removed at node start. A
     # file another worker's running build holds is locked and left alone.
