@@ -40,6 +40,11 @@
     "attachTooLarge": "{{name}} supera {{limit}} MB, la dimensione massima di un file allegato per Polly.",
     "attachTooMany": "Una conversazione può contenere {{max}} file allegati. Rimuovine uno per allegarne un altro.",
     "removeAttachment": "Rimuovi {{name}}",
-    "download": "Scarica"
+    "download": "Scarica",
+    "emoji": "Inserisci un'emoji",
+    "queued": "In coda",
+    "queuedSend": "Invia ora",
+    "queuedEdit": "Modifica la richiesta in coda",
+    "queuedRemove": "Rimuovi la richiesta in coda"
   }
 }

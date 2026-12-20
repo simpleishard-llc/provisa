@@ -14,7 +14,8 @@
 
 import { describe, it, expect } from "vitest";
 import { render, screen } from "../test-utils/render";
-import { ChatAvatar, personName } from "../components/ChatAvatar";
+import { ChatAvatar } from "../components/ChatAvatar";
+import { personName } from "../components/chatAuthor";
 
 describe("ChatAvatar", () => {
   it("shows Polly as the parrot emoji", () => {

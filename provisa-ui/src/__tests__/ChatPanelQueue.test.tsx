@@ -47,7 +47,10 @@ function sseResponse(text: string): Response {
 }
 
 /** Each POST waits until the test answers it (or Stop aborts it). */
-type Pending = { body: { messages: { role: string; content: unknown }[] }; answer: (t: string) => void };
+type Pending = {
+  body: { messages: { role: string; content: unknown }[] };
+  answer: (t: string) => void;
+};
 let pending: Pending[];
 let fetchMock: ReturnType<typeof vi.spyOn>;
 
