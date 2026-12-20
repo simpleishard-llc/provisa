@@ -37682,7 +37682,7 @@
     slicing (ego-graph / upstream / downstream / depth / domain filter), and the GET /admin/lineage/federation
     API. Built INCREMENTALLY (build_federation_graph_incremental): each view''s parsed sub-DAG is memoized
     by its SQL, so a request recomputes ONLY the views whose definition changed and unions the rest from
-    cache; an unchanged input returns the prior merged graph without re-unioning. The entire graph is never rebuilt from scratch.'
+    cache; an unchanged input returns the prior merged graph without re-unioning. The entire graph is never rebuilt from scratch. (Amended 2026-12-20, maintainer, A BAD QUERY SHOWS NO LINEAGE:) Statement Lineage refuses a query it cannot trace: when the statement does not parse, names a relation or command the model does not hold, or yields no edge from any result column to a source, the page shows no graph and says why, naming what could not be resolved. It never draws a result box with no edges. The query the page opens with, and every query a demo or tour puts there, is one that traces in that demo, and a test runs each such query through Statement Lineage and fails when it is refused.'
   use_case: An operator runs impact analysis (change a source column, see everything affected across every
     domain), traces any derived column back to its sources across the whole federation, and inspects circular
     definitions with enough context to judge whether a cycle is an intended time-lagged feedback loop
