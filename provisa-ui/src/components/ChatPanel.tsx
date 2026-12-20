@@ -400,10 +400,8 @@ export function ChatPanel() {
   };
 
   // REQ-1815: Stop refocuses + briefly highlights the prompt box so the user can immediately
-  // continue typing, instead of just silently killing the request. The textarea is still
-  // `disabled={busy}` at the instant Stop is clicked — a disabled element can't take focus — so
-  // the actual focus+flash is deferred to the effect below, which fires once `busy` (and the
-  // `disabled` attribute with it) has actually flipped back to false.
+  // continue typing, instead of just silently killing the request. The focus+flash runs in the
+  // effect below once `busy` has flipped back to false (the Stop icon is gone by then).
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [flashPrompt, setFlashPrompt] = useState(false);
   const stoppedRef = useRef(false);

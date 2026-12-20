@@ -17,6 +17,7 @@ import { useTranslation } from "react-i18next";
 import { ActionIcon, Popover, SimpleGrid, UnstyledButton } from "@mantine/core";
 import { Smile } from "lucide-react";
 import { Tip } from "./Tip";
+import { POLLY_ATTR } from "./modal/pollyLayer";
 
 const PICKER_EMOJI = [
   "👍",
@@ -94,7 +95,13 @@ export function EmojiPicker({
           </ActionIcon>
         </Tip>
       </Popover.Target>
-      <Popover.Dropdown p={6} data-testid="chat-panel-emoji-picker">
+      {/* Portaled out of Polly's panel, so it carries her attribute: a key or a click in it is
+          hers, never counted against a dialog open beneath her (REQ-2277). */}
+      <Popover.Dropdown
+        p={6}
+        data-testid="chat-panel-emoji-picker"
+        {...{ [POLLY_ATTR]: "emoji-picker" }}
+      >
         <SimpleGrid cols={8} spacing={2} verticalSpacing={2}>
           {PICKER_EMOJI.map((emoji) => (
             <UnstyledButton
