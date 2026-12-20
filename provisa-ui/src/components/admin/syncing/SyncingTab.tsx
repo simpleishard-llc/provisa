@@ -24,7 +24,6 @@ import { useSearchParams } from "react-router-dom";
 import {
   Alert,
   Badge,
-  Button,
   Group,
   Loader,
   Stack,
@@ -33,7 +32,7 @@ import {
   TextInput,
   Title,
 } from "@mantine/core";
-import { Plus, RefreshCw, TriangleAlert } from "lucide-react";
+import { RefreshCw, TriangleAlert } from "lucide-react";
 import {
   blankEntry,
   checkEntry,
@@ -67,8 +66,9 @@ import { SyncProductFilter } from "./SyncProductFilter";
 import type { Secrets } from "./EntryFields";
 import { PageActions } from "../../PageActions";
 import { PageCommand } from "../../PageCommand";
+import { CreateButton } from "../../CreateButton";
 
-/** A new entry being made in the panel: empty from Add, or filled from the kept entry it
+/** A new entry being made in the panel: empty from + System, or filled from the kept entry it
  *  duplicates. A kept entry open in the panel is the URL's ?entry=. */
 type Creating = { from?: SyncEntry } | null;
 
@@ -172,13 +172,11 @@ export function SyncingTab() {
             description={t("pageCommands.addSyncTarget")}
             docs="metadata-export/#operating-it-from-the-context-sync-page"
           >
-            <Button
-              leftSection={<Plus size={14} />}
+            <CreateButton
+              label={t("syncingTab.addSystem")}
               data-testid="syncing-add"
               onClick={() => openNew()}
-            >
-              {t("syncingTab.addEntry")}
-            </Button>
+            />
           </PageCommand>
         )}
       </PageActions>
