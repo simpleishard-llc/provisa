@@ -11,7 +11,7 @@
     "title": "Sources",
     "loading": "Loading sources...",
     "filterPlaceholder": "Filter by source ID or type…",
-    "addSource": "+ Source",
+    "addSource": "Source",
     "schemaRefreshFailed": "Schema refresh failed: {{message}}",
     "idLabel": "ID",
     "idPlaceholder": "e.g. sales-pg",

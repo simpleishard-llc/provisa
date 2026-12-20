@@ -45,6 +45,7 @@
     "kind_cargo": "Registre Cargo",
     "kind_git": "Hôte Git",
     "add": "Ajouter un registre",
+    "addLabel": "Registre",
     "none": "Aucun registre de paquets. Les installations proviennent des registres publics.",
     "noMatch": "Aucun registre de paquets ne correspond au filtre.",
     "filterPlaceholder": "Filtrer les registres",

@@ -82,7 +82,8 @@ def _wait(
             "ssh_node() {",
             '  echo "ssh $NODE: $1" >> "$LOG"',
             '  case "$1" in',
-            '    *"Job for provisa.service failed"*) [ "$AT_STACK" = 1 ] ;;',
+            '    *"-n 60"*) echo journal ;;',
+            '    *compose-control-plane.yml*journalctl*) [ "$AT_STACK" = 1 ] && echo "$FAILED" || echo started ;;',
             "    *journalctl*) echo journal ;;",
             '    *ActiveState*) printf "$POLL" ;;',
             "    *) return 9 ;;",
@@ -106,6 +107,7 @@ def _wait(
             "LOG": str(log),
             "POLL": poll,
             "AT_STACK": "1" if at_stack else "0",
+            "FAILED": "Job for provisa.service failed because the control process exited",
         },
     )
     return done, log.read_text().splitlines()
@@ -116,8 +118,8 @@ def test_a_coordinator_whose_startup_stopped_at_the_stack_start_goes_on(tmp_path
     assert done.returncode == 0, done.stderr
     assert "at-stack= node-1" in done.stdout
     # Where it stopped is read from the node: the compose first-launch wrote, and the start that failed.
-    check = [line for line in log if "Job for provisa.service failed" in line]
-    assert check and "/root/.provisa/compose-control-plane.yml" in check[0]
+    check = [line for line in log if "compose-control-plane.yml" in line]
+    assert check and "journalctl -u google-startup-scripts.service -b" in check[0]
 
 
 def test_a_startup_that_stopped_anywhere_else_still_ends_the_release_with_its_journal(tmp_path):
@@ -131,7 +133,7 @@ def test_without_the_stack_mode_an_unrecorded_end_is_refused_as_before(tmp_path)
     # The sandbox VM's wait, and any wait that does not push the compose after it.
     done, log = _wait(tmp_path, _ENDED_UNRECORDED, at_stack=True, mode="")
     assert done.returncode == 1
-    assert not any("Job for provisa.service failed" in line for line in log)
+    assert not any("compose-control-plane.yml" in line for line in log)
 
 
 def test_a_recorded_run_is_complete_and_needs_no_repair(tmp_path):

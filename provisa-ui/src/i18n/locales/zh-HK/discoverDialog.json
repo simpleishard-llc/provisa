@@ -69,7 +69,7 @@
     "unreadTable": "{{table}}：{{reason}}",
     "waiting_one": "{{count}} 項建議等待決定。",
     "waiting_other": "{{count}} 項建議等待決定。",
-    "newRun": "新的執行",
+    "newRun": "執行",
     "noSuggestions": "今次執行沒有待處理的建議。",
     "restore": {
       "fromLastRun": "這些是你上次執行的欄位。",

@@ -32,7 +32,7 @@ import { Select } from "../components/Select";
 import { useAuth } from "../context/AuthContext";
 import { useCapability } from "../hooks/useCapability";
 import { useDomainFilter } from "../context/DomainFilterContext";
-import { Pencil, Plus, Terminal } from "lucide-react";
+import { Pencil, Terminal } from "lucide-react";
 import { FilterInput } from "../components/admin/FilterInput";
 import {
   fetchActions,
@@ -106,6 +106,7 @@ import { MultiSelect } from "../components/MultiSelect";
 import { PageActions } from "../components/PageActions";
 import { PageCommand } from "../components/PageCommand";
 import { notifySuccess } from "../lib/notifySuccess";
+import { CreateButton } from "../components/CreateButton";
 
 /** A function's or a webhook's row, as the list's narrowings read it. */
 /** REQ-1159 (amended 2026-11-28): a function's Returns as its row shows it: the registered table
@@ -924,13 +925,11 @@ export function CommandsPage() {
               description={t("pageCommands.addCommand")}
               docs="commands/#authoring-a-command"
             >
-              <Button
-                leftSection={<Plus size={14} />}
+              <CreateButton
+                label={t("commandsPage.addCommand")}
                 data-testid="commands-toggle-form"
                 onClick={openCreate}
-              >
-                {t("commandsPage.addCommand")}
-              </Button>
+              />
             </PageCommand>
           )}
         </PageActions>

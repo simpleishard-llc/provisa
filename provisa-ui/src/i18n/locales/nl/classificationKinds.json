@@ -11,7 +11,7 @@
     "enabledAria": "Toetsen op {{kind}}",
     "sensitive": "Gevoelig",
     "noMask": "Geen",
-    "addKind": "+ Soort",
+    "addKind": "Soort",
     "closeForm": "Sluiten",
     "createTitle": "Nieuwe soort",
     "editAria": "{{kind}} bewerken",

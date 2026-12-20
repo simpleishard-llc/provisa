@@ -5,6 +5,7 @@
     "restartNote": "此页面上的更改在节点重启后生效:平台的区域、默认授予,以及每个组织的区域和存储。",
     "restartPending": "已保存。在重启之前,节点继续使用之前读取的内容运行。",
     "add": "添加区域",
+    "addLabel": "区域",
     "editTitle": "编辑区域 {{id}}",
     "detailPanel": "平台区域详情",
     "colRegion": "区域",

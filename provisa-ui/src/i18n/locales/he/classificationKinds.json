@@ -11,7 +11,7 @@
     "enabledAria": "בדוק {{kind}}",
     "sensitive": "רגיש",
     "noMask": "אין",
-    "addKind": "+ סוג",
+    "addKind": "סוג",
     "closeForm": "סגירה",
     "createTitle": "סוג חדש",
     "editAria": "עריכת {{kind}}",

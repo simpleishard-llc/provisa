@@ -3,6 +3,7 @@
     "title": "Report",
     "add": "Aggiungi",
     "addTitle": "Aggiungi report",
+    "addLabel": "Report",
     "addHint": "Un report è una vista governata nel dominio ops. Il suo SQL viene eseguito tramite la pipeline di query sotto controllo di accesso per ruolo e dominio.",
     "nameLabel": "Nome",
     "descriptionLabel": "Descrizione",

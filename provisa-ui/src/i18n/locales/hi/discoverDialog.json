@@ -69,7 +69,7 @@
     "unreadTable": "{{table}}: {{reason}}",
     "waiting_one": "{{count}} सुझाव निर्णय की प्रतीक्षा में है।",
     "waiting_other": "{{count}} सुझाव निर्णय की प्रतीक्षा में हैं।",
-    "newRun": "नया रन",
+    "newRun": "रन",
     "noSuggestions": "इस रन का कोई सुझाव प्रतीक्षा में नहीं है।",
     "restore": {
       "fromLastRun": "ये आपके पिछले रन के फ़ील्ड हैं।",

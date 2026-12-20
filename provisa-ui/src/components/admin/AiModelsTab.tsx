@@ -27,7 +27,7 @@ import {
   TextInput,
 } from "@mantine/core";
 import { Autocomplete, Select } from "../Select";
-import { Plus, Trash2, TriangleAlert } from "lucide-react";
+import { Trash2, TriangleAlert } from "lucide-react";
 import {
   fetchAiModels,
   fetchModelLimits,
@@ -46,6 +46,7 @@ import {
 import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";
 import { ListTable, ListRow } from "../list/ListTable";
 import { FieldGroup, FormField, FormFooter, FormLayout } from "../form/FormLayout";
+import { CreateButton } from "../CreateButton";
 
 // REQ-464, REQ-419, REQ-500, REQ-370, REQ-1790: configure per-operation AI model assignments, the
 // embedding-model registry, custom AI endpoints (openai/anthropic style), and the NL rate limit.
@@ -722,7 +723,9 @@ export function AiModelsTab() {
                     allowDecimal={false}
                     allowNegative={false}
                     thousandSeparator={separator}
-                    onChange={(val) => setVector(i, { batch_texts: val === "" ? null : Number(val) })}
+                    onChange={(val) =>
+                      setVector(i, { batch_texts: val === "" ? null : Number(val) })
+                    }
                   />
                 </Table.Td>
                 <Table.Td>
@@ -734,7 +737,9 @@ export function AiModelsTab() {
                     allowDecimal={false}
                     allowNegative={false}
                     thousandSeparator={separator}
-                    onChange={(val) => setVector(i, { batch_tokens: val === "" ? null : Number(val) })}
+                    onChange={(val) =>
+                      setVector(i, { batch_tokens: val === "" ? null : Number(val) })
+                    }
                   />
                 </Table.Td>
                 <Table.Td>
@@ -770,14 +775,12 @@ export function AiModelsTab() {
           </Table.Tbody>
         </ListTable>
         <Group>
-          <Button
+          <CreateButton
+            label={t("aiModelsTab.addVectorModel")}
             variant="light"
-            leftSection={<Plus size={14} />}
             onClick={addVector}
             data-testid="ai-models-add-vector"
-          >
-            {t("aiModelsTab.addVectorModel")}
-          </Button>
+          />
         </Group>
       </Panel>
 
@@ -860,14 +863,12 @@ export function AiModelsTab() {
           </Table.Tbody>
         </ListTable>
         <Group>
-          <Button
+          <CreateButton
+            label={t("aiModelsTab.addEndpoint")}
             variant="light"
-            leftSection={<Plus size={14} />}
             onClick={addEndpoint}
             data-testid="ai-models-add-endpoint"
-          >
-            {t("aiModelsTab.addEndpoint")}
-          </Button>
+          />
         </Group>
       </Panel>
 
