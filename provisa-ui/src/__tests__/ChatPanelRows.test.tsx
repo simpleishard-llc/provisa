@@ -111,13 +111,13 @@ describe("ChatPanel rows", () => {
     await waitFor(() => expect(pending).toHaveLength(1));
 
     expect(rows()).toHaveLength(2);
-    expect(rows()[1]).toHaveTextContent("…");
+    expect(within(rows()[1]).getByTestId("chat-working-mark")).toBeInTheDocument();
 
     // The tool-only round ends and the next one is still pending: still one working row.
     pending[0]([TOOL_ONLY_ROUND]);
     await waitFor(() => expect(pending).toHaveLength(2));
     expect(rows()).toHaveLength(2);
-    expect(rows()[1]).toHaveTextContent("…");
+    expect(within(rows()[1]).getByTestId("chat-working-mark")).toBeInTheDocument();
     expect(within(rows()[1]).getByTestId("chat-avatar")).toHaveAttribute(
       "data-author-kind",
       "polly",

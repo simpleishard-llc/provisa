@@ -27,6 +27,9 @@ opens every published demo through the site as a visitor does, walks its tour, c
 exits 1 naming each demo and step that failed. ``--connect HOST:PORT`` sends every connection to the
 site's host there instead (REQ-2421: a release walks a new coordinator on its private address, through
 a tunnel, before the front door sends it anything), keeping the site's name for TLS and Host.
+``--named DIR`` walks the demos, tours and example queries of that ``demo/named`` tree instead of
+this checkout's: a release runs its tag's demos, not the checkout's (519 release check, 2026-12-20:
+realcustomers, published on main after the tag, was walked and refused as no published demo).
 """
 
 # Requirements: REQ-2006, REQ-2066, REQ-2083
@@ -434,12 +437,21 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument(
         "--connect", help="HOST:PORT every connection to the site's host goes to instead"
     )
+    check.add_argument(
+        "--named",
+        type=Path,
+        default=NAMED,
+        help="the demo/named tree of the code the site runs (default: this checkout's)",
+    )
     args = parser.parse_args(argv)
     if args.connect:
         connect_through(httpx.URL(args.site).host, args.connect)
-    demos = published_demos()
+    demos = published_demos(args.named)
+    if not demos:
+        print(f"no published demo under {args.named}", file=sys.stderr)
+        return 1
     with httpx.Client(base_url=args.site.rstrip("/")) as client:
-        failures = verify(client, demos, open_deadline_s=args.open_deadline)
+        failures = verify(client, demos, args.named, open_deadline_s=args.open_deadline)
     if failures:
         print(f"{len(failures)} demo check(s) failed:", file=sys.stderr)
         for failure in failures:

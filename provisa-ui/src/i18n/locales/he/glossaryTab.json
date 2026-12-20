@@ -12,7 +12,6 @@
     "definitionLabel": "הגדרה",
     "calculationMethodLabel": "שיטת חישוב",
     "calculationMethodPlaceholder": "איך הערך מחושב, במונחים עסקיים",
-    "measuredByLabel": "נמדד על ידי",
     "domainsLabel": "תחומים",
     "domainsHint": "למושג אין עמודות שמהן נגזרים התחומים שלו, לכן ציינו אותם כאן. מי שמגיע לאחד מהם רשאי לקרוא ולנהל את המונח.",
     "rename": "שנה שם",
@@ -191,6 +190,9 @@
     "groundingValue_grounded": "מעוגן",
     "groundingValue_grounded_pending": "מעוגן · דרך טיוטה",
     "groundingValue_not_grounded": "לא מעוגן",
+    "groundingThroughMetrics_one": "דרך המדד {{metrics}}",
+    "groundingThroughMetrics_two": "דרך המדדים {{metrics}}",
+    "groundingThroughMetrics_other": "דרך המדדים {{metrics}}",
     "pendingOn": "אישור {{terms}} מעגן אותו.",
     "filterStatus": "סטטוס",
     "filterStatusHint": "הצג רק סטטוסים אלה",
@@ -309,6 +311,7 @@
     "groundingReachColumns_two": "מעוגן: מגיע לנתונים ב-{{count}} עמודות",
     "groundingReachTables_two": "מעוגן: מגיע לנתונים ב-{{count}} טבלאות",
     "piiOnTip_two": "PII: פעיל. מסמן {{count}} עמודות. כבה כדי להסיר את הסימון מהמונח.",
-    "definedTitle": "מוגדר ב"
+    "definedTitle": "מוגדר ב",
+    "measuredByLabel": "נמדד על ידי"
   }
 }

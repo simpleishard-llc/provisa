@@ -2359,7 +2359,10 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     # 0. Regions and their stores (REQ-1921/1922), before the sources and tables that name them.
     from provisa.core.repositories import region as region_repo
 
-    for store in config.stores:
+    # As written: a store's URL carries its credential, kept the reference the file gave and
+    # resolved where it is used (region_stores.bind_region_stores). Stored resolved, it held the
+    # password of the host that seeded it, and a host given another was refused at every start.
+    for store in config.written.stores:
         await region_repo.upsert_store(conn, store)
     for selected in config.regions:
         await region_repo.upsert_region(conn, selected)

@@ -12,7 +12,6 @@
     "definitionLabel": "Definition",
     "calculationMethodLabel": "Berechnungsmethode",
     "calculationMethodPlaceholder": "Wie der Wert berechnet wird, in fachlicher Sprache",
-    "measuredByLabel": "Gemessen durch",
     "domainsLabel": "Domänen",
     "domainsHint": "Ein Konzept hat keine Spalten, aus denen sich seine Domänen ableiten, daher benennen Sie sie hier. Wer eine davon erreicht, darf den Begriff lesen und pflegen.",
     "rename": "Umbenennen",
@@ -191,6 +190,8 @@
     "groundingValue_grounded": "Verankert",
     "groundingValue_grounded_pending": "Verankert · über einen Entwurf",
     "groundingValue_not_grounded": "Nicht verankert",
+    "groundingThroughMetrics_one": "Über die Metrik {{metrics}}",
+    "groundingThroughMetrics_other": "Über die Metriken {{metrics}}",
     "pendingOn": "Die Freigabe von {{terms}} verankert ihn.",
     "filterStatus": "Status",
     "filterStatusHint": "Nur diese Status anzeigen",
@@ -295,6 +296,7 @@
     "rejectEdge": "Ablehnen",
     "rejectedEdges": "Abgelehnt",
     "restoreEdge": "Wiederherstellen",
-    "definedTitle": "Definiert in"
+    "definedTitle": "Definiert in",
+    "measuredByLabel": "Gemessen durch"
   }
 }

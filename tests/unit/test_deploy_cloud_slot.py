@@ -237,7 +237,8 @@ def test_the_walk_runs_outside_the_slot(tmp_path):
     script = "\n".join(
         [
             "set -euo pipefail",
-            f'REPO="{repo}" SITE=https://cloud.example.test',
+            # RELEASE_TAG is the script's global ("${2:-}"): empty outside the release arm.
+            f'REPO="{repo}" SITE=https://cloud.example.test RELEASE_TAG=""',
             _function("verify_sandbox_demos"),
             "verify_sandbox_demos",
         ]
