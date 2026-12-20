@@ -37,6 +37,8 @@ const SHARED_CONTROLS: Readonly<Record<string, string>> = {
   "components/form/DestructiveConfirmButton.tsx": "the one destructive confirm",
   "components/MultiSelect.tsx":
     "one reusable input: its selected values are chips with a remove button",
+  "components/CreateButton.tsx":
+    "the one create button; in a dialog it adds a row or section to the content",
 };
 
 /**
