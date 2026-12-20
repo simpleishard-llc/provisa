@@ -189,6 +189,7 @@ describe("a glossary term's tags", () => {
     refs: [],
     command_refs: [],
     experts: [],
+    measured_by: [],
     export_excluded: false,
   } as unknown as GlossaryTermDetail;
 

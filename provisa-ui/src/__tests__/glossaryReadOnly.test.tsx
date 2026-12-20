@@ -117,6 +117,7 @@ const REVENUE_DETAIL: GlossaryTermDetail = {
   entity: null,
   can_make_entity: false,
   curatable: true,
+  measured_by: [],
 };
 
 /** Mount the tab and open Revenue. */

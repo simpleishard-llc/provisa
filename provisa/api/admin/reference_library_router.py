@@ -472,6 +472,9 @@ async def _cited_by_tags(
                         "object_type": r["object_type"],
                         "object_key": r["object_key"],
                         "object_name": names[r["object_key"]],
+                        # A row rule as a configuration names it (RowRuleRef): its role and its
+                        # target; None on every other object.
+                        "rls_rule": r["rls_rule"],
                         **_citation(c),
                     }
                 )
@@ -488,7 +491,8 @@ async def _object_names(conn: Connection, rows: list[dict]) -> dict[str, str]:  
     table as a statement names it (its domain's SQL name, then its virtual name), a column as its
     table's name then the column, a document or a section by the document's title (the section's
     heading or page is in its key), a command's output column as the command then the column, a
-    term by its name. Every other object's key already carries its name."""
+    term by its name, a row rule by its target (its role is on the answer's ``rls_rule``). Every
+    other object's key already carries its name."""
     from sqlalchemy import select
 
     from provisa.compiler.naming import domain_to_sql_name
@@ -525,6 +529,11 @@ async def _object_names(conn: Connection, rows: list[dict]) -> dict[str, str]:  
         # A table's virtual name is its alias when set, otherwise its table name (REQ-014).
         return f"{domain_to_sql_name(t.domain_id)}.{t.alias or t.table_name}"
 
+    def rule_target(ref: dict) -> str:
+        # A rule's target as RLSRule's description names it: its table, else its domain, its
+        # action or its tag (RowRuleRef carries only the ones set).
+        return next(ref[k] for k in ("table_id", "domain_id", "action_name", "tag_id") if k in ref)
+
     def name(r: dict) -> str:
         kind = r["object_type"]
         if kind == "table":
@@ -537,6 +546,8 @@ async def _object_names(conn: Connection, rows: list[dict]) -> dict[str, str]:  
             return f"{r['command_name']}.{r['column_name']}"
         if kind == "term":
             return r["term"]
+        if kind == "rls_rule":
+            return rule_target(r["rls_rule"])
         return r["object_key"].partition(":")[2]
 
     return {r["object_key"]: name(r) for r in rows}

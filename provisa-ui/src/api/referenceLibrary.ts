@@ -191,6 +191,15 @@ export interface LibraryAssignmentCitedBy extends LibraryTagCitedBy {
   /** The object as a user names it (a column as domain.table.column, a section by its document's
    *  title), never its internal id. */
   object_name: string;
+  /** A row rule as a configuration names it: its role and its target; null on any other object. */
+  rls_rule: {
+    role_id: string;
+    table_id?: string;
+    domain_id?: string;
+    action_name?: string;
+    tag_id?: string;
+    rights: string[];
+  } | null;
 }
 
 export interface LibraryCitedBy {

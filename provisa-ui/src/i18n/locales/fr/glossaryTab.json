@@ -12,6 +12,7 @@
     "definitionLabel": "Définition",
     "calculationMethodLabel": "Méthode de calcul",
     "calculationMethodPlaceholder": "Comment la valeur est calculée, en termes métier",
+    "measuredByLabel": "Mesuré par",
     "domainsLabel": "Domaines",
     "domainsHint": "Un concept n’a pas de colonnes dont dériver ses domaines : nommez-les ici. Quiconque atteint l’un d’eux peut lire et gérer le terme.",
     "rename": "Renommer",

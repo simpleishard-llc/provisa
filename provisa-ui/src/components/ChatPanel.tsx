@@ -47,8 +47,10 @@ import {
   Mic,
   MicOff,
   Paperclip,
+  Pencil,
   Play,
   Square,
+  Trash2,
   X,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
@@ -76,6 +78,10 @@ import { useResizableSize } from "../hooks/useResizableSize";
 import { FormField, FormFooter, FormLayout } from "./form/FormLayout";
 import { Tip, TipSurface } from "./Tip";
 import { ChatArtifact } from "./ChatArtifact";
+import { ChatAvatar } from "./ChatAvatar";
+import { personName, type ChatAuthor } from "./chatAuthor";
+import { EmojiPicker } from "./EmojiPicker";
+import { insertAtCaret } from "../lib/insertAtCaret";
 import { adminRequestSent, serverToolRan } from "../mcp/pollyWrites";
 
 const MIN_WIDTH = 320;
@@ -113,7 +119,14 @@ const MARKDOWN_COMPONENTS = {
 export function ChatPanel() {
   const { t } = useTranslation();
   const suggestedQuestions = SUGGESTION_KEYS.map((k) => t(`chatPanel.suggestion.${k}`));
-  const { role, selectedRoles } = useAuth();
+  const { role, selectedRoles, givenName, familyName, displayName, email, picture } = useAuth();
+  // REQ-1795 (amended 2026-12-17, AVATARS AND EMOJI): who wrote each message, for its avatar.
+  const me: ChatAuthor = {
+    kind: "person",
+    name: personName({ givenName, familyName, displayName, email }),
+    picture,
+  };
+  const POLLY: ChatAuthor = { kind: "polly" };
   // REQ-1812: local-dev/demo (unsecured) auth reconstructs request.state.assignments purely from
   // this header, splitting it on commas (see provisa/auth/middleware.py) — sending only role?.id
   // (the single collapsed "acting" role) meant the "Role: All" case never actually carried the
@@ -377,14 +390,18 @@ export function ChatPanel() {
         : draft;
     setDraft("");
     promptHistory.record(text);
+    // REQ-1795 (amended 2026-12-17, STOP AND QUEUED PROMPTS): while Polly answers, the prompt waits
+    // in the queue and is sent when her answer ends.
+    if (busy) {
+      if (text.trim()) enqueue(text.trim());
+      return;
+    }
     void send(text);
   };
 
   // REQ-1815: Stop refocuses + briefly highlights the prompt box so the user can immediately
-  // continue typing, instead of just silently killing the request. The textarea is still
-  // `disabled={busy}` at the instant Stop is clicked — a disabled element can't take focus — so
-  // the actual focus+flash is deferred to the effect below, which fires once `busy` (and the
-  // `disabled` attribute with it) has actually flipped back to false.
+  // continue typing, instead of just silently killing the request. The focus+flash runs in the
+  // effect below once `busy` has flipped back to false (the Stop icon is gone by then).
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [flashPrompt, setFlashPrompt] = useState(false);
   const stoppedRef = useRef(false);
@@ -392,14 +409,77 @@ export function ChatPanel() {
     stoppedRef.current = true;
     cancel();
   };
+
+  // REQ-1795 (amended 2026-12-17, STOP AND QUEUED PROMPTS): prompts sent while Polly answers, in
+  // order. Each can be edited or removed until it is sent; Stop leaves them in place.
+  const [queue, setQueue] = useState<{ id: number; text: string }[]>([]);
+  const queueSeq = useRef(0);
+  const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
+  const enqueue = (text: string) => setQueue((q) => [...q, { id: ++queueSeq.current, text }]);
+  const unqueue = (id: number) => setQueue((q) => q.filter((item) => item.id !== id));
+  const saveEdit = () => {
+    if (editing === null) return;
+    const text = editing.text.trim();
+    // Emptied, the prompt is removed: there is nothing left to send.
+    setQueue((q) =>
+      text
+        ? q.map((item) => (item.id === editing.id ? { ...item, text } : item))
+        : q.filter((item) => item.id !== editing.id),
+    );
+    setEditing(null);
+  };
+  const sendQueued = (id: number) => {
+    const item = queue.find((q) => q.id === id);
+    if (item === undefined || busy) return;
+    unqueue(id);
+    void send(item.text);
+  };
+  // What the effect below reads when her answer ends: this render's queue and `send`, whose
+  // history already holds the answer that just ended.
+  const drainRef = useRef({ queue, editing, send });
   useEffect(() => {
-    if (busy || !stoppedRef.current) return;
-    stoppedRef.current = false;
-    textareaRef.current?.focus();
-    setFlashPrompt(true);
-    const t = window.setTimeout(() => setFlashPrompt(false), 650);
-    return () => window.clearTimeout(t);
+    drainRef.current = { queue, editing, send };
+  });
+  const wasBusyRef = useRef(busy);
+  useEffect(() => {
+    const ended = wasBusyRef.current && !busy;
+    wasBusyRef.current = busy;
+    if (!ended) return;
+    if (stoppedRef.current) {
+      // Stopped: the queue stays as it is (each prompt in it can still be sent, edited or
+      // removed), and the prompt box takes focus for the next thing to say.
+      stoppedRef.current = false;
+      textareaRef.current?.focus();
+      setFlashPrompt(true);
+      const t = window.setTimeout(() => setFlashPrompt(false), 650);
+      return () => window.clearTimeout(t);
+    }
+    // Her answer ended: the first queued prompt not being edited goes next.
+    const { queue: waiting, editing: inEdit, send: sendNow } = drainRef.current;
+    const next = waiting.find((item) => item.id !== inEdit?.id);
+    if (next === undefined) return;
+    setQueue((q) => q.filter((item) => item.id !== next.id));
+    void sendNow(next.text);
   }, [busy]);
+
+  // REQ-1795 (amended 2026-12-17, AVATARS AND EMOJI): a picked emoji goes in at the caret, and
+  // the caret is put back right after it once the draft has re-rendered.
+  const caretAfterInsert = useRef<number | null>(null);
+  const insertEmoji = (emoji: string) => {
+    // The picker sits in the prompt box's own corner, so the box is mounted whenever it is.
+    const box = textareaRef.current!;
+    const { value, caret } = insertAtCaret(draft, box.selectionStart, box.selectionEnd, emoji);
+    caretAfterInsert.current = caret;
+    setDraft(value);
+  };
+  useEffect(() => {
+    const caret = caretAfterInsert.current;
+    if (caret === null) return;
+    caretAfterInsert.current = null;
+    const box = textareaRef.current!;
+    box.focus();
+    box.setSelectionRange(caret, caret);
+  }, [draft]);
 
   // REQ-1821: the tool-call log has a max height (it can grow long over a multi-step turn), so it
   // needs to auto-scroll to the newest entry the same way the message list would, rather than
@@ -637,46 +717,138 @@ export function ChatPanel() {
             </Stack>
           )}
           {messages.map((m, i) => (
-            <Box
+            <Group
               key={i}
-              className="chat-message"
-              pos="relative"
+              data-testid="chat-message"
+              align="flex-start"
+              gap={6}
+              wrap="nowrap"
               mb="sm"
-              p="xs"
-              style={{
-                borderRadius: 8,
-                background: m.role === "user" ? "var(--mantine-color-blue-light)" : "transparent",
-                fontSize: "var(--mantine-font-size-xs)",
-              }}
             >
-              <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
-                {m.text || (busy && i === messages.length - 1 && !m.artifacts ? "…" : "")}
-              </ReactMarkdown>
-              {m.artifacts?.map((a, j) => (
-                <ChatArtifact key={j} artifact={a} />
-              ))}
-              {m.text && (
-                <CopyButton value={m.text} timeout={1500}>
-                  {({ copied, copy }) => (
-                    <Tip text={copied ? "Copied" : "Copy"}>
+              <ChatAvatar author={m.role === "user" ? me : POLLY} />
+              <Box
+                className="chat-message"
+                pos="relative"
+                p="xs"
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  borderRadius: 8,
+                  background: m.role === "user" ? "var(--mantine-color-blue-light)" : "transparent",
+                  fontSize: "var(--mantine-font-size-xs)",
+                }}
+              >
+                <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
+                  {m.text || (busy && i === messages.length - 1 && !m.artifacts ? "…" : "")}
+                </ReactMarkdown>
+                {m.artifacts?.map((a, j) => (
+                  <ChatArtifact key={j} artifact={a} />
+                ))}
+                {m.text && (
+                  <CopyButton value={m.text} timeout={1500}>
+                    {({ copied, copy }) => (
+                      <Tip text={copied ? "Copied" : "Copy"}>
+                        <ActionIcon
+                          className="chat-message-copy"
+                          size="xs"
+                          variant="subtle"
+                          color={copied ? "teal" : "gray"}
+                          onClick={copy}
+                          data-testid="chat-message-copy"
+                          style={{ position: "absolute", top: 2, right: 2 }}
+                        >
+                          {copied ? <Check size={12} /> : <Copy size={12} />}
+                        </ActionIcon>
+                      </Tip>
+                    )}
+                  </CopyButton>
+                )}
+              </Box>
+            </Group>
+          ))}
+        </ScrollArea>
+
+        {queue.length > 0 && (
+          <Stack gap={4} mb="xs" data-testid="chat-panel-queue">
+            {queue.map((item) => (
+              <Paper key={item.id} withBorder p={4} radius="sm" data-testid="chat-panel-queued">
+                <Group gap={4} wrap="nowrap" align="flex-start">
+                  <Badge size="xs" variant="light" color="gray" mt={2} style={{ flexShrink: 0 }}>
+                    {t("chatPanel.queued")}
+                  </Badge>
+                  {editing?.id === item.id ? (
+                    <Textarea
+                      data-testid="chat-panel-queued-editor"
+                      aria-label={t("chatPanel.queuedEdit")}
+                      size="xs"
+                      autosize
+                      minRows={1}
+                      maxRows={4}
+                      autoFocus
+                      style={{ flex: 1 }}
+                      value={editing.text}
+                      onChange={(e) => setEditing({ id: item.id, text: e.currentTarget.value })}
+                      onBlur={saveEdit}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          saveEdit();
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          setEditing(null);
+                        }
+                      }}
+                    />
+                  ) : (
+                    <Text size="xs" style={{ flex: 1, minWidth: 0, ...WRAP }}>
+                      {item.text}
+                    </Text>
+                  )}
+                  {!busy && (
+                    <Tip text={t("chatPanel.queuedSend")} named>
                       <ActionIcon
-                        className="chat-message-copy"
                         size="xs"
                         variant="subtle"
-                        color={copied ? "teal" : "gray"}
-                        onClick={copy}
-                        data-testid="chat-message-copy"
-                        style={{ position: "absolute", top: 2, right: 2 }}
+                        data-testid="chat-panel-queued-send"
+                        aria-label={t("chatPanel.queuedSend")}
+                        onClick={() => sendQueued(item.id)}
                       >
-                        {copied ? <Check size={12} /> : <Copy size={12} />}
+                        <Play size={10} fill="currentColor" />
                       </ActionIcon>
                     </Tip>
                   )}
-                </CopyButton>
-              )}
-            </Box>
-          ))}
-        </ScrollArea>
+                  <Tip text={t("chatPanel.queuedEdit")} named>
+                    <ActionIcon
+                      size="xs"
+                      variant="subtle"
+                      color="gray"
+                      data-testid="chat-panel-queued-edit"
+                      aria-label={t("chatPanel.queuedEdit")}
+                      onClick={() => setEditing({ id: item.id, text: item.text })}
+                    >
+                      <Pencil size={10} />
+                    </ActionIcon>
+                  </Tip>
+                  <Tip text={t("chatPanel.queuedRemove")} named>
+                    <ActionIcon
+                      size="xs"
+                      variant="subtle"
+                      color="gray"
+                      data-testid="chat-panel-queued-remove"
+                      aria-label={t("chatPanel.queuedRemove")}
+                      onClick={() => {
+                        if (editing?.id === item.id) setEditing(null);
+                        unqueue(item.id);
+                      }}
+                    >
+                      <Trash2 size={10} />
+                    </ActionIcon>
+                  </Tip>
+                </Group>
+              </Paper>
+            ))}
+          </Stack>
+        )}
 
         <Textarea
           ref={textareaRef}
@@ -692,14 +864,31 @@ export function ChatPanel() {
             }
             promptHistory.onKeyDown(e);
           }}
-          disabled={busy}
           autosize
           minRows={2}
           maxRows={6}
           rightSectionPointerEvents="auto"
-          rightSectionWidth={speech.supported ? 56 : 32}
+          // 26px per icon: Stop while she answers, the emoji picker, attach, and the mic.
+          rightSectionWidth={6 + 26 * ((busy ? 1 : 0) + 2 + (speech.supported ? 1 : 0))}
           rightSection={
             <Group gap={2} wrap="nowrap">
+              {/* REQ-1795 (amended 2026-12-17): Stop is a square icon in the prompt box's corner,
+                  its label the tooltip and aria-label; the box stays usable meanwhile. */}
+              {busy && (
+                <Tip text={t("chatPanel.stop")} named>
+                  <ActionIcon
+                    variant="subtle"
+                    color="red"
+                    size="sm"
+                    data-testid="chat-panel-stop"
+                    aria-label={t("chatPanel.stop")}
+                    onClick={stopSend}
+                  >
+                    <Square size={12} fill="currentColor" className="chat-panel-stop-icon" />
+                  </ActionIcon>
+                </Tip>
+              )}
+              <EmojiPicker onPick={insertEmoji} />
               <FileButton onChange={(f) => void onAttach(f)} accept={ATTACHMENT_ACCEPT}>
                 {(props) => (
                   <Tip text={t("chatPanel.attach", { limit: attachLimitMb })}>
@@ -756,25 +945,16 @@ export function ChatPanel() {
             ))}
           </Group>
         )}
-        {/* REQ-1815: a media-style stop/go control, not a spinner — while busy this IS a red
-            "stop" square (pulsing to show the request is still running) whose click aborts the
-            in-flight fetch and refocuses + flashes the prompt box so the user can immediately
-            type a follow-up; idle, it's a plain "go" triangle. */}
+        {/* REQ-1815, REQ-1795 (amended 2026-12-17): Send. While Polly answers it queues the
+            prompt; Stop is the icon in the prompt box's corner. */}
         <Button
           mt="xs"
-          color={busy ? "red" : undefined}
-          leftSection={
-            busy ? (
-              <Square size={14} fill="currentColor" className="chat-panel-stop-icon" />
-            ) : (
-              <Play size={14} fill="currentColor" />
-            )
-          }
-          onClick={busy ? stopSend : onSend}
-          disabled={!busy && !draft.trim()}
+          leftSection={<Play size={14} fill="currentColor" />}
+          onClick={onSend}
+          disabled={!draft.trim()}
           data-testid="chat-panel-send"
         >
-          {busy ? t("chatPanel.stop") : t("chatPanel.send")}
+          {t("chatPanel.send")}
         </Button>
 
         {/* REQ-1812: confined WITHIN the chat panel, not the viewport. Must be a DESCENDANT of this

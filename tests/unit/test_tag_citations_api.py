@@ -32,7 +32,14 @@ from provisa.api.admin.schema_query import Query
 from provisa.api.admin.types import LibraryCitationInput, TagAssignmentInput, TagInput
 from provisa.core.models import Tag, TagAssignment
 from provisa.core.repositories import tag as tag_repo
-from provisa.core.schema_org import domains, reference_citations, registered_tables, sources
+from provisa.core.schema_org import (
+    domains,
+    reference_citations,
+    registered_tables,
+    rls_rules,
+    roles,
+    sources,
+)
 from provisa.reference_library import citations, store
 from tests.unit.gate_identity import grant
 
@@ -291,6 +298,47 @@ async def test_a_document_names_each_object_citing_it_as_a_user_knows_it(library
         f"section:{ids['hr']}:heading:{SCOPE}": "hr policy",
         "command_column:monthly_report:total": "monthly_report.total",
     }
+
+
+async def test_a_row_rule_citing_a_document_is_named_by_its_table_and_role(library, monkeypatch):
+    """A tag assignment on a row rule citing the document names the rule by its target table and
+    carries its role, as a configuration names the rule (RowRuleRef), never by its serial."""
+    db, ids = library
+    sales = ids["sales"]
+    async with db.acquire() as conn:
+        await conn.execute_core(insert(roles).values(id="eu_reader", description="eu_reader"))
+        await tag_repo.upsert(
+            conn, Tag(id="reviewed", applies_to=["rls_rule"], description="Reviewed")
+        )
+        orders = (
+            await conn.execute_core(
+                insert(registered_tables)
+                .values(
+                    source_id="pg", domain_id="sales", schema_name="public", table_name="orders"
+                )
+                .returning(registered_tables.c.id)
+            )
+        ).scalar_one()
+        rule = (
+            await conn.execute_core(
+                insert(rls_rules)
+                .values(
+                    table_id=orders,
+                    role_id="eu_reader",
+                    filter_expr=b"region = 'EU'",
+                    description="EU rows only",
+                    rights="R",
+                )
+                .returning(rls_rules.c.id)
+            )
+        ).scalar_one()
+        on_rule = TagAssignment(tag_id="reviewed", object_type="rls_rule", rls_rule_id=rule)
+        await tag_repo.assign(conn, on_rule)
+        await tag_repo.cite_assignment(conn, on_rule, citations.Place(sales, SCOPE), None)
+    _info, everyone = _scoped(monkeypatch, ["*"], "glossary_read", "access_config")
+    [cited] = (await router.cited_by(sales, everyone))["tag_assignments"]
+    assert (cited["object_key"], cited["object_name"]) == (f"rls_rule:{rule}", "orders")
+    assert cited["rls_rule"] == {"role_id": "eu_reader", "table_id": "orders", "rights": ["R"]}
 
 
 # One assignment form: the assignment and its citations saved by one assignTag call (REQ-2208).

@@ -10,8 +10,9 @@
 
 // The one overflow of a row of buttons (REQ-2277): the row never wraps. When it is too narrow for
 // every button, the buttons move from the end, in order, into a (...) menu at the row's end, and
-// come back one at a time as it widens. A page header's commands (PageActions) and an object's
-// Query it links (QueryIt) are drawn by it; neither has an overflow of its own.
+// come back one at a time as it widens. A page header's commands (PageActions), a detail panel
+// head's actions (PanelActions) and an object's Query it links (QueryIt) are drawn by it; none has
+// an overflow of its own.
 
 import {
   Fragment,
@@ -58,6 +59,7 @@ export function OverflowRow({
   items,
   measure,
   lead,
+  moreSize = "lg",
   className,
   style,
   testId,
@@ -70,6 +72,8 @@ export function OverflowRow({
   measure: "parent" | "row";
   /** Drawn first in the row and never moved into the menu (a heading). */
   lead?: ReactNode;
+  /** The (...) button's size: a page header's, or a detail panel head's (its actions' height). */
+  moreSize?: "lg" | number;
   className: string;
   style?: CSSProperties;
   testId: string;
@@ -143,7 +147,7 @@ export function OverflowRow({
           <Menu.Target>
             <ActionIcon
               variant="subtle"
-              size="lg"
+              size={moreSize}
               aria-label={t("pageActions.more")}
               data-testid={moreTestId}
             >

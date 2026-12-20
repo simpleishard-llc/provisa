@@ -12,6 +12,7 @@
     "definitionLabel": "Definition",
     "calculationMethodLabel": "Berechnungsmethode",
     "calculationMethodPlaceholder": "Wie der Wert berechnet wird, in fachlicher Sprache",
+    "measuredByLabel": "Gemessen durch",
     "domainsLabel": "Domänen",
     "domainsHint": "Ein Konzept hat keine Spalten, aus denen sich seine Domänen ableiten, daher benennen Sie sie hier. Wer eine davon erreicht, darf den Begriff lesen und pflegen.",
     "rename": "Umbenennen",

@@ -68,6 +68,16 @@ vi.mock("../../api/actions", async (importOriginal) => ({
   saveWebhook: (...args: unknown[]) => saveWebhook(...args),
 }));
 
+// A command's output columns' governance: no terms, no classification decisions.
+vi.mock("../../api/glossary", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../api/glossary")>()),
+  fetchCommandColumnTerms: vi.fn(async () => ({})),
+}));
+vi.mock("../../api/profiler", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../api/profiler")>()),
+  fetchCommandClassifications: vi.fn(async () => ({ decisions: [] })),
+}));
+
 vi.mock("../../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/admin")>()),
   fetchOrgRoles: vi.fn().mockResolvedValue([{ id: "admin" }, { id: "analyst" }]),
@@ -153,6 +163,7 @@ vi.mock("../../api/metaGraph", async (importOriginal) => {
 });
 
 import { CommandsPage } from "../CommandsPage";
+import { objectHref } from "../../components/tagObjectLink";
 
 const panel = () => screen.queryByTestId("commands-split-panel");
 
@@ -507,5 +518,39 @@ describe("a command's panel is in the URL, a webhook's by its kind", () => {
     render(<CommandsPage />, { initialEntries: ["/commands?command=notify_ops"] });
     expect(await screen.findByTestId("commands-fn-row-notify_ops")).toHaveClass("row-selected");
     expect(screen.getByTestId("commands-wh-row-notify_ops")).not.toHaveClass("row-selected");
+  });
+});
+
+describe("a command column citation's link on the Commands page", () => {
+  it("opens the command's Columns section with the column marked and brought into view", async () => {
+    ACTIONS = {
+      functions: [
+        {
+          ...fn("monthly_report"),
+          outputColumns: [
+            { name: "month", type: "varchar" },
+            { name: "total", type: "numeric" },
+          ],
+        } as unknown as TrackedFunction,
+      ],
+      webhooks: [],
+    };
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled(this);
+    };
+    render(<CommandsPage />, {
+      initialEntries: [objectHref("command_column", "command_column:monthly_report:total")],
+    });
+    const table = await within(await screen.findByTestId("commands-split-panel")).findByTestId(
+      "command-columns-table",
+    );
+    const row = within(table).getByTestId("command-columns-table-col-total");
+    expect(row).toHaveAttribute("data-linked", "true");
+    expect(row).toHaveClass("row-selected");
+    expect(within(table).getByTestId("command-columns-table-col-month")).not.toHaveAttribute(
+      "data-linked",
+    );
+    expect(scrolled).toHaveBeenCalledWith(row);
   });
 });
