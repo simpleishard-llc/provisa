@@ -129,7 +129,7 @@ export function TagAssignmentForm({
             required
             label={t("tagControl.paramLabel")}
             placeholder={t("tagControl.paramPlaceholder")}
-            comboboxProps={{ withinPortal: true, transitionProps: { duration: 0 } }}
+            comboboxProps={{ transitionProps: { duration: 0 } }}
             data={tag.paramValues.map((v) => ({
               value: v.value,
               label: v.description ? `${v.value} — ${v.description}` : v.value,

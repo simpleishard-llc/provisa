@@ -163,7 +163,7 @@ function AddCitation({
         searchable
         aria-label={t("tagCitations.document")}
         placeholder={t("tagCitations.documentPlaceholder")}
-        comboboxProps={{ withinPortal: true, transitionProps: { duration: 0 } }}
+        comboboxProps={{ transitionProps: { duration: 0 } }}
         data={documents.map((d) => ({ value: String(d.id), label: d.title }))}
         value={documentId}
         onChange={pickDocument}
@@ -175,7 +175,7 @@ function AddCitation({
           searchable
           allowDeselect={false}
           label={t("tagCitations.section")}
-          comboboxProps={{ withinPortal: true, transitionProps: { duration: 0 } }}
+          comboboxProps={{ transitionProps: { duration: 0 } }}
           data={[{ value: WHOLE, label: t("tagCitations.wholeDocument") }, ...sections]}
           value={section}
           onChange={setSection}
