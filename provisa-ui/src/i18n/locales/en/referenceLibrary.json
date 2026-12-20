@@ -31,7 +31,7 @@
     "citedByDriftedHelp": "The quoted words are no longer in this document. Review this citation.",
     "citedByDriftedCount": "Drifted citations: {{n}}",
     "intro": "Documents the organization's assistants draw on and cite: policies, regulations, contracts, specifications and standards. An assistant acting for a role uses a document whose domains the role reads, and every document for the whole organization.",
-    "add": "+ Document",
+    "add": "Document",
     "addTitle": "Add a document",
     "loading": "Loading the documents...",
     "empty": "There are no documents yet.",

@@ -3,6 +3,7 @@
     "title": "Metrics",
     "filterPlaceholder": "Metrieken filteren…",
     "newMetric": "+ Metric",
+    "addLabel": "Metric",
     "loading": "Laden...",
     "empty": "Nog geen metrics. Voeg er een toe om een maat één keer te definiëren, voor elke client gelijk.",
     "emptyReadOnly": "Een rol met het recht create_view voegt metrics toe, onder Data › Metrics.",

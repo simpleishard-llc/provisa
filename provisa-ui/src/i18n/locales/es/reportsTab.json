@@ -3,6 +3,7 @@
     "title": "Informes",
     "add": "Añadir",
     "addTitle": "Añadir informe",
+    "addLabel": "Informe",
     "addHint": "Un informe es una vista gobernada en el dominio ops. Su SQL se ejecuta a través de la canalización de consultas bajo control de acceso por rol y dominio.",
     "nameLabel": "Nombre",
     "descriptionLabel": "Descripción",
