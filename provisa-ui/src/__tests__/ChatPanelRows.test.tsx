@@ -138,6 +138,14 @@ describe("ChatPanel rows", () => {
     expect(within(mine).getByTestId("chat-avatar")).toHaveAttribute("data-author-kind", "person");
     expect(within(first).getByTestId("chat-avatar")).toHaveAttribute("data-author-kind", "polly");
     expect(within(second).queryByTestId("chat-avatar")).toBeNull();
-    expect(within(second).getByTestId("chat-avatar-spacer")).toBeInTheDocument();
+    // The spacer keeps exactly the avatar's width (REQ-1795, amended 2026-12-20: larger avatars),
+    // so the text column of every row lines up.
+    const spacer = within(second).getByTestId("chat-avatar-spacer");
+    const avatarSize = within(first)
+      .getByTestId("chat-avatar")
+      .style.getPropertyValue("--avatar-size");
+    expect(avatarSize).toBe("calc(2.375rem * var(--mantine-scale))");
+    expect(spacer.style.width).toBe(avatarSize);
+    expect(spacer.style.minWidth).toBe(avatarSize);
   });
 });
