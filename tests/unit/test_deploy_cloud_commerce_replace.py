@@ -198,6 +198,7 @@ def test_a_failed_write_stops_before_any_other_write_or_recreate(tmp_path):
 def test_the_commerce_arm_replaces_recreates_then_checks_the_running_container():
     steps = _target_steps("commerce")
     assert steps == [
+        "preflight_release",
         "push_commerce_replace",
         "commerce_recreate",
         "verify_api",
@@ -244,7 +245,13 @@ def test_a_written_value_recreates_the_stack(tmp_path):
 
 @pytest.mark.parametrize(
     "fail",
-    ["push_commerce_replace", "commerce_recreate", "verify_api", "preflight_commerce"],
+    [
+        "preflight_release",
+        "push_commerce_replace",
+        "commerce_recreate",
+        "verify_api",
+        "preflight_commerce",
+    ],
 )
 def test_a_failure_stops_the_arm(tmp_path, fail):
     done, log = _run_arm(tmp_path, "commerce", fail=fail)
