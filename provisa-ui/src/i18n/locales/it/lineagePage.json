@@ -2,6 +2,7 @@
   "lineagePage": {
     "title": "Lineage dei dati",
     "intro": "Incolla una query qui sotto e Provisa riconduce ogni colonna del risultato, attraverso le sue trasformazioni e chiamate di comando, alle colonne di origine, così si vede cosa alimenta una colonna prima di pubblicare una vista o un comando. Oppure scegli <b>Derivazione completa</b> per vedere la provenienza in tutte le viste e i set di dati registrati.",
+    "introTitle": "Come funziona il lineage",
     "queryLabel": "Query da analizzare",
     "queryHelp": "Qualsiasi SELECT che legge le tabelle, viste o comandi registrati. Viene analizzata e mai eseguita, quindi nessun dato viene letto.",
     "copy": "Copia query",
