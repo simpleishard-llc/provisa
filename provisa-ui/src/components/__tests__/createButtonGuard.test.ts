@@ -10,7 +10,8 @@
 
 // REQ-2277 (maintainer 2026-12-19): every create button reads "+ <Thing>", the plus icon then the
 // bare noun, drawn by the shared CreateButton. A page head's create action (a PageCommand whose
-// description is a pageCommands.add* string) holds a CreateButton; so do the admin pages' create
+// description is a pageCommands.add* string, or the Team page's pageCommands.invite) holds a
+// CreateButton; so do the admin pages' create
 // buttons inside their tabs and panels (IN_PANEL). A CreateButton's label is the bare noun: it
 // never starts with "+", "Add " or "New ", and no button anywhere reads "New <thing>".
 
@@ -23,7 +24,10 @@ const EN = join(SRC, "i18n/locales/en");
 
 /** Files whose page head create action is not drawn by CreateButton yet. Shrink only: a file
  * leaves the list when it is converted, and the guard fails while a converted file stays on it. */
-const NOT_YET_CONVERTED: ReadonlySet<string> = new Set(["components/admin/syncing/SyncingTab.tsx"]);
+const NOT_YET_CONVERTED: ReadonlySet<string> = new Set<string>();
+
+/** A page head create action's description key. */
+const CREATE_COMMAND = /pageCommands\.(?:add\w*|invite)\b/;
 
 /** Admin create buttons inside a tab or a panel: the file and the button's data-testid. */
 const IN_PANEL: ReadonlyArray<[string, string]> = [
@@ -75,7 +79,7 @@ function createCommands(source: string): { tag: string; body: string }[] {
   while (at >= 0) {
     const end = tagEnd(source, at);
     const tag = source.slice(at, end + 1);
-    if (/^<PageCommand\b/.test(tag) && /"pageCommands\.add\w*"/.test(tag)) {
+    if (/^<PageCommand\b/.test(tag) && new RegExp(`"${CREATE_COMMAND.source}"`).test(tag)) {
       const close = source.indexOf("</PageCommand>", end);
       out.push({ tag, body: source.slice(end + 1, close) });
     }
@@ -127,6 +131,12 @@ describe("the create-button rules fail what they are meant to fail", () => {
     expect(found[0].body.includes("<CreateButton")).toBe(false);
   });
 
+  it("finds the invite action as a create action", () => {
+    const src = `<PageCommand description={t("pageCommands.invite")} docs="x"><Button>{t("a.b")}</Button></PageCommand>
+      <PageCommand description={t("pageCommands.inviteHelp")} docs="x"><Button>x</Button></PageCommand>`;
+    expect(createCommands(src)).toHaveLength(1);
+  });
+
   it("finds a create action whose description is a multi-line call", () => {
     const src = `<PageCommand
       description={translate(
@@ -170,7 +180,7 @@ describe("every create button reads + <Thing> through CreateButton", () => {
       .flatMap(({ file, source }) =>
         createCommands(source)
           .filter(({ body }) => !body.includes("<CreateButton"))
-          .map(({ tag }) => `${file}: ${tag.match(/pageCommands\.add\w*/)?.[0]}`),
+          .map(({ tag }) => `${file}: ${tag.match(CREATE_COMMAND)?.[0]}`),
       );
     expect(offenders).toEqual([]);
   });
