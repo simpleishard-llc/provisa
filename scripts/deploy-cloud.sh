@@ -2227,10 +2227,45 @@ for name in required:
 PY
 }
 
+# The value terraform gives variable $1 in CLOUD_TF_DIR, from the sources tf_unset_variables reads,
+# in terraform's precedence (the later wins): TF_VAR_<name>, terraform.tfvars, terraform.tfvars.json,
+# then the *.auto.tfvars and *.auto.tfvars.json files in lexical order. Only a string assigned at
+# the top level is read; none fails.
+tf_variable_value() {
+  python3 - "$CLOUD_TF_DIR" "$1" <<'PY'
+import glob, json, os, re, sys
+
+tf_dir, name = sys.argv[1:]
+value = os.environ.get(f"TF_VAR_{name}")
+files = [os.path.join(tf_dir, "terraform.tfvars"), os.path.join(tf_dir, "terraform.tfvars.json")]
+auto = glob.glob(os.path.join(tf_dir, "*.auto.tfvars")) + glob.glob(os.path.join(tf_dir, "*.auto.tfvars.json"))
+files += sorted(auto, key=os.path.basename)
+for path in files:
+    if not os.path.exists(path):
+        continue
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    if path.endswith(".json"):
+        data = json.loads(text)
+        if name in data:
+            value = data[name]
+    else:
+        for found in re.finditer(rf'^{re.escape(name)}\s*=\s*"([^"]*)"\s*$', text, re.M):
+            value = found.group(1)
+if not isinstance(value, str):
+    sys.exit(1)
+print(value)
+PY
+}
+
 # The deployment's terraform, as the release's applies run it in CLOUD_TF_DIR: its state with
-# initialised providers, its terraform.tfvars, and a value for every variable the module requires.
+# initialised providers, its terraform.tfvars, and a value for every variable the module requires,
+# tls_domain the org base domain of $SITE: the new slot's startup derives VITE_ORG_BASE_DOMAIN and
+# PROVISA_PUBLIC_URL (https://cloud.<tls_domain>) from it (main.tf base_startup), and the 519 slot,
+# created with tls_domain=cloud.provisa.dev, carried cloud.provisa.dev and
+# https://cloud.cloud.provisa.dev (2026-12-19).
 release_terraform_ready() {
-  local ok=0 unset name
+  local ok=0 unset name base domain
   [ -f "$CLOUD_TF_DIR/terraform.tfstate" ] && [ -d "$CLOUD_TF_DIR/.terraform/providers" ] \
     || { echo "release: no terraform state with initialised providers in $CLOUD_TF_DIR (CLOUD_TF_DIR)" >&2; ok=1; }
   [ -f "$CLOUD_TF_DIR/terraform.tfvars" ] \
@@ -2241,6 +2276,16 @@ release_terraform_ready() {
     echo "release: terraform variable $name has no value: set it in $CLOUD_TF_DIR/terraform.tfvars (or TF_VAR_$name)" >&2
     ok=1
   done
+  # A tls_domain with no value is named above.
+  if ! grep -qx tls_domain <<<"$unset"; then
+    base="$(org_base_domain)" || exit 1
+    domain="$(tf_variable_value tls_domain)" \
+      || { echo "release: cannot read terraform variable tls_domain in $CLOUD_TF_DIR" >&2; return 1; }
+    [ "$domain" = "$base" ] || {
+      echo "release: terraform variable tls_domain is '$domain', not '$base', the org base domain of $SITE: the slot would carry VITE_ORG_BASE_DOMAIN=$domain and PROVISA_PUBLIC_URL=https://cloud.$domain" >&2
+      ok=1
+    }
+  fi
   return "$ok"
 }
 
@@ -2382,6 +2427,31 @@ release_configure() {
   echo "== restarting $(node_containers)"
   ssh_node "sudo docker restart $(node_containers)"
   release_set PHASE configured
+}
+
+# The values the new pair's startup derived from tls_domain (site_env_want) brought to $SITE's on
+# both VMs, before the verifies: each differing provisa.env value written, and each VM that
+# differed anywhere has its stack recreated (the coordinator first: the sandbox VM's tier reads its
+# control DB), then read back. A rerun from any phase before verified does it again, and a pair
+# whose values are $SITE's changes nothing. Neither VM's startup script runs again: the run each
+# recorded (STARTUP_DONE) is of the metadata the slot was created with, which this leaves as it is
+# (a slot's metadata is what its release created, main.tf ignore_changes), so first-launch never
+# rewrites provisa.env over these values.
+release_site_env() {
+  phase_reached verified && return 0
+  local node
+  SITE_ENV_RESTART=""
+  for node in "$NODE" ${HAS_SANDBOX:+"$SANDBOX_NODE"}; do
+    NODE="$node" push_site_env
+  done
+  for node in $SITE_ENV_RESTART; do
+    echo "== recreate: the stack on $node"
+    NODE="$node" ssh_node "sudo systemctl restart provisa" \
+      || { echo "recreate: systemctl restart provisa failed on $node" >&2; exit 1; }
+  done
+  for node in "$NODE" ${HAS_SANDBOX:+"$SANDBOX_NODE"}; do
+    NODE="$node" verify_site_env
+  done
 }
 
 # The deploy's verify steps, against the new pair's private addresses. The cutover is reached only
@@ -2635,7 +2705,7 @@ case "$TARGET" in
     release_preflight; release_begin
     phase_reached closed || wake_and_hold "$(slot_coordinator "$OLD_SLOT")"
     NODE="$(slot_coordinator "$SLOT")" SANDBOX_NODE="$(slot_sandbox "$SLOT")"
-    release_create; release_configure; release_verify; release_cutover; release_verify_live; release_record
+    release_create; release_configure; release_site_env; release_verify; release_cutover; release_verify_live; release_record
     release_wait_window
     [ "$PHASE" != recorded ] || release_finish ;;
   release-rollback)
