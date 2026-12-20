@@ -944,7 +944,10 @@
       },
       "owner_not_eligible": "{{owner}} n'a aucun rôle doté de la capacité data_product_owner et ne peut donc pas être nommé propriétaire du produit de données {{data_product}}. Attribuez-lui d'abord un tel rôle.",
       "owner_role_not_eligible": "Le rôle {{role}} n'a pas la capacité data_product_owner et ne peut donc pas être nommé propriétaire du produit de données {{data_product}}. Donnez d'abord cette capacité au rôle.",
-      "owners_change_refused": "Seul un administrateur de l'organisation ou un propriétaire actuel du produit de données {{data_product}} peut modifier ses propriétaires."
+      "owners_change_refused": "Seul un administrateur de l'organisation ou un propriétaire actuel du produit de données {{data_product}} peut modifier ses propriétaires.",
+      "offer": {
+        "product_not_live": "Une offre ne se fait que sur un produit de données actif ; {{data_product}} est {{status}}."
+      }
     },
     "erd": {
       "database_unavailable": "Impossible de lire les dispositions de l'ERD : la base de données est indisponible",
