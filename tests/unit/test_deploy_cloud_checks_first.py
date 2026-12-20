@@ -64,6 +64,8 @@ node="$3"
 command="${@: -1}"
 echo "node $node $(tr '\n' ' ' <<<"$command")" >> "$LOG"
 case "$command" in
+  # REQ-918 (amended 2026-12-20): the control plane records no deployment key yet.
+  *provisa-key-fingerprint.sql*) echo " recorded=0:" ;;
   *"sudo bash -s"*) echo "1000 500 0 0B present" ;;
   *DockerRootDir*) echo /var/lib/docker ;;
   *PG_VERSION*) echo yes ;;  # REQ-2421: its control DB is on its own disk
