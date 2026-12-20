@@ -285,8 +285,10 @@ export function DataProductsPage() {
   );
   // REQ-2277 (amended 2026-12-20): the count strip's status chip narrows the list, named in the URL.
   const [productStatus, setProductStatus] = useStatusFilter();
-  const statusNarrowed = statusNarrowing<DataProduct>(t, productStatus, productStatusOf, () =>
-    setProductStatus(""),
+  const statusNarrowed = useMemo(
+    () =>
+      statusNarrowing<DataProduct>(t, productStatus, productStatusOf, () => setProductStatus("")),
+    [t, productStatus, setProductStatus],
   );
   const detail = useRememberedDetail(
     "products",
@@ -564,7 +566,10 @@ export function DataProductsPage() {
     () => shownBy(dataProducts, productNarrowings),
     [dataProducts, productNarrowings],
   );
-  const filteredProducts = shownBy(countedProducts, [statusNarrowed]);
+  const filteredProducts = useMemo(
+    () => shownBy(countedProducts, [statusNarrowed]),
+    [countedProducts, statusNarrowed],
+  );
   const productColumns = useMemo<ListColumn<DataProduct>[]>(
     () => [
       { key: "id", label: t("dataProductsTab.colId"), sortValue: (p) => p.id },
