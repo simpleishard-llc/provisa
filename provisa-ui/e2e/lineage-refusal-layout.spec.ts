@@ -40,18 +40,33 @@ for (const width of [1280, 1900]) {
     await noWiderThanTheWindow(page);
   });
 
-  test(`a refused statement shows why and no graph at ${width}px`, async ({ page }, testInfo) => {
-    await page.setViewportSize({ width, height: 900 });
-    const sql = "SELECT o.id FROM orders o";
-    await page.goto(`/lineage?sql=${encodeURIComponent(sql)}`);
-    const refusal = page.getByTestId("lineage-error");
-    await expect(refusal).toContainText("the model holds no relation orders", { timeout: 90_000 });
-    await expect(page.getByTestId("lineage-dag")).toHaveCount(0);
-    await expect(page.getByTestId("lineage-empty")).toHaveCount(0);
-    await testInfo.attach(`lineage-refused-${width}.png`, {
-      body: await page.screenshot(),
-      contentType: "image/png",
+  test.describe(`refused at ${width}px`, () => {
+    // The refusal is the endpoint's 422 (POST /admin/lineage/graph answers an untraceable statement
+    // with 422 and the reason as its detail), and the browser logs every non-2xx response as a
+    // console error. That one logged 422 is the answer under test, so it is declared here; the
+    // test also waits for that exact response, so the allowance covers only the lineage refusal.
+    test.use({ allowedBrowserErrors: ["the server responded with a status of 422"] });
+
+    test(`a refused statement shows why and no graph at ${width}px`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height: 900 });
+      const sql = "SELECT o.id FROM orders o";
+      const refused = page.waitForResponse(
+        (r) => r.url().endsWith("/admin/lineage/graph") && r.request().method() === "POST",
+        { timeout: 90_000 },
+      );
+      await page.goto(`/lineage?sql=${encodeURIComponent(sql)}`);
+      expect((await refused).status(), "the lineage endpoint's refusal").toBe(422);
+      const refusal = page.getByTestId("lineage-error");
+      await expect(refusal).toContainText("the model holds no relation orders", {
+        timeout: 90_000,
+      });
+      await expect(page.getByTestId("lineage-dag")).toHaveCount(0);
+      await expect(page.getByTestId("lineage-empty")).toHaveCount(0);
+      await testInfo.attach(`lineage-refused-${width}.png`, {
+        body: await page.screenshot(),
+        contentType: "image/png",
+      });
+      await noWiderThanTheWindow(page);
     });
-    await noWiderThanTheWindow(page);
   });
 }
