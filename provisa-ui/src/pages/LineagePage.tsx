@@ -55,10 +55,13 @@ import { useAuth } from "../context/AuthContext";
 import { CapabilityGate } from "../components/CapabilityGate";
 import { fetchOrgRoles } from "../api/admin";
 import { Tip } from "../components/Tip";
+import { LINEAGE_DEMO_SQL } from "../tour/tourSteps";
 import { getStored, getStoredJson, removeStored, setStored } from "../lib/browserStorage";
 
-const DEFAULT_SQL =
-  "SELECT o.id, e.embedding, upper(e.geo) AS geo_u\nFROM orders o JOIN enrich_grpc_set('main.public.orders') e ON o.id = e.id";
+// REQ-1161 (amended 2026-12-20): the page opens with a statement that traces in the default demo --
+// the product tour's own, over the demo's pet-store tables -- never one Statement Lineage refuses.
+// tests/unit/test_lineage_demo_queries.py runs it through Statement Lineage over that demo.
+const DEFAULT_SQL = LINEAGE_DEMO_SQL;
 // Persist the last query + rendered graph so leaving and returning to the page restores the view.
 const SQL_KEY = "provisa.lineage.sql";
 const GRAPH_KEY = "provisa.lineage.graph";

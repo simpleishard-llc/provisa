@@ -106,6 +106,7 @@ import { DetailOutOfList } from "../list/DetailOutOfList";
 import { domainNarrowing, filterNarrowing, leftOutOf, type Narrowing } from "../list/leftOut";
 import { usePanelDeleting } from "../list/panelActions";
 import { ListPager } from "../list/ListTable";
+import { TermListColumn } from "./TermListColumn";
 import { useListSortGroup, type ListColumn } from "../list/useListSortGroup";
 import {
   readStoredBool,
@@ -752,16 +753,7 @@ export function GlossaryTab() {
         <>
           <DetailOutOfList outOfList={outOfList} />
           <div style={{ display: "flex", gap: "0.75rem", flex: 1, minHeight: 0 }}>
-            <div
-              style={{
-                width: 340,
-                flexShrink: 0,
-                display: "flex",
-                flexDirection: "column",
-                borderInlineEnd: "1px solid var(--border)",
-              }}
-              data-testid="glossary-list"
-            >
+            <TermListColumn>
               {/* REQ-2277 (amended 2026-12-20): the status strip drives the Status filter. */}
               <TermStatusStrip terms={terms} filters={filters} onSelect={setStatusFilter} />
               {/* Each filter's label on one line; the filters wrap where a language's labels are long. */}
@@ -852,7 +844,7 @@ export function GlossaryTab() {
                 )}
                 <ListPager state={termList} />
               </div>
-            </div>
+            </TermListColumn>
 
             <div
               style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}
