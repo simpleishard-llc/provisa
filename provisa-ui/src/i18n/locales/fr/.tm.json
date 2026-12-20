@@ -12769,5 +12769,8 @@
   "fr/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "fr/yourData.json::yourData.rest": "REST",
   "fr/yourData.json::yourData.sql": "SQL",
-  "fr/yourData.json::yourData.title": "Your data"
+  "fr/yourData.json::yourData.title": "Your data",
+  "fr/dataProductOffers.json::dataProductOffers.notLive_draft": "Publish this product to make an offer.",
+  "fr/dataProductOffers.json::dataProductOffers.notLive_deprecated": "A deprecated product takes no new offers.",
+  "fr/dataProductOffers.json::dataProductOffers.notLive_retired": "A retired product takes no new offers."
 }

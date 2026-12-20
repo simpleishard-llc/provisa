@@ -12769,5 +12769,8 @@
   "zh-HK/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "zh-HK/yourData.json::yourData.rest": "REST",
   "zh-HK/yourData.json::yourData.sql": "SQL",
-  "zh-HK/yourData.json::yourData.title": "Your data"
+  "zh-HK/yourData.json::yourData.title": "Your data",
+  "zh-HK/dataProductOffers.json::dataProductOffers.notLive_draft": "Publish this product to make an offer.",
+  "zh-HK/dataProductOffers.json::dataProductOffers.notLive_deprecated": "A deprecated product takes no new offers.",
+  "zh-HK/dataProductOffers.json::dataProductOffers.notLive_retired": "A retired product takes no new offers."
 }

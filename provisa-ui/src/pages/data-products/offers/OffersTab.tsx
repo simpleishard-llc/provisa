@@ -10,6 +10,8 @@
 
 // REQ-2180 OFFERS: a product's Offers section -- its offers as cards, and, for whoever may edit the
 // product, the panel that adds one. The same section in the read view and the edit view.
+// REQ-2180 (amended 2026-12-20, OFFERS ONLY ON A LIVE PRODUCT): only a live product takes a new
+// offer; on any other its editor sees one line saying why in place of the add control.
 
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -19,11 +21,13 @@ import { fetchBids, fetchOffers, type Bid, type Offer } from "../../../api/dataP
 import { AddOfferForm, type OfferDataset } from "./AddOfferForm";
 import { OfferCard } from "./OfferCard";
 import type { ContractContext } from "./OfferContracts";
+import type { LifecycleStatus } from "../../../types/lifecycle";
 
 export function OffersTab({
   productId,
   owner,
   canEdit,
+  status,
   datasets,
   views,
   onShowQuality,
@@ -37,6 +41,8 @@ export function OffersTab({
   productId: string;
   owner: boolean;
   canEdit: boolean;
+  /** The product's status (REQ-1634): only a live product takes a new offer. */
+  status: LifecycleStatus;
   datasets: OfferDataset[];
   views: OfferDataset[];
   onShowQuality: () => void;
@@ -117,7 +123,13 @@ export function OffersTab({
           context={context}
         />
       ))}
+      {canEdit && status !== "live" && (
+        <Text size="sm" c="dimmed" data-testid="add-offer-not-live">
+          {t(`dataProductOffers.notLive_${status}`)}
+        </Text>
+      )}
       {canEdit &&
+        status === "live" &&
         (adding ? (
           <Paper withBorder p="sm" data-testid="add-offer-panel">
             <Title order={6} mb="xs">
