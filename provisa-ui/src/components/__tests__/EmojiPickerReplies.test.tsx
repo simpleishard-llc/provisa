@@ -26,6 +26,10 @@ const TABLE: Row[] = JSON.parse(
 );
 const LOCALES = resolve(__dirname, "../../i18n/locales");
 
+// jsdom leaves the floating dropdown at display: none (it measures no layout), so a role query
+// counts its buttons as hidden; the accessible name is computed the same way either way.
+const byName = (name: string) => screen.getByRole("button", { name, hidden: true });
+
 async function openPicker(onPick = vi.fn()) {
   render(<EmojiPicker onPick={onPick} />);
   fireEvent.click(screen.getByTestId("chat-panel-emoji"));
@@ -53,13 +57,13 @@ describe("EmojiPicker replies", () => {
   it("names each reply emoji by its meaning", async () => {
     await openPicker();
     for (const row of TABLE)
-      expect(screen.getByRole("button", { name: row.meaning })).toHaveTextContent(row.emoji);
+      expect(byName(row.meaning)).toHaveTextContent(row.emoji);
   });
 
   it("shows each reply emoji's meaning as its tooltip", async () => {
     await openPicker();
     for (const row of TABLE) {
-      const button = screen.getByRole("button", { name: row.meaning });
+      const button = byName(row.meaning);
       fireEvent.mouseEnter(button);
       expect(await screen.findByRole("tooltip")).toHaveTextContent(row.meaning);
       fireEvent.mouseLeave(button);
@@ -78,7 +82,7 @@ describe("EmojiPicker replies", () => {
 
   it("inserts a reply emoji when picked", async () => {
     const onPick = await openPicker();
-    fireEvent.click(screen.getByRole("button", { name: TABLE[0].meaning }));
+    fireEvent.click(byName(TABLE[0].meaning));
     expect(onPick).toHaveBeenCalledWith(TABLE[0].emoji);
   });
 
