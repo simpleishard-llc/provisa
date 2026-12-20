@@ -1343,9 +1343,9 @@ def test_each_surface_s_call_on_the_demo_is_accepted():
 
 @pytest.mark.parametrize("path", TOURS, ids=[p.parent.name for p in TOURS])
 def test_a_demo_writes_its_term_names_in_lower_case_and_the_tour_names_one_it_has(path):
-    """REQ-1844: every term name in the catalog is lower case. The glossary list marks each row
-    data-glossary-term=<stored name>, and the tour clicks the row by that exact string, so a step
-    that spells its term other than as stored never finds the row and the page waits forever. The
+    """REQ-1844: every term name in the catalog is lower case. The tour opens a term by that exact
+    string (/context/ontology?open=<stored name>) and anchors on the detail showing it, so a step
+    that spells its term other than as stored never opens it and the page waits forever. The
     demo's config and tour write the names as stored, so none is upper case, and each term step
     names a term the config declares."""
     config = yaml.safe_load((path.parent / "config.yaml").read_text())

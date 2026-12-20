@@ -520,10 +520,14 @@ function demoTourStep(
     };
   }
   if (def.term !== undefined) {
+    // The page opens the term its deep link names by name (`?open=<name>`), read when it opens:
+    // the term list pages at fifty, so a row to click is not there for every term. The anchor is
+    // the detail once it shows that term, not the panel, which is there with any term or none.
+    const query = new URLSearchParams({ open: def.term });
     return {
       ...page,
-      clickBefore: `[data-glossary-term="${def.term}"]`,
-      element: '[data-testid="glossary-detail"]',
+      route: `${def.route ?? onPage ?? ""}?${query.toString()}`,
+      element: `[data-testid="glossary-detail"][data-glossary-open="${def.term}"]`,
       clearOf: { selector: GRAPH_ON_THE_PAGE, reveal: true },
     };
   }

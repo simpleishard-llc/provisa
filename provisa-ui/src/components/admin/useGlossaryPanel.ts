@@ -91,7 +91,11 @@ export function useReadableTerms() {
  * `list`: the terms the list shows, and why it leaves one out (REQ-2277 rule 9): a term is open
  * only while it is a row of the list.
  */
-export function useGlossaryPanel(canEdit: boolean, list: DetailList) {
+export function useGlossaryPanel(
+  canEdit: boolean,
+  list: DetailList,
+  terms: readonly GlossaryTermSummary[],
+) {
   // REQ-1387, REQ-2241: the selected term is the URL's ?term= (the shared detail parameter), so a
   // relationship link, a shared URL, or Back and Forward all show the term it names.
   const [searchParams, setSearchParams] = useSearchParams();
@@ -108,7 +112,7 @@ export function useGlossaryPanel(canEdit: boolean, list: DetailList) {
     "ontology",
     ontology ? { shown: null, leftOut: list.leftOut } : list,
   );
-  const { open: openTerm, close: closeTerm } = detail;
+  const { open: openTerm, close: closeTerm, resolve } = detail;
   // The term the address names on arrival, whether or not the list shows it yet (useRememberedDetail
   // opens it once the list does).
   const [linked] = useState(() => namedIn("ontology", searchParams.toString()));
@@ -210,6 +214,20 @@ export function useGlossaryPanel(canEdit: boolean, list: DetailList) {
     };
   }, [ontology, selectedId, editing]);
   useScreenInputsReader("/context/ontology", readInputs);
+
+  // REQ-2010: `?open=<name>` names the term to open by its name -- a demo tour's step names a term
+  // so, whatever id the org gave it, and wherever the list pages it. It resolves to `?term=<id>`,
+  // the open term's deep link, replacing the entry. A name two read terms share (REQ-1591) names
+  // neither, and opens nothing.
+  const openParam = searchParams.get("open");
+  const openNamed = openParam === null ? [] : terms.filter((term) => term.name === openParam);
+  const openedId =
+    detail.id === null && detail.outOfList === null && openNamed.length === 1
+      ? String(openNamed[0].id)
+      : null;
+  useEffect(() => {
+    if (openedId !== null) resolve(openedId);
+  }, [openedId, resolve]);
 
   // Each term opens read, not in the form the previous term was left in; the term the page opened
   // on keeps its remembered form. Deferred for the same set-state-in-effect rule as the list
