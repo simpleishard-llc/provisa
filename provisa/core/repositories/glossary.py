@@ -1478,17 +1478,26 @@ async def _derivation_target(conn: "Connection", name: str, domain: str) -> int 
     return next(iter(found)) if len(found) == 1 else None
 
 
+async def keep_in_service(conn: "Connection", term_id: int) -> bool:
+    """Revive a term the model deprecated when it lost its last column (:func:`_settle_terms`):
+    something names it again -- a column ref deriving it, a classification kind (REQ-2147). A
+    curator's deprecation (``deprecation_asserted``) is not this flag and is left alone. True when
+    the term was deprecated so."""
+    result = await conn.execute_core(
+        update(glossary_terms)
+        .where(glossary_terms.c.id == term_id, glossary_terms.c.deprecated.is_(True))
+        .values(deprecated=False, changed_at=_now())
+    )
+    return (result.rowcount or 0) > 0
+
+
 async def _find_or_create_term(conn: "Connection", name: str, domain: str) -> int:
     """Attach a column ref's term by name, told apart by the ref's ``domain`` (REQ-1591),
     creating it if needed; a deprecated one is revived. (Its role follows from the ref it gains:
     REQ-2141.)"""
     term_id = await _derivation_target(conn, name, domain)
     if term_id is not None:
-        await conn.execute_core(
-            update(glossary_terms)
-            .where(glossary_terms.c.id == term_id, glossary_terms.c.deprecated.is_(True))
-            .values(deprecated=False, changed_at=_now())
-        )
+        await keep_in_service(conn, term_id)
         return term_id
     return await conn.insert_returning(
         glossary_terms, {"name": name, "deprecated": False, "changed_at": _now()}, returning="id"

@@ -30,9 +30,16 @@ nothing changed writes nothing.
 - A term no kind names any more (an added kind deleted, or its term renamed) is deprecated unless a
   column still carries it; a kind naming it again restores it.
 - Disabling a kind keeps its term: a disabled kind is still a kind of the org.
+- The term of a sensitive kind carries pii, while it is still a Concept holding no column, and
+  passes it to each column once one is linked (REQ-2145, amended 2026-12-20). The tag comes off
+  when the kinds naming the term were sensitive and none is any more; a steward's pii on the term
+  of a kind that never was sensitive is left alone.
+
+Every write goes through the model store (REQ-1919): ``glossary_repo`` for the terms, ``tag_repo``
+for the pii tag.
 """
 
-# Requirements: REQ-2147
+# Requirements: REQ-2147, REQ-2145
 
 from __future__ import annotations
 
@@ -40,8 +47,9 @@ import datetime
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 
+from provisa.core.term_tags import KIND_TERM_CATALOG
 from provisa.profiler.classify import Kind, kind_of
 
 if TYPE_CHECKING:
@@ -49,7 +57,10 @@ if TYPE_CHECKING:
 
 #: The ``glossary_term_sources.catalog`` of a term a classification kind names: its catalog_ref is
 #: the ids of the kinds naming it.
-CATALOG = "classification"
+CATALOG = KIND_TERM_CATALOG
+
+#: The tag the term of a sensitive kind carries (REQ-2145, amended 2026-12-20).
+PII = "pii"
 
 #: The reason a kind's term is deprecated with when no kind names it; a term deprecated with it is
 #: restored when a kind names it again (a steward's own deprecation is left alone).
@@ -175,6 +186,26 @@ async def _terms_for(conn: "Connection", name: str, held: dict[int, dict]) -> li
     return [await glossary_repo.create_abstract_term(conn, name, domains=set())]
 
 
+def _sensitive(kinds: Iterable[Kind]) -> bool:
+    return any(k.sensitive for k in kinds)
+
+
+async def _set_pii(conn: "Connection", term_id: int, *, carried: bool) -> None:
+    """Put pii on the term, or take it off; nothing written when it is already so."""
+    from provisa.core.models import TagAssignment
+    from provisa.core.repositories import glossary as glossary_repo
+    from provisa.core.repositories import tag as tag_repo
+
+    held = any(t["tag_id"] == PII for t in await glossary_repo.term_tags(conn, term_id))
+    if held == carried:
+        return
+    assignment = TagAssignment(tag_id=PII, object_type="term", term_id=term_id)
+    if carried:
+        await tag_repo.assign(conn, assignment)
+    else:
+        await tag_repo.unassign(conn, PII, assignment.object_key(), "term")
+
+
 async def sync(
     conn: "Connection", after: Iterable[Kind], before: Iterable[Kind] | None = None
 ) -> None:
@@ -187,7 +218,6 @@ async def sync(
     transaction, which the sync's lock lasts for."""
     from provisa.core.glossary import term_status
     from provisa.core.repositories import glossary as glossary_repo
-    from provisa.core.schema_org import glossary_terms as gt
 
     await conn.advisory_xact_lock(_SYNC_LOCK_KEY)
     now = datetime.datetime.now(datetime.UTC)
@@ -211,12 +241,14 @@ async def sync(
                 row = {**row, "deprecation_asserted": False}
             if row["deprecated"] and not row["retired"]:
                 # It held columns once and lost them (_settle_terms); the kind keeps it in service.
-                await conn.execute_core(
-                    update(gt).where(gt.c.id == term_id).values(deprecated=False, changed_at=now)
-                )
+                await glossary_repo.keep_in_service(conn, term_id)
                 row = {**row, "deprecated": False}
             if term_status(row) == "draft" and current:
                 await glossary_repo.approve_term(conn, term_id, by=None)
+            if _sensitive(kinds):
+                await _set_pii(conn, term_id, carried=True)
+            elif name in was and _sensitive(was[name]):
+                await _set_pii(conn, term_id, carried=False)  # the kind is no longer sensitive
             ref = _ref(kinds)
             if held.get(term_id, {}).get("catalog_ref") != ref:
                 await glossary_repo.add_term_source(

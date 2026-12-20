@@ -12,9 +12,13 @@
 shipped or added by the org, has its glossary term from the moment the kind exists -- approved,
 defined from the kind's noun and test -- not only once a column is confirmed. Disabling a kind
 keeps its term; deleting an added kind deprecates its term unless a column still carries it; an
-edit of the kind rewrites the definition unless a steward has edited the term."""
+edit of the kind rewrites the definition unless a steward has edited the term.
 
-# Requirements: REQ-2147
+REQ-2145 (amended 2026-12-20, A CLASSIFICATION KIND'S TERM MAY CARRY PII): the sync tags the term of
+every sensitive kind pii, while it is still a Concept holding no column, and takes the tag off when
+the kind is no longer sensitive; the tag flows to each column once one is linked."""
+
+# Requirements: REQ-2147, REQ-2145
 
 from __future__ import annotations
 
@@ -27,7 +31,8 @@ from sqlalchemy import select
 from provisa.api.admin import profiler_classifications_router as router_mod
 from provisa.core.glossary import term_status
 from provisa.core.repositories import glossary as glossary_repo
-from provisa.core.schema_org import glossary_terms
+from provisa.core.schema_org import glossary_terms, tag_assignments
+from provisa.core.term_tags import TermTagRefused, effective_column_tags, refuse_term_tag
 from provisa.profiler import kind_terms
 from provisa.profiler.classify import catalogue
 from tests.unit.test_glossary_class_grounding import _surface
@@ -123,10 +128,13 @@ async def test_seeding_again_changes_nothing(plane):
     await _seed(plane)
     async with plane.acquire() as conn:
         before = (await conn.execute_core(select(glossary_terms))).fetchall()
+        tags_before = (await conn.execute_core(select(tag_assignments))).fetchall()
     await _seed(plane)
     async with plane.acquire() as conn:
         after = (await conn.execute_core(select(glossary_terms))).fetchall()
+        tags_after = (await conn.execute_core(select(tag_assignments))).fetchall()
     assert [dict(r._mapping) for r in after] == [dict(r._mapping) for r in before]
+    assert [dict(r._mapping) for r in tags_after] == [dict(r._mapping) for r in tags_before]
 
 
 @pytest.mark.asyncio
@@ -243,3 +251,70 @@ async def test_deleting_an_added_kind_keeps_its_term_while_a_column_carries_it(
             await glossary_repo.move_ref(conn, ids["notes"], "note", term["id"])
         await router_mod.delete_kind(_request(), created["id"])
         assert term_status(await _term(db, "employee id")) == "approved"
+
+
+# -- pii on a sensitive kind's term (REQ-2145, amended 2026-12-20) --------------------------------
+
+
+async def _tags(db, name: str) -> list[str]:
+    term = await _term(db, name)
+    async with db.acquire() as conn:
+        return [t["tag_id"] for t in await glossary_repo.term_tags(conn, term["id"])]
+
+
+@pytest.mark.asyncio
+async def test_a_sensitive_kinds_term_carries_pii_while_it_is_still_a_concept(plane):
+    await _seed(plane)
+    term = await _term(plane, "us social security number")
+    async with plane.acquire() as conn:
+        assert await glossary_repo.term_role(conn, term["id"]) == "concept"
+    assert await _tags(plane, "us social security number") == ["pii"]
+    for name, kinds in kind_terms.by_term(catalogue()).items():
+        sensitive = any(k.sensitive for k in kinds)
+        assert ("pii" in await _tags(plane, name)) == sensitive, name
+
+
+@pytest.mark.asyncio
+async def test_a_kind_no_longer_sensitive_takes_pii_off_its_term(plane):
+    await _seed(plane)
+    await _change("us_ssn", sensitive=False, maskPreset=None)
+    assert await _tags(plane, "us social security number") == []
+    await _change("us_ssn", sensitive=True, maskPreset="ssn_last4")
+    assert await _tags(plane, "us social security number") == ["pii"]
+
+
+@pytest.mark.asyncio
+async def test_an_added_kind_made_sensitive_tags_its_term_pii(plane):
+    await _seed(plane)
+    created = await _create()
+    assert await _tags(plane, "employee id") == []
+    await _change(created["id"], sensitive=True, maskPreset="all_but_last4")
+    assert await _tags(plane, "employee id") == ["pii"]
+
+
+@pytest.mark.asyncio
+async def test_a_column_linked_to_a_sensitive_kinds_term_carries_pii_through_it(
+    control_plane, monkeypatch, plane
+):
+    async with _surface(control_plane, monkeypatch) as (db, ids, _notified):
+        await _seed(db)
+        term = await _term(db, "us social security number")
+        async with db.acquire() as conn:
+            await glossary_repo.move_ref(conn, ids["notes"], "note", term["id"])
+            tags = (await effective_column_tags(conn, {ids["notes"]}))[(ids["notes"], "note")]
+        assert {"tag_id": "pii", "base_tag_id": "pii", "via": "term"}.items() <= next(
+            t for t in tags if t["via"] == "term"
+        ).items()
+
+
+@pytest.mark.asyncio
+async def test_pii_goes_on_a_kinds_concept_term_but_not_on_any_other_concept(plane):
+    await _seed(plane)
+    term = await _term(plane, "us social security number")
+    async with plane.acquire() as conn:
+        await refuse_term_tag(conn, term["id"], "pii")
+        other = await glossary_repo.create_abstract_term(conn, "badge", domains=set())
+        await glossary_repo.set_definition(conn, other, "A badge.")
+        with pytest.raises(TermTagRefused) as refused:
+            await refuse_term_tag(conn, other, "pii")
+    assert refused.value.code == "tag.term_not_property"
