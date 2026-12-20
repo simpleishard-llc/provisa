@@ -103,6 +103,17 @@ function createButtonLabels(source: string): string[] {
   return out;
 }
 
+/** The literal labels CreateButtons carry (label="..."). */
+function createButtonLiteralLabels(source: string): string[] {
+  const out: string[] = [];
+  for (const m of source.matchAll(/<CreateButton\b/g)) {
+    const tag = source.slice(m.index, tagEnd(source, m.index) + 1);
+    const label = tag.match(/\blabel="([^"]*)"/);
+    if (label) out.push(label[1]);
+  }
+  return out;
+}
+
 /** The translation keys a plain <Button>'s text reads. */
 function buttonLabels(source: string): string[] {
   const out: string[] = [];
@@ -186,6 +197,7 @@ describe("the create-button rules fail what they are meant to fail", () => {
     expect(createButtonLabels(`<CreateButton open={o} label={t("tagsTab.addTag")} />`)).toEqual([
       "tagsTab.addTag",
     ]);
+    expect(createButtonLiteralLabels(`<CreateButton label="Add offer" />`)).toEqual(["Add offer"]);
     expect(buttonLabels(`<Button onClick={go}>{t("x.newThing")}</Button>`)).toEqual(["x.newThing"]);
   });
 
@@ -264,7 +276,12 @@ describe("every create button reads + <Thing> through CreateButton", () => {
           const text = en.get(key);
           return text === undefined || BARE.test(text);
         })
-        .map((key) => `${file}: ${key} = ${en.get(key)}`),
+        .map((key) => `${file}: ${key} = ${en.get(key)}`)
+        .concat(
+          createButtonLiteralLabels(source)
+            .filter((text) => BARE.test(text))
+            .map((text) => `${file}: ${text}`),
+        ),
     );
     expect(offenders).toEqual([]);
   });
