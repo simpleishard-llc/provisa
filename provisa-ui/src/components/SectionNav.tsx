@@ -15,7 +15,7 @@
 // the person widens or narrows it, which is kept per section.
 
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { ActionIcon } from "@mantine/core";
 import { ChevronsLeft, ChevronsRight } from "lucide-react";
@@ -96,12 +96,13 @@ function Entry({ item, narrow }: { item: DropdownItem; narrow: boolean }) {
   );
 }
 
-/** The entries in their order, those next to each other in one cluster together. */
+/** The entries in their order, those next to each other in one cluster together; a divider
+ *  (REQ-1559) starts a new run too. */
 function clusters(items: DropdownItem[]): { cluster?: string; items: DropdownItem[] }[] {
   const out: { cluster?: string; items: DropdownItem[] }[] = [];
   for (const item of items) {
     const last = out.at(-1);
-    if (last && last.cluster === item.cluster) last.items.push(item);
+    if (last && !item.divider && last.cluster === item.cluster) last.items.push(item);
     else out.push({ cluster: item.cluster, items: [item] });
   }
   return out;
@@ -137,22 +138,25 @@ function SectionList({ group }: { group: NavGroup }) {
       aria-label={t(group.labelKey)}
     >
       <div className="section-nav__pages">
-        {clusters(items).map(({ cluster, items: entries }) => (
-          <div
-            key={entries[0].to}
-            className="section-nav__cluster"
-            role={cluster ? "group" : undefined}
-            aria-label={cluster ? t(cluster) : undefined}
-          >
-            {cluster && full && (
-              <span className="section-nav__heading" aria-hidden>
-                {t(cluster)}
-              </span>
-            )}
-            {entries.map((item) => (
-              <Entry key={item.to} item={item} narrow={!full} />
-            ))}
-          </div>
+        {clusters(items).map(({ cluster, items: entries }, i) => (
+          <Fragment key={entries[0].to}>
+            {/* Between two runs of pages, in both widths (REQ-1559, REQ-2277). */}
+            {i > 0 && <hr className="section-nav__divider" />}
+            <div
+              className="section-nav__cluster"
+              role={cluster ? "group" : undefined}
+              aria-label={cluster ? t(cluster) : undefined}
+            >
+              {cluster && full && (
+                <span className="section-nav__heading" aria-hidden>
+                  {t(cluster)}
+                </span>
+              )}
+              {entries.map((item) => (
+                <Entry key={item.to} item={item} narrow={!full} />
+              ))}
+            </div>
+          </Fragment>
         ))}
       </div>
       <div className="section-nav__foot">

@@ -8,62 +8,52 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2277 rule 15: a work surface's one header. A breadcrumb (section, page, and the object when
-// the surface shows one), a status chip, the page help (?) and the primary action at the right.
+// REQ-2277 rule 15: a work surface's one header. The same head as every page (PageTitle: its icon,
+// its name and the (?) help), then the status chip, and the primary action at the right of that row.
+// No breadcrumb: the navbar shows the section.
 
 import { Button } from "@mantine/core";
+import { GitBranch } from "lucide-react";
 import { describe, expect, it } from "vitest";
 import { render, screen, within } from "../../test-utils/render";
 import { WorkSurfaceHeader } from "../WorkSurfaceHeader";
 import { surfaceTrail } from "../surfaceTrail";
 
+const header = (action = <Button data-testid="primary">Trace</Button>) => (
+  <WorkSurfaceHeader
+    icon={GitBranch}
+    title="Data Lineage"
+    status={{ label: "Not analyzed", color: "gray" }}
+    action={action}
+  />
+);
+
 describe("WorkSurfaceHeader", () => {
-  it("draws the breadcrumb from the route: the section, then the page as the heading", () => {
-    render(
-      <WorkSurfaceHeader
-        status={{ label: "Not analyzed", color: "gray" }}
-        action={<Button>Trace</Button>}
-      />,
-      { initialEntries: ["/lineage"] },
-    );
-    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(within(crumbs).getByText("Data")).toBeTruthy();
-    expect(within(crumbs).getByRole("heading", { level: 2, name: "Lineage" })).toBeTruthy();
+  it("heads the surface with the page title every page draws: icon, name and help", () => {
+    render(header(), { initialEntries: ["/lineage"] });
+    const head = screen.getByTestId("work-surface-header");
+    expect(head).toHaveClass("page-header");
+    const title = within(head).getByTestId("page-title");
+    expect(within(title).getByRole("heading", { level: 2, name: "Data Lineage" })).toBeTruthy();
+    expect(title.querySelector("svg.lucide-git-branch")).not.toBeNull();
+    expect(within(title).getByRole("button", { name: "About this page" })).toBeTruthy();
   });
 
-  it("names the object last, the page then linking back to the surface", () => {
-    render(
-      <WorkSurfaceHeader
-        object="orders_by_region"
-        status={{ label: "Draft", color: "yellow" }}
-        action={<Button>Publish</Button>}
-      />,
-      { initialEntries: ["/data-products"] },
-    );
-    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(within(crumbs).getByRole("link", { name: "Products" })).toHaveAttribute(
-      "href",
-      "/data-products",
-    );
-    expect(
-      within(crumbs).getByRole("heading", { level: 2, name: "orders_by_region" }),
-    ).toBeTruthy();
+  it("draws no breadcrumb", () => {
+    render(header(), { initialEntries: ["/lineage"] });
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(screen.queryByText("Data")).toBeNull();
   });
 
-  it("shows the status chip, then the page help, with the primary action last at the right", () => {
-    render(
-      <WorkSurfaceHeader
-        status={{ label: "Not analyzed", color: "gray" }}
-        action={<Button data-testid="primary">Trace</Button>}
-      />,
-      { initialEntries: ["/lineage"] },
-    );
-    const header = screen.getByTestId("work-surface-header");
-    expect(screen.getByTestId("work-surface-status")).toHaveTextContent("Not analyzed");
-    expect(within(header).getByRole("button", { name: "About this page" })).toBeTruthy();
-    const actions = screen.getByTestId("work-surface-action");
-    expect(header.lastElementChild).toBe(actions);
-    expect(within(actions).getByTestId("primary")).toBeTruthy();
+  it("follows the title with the status chip, the primary action last at the right", () => {
+    render(header(), { initialEntries: ["/lineage"] });
+    const head = screen.getByTestId("work-surface-header");
+    const [title, status, actions] = Array.from(head.children);
+    expect(title).toBe(screen.getByTestId("page-title"));
+    expect(status).toBe(screen.getByTestId("work-surface-status"));
+    expect(status).toHaveTextContent("Not analyzed");
+    expect(actions).toBe(screen.getByTestId("work-surface-action"));
+    expect(within(actions as HTMLElement).getByTestId("primary")).toBeTruthy();
   });
 
   it("resolves a route to its section and page, and refuses a route the navigation lacks", () => {
