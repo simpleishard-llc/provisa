@@ -51,7 +51,7 @@ export function sectionOf(objectKey: string): { heading: string | null; page: nu
 /** The link to the panel of the object a tag assignment is on, by the assignment's object type
  *  and key. A column opens its table's Columns section with the column marked and in view, a
  *  section its document's Sections tab at the section, a command's output column its command's
- *  Columns section (REQ-1159). */
+ *  Columns section with the column marked and in view (REQ-1159). */
 export function objectHref(objectType: string, objectKey: string): string {
   if (objectType === "column") {
     const [table, column] = parts(objectKey);
@@ -63,8 +63,8 @@ export function objectHref(objectType: string, objectKey: string): string {
     return entityHref("section", document, undefined, sectionMark(heading, page));
   }
   if (objectType === "command_column") {
-    const [command] = parts(objectKey);
-    return detailHref("commands", command, "columns");
+    const [command, column] = parts(objectKey);
+    return detailHref("commands", command, "columns", { column });
   }
   return detailHref(PANELS[objectType], objectKey.slice(objectKey.indexOf(":") + 1));
 }

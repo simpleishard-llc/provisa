@@ -298,6 +298,7 @@ describe("LibraryPage", () => {
           object_type: "table",
           object_key: "table:7",
           object_name: "sales.orders",
+          rls_rule: null,
           section_heading: null,
           heading_path: null,
           section_page: 4,
@@ -348,24 +349,35 @@ describe("LibraryPage", () => {
           object_type: "column",
           object_key: "column:299:message",
           object_name: "sales.orders.message",
+          rls_rule: null,
         },
         {
           ...cite,
           object_type: "section",
           object_key: "section:12:heading:Retention",
           object_name: "Records policy",
+          rls_rule: null,
         },
         {
           ...cite,
           object_type: "section",
           object_key: "section:12:page:3",
           object_name: "Records policy",
+          rls_rule: null,
         },
         {
           ...cite,
           object_type: "command_column",
           object_key: "command_column:monthly_report:total",
           object_name: "monthly_report.total",
+          rls_rule: null,
+        },
+        {
+          ...cite,
+          object_type: "rls_rule",
+          object_key: "rls_rule:41",
+          object_name: "orders",
+          rls_rule: { role_id: "eu_reader", table_id: "orders", rights: ["R"] },
         },
       ],
     });
@@ -391,8 +403,13 @@ describe("LibraryPage", () => {
     );
     expect(within(output).getByRole("link", { name: /monthly_report\.total/ })).toHaveAttribute(
       "href",
-      "/commands?command=monthly_report&section=columns",
+      "/commands?command=monthly_report&section=columns&column=total",
     );
+    // A row rule by its table and its role, never its numeric id.
+    const rule = screen.getByTestId("reflib-cite-assignment-pii-rls_rule:41");
+    const ruleLink = within(rule).getByRole("link", { name: "Row rule · orders · Role eu_reader" });
+    expect(ruleLink).not.toHaveTextContent("41");
+    expect(ruleLink).toHaveAttribute("href", "/security/rls?rule=41");
   });
 
   it("says when nothing cites a document", async () => {

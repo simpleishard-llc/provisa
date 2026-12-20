@@ -43,6 +43,7 @@ import {
   retryLibraryDocument,
   setLibraryDomains,
   uploadLibraryVersion,
+  type LibraryAssignmentCitedBy,
   type LibraryCitedBy,
   type LibraryDocument,
   type LibraryDocumentDetail,
@@ -188,8 +189,11 @@ function CitedByTab({ cited }: { cited: LibraryCitedBy | null }) {
     (c.section_page !== null
       ? t("tagCitations.page", { page: c.section_page })
       : t("tagCitations.citedByWholeDocument"));
-  // A tagged object by the name the server gives it; a section's after its document's title.
-  const targetName = (c: { object_type: string; object_key: string; object_name: string }) => {
+  // A tagged object by the name the server gives it; a section's after its document's title, a
+  // row rule's (its target) with its role.
+  const targetName = (c: LibraryAssignmentCitedBy) => {
+    if (c.rls_rule !== null)
+      return `${c.object_name} · ${t("tagsTab.scope_role")} ${c.rls_rule.role_id}`;
     if (c.object_type !== "section") return c.object_name;
     const { heading, page } = sectionOf(c.object_key);
     return `${c.object_name} · ${heading ?? t("tagCitations.page", { page })}`;
