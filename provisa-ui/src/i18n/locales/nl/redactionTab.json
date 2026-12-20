@@ -18,7 +18,7 @@
     "kindReference": "Verwijzing",
     "patternPlaceholder": "Een reguliere expressie, bijv. \\bEMP-\\d{6}\\b",
     "referencePlaceholder": "${secret:NAME} of ${env:NAME}",
-    "add": "Regel toevoegen",
+    "add": "Regel",
     "remove": "Regel verwijderen",
     "saved": "Opgeslagen. De regels gelden vanaf nu."
   }

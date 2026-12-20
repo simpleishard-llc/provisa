@@ -18,7 +18,7 @@
     "kindReference": "הפניה",
     "patternPlaceholder": "ביטוי רגולרי, למשל \\bEMP-\\d{6}\\b",
     "referencePlaceholder": "${secret:NAME} או ${env:NAME}",
-    "add": "הוספת כלל",
+    "add": "כלל",
     "remove": "הסרת כלל",
     "saved": "נשמר. הכללים חלים מעכשיו."
   }

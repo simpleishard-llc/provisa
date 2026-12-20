@@ -30,7 +30,7 @@ import {
   Text,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { Ban, CheckCheck, Pencil, Plus, RotateCcw, Upload } from "lucide-react";
+import { Ban, CheckCheck, Pencil, RotateCcw, Upload } from "lucide-react";
 import {
   ITEM_KINDS,
   approveAlignment,
@@ -52,6 +52,7 @@ import { matchesQuery } from "../../../lib/searchItems";
 import { AlignmentRow } from "./AlignmentRow";
 import { AddAlignmentDialog, EditItemDialog } from "./ItemDialogs";
 import { ApplyImportDialog } from "./ApplyImportDialog";
+import { CreateButton } from "../../CreateButton";
 
 const PAGE_SIZE = 25;
 
@@ -355,15 +356,13 @@ export function ImportReviewPanel({
                         </Button>
                       )}
                       {pending && (
-                        <Button
+                        <CreateButton
                           size="compact-xs"
                           variant="subtle"
-                          leftSection={<Plus size={12} />}
                           onClick={() => setAlignFor(item)}
                           data-testid={`ontology-item-align-${item.id}`}
-                        >
-                          {t("ontologyImport.addAlignment")}
-                        </Button>
+                          label={t("ontologyImport.alignment")}
+                        />
                       )}
                       <Button
                         size="compact-xs"

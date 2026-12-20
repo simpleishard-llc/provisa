@@ -190,7 +190,7 @@
     "readingAny": "Indifférent",
     "readingYes": "Oui",
     "readingNo": "Non",
-    "readingAddLevel": "Ajouter un niveau de titre",
+    "readingAddLevel": "Niveau de titre",
     "uriConnectionHelp": "Saisissez un dossier dans la connexion enregistrée, par exemple policies, ou laissez vide pour tout lire.",
     "useConnection": "Utiliser les identifiants d'une connexion enregistrée",
     "useConnectionHelp": "Cochez cette case pour vous connecter avec une connexion déjà enregistrée, sans saisir à nouveau les identifiants.",
