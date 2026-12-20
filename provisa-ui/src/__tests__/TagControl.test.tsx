@@ -413,7 +413,10 @@ describe("TagControl", () => {
     const apply = screen.getByTestId("tag-apply-entity");
     expect(apply).toBeDisabled();
     fireEvent.click(screen.getByTestId("tag-param-entity"));
-    fireEvent.click(await screen.findByRole("option", { name: "vendor" }));
+    // The list opens in place inside the popover, which scrolls (overflow auto). jsdom has no layout,
+    // so floating-ui's hide middleware sees a zero-size reference inside that clipping box and the
+    // list carries display: none; its options are queried with hidden, as TagCitations' picks are.
+    fireEvent.click(await screen.findByRole("option", { name: "vendor", hidden: true }));
     expect(apply).not.toBeDisabled();
     fireEvent.click(apply);
     expect(assignSpy).toHaveBeenCalledWith(
