@@ -190,6 +190,8 @@
     "groundingValue_grounded": "आधारित",
     "groundingValue_grounded_pending": "आधारित · ड्राफ़्ट के माध्यम से",
     "groundingValue_not_grounded": "आधारित नहीं",
+    "groundingThroughMetrics_one": "मेट्रिक {{metrics}} के माध्यम से",
+    "groundingThroughMetrics_other": "मेट्रिक्स {{metrics}} के माध्यम से",
     "pendingOn": "{{terms}} को स्वीकृत करने से यह आधारित हो जाता है।",
     "filterStatus": "स्थिति",
     "filterStatusHint": "केवल ये स्थितियाँ दिखाएँ",

@@ -190,6 +190,8 @@
     "groundingValue_grounded": "Ancorado",
     "groundingValue_grounded_pending": "Ancorado · por meio de um rascunho",
     "groundingValue_not_grounded": "Não ancorado",
+    "groundingThroughMetrics_one": "Por meio da métrica {{metrics}}",
+    "groundingThroughMetrics_other": "Por meio das métricas {{metrics}}",
     "pendingOn": "Aprovar {{terms}} ancora-o.",
     "filterStatus": "Estado",
     "filterStatusHint": "Mostrar apenas estes estados",

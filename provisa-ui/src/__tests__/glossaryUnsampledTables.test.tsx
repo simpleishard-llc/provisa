@@ -83,6 +83,7 @@ const TERM = {
   experts: [],
   tags: [],
   pending_on: [],
+  grounding_metrics: [],
   curatable: true,
 } as unknown as GlossaryTermDetail;
 

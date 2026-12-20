@@ -12716,5 +12716,7 @@
   "pt/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "pt/yourData.json::yourData.rest": "REST",
   "pt/yourData.json::yourData.sql": "SQL",
-  "pt/yourData.json::yourData.title": "Your data"
+  "pt/yourData.json::yourData.title": "Your data",
+  "pt/glossaryTab.json::glossaryTab.groundingThroughMetrics_one": "Through the metric {{metrics}}",
+  "pt/glossaryTab.json::glossaryTab.groundingThroughMetrics_other": "Through the metrics {{metrics}}"
 }

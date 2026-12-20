@@ -190,6 +190,8 @@
     "groundingValue_grounded": "紐付け済み",
     "groundingValue_grounded_pending": "紐付け済み · 下書き経由",
     "groundingValue_not_grounded": "未紐付け",
+    "groundingThroughMetrics_one": "メトリクス {{metrics}} 経由",
+    "groundingThroughMetrics_other": "メトリクス {{metrics}} 経由",
     "pendingOn": "{{terms}} を承認すると紐付け済みになります。",
     "filterStatus": "ステータス",
     "filterStatusHint": "これらのステータスのみ表示",

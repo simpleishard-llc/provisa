@@ -200,6 +200,16 @@ export function TermReadView({
                 tables={term.table_count}
               />
               <Text size="sm">{t(`glossaryTab.groundingValue_${term.grounding}`)}</Text>
+              {/* REQ-1387 (amended 2026-12-19): a metric naming the term grounds it through the
+                  tables it reads; the metric is named as the grounding. */}
+              {term.grounding_metrics.length > 0 && (
+                <Text size="sm" c="dimmed" data-testid="glossary-detail-grounding-metrics">
+                  {t("glossaryTab.groundingThroughMetrics", {
+                    count: term.grounding_metrics.length,
+                    metrics: term.grounding_metrics.join(", "),
+                  })}
+                </Text>
+              )}
             </Group>
           }
           {...groundingHint(term, t)}

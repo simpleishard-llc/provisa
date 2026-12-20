@@ -190,6 +190,8 @@
     "groundingValue_grounded": "Grounded",
     "groundingValue_grounded_pending": "Grounded · via a draft",
     "groundingValue_not_grounded": "Not grounded",
+    "groundingThroughMetrics_one": "Through the metric {{metrics}}",
+    "groundingThroughMetrics_other": "Through the metrics {{metrics}}",
     "pendingOn": "Approving {{terms}} grounds it.",
     "filterStatus": "Status",
     "filterStatusHint": "Show only these statuses",

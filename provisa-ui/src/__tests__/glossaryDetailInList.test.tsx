@@ -80,6 +80,7 @@ const detailOf = (term: GlossaryTermSummary) =>
     experts: [],
     tags: [],
     pending_on: [],
+    grounding_metrics: [],
     curatable: false,
   }) as unknown as GlossaryTermDetail;
 

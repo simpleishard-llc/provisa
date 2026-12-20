@@ -72,6 +72,7 @@ const REVENUE_DETAIL: GlossaryTermDetail = {
   experts: [{ user_id: "alice", kind: "expert" }],
   tags: [],
   pending_on: [],
+  grounding_metrics: [],
   curatable: true,
   iri: null,
   entity: null,
@@ -114,6 +115,7 @@ describe("ColumnGlossaryHover (REQ-1387)", () => {
       experts: [],
       tags: [],
       pending_on: [],
+      grounding_metrics: [],
       edges_out: [],
     });
     renderHover(11, "legacy_col");

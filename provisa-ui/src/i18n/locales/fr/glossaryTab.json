@@ -190,6 +190,8 @@
     "groundingValue_grounded": "Ancré",
     "groundingValue_grounded_pending": "Ancré · via un brouillon",
     "groundingValue_not_grounded": "Non ancré",
+    "groundingThroughMetrics_one": "Par la métrique {{metrics}}",
+    "groundingThroughMetrics_other": "Par les métriques {{metrics}}",
     "pendingOn": "Approuver {{terms}} l'ancre.",
     "filterStatus": "Statut",
     "filterStatusHint": "Afficher uniquement ces statuts",

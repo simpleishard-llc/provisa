@@ -95,6 +95,7 @@ const LIVE_DETAIL: GlossaryTermDetail = {
   experts: [],
   tags: [],
   pending_on: [],
+  grounding_metrics: [],
   curatable: true,
   iri: null,
   entity: null,

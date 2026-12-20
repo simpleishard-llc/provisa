@@ -190,6 +190,8 @@
     "groundingValue_grounded": "已锚定",
     "groundingValue_grounded_pending": "已锚定 · 经由草稿",
     "groundingValue_not_grounded": "未锚定",
+    "groundingThroughMetrics_one": "通过指标 {{metrics}}",
+    "groundingThroughMetrics_other": "通过指标 {{metrics}}",
     "pendingOn": "批准 {{terms}} 后它即锚定。",
     "filterStatus": "状态",
     "filterStatusHint": "仅显示这些状态",

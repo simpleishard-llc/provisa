@@ -63,6 +63,7 @@ const term: GlossaryTermDetail = {
   experts: [],
   tags: [],
   pending_on: [],
+  grounding_metrics: [],
   curatable: true,
   iri: null,
   entity: null,
@@ -234,6 +235,26 @@ describe("a term's page fields", () => {
     expect(screen.queryByTestId("glossary-ungrounded")).toBeNull();
     expect(screen.queryByTestId("glossary-pending-on")).toBeNull();
     expect(document.querySelector(".form-read__hint")).toBeNull();
+    expect(screen.queryByTestId("glossary-detail-grounding-metrics")).toBeNull();
+  });
+
+  // REQ-1387 (amended 2026-12-19, A METRIC GROUNDS ITS TERM).
+  it("names the metric that grounds a term as its grounding", () => {
+    render(
+      view({
+        ...term,
+        status: "approved",
+        grounding: "grounded",
+        grounding_metrics: ["adoption_rate"],
+      }),
+    );
+    const through = screen.getByTestId("glossary-detail-grounding-metrics");
+    expect(through).toHaveTextContent(
+      t("glossaryTab.groundingThroughMetrics", { count: 1, metrics: "adoption_rate" }),
+    );
+    expect(through).toHaveTextContent("adoption_rate");
+    expect(through.closest(".form-field")?.querySelector("dt")).toHaveTextContent("Grounding");
+    expect(screen.queryByTestId("glossary-ungrounded")).toBeNull();
   });
 });
 
