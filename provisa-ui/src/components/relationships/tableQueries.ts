@@ -23,7 +23,7 @@
 // parameter, so each carries a placeholder to fill in, and the query opens without running.
 
 import { rootKey, type MetaReader } from "../../api/metaGraph";
-import { quoteIdent, tableSqlRef } from "../../naming";
+import { modelTableName, quoteIdent, tableSqlRef } from "../../naming";
 import { parameterName } from "../nativeParams";
 import { explorerHandoff, type ExplorerHold } from "../../lib/explorerHandoff";
 import type { McpAsk } from "../commands/commandQueries";
@@ -176,12 +176,12 @@ export function tableRest(tb: TableQueryRef, reader: MetaReader): string | null 
   const root = rootOf(tb, reader);
   return root === null
     ? null
-    : `GET /data/rest/${tb.domainId}/${tb.tableName}?${readQuery(tb, "limit")}`;
+    : `GET /data/rest/${tb.domainId}/${modelTableName(tb)}?${readQuery(tb, "limit")}`;
 }
 
 export function tableJsonApi(tb: TableQueryRef, reader: MetaReader): string | null {
   if (rootOf(tb, reader) === null) return null;
-  return `/data/jsonapi/${tb.domainId}/${tb.tableName}?${readQuery(tb, "page[size]")}`;
+  return `/data/jsonapi/${tb.domainId}/${modelTableName(tb)}?${readQuery(tb, "page[size]")}`;
 }
 
 /** OData: the table's entity set, named by its root field as the role's $metadata serves it
@@ -379,14 +379,14 @@ export function tableAggregateRest(tb: AggregateQueryTable, reader: MetaReader):
   const params = aggregateParams(tb, reader);
   return params === null
     ? null
-    : `GET /data/rest/${tb.domainId}/${tb.tableName}?${params.toString()}`;
+    : `GET /data/rest/${tb.domainId}/${modelTableName(tb)}?${params.toString()}`;
 }
 
 export function tableAggregateJsonApi(tb: AggregateQueryTable, reader: MetaReader): string | null {
   const params = aggregateParams(tb, reader);
   return params === null
     ? null
-    : `/data/jsonapi/${tb.domainId}/${tb.tableName}?${params.toString()}`;
+    : `/data/jsonapi/${tb.domainId}/${modelTableName(tb)}?${params.toString()}`;
 }
 
 export function tableAggregateGrpc(tb: AggregateQueryTable, reader: MetaReader): QueryLink | null {

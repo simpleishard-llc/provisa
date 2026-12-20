@@ -167,6 +167,7 @@ def client(monkeypatch):
             gql_table: {
                 "domain_id": "pet-store",
                 "table_name": "inquiries",
+                "path_name": "inquiries",
                 "write_ops": ["delete", "insert", "update"],
                 "write_returns_rows": True,
                 "write_refused_forms": [],

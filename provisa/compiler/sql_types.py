@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.naming import model_table_name
 from provisa.core.ir_types import to_ir
 
 if TYPE_CHECKING:
@@ -77,6 +78,13 @@ class TableMeta:
     # REQ-194, REQ-627: the custom root fields Hasura set for the table (Table.root_fields), as
     # (kind, name) pairs, served under their names when the table is in a Hasura preset.
     root_fields: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def path_name(self) -> str:  # REQ-256, REQ-2281
+        """The name REST and JSON:API address the table by (``/<domain>/<name>``) and JSON:API types
+        its resources with: its alias, else its registered name (:func:`naming.model_table_name`),
+        as the role's path map names it (``schema_gen.build_table_path_map``)."""
+        return model_table_name(self.original_table_name or self.table_name, self.display_name)
 
 
 def extracts_paths(source_type: str, table: str) -> bool:  # REQ-151, REQ-152

@@ -346,6 +346,14 @@ describe("REST", () => {
       "GET /data/rest/sales/orders?fields=id,customerId,tagged&limit=25",
     );
   });
+
+  it("addresses an aliased source by its alias, never its stored name (REQ-2281)", () => {
+    const stored = ref();
+    const aliased = { ...stored, source: { ...stored.source, alias: "purchases" } };
+    expect(relationshipRest(aliased, reader())).toBe(
+      "GET /data/rest/sales/purchases?fields=id,customerId,client&limit=25",
+    );
+  });
 });
 
 describe("gRPC", () => {
@@ -409,6 +417,14 @@ describe("JSON:API", () => {
 
   it("is none without a SQL-plane name", () => {
     expect(relationshipJsonApi(ref(placedBy({ physicalName: null })), reader(), GRAPH)).toBeNull();
+  });
+
+  it("addresses an aliased source by its alias, never its stored name (REQ-2281)", () => {
+    const stored = ref();
+    const aliased = { ...stored, source: { ...stored.source, alias: "purchases" } };
+    expect(relationshipJsonApi(aliased, reader(), GRAPH)).toBe(
+      "/data/jsonapi/sales/purchases?include=client&page%5Bsize%5D=25",
+    );
   });
 
   it("is none when the target's resources have no id", () => {
