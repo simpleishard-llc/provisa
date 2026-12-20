@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 // REQ-1795 (amended 2026-12-17, AVATARS AND EMOJI): every message carries its author's avatar.
-// Polly's is the parrot emoji, a bot's a default bot avatar, a person's their sign-in picture when
+// Polly's is a parrot head drawn as an icon (amended 2026-12-19, POLLY ROWS AND HEAD), a bot's a default bot avatar, a person's their sign-in picture when
 // they have one and otherwise a default person avatar showing their initials.
 
 import { describe, it, expect } from "vitest";
@@ -18,11 +18,16 @@ import { ChatAvatar } from "../components/ChatAvatar";
 import { personName } from "../components/chatAuthor";
 
 describe("ChatAvatar", () => {
-  it("shows Polly as the parrot emoji", () => {
+  it("shows Polly as the parrot-head icon, not the full-body parrot emoji", () => {
     render(<ChatAvatar author={{ kind: "polly" }} />);
     const avatar = screen.getByTestId("chat-avatar");
     expect(avatar).toHaveAttribute("data-author-kind", "polly");
-    expect(avatar).toHaveTextContent("🦜");
+    expect(avatar).not.toHaveTextContent("🦜");
+    const icon = avatar.querySelector('svg[data-icon="parrot-head"]');
+    expect(icon).not.toBeNull();
+    // The app's icon style: a 24 grid stroked in the text colour, so it follows the theme.
+    expect(icon).toHaveAttribute("viewBox", "0 0 24 24");
+    expect(icon).toHaveAttribute("stroke", "currentColor");
     expect(avatar).toHaveAccessibleName("Polly");
   });
 
