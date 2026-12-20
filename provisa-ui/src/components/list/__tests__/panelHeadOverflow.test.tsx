@@ -18,8 +18,9 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ActionIcon, Button, Group } from "@mantine/core";
-import { act, fireEvent, render, screen, within } from "../../../test-utils/render";
+import { act, fireEvent, render, screen, waitFor, within } from "../../../test-utils/render";
 import { Tip } from "../../Tip";
+import { PanelDelete } from "../PanelDelete";
 import { PanelActions, SplitPane } from "../SplitPane";
 
 const SRC = join(__dirname, "..", "..", "..");
@@ -103,7 +104,8 @@ class ResizeObserverMock {
 
 const ACTIONS = ["edit", "refresh", "replace", "duplicate", "remove"];
 
-function Panel() {
+/** `onDelete`: the last action is the panel's Delete (PanelDelete), not a plain button. */
+function Panel({ onDelete }: { onDelete?: () => Promise<void> }) {
   return (
     <SplitPane
       testId="split"
@@ -131,7 +133,18 @@ function Panel() {
                   </ActionIcon>
                 </Tip>
               ))}
-              <Button data-testid="act-remove">Remove</Button>
+              {onDelete ? (
+                <PanelDelete
+                  itemKey="shelter"
+                  title="Delete Shelter Policy?"
+                  consequence="It is gone."
+                  ariaLabel="Delete Shelter Policy"
+                  testId="act-remove"
+                  onDelete={onDelete}
+                />
+              ) : (
+                <Button data-testid="act-remove">Remove</Button>
+              )}
             </Group>
           </fieldset>
         </PanelActions>
@@ -225,5 +238,28 @@ describe("a detail panel's head", () => {
     expect(within(menu).getByText("Do duplicate")).toBeInTheDocument();
     // A text button is named by its own text, once.
     expect(within(menu).getAllByText("Remove")).toHaveLength(1);
+  });
+
+  it("deletes from the (...) menu, its actions disabled while the delete runs", async () => {
+    room.width = 20;
+    let finish: () => void = () => undefined;
+    const onDelete = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(<Panel onDelete={onDelete} />);
+    fireEvent.click(screen.getByTestId("panel-actions-more"));
+    const menu = screen.getByTestId("panel-actions-menu");
+    expect(within(menu).getByText("Delete Shelter Policy")).toBeInTheDocument();
+    fireEvent.click(within(menu).getByTestId("act-remove"));
+    fireEvent.click(await screen.findByTestId("act-remove-confirm-dialog-confirm"));
+    await waitFor(() => expect(onDelete).toHaveBeenCalledTimes(1));
+    // The head's fieldset does not reach the menu, drawn outside it: the menu's own does.
+    await waitFor(() =>
+      expect(menu.querySelector("[data-testid='act-edit']")!.closest("fieldset")).toBeDisabled(),
+    );
+    await act(async () => finish());
   });
 });
