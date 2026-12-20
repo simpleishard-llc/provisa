@@ -19,7 +19,7 @@ where it hands SQL to the one pipeline (REQ-1519): the pipeline builds the plan 
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlsplit
 
@@ -63,6 +63,16 @@ class _Door:
     statement: str
     arguments: dict[str, Any]
     analyze: bool
+    #: REQ-2426: the relationships the statement names that were left out for the role, by the
+    #: plans that compiled it (CompiledQuery, CypherTranslation, CompiledSparql ``left_out``).
+    left_out: list[Any] = field(default_factory=list)
+
+
+def _skipped(left_out: list[Any]) -> list[dict[str, str]]:  # REQ-2426
+    """Each relationship left out, once, by the name the statement wrote for it: explain shows it
+    skipped for lack of rights, and never the table it leads to."""
+    said = dict.fromkeys(lo.said for lo in left_out)
+    return [{"relationship": name, "reason": "not readable by this role"} for name in said]
 
 
 def _invalid(message: str, **params: Any) -> ApiError:
@@ -95,6 +105,7 @@ async def _graphql_plans(door: _Door, text: str, variables: Any) -> list[Any]:
         raise _invalid("; ".join(e.message for e in exc.errors)) from exc
     except GraphQLError as exc:
         raise _invalid(exc.message) from exc
+    door.left_out.extend(lo for c in compiled for lo in c.left_out)
     return [
         await _govern_and_route_compiled(
             c.pipeline_statement(),
@@ -121,7 +132,10 @@ async def _cypher_plan(door: _Door, text: str, params: dict[str, Any]) -> list[A
     planned = await planned_read(
         CypherRequest(query=text, params=params), door.request, explain=door.analyze
     )
-    return planned if isinstance(planned, Response) else [planned.plan]
+    if isinstance(planned, Response):
+        return planned
+    door.left_out.extend(planned.left_out)
+    return [planned.plan]
 
 
 async def _sparql_plan(door: _Door) -> list[Any] | Response:
@@ -133,6 +147,7 @@ async def _sparql_plan(door: _Door) -> list[Any] | Response:
     if isinstance(made, Response):
         return made
     compiled, read = made
+    door.left_out.extend(compiled.left_out)
     if compiled.empty:
         return []  # answered without a statement: there is nothing the pipeline would run
     lowered = await semantic_statement(
@@ -323,4 +338,8 @@ async def explain_endpoint(  # REQ-2222
             status_code=400,
             content={"detail": str(exc), "code": "explain.failed", "params": {}},
         )
-    return {"language": request.language, "statements": explained}
+    return {
+        "language": request.language,
+        "statements": explained,
+        "skipped": _skipped(door.left_out),
+    }

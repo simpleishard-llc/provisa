@@ -279,3 +279,40 @@ def test_sparql_follows_the_edge_for_a_reader_of_its_target():
     as before for naming a subject whose key that reader cannot read."""
     with pytest.raises(CypherTranslateError, match="key is not readable"):
         _sparql(_surfaces("public", ("seller",)), "OPTIONAL { ?o rel:IS_PRODUCT ?p }")
+
+
+# --- materialized views ---------------------------------------------------------------------------
+
+
+def test_a_materialized_view_build_follows_every_relationship():
+    """REQ-2426 (amended 2026-12-20, OPTIONAL MEANS NOTHING IN A MATERIALIZED VIEW): a view is
+    lowered against the whole model (app_loaders.whole_model_context: a role of every domain that
+    every column is granted to), so nothing is left out of its build; the stored view is governed
+    as its own table when it is read."""
+    from provisa.compiler.context import build_context
+    from provisa.compiler.introspect import ColumnMetadata
+    from provisa.compiler.schema_types import SchemaInput
+
+    model = {"id": "__model__", "domain_access": ["*"], "capabilities": []}
+    reader = _surfaces()
+    tables = [
+        {**t, "columns": [{**c, "visible_to": ["__model__"]} for c in t["columns"]]}
+        for t in reader.tables
+    ]
+    ctx = build_context(
+        SchemaInput(
+            tables=tables,
+            relationships=[_TO_PRODUCT],
+            column_types={
+                t["id"]: [ColumnMetadata(c["column_name"], "integer", True) for c in t["columns"]]
+                for t in tables
+            },
+            naming_rules=[],
+            role=model,
+            domains=[{"id": "sales"}, {"id": "catalog"}],
+        )
+    )
+    assert ctx.left_out_fields == {}
+    assert any(j.target.table_id == _PRODUCTS for j in ctx.joins.values())
+    # The same relationship is left out for the reader who cannot read products.
+    assert set(reader.ctx.left_out_fields.values()) == {("orders-to-products", _PRODUCTS)}
