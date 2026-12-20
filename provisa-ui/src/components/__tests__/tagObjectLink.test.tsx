@@ -10,7 +10,8 @@
 
 // REQ-2208: a tag assignment's citation links to the object it is on. A column's lands on its
 // table's Columns section with the column in view and marked; a section's on its document's
-// Sections tab at the section; a command's output column on its command's Columns section.
+// Sections tab at the section; a command's output column on its command's Columns section with
+// the column marked.
 
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, within } from "../../test-utils/render";
@@ -152,9 +153,12 @@ describe("objectHref", () => {
     expect(sectionOf("section:12:page:3")).toEqual({ heading: null, page: 3 });
   });
 
-  it("opens a command's output column on its command's Columns section", () => {
+  it("opens a command's output column on its command's Columns section, the column marked", () => {
     expect(objectHref("command_column", "command_column:monthly_report:total")).toBe(
-      "/commands?command=monthly_report&section=columns",
+      "/commands?command=monthly_report&section=columns&column=total",
+    );
+    expect(objectHref("command_column", "command_column:monthly_report:a:b")).toBe(
+      "/commands?command=monthly_report&section=columns&column=a%3Ab",
     );
   });
 
