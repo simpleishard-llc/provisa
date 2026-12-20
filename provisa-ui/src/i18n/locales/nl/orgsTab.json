@@ -2,7 +2,7 @@
   "orgsTab": {
     "orgsHeading": "Organisaties",
     "orgsFilterPlaceholder": "Filteren op ID of naam…",
-    "addOrg": "+ Org",
+    "addOrg": "Org",
     "orgIdLabel": "ID (slug)",
     "orgIdPlaceholder": "my-org",
     "orgNameLabel": "Naam",
@@ -27,7 +27,7 @@
     "inviteRoleLabel": "Rol die bij aanmelding wordt toegekend",
     "inviteRoleDescription": "org_admin draagt de organisatie over aan de genodigde; andere rollen laten diegene toe als gewoon lid.",
     "colRole": "Rol",
-    "addInvite": "+ Uitnodigingslink",
+    "addInvite": "Uitnodigingslink",
     "orgSelectLabel": "Organisatie",
     "orgSelectPlaceholder": "Org selecteren…",
     "generateInvite": "Uitnodigingslink genereren",

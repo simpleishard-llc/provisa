@@ -3,6 +3,7 @@
     "title": "Relatórios",
     "add": "Adicionar",
     "addTitle": "Adicionar relatório",
+    "addLabel": "Relatório",
     "addHint": "Um relatório é uma visão governada no domínio ops. Seu SQL é executado pelo pipeline de consultas sob controle de acesso por papel e domínio.",
     "nameLabel": "Nome",
     "descriptionLabel": "Descrição",

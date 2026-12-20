@@ -11,7 +11,7 @@
     "title": "数据源",
     "loading": "正在加载数据源…",
     "filterPlaceholder": "按数据源 ID 或类型筛选…",
-    "addSource": "+ 数据源",
+    "addSource": "数据源",
     "schemaRefreshFailed": "架构刷新失败：{{message}}",
     "idLabel": "ID",
     "idPlaceholder": "例如 sales-pg",

@@ -41,11 +41,15 @@ const OWN_ADD: ReadonlyArray<[string, string]> = [
   ["components/admin/ReportsTab.tsx", "add-report-btn"],
 ];
 
-/** The opening tag of the <Button> that carries the test id. */
+/** The opening tag of the <Button> (or the shared <CreateButton>, which draws one) that carries
+ * the test id. */
 function buttonTag(source: string, testId: string): string {
   const at = source.indexOf(`data-testid="${testId}"`);
   if (at < 0) return "";
-  const start = source.lastIndexOf("<Button", at);
+  const start = Math.max(
+    source.lastIndexOf("<Button", at),
+    source.lastIndexOf("<CreateButton", at),
+  );
   let depth = 0;
   for (let i = start; i < source.length; i++) {
     const c = source[i];

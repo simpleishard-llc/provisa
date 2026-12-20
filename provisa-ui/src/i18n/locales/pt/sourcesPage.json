@@ -11,7 +11,7 @@
     "title": "Fontes",
     "loading": "Carregando fontes...",
     "filterPlaceholder": "Filtrar por ID ou tipo de fonte…",
-    "addSource": "+ Fonte",
+    "addSource": "Fonte",
     "schemaRefreshFailed": "Falha na atualização do esquema: {{message}}",
     "idLabel": "ID",
     "idPlaceholder": "ex.: sales-pg",

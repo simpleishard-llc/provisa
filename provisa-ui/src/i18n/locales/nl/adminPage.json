@@ -213,6 +213,7 @@
     "domainAliasPlaceholder": "gql-alias (optioneel)",
     "domainAliasPlaceholderDefault": "alias (standaard: {{alias}})",
     "addDomain": "Domein toevoegen",
+    "addDomainLabel": "Domein",
     "domainAdded": "\"{{id}}\" toegevoegd",
     "domainDeleted": "\"{{id}}\" verwijderd",
     "policyApplied": "Domeinbeleid toegepast.",

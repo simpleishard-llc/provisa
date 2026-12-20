@@ -2,6 +2,7 @@
   "containerRegistries": {
     "help": "I registri in cui si può inviare l'immagine costruita di una sorgente di codice, per eseguirla su un host remoto. Ogni campo può contenere un valore o un riferimento a un segreto come ${secret:registry_token}. Senza registro, l'immagine costruita viene invece scaricata.",
     "add": "Aggiungi registro di container",
+    "addLabel": "Registro",
     "none": "Nessun registro di container. Le immagini costruite si possono comunque scaricare.",
     "noMatch": "Nessun registro di container corrisponde al filtro.",
     "address": "Registro e namespace",

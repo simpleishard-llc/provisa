@@ -2,7 +2,7 @@
   "orgsTab": {
     "orgsHeading": "संगठन",
     "orgsFilterPlaceholder": "ID या नाम से फ़िल्टर करें…",
-    "addOrg": "+ संगठन",
+    "addOrg": "संगठन",
     "orgIdLabel": "ID (स्लग)",
     "orgIdPlaceholder": "my-org",
     "orgNameLabel": "नाम",
@@ -27,7 +27,7 @@
     "inviteRoleLabel": "साइन-अप पर दी जाने वाली भूमिका",
     "inviteRoleDescription": "org_admin संगठन आमंत्रित व्यक्ति को सौंप देता है; अन्य भूमिकाएँ उसे सामान्य सदस्य के रूप में जोड़ती हैं।",
     "colRole": "भूमिका",
-    "addInvite": "+ आमंत्रण लिंक",
+    "addInvite": "आमंत्रण लिंक",
     "orgSelectLabel": "संगठन",
     "orgSelectPlaceholder": "संगठन चुनें…",
     "generateInvite": "आमंत्रण लिंक जनरेट करें",

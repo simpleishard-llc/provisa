@@ -11,7 +11,7 @@
     "title": "Sources",
     "loading": "Chargement des sources...",
     "filterPlaceholder": "Filtrer par ID ou type de source…",
-    "addSource": "+ Source",
+    "addSource": "Source",
     "schemaRefreshFailed": "Échec de l'actualisation du schéma : {{message}}",
     "idLabel": "ID",
     "idPlaceholder": "p. ex. sales-pg",

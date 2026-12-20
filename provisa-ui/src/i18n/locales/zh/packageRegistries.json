@@ -45,6 +45,7 @@
     "kind_cargo": "Cargo 注册表",
     "kind_git": "Git 主机",
     "add": "添加注册表",
+    "addLabel": "注册表",
     "none": "没有包注册表。安装来自公共注册表。",
     "noMatch": "没有符合筛选条件的包注册表。",
     "filterPlaceholder": "筛选注册表",

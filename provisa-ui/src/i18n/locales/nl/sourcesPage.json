@@ -11,7 +11,7 @@
     "title": "Bronnen",
     "loading": "Bronnen laden...",
     "filterPlaceholder": "Filteren op bron-ID of type…",
-    "addSource": "+ Bron",
+    "addSource": "Bron",
     "schemaRefreshFailed": "Schema verversen mislukt: {{message}}",
     "idLabel": "ID",
     "idPlaceholder": "bijv. sales-pg",
