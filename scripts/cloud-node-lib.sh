@@ -404,6 +404,7 @@ render_plugin_mount() {
 # node has; PLUGIN_MOUNT_CHANGED says whether it was, for the caller to recreate the stack that
 # mounts it. Nothing for a checkout without the plugin: preflight_plugin has refused that on a node
 # that runs one.
+# shellcheck disable=SC2034  # read by the scripts that source this library
 PLUGIN_MOUNT_CHANGED=""
 push_plugin_mount() {
   PLUGIN_MOUNT_CHANGED=""
