@@ -27,7 +27,7 @@
     "presetLiteral": "{{column}} to {{value}}",
     "addPreset": "Set a column",
     "removePreset": "Remove this column",
-    "addGrant": "Add a write",
+    "addGrant": "Write",
     "removeGrant": "Remove this write",
     "save": "Save writes",
     "saved": "Writes saved.",

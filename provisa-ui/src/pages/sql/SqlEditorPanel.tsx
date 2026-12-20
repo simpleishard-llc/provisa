@@ -25,7 +25,7 @@ import {
 } from "@mantine/core";
 import { Select } from "../../components/Select";
 import { DateTimePicker } from "@mantine/dates";
-import { Play, Copy, Check, X, Sparkles, GitBranch, ArrowRightLeft } from "lucide-react";
+import { Play, Copy, Check, X, BrushCleaning, GitBranch, ArrowRightLeft } from "lucide-react";
 import { format as formatSql } from "sql-formatter";
 import CodeMirror from "@uiw/react-codemirror";
 import { oneDark } from "@codemirror/theme-one-dark";
@@ -364,7 +364,7 @@ export function SqlEditorPanel({
         <CanvasControls testId="sql-editor">
           <CanvasButton
             label={t("sqlEditorPanel.prettify")}
-            icon={<Sparkles size={CONTROL_ICON} />}
+            icon={<BrushCleaning size={CONTROL_ICON} />}
             onClick={() => {
               try {
                 setSqlText(formatSql(sqlText, { language: "postgresql" }));

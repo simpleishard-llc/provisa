@@ -28,7 +28,7 @@
     "removeLabel": "移除標籤 {{label}}",
     "addLabel": "新增標籤",
     "columns": "欄",
-    "addColumn": "新增",
+    "addColumn": "欄",
     "columnName": "名稱",
     "columnType": "類型",
     "columnNamePlaceholder": "column_name",

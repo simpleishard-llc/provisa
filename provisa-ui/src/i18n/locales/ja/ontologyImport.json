@@ -77,6 +77,7 @@
     "definition": "定義",
     "save": "保存",
     "addAlignment": "対応付けを追加",
+    "alignment": "対応付け",
     "addAlignmentTitle": "{{name}} を対応付け",
     "withTerm": "用語集の用語と",
     "withItem": "別の項目と",

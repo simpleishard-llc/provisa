@@ -23,6 +23,7 @@ import { FieldGroup, FormField, FormLayout } from "../../components/form/FormLay
 import { serverMessage } from "../../i18n/serverMessage";
 import { DetailFields } from "../../components/detail/DetailFields";
 import { notifySuccess } from "../../lib/notifySuccess";
+import { CreateButton } from "../../components/CreateButton";
 
 const OPERATIONS: WriteOperation[] = ["insert", "update", "delete"];
 const SOURCES: WritePreset["source"][] = ["session", "literal", "now"];
@@ -295,10 +296,9 @@ export function WriteGrantsPanel({ grants, columns, sourceWriteOps, roles, onSav
         ))}
         <FormField size="full">
           <Group gap="xs">
-            <Button
+            <CreateButton
               variant="light"
               size="xs"
-              leftSection={<Plus size={14} />}
               onClick={() =>
                 setDraft([
                   ...draft,
@@ -313,9 +313,8 @@ export function WriteGrantsPanel({ grants, columns, sourceWriteOps, roles, onSav
                 ])
               }
               data-testid="write-grant-add"
-            >
-              {t("writeGrants.addGrant")}
-            </Button>
+              label={t("writeGrants.addGrant")}
+            />
             <Button
               size="xs"
               loading={saving}

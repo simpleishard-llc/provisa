@@ -46,6 +46,7 @@ import { TermReadView } from "./TermReadView";
 import { TermHeadActions } from "./TermHeadActions";
 import { TermPanel } from "./TermPanel";
 import { TermListBadges } from "./TermRoleBadge";
+import { TermStatusStrip } from "./TermStatusStrip";
 import { TermToReview, type FindingFix } from "./TermToReview";
 import { TermImpactPreview } from "./TermImpactPreview";
 import { defaultFindDomains, unlinkedTablesFixes, valueFindingFix } from "./termFindings";
@@ -757,6 +758,8 @@ export function GlossaryTab() {
               }}
               data-testid="glossary-list"
             >
+              {/* REQ-2277 (amended 2026-12-20): the status strip drives the Status filter. */}
+              <TermStatusStrip terms={terms} filters={filters} onSelect={setStatusFilter} />
               {/* Each filter's label on one line; the filters wrap where a language's labels are long. */}
               <Group gap="sm" px="xs" pb={6} wrap="wrap">
                 <Checkbox

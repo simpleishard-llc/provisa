@@ -95,6 +95,7 @@
       "editList": "Modifica la lista {{kind}}",
       "endList": "Termina la lista {{kind}}",
       "addList": "Aggiungi lista",
+      "list": "Lista",
       "endPrompt": "Termina la lista {{kind}}. Si applica di nuovo il valore predefinito del ruolo.",
       "endButton": "Termina lista",
       "noRoles": "Questa persona non ha alcun ruolo che lei amministra.",
