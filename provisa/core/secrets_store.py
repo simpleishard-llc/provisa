@@ -198,6 +198,24 @@ def _require_the_deployments_key(recorded: str) -> None:
     )
 
 
+async def require_the_deployments_key_at_start(admin_db: "Database") -> None:
+    """Refuse to start unless this process holds the key the deployment's secrets are written
+    under (REQ-918, amended 2026-12-20: ONE DEPLOYMENT KEY OUTSIDE THE VMS).
+
+    A process given no key, or another one, against a control plane that records a key's
+    fingerprint would otherwise come up and fail at its first secret: a release slot's fresh VM,
+    started on a copy of the control plane with a keystore of its own, served the testdata demo
+    and failed there (519). Checked once the encryption provider is configured, since a deployment
+    with a provider of its own does not write under the host-held key. Never mints: a key is
+    minted only by a write, and only before one is recorded (``_hold_the_deployments_key``)."""
+    if not _uses_host_key():
+        return
+    recorded = await recorded_key_fingerprint(admin_db)
+    if recorded is None:
+        return  # no secret stored yet: the first write records the key it is written under
+    _require_the_deployments_key(recorded)
+
+
 async def _hold_the_deployments_key(conn: "Connection", *, mint: bool) -> None:
     """Make sure this worker holds THE key this deployment's secrets are written under, before
     it encrypts or decrypts one (REQ-684, REQ-1802).
