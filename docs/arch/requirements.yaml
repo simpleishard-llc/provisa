@@ -95557,7 +95557,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     so Find terms is offered. (Amended 2026-11-03, Asked in plain words too:) Maintainer 2026-11-03: besides
     the concept-named views over SQL and GraphQL, the tour asks the concept in plain words, through the
     AI surface as compliance ("which cash needs a currency transaction report?"), answered from the governed
-    views.'
+    views. (Amended 2026-12-20, maintainer, THE BANKSECRECY TOUR ADDS NO DOCUMENT:) The banksecrecy tour never asks the visitor to add a document. Its Documents step shows the regulation Find terms kept (31 CFR 1010.311) and says what a document is for in the story: the source the terms were found in, the passages Polly cites, read again when the regulation changes.'
   scenario: 'Given the Bank Secrecy Act demo
 
     When its tour extracts terms from the regulation
