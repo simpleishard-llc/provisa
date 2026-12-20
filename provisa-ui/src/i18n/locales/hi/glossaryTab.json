@@ -12,7 +12,6 @@
     "definitionLabel": "परिभाषा",
     "calculationMethodLabel": "गणना विधि",
     "calculationMethodPlaceholder": "इसकी गणना कैसे होती है, व्यावसायिक शब्दों में",
-    "measuredByLabel": "इनके द्वारा मापा गया",
     "domainsLabel": "डोमेन",
     "domainsHint": "अवधारणा के पास अपने डोमेन निकालने के लिए कॉलम नहीं होते, इसलिए उन्हें यहाँ नाम दें। जो भी उनमें से किसी तक पहुँचता है वह शब्द पढ़ और संभाल सकता है।",
     "rename": "नाम बदलें",
@@ -191,6 +190,8 @@
     "groundingValue_grounded": "आधारित",
     "groundingValue_grounded_pending": "आधारित · ड्राफ़्ट के माध्यम से",
     "groundingValue_not_grounded": "आधारित नहीं",
+    "groundingThroughMetrics_one": "मेट्रिक {{metrics}} के माध्यम से",
+    "groundingThroughMetrics_other": "मेट्रिक्स {{metrics}} के माध्यम से",
     "pendingOn": "{{terms}} को स्वीकृत करने से यह आधारित हो जाता है।",
     "filterStatus": "स्थिति",
     "filterStatusHint": "केवल ये स्थितियाँ दिखाएँ",
@@ -295,6 +296,7 @@
     "rejectEdge": "अस्वीकार करें",
     "rejectedEdges": "अस्वीकृत",
     "restoreEdge": "पुनर्स्थापित करें",
-    "definedTitle": "इसमें परिभाषित"
+    "definedTitle": "इसमें परिभाषित",
+    "measuredByLabel": "इनके द्वारा मापा गया"
   }
 }

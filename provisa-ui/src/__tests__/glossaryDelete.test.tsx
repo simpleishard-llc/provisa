@@ -105,6 +105,7 @@ const MARGIN_DETAIL: GlossaryTermDetail = {
   experts: [],
   tags: [],
   pending_on: [],
+  grounding_metrics: [],
   curatable: true,
   measured_by: [],
   iri: null,

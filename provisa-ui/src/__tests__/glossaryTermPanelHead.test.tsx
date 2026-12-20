@@ -117,6 +117,7 @@ const NEIGHBORHOOD = {
   experts: [],
   tags: [],
   pending_on: [],
+  grounding_metrics: [],
   export_excluded: false,
   curatable: true,
   measured_by: [],

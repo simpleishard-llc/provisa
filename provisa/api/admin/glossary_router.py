@@ -407,6 +407,9 @@ async def get_term(request: Request, term_id: int) -> dict:
         term["entity"] = await entity_of_term(_conn, term_id)
         term["can_make_entity"] = _is_entity_steward(request)
         metrics = await metric_repo.list_all(_conn)
+        # REQ-1387 (amended 2026-12-19): the metrics grounding the term, read for their rights.
+        grounding_names = set(term["grounding_metrics"])
+        grounding_metrics = [m for m in metrics if m["name"] in grounding_names]
     from provisa.api.admin.read_rights import reader_for_request
 
     # REQ-2152: the refs, and the counts, of the columns and tables its caller is served.
@@ -423,6 +426,8 @@ async def get_term(request: Request, term_id: int) -> dict:
     # REQ-1159: and the command output columns of the commands it reads.
     term["command_refs"] = [r for r in term["command_refs"] if reader.command(r["command_name"])]
     term["table_count"] = sum(1 for t in grounds if reader.column(t["table_id"], None))
+    # REQ-1387 (amended 2026-12-19): and the metrics grounding it that its caller may read.
+    term["grounding_metrics"] = [m["name"] for m in grounding_metrics if reader.metric(m)]
     term["uncovered"] = _uncovered_rows(term_id, model, names, reader)
     return _with_class_refusal(term)
 

@@ -113,6 +113,7 @@ const REVENUE_DETAIL: GlossaryTermDetail = {
   experts: [{ user_id: "u1", kind: "expert" }],
   tags: [],
   pending_on: [],
+  grounding_metrics: [],
   iri: null,
   entity: null,
   can_make_entity: false,

@@ -1500,8 +1500,27 @@ SQL
 # awake until the script exits (wake_and_hold), so the walk runs inside the hold.
 # While a release tests a new coordinator, the walk goes to its private address (SITE_CONNECT).
 verify_sandbox_demos() {
+  local named=""
   echo "== verifying every published demo opens and answers its tour"
-  (cd "$REPO" && .venv/bin/python -m scripts.demo_walk verify --site "$SITE" ${SITE_CONNECT:+--connect "$SITE_CONNECT"})
+  if [ -n "$RELEASE_TAG" ]; then
+    named="$(release_demos)" || exit 1
+  fi
+  (cd "$REPO" && .venv/bin/python -m scripts.demo_walk verify --site "$SITE" ${SITE_CONNECT:+--connect "$SITE_CONNECT"} \
+    ${named:+--named "$named"})
+}
+
+# A release's demos as its tag holds them, for its walk: the slot runs the tag's demo image, whose
+# demos, tours and example queries are the tag's, not this checkout's. Walked from the checkout, the
+# 519 release asked for realcustomers, published on main after the tag, and was refused it
+# (sandbox.unknown_org), and walked main's tours against 519's demos. Prints the demo/named directory.
+release_demos() {
+  local out="$STAGE/release-demos"
+  git -C "$REPO" fetch -q origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG" \
+    || { echo "release demos: cannot fetch tag $RELEASE_TAG" >&2; exit 1; }
+  rm -rf "$out" && mkdir -p "$out"
+  git -C "$REPO" archive "$RELEASE_TAG" demo/named | tar -x -C "$out" \
+    || { echo "release demos: cannot read demo/named at $RELEASE_TAG" >&2; exit 1; }
+  printf '%s\n' "$out/demo/named"
 }
 
 # The coordinator's API up and answering before the sandbox reset changes its control plane: the
@@ -1861,6 +1880,14 @@ preflight_release() {
   fi
   case "$TARGET" in
     api | all | patch | sandbox) preflight_schema_types || failed="$failed schema-types" ;;
+  esac
+  # REQ-918 (amended 2026-12-20): every node whose stack the arm recreates holds the recorded key.
+  case "$TARGET" in
+    api | cfg | all | patch)
+      if sandbox_on_own_vm; then preflight_encryption_key "$NODE" "$SANDBOX_NODE"; else preflight_encryption_key "$NODE"; fi \
+        || failed="$failed encryption-key" ;;
+    reset) preflight_encryption_key "$NODE" || failed="$failed encryption-key" ;;
+    sandbox | sandbox-reset) preflight_encryption_key "$SANDBOX_NODE" || failed="$failed encryption-key" ;;
   esac
   if [ -n "$failed" ]; then
     echo "release preflight: refused before anything was built or changed; failed:$failed (each named above)" >&2
@@ -2364,6 +2391,100 @@ release_preflight() {
   fi
 }
 
+# REQ-918 (amended 2026-12-20, ONE DEPLOYMENT KEY OUTSIDE THE VMS): every VM of a slot is given
+# the deployment's master encryption key from Secret Manager (terraform/gcp-saas secrets.tf) as
+# PROVISA_ENCRYPTION_KEY, and a new slot runs on a copy of the active coordinator's control plane,
+# whose vault entries are written under the key its deployment_encryption_key row names. A slot
+# given another key refuses at start (secrets_store.require_the_deployments_key_at_start), so the
+# two are compared here, before the slot is created: the secret's key against the fingerprint the
+# active control plane records. Read-only on both. The key goes from gcloud to python on a pipe and
+# is never printed, in an argument or in a variable; only fingerprints are.
+ENCRYPTION_KEY_SECRET="provisa-encryption-key"
+
+# The fingerprint of the base64 master key on stdin, as the app computes it
+# (provisa/encryption/providers.py master_key_fingerprint): the first 16 hex of SHA-256 over the
+# raw 32 bytes. Anything else on stdin fails, naming what it is not, never what it is.
+key_fingerprint() {
+  python3 -c '
+import base64, binascii, hashlib, sys
+text = sys.stdin.read().strip()
+try:
+    raw = base64.b64decode(text, validate=True)
+except binascii.Error:
+    sys.exit("not base64")
+if len(raw) != 32:
+    sys.exit(f"{len(raw)} bytes, not a 32-byte key")
+print(hashlib.sha256(raw).hexdigest()[:16])
+'
+}
+
+# The fingerprint the control plane of $1 records for the deployment's key, or "none" when it
+# records none (no secret has been stored). Read-only. "none" is the answer's own count of rows,
+# never the absence of an answer: anything else the query prints refuses.
+recorded_key_fingerprint() {
+  local coordinator="$1" answer recorded
+  cat > "$STAGE/key_fingerprint.sql" <<'SQL'
+SELECT 'recorded=' || count(*) || ':' || coalesce(max(fingerprint), '') AS answer FROM public.deployment_encryption_key WHERE key_id = 'master';
+SQL
+  answer="$(NODE="$coordinator" run_sql "$STAGE/key_fingerprint.sql" key-fingerprint | tr -d '\r')" \
+    || { echo "encryption key: the control plane on $coordinator did not answer which key it records" >&2; return 1; }
+  recorded="$(sed -nE 's/^ *recorded=(0:|1:[0-9a-f]{16}) *$/\1/p' <<<"$answer")"
+  case "$recorded" in
+    0:) echo none ;;
+    1:*) echo "${recorded#1:}" ;;
+    *) echo "encryption key: the control plane on $coordinator answered '$answer', not the key it records" >&2; return 1 ;;
+  esac
+}
+
+# The secret's key checked against the fingerprint the control plane of $1, the active
+# coordinator, records. Nothing recorded: no secret has been stored, and the slot's first stored
+# secret records the key it is given.
+release_key_matches() {
+  local coordinator="$1" held recorded
+  echo "== release: the deployment's encryption key"
+  held="$(gcloud secrets versions access latest --secret="$ENCRYPTION_KEY_SECRET" --project="$PROJECT" | key_fingerprint)" \
+    || { echo "release: Secret Manager secret $ENCRYPTION_KEY_SECRET holds no 32-byte base64 key: set it to the deployment's key before the slot is created (docs/ops/release-deploy.md, \"The deployment's encryption key\")" >&2; exit 1; }
+  recorded="$(recorded_key_fingerprint "$coordinator")" || { echo "release: nothing was created" >&2; exit 1; }
+  if [ "$recorded" = none ]; then
+    echo "   encryption key: fingerprint $held; the control plane on $coordinator records none yet"
+    return 0
+  fi
+  if [ "$held" != "$recorded" ]; then
+    echo "release: the key in Secret Manager secret $ENCRYPTION_KEY_SECRET (fingerprint $held) is not the one the control plane on $coordinator records (fingerprint $recorded): the slot's VMs would refuse to start. Set the secret to the recorded key (docs/ops/release-deploy.md, \"The deployment's encryption key\"); nothing was created" >&2
+    exit 1
+  fi
+  echo "   encryption key: fingerprint $held, the one the control plane on $coordinator records"
+}
+
+# The patch arms' check of the same rule (preflight_release): each node whose stack the arm
+# recreates hands its app containers the PROVISA_ENCRYPTION_KEY of its provisa.env, and a
+# container started without the recorded key refuses at start. Its fingerprint is computed on the
+# node, so only 16 hex characters come back; an empty key is named as none before it is hashed (the
+# hash of nothing is a fingerprint too). Read-only.
+preflight_encryption_key() {
+  local recorded node held ok=0 nodes="$*"
+  recorded="$(recorded_key_fingerprint "$NODE")" || return 1
+  if [ "$recorded" = none ]; then
+    echo "   encryption key: the control plane records none yet"
+    return 0
+  fi
+  for node in $nodes; do
+    held="$(NODE="$node" ssh_node "sudo sh -c 'k=\$(sed -n \"s/^PROVISA_ENCRYPTION_KEY=//p\" $ENV_FILE | tail -n 1); if [ -z \"\$k\" ]; then echo key=none; else printf %s \"\$k\" | base64 -d | sha256sum | cut -c1-16 | sed s/^/key=/; fi'" \
+      | tr -d '\r' | tail -n 1)" || { echo "encryption key: $node could not be read" >&2; ok=1; continue; }
+    case "$held" in
+      "key=$recorded") echo "   encryption key: $node holds the key the control plane records (fingerprint $recorded)" ;;
+      key=none)
+        echo "encryption key: $node's provisa.env holds no PROVISA_ENCRYPTION_KEY, and the control plane records the key with fingerprint $recorded: its recreated containers would refuse to start. A slot created with the deployment's key secret holds it (docs/ops/release-deploy.md, \"The deployment's encryption key\")" >&2
+        ok=1 ;;
+      key=????????????????)
+        echo "encryption key: $node's provisa.env holds the key with fingerprint ${held#key=}, not the one the control plane records (fingerprint $recorded): its recreated containers would refuse to start" >&2
+        ok=1 ;;
+      *) echo "encryption key: $node answered '$held', not its key's fingerprint" >&2; ok=1 ;;
+    esac
+  done
+  return "$ok"
+}
+
 # A new release's record, or the record of the release in flight, which this run goes on with.
 release_begin() {
   if [ "$TAG" = "$RELEASE_TAG" ] && [ "$PHASE" != finished ]; then
@@ -2727,6 +2848,7 @@ case "$TARGET" in
     # before every verify has passed; no delete before the rollback window has passed.
     release_preflight; release_begin
     phase_reached closed || wake_and_hold "$(slot_coordinator "$OLD_SLOT")"
+    phase_reached created || release_key_matches "$(slot_coordinator "$OLD_SLOT")"
     NODE="$(slot_coordinator "$SLOT")" SANDBOX_NODE="$(slot_sandbox "$SLOT")"
     release_create; { phase_reached closed || release_wake_slot; }; release_configure; release_site_env; release_verify; release_cutover; release_verify_live; release_record
     release_wait_window

@@ -145,6 +145,8 @@ export interface GlossaryTermDetail extends GlossaryTermSummary {
   tags: { tag_id: string; reason: string | null }[];
   // REQ-1387: for a grounded_pending term, the drafts whose approval alone grounds it.
   pending_on: { term_id: number; name: string }[];
+  // REQ-1387 (amended 2026-12-19): the metrics naming the term that ground it, by name.
+  grounding_metrics: string[];
   // REQ-2237: the IRI of an imported concept the term is, set when an ontology import is applied.
   iri: string | null;
   // REQ-2281 (amended 2026-12-01): the entity the term is (Open entity), and whether the caller may

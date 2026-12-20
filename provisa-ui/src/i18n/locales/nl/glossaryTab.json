@@ -12,7 +12,6 @@
     "definitionLabel": "Definitie",
     "calculationMethodLabel": "Berekeningsmethode",
     "calculationMethodPlaceholder": "Hoe het wordt berekend, in zakelijke termen",
-    "measuredByLabel": "Gemeten door",
     "domainsLabel": "Domeinen",
     "domainsHint": "Een concept heeft geen kolommen om zijn domeinen uit af te leiden, dus noem ze hier. Wie een ervan bereikt, mag de term lezen en beheren.",
     "rename": "Hernoemen",
@@ -191,6 +190,8 @@
     "groundingValue_grounded": "Verankerd",
     "groundingValue_grounded_pending": "Verankerd · via een concept",
     "groundingValue_not_grounded": "Niet verankerd",
+    "groundingThroughMetrics_one": "Via de metriek {{metrics}}",
+    "groundingThroughMetrics_other": "Via de metrieken {{metrics}}",
     "pendingOn": "Goedkeuring van {{terms}} verankert hem.",
     "filterStatus": "Status",
     "filterStatusHint": "Alleen deze statussen tonen",
@@ -295,6 +296,7 @@
     "rejectEdge": "Afwijzen",
     "rejectedEdges": "Afgewezen",
     "restoreEdge": "Herstellen",
-    "definedTitle": "Gedefinieerd in"
+    "definedTitle": "Gedefinieerd in",
+    "measuredByLabel": "Gemeten door"
   }
 }
