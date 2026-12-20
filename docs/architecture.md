@@ -651,7 +651,7 @@ Two settings on **Admin → AI Models** turn it on:
 - a model for `library_pdf_structure`, which has no default;
 - **Read the structure of unstructured PDFs with this model** (`library.pdf_structure_by_model` in `PUT /admin/ai-models`), off by default.
 
-With no model chosen, or the setting off, the rules read every PDF alone. Every other format, and every PDF the rules find structure in, never calls the model.
+The model is asked only about a PDF the rules find no structure in, and only while both are set. Otherwise the rules read the document alone.
 
 ## Per-Org Encrypted Secrets
 
