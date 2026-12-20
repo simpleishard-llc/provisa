@@ -22,7 +22,6 @@ import {
   ActionIcon,
   Alert,
   Badge,
-  Button,
   Group,
   Stack,
   Table,
@@ -31,7 +30,7 @@ import {
   Textarea,
 } from "@mantine/core";
 import { Select } from "../Select";
-import { Pencil, Power, PowerOff, Timer, X } from "lucide-react";
+import { Pencil, Power, PowerOff, Timer } from "lucide-react";
 import { PageTitle } from "../PageTitle";
 import { EmbeddedColumns } from "./EmbeddedColumns";
 import { TriggerLoad } from "./TriggerLoad";
@@ -64,6 +63,7 @@ import { useListSelection } from "../list/listSelection";
 import { ListBulkBar } from "../list/ListBulkBar";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
+import { CreateButton } from "../CreateButton";
 type Kind = ScheduledTask["kind"];
 type FiresOn = ScheduledTask["firesOn"];
 
@@ -701,14 +701,13 @@ export function ScheduledTasks({ title }: { title: string }) {
             description={t("pageCommands.addScheduledTask")}
             docs="configuration/#scheduled-triggers"
           >
-            <Button
+            <CreateButton
+              label={t("scheduledTasks.addButton")}
+              open={mode === "create"}
+              closeLabel={t("scheduledTasks.closeForm")}
               data-testid="scheduled-tasks-toggle-form"
-              variant={mode === "create" ? "outline" : "filled"}
-              aria-label={mode === "create" ? t("scheduledTasks.closeForm") : undefined}
               onClick={() => (mode === "create" ? closePanel() : openCreate())}
-            >
-              {mode === "create" ? <X size={14} /> : t("scheduledTasks.addButton")}
-            </Button>
+            />
           </PageCommand>
         </PageActions>
       </div>

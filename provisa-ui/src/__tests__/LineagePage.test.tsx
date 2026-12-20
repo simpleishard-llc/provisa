@@ -87,7 +87,7 @@ vi.mock("../components/lineage/LineageDag", () => ({
 
 import { LineagePage } from "../pages/LineagePage";
 
-// The page is mounted at its own route: its header reads the breadcrumb from it (REQ-2277 rule 15).
+// The page is mounted at its own route: its title reads the page help from it (REQ-2277 rule 8).
 const LINEAGE = ["/lineage"];
 
 describe("LineagePage — REQ-1160/1161", () => {
@@ -123,6 +123,10 @@ describe("LineagePage — REQ-1160/1161", () => {
   it("heads the page with the work-surface header: the trace at the right, its state as a chip", async () => {
     render(<LineagePage />, { initialEntries: LINEAGE });
     const header = screen.getByTestId("work-surface-header");
+    // The same head as every page: its icon, its name and the (?) help (PageTitle), no breadcrumb.
+    expect(header).toContainElement(screen.getByTestId("page-title"));
+    expect(screen.getByRole("heading", { level: 2, name: "Data Lineage" })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
     expect(header).toContainElement(screen.getByTestId("lineage-build"));
     expect(screen.getByTestId("work-surface-status")).toHaveTextContent("Not analyzed");
     fireEvent.click(screen.getByTestId("lineage-build"));

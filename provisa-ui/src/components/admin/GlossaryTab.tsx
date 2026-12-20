@@ -36,7 +36,7 @@ import { DataMultiSelect as MultiSelect, Select } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { notifications } from "@mantine/notifications";
-import { BadgeCheck, BookOpen, ClipboardList, Plus, Sparkles } from "lucide-react";
+import { BadgeCheck, BookOpen, ClipboardList, Sparkles } from "lucide-react";
 import { useScreenInputs } from "../../mcp/screenState";
 import { OntologyToggle, OntologyView } from "../graph3d/OntologyGraph";
 import { FilterInput } from "./FilterInput";
@@ -116,6 +116,7 @@ import {
 } from "./useGlossaryPanel";
 import { assignableDomainIds } from "../../lib/internalDomains";
 import { termLabel, termOptions } from "./termLabel";
+import { CreateButton } from "../CreateButton";
 
 const NO_TERM_COLUMNS: ListColumn<GlossaryTermSummary>[] = [];
 
@@ -633,13 +634,11 @@ export function GlossaryTab() {
               description={t("pageCommands.addTerm")}
               docs="ontology/#building-a-glossary-that-grounds"
             >
-              <Button
-                leftSection={<Plus size={14} />}
+              <CreateButton
+                label={t("glossaryTab.newTerm")}
                 onClick={openNewTerm}
                 data-testid="glossary-new-btn"
-              >
-                {t("glossaryTab.newTerm")}
-              </Button>
+              />
             </PageCommand>
           )}
           <PageCommand

@@ -162,6 +162,7 @@
     "filterPlaceholder": "Filtra ambienti",
     "closeForm": "Chiudi il modulo",
     "newEnvironment": "Nuovo ambiente",
+    "addLabel": "Ambiente",
     "panelLabel": "Ambiente"
   }
 }

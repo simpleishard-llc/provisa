@@ -162,6 +162,7 @@
     "filterPlaceholder": "筛选环境",
     "closeForm": "关闭表单",
     "newEnvironment": "新环境",
+    "addLabel": "环境",
     "panelLabel": "环境"
   }
 }

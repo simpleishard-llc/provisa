@@ -1324,11 +1324,14 @@ services:
   minio:
     profiles: ["control"]
     restart: unless-stopped
-    # Docker Hub's minio/minio repo now denies anonymous pulls ("pull access denied ... may
-    # require 'docker login'") — verified live, and CI's "UI e2e (Trino lane)" has failed on this
-    # exact error since at least 2026-09-12. quay.io/minio/minio is MinIO's own current public
-    # distribution (verified pullable); same for minio/mc below.
-    image: quay.io/minio/minio:latest
+    # REQ-1837: quay.io/minio/minio and docker.io/minio/minio deny anonymous pulls on every tag,
+    # and no release stages MinIO, so a node pulls it: bitnamilegacy/minio is the anonymous
+    # mirror REQ-1837 chose (the 519 blue/green node failed at boot on quay.io's 401).
+    image: bitnamilegacy/minio:latest
+    # Root, as quay.io's image ran: the object-store disk an older node wrote is root-owned, and
+    # the image's default uid 1001 could not write it. "server" in the command makes the image's
+    # entrypoint exec minio directly, skipping Bitnami's setup.sh (which would chown the data).
+    user: "0:0"
     # Published, but only on the VPC address: the engine pods run outside this VM and read
     # the OTel Iceberg tables straight from here, so the port has to leave the compose
     # network. Binding to the node's internal IP rather than 0.0.0.0 keeps it off the
@@ -1355,7 +1358,8 @@ services:
       start_period: 60s
   minio-init:
     profiles: ["control"]
-    image: quay.io/minio/mc:latest
+    # REQ-1837: quay.io/minio/mc denies anonymous pulls; bitnamilegacy/minio-client is the mirror.
+    image: bitnamilegacy/minio-client:latest
     depends_on:
       minio:
         condition: service_healthy

@@ -6578,6 +6578,11 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(text_search_router)
+    from provisa.api.admin.name_search_router import (  # REQ-2277
+        router as name_search_router,
+    )
+
+    app.include_router(name_search_router)
     from provisa.api.admin.relationship_checks_router import (  # REQ-2371
         router as relationship_checks_router,
     )

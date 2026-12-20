@@ -5,6 +5,7 @@
     "restartNote": "As alterações nesta página entram em vigor quando os nós reiniciam: as regiões da plataforma, a concessão padrão e as regiões e armazenamentos de cada organização.",
     "restartPending": "Salvo. Os nós continuam com o que leram antes até reiniciarem.",
     "add": "Adicionar região",
+    "addLabel": "Região",
     "editTitle": "Editar região {{id}}",
     "detailPanel": "Detalhes da região da plataforma",
     "colRegion": "Região",

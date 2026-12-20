@@ -4,7 +4,7 @@
     "title": "关系",
     "filterPlaceholder": "按源或目标筛选…",
     "closeForm": "关闭表单",
-    "addRelationship": "+ 关系",
+    "addRelationship": "关系",
     "sqlModelingTool": "SQL 建模工具",
     "viewErd": "查看 ERD",
     "discovering": "正在发现关系。打开即可查看进度。",

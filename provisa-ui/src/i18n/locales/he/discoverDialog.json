@@ -74,7 +74,7 @@
     "waiting_one": "הצעה {{count}} ממתינה להחלטה.",
     "waiting_two": "{{count}} הצעות ממתינות להחלטה.",
     "waiting_other": "{{count}} הצעות ממתינות להחלטה.",
-    "newRun": "הרצה חדשה",
+    "newRun": "הרצה",
     "noSuggestions": "אין הצעות מהרצה זו שממתינות.",
     "restore": {
       "fromLastRun": "אלה השדות של ההרצה האחרונה שלך.",

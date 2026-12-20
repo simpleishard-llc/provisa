@@ -11,7 +11,7 @@
     "title": "מקורות",
     "loading": "טוען מקורות...",
     "filterPlaceholder": "סינון לפי מזהה מקור או סוג…",
-    "addSource": "+ מקור",
+    "addSource": "מקור",
     "schemaRefreshFailed": "רענון הסכמה נכשל: {{message}}",
     "idLabel": "ID",
     "idPlaceholder": "למשל sales-pg",

@@ -20,7 +20,7 @@ import gc
 import logging
 import threading
 import time
-import types
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -74,6 +74,39 @@ async def _recorded(db: Any) -> dict[str, int]:
         return dict((await conn.execute_core(_ROWS)).fetchall())
 
 
+class _Clocks:
+    """The watch's clocks: the real ones, run on by the test. How long a step takes (a full
+    collection in a long-lived process) then decides nothing: a lease passes when the test says."""
+
+    def __init__(self) -> None:
+        self.ahead = 0.0
+
+    def monotonic(self) -> float:
+        return time.monotonic() + self.ahead
+
+    def time(self) -> float:
+        return time.time() + self.ahead
+
+
+@pytest.fixture
+def clocks(monkeypatch) -> _Clocks:
+    run_on = _Clocks()
+    monkeypatch.setattr(source_watch, "time", run_on)
+    return run_on
+
+
+async def _pass(db: Any, clocks: _Clocks, seconds: float) -> None:
+    """``seconds`` go by, on the watch's clocks and on the control plane's: each row it holds was
+    written that much earlier."""
+    clocks.ahead += seconds
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            update(source_watchers).values(
+                checked_at=source_watchers.c.checked_at - timedelta(seconds=seconds)
+            )
+        )
+
+
 def _worker(db: Any, name: str) -> tuple[SourceWatch, _Model]:
     watch, model = SourceWatch(db, name), _Model("crm", "erp")
     assert watch.add(model)
@@ -119,14 +152,17 @@ async def test_a_worker_says_it_knows_only_once_its_reads_are_refused(db, monkey
 
 
 async def test_a_worker_that_does_not_answer_is_waited_for_until_what_it_knows_ends(
-    db, monkeypatch, caplog
+    db, clocks, caplog
 ) -> None:
-    monkeypatch.setattr(source_watch, "LEASE_S", 0.6)
     mover, _ = _worker(db, "a")
     other, model = _worker(db, "b")
     moved = await _move(db)
     with caplog.at_level(logging.WARNING, source_watch.__name__):
-        await mover.until_known(moved)
+        waiting = asyncio.create_task(mover.until_known(moved))
+        await asyncio.sleep(0.3)
+        assert not waiting.done()
+        await _pass(db, clocks, source_watch.LEASE_S)
+        await asyncio.wait_for(waiting, 10)
     assert not other.in_force()
     assert "1 worker(s)" in caplog.text
     assert set(await _recorded(db)) == {"a"}
@@ -138,33 +174,35 @@ async def test_a_worker_that_does_not_answer_is_waited_for_until_what_it_knows_e
 
 
 async def test_the_wait_for_a_worker_ends_a_lease_after_it_last_read_however_late_it_is_begun(
-    db, monkeypatch
+    db, clocks
 ) -> None:
-    monkeypatch.setattr(source_watch, "LEASE_S", 1.5)
     mover, _ = _worker(db, "a")
-    read = time.monotonic()
+    read = clocks.monotonic()
     other, _ = _worker(db, "b")
     moved = await _move(db)
-    # Given up by its caller, and begun again: what was waited for already counts.
+    # Given up by its caller, and begun again half a lease later: what was waited for already
+    # counts, and the wait ends a lease after the read, not a lease after it was begun again.
     with pytest.raises(TimeoutError):
-        await asyncio.wait_for(mover.until_known(moved), 0.9)
-    await mover.until_known(moved)
-    assert time.monotonic() - read < 1.5 + 0.7
+        await asyncio.wait_for(mover.until_known(moved), 0.3)
+    await _pass(db, clocks, source_watch.LEASE_S / 2)
+    again_waited = asyncio.create_task(mover.until_known(moved))
+    await asyncio.sleep(0.3)
+    assert not again_waited.done()
+    await _pass(db, clocks, source_watch.LEASE_S / 2)
+    await asyncio.wait_for(again_waited, 10)
+    assert clocks.monotonic() - read < source_watch.LEASE_S * 1.5
     assert not other.in_force()
     # One that was gone already is waited for no more.
     other.check()
     again = await _move(db, "further")
-    await asyncio.sleep(1.6)
-    started = time.monotonic()
-    await mover.until_known(again)
-    assert time.monotonic() - started < 0.5
+    await _pass(db, clocks, source_watch.LEASE_S + 0.1)
+    started = clocks.monotonic()
+    await asyncio.wait_for(mover.until_known(again), 10)
+    assert clocks.monotonic() - started < source_watch.LEASE_S / 2
 
 
-async def test_a_worker_counts_on_what_it_read_only_for_as_long_as_its_row_says(
-    db, monkeypatch
-) -> None:
+async def test_a_worker_counts_on_what_it_read_only_for_as_long_as_its_row_says(db, clocks) -> None:
     """Its row is written a few times in a lease, not at every read."""
-    monkeypatch.setattr(source_watch, "LEASE_S", 9.0)
     watch, _ = _worker(db, "b")
 
     async def _says() -> Any:
@@ -174,15 +212,15 @@ async def test_a_worker_counts_on_what_it_read_only_for_as_long_as_its_row_says(
     first, until = await _says(), watch._until
     watch.check()
     assert (await _says(), watch._until) == (first, until)
-    await asyncio.sleep(1.1)
+    await _pass(db, clocks, source_watch.LEASE_S / source_watch._WRITES + 0.1)
     watch.check()
     later, after = await _says(), watch._until
     assert later > first and after[0] > until[0]
     # Never longer than the row says, by the control plane's clock.
     async with db.acquire() as conn:
         now = (await conn.execute_core(select(func.clock_timestamp()))).scalar_one()
-    left = after[0] - time.monotonic()
-    assert left <= 9.0 - (now - later).total_seconds()
+    left = after[0] - clocks.monotonic()
+    assert left <= source_watch.LEASE_S - (now - later).total_seconds()
 
 
 async def test_one_worker_at_a_time_is_in_a_block_of_one_name(db) -> None:
@@ -252,9 +290,8 @@ async def test_a_worker_that_starts_as_a_source_moves_is_waited_for_or_reads_the
 
 
 async def test_a_worker_whose_control_plane_fails_stops_counting_and_comes_back(
-    db, monkeypatch, caplog
+    db, monkeypatch, clocks, caplog
 ) -> None:
-    monkeypatch.setattr(source_watch, "LEASE_S", 0.3)
     watch, model = _worker(db, "b")
 
     def _down(_conn: Any, _due: bool) -> bool:
@@ -265,7 +302,7 @@ async def test_a_worker_whose_control_plane_fails_stops_counting_and_comes_back(
             down.setattr(watch, "_take_up", _down)
             assert watch.poll()
             assert watch.in_force()  # for as long as what it read counts
-            await asyncio.sleep(0.4)
+            await _pass(db, clocks, source_watch.LEASE_S + 0.1)
             assert watch.poll()
             assert not watch.in_force()
         moved = await _move(db)
@@ -291,18 +328,8 @@ async def test_a_source_removed_is_newer_than_every_model_that_read_it(db) -> No
 
 
 async def test_a_replaced_model_is_told_while_it_answers_and_holds_up_no_one_after(
-    db, monkeypatch
+    db, clocks
 ) -> None:
-    # The watch's clocks run on from the real ones until the lease is passed by hand: how long the
-    # steps between take (a full collection in a long-lived process) decides nothing.
-    ahead = [0.0]
-    monkeypatch.setattr(
-        source_watch,
-        "time",
-        types.SimpleNamespace(
-            monotonic=lambda: time.monotonic() + ahead[0], time=lambda: time.time() + ahead[0]
-        ),
-    )
     watch, replaced = _worker(db, "b")
     serving = _Model("crm", "erp")
     assert watch.add(serving) and not watch.add(serving)
@@ -316,7 +343,7 @@ async def test_a_replaced_model_is_told_while_it_answers_and_holds_up_no_one_aft
     watch.retire(serving)
     assert watch.poll()  # what it knows counts still: its row stays
     assert set(await _recorded(db)) == {"b"}
-    ahead[0] = source_watch.LEASE_S + 0.1
+    await _pass(db, clocks, source_watch.LEASE_S + 0.1)
     assert not watch.poll()
     assert await _recorded(db) == {}
 
@@ -346,14 +373,13 @@ async def test_a_failover_of_a_minute_refuses_nothing_and_a_dead_worker_costs_on
 
 
 async def test_a_control_plane_that_does_not_answer_holds_up_no_environment_of_another(
-    db, monkeypatch
+    db, monkeypatch, clocks
 ) -> None:
     from sqlalchemy import create_engine
 
     from provisa.core.database import Database
 
     monkeypatch.setattr(source_watch, "POLL_S", 0.05)
-    monkeypatch.setattr(source_watch, "LEASE_S", 1.0)
     monkeypatch.setattr(source_watch, "_STOP_S", 0.5)
     stalled, healthy = _Model("crm", "erp"), _Model("crm", "erp")
     # The same store through an engine of its own: another control plane, to this worker.
@@ -370,10 +396,23 @@ async def test_a_control_plane_that_does_not_answer_holds_up_no_environment_of_a
     try:
         await asyncio.sleep(0.2)
         watch = source_watch.watch(healthy, db)
-        ends = time.monotonic() + 2.5
-        while time.monotonic() < ends:
+        checks = [0]
+        checked = watch.check
+
+        def _counted() -> None:
+            checked()
+            checks[0] += 1
+
+        monkeypatch.setattr(watch, "check", _counted)
+        # A lease and a half, a step at a time: after each, the healthy environment's thread
+        # checks it again while the other's stalls.
+        for _ in range(30):
+            seen = checks[0]
+            clocks.ahead += source_watch.LEASE_S / 20
+            ends = time.monotonic() + 10
+            while checks[0] < seen + 2 and time.monotonic() < ends:  # one begun after the step
+                await asyncio.sleep(0.01)
             assert watch.in_force()
-            await asyncio.sleep(0.05)
         assert not silent.in_force()
         # Nor does it hold up the worker's stop: the other environment's record goes.
         started = time.monotonic()
@@ -442,7 +481,9 @@ def _governed_write(runtime: Any, read_at: int) -> tuple[threading.Thread, dict[
         with asked_before_kept(auth):
             with pg._write_held(kept_write()):  # noqa: SLF001
                 held["admitted"].set()
-                held["end"].wait(10)  # planning, a lock wait: not yet at the remote
+                # Planning, a lock wait: not yet at the remote. It ends when the test says, not
+                # when a slow step has used up a few seconds.
+                held["end"].wait(120)
                 held["ran_at"].append("new place" if held["moved"].is_set() else "old place")
 
     writer = threading.Thread(target=_write)
@@ -490,10 +531,9 @@ async def test_a_write_admitted_before_the_take_up_never_runs_after_another_work
     assert (await _recorded(db))["b"] >= moved
 
 
-async def test_a_worker_waiting_for_its_writes_keeps_its_row(db, monkeypatch) -> None:
+async def test_a_worker_waiting_for_its_writes_keeps_its_row(db, clocks) -> None:
     """A write longer than a lease does not get the worker's row removed: it is written still,
     at the stamp it knew before."""
-    monkeypatch.setattr(source_watch, "LEASE_S", 0.6)
     mover, _ = _worker(db, "a")
     other, runtime = _org_worker(db, "b")
     writer, held = _governed_write(runtime, runtime.source_versions_now["crm"])
@@ -501,8 +541,9 @@ async def test_a_worker_waiting_for_its_writes_keeps_its_row(db, monkeypatch) ->
     moved = await _move(db)
     waiting = asyncio.create_task(mover.until_known(moved))
     try:
-        for _ in range(10):  # 1 s: past the lease, polled as the watching thread does
+        for _ in range(10):  # two leases, polled as the watching thread does
             assert other.poll()
+            await _pass(db, clocks, source_watch.LEASE_S / 5)
             await asyncio.sleep(0.1)
         assert not waiting.done()
         assert (await _recorded(db)).get("b") == before, "the waiting worker's row was removed"

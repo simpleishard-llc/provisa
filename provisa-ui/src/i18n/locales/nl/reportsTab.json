@@ -3,6 +3,7 @@
     "title": "Rapporten",
     "add": "Toevoegen",
     "addTitle": "Rapport toevoegen",
+    "addLabel": "Rapport",
     "addHint": "Een rapport is een governed view in het ops-domein. De SQL loopt via de querypijplijn onder toegangscontrole per rol en domein.",
     "nameLabel": "Naam",
     "descriptionLabel": "Beschrijving",

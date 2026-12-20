@@ -31,7 +31,7 @@
     "citedByDriftedHelp": "De geciteerde woorden staan niet meer in dit document. Controleer dit citaat.",
     "citedByDriftedCount": "Afwijkende citaten: {{n}}",
     "intro": "Documenten waarop de assistenten van de organisatie zich baseren en die ze citeren: beleid, regelgeving, contracten, specificaties en standaarden. Een assistent die voor een rol handelt, gebruikt een document waarvan de rol de domeinen leest, en elk document voor de hele organisatie.",
-    "add": "+ Document",
+    "add": "Document",
     "addTitle": "Een document toevoegen",
     "loading": "Documenten laden...",
     "empty": "Er zijn nog geen documenten.",

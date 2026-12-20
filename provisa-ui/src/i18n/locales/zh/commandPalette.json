@@ -1,0 +1,22 @@
+{
+  "commandPalette": {
+    "placeholder": "转到页面或对象，或运行命令",
+    "pages": "页面",
+    "commands": "此页面上的命令",
+    "objects": "对象",
+    "searching": "正在搜索名称…",
+    "failed": "名称搜索失败：{{message}}",
+    "nothing": "没有匹配项。请尝试输入名称的一部分。",
+    "kind": {
+      "source": "数据源",
+      "table": "表",
+      "view": "视图",
+      "term": "术语",
+      "metric": "指标",
+      "product": "数据产品",
+      "document": "文档",
+      "role": "角色",
+      "tag": "标签"
+    }
+  }
+}

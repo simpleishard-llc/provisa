@@ -63,7 +63,7 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
     placement: "title",
   },
   "/commands": { purpose: p("commands"), docs: "commands/", placement: "title" },
-  "/lineage": { purpose: p("lineage"), docs: "lineage/", placement: "own" },
+  "/lineage": { purpose: p("lineage"), docs: "lineage/", placement: "title" },
   "/data-products": {
     purpose: p("dataProducts"),
     more: ["dataProductsTab.purposeBody"],

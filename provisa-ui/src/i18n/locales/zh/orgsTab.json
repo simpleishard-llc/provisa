@@ -2,7 +2,7 @@
   "orgsTab": {
     "orgsHeading": "组织",
     "orgsFilterPlaceholder": "按 ID 或名称筛选…",
-    "addOrg": "+ 组织",
+    "addOrg": "组织",
     "orgIdLabel": "ID（slug）",
     "orgIdPlaceholder": "my-org",
     "orgNameLabel": "名称",
@@ -27,7 +27,7 @@
     "inviteRoleLabel": "注册时授予的角色",
     "inviteRoleDescription": "org_admin 会将组织移交给受邀人；其他角色只是将其作为普通成员加入。",
     "colRole": "角色",
-    "addInvite": "+ 邀请链接",
+    "addInvite": "邀请链接",
     "orgSelectLabel": "组织",
     "orgSelectPlaceholder": "选择组织…",
     "generateInvite": "生成邀请链接",
