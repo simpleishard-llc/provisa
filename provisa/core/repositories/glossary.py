@@ -1701,6 +1701,48 @@ async def metric_groundings_of(conn: "Connection") -> dict[int, list[str]]:
     return metric_groundings(((r.name, r.expression, r.term_id) for r in named), tables)
 
 
+async def _metric_table_refs(conn: "Connection") -> list[dict]:
+    """Each (term, metric, table) a metric grounds its term through (REQ-1387, amended
+    2026-12-19): the registered tables, by config identity, whose virtual name the metric's
+    expression reads, for the metrics :func:`metric_groundings_of` finds grounding a term."""
+    from provisa.compiler.metric_expand import metric_reference_tables
+
+    grounding = await metric_groundings_of(conn)
+    if not grounding:
+        return []
+    by_name: dict[str, list[dict]] = {}
+    for r in (
+        await conn.execute_core(
+            select(
+                registered_tables.c.source_id,
+                registered_tables.c.schema_name,
+                registered_tables.c.table_name,
+                registered_tables.c.alias,
+            )
+        )
+    ).fetchall():
+        by_name.setdefault(r.alias or r.table_name, []).append(
+            {"source_id": r.source_id, "schema_name": r.schema_name, "table_name": r.table_name}
+        )
+    expressions = {
+        r.name: r.expression
+        for r in (
+            await conn.execute_core(
+                select(metrics.c.name, metrics.c.expression).where(
+                    metrics.c.name.in_([m for names in grounding.values() for m in names])
+                )
+            )
+        ).fetchall()
+    }
+    return [
+        {"term_id": term_id, "metric": name, **table}
+        for term_id, names in sorted(grounding.items())
+        for name in names
+        for read in metric_reference_tables(name, expressions[name])
+        for table in by_name.get(read, [])
+    ]
+
+
 def _rooted(graph: _TermGraph) -> set[int]:
     """The terms holding data for grounding (REQ-1387): those holding a column, a value or a
     table, and those a metric grounds (amended 2026-12-19, A METRIC GROUNDS ITS TERM)."""
@@ -3685,6 +3727,9 @@ async def export_graph(conn: "Connection") -> dict:
             )
         ).fetchall()
     ]
+    # REQ-1387 (amended 2026-12-19, A METRIC GROUNDS ITS TERM): each table, by config identity,
+    # a metric naming a term reads -- the term is rooted in the export when one of them publishes.
+    metric_refs = await _metric_table_refs(conn)
     # REQ-2141 (amended 2026-12-08): a term the ontology leaves out is not exported, nor anything
     # of it, nor an edge reaching it.
     scope = await term_domains(conn)
@@ -3695,9 +3740,9 @@ async def export_graph(conn: "Connection") -> dict:
         if not term_excluded_from_ontology(scope.get(t["id"], set()), technical)
     }
     terms = [t for t in terms if t["id"] in kept]
-    refs, table_refs, value_refs, experts = (
+    refs, table_refs, value_refs, metric_refs, experts = (
         [r for r in rows if r["term_id"] in kept]
-        for rows in (refs, table_refs, value_refs, experts)
+        for rows in (refs, table_refs, value_refs, metric_refs, experts)
     )
     edges = [e for e in edges if e["from_term_id"] in kept and e["to_term_id"] in kept]
     # REQ-2141: abstract is derived -- a term rooted in no column and no table is a Concept.
@@ -3719,6 +3764,7 @@ async def export_graph(conn: "Connection") -> dict:
         "refs": refs,
         "table_refs": table_refs,
         "value_refs": value_refs,
+        "metric_refs": metric_refs,
         "edges": edges,
         "experts": experts,
         "domains": domains,

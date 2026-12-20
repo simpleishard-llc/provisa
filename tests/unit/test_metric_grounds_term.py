@@ -153,6 +153,60 @@ async def test_a_metric_reading_no_registered_table_grounds_nothing(plane):
     assert (grounding, live, term["grounding_metrics"]) == (NOT_GROUNDED, False, [])
 
 
+@pytest.mark.asyncio
+async def test_an_undefined_draft_a_metric_grounds_is_grounded_but_not_live(plane):
+    db, _term_id = plane
+    async with db.acquire() as conn:
+        draft = (
+            await conn.execute_core(
+                insert(glossary_terms).values(name="activation rate").returning(glossary_terms.c.id)
+            )
+        ).scalar_one()
+        await conn.execute_core(
+            insert(metrics).values(
+                name="activation_rate",
+                expression="COUNT(customer_accounts.activated_at)",
+                term_id=draft,
+            )
+        )
+    grounding, live, term = await _read(db, draft)
+    assert (grounding, live, term["grounding_metrics"]) == (GROUNDED, False, ["activation_rate"])
+
+
+# --- the export -------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_export_roots_a_metric_grounded_term_by_a_published_table(plane):
+    from provisa.api.metadata_export.builder import _glossary_assets
+    from provisa.core.models import Column, Table
+
+    db, term_id = plane
+    async with db.acquire() as conn:
+        glossary = await glossary_repo.export_graph(conn)
+    assert glossary["metric_refs"] == [
+        {
+            "term_id": term_id,
+            "metric": "adoption_rate",
+            "source_id": "pg",
+            "schema_name": "public",
+            "table_name": "accounts",
+        }
+    ]
+    accounts = Table(
+        source_id="pg",
+        domain_id="sales",
+        schema_name="public",
+        table_name="accounts",
+        columns=[Column(name="id", data_type="integer", visible_to=[])],
+    )
+    [asset], _edges = _glossary_assets(glossary, [accounts], set(), "acme")
+    assert (asset.name, asset.grounding, asset.role) == ("adoption rate", GROUNDED, "concept")
+    # Its table withheld, the metric roots nothing in the export.
+    [withheld], _edges = _glossary_assets(glossary, [], set(), "acme")
+    assert withheld.grounding == NOT_GROUNDED
+
+
 # --- drift ------------------------------------------------------------------------------------
 
 
