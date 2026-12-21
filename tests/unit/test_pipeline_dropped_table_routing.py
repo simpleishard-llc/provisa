@@ -281,6 +281,7 @@ async def test_openapi_path_param_table_routes_through_engine_cache_not_tenant_d
                 optimized,
                 sources,
                 _opts,
+                _held,
             ) = await _optimize_and_route(
                 sqlglot.parse_one(
                     "SELECT * FROM get_pet_by_id WHERE \"_nf_petId\" = '1'", read="postgres"
@@ -377,7 +378,7 @@ async def test_a_statement_that_reads_no_source_is_the_engines(statement):
     gov_ctx = build_governance_context(
         "analyst", RLSContext.empty(), {}, ctx, tables=[], role=unscoped_role("analyst")
     )
-    _, decision, _optimized, sources, _ = await _optimize_and_route(
+    _, decision, _optimized, sources, _, _ = await _optimize_and_route(
         sqlglot.parse_one(sql, read="postgres"),
         sql,
         gov_ctx,
