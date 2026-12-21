@@ -808,7 +808,11 @@ async def test_the_mcp_tool_searches_for_the_callers_role(db, monkeypatch):
         # REQ-2185 (GRAPH RETRIEVAL): a glossary candidate's term and definition; None otherwise
         "term",
         "term_definition",
+        # a domain left out of the answer: its name and why; both None on a passage
+        "domain",
+        "not_searched",
     }
+    assert all(f["domain"] is None and f["not_searched"] is None for f in found)
 
 
 # -- neighbours (REQ-2185, THE LIBRARY'S STORE AND RETRIEVAL) -----------------------------------
@@ -995,6 +999,7 @@ async def test_the_labels_reach_the_assistant_in_the_tool_result(db, monkeypatch
         await _add(db, conn, "accounts.md", ACCOUNTS, ["sales"])
         await _add(db, conn, "settlement.md", SETTLEMENT, ["finance"])
     from provisa.api.mcp import tool_commands
+    from provisa.reference_library.retrieve import from_rows
     from tests.system_commands import grant_system_commands
 
     state = grant_system_commands(await _labelled_state(db, monkeypatch), "analyst")
@@ -1007,13 +1012,16 @@ async def test_the_labels_reach_the_assistant_in_the_tool_result(db, monkeypatch
     in_chat = await chat._execute_tool(
         state, "analyst", "search_reference_library", {"question": question, "k": 1}, scope=None
     )
-    assert in_chat == over_mcp
+    # Both answer the command's rows as passages and the domains not searched.
+    assert in_chat == from_rows(over_mcp)
+    assert in_chat["not_searched"] == []
+    passages = in_chat["passages"]
     # k=1: the passage nearest the question and one neighbour, within the default budget of 2
-    assert [(f["ordinal"], f["reached"]) for f in in_chat] == [
+    assert [(f["ordinal"], f["reached"]) for f in passages] == [
         (3, "nearest the question"),
         (4, "after passage 3 in 'Accounts'"),
     ]
-    assert {f["document_title"] for f in in_chat} == {"Accounts"}
+    assert {f["document_title"] for f in passages} == {"Accounts"}
 
 
 # -- cosine helpers ------------------------------------------------------------------------------
