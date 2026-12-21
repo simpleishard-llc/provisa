@@ -84,7 +84,7 @@ def test_a_left_deep_materialized_view_lowers_with_its_join_kept():
             sql=_LEFT_DEEP,
         )
     )
-    compile_registry_mvs_to_physical(registry, CompilationContext())
+    compile_registry_mvs_to_physical(registry, CompilationContext(), ())
     mv = registry.get("v")
     assert mv is not None and mv.sql is not None
     assert _ids(mv.sql) == [1, 2]
@@ -100,6 +100,7 @@ def test_the_schema_build_lowers_a_saved_left_deep_view(monkeypatch):
         view_sql_map={"s.v": _LEFT_DEEP},
         bitemporal_view_reads={},
         stored_view_reads=set(),
+        refused_views={},
     )
     app_rebuild.lower_view_sql(state)
     assert _ids(state.view_sql_map["s.v"]) == [1, 2]
@@ -174,3 +175,113 @@ async def test_a_left_deep_view_is_registered(plane):  # noqa: F811
     result = await _register(**_view(_LEFT_DEEP))
     assert result.success, result.message
     assert len(await _view_rows(plane)) == 1
+
+
+# --- a view saved before its form was refused: the build goes on, its readers are refused -------
+
+
+@pytest.fixture
+def rebuilt(control_plane, monkeypatch):
+    """The real registration step and lowering of a rebuild, over the real registry and the model
+    store, for views saved as given."""
+    from sqlalchemy import insert
+
+    import provisa.api.app as appmod
+    from provisa.api import app_rebuild
+    from provisa.core.schema_org import domains, sources
+    from provisa.mv.registry import MVRegistry
+
+    with control_plane.engine().begin() as c:
+        c.exec_driver_sql('SET LOCAL search_path TO "org_default"')
+        c.execute(insert(domains).values(id="sales", description=""))
+        c.execute(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
+    model = control_plane.org()
+    state = appmod.state
+    engine = SimpleNamespace(
+        materialize_store_target=lambda org: ("store", "views"),
+        engine=SimpleNamespace(catalog_qualified=True),
+    )
+    monkeypatch.setattr(state, "mv_registry", MVRegistry(), raising=False)
+    monkeypatch.setattr(state, "view_sql_map", {}, raising=False)
+    monkeypatch.setattr(state, "bitemporal_view_reads", {}, raising=False)
+    monkeypatch.setattr(state, "stored_view_reads", set(), raising=False)
+    monkeypatch.setattr(state, "refused_views", {}, raising=False)
+    monkeypatch.setattr(state, "federation_engine", engine, raising=False)
+    monkeypatch.setattr(state, "view_context", CompilationContext(), raising=False)
+    monkeypatch.setattr(state, "contexts", {"r": CompilationContext()}, raising=False)
+    # What each build's definition is read through is the views' own tests'.
+    monkeypatch.setattr(app_rebuild, "_restate_definitions", lambda _state: None)
+
+    async def _rebuild(views: dict[str, tuple[str, bool]]):
+        async with model.acquire() as conn:
+            for name, (sql, materialize) in views.items():
+                await conn.execute_core(
+                    insert(registered_tables).values(
+                        source_id=DERIVED_SOURCE_ID,
+                        domain_id="sales",
+                        schema_name="views",
+                        table_name=name,
+                        view_sql=sql,
+                        materialize=materialize,
+                    )
+                )
+            await app_rebuild._register_user_views_in_state(conn, None, [], [])
+        app_rebuild.lower_view_sql(state)
+        app_rebuild.compile_registry_mvs_to_physical(
+            state.mv_registry, state.view_context, state.refused_views
+        )
+        return state
+
+    return _rebuild
+
+
+_NESTED = _REFUSED["a join on a joined item"][0]
+
+
+async def test_a_rebuild_with_a_saved_view_of_the_form_goes_on_and_refuses_its_readers(rebuilt):
+    state = await rebuilt(
+        {
+            "nested": (_NESTED, False),
+            "nested_built": (_NESTED, True),
+            "left_deep": (_LEFT_DEEP, True),
+        }
+    )
+    from provisa.compiler.definitions import ViewNotLowered
+    from provisa.mv.view_read import require_view_lowered
+
+    said = "holds the join 'JOIN s.trips AS c ON b.id = c.id' written on it"
+    for view in ("views.nested", "views.nested_built"):
+        assert view in state.view_sql_map  # still a view, by its name
+        assert state.refused_views[view].startswith(f"[V006] view {view!r}: ")
+        assert said in state.refused_views[view]
+        with pytest.raises(ViewNotLowered, match=said):
+            require_view_lowered(view, state)
+    # Its build is never run, and says why.
+    built = state.mv_registry.get("view-views.nested_built")
+    assert built is not None and built.enabled is False
+    assert built.last_error == state.refused_views["views.nested_built"]
+    # The left-deep view is lowered, its JOINs kept, and served.
+    require_view_lowered("views.left_deep", state)
+    assert _ids(state.view_sql_map["views.left_deep"]) == [1, 2]
+    left_deep = state.mv_registry.get("view-views.left_deep")
+    assert left_deep is not None and left_deep.sql is not None and _ids(left_deep.sql) == [1, 2]
+
+
+def test_a_read_through_a_refused_view_is_refused_naming_it(monkeypatch):
+    """The stage every statement bound for the engine passes its views through refuses it."""
+    import sqlglot
+
+    from provisa.compiler.definitions import ViewNotLowered
+    from provisa.core.models import DERIVED_SOURCE_ID as derived
+    from provisa.mv.view_read import unnarrowed_view_bodies
+
+    refusal = "[V006] view 'views.nested': the form"
+    state = SimpleNamespace(
+        source_catalogs={derived: derived},
+        refused_views={"views.nested": refusal},
+        bitemporal_view_reads={},
+        stored_view_reads=set(),
+    )
+    tree = sqlglot.parse_one(f'SELECT * FROM "{derived}"."views"."nested"', read="postgres")
+    with pytest.raises(ViewNotLowered, match="the form"):
+        unnarrowed_view_bodies(tree, {"views.nested": _NESTED}, state)

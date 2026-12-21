@@ -232,7 +232,7 @@ class TestMaterializedViewPhysicalCompile:
 
         _, ctx = schema_and_ctx
         reg = self._reg_with(sql="SELECT id FROM sales.orders")
-        compile_registry_mvs_to_physical(reg, ctx)
+        compile_registry_mvs_to_physical(reg, ctx, ())
         mv = reg.get("view-test")
         assert mv is not None and mv.sql is not None
         # Semantic schema ref must be gone; catalog-qualified physical ref present.
@@ -246,11 +246,11 @@ class TestMaterializedViewPhysicalCompile:
 
         _, ctx = schema_and_ctx
         reg = self._reg_with(sql="SELECT id FROM sales.orders")
-        compile_registry_mvs_to_physical(reg, ctx)
+        compile_registry_mvs_to_physical(reg, ctx, ())
         first = reg.get("view-test")
         assert first is not None
         once = first.sql
-        compile_registry_mvs_to_physical(reg, ctx)  # second rebuild pass
+        compile_registry_mvs_to_physical(reg, ctx, ())  # second rebuild pass
         second = reg.get("view-test")
         assert second is not None and second.sql == once
 
@@ -269,7 +269,7 @@ class TestMaterializedViewPhysicalCompile:
                 right_column="id",
             ),
         )
-        compile_registry_mvs_to_physical(reg, ctx)
+        compile_registry_mvs_to_physical(reg, ctx, ())
         # sql is None → nothing to compile; must stay None so refresh builds it from the join.
         jp = reg.get("jp-mv")
         assert jp is not None and jp.sql is None

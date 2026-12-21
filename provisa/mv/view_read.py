@@ -326,6 +326,21 @@ def _owned_reads(state: Any) -> set[str]:
     return getattr(state, "owned_view_reads", None) or set()
 
 
+def _refused_views(state: Any) -> dict[str, str]:
+    return getattr(state, "refused_views", None) or {}
+
+
+def require_view_lowered(view: str, state: Any) -> None:  # REQ-039
+    """A view whose saved SQL holds a form no lowering writes out as it reads (the build's
+    ``refused_views``) is answered to no reader: raises :class:`ViewNotLowered` with its refusal,
+    which names the form."""
+    from provisa.compiler.definitions import ViewNotLowered  # noqa: PLC0415
+
+    refusal = _refused_views(state).get(view)
+    if refusal is not None:
+        raise ViewNotLowered(refusal)
+
+
 def lands_stored_read(
     semantic_sql: str, transforms: Collection[str], code_commands: Collection[str]
 ) -> bool:
@@ -458,6 +473,7 @@ def semantic_trees(
     }
     bodies: dict[str, str | exp.Expr] = {}
     for view, view_sql in _views_read_here(tree, definitions, home_copies, names).items():
+        require_view_lowered(view, state)
         require_inputs_in_service(view_sql, state)
         require_inputs_registered(view_sql, commands, gov)
         if not _answered_after_governance(view, view_sql_map, state, gov):
@@ -744,6 +760,8 @@ def _read_through(
         mv = build_of(view, state)
         if mv is None or mv.semantic_sql is None or view not in definitions:
             continue  # no build, or withdrawn: a statement that reads it is refused by name
+        if view in _refused_views(state):
+            continue  # REQ-039: never lowered; a statement that reads it is refused by name
         definitions[view] = _lowered_definition(mv, state)
         if view in marked:
             definitions[view] += "\n-- rows of another definition"
@@ -830,6 +848,7 @@ def unnarrowed_view_bodies(
         # A lowered statement: every catalog in it is a real one (no reader's names), its views
         # under the org's derived catalog.
         for view in sorted(read_views(tree, view_sql_map, view_catalog=catalog) - bodies.keys()):
+            require_view_lowered(view, state)
             view_sql = view_sql_map[view]
             if view in bitemporal:
                 log, spec = bitemporal[view]

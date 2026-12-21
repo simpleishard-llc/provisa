@@ -499,7 +499,7 @@ def test_an_entity_views_build_is_not_lowered_and_its_store_table_is_its_builds(
     registry = MVRegistry()
     mv = _entity_mv(entity_view=(served.HUB, "party"))
     registry.register(mv)
-    compile_registry_mvs_to_physical(registry, None)
+    compile_registry_mvs_to_physical(registry, None, ())
     assert mv.sql == "SELECT 1"
 
 

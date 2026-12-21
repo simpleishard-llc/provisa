@@ -968,6 +968,16 @@ class AppState:
         self._active_runtime().owned_view_reads = value
 
     @property
+    def refused_views(self) -> dict[str, str]:
+        """REQ-039: the views whose saved SQL holds a form no lowering writes out as it reads,
+        each with its refusal: never lowered, refused to a reader naming the form."""
+        return self._active_runtime().refused_views
+
+    @refused_views.setter
+    def refused_views(self, value: dict[str, str]) -> None:
+        self._active_runtime().refused_views = value
+
+    @property
     def view_registration_failure(self) -> Exception | None:
         """Why the last build's view registration registered nothing, or None when it ran."""
         return self._active_runtime().view_registration_failure
@@ -3668,6 +3678,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.bitemporal_view_reads = model.bitemporal_view_reads
     _rt.stored_view_reads = model.stored_view_reads
     _rt.owned_view_reads = model.owned_view_reads  # REQ-2282
+    _rt.refused_views = model.refused_views  # REQ-039
     _rt.stored_inputs = model.stored_inputs  # REQ-1914
     _rt.class_tables = model.class_tables
     _rt.refused_classes = model.refused_classes

@@ -682,24 +682,33 @@ def unlowered_forms(tree: exp.Expr) -> list[str]:  # REQ-039
     )
 
 
-def refuse_unlowered_view(sql: str, what: str) -> None:  # REQ-039
-    """Refuse, at its save, the view or materialized view SQL ``sql`` holding a form its lowering
-    does not write out as it reads (:func:`unlowered_forms`): a schema build lowers every saved
-    view, so one saved of such a form would stop it. Raises ValueError naming the form (V006)."""
-    from sqlglot.errors import ParseError
-
+def view_form_problem(sql: str) -> str | None:  # REQ-039
+    """The first form of the view or materialized view SQL ``sql`` its lowering does not write
+    out as it reads (:func:`unlowered_forms`), read as lowering reads it (left-deep groups
+    flattened); None: it holds none. Raises sqlglot's ParseError on SQL that does not parse."""
     from provisa.compiler.stage2 import flatten_leftmost_join_groups
 
-    try:
-        # REQ-913: admin-rule -- the view SQL an administrator submitted, read where the save
-        # receives it, before it is stored.
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except ParseError as exc:
-        raise ValueError(f"{what} does not parse: {exc}") from exc
+    # REQ-913: admin-rule -- a view's SQL as its administrator wrote it: at its save, before it
+    # is stored, and at the schema build, before it is lowered.
+    tree = sqlglot.parse_one(sql, read="postgres")
     flatten_leftmost_join_groups(tree)
     problems = unlowered_forms(tree)
-    if problems:
-        raise ValueError(f"[V006] {what}: {problems[0]}")
+    return problems[0] if problems else None
+
+
+def refuse_unlowered_view(sql: str, what: str) -> None:  # REQ-039
+    """Refuse, at its save, the view or materialized view SQL ``sql`` holding a form its lowering
+    does not write out as it reads (:func:`view_form_problem`). Raises ValueError naming the form
+    (V006). One saved before this was refused is refused to its readers instead
+    (app_rebuild: ``refused_views``)."""
+    from sqlglot.errors import ParseError
+
+    try:
+        problem = view_form_problem(sql)
+    except ParseError as exc:
+        raise ValueError(f"{what} does not parse: {exc}") from exc
+    if problem is not None:
+        raise ValueError(f"[V006] {what}: {problem}")
 
 
 def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # REQ-641, REQ-913

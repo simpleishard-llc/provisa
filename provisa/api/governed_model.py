@@ -149,6 +149,9 @@ class GovernedModel:
     # REQ-2282: the stored views a domain owns (its library documents and sections), among the
     # stored views: read as tables of the domain, their definitions judged for no reader.
     owned_view_reads: set[str] = field(default_factory=set)
+    # REQ-039: each view whose saved SQL holds a form no lowering writes out as it reads, by its
+    # key, with its refusal: never lowered, and refused to a reader naming the form.
+    refused_views: dict[str, str] = field(default_factory=dict)
     # REQ-2163: the ontology schema's Class tables by name, each read through a body made for its
     # reader (compiler.ontology_classes), and each Class that could not be offered, with why.
     class_tables: dict[str, dict] = field(default_factory=dict)

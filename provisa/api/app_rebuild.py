@@ -18,6 +18,7 @@ go through tolerate_startup_failure.
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
@@ -54,7 +55,7 @@ def compile_view_sql_to_physical(sql: str, ctx) -> str:
         return lowered_to_catalog_physical(tree, ctx).sql(dialect="postgres")
 
 
-def compile_registry_mvs_to_physical(mv_registry, ctx) -> None:
+def compile_registry_mvs_to_physical(mv_registry, ctx, refused: Collection[str]) -> None:
     """Lower every custom-SQL MV's semantic SQL to a physical plan in place, keeping the plan's
     tree on the view (``MVDefinition.lower``) as its readers' form of it (REQ-913).
 
@@ -66,8 +67,9 @@ def compile_registry_mvs_to_physical(mv_registry, ctx) -> None:
     """
     for mv in mv_registry.all():
         # REQ-2281: an entity view's definition names its inputs and is never run: its build is
-        # the entity build (``entities.views``), so it stays as defined.
-        if mv.sql and mv.entity_view is None:
+        # the entity build (``entities.views``), so it stays as defined. REQ-039: nor is the build
+        # of a view in ``refused`` (app_rebuild: refused_views), disabled with its refusal.
+        if mv.sql and mv.entity_view is None and mv.view not in refused:
             lower_mv_to_physical(mv, ctx)
 
 
@@ -183,6 +185,9 @@ async def _register_user_views_in_state(
         # REQ-2282: the stored views a domain owns (its library documents and sections): read from
         # their stored tables, their definitions judged for no reader.
         _owned_reads: set[str] = set()
+        # REQ-039: the views whose saved SQL holds a form no lowering writes out as it reads.
+        _refused_views: dict[str, str] = {}
+        from provisa.compiler.sql_rewrite import view_form_problem
         from provisa.entities.served import view_of as _entity_view_of
         from provisa.reference_library.domain_tables import owned_kind
 
@@ -265,6 +270,11 @@ async def _register_user_views_in_state(
             _semantic_sql = _vr["view_sql"].rstrip().rstrip(";")
             # Keyed by its schema and name: a reference is the view only under its own schema.
             _key = view_key(_vr["schema_name"], _vr["table_name"])
+            # REQ-039: one saved before its save refused that form is not lowered -- the build
+            # goes on -- and a read of it is refused naming the form (mv.view_read).
+            _form = view_form_problem(_semantic_sql)
+            if _form is not None:
+                _refused_views[_key] = f"[V006] view {_key!r}: {_form}"
             # REQ-1162, REQ-2109: reconstruct the bitemporal spec from the persisted declaration;
             # a materialized view declaring none may inherit its versions from the one versioned
             # table it groups (None = ordinary).
@@ -427,7 +437,7 @@ async def _register_user_views_in_state(
                     _existing.semantic_sql = _semantic_sql  # REQ-1921/1922
                     _existing.sql = _semantic_sql
                     _existing.entity_view = _entity_key  # REQ-2281
-                    if _entity_key is None:
+                    if _entity_key is None and _key not in _refused_views:
                         lower_mv_to_physical(_existing, state.view_context)
                     _existing.enabled = not _vr["withdrawn"]  # REQ-1921
                     _existing.region = _vr.get("region")  # REQ-1921
@@ -448,6 +458,13 @@ async def _register_user_views_in_state(
                     )  # REQ-961
                     _existing.expected_events = _vr.get("mv_expected_events")  # REQ-961
                     _existing.business_day_grain = bool(_vr.get("mv_business_day_grain"))  # REQ-962
+                if _key in _refused_views:
+                    # REQ-039: its build is never run, and says why where a build's failure is
+                    # shown.
+                    _build = state.mv_registry.get(_mv_id)
+                    assert _build is not None, f"view {_key} was registered above"
+                    _build.enabled = False
+                    _build.last_error = _refused_views[_key]
         # REQ-1921: a view that is withdrawn is offered to no reader, wherever this runs (each
         # region on its reload): no statement expands it. A materialized one stays registered
         # above, with its build DISABLED -- the scheduler and the rewriter skip a disabled build
@@ -461,6 +478,7 @@ async def _register_user_views_in_state(
             _key = view_key(_vr["schema_name"], _vr["table_name"])
             _view_map.pop(_key, None)
             _bt_reads.pop(_key, None)
+            _refused_views.pop(_key, None)
             if not _vr.get("materialize") and build_of(_key, state) is not None:
                 state.mv_registry.unregister(view_build_id(_vr["schema_name"], _vr["table_name"]))
         # REQ-1918: a view's read and its build are parts of it. A view deleted leaves neither,
@@ -484,6 +502,7 @@ async def _register_user_views_in_state(
         state.bitemporal_view_reads = _bt_reads
         state.stored_view_reads = _stored_reads
         state.owned_view_reads = _owned_reads  # REQ-2282
+        state.refused_views = _refused_views  # REQ-039
         # REQ-2109: a bitemporal table updated in place keeps its versions in a log Provisa
         # captures, an MV of its own refreshed on that MV's interval.
         from provisa.mv.bitemporal_capture import register_logs
@@ -584,6 +603,9 @@ def lower_view_sql(state: Any) -> None:
     # semantic view SQL needs compiling.
     # REQ-2131: a view applying a column transform reads its stored table, already physical.
     physical = {*state.bitemporal_view_reads, *state.stored_view_reads}
+    # REQ-039: a view of a form no lowering writes out as it reads is not lowered: it is refused
+    # to its readers (refused_views).
+    physical |= state.refused_views.keys()
     state.view_sql_map = {
         name: sql if name in physical else compile_view_sql_to_physical(sql, ctx)
         for name, sql in state.view_sql_map.items()
@@ -646,7 +668,9 @@ async def _finalize_rebuild_state(_rebuild_log: logging.Logger) -> None:
 
     # Lower every materialized view's SQL against the same model-wide context (lower_view_sql).
     if state.contexts:
-        compile_registry_mvs_to_physical(state.mv_registry, _view_context(state))
+        compile_registry_mvs_to_physical(
+            state.mv_registry, _view_context(state), state.refused_views
+        )
         # A view over a command call reads the tables the call is given (REQ-2249). The commands
         # are loaded after the views are registered, so what each view reads is taken again here.
         from provisa.mv.readable_inputs import read_table_names

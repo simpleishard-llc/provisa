@@ -56,6 +56,17 @@ class TableIsWithdrawn(NotAvailableHere):
         super().__init__(f"{table!r} is withdrawn: out of production until it is put back")
 
 
+class ViewNotLowered(NotAvailableHere):
+    """A view read whose SQL holds a form no lowering writes out as it reads (REQ-039,
+    sql_rewrite.view_form_problem): saved before its save refused that form, it is answered to
+    no reader -- its rows would be of joins it never made -- and refused naming the form, until
+    its SQL is written again."""
+
+    def __init__(self, refusal: str) -> None:
+        self.refusal = refusal
+        super().__init__(refusal)
+
+
 class DefinitionNotAvailable(NotAvailableHere):
     """A statement that defines, alters or drops a relation, sent through a query protocol."""
 
