@@ -28,7 +28,7 @@ from typing import Any
 
 import pytest
 
-from provisa.api import http_graphql
+from provisa.api import http_graphql, kept_reads
 from provisa.compiler.sql_types import ColumnRef
 from provisa.executor import json_encoders
 
@@ -131,7 +131,7 @@ def test_a_deadline_that_passes_while_rows_are_written_is_the_requests_timeout(m
         None,
     )
     job = _Job(read)
-    http_graphql._run(job)
+    kept_reads.run(job)
     assert job.said is None, f"handed back to Python as an encoder's failure: {job.said!r}"
     assert job.error is None, f"handed to Python as the read's failure: {job.error!r}"
     assert job.timed_out, "not answered as the request's timeout"

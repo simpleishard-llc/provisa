@@ -136,10 +136,10 @@ pub fn next(read: &[u8]) -> Next {
     }
 }
 
-/// What a kept plan may answer: a plain GraphQL read asked for as JSON, with nothing about it only
-/// Python knows.
+/// What every HTTP front reads of a request's headers: who the caller is, and where the answer
+/// goes. None when a header names something only Python knows.
 #[derive(Debug)]
-pub struct Ask<'a> {
+pub struct Headers<'a> {
     pub host: Option<&'a str>,
     /// The org the client names (`x-org-provisa`).
     pub org: Option<&'a str>,
@@ -148,6 +148,43 @@ pub struct Ask<'a> {
     pub agent: Option<&'a str>,
     /// The page of another origin the client is: the answer names it.
     pub origin: Option<&'a str>,
+}
+
+impl<'a> Headers<'a> {
+    /// `headers` (names in any case), when none is one only Python knows; `accepts`: whether the
+    /// front writes the answer an `Accept` asks for.
+    pub fn of(headers: &[(&'a str, &'a str)], accepts: fn(&str) -> bool) -> Option<Self> {
+        let mut held = Self { host: None, org: None, roles: None, authorization: None, agent: None, origin: None };
+        for &(name, value) in headers {
+            let name = name.to_ascii_lowercase();
+            let once = |held: &mut Option<&'a str>| held.replace(value).is_none();
+            let known = match name.as_str() {
+                "host" => once(&mut held.host),
+                "x-org-provisa" => once(&mut held.org),
+                "x-provisa-role" => once(&mut held.roles),
+                "authorization" => once(&mut held.authorization),
+                "user-agent" => once(&mut held.agent),
+                "accept" => accepts(value),
+                "origin" => once(&mut held.origin),
+                // Response caching, and a client a proxy speaks for.
+                "cache-control" | "pragma" | "forwarded" => false,
+                // A trace this request is part of: its span has a parent only Python reads.
+                "traceparent" | "tracestate" | "baggage" | "b3" => false,
+                other => !other.starts_with("x-provisa-") && !other.starts_with("x-forwarded-"),
+            };
+            if !known {
+                return None;
+            }
+        }
+        Some(held)
+    }
+}
+
+/// What a kept plan may answer: a plain GraphQL read asked for as JSON, with nothing about it only
+/// Python knows.
+#[derive(Debug)]
+pub struct Ask<'a> {
+    pub headers: Headers<'a>,
     pub body: json::Body<'a>,
 }
 
@@ -161,29 +198,7 @@ impl<'a> Ask<'a> {
 
     /// As `read`, from a request's headers (names in any case) and body apart.
     pub fn of(headers: &[(&'a str, &'a str)], body: json::Body<'a>) -> Option<Self> {
-        let mut ask = Self { host: None, org: None, roles: None, authorization: None, agent: None, origin: None, body };
-        for &(name, value) in headers {
-            let name = name.to_ascii_lowercase();
-            let once = |held: &mut Option<&'a str>| held.replace(value).is_none();
-            let known = match name.as_str() {
-                "host" => once(&mut ask.host),
-                "x-org-provisa" => once(&mut ask.org),
-                "x-provisa-role" => once(&mut ask.roles),
-                "authorization" => once(&mut ask.authorization),
-                "user-agent" => once(&mut ask.agent),
-                "accept" => plain_json(value),
-                "origin" => once(&mut ask.origin),
-                // Response caching, and a client a proxy speaks for.
-                "cache-control" | "pragma" | "forwarded" => false,
-                // A trace this request is part of: its span has a parent only Python reads.
-                "traceparent" | "tracestate" | "baggage" | "b3" => false,
-                other => !other.starts_with("x-provisa-") && !other.starts_with("x-forwarded-"),
-            };
-            if !known {
-                return None;
-            }
-        }
-        Some(ask)
+        Some(Self { headers: Headers::of(headers, plain_json)?, body })
     }
 }
 

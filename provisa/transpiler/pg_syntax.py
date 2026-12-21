@@ -378,7 +378,11 @@ def quoted_call_sql(generator: Any, expression: exp.Anonymous) -> str | None:
 
 def overlaps_restored(tree: exp.Expr) -> exp.Expr:
     """``tree`` with each call of overlaps PostgreSQL's own, ``pg_catalog."overlaps"``: it has no
-    function of the routine's name."""
+    function of the routine's name. ``tree`` is the caller's to change (``transpile._lowered``'s)
+    and is changed in place; a statement that calls none is returned as it is, uncopied
+    (REQ-2403)."""
+    if not any(call.name.lower() == OVERLAPS for call in tree.find_all(exp.Anonymous)):
+        return tree
 
     def restored(node: exp.Expr) -> exp.Expr:
         if isinstance(node, exp.Anonymous) and node.name.lower() == OVERLAPS:
@@ -388,4 +392,4 @@ def overlaps_restored(tree: exp.Expr) -> exp.Expr:
             return exp.Dot(this=exp.to_identifier("pg_catalog"), expression=called)
         return node
 
-    return tree.transform(restored)
+    return tree.transform(restored, copy=False)

@@ -246,7 +246,9 @@ def test_the_store_is_the_pg_engines_own_database_and_trinos_the_platforms(tmp_p
         assert env["OTEL_SDK_DISABLED"] == "true"
 
 
-def test_the_engines_read_pool_keeps_its_connections_told_to_or_not(monkeypatch) -> None:
+def test_the_engines_read_pool_keeps_its_connections(monkeypatch) -> None:
+    """REQ-1895: the pg engine's read pool keeps every connection it opens, so the bench needs no
+    target that tells it to (``replica-kept`` measured the same as ``replica``)."""
     import psycopg2.pool
 
     from provisa.federation.pg_runtime import _WaitingThreadedPool
@@ -281,7 +283,6 @@ def test_the_engines_read_pool_keeps_its_connections_told_to_or_not(monkeypatch)
         return made[-1]
 
     monkeypatch.setattr(psycopg2, "connect", connect)
-    monkeypatch.setattr(_WaitingThreadedPool, "minconn", None, raising=False)
     pool = _WaitingThreadedPool(1, 3, "dsn")
 
     def both() -> None:
@@ -291,9 +292,7 @@ def test_the_engines_read_pool_keeps_its_connections_told_to_or_not(monkeypatch)
     both()
     both()
     assert len(made) == 2
-    _probe()._Recorder().keep()
-    both()
-    both()
-    assert len(made) == 2
+    assert not hasattr(_probe()._Recorder, "keep")
+    assert "replica-kept" not in ds.TARGETS
     assert [c.closed for c in made] == [0, 0]
     pool.closeall()

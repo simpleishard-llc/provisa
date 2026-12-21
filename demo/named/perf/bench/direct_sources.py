@@ -20,9 +20,7 @@ Provisa server reads them over HTTP GraphQL, one row and a hundred rows a reques
   same read sent to Python, which answers every other target;
 * ``mysql``, ``oracle``, ``sqlserver``: direct reads through each source's own driver;
 * ``replica``: a PostgreSQL table served by the engine from its landed, fresh replica. The landing
-  is no part of any figure, and the freshness check is timed apart;
-* ``replica-kept`` (pg engine, after ``replica``): the same with the engine's read pool keeping
-  every connection it opens. As it is, the pool keeps one and closes the others after each call.
+  is no part of any figure, and the freshness check is timed apart.
 
 Each target is timed under load (requests a second, the product's CPU a request), then its driver
 call alone (driver_probe): CPU, wall time, and the time it holds the GIL, sampled by py-spy.
@@ -175,7 +173,6 @@ class Target:
     database: str
     replicate: int = -1
     headers: Mapping[str, str] | None = None
-    keeps_connections: bool = False
 
     @property
     def table(self) -> str:
@@ -195,7 +192,6 @@ TARGETS = {
         Target("oracle", "oracle"),
         Target("sqlserver", "sqlserver"),
         Target("replica", "postgresql", replicate=0),
-        Target("replica-kept", "postgresql", replicate=0, keeps_connections=True),
     )
 }
 
@@ -709,9 +705,6 @@ class Run:
     def measure(self, binary: Path, target: Target) -> dict[str, Any]:
         sizes: dict[str, Any] = {}
         self.result["targets"][target.name] = sizes
-        if target.keeps_connections:
-            for p in self.probes():
-                ask(p, "keep")
         for size in self.args.sizes:
             sizes[str(size)] = self._measure(binary, target, size)
             (self.out / "direct.json").write_text(json.dumps(self.result, indent=1))

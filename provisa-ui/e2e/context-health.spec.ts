@@ -22,18 +22,35 @@ test("Context Health shows the steward summary and a card per signal, read from 
   const before = await request.get("/admin/glossary/terms?include_deprecated=false");
   if (!before.ok()) throw new Error(`listing terms: ${before.status()} ${await before.text()}`);
   const terms = (await before.json()) as { name: string; status: string; domains: string[] }[];
-  const drafts = terms.filter((t) => t.status === "draft").length;
   // A term needs at least one domain; the draft sits in the seeded "species" term's domains.
   const species = terms.find((t) => t.name === "species");
   if (!species) throw new Error('no glossary term "species"');
   const tag = `ch${Date.now().toString(36)}${testInfo.retry}`;
-  const made = await request.post("/admin/glossary/terms", {
-    data: { name: `${tag} draft`, definition: "Waiting for a steward.", domains: species.domains },
-  });
-  if (!made.ok()) throw new Error(`creating a draft: ${made.status()} ${await made.text()}`);
-  const id = ((await made.json()) as { id: number }).id;
+  let id: number | null = null;
+  // The Terms card counts the terms of the domains in view (REQ-2259), never a system domain's
+  // (REQ-2277, amended 2026-12-16): the e2e org lists the Entities system domain, so the card's
+  // read names the domains it counts. Its count is checked once that read has answered.
+  const narrowedRead = () =>
+    page.waitForResponse(
+      (r) => {
+        const url = new URL(r.url());
+        return (
+          url.pathname === "/admin/glossary/terms" &&
+          url.searchParams.get("include_deprecated") === "true" &&
+          url.searchParams.getAll("domains").length > 0
+        );
+      },
+      { timeout: 60_000 },
+    );
+  const draftsIn = async (read: Promise<import("@playwright/test").Response>) => {
+    const answered = await read;
+    expect(answered.ok(), `the card's terms read: ${answered.status()}`).toBe(true);
+    return ((await answered.json()) as { status: string }[]).filter((t) => t.status === "draft")
+      .length;
+  };
   try {
     await page.goto("/");
+    const firstRead = narrowedRead();
     await page.getByTestId("nav-group-context").click();
     await page
       .locator(".section-nav")
@@ -47,6 +64,20 @@ test("Context Health shows the steward summary and a card per signal, read from 
       await expect(page.getByTestId(`health-${card}-error`)).toHaveCount(0);
     }
     const draftCount = page.getByTestId("health-terms-drafts");
+    const drafts = await draftsIn(firstRead);
+    await expect(draftCount).toHaveText(String(drafts));
+    const made = await request.post("/admin/glossary/terms", {
+      data: {
+        name: `${tag} draft`,
+        definition: "Waiting for a steward.",
+        domains: species.domains,
+      },
+    });
+    if (!made.ok()) throw new Error(`creating a draft: ${made.status()} ${await made.text()}`);
+    id = ((await made.json()) as { id: number }).id;
+    const secondRead = narrowedRead();
+    await page.reload();
+    expect(await draftsIn(secondRead)).toBe(drafts + 1);
     await expect(draftCount).toHaveText(String(drafts + 1));
     // REQ-2259: the count opens the Ontology page's term list filtered to the drafts it counts;
     // the page reads ?panel=terms once and drops it, keeping the filter (useGlossaryPanel.ts).
@@ -57,7 +88,7 @@ test("Context Health shows the steward summary and a card per signal, read from 
     // entries once and asks nothing per term, before the term goes.
     await page.goto("/context/glossary");
     await expect(page.getByTestId("glossary-page")).toBeVisible({ timeout: 60_000 });
-    expect((await request.delete(`/admin/glossary/terms/${id}`)).ok()).toBe(true);
+    if (id !== null) expect((await request.delete(`/admin/glossary/terms/${id}`)).ok()).toBe(true);
   }
 });
 

@@ -37,6 +37,7 @@ from provisa.mv.coordination import (
     commit_refresh,
     ensure_mv_row,
     record_build,
+    release_held,
     release_refresh,
     renew_lease,
 )
@@ -403,6 +404,75 @@ async def test_refresh_mv_claims_commits_and_marks_fresh(store):
     assert row["writer"] is None
     assert row["row_count"] == 7
     assert reg.get(MV_ID).status == MVStatus.FRESH
+
+
+# -- a process that stops releases the claims it holds -----------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_claim_held_when_its_process_stops_is_released_for_the_next_at_once(store):
+    """A build the stopping process abandons (a scheduler job its shutdown does not wait for)
+    leaves no live lease: the next process claims the view at once, not when the lease runs out.
+    Integration run 50843208612 (test_demo_context_pages_e2e): a hub whose build a restart cut off
+    was not built again by the restarted process."""
+    assert (
+        await claim_refresh(
+            store, MV_ID, INST_A, target_input_version="v1", definition_version="d1"
+        )
+        is True
+    )
+    assert await release_held(store, "its process stopped") == [MV_ID]
+    row = await _row(store)
+    assert (row["status"], row["writer"], row["lease_until"]) == ("stale", None, None)
+    assert row["last_error"] == "its process stopped"
+    # Nothing was written: the rows are those the record named before the claim.
+    assert row["materialized_definition_version"] == "building:d1"
+    # Released once: the process holds no claim on the store now.
+    assert await release_held(store, "its process stopped") == []
+    assert (
+        await claim_refresh(
+            store, MV_ID, INST_B, target_input_version="v1", definition_version="d1"
+        )
+        is True
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_build_stopped_while_writing_leaves_its_rows_no_definitions(store):
+    """refresh_mv, stopped while it writes the stored rows: the release records them unfinished."""
+    import asyncio
+
+    writing = asyncio.Event()
+
+    class _Stuck(_FakeEngine):
+        async def execute_engine(self, statement, *a, **k):
+            sql = self.ran(statement)
+            if "CREATE TABLE" in sql or "INSERT INTO" in sql:
+                writing.set()
+                await asyncio.Event().wait()  # the build its process abandons
+            return await super().execute_engine(statement, *a, **k)
+
+    reg = MVRegistry()
+    mv = _mv()
+    reg.register(mv)
+    build = asyncio.ensure_future(
+        refresh_mv(_Stuck(), mv, reg, store=store, writer=INST_A, ledger=store)
+    )
+    try:
+        await asyncio.wait_for(writing.wait(), 30)
+        assert (await _row(store))["writer"] == INST_A
+        assert await release_held(store, "its process stopped") == [MV_ID]
+    finally:
+        build.cancel()
+    row = await _row(store)
+    assert (row["status"], row["writer"]) == ("stale", None)
+    assert row["materialized_definition_version"].startswith("unfinished:")
+    assert (
+        await claim_refresh(
+            store, MV_ID, INST_B, target_input_version="v1", definition_version="d1"
+        )
+        is True
+    )
 
 
 async def _org_db(control_plane, org_id):
