@@ -78,12 +78,17 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import NullPool, QueuePool, SingletonThreadPool, StaticPool
 
 from provisa.core import registry_generation, request_deadline
+from provisa.core.sync_pool import watch_sqlalchemy_pools
 from provisa.core.url_redaction import shown_address  # REQ-1575
 
 if TYPE_CHECKING:
     from provisa.core.model_change import ModelPlane
 
 log = logging.getLogger(__name__)
+
+# A control-plane connection a cancel was sent for (statement_cancel) is closed by its pool, not
+# lent again, wherever it is given back (request_deadline.spoiled).
+watch_sqlalchemy_pools()
 
 # Bounded wait for a pooled control-plane connection when every one is checked out (REQ-1882: the
 # (max+1)th borrower waits, never fails with "pool exhausted"); capped further by the request's
@@ -1052,8 +1057,9 @@ def bounded_connection(engine: Engine, *, begin: bool = False) -> Iterator[sa.Co
                     scope.__exit__(None, None, None)
                 else:
                     # A connection whose statement the deadline's raise cut short is in an
-                    # unknown protocol state: invalidated, so the pool closes it, not reuses it.
-                    if request_deadline.interrupted(failure):
+                    # unknown protocol state, and one a cancel was sent for could have the next
+                    # borrower's statement cancelled: invalidated, so the pool closes it.
+                    if request_deadline.spoiled(failure):
                         sc.invalidate()
                     scope.__exit__(type(failure), failure, failure.__traceback__)
 

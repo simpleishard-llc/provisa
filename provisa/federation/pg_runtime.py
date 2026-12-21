@@ -2218,8 +2218,10 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             finally:
                 with drain_shield.lock:
                     drain_shield.settle()
-                    if failure is not None and request_deadline.interrupted(failure):
-                        pool.discard(con)  # cut short mid-read: its protocol state is unknown
+                    if request_deadline.spoiled(failure):
+                        # Cut short mid-read (its protocol state is unknown), or a cancel was sent
+                        # that could stop the next borrower's statement.
+                        pool.discard(con)
                     else:
                         try:
                             cur.close()
