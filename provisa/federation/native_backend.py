@@ -905,12 +905,17 @@ class NativeEngineBackend(EngineBackend):
             # though the table is queryable from its replica (REQ-947/951). Decide from the
             # connector's declared reach, not by catching the failure.
             # A registered source always carries its type; one without fails here, by name.
+            # Not attached by design, so nothing an earlier walk recorded against it holds: a walk
+            # that found the source moved past its rows (refuse_moved_on, above) recorded the
+            # table as failing, and that record refused every read of it until the process ended.
             try:
                 # REQ-1867: the source's own reach (a hinted scan), not only its type's
                 connector = self.engine.connector_for_source(src)
                 if not connector.reads_in_place:
+                    self._failed.pop(key, None)
                     return
             except UnreachableSource:
+                self._failed.pop(key, None)
                 return
             # REQ-2267: a dev-mode code source is attached once the schema build has named it
             # (codesource.attach.prepare, after state.tables is published). A walk before that
