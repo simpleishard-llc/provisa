@@ -457,7 +457,13 @@ async def _plans(state: Any, book: Any, failing: Sequence[str]) -> list["EntityP
 
 async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) -> None:
     from provisa.api._entity_tables import ENTITY_LOCKS, bound, held, signals_read
-    from provisa.entities.runner import map_broader, refresh_observations, refresh_plan
+    from provisa.entities.model import EntityRefused
+    from provisa.entities.runner import (
+        EntityRefreshFailed,
+        map_broader,
+        refresh_observations,
+        refresh_plan,
+    )
 
     store = entity_store(state, f"{kind} {key}")
     assert state.model_db is not None, "an org's entities are its model"
@@ -479,7 +485,11 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
                     await refresh_observations(plan, store, key, book=book, signals=signals)
                 except Exception as exc:
                     _record_failure(book, [name], now, exc)
-                    raise
+                    if isinstance(exc, (EntityRefused, EntityRefreshFailed)):
+                        raise
+                    # REQ-2281: raised by the entity whose observations failed, never by the
+                    # domain the link view is keyed by.
+                    raise EntityRefreshFailed(name, str(exc)) from exc
         return
     await _ensure(store, view)
     if kind == VALUES:
