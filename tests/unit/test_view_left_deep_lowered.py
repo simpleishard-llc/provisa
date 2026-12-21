@@ -341,6 +341,14 @@ _SAVED_AS = {
     },
     "withdrawn and built": {"view_sql": _NESTED, "materialize": True, "withdrawn": True},
     "withdrawn": {"view_sql": _NESTED, "materialize": False, "withdrawn": True},
+    "plain": {"view_sql": _NESTED, "materialize": False},
+    "plain and built": {"view_sql": _NESTED, "materialize": True},
+}
+
+#: Where each kind is read from: its stored table, its log, or neither.
+_READ_FROM = {
+    "read from its stored table": "stored_view_reads",
+    "bitemporal": "bitemporal_view_reads",
 }
 
 
@@ -353,9 +361,20 @@ async def test_a_whole_rebuild_with_a_saved_view_of_the_form_goes_on(rebuild, sa
     from provisa.mv.view_read import require_view_lowered
 
     state = await rebuild(
-        {"nested": dict(_SAVED_AS[saved_as]), "left_deep": {"view_sql": _LEFT_DEEP}},
+        {
+            "nested": dict(_SAVED_AS[saved_as]),
+            "left_deep": {"view_sql": _LEFT_DEEP},
+            # A view read from its stored table: the sources of every view are read.
+            "transformed": {
+                "view_sql": f"SELECT {_TRANSFORM}(id) AS id FROM s.zones",
+                "materialize": True,
+            },
+        },
         whole=True,
     )
+    assert "views.transformed" in state.stored_view_reads
+    if saved_as in _READ_FROM:
+        assert "views.nested" in getattr(state, _READ_FROM[saved_as])
     said = "holds the join 'JOIN s.trips AS c ON b.id = c.id' written on it"
     refusal = state.refused_views["views.nested"]
     assert refusal.startswith("[V006] view 'views.nested': ") and said in refusal
