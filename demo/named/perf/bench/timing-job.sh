@@ -19,6 +19,7 @@
 #   smoke and in the nested forms two_lists and parents_children at 16 clients
 #   nested-smoke: the smoke of nested-index (every form up to 100 rows, with the child keys' indexes
 #   and without), and the restricted role's table, against every product named that plays it
+#   nested-index-more: the rounds of 2026-12-14 that did not fit its VM, on its bench
 set -uo pipefail
 source ~/step.sh
 SRC=~/src
@@ -206,6 +207,21 @@ for stage in $STAGES; do
     scaled scaling-3
     # The VM ends at 230 minutes; a round without the indexes takes about 45.
     if up_for 180; then no_index no-index-2 --parts lean --gate-draws 1; fi;;
+  nested-index-more)
+    # The rounds of 2026-12-14 that did not fit its VM, played by its bench (366348cffa), which
+    # takes no --product, with the windows its rounds 2 and 3 had.
+    PRODUCTS=""
+    ROUND="--window-s 1.5 --warm-s 1"
+    smoke_scaling
+    # shellcheck disable=SC2086
+    indexed scaling-2 --parts scaling $WIDE $ROUND
+    # shellcheck disable=SC2086
+    no_index no-index-2 --parts lean --gate-draws 1 $ROUND
+    # shellcheck disable=SC2086
+    indexed scaling-3 --parts scaling $WIDE $ROUND
+    # The VM ends at 230 minutes; a round without the indexes takes about 45.
+    # shellcheck disable=SC2086
+    if up_for 180; then no_index no-index-3 --parts lean --gate-draws 1 $ROUND; fi;;
   engines)
     step smoke-engines engine smoke-engines --scale 0.1 --rounds 1 --clients 1 2 --timeout-s 60
     # The VM ends at HOURS less 10 minutes (spot-bench.sh's guest shutdown): the timed rounds stop
