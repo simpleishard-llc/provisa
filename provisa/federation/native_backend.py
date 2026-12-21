@@ -866,6 +866,7 @@ class NativeEngineBackend(EngineBackend):
                     )
                     self._attached.discard(key)
                     self._detached.add(key)
+                self._failed.pop(key, None)  # REQ-1914: read from its replica, never attached
                 return
             fields = (
                 mongo_fields.get((src.id, schema_name, table_name), [])
@@ -905,12 +906,17 @@ class NativeEngineBackend(EngineBackend):
             # though the table is queryable from its replica (REQ-947/951). Decide from the
             # connector's declared reach, not by catching the failure.
             # A registered source always carries its type; one without fails here, by name.
+            # REQ-1914: a table refused at an earlier walk because its source had moved past the
+            # rows held is not left refused when the engine is never to attach it: its reads go
+            # to its replica or the API cache, as every such table's do.
             try:
                 # REQ-1867: the source's own reach (a hinted scan), not only its type's
                 connector = self.engine.connector_for_source(src)
                 if not connector.reads_in_place:
+                    self._failed.pop(key, None)
                     return
             except UnreachableSource:
+                self._failed.pop(key, None)
                 return
             # REQ-2267: a dev-mode code source is attached once the schema build has named it
             # (codesource.attach.prepare, after state.tables is published). A walk before that

@@ -1070,28 +1070,6 @@ def attaching_of(state: Any) -> "Attaching | None":
     def _refuse(source_id: str) -> None:
         unsure = watch is not None and not watch.in_force()
         if unsure or runtime.source_versions_now.get(source_id, 0) > read_at:
-            import logging as _dbg_logging  # DIAG r520-333286-9: removed before the fix lands
-            import time as _dbg_time
-
-            _dbg_logging.getLogger(__name__).warning(
-                "DIAG MovedOn %s: unsure=%s watch=%s until=%s now=%s/%s version_now=%s "
-                "read_at=%s runtime_sources_at=%s in_rows=%s watch_read_at=%s watch_version=%s "
-                "runtime=%s env=%s",
-                source_id,
-                unsure,
-                watch is not None,
-                getattr(watch, "_until", None),
-                _dbg_time.monotonic(),
-                _dbg_time.time(),
-                runtime.source_versions_now.get(source_id, 0),
-                read_at,
-                runtime.runtime_sources_at,
-                source_id in runtime.runtime_sources,
-                getattr(watch, "_read_at", None),
-                getattr(watch, "_versions", {}).get(source_id),
-                id(runtime),
-                getattr(runtime, "env", None),
-            )
             raise MovedOn(source_id)
 
     # None watched: no source has been read, and none of another worker's is moved.
