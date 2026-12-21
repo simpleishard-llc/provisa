@@ -121,7 +121,28 @@ const DETAIL = {
       score: null,
     },
   ],
-  crosswalks: [],
+  // REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): one cross-reference table.
+  crosswalks: [
+    {
+      table_id: 6,
+      golden_column: "rowid_object",
+      system_column: "rowid_system",
+      source_table_column: null,
+      key_column: "pkey_src_object",
+      hidden: false,
+      table: "mdm.c_party_xref",
+      mappings: [
+        {
+          system: "CRM",
+          source_table: null,
+          table_id: 1,
+          separator: null,
+          columns: ["id"],
+          table: "crm.customers",
+        },
+      ],
+    },
+  ],
   exclusions: [
     {
       id: 3,
@@ -301,5 +322,21 @@ for (const width of [1280, 1900]) {
       body: await page.screenshot({ fullPage: false }),
       contentType: "image/png",
     });
+    // REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the cross-reference
+    // tables, held ones listed above the table, column and mapping pickers.
+    const crosswalks = page.getByTestId("entity-edit-crosswalks");
+    await crosswalks.scrollIntoViewIfNeeded();
+    await expect(crosswalks.getByRole("listitem")).toHaveCount(1);
+    await page.getByTestId("entity-edit-crosswalk-add").scrollIntoViewIfNeeded();
+    await testInfo.attach(`entities-edit-crosswalks-${width}.png`, {
+      body: await page.screenshot({ fullPage: false }),
+      contentType: "image/png",
+    });
+    const crosswalkOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(crosswalkOverflow, "cross-reference fields wider than the window").toBeLessThanOrEqual(
+      0,
+    );
   });
 }
