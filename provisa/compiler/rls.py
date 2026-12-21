@@ -1106,7 +1106,6 @@ def qualified_filter(
             "its stored letter case"
         )
         raise RuleNameUnanswered(f"Row rule: {problem}{advice}")
-    _refuse_listed_tables(pred)
     _refuse_open_names(pred, alias, row, columns_of, model_only, answers_of, names)
     _qualify_row_names(pred, alias)
     for column in pred.find_all(exp.Column):
@@ -1115,27 +1114,6 @@ def qualified_filter(
     if column_types:
         cast_session_terms(pred, column_types)
     return pred
-
-
-def _refuse_listed_tables(pred: Rule) -> None:  # REQ-039, REQ-1676
-    """Refuse (:class:`RuleNameUnanswered`) a rule that reads a table through a column alias list
-    (``s.trips AS t(a)``): the list renames the table's columns by their order in the stored
-    relation, which the model does not hold, so no name read through it can be judged. A CTE, a
-    derived table and a VALUES list name their columns in the rule, and keep their lists."""
-    for table in pred.find_all(exp.Table):
-        alias = table.args.get("alias")
-        if (
-            isinstance(alias, exp.TableAlias)
-            and alias.args.get("columns")
-            and isinstance(table.this, exp.Identifier)
-            and not names_a_cte_in_scope(table)
-        ):
-            said = relation_said(table)
-            raise RuleNameUnanswered(
-                f"Row rule: reads {said!r} through a column alias list, which renames the "
-                "table's columns by their stored order, which the model does not hold. Read the "
-                f"table without the list and name its columns, for example {said}.<column>"
-            )
 
 
 def _qualify_row_names(pred: Rule, alias: str) -> None:  # REQ-039, REQ-263, REQ-1942

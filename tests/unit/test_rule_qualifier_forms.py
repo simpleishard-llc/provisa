@@ -12,8 +12,8 @@
 REQ-263, REQ-1676): an unquoted name in any letter case is the folded name, so ``Trips.fare`` on
 the rule's own table is the row's column, and inside a subquery the nearest relation called
 ``trips`` -- one whose columns the model cannot judge is refused, as is a relation read as a whole
-row (``(trips).fare``) and a registered table read through a column alias list, whose order the
-model does not hold. A rule on a table published under another name reads it by the names the save
+row (``(trips).fare``); and ``trips.fare`` through ``s.trips AS trips(a)``, a list shorter than
+the table, is refused at save and on read alike. A rule on a table published under another name reads it by the names the save
 accepts. Each statement is run on DuckDB and ClickHouse (chdb)."""
 
 # Requirements: REQ-039, REQ-263, REQ-1676
@@ -72,8 +72,8 @@ def _over(item: str, value: str) -> str:
 
 
 #: Rules that name a relation whose columns the model cannot judge, by the rule's table name in
-#: another letter case or as a whole row, or that read a registered table through a column alias
-#: list. The save refuses each; so does every read.
+#: another letter case or as a whole row, or read a column through a column alias list shorter
+#: than the table. The save refuses each; so does every read.
 _REFUSED = [
     _over("(VALUES (1)) AS trips", "Trips.fare"),
     _over("(VALUES (1)) AS trips", "TRIPS.fare"),
@@ -84,8 +84,6 @@ _REFUSED = [
     _over("(VALUES (1)) AS g", "(Trips).fare"),
     "(trips).fare > 15",
     "(Trips).fare > 15",
-    "EXISTS (SELECT 1 FROM s.trips AS trips(a) WHERE trips.a = 2)",
-    "id IN (SELECT t.a FROM s.trips AS t(a, b, c) WHERE t.b = 20)",
     "EXISTS (SELECT 1 FROM s.trips AS trips(a) WHERE trips.fare > 15)",
 ]  # fmt: skip
 
