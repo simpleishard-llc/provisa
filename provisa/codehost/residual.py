@@ -607,21 +607,55 @@ class _Kept:
             self._pulling.wait_for(lambda: self._pulls == 0)
 
 
+class Interrupt:
+    """What stops a statement of :func:`answer_reads` from another thread (a request's deadline,
+    REQ-1905): DuckDB's interrupt of the connection the statement runs on, while it runs.
+
+    It interrupts the connection only from when the statement has it (:meth:`running`) until it
+    is closed (:meth:`closing`): a closed connection has nothing to stop. DuckDB drops an
+    interrupt sent before its statement starts, so one asked before then is :attr:`asked`, which
+    the statement reads as it starts; one sent in the instant between that read and DuckDB's start
+    is dropped, and the statement runs to its end."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._con: duckdb.DuckDBPyConnection | None = None
+        self.asked = False
+
+    def __call__(self) -> None:
+        with self._lock:
+            self.asked = True
+            if self._con is not None:
+                self._con.interrupt()
+
+    def running(self, con: duckdb.DuckDBPyConnection) -> None:
+        with self._lock:
+            self._con = con
+
+    def closing(self) -> None:
+        with self._lock:
+            self._con = None
+
+
 def answer(
     tree: exp.Expr, table: str, rows: pa.RecordBatchReader | pa.Table
 ) -> pa.RecordBatchReader:
     """The statement ``tree`` over ``rows``, the function's output as the statement's ``table``:
-    every reference to the table reads them, under the name the statement gives it."""
-    return answer_reads(tree, {table: rows})
+    every reference to the table reads them, under the name the statement gives it. Stopped only
+    by its call's own cancel (front.py)."""
+    return answer_reads(tree, {table: rows}, Interrupt())
 
 
 def answer_reads(
-    statement: exp.Expr, rows: Mapping[str, pa.RecordBatchReader | pa.Table]
+    statement: exp.Expr,
+    rows: Mapping[str, pa.RecordBatchReader | pa.Table],
+    interrupt: Interrupt,
 ) -> pa.RecordBatchReader:
     """The statement tree ``statement`` over each table's rows (``rows``, by the statement's
     table names): every reference to a table reads its rows, under the name the statement gives
     it. The answer, a batch at a time as DuckDB makes it. ``statement`` is the caller's and is
-    never changed: its tables are renamed on a copy (REQ-913)."""
+    never changed: its tables are renamed on a copy (REQ-913). ``interrupt`` stops the statement
+    from another thread while it runs."""
     tree = statement.copy()
     relations: dict[str, pa.Table | object] = {}  # a table, or a reader's Arrow C stream
     failed: list[BaseException] = []
@@ -651,8 +685,10 @@ def answer_reads(
         column.set("db", None)
         column.set("catalog", None)
     con = _connection()
+    interrupt.running(con)
 
     def done() -> None:
+        interrupt.closing()
         for each in kept:
             each.stop()
         con.close()
@@ -660,6 +696,10 @@ def answer_reads(
     try:
         for relation, held in relations.items():
             con.register(relation, held)
+        if interrupt.asked:
+            # Asked before DuckDB starts the statement, which would drop it: ended as an
+            # interrupt that reached the statement ends.
+            raise duckdb.InterruptException("INTERRUPT Error: Interrupted!")
         # The statement as a relation: DuckDB 2.0's DB-API result hands its Arrow reader over
         # only once it has computed and held the whole answer.
         answered = con.sql(duckdb_sql.as_duckdb(tree)).to_arrow_reader(ANSWER_ROWS)
