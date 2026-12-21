@@ -48,7 +48,9 @@ import sqlglot
 from provisa.federation.execution_auth import plan_authorization
 from provisa.federation.model_answers import answers_in_force, holds_no_rows_aside, wakes_engine
 
+from provisa.api.governed_model import governed_on
 from provisa.api.org_runtime import sources_read as _sources_read
+from provisa.api.role_surface import built_surface
 from provisa.audit.pipeline import PendingAudit
 from provisa.core import handed_failure, source_indexes
 from provisa.core.session_time_zone import zone_cache_key
@@ -62,6 +64,7 @@ from provisa.pgwire.governed_plan import (
     DecisionSlot,
     ModelView,
     PlanSlot,
+    acting_runtime,
     for_session,
     governance_settings,
     planned,
@@ -2411,31 +2414,48 @@ async def _govern_and_route_planned(
     # REQ-1163: a relation's time given as a bound value is part of the statement it governs.
     if params and "=>" in sql:  # REQ-913: walk-test, only a named argument takes a bound time
         sql, params, parsed = _bind_travel_params(sql, params, parsed)
-    # REQ-2092: what governing costs a request (a kept plan's lookup included), beside the others
-    with _stage(_tracer, "pipeline.governance", name="governance", request_only=True):
-        governed = await govern_statement(
-            sql,
-            role_id,
-            session_vars=session_vars,
-            product_statement=product_statement,
+    # REQ-2396: governed and routed in work bound once to the model of the role's surface; each
+    # stage still refuses a role the model in force no longer has.
+    with _role_model_held(role_id, sql):
+        # REQ-2092: what governing costs a request (a kept plan's lookup included), beside the
+        # others
+        with _stage(_tracer, "pipeline.governance", name="governance", request_only=True):
+            governed = await govern_statement(
+                sql,
+                role_id,
+                session_vars=session_vars,
+                product_statement=product_statement,
+                as_of=as_of,
+                relation_argument=relation_argument,
+                parsed=parsed,
+                by_shape=explain is None and building is None,
+            )
+        return await _route_bounded(
+            governed,
+            approved=approved,
+            params=params,
             as_of=as_of,
-            relation_argument=relation_argument,
-            parsed=parsed,
-            by_shape=explain is None and building is None,
+            deliver=deliver,
+            buffered=buffered,
+            explain=explain,
+            serve_cached=serve_cached,
+            wire_formats=wire_formats,
+            route_hint=route_hint,
+            building=building,
         )
-    return await _route_bounded(
-        governed,
-        approved=approved,
-        params=params,
-        as_of=as_of,
-        deliver=deliver,
-        buffered=buffered,
-        explain=explain,
-        serve_cached=serve_cached,
-        wire_formats=wire_formats,
-        route_hint=route_hint,
-        building=building,
-    )
+
+
+def _role_model_held(role_id: str, sql: str) -> contextlib.AbstractContextManager[None]:
+    """The work of one request on the model of ``role_id``'s surface as it is now, bound once
+    (``governed_model.governed_on``), so each stage that takes the same surface after it is not
+    bound again (REQ-2396). A role with no surface is refused by the stage that takes it."""
+    from provisa.api.app import state
+
+    runtime = acting_runtime(state)
+    held = runtime.surfaces.get(role_id)
+    if held is None:
+        return contextlib.nullcontext()
+    return governed_on(state, built_surface(held), role_id, sql, runtime)
 
 
 def _bind_travel_params(
@@ -3506,7 +3526,6 @@ async def _route_bounded(governed: "_Governed", *, approved: bool = False, **how
     again. Said by ``kept_mutations`` alone, whose reads are such steps."""
     from provisa.api.app import state
     from provisa.api.data.materialization import statement_scratch
-    from provisa.api.governed_model import governed_on
 
     with (
         statement_scratch() as scratch,
@@ -3557,7 +3576,6 @@ async def admit_read(sql: str, role_id: str, state: Any) -> None:  # REQ-2282, R
     """Raise the refusal ``role_id`` would get for the read ``sql`` under its rights or by the
     approval hook, and run nothing: the statement is neither routed nor sent to a source. What is
     kept of governing it serves the read itself (REQ-1877); the hook is asked again for that one."""
-    from provisa.api.governed_model import governed_on
 
     governed = await govern_statement(sql, role_id)
     with governed_on(state, governed.surface, role_id):
