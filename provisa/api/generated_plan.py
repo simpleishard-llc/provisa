@@ -37,9 +37,11 @@ What makes a value safe to take out of the shape:
 
 - only a literal whose reading cannot depend on its content is a value: a 32-bit integer, a float,
   a string with no quote, backslash or newline. Anything else (a larger integer, which the schema's
-  ``Int`` rejects; ``007``, which GraphQL's grammar rejects; a string the compiler writes into the
-  statement as a ``TIMESTAMP`` literal) stays in the shape verbatim, so it is validated and compiled
-  for itself;
+  ``Int`` rejects; ``007``, which GraphQL's grammar rejects) stays in the shape verbatim, so it is
+  validated and compiled for itself. An ISO date or timestamp is a value of its own kind (REQ-1877,
+  amended 2026-12-14): compared with a column of a registered type it is bound as that type; one the
+  compiler writes into the statement as a ``TIMESTAMP`` literal (text compared with a column of no
+  registered type) fails the proof below and stays in the key;
 - a shape is kept as one plan only after it is PROVEN value-independent: the text is compiled a
   second time with a different value in every position, and the two results must be the same
   statement, with every value found in the parameter list exactly where the other compile has
@@ -98,9 +100,7 @@ Value = int | float | str
 def _value_of(token: str) -> Value | None:
     """The value a literal token carries, or None when it stays in the shape."""
     if token.startswith('"'):
-        content = token[1:-1]
-        # The compiler writes an ISO date into the statement as a TIMESTAMP literal.
-        return None if _ISO_DATE_RE.match(content) else content
+        return token[1:-1]
     if "." in token or "e" in token or "E" in token:
         return float(token)
     number = int(token)
@@ -108,7 +108,11 @@ def _value_of(token: str) -> Value | None:
 
 
 def _kind(value: Value) -> str:
-    return "s" if isinstance(value, str) else "i" if isinstance(value, int) else "f"
+    """``d`` an ISO date or timestamp, which the compiler may write into a statement where it binds
+    other text; ``s`` other text; ``i`` and ``f`` a whole and a fractional number."""
+    if isinstance(value, str):
+        return "d" if _ISO_DATE_RE.match(value) else "s"
+    return "i" if isinstance(value, int) else "f"
 
 
 def _literal(value: Value) -> str:
@@ -142,7 +146,7 @@ def _leaf_value(leaf: Any) -> Value | None:
     if isinstance(leaf, bool) or not isinstance(leaf, (int, float, str)):
         return None
     if isinstance(leaf, str):
-        return None if _ISO_DATE_RE.match(leaf) else leaf
+        return leaf
     if isinstance(leaf, int):
         return leaf if _INT32_MIN <= leaf <= _INT32_MAX else None
     return leaf
@@ -212,6 +216,9 @@ def _candidates(value: Value) -> Iterator[Value]:
         return (k + 0.5 for k in count(1))
     if _digits(value) is not None:
         return (f"{k}.25" for k in count(1))
+    if _ISO_DATE_RE.match(value):
+        # The same form in another leap year: a date of its kind, read as its kind is.
+        return (f"{2000 + 4 * k:04d}{value[4:]}" for k in range(1, 2000))
     return (f"zq{k}" for k in count())
 
 

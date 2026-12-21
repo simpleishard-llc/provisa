@@ -116,6 +116,63 @@ NOT_DUCKDB = {"ordinal_unqualified"}
 ASKED = (("a", 1), ("b", 2), ("a", 1), ("c", 0), ("zz", 9), ("a", 2))
 
 
+#: The columns of ``sales.orders`` after ``kind``: a timestamp, an instant and a uuid.
+MOMENT_COLUMNS = "stamp timestamp, instant timestamptz, ref uuid"
+_U1 = "550e8400-e29b-41d4-a716-446655440001"
+_U2 = "550e8400-e29b-41d4-a716-446655440002"
+_U3 = "550e8400-e29b-41d4-a716-446655440003"
+#: The rows of ``sales.orders``, every column of it.
+TABLE_ROWS = (
+    f"(1, 'a', 'c', 1.5, '2024-01-01', 1, '2024-01-01 10:00:00', '2024-01-01 05:00:00+00', '{_U1}'),"
+    f" (2, 'b', 'c', 2.5, '2024-01-02', 2, '2024-01-01 10:00:00.5', '2024-01-01 06:00:00+00', '{_U2}'),"
+    f" (3, 'a', 'd', 9, '2024-01-03', 1, '2024-01-02 00:00:00', '2024-01-01 07:00:00+00', '{_U3}')"
+)
+
+_BY = "SELECT o.id FROM sales.orders AS o WHERE "
+#: A statement comparing a date, a timestamp, an instant or a uuid: ``{0}`` is a date, ``{1}`` a
+#: timestamp with no offset, ``{2}`` one with an offset, ``{3}`` a uuid (REQ-1877, amended
+#: 2026-12-14). Some are bound as their column's type and some stay in the text; each is answered
+#: as its text is.
+MOMENT_FORMS = {
+    "date": _BY + "o.placed = '{0}'",
+    "date_typed": _BY + "o.placed >= DATE '{0}'",
+    "date_between": _BY + "o.placed BETWEEN DATE '{0}' AND '2024-12-31'",
+    "date_in": _BY + "o.placed IN ('{0}', DATE '2024-01-03')",
+    "date_reversed": "SELECT o.id FROM sales.orders AS o WHERE '{0}' <= o.placed",
+    "date_of_a_time": _BY + "o.placed <= '{1}'",
+    "date_of_a_typed_time": _BY + "o.placed <= TIMESTAMP '{1}'",
+    "stamp": _BY + "o.stamp > '{1}'",
+    "stamp_typed": _BY + "o.stamp >= TIMESTAMP '{1}'",
+    "stamp_of_a_date": _BY + "o.stamp >= '{0}'",
+    "stamp_of_a_typed_date": _BY + "o.stamp < DATE '{0}'",
+    "stamp_with_an_offset": _BY + "o.stamp < '{2}'",
+    "stamp_typed_with_an_offset": _BY + "o.stamp < TIMESTAMP '{2}'",
+    "instant": _BY + "o.instant >= '{2}'",
+    "instant_in": _BY + "o.instant IN ('{2}', '2024-01-01 07:00:00+00')",
+    "instant_of_no_zone": _BY + "o.instant >= '{1}'",
+    "instant_of_a_date": _BY + "o.instant >= '{0}'",
+    "instant_of_a_typed_date": _BY + "o.instant >= DATE '{0}'",
+    "instant_typed": _BY + "o.instant >= TIMESTAMP '{2}'",
+    "uuid": _BY + "o.ref = '{3}'",
+    "uuid_in": _BY + "o.ref IN ('{3}', '00000000-0000-0000-0000-000000000000')",
+    "region_typed": _BY + "o.region <> DATE '{0}'",
+    "mixed": _BY
+    + "o.placed > '{0}' AND o.stamp <= '{1}' AND o.instant <> '{2}' AND o.ref <> '{3}'",
+}
+#: The values each moment form is asked with, in turn: ISO forms in every spelling, and forms that
+#: stay in the text (a moment's name, a partial form, DateStyle's, a day no calendar holds).
+ASKED_MOMENTS = (
+    ("2024-01-01", "2024-01-01 10:00:00", "2024-01-01 10:00:00+05", _U1),
+    ("2024-01-02", "2024-01-01T10:00:00.5", "2024-01-01T01:00:00Z", _U2),
+    ("2024-01-03", "2024-01-02", "2024-01-01 06:00:00-01:00", _U3.upper()),
+    ("2024-01-01", "2024-01-01 10:00:00.250", "2024-01-01 12:30:00+05:30", _U1),
+    ("infinity", "2024-01-01 10:00", "2024-01-01 10:00:00", "x"),
+    ("2024-02-30", "2024-01-01 10:00:00.1234567", "2024-01-01 10:00:00+05", _U2.replace("-", "")),
+    ("01/02/2024", "epoch", "2024-01-01 10:00:00+99", _U3),
+    ("2024-01-02", "2024-01-01 10:00:00", "2024-01-01 07:00:00+00", _U3),
+)
+
+
 async def on_its_own_text(p, ask, sql):
     """``sql`` governed as it is written, by a pipeline that keeps nothing of it by its shape."""
     from unittest.mock import patch

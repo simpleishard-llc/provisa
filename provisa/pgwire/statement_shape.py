@@ -19,8 +19,12 @@ way to read the value, and every later stage binds it.
 
 A value is taken out only where it can decide nothing (:func:`operands`): the operand of a
 comparison, an IN or a BETWEEN that stands by itself in a WHERE, against a registered column of a
-type the value is written in. Everything else stays in the text, so in the key: a LIMIT, a
-position, a cast's or a function's argument, a date (an untyped string its use types), a join
+type the value is written in. A date, a timestamp or a UUID is such a value too, in strict ISO or
+canonical form, a ``DATE`` or ``TIMESTAMP`` literal included (REQ-1877, amended 2026-12-14): it is
+bound as its column's own type, wherever every engine reads the text as that value
+(:meth:`Operand.bound`). Everything else stays in the text, so in the key: a LIMIT, a
+position, a cast's or a function's argument, a moment its text names (``today``, ``now``,
+``infinity``, ``epoch``), a form the session's DateStyle or TimeZone reads, a join
 condition, the value of a relationship's constant side or of a junction's type column, a condition
 on a table that takes parameters, the length of an IN list, a condition inside an expression the
 statement writes twice or leaves unnamed (:func:`_written_twice`).
@@ -37,8 +41,10 @@ from __future__ import annotations
 
 import contextvars
 import dataclasses
+import datetime
 import logging
 import re
+import uuid
 from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -54,7 +60,18 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-Value = str | int | float | Decimal
+
+@dataclass(frozen=True)
+class Typed:
+    """The value of a typed literal, ``DATE '...'`` or ``TIMESTAMP '...'``: its type and its text."""
+
+    type: Literal["date", "timestamp"]
+    text: str
+
+
+Value = str | int | float | Decimal | Typed
+#: A value as it is bound against its column.
+Bound = str | int | float | Decimal | datetime.date | uuid.UUID
 Language = Literal["sql", "cypher"]
 
 #: More values than this and the statement is kept per text: each is a bound value of the driver's
@@ -92,6 +109,11 @@ _TOKENS: dict[str, re.Pattern[str]] = {
 _COMPARISON = re.compile(r"(?:^|[^-+*/<>=~!@#%^&|?])(=|<>|!=|<=|>=|<|>)\s*$")
 _LIST_OPENS = re.compile(r"^\s*[(\[]\s*$")
 _LIST_GOES_ON = re.compile(r"^\s*,\s*$")
+#: The words that type the string after them (``DATE '2024-01-01'``), by their value's type.
+_TYPED_LITERALS: dict[str, Literal["date", "timestamp"]] = {
+    "DATE": "date",
+    "TIMESTAMP": "timestamp",
+}
 #: What the name of a lifted Cypher value starts with.
 LIFTED = "provisa_lifted_"
 
@@ -115,7 +137,7 @@ class StatementText:
         kind in SQL, where the column's type says what is bound; a Cypher parameter is translated
         by its own type."""
         kinds = (_kind(self.tokens[i]) for i in positions)
-        return tuple("n" if self.language == "sql" and k != "s" else k for k in kinds)
+        return tuple("n" if self.language == "sql" and k in "if" else k for k in kinds)
 
     def text(self, positions: Collection[int]) -> str:
         """The text with a placeholder at each of ``positions``, every other value as written."""
@@ -138,17 +160,28 @@ class StatementText:
 
 
 def _kind(token: str) -> str:
+    """``s`` a string, ``d`` and ``t`` a ``DATE`` and a ``TIMESTAMP`` literal, ``i`` and ``f`` a
+    whole and a fractional number."""
     if token[0] in "'\"":
         return "s"
+    if token[0].isalpha():
+        return "d" if _TYPED_LITERALS[token.split(" ", 1)[0]] == "date" else "t"
     return "f" if "." in token else "i"
+
+
+def _unquoted(token: str) -> str:
+    quote = token[0]
+    return token[1:-1].replace(quote * 2, quote) if quote == "'" else token[1:-1]
 
 
 def value_of(token: str) -> Value:
     """The value a token spells."""
     kind = _kind(token)
     if kind == "s":
-        quote = token[0]
-        return token[1:-1].replace(quote * 2, quote) if quote == "'" else token[1:-1]
+        return _unquoted(token)
+    if kind in "dt":
+        word, string = token.split(" ", 1)
+        return Typed(_TYPED_LITERALS[word], _unquoted(string))
     return int(token) if kind == "i" else Decimal(token)
 
 
@@ -166,20 +199,29 @@ def split(text: str, language: Language) -> StatementText | None:
     # What the last value stood in: "list" (an IN's), "low" (a BETWEEN's first), or nothing.
     inside = ""
     placeholders = 0
+    # The word token just read, when it may type a string after it: where it starts, and the
+    # reading as it was before it (the word, what the last value stood in, where the token before
+    # it ended).
+    typing: tuple[str, int, str, str, int] | None = None
     for token in _TOKENS[language].finditer(text):
         before = text[end : token.start()]
         kind = token.lastgroup
         if "'" in before or '"' in before or ("$" in before and language == "sql"):
             return None  # an unterminated string, or a dollar quote
+        typed = ""  # the word that types this string, as it is written into its token
+        if kind == "string" and typing is not None and before and before.isspace():
+            typed, at, word, inside, end = typing
+            before = text[end:at]
+        typing = None
         if kind == "comment":
             if "/*" in token.group()[2:]:
                 return None  # PostgreSQL nests them
         elif kind == "placeholder":
             placeholders = max(placeholders, int(token.group()[1:]))
         if kind in ("string", "number"):
-            if kind == "string" and not before and word:
+            if kind == "string" and not typed and not before and word:
                 return None  # E'...', B'...', U&'...' and the like
-            start = token.start()
+            start = token.start() if not typed else end + len(before)
             stands = before
             if kind == "number" and before.rstrip().endswith("-"):
                 stands = before.rstrip()[:-1]
@@ -207,6 +249,8 @@ def split(text: str, language: Language) -> StatementText | None:
                 tokens.append(
                     re.sub(r"\s", "", text[start : token.end()])
                     if kind == "number"
+                    else f"{typed} {token.group()}"
+                    if typed
                     else token.group()
                 )
                 taken = token.end()
@@ -216,7 +260,10 @@ def split(text: str, language: Language) -> StatementText | None:
             word = ""
         else:
             if kind == "word":
-                word = token.group().upper()
+                spelled = token.group().upper()
+                if language == "sql" and spelled in _TYPED_LITERALS:
+                    typing = (spelled, token.start(), word, inside, end)
+                word = spelled
                 if not (inside == "low" and word == "AND"):
                     inside = ""
             elif kind != "comment":
@@ -235,18 +282,73 @@ def split(text: str, language: Language) -> StatementText | None:
 # -- where a value decides nothing ----------------------------------------------------------------
 
 
+#: A date, then a time to seconds with up to six digits of their fraction after a space or a 'T',
+#: then an offset: ISO 8601's forms every engine reads alike whatever its DateStyle.
+_MOMENT = re.compile(
+    r"(?P<year>[0-9]{4})-(?P<month>[0-9]{2})-(?P<day>[0-9]{2})"
+    r"(?:[ T](?P<hour>[0-9]{2}):(?P<minute>[0-9]{2}):(?P<second>[0-9]{2})"
+    r"(?:\.(?P<fraction>[0-9]{1,6}))?"
+    r"(?P<offset>Z|[+-](?P<zone_hour>[0-9]{2})(?::(?P<zone_minute>[0-9]{2}))?)?)?"
+)
+#: The furthest offset from UTC a zone has.
+_ZONE_HOURS = 14
+_UUID = re.compile(r"[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}")
+
+
+def _moment(text: str) -> datetime.date | None:
+    """The date (a ``date``) or the date and time (a ``datetime``, aware where it names an offset)
+    ``text`` writes in strict ISO form; None for any other text, and for a day, a time or an
+    offset no calendar or clock holds, whose refusal is the engine's to give."""
+    found = _MOMENT.fullmatch(text)
+    if found is None:
+        return None
+    day = (int(found["year"]), int(found["month"]), int(found["day"]))
+    try:
+        if found["hour"] is None:
+            return datetime.date(*day)
+        zone = None
+        if found["offset"] == "Z":
+            zone = datetime.timezone.utc
+        elif found["offset"] is not None:
+            hours, minutes = int(found["zone_hour"]), int(found["zone_minute"] or 0)
+            if hours > _ZONE_HOURS or minutes > 59:
+                return None
+            sign = -1 if found["offset"][0] == "-" else 1
+            zone = datetime.timezone(sign * datetime.timedelta(hours=hours, minutes=minutes))
+        return datetime.datetime(
+            *day,
+            int(found["hour"]),
+            int(found["minute"]),
+            int(found["second"]),
+            int((found["fraction"] or "").ljust(6, "0")),
+            tzinfo=zone,
+        )
+    except ValueError:
+        return None
+
+
 @dataclass(frozen=True)
 class Operand:
     """What a lifted value is compared with: the type its column is registered as."""
 
-    kind: Literal["text", "integer", "decimal", "double"]
+    kind: Literal[
+        "text", "integer", "decimal", "double", "date", "timestamp", "timestamptz", "uuid"
+    ]
     #: An integer's range; a decimal's digits before and after its point.
     low: int = 0
     high: int = 0
 
-    def bound(self, value: Value) -> Value | None:
+    def bound(self, value: Value) -> Bound | None:
         """``value`` as it is bound against the column, or None for one the column's own type does
         not hold: the statement is then kept on its text."""
+        if self.kind in _MOMENTS:
+            return self._moment(value)
+        if self.kind == "uuid":
+            if isinstance(value, str) and _UUID.fullmatch(value):
+                return uuid.UUID(value)
+            return None
+        if isinstance(value, Typed):
+            return None
         if self.kind == "text" or isinstance(value, str):
             return value if self.kind == "text" and isinstance(value, str) else None
         if self.kind == "integer":
@@ -261,6 +363,34 @@ class Operand:
         before = max(0, len(spelled) - after)
         return digits if before <= self.low and after <= self.high else None
 
+    def _moment(self, value: Value) -> datetime.date | None:
+        """``value`` against a date or a timestamp column, where it reads as the engine reads its
+        text whatever the session's settings; None everywhere else:
+
+        - a date against a date column, and against a timestamp column as its midnight;
+        - a timestamp with no offset against a timestamp column. PostgreSQL drops an offset given
+          to one and DuckDB does not; and a time against a date column is not read alike either;
+        - a timestamp with an offset against a timestamptz column, as its instant. One with none,
+          a date, and a ``TIMESTAMP`` literal (whose offset PostgreSQL drops) are read in the
+          session's TimeZone."""
+        if isinstance(value, Typed):
+            typed, text = value.type, value.text
+        elif isinstance(value, str):
+            typed, text = None, value
+        else:
+            return None
+        moment = _moment(text)
+        if moment is None or typed == "date" and isinstance(moment, datetime.datetime):
+            return None
+        timed = isinstance(moment, datetime.datetime)
+        if self.kind == "date":
+            return None if timed or typed == "timestamp" else moment
+        if self.kind == "timestamp":
+            if not timed:
+                return datetime.datetime(moment.year, moment.month, moment.day)
+            return moment if moment.tzinfo is None else None
+        return moment if timed and moment.tzinfo is not None and typed is None else None
+
 
 _INTEGERS = {
     "smallint": Operand("integer", -(2**15), 2**15 - 1),
@@ -268,18 +398,32 @@ _INTEGERS = {
     "bigint": Operand("integer", -(2**63), 2**63 - 1),
 }
 _VARYING = frozenset({"varchar", "character varying", "text"})
+_MOMENTS = frozenset({"date", "timestamp", "timestamptz"})
+_TYPED = {
+    "date": Operand("date"),
+    "timestamp": Operand("timestamp"),
+    "timestamptz": Operand("timestamptz"),
+    "uuid": Operand("uuid"),
+}
 _COMPARES = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
 _HOLDS = (exp.And, exp.Or, exp.Not, exp.Paren)
 
 
 def _operand_of(registered: Any) -> Operand | None:
     """The operand a column registered as ``registered`` (``result_shape.RegisteredType``) takes,
-    or None for a type a value's own form does not say (a date, a uuid, json, char(n))."""
+    or None for a type a value's own form does not say (json, char(n)). A date, a timestamp or a
+    uuid is one only where the source's own type, when recorded, is that type too: a uuid held as
+    char(36) compares as text."""
     native = registered.native
+    name = str(registered).strip().lower()
+    held = name.split("(", 1)[0].strip()
+    if held in _MOMENTS or held == "uuid":
+        from provisa.core.ir_types import to_ir
+
+        return _TYPED[held] if native is None or to_ir(native) == held else None
     if native is not None and native.strip().lower().split("(", 1)[0].strip() not in _VARYING:
         return None
-    name = str(registered).strip().lower()
-    if name.split("(", 1)[0].strip() in _VARYING:
+    if held in _VARYING:
         return Operand("text")
     if name in _INTEGERS:
         return _INTEGERS[name]
@@ -518,12 +662,15 @@ def lifted_tree(tree: Any, registered: Registered) -> LiftedTree | None:
     columns = _Columns(own, registered)
     tokens: list[str] = []
     found: dict[int, Operand] = {}
-    for node in list(own.find_all(exp.Literal)):
+    for node in list(own.find_all(exp.Literal, exp.Cast)):
+        token = _typed_token(node) if isinstance(node, exp.Cast) else _plain_token(node)
+        if token is None:
+            continue
         operand = columns.operand(node)
-        if operand is None or not _plain(node):
+        if operand is None:
             continue
         found[len(tokens)] = operand
-        tokens.append(node.sql(dialect="postgres"))
+        tokens.append(token)
         node.replace(exp.Parameter(this=exp.Literal.number(len(tokens))))
     if not tokens or len(tokens) > MAX_VALUES:
         return None
@@ -531,20 +678,45 @@ def lifted_tree(tree: Any, registered: Registered) -> LiftedTree | None:
     return LiftedTree(own, text, found)
 
 
-def _plain(literal: Any) -> bool:
-    """Whether a literal's text is its value: no backslash, no exponent."""
+def _plain_token(literal: Any) -> str | None:
+    """A literal as a token, where its text is its value: no backslash, no exponent."""
     held = literal.this
     if literal.is_string:
-        return "\\" not in held
-    return held.isascii() and held.replace(".", "", 1).isdigit() and held[-1] != "." != held[0]
+        plain = "\\" not in held
+    else:
+        plain = held.isascii() and held.replace(".", "", 1).isdigit() and held[-1] != "." != held[0]
+    return literal.sql(dialect="postgres") if plain else None
+
+
+#: The types a cast of a string is a typed literal of, by the word that writes the literal.
+_CAST_TYPES = {exp.DataType.Type.DATE: "DATE", exp.DataType.Type.TIMESTAMP: "TIMESTAMP"}
+
+
+def _typed_token(cast: Any) -> str | None:
+    """A cast of a plain string to a date or a timestamp as the token of its typed literal
+    (``DATE '2024-01-01'``), which a statement's tree holds as that cast."""
+    word = _CAST_TYPES.get(cast.to.this)
+    if (
+        word is None
+        or type(cast) is not exp.Cast
+        or cast.to.expressions
+        or not isinstance(cast.this, exp.Literal)
+    ):
+        return None
+    string = _plain_token(cast.this) if cast.this.is_string else None
+    return None if string is None else f"{word} {string}"
 
 
 # -- a statement's text with its values back in it ------------------------------------------------
 
 
 def _written(token: str) -> str:
-    """A token as PostgreSQL text writes it."""
+    """A token as PostgreSQL text writes it: a typed literal as the cast a statement's tree
+    renders it as."""
     value = value_of(token)
+    if isinstance(value, Typed):
+        cast = exp.cast(exp.Literal.string(value.text), value.type)
+        return cast.sql(dialect="postgres", copy=False)
     return "'" + value.replace("'", "''") + "'" if isinstance(value, str) else token
 
 
@@ -565,7 +737,7 @@ class _Lifts:
 
     operands: tuple[tuple[int, Operand], ...]
 
-    def values(self, tokens: Sequence[str]) -> tuple[Value, ...] | None:
+    def values(self, tokens: Sequence[str]) -> tuple[Bound, ...] | None:
         """``tokens``' lifted values as they are bound; None when a column does not hold one."""
         bound = [operand.bound(value_of(tokens[i])) for i, operand in self.operands]
         values = tuple(value for value in bound if value is not None)
@@ -600,7 +772,7 @@ def _proof() -> Iterator[None]:
 class Lifted:
     """What a request binds in its shape's plan."""
 
-    values: tuple[Value, ...]
+    values: tuple[Bound, ...]
     #: The same values as the caller wrote them, for what reports the statement as sent.
     written: tuple[str, ...]
     #: How many placeholders the client's own values number, before these.

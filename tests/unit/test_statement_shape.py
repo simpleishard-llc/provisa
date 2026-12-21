@@ -16,7 +16,9 @@ the plan kept for the text without it, on every surface that takes a statement's
 from __future__ import annotations
 
 import dataclasses
+import datetime
 import inspect
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -26,7 +28,16 @@ from provisa.compiler.sql_types import JoinMeta, JunctionMeta
 from provisa.pgwire import statement_shape
 from provisa.pgwire.statement_shape import split, value_of
 from provisa.transpiler.router import Route
-from tests.statement_forms import ASKED, FORMS, NOT_DUCKDB, on_its_own_text
+from tests.statement_forms import (
+    ASKED,
+    ASKED_MOMENTS,
+    FORMS,
+    MOMENT_FORMS,
+    NOT_DUCKDB,
+    MOMENT_COLUMNS,
+    TABLE_ROWS,
+    on_its_own_text,
+)
 from tests.unit.test_buffered_auto_threshold import _Source
 from tests.unit.test_cache_before_route import _raw, pipe  # noqa: F401
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline, tree_work  # noqa: F401
@@ -108,6 +119,9 @@ _COLUMNS = [
     ("amount", "numeric(10,2)", None),
     ("placed", "date", None),
     ("kind", "integer", None),
+    ("stamp", "timestamp", None),
+    ("instant", "timestamptz", None),
+    ("ref", "uuid", None),
 ]
 
 
@@ -188,7 +202,8 @@ async def test_a_client_s_own_parameters_stand_before_the_values_its_text_writes
         "SELECT o.id FROM sales.orders o WHERE o.id + 1 = {}",
         "SELECT o.id FROM sales.orders o WHERE o.kind = {} + 1",
         "SELECT o.kind = {} AS is_it FROM sales.orders o",
-        "SELECT o.id FROM sales.orders o WHERE o.placed > '2024-01-0{}'",
+        # A time against a date column: not every engine reads it as the date.
+        "SELECT o.id FROM sales.orders o WHERE o.placed > '2024-01-0{} 10:00:00'",
         "SELECT o.id FROM sales.orders o WHERE o.code = '{}'",
         "SELECT o.id FROM sales.orders o JOIN sales.orders p ON p.id = o.id AND p.kind = {}",
         "SELECT o.id FROM (SELECT id FROM sales.orders) o WHERE o.id = {}",
@@ -732,16 +747,15 @@ def _duck():
     import duckdb
 
     db = duckdb.connect()
+    # Not UTC: a value read in the session's zone would show it.
+    db.execute("SET TimeZone = 'America/Sao_Paulo'")
     for schema in ("sales", "public"):
         db.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
         db.execute(
             f"CREATE TABLE {schema}.orders (id int, region varchar, code varchar,"
-            " amount decimal(10,2), placed date, kind int)"
+            f" amount decimal(10,2), placed date, kind int, {MOMENT_COLUMNS})"
         )
-        db.execute(
-            f"INSERT INTO {schema}.orders VALUES (1, 'a', 'c', 1.5, '2024-01-01', 1),"
-            " (2, 'b', 'c', 2.5, '2024-01-02', 2), (3, 'a', 'd', 9, '2024-01-03', 1)"
-        )
+        db.execute(f"INSERT INTO {schema}.orders VALUES {TABLE_ROWS}")
     return db
 
 
@@ -935,3 +949,226 @@ async def test_a_value_compared_with_a_name_or_a_constant_is_its_own_statement_s
         sql = f"SELECT o.id FROM sales.orders AS o WHERE {where.format(value)}"
         own = await outcome(on_its_own_text(orders, ask, sql))
         assert await outcome(ask(orders, sql)) == own, value
+
+
+# -- a date, a timestamp or a uuid is a value too (REQ-1877, amended 2026-12-14) -------------------
+
+_DAY = datetime.date
+_AT = datetime.datetime
+_ZONE = datetime.timezone
+_HOUR = datetime.timedelta(hours=1)
+_ID = "550e8400-e29b-41d4-a716-44665544000{}"
+
+
+def test_a_typed_literal_is_one_value_of_its_own_kind():
+    text = split(
+        "SELECT 1 FROM t WHERE d = DATE '2024-01-01' AND e IN (timestamp '2024-01-01 10:00:00',"
+        " DATE  '2024-01-02') AND f BETWEEN DATE '2024-01-01' AND '2024-02-01' AND g = x.date",
+        "sql",
+    )
+    assert text is not None
+    assert [value_of(token) for token in text.tokens] == [
+        statement_shape.Typed("date", "2024-01-01"),
+        statement_shape.Typed("timestamp", "2024-01-01 10:00:00"),
+        statement_shape.Typed("date", "2024-01-02"),
+        statement_shape.Typed("date", "2024-01-01"),
+        "2024-02-01",
+    ]
+    assert text.text(range(5)).endswith("e IN ($2, $3) AND f BETWEEN $4 AND $5 AND g = x.date")
+    plain = split("SELECT 1 FROM t WHERE d = '2024-01-01'", "sql")
+    typed = split("SELECT 1 FROM t WHERE d = DATE '2024-01-01'", "sql")
+    stamp = split("SELECT 1 FROM t WHERE d = TIMESTAMP '2024-01-01'", "sql")
+    assert plain and typed and stamp
+    assert len({plain.key(), typed.key(), stamp.key()}) == 3
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT 1 FROM t WHERE d = DATE'2024-01-01'",
+        "SELECT 1 FROM t WHERE d = DATE /* c */ '2024-01-01'",
+    ],
+)
+def test_a_typed_literal_in_another_spelling_keeps_its_statement_per_text(sql):
+    assert split(sql, "sql") is None
+
+
+@pytest.mark.parametrize("ask", [_sql, _built])
+@pytest.mark.parametrize(
+    ("where", "values", "bound"),
+    [
+        (
+            "o.placed = '{}'",
+            ["2024-01-01", "2024-01-02", "2024-02-29", "0001-01-01"],
+            [_DAY(2024, 1, 2), _DAY(2024, 2, 29), _DAY(1, 1, 1)],
+        ),
+        (
+            "o.placed >= DATE '{}'",
+            ["2024-01-01", "2024-01-02", "2024-12-31"],
+            [_DAY(2024, 1, 2), _DAY(2024, 12, 31)],
+        ),
+        (
+            "o.stamp > '{}'",
+            [
+                "2024-01-01 10:00:00",
+                "2024-01-01T10:00:00.5",
+                "2024-01-02",
+                "2024-01-01 23:59:59.999999",
+            ],
+            [
+                _AT(2024, 1, 1, 10, 0, 0, 500000),
+                _AT(2024, 1, 2),
+                _AT(2024, 1, 1, 23, 59, 59, 999999),
+            ],
+        ),
+        (
+            "o.stamp <= TIMESTAMP '{}'",
+            ["2024-01-01 10:00:00", "2024-01-01 11:00:00", "2024-01-03"],
+            [_AT(2024, 1, 1, 11), _AT(2024, 1, 3)],
+        ),
+        (
+            "o.stamp < DATE '{}'",
+            ["2024-01-01", "2024-01-02", "2024-01-03"],
+            [_AT(2024, 1, 2), _AT(2024, 1, 3)],
+        ),
+        (
+            "o.instant >= '{}'",
+            ["2024-01-01 10:00:00+05", "2024-01-01T01:00:00Z", "2024-01-01 06:00:00-01:30"],
+            [
+                _AT(2024, 1, 1, 1, tzinfo=_ZONE.utc),
+                _AT(2024, 1, 1, 6, tzinfo=_ZONE(-1.5 * _HOUR)),
+            ],
+        ),
+        (
+            "o.ref = '{}'",
+            [_ID.format(1), _ID.format(2), _ID.format(3).upper()],
+            [uuid.UUID(_ID.format(2)), uuid.UUID(_ID.format(3))],
+        ),
+    ],
+)
+async def test_a_moment_or_a_uuid_is_bound_as_its_column_s_type(orders, ask, where, values, bound):
+    """Statements that differ only in it share one plan, proven once."""
+    sql = "SELECT o.id FROM sales.orders AS o WHERE " + where
+    plans = [await ask(orders, sql.format(value)) for value in values]
+    assert orders.calls["govern"] == 2
+    assert not plans[0].exec_params and len({plan.sql for plan in plans[1:]}) == 1
+    assert [plan.exec_params for plan in plans[1:]] == [[value] for value in bound]
+    assert all(type(p.exec_params[0]) is type(value) for p, value in zip(plans[1:], bound))
+
+
+@pytest.mark.parametrize("ask", [_sql, _built])
+@pytest.mark.parametrize(
+    ("where", "asked", "odd"),
+    [
+        ("o.placed = '{}'", ("2024-01-01", "2024-01-02"), "today"),
+        ("o.placed = '{}'", ("2024-01-01", "2024-01-02"), "infinity"),
+        ("o.placed = '{}'", ("2024-01-01", "2024-01-02"), "epoch"),
+        ("o.placed = '{}'", ("2024-01-01", "2024-01-02"), "2024-1-1"),
+        ("o.placed = '{}'", ("2024-01-01", "2024-01-02"), "01/02/2024"),
+        ("o.placed = '{}'", ("2024-01-01", "2024-01-02"), "20240103"),
+        ("o.placed = '{}'", ("2024-01-01", "2024-01-02"), "2024-02-30"),
+        ("o.placed = '{}'", ("2024-01-01", "2024-01-02"), "2024-01-03 10:00:00"),
+        ("o.placed = '{}'", ("2024-01-01", "2024-01-02"), " 2024-01-03"),
+        ("o.placed = DATE '{}'", ("2024-01-01", "2024-01-02"), "today"),
+        ("o.placed = DATE '{}'", ("2024-01-01", "2024-01-02"), "2024-01-03 10:00:00"),
+        ("o.stamp = '{}'", ("2024-01-01 10:00:00", "2024-01-02 10:00:00"), "now"),
+        ("o.stamp = '{}'", ("2024-01-01 10:00:00", "2024-01-02 10:00:00"), "2024-01-03 10:00"),
+        (
+            "o.stamp = '{}'",
+            ("2024-01-01 10:00:00", "2024-01-02 10:00:00"),
+            "2024-01-03 10:00:00+05",
+        ),
+        ("o.stamp = '{}'", ("2024-01-01 10:00:00", "2024-01-02 10:00:00"), "2024-01-03 10:00:00Z"),
+        (
+            "o.stamp = '{}'",
+            ("2024-01-01 10:00:00", "2024-01-02 10:00:00"),
+            "2024-01-03 10:00:00.1234567",
+        ),
+        ("o.stamp = '{}'", ("2024-01-01 10:00:00", "2024-01-02 10:00:00"), "2024-01-03 24:00:00"),
+        ("o.stamp = '{}'", ("2024-01-01 10:00:00", "2024-01-02 10:00:00"), "2024-01-03 23:59:60"),
+        (
+            "o.stamp = TIMESTAMP '{}'",
+            ("2024-01-01 10:00:00", "2024-01-02 10:00:00"),
+            "2024-01-03 10:00:00+05",
+        ),
+        (
+            "o.instant = '{}'",
+            ("2024-01-01 10:00:00+05", "2024-01-02 10:00:00+05"),
+            "2024-01-03 10:00:00",
+        ),
+        ("o.instant = '{}'", ("2024-01-01 10:00:00+05", "2024-01-02 10:00:00+05"), "2024-01-03"),
+        (
+            "o.instant = '{}'",
+            ("2024-01-01 10:00:00+05", "2024-01-02 10:00:00+05"),
+            "2024-01-03 10:00:00+15",
+        ),
+        (
+            "o.instant = '{}'",
+            ("2024-01-01 10:00:00+05", "2024-01-02 10:00:00+05"),
+            "2024-01-03 10:00:00 America/New_York",
+        ),
+        ("o.ref = '{}'", (_ID.format(1), _ID.format(2)), "550e8400e29b41d4a716446655440003"),
+        ("o.ref = '{}'", (_ID.format(1), _ID.format(2)), "{550e8400-e29b-41d4-a716-446655440003}"),
+    ],
+)
+async def test_a_moment_read_by_a_setting_or_unlike_on_engines_stays_in_the_text(
+    orders, ask, where, asked, odd
+):
+    sql = "SELECT o.id FROM sales.orders AS o WHERE " + where
+    for value in asked:
+        await ask(orders, sql.format(value))
+    plan = await ask(orders, sql.format(odd))
+    assert not plan.exec_params and odd in plan.sql
+
+
+@pytest.mark.parametrize("ask", [_sql, _built])
+@pytest.mark.parametrize(
+    "where",
+    [
+        "o.instant = '2024-01-0{} 10:00:00'",
+        "o.instant = DATE '2024-01-0{}'",
+        "o.instant = TIMESTAMP '2024-01-0{} 10:00:00+05'",
+        "o.placed = TIMESTAMP '2024-01-0{} 00:00:00'",
+        "o.region = DATE '2024-01-0{}'",
+        "o.region = '2024-01-0{}'::date",
+    ],
+)
+async def test_a_moment_no_engine_reads_alike_is_never_bound(orders, ask, where):
+    for value in (1, 2, 3):
+        plan = await ask(orders, "SELECT o.id FROM sales.orders AS o WHERE " + where.format(value))
+        assert not plan.exec_params, plan.sql
+    assert orders.calls["govern"] == 3
+
+
+def test_a_moment_of_a_column_another_source_type_holds_is_not_bound():
+    from provisa.compiler.result_shape import registered_type
+
+    of = statement_shape._operand_of
+    assert of(registered_type("date", None)) == statement_shape.Operand("date")
+    assert of(registered_type("timestamp", "timestamp(3) without time zone")) is not None
+    assert of(registered_type("timestamptz", "timestamp with time zone")) is not None
+    assert of(registered_type("uuid", "uuid")) is not None
+    # Oracle's DATE holds a time; a uuid as char(36) compares as text.
+    assert of(registered_type("timestamp", "date")) is None
+    assert of(registered_type("uuid", "char(36)")) is None
+    assert of(registered_type("date", "varchar")) is None
+
+
+@pytest.mark.parametrize("ask", [_sql, _built])
+@pytest.mark.parametrize("form", sorted(MOMENT_FORMS))
+async def test_every_moment_form_answers_as_its_text_does(orders, ask, form):
+    """On DuckDB in a session not on UTC: rows, or the refusal, of each value's own text."""
+    db = _duck()
+
+    async def answered(plan):
+        try:
+            made = await plan
+            ran = db.execute(made.sql, made.exec_params or [])
+            return sorted(map(str, ran.fetchall()))
+        except Exception as refused:  # noqa: BLE001 -- compared: a refusal is the text's own too
+            return type(refused).__name__
+
+    for values in ASKED_MOMENTS:
+        sql = MOMENT_FORMS[form].format(*values)
+        own = await answered(on_its_own_text(orders, ask, sql))
+        assert await answered(ask(orders, sql)) == own, values
