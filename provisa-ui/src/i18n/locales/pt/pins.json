@@ -1,0 +1,21 @@
+{
+  "pins": {
+    "pinThis": "Fixar em Meus fixados",
+    "pinned": "{{label}} fixado em Meus fixados",
+    "myPins": "Meus fixados",
+    "title": "Meus fixados",
+    "empty": "Nada fixado ainda. Fixe uma consulta, visão, métrica ou relatório com o botão de fixar.",
+    "kind": {
+      "query": "Consultas",
+      "view": "Visões",
+      "metric": "Métricas",
+      "report": "Relatórios"
+    },
+    "unavailable": "Indisponível",
+    "unavailableHint": "Você não pode mais abrir isto: foi removido ou está fora do seu acesso.",
+    "rename": "Renomear",
+    "remove": "Remover",
+    "renameTitle": "Renomear fixado",
+    "label": "Rótulo"
+  }
+}

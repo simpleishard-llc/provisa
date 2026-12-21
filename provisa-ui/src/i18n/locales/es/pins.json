@@ -1,0 +1,21 @@
+{
+  "pins": {
+    "pinThis": "Fijar en Mis fijados",
+    "pinned": "{{label}} fijado en Mis fijados",
+    "myPins": "Mis fijados",
+    "title": "Mis fijados",
+    "empty": "Aún no hay nada fijado. Fije una consulta, vista, métrica o informe con su botón de fijar.",
+    "kind": {
+      "query": "Consultas",
+      "view": "Vistas",
+      "metric": "Métricas",
+      "report": "Informes"
+    },
+    "unavailable": "No disponible",
+    "unavailableHint": "Ya no puede abrir esto: se eliminó o está fuera de su acceso.",
+    "rename": "Cambiar nombre",
+    "remove": "Quitar",
+    "renameTitle": "Cambiar nombre del fijado",
+    "label": "Etiqueta"
+  }
+}
