@@ -25,16 +25,23 @@ set -uo pipefail
 source ~/step.sh
 SRC=~/src
 
+product_of() {
+  # product_of SHA: the product of SHA in the clone of REF, and nothing of REF's own. A file REF
+  # adds under provisa/ or rust/ is removed: checked out over it, SHA's files would sit beside
+  # it, and a module that imports one of SHA's under a name it no longer has fails at import
+  # (bigquery_lists.quantified, 2026-12-21).
+  git rm -rq --ignore-unmatch provisa rust
+  git checkout -q "$1" -- provisa rust pyproject.toml uv.lock
+  git rev-parse "$1" > ~/out/product.sha
+}
+
 setup() {
   set -e
   git clone -q https://github.com/simpleishard-llc/provisa.git "$SRC"
   curl -fsSL https://sh.rustup.rs | sh -s -- -y -q --profile minimal
   . "$HOME/.cargo/env"
   cd "$SRC" && git checkout -q "$REF" && git rev-parse HEAD > ~/out/setup.sha
-  if [ -n "$PRODUCT_REF" ]; then
-    git checkout -q "$PRODUCT_REF" -- provisa rust pyproject.toml uv.lock
-    git rev-parse "$PRODUCT_REF" > ~/out/product.sha
-  fi
+  if [ -n "$PRODUCT_REF" ]; then product_of "$PRODUCT_REF"; fi
   uv sync --frozen --extra dev -q
   .venv/bin/python scripts/stage_duckdb_extensions.py
   mkdir -p ~/out/setup

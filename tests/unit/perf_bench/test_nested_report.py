@@ -317,3 +317,38 @@ def test_the_rounds_without_the_index_are_a_vm_of_their_own(tmp_path: Path) -> N
     assert all("--no-child-index" in s for s in without[1:])
     assert "--parts lean plans reader" in without[2]
     assert all("--parts lean --gate-draws 1" in s for s in without[4:])
+
+
+def _git(at: Path, *args: str) -> str:
+    asked = ["git", "-C", str(at), "-c", "user.name=t", "-c", "user.email=t@t", *args]
+    return subprocess.run(asked, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def test_the_product_of_another_commit_keeps_none_of_the_bench_commit_s_files(
+    tmp_path: Path,
+) -> None:
+    """``--product-ref``: the product's files are those of the product's commit alone. A module
+    the bench's commit added under provisa/ is gone, so nothing imports it (2026-12-21: the
+    518 product with main's bench failed at ``bigquery_lists.quantified``)."""
+    repo, home = tmp_path / "src", tmp_path / "home"
+    (repo / "provisa").mkdir(parents=True)
+    (repo / "rust").mkdir()
+    (home / "out").mkdir(parents=True)
+    _git(tmp_path, "init", "-q", str(repo))
+    for name in ("pyproject.toml", "uv.lock", "rust/lib.rs", "provisa/old.py"):
+        (repo / name).write_text("product\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "product")
+    product = _git(repo, "rev-parse", "HEAD")
+    (repo / "provisa" / "new.py").write_text("bench\n")
+    (repo / "provisa" / "old.py").write_text("bench\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "bench")
+    (home / "step.sh").write_text("step() { :; }; finish() { :; }\n")
+    job = BENCH / "timing-job.sh"
+    script = f'STAGES= ; source "{job}"; cd "{repo}"; product_of {product}'
+    env = os.environ | {"HOME": str(home), "REF": "abc"}
+    subprocess.run(["bash", "-c", script], check=True, env=env)
+    assert sorted(p.name for p in (repo / "provisa").iterdir()) == ["old.py"]
+    assert (repo / "provisa" / "old.py").read_text() == "product\n"
+    assert (home / "out" / "product.sha").read_text().strip() == product
