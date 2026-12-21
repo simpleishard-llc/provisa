@@ -757,20 +757,22 @@ def _t_mod(node: exp.Expr, dialect: str) -> exp.Expr | None:
 
 #: The MySQL family's guard of a divisor (MySQL, MariaDB, TiDB: the mysql dialect), whose % of a
 #: zero answers NULL where PostgreSQL raises 22012. None of them raises an error a statement names:
-#: where __b is zero the addition passes BIGINT UNSIGNED, and error 1690 echoes the expression it
-#: overflowed, PostgreSQL's error first in it (provisa.core.pg_error.from_engine reads it back).
-#: LEFT(__b, 0) is the empty text of a divisor, so TiDB, which folds a constant expression before it
-#: prints one, prints the message as written. Elsewhere the guard is a positive count, and __b.
+#: where __b is zero and __a is no NULL (mod is strict) the addition passes BIGINT UNSIGNED, and
+#: error 1690 echoes the expression it overflowed, PostgreSQL's error first in it
+#: (provisa.core.pg_error.from_engine reads it back). LEFT(__a, 0) and LEFT(__b, 0) are empty texts
+#: of the operands, so TiDB, which folds a constant expression before it prints one, prints the
+#: message as written where one operand is a column. Elsewhere the guard is a positive count, and
+#: __b; of a NULL operand, NULL.
 _MY_DIVISOR = (
-    "CASE WHEN LENGTH(CONCAT(__message, LEFT(__b, 0))) + 18446744073709551615 * (__b = 0) > 0 "
-    "THEN __b END"
+    "CASE WHEN LENGTH(CONCAT(__message, LEFT(__a, 0), LEFT(__b, 0))) "
+    "+ 18446744073709551615 * (__b = 0 AND NOT (__a IS NULL)) > 0 THEN __b END"
 )
 _MY_DIVISION_BY_ZERO = exp.Literal.string(f"{MARK} 22012: division by zero{END}")
 
 
 def _constant(node: exp.Expr) -> decimal.Decimal | None:
-    """The number a divisor the statement writes as a literal is (under casts, parentheses and
-    signs); None of any other divisor, a NULL's included."""
+    """The number an operand the statement writes as a literal is (under casts, parentheses and
+    signs); None of any other operand, a NULL's included."""
     value = node.unnest()
     negative = False
     while isinstance(value, (exp.Cast, exp.Neg, exp.Paren)):
@@ -786,9 +788,10 @@ def _constant(node: exp.Expr) -> decimal.Decimal | None:
 
 
 def _my_mod(node: exp.Expr, dialect: str) -> exp.Expr | None:
-    """mod (and %) on the MySQL family: PostgreSQL's 22012 of a zero divisor. A constant zero raises
-    it as the statement is read, as PostgreSQL's planner folds the constant call; a constant that
-    is no zero, and a NULL, keep the engine's own; any other divisor is guarded (_MY_DIVISOR)."""
+    """mod (and %) on the MySQL family: PostgreSQL's 22012 of a zero divisor. A call of two
+    constants raises it as the statement is read, as PostgreSQL's planner folds such a call; a NULL
+    operand (mod is strict) and a constant divisor that is no zero keep the engine's own; any other
+    call is guarded row by row (_MY_DIVISOR), so a statement that reads no row raises nothing."""
     if isinstance(node, exp.Mod):  # sqlglot's node of mod(a, b) and of a % b, which are one
         args = [node.this, node.expression]
     else:
@@ -797,14 +800,16 @@ def _my_mod(node: exp.Expr, dialect: str) -> exp.Expr | None:
             return None
         args = call[1]
     dividend, divisor = args
-    if isinstance(_bare(divisor), exp.Null):
+    if isinstance(_bare(dividend), exp.Null) or isinstance(_bare(divisor), exp.Null):
         return None
     number = _constant(divisor)
-    if number == 0:
-        raise PostgresError("22012", "division by zero")
-    if number is not None:
+    if number is not None and number != 0:
         return None
-    guarded = fill(_MY_DIVISOR, "mysql", message=_MY_DIVISION_BY_ZERO.copy(), b=divisor)
+    if number == 0 and _constant(dividend) is not None:
+        raise PostgresError("22012", "division by zero")
+    guarded = fill(
+        _MY_DIVISOR, "mysql", message=_MY_DIVISION_BY_ZERO.copy(), a=dividend.copy(), b=divisor
+    )
     return exp.Mod(this=dividend, expression=exp.Paren(this=guarded))
 
 

@@ -11,9 +11,10 @@
 """Integration: mod and % of a divisor that is zero raise PostgreSQL's 22012 on the MySQL family
 (REQ-2236, REQ-2171), where the engine's own % answers NULL. The statement is written for the engine
 (provisa.transpiler.polyfill.floats._my_mod) and run by the engine's own runtime
-(SqlAlchemyFederationRuntime) on a real MariaDB and TiDB; the error the engine raises is read back as
-pgwire reads it (provisa.core.pg_error.from_engine). Every other divisor answers PostgreSQL's
-remainder, and a remainder a CASE never reaches raises nothing."""
+(SqlAlchemyFederationRuntime) on a real MySQL, MariaDB and TiDB; the error the engine raises is read
+back as pgwire reads it (provisa.core.pg_error.from_engine). Every other divisor answers PostgreSQL's
+remainder; a NULL dividend answers NULL (mod is strict); a remainder no row or no CASE branch
+reaches raises nothing."""
 
 # Requirements: REQ-2236, REQ-2171
 
@@ -33,16 +34,22 @@ from provisa.transpiler.transpile import transpile
 pytestmark = [pytest.mark.integration]
 
 _TABLE = "provisa_mod_zero"
-#: Each row: its key, two integers and two numerics; the second row's divisors are zero.
+#: Each row: its key, two integers and two numerics; the second and sixth rows' divisors are zero,
+#: the sixth row's dividends NULL.
 _ROWS = [
     (1, 7, 2, Decimal("7.5"), Decimal("2.0")),
     (2, 7, 0, Decimal("7.5"), Decimal("0.0")),
     (3, -7, 2, Decimal("-7.5"), Decimal("2.0")),
     (4, 7, -2, Decimal("7.5"), Decimal("-2.0")),
     (5, 7, None, Decimal("7.5"), None),
+    (6, None, 0, None, Decimal("0.0")),
 ]
 
 _ENGINES: dict[str, tuple[Callable[[], str], list[Any]]] = {
+    "mysql": (
+        lambda: f"mysql+pymysql://root:provisa@localhost:{os.environ['MYSQL_PORT']}/provisa",
+        [pytest.mark.requires_mysql],
+    ),
     "mariadb": (
         lambda: f"mariadb+pymysql://root:provisa@localhost:{os.environ['MARIADB_PORT']}/provisa",
         [pytest.mark.requires_mariadb],
@@ -93,6 +100,8 @@ def _raised(engine: tuple[str, SqlAlchemyFederationRuntime], sql: str) -> tuple[
         f"SELECT mod(a, b) FROM {_TABLE} ORDER BY k",
         f"SELECT mod(d, e) FROM {_TABLE} ORDER BY k",
         f"SELECT mod(a, b) FROM {_TABLE} WHERE k = 2",
+        f"SELECT a % 0 FROM {_TABLE} WHERE k = 1",
+        f"SELECT pg_catalog.\"mod\"(d, '0'::numeric) FROM {_TABLE} WHERE k = 1",
     ],
 )
 def test_a_zero_divisor_raises_division_by_zero(engine, sql):
@@ -101,16 +110,19 @@ def test_a_zero_divisor_raises_division_by_zero(engine, sql):
 
 def test_every_other_divisor_answers_postgresqls_remainder(engine):
     integers = _rows(engine, f"SELECT mod(a, b) FROM {_TABLE} WHERE k <> 2 ORDER BY k")
-    assert [None if v is None else int(v) for v in integers] == [1, -1, 1, None]
+    assert [None if v is None else int(v) for v in integers] == [1, -1, 1, None, None]
     numerics = _rows(engine, f"SELECT d % e FROM {_TABLE} WHERE k <> 2 ORDER BY k")
     assert [None if v is None else Decimal(v) for v in numerics] == [
         Decimal("1.5"),
         Decimal("-1.5"),
         Decimal("1.5"),
         None,
+        None,
     ]
+    assert _rows(engine, f"SELECT a % 0 FROM {_TABLE} WHERE k = 6") == [None]
 
 
 def test_a_remainder_no_row_reaches_raises_nothing(engine):
     got = _rows(engine, f"SELECT CASE WHEN b = 0 THEN -1 ELSE a % b END FROM {_TABLE} ORDER BY k")
-    assert [None if v is None else int(v) for v in got] == [1, -1, -1, 1, None]
+    assert [None if v is None else int(v) for v in got] == [1, -1, -1, 1, None, -1]
+    assert _rows(engine, f"SELECT a % 0 FROM {_TABLE} WHERE false") == []

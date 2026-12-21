@@ -15,10 +15,11 @@ Conformance (functions) run 49286077762 measured each as a wrong answer, where i
 error: a3f3f29940 sent a statement with no values unformatted, so PyMySQL no longer read the % of
 ``a % b`` and of STR_TO_DATE's '%Y' as its markers ("not enough arguments for format string").
 
-- mod of a zero divisor: MySQL's % answers NULL, PostgreSQL raises 22012. A constant zero raises it
-  as the statement is read (PostgreSQL's planner folds the constant call and raises there too); any
-  other divisor is guarded by an addition past BIGINT UNSIGNED where it is zero, whose error 1690
-  echoes the expression it overflowed, PostgreSQL's error marked in it (pg_error.from_engine).
+- mod of a zero divisor: MySQL's % answers NULL, PostgreSQL raises 22012. A call of two constants
+  raises it as the statement is read (PostgreSQL's planner folds the constant call and raises there
+  too); a NULL operand answers NULL (mod is strict); any other call is guarded row by row by an
+  addition past BIGINT UNSIGNED where the divisor is zero, whose error 1690 echoes the expression it
+  overflowed, PostgreSQL's error marked in it (pg_error.from_engine).
 - to_date: STR_TO_DATE answers NULL of a template that leaves a field out (PostgreSQL's 1999-01-01
   of to_date('1999', 'YYYY')), NULL of a day the month has not (PostgreSQL's 22008), and MariaDB's
   is a text. Refused by name.
@@ -73,9 +74,18 @@ def test_the_operator_of_a_constant_zero_raises_division_by_zero(kind):
 
 
 @pytest.mark.parametrize("kind", _FAMILY)
-@pytest.mark.parametrize("b", ["'2'::bigint", "NULL::bigint", "-3"])
-def test_mod_of_another_constant_is_the_engines(kind, b):
-    written = _written(_MOD.format(a="7::bigint", b=b), kind)
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("7::bigint", "'2'::bigint"),
+        ("7::bigint", "NULL::bigint"),
+        ("7::bigint", "-3"),
+        ("NULL::integer", "'0'::integer"),
+        ("NULL", "0"),
+    ],
+)
+def test_mod_of_another_constant_is_the_engines(kind, a, b):
+    written = _written(_MOD.format(a=a, b=b), kind)
     tree = sqlglot.parse_one(written, read="mysql")
     assert not list(tree.find_all(exp.Case)), written
     assert len(list(tree.find_all(exp.Mod))) == 1, written
@@ -85,20 +95,37 @@ def test_mod_of_another_constant_is_the_engines(kind, b):
 #: overflowed, as the server prints it (Item::print, QT_NO_DATA_EXPANSION).
 _MYSQL_1690 = (
     "(1690, \"BIGINT UNSIGNED value is out of range in '(length(concat(_utf8mb4'{text}',"
-    "left(`provisa`.`t`.`b`,0))) + (18446744073709551615 * (`provisa`.`t`.`b` = 0)))'\")"
+    "left(`provisa`.`t`.`a`,0),left(`provisa`.`t`.`b`,0))) + (18446744073709551615 * "
+    "((`provisa`.`t`.`b` = 0) and (`provisa`.`t`.`a` is not null))))'\")"
 )
 
 
 @pytest.mark.parametrize("kind", _FAMILY)
-@pytest.mark.parametrize("statement", ["SELECT mod(a, b) AS v FROM t", "SELECT a % b AS v FROM t"])
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "SELECT mod(a, b) AS v FROM t",
+        "SELECT a % b AS v FROM t",
+        "SELECT a % 0 AS v FROM t",
+        "SELECT pg_catalog.\"mod\"(a, '0'::integer) AS v FROM t",
+    ],
+)
 def test_mod_of_a_column_is_guarded_where_the_divisor_is_zero(kind, statement):
+    """Row by row: a statement that reads no row raises nothing, as PostgreSQL's does. The
+    message is concatenated with a column's empty text, so no engine folds it to a number."""
     written = _written(statement, kind)
     tree = sqlglot.parse_one(written, read="mysql")
-    (mod,) = tree.find_all(exp.Mod)
+    (mod,) = [m for m in tree.find_all(exp.Mod) if isinstance(m.expression.unnest(), exp.Case)]
     assert mod.this.sql(dialect="mysql") == "a", written
-    guarded = mod.expression.unnest()
-    assert isinstance(guarded, exp.Case), written
     assert "18446744073709551615" in written, written
+    (message,) = [
+        concat
+        for concat in tree.find_all(exp.Concat, exp.Anonymous)
+        if any(
+            isinstance(e, exp.Literal) and "postgresql-error" in e.this for e in concat.expressions
+        )
+    ]
+    assert any(column.name == "a" for column in message.find_all(exp.Column)), written
     (text,) = [
         literal.this
         for literal in tree.find_all(exp.Literal)
