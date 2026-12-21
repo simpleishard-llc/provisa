@@ -187,11 +187,19 @@ def _region_of(plan: Any) -> str:
 def read_from(plan: Any) -> dict[str, Any]:
     """What ``plan``'s rows were read from: the region whose data they are, and each replica and
     each stored view with when the build it was read from completed (UTC, ISO 8601). Its audit row
-    and its response-cache entry both record it."""
+    and its response-cache entry both record it. A replica read from its last completed copy
+    because its refresh failed is marked past its freshness (REQ-860, amended 2026-12-14)."""
+    past = plan.replicas_past_freshness
     return {
         "region": _region_of(plan),
         "replicas": [
-            {"source": key[0], "schema": key[1], "table": key[2], "built_at": built_at.isoformat()}
+            {
+                "source": key[0],
+                "schema": key[1],
+                "table": key[2],
+                "built_at": built_at.isoformat(),
+                **({"past_freshness": True} if key in past else {}),
+            }
             for key, built_at in sorted(plan.replicas_read.items())
         ],
         "views": [

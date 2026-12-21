@@ -32,7 +32,8 @@ export const NO_TERM_FILTERS: TermListFilters = {
   relatedTo: false,
 };
 
-const STATUSES: readonly TermStatus[] = ["draft", "approved", "deprecated", "retired"];
+/** A term's statuses, in order. */
+export const TERM_STATUSES: readonly TermStatus[] = ["draft", "approved", "deprecated", "retired"];
 const GROUNDINGS: readonly TermGrounding[] = ["grounded", "grounded_pending", "not_grounded"];
 
 /** The URL parameter each filter is named by. */
@@ -49,7 +50,7 @@ export function linkedTermFilters(params: URLSearchParams): TermListFilters | nu
   if (!Object.values(TERM_FILTER_PARAMS).some((p) => params.has(p))) return null;
   const status = (params.get(TERM_FILTER_PARAMS.status) ?? "")
     .split(",")
-    .filter((s): s is TermStatus => (STATUSES as readonly string[]).includes(s));
+    .filter((s): s is TermStatus => (TERM_STATUSES as readonly string[]).includes(s));
   const grounding = params.get(TERM_FILTER_PARAMS.grounding);
   return {
     status,

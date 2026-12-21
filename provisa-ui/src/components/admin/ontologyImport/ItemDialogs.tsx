@@ -17,7 +17,6 @@ import { useTranslation } from "react-i18next";
 import { Alert, Button, SegmentedControl, TextInput, Textarea } from "@mantine/core";
 import { Select } from "../../Select";
 import { ModalLayout } from "../../modal/ModalLayout";
-import { Plus } from "lucide-react";
 import {
   ALIGNMENT_TYPES,
   addAlignment,
@@ -249,7 +248,6 @@ export function AddAlignmentDialog({
           onCancel={onClose}
           action={
             <Button
-              leftSection={<Plus size={14} />}
               onClick={() => void add()}
               loading={busy}
               disabled={target === null}

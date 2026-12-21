@@ -49,6 +49,11 @@ FLOWING_TAGS = ("pii",)
 #: The tags whose loss on a move must be confirmed: the restricting ones (pii, now).
 RESTRICTING_TAGS = ("pii",)
 
+#: The ``glossary_term_sources.catalog`` of a term a classification kind names (REQ-2147,
+#: provisa.profiler.kind_terms). Such a term may carry pii while it is still a Concept (REQ-2145,
+#: amended 2026-12-20, A CLASSIFICATION KIND'S TERM MAY CARRY PII).
+KIND_TERM_CATALOG = "classification"
+
 
 def governs(glossary_terms: Any) -> Any:
     """The terms whose tags their columns carry: defined, and not retired."""
@@ -157,11 +162,12 @@ class TermTagRefused(ValueError):
 async def refuse_term_tag(conn: "Connection", term_id: int, tag_id: str) -> None:
     """Raise :class:`TermTagRefused` unless term ``term_id`` may take tag ``tag_id``. A tag that
     flows to the term's columns (pii) goes only on a term that is defined and in service, and a
-    Property. Any other tag goes on any term that is there: whether it applies to terms at all is
-    the tag's applies_to, which the assignment checks (REQ-2145, TERMS TAKE ANY TAG)."""
+    Property -- or the term a classification kind names, a Concept until a column is linked
+    (amended 2026-12-20). Any other tag goes on any term that is there: whether it applies to terms
+    at all is the tag's applies_to, which the assignment checks (REQ-2145, TERMS TAKE ANY TAG)."""
     from provisa.core.models import base_tag_id
     from provisa.core.repositories import glossary as glossary_repo
-    from provisa.core.schema_org import glossary_terms
+    from provisa.core.schema_org import glossary_term_sources, glossary_terms
 
     row = (
         await conn.execute_core(
@@ -177,6 +183,18 @@ async def refuse_term_tag(conn: "Connection", term_id: int, tag_id: str) -> None
     if row.retired or not (row.definition or "").strip():
         raise TermTagRefused("tag.term_not_live", f"Define '{row.name}' to mark it", term=row.name)
     role = await glossary_repo.term_role(conn, term_id)
+    if (
+        role == "concept"
+        and (
+            await conn.execute_core(
+                select(glossary_term_sources.c.term_id).where(
+                    glossary_term_sources.c.term_id == term_id,
+                    glossary_term_sources.c.catalog == KIND_TERM_CATALOG,
+                )
+            )
+        ).first()
+    ):
+        return  # a classification kind's term: its pii reaches each column once one is linked
     if role != "property":
         raise TermTagRefused(
             "tag.term_not_property",

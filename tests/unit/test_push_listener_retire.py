@@ -30,6 +30,9 @@ import pytest
 
 from provisa.subscriptions.base import ChangeEvent
 
+# Autouse: the wiring reads each source's connection version beside its rows (REQ-1895).
+from tests.unit.test_push_wiring_orchestration import wiring_reads  # noqa: F401, E402
+
 _NODE = "kafka_src/s.orders"
 
 

@@ -284,7 +284,7 @@ async def test_a_changed_registration_restarts_the_server_and_provisions_the_sou
 
     monkeypatch.setattr(schema_common, "restart_source_server", restart)
     engine = SimpleNamespace(
-        register_source=lambda source, password, catalog_name: provisioned.append(
+        register_source=lambda source, password, catalog_name, made_at: provisioned.append(
             (source.id, catalog_name)
         )
     )
@@ -295,6 +295,7 @@ async def test_a_changed_registration_restarts_the_server_and_provisions_the_sou
         runtime_sources={},  # the build's sources rows (AppState.runtime_sources): no files source
         federation_engine=engine,
         source_catalogs={"snow-ops": "snow_ops"},
+        _active_runtime=lambda: SimpleNamespace(sources_at=1),
     )
     await app_rebuild.serve_registered_tables(state)
     await app_rebuild.serve_registered_tables(state)  # unchanged: left running

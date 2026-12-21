@@ -903,6 +903,13 @@ async def _execute_one_field(  # REQ-027, REQ-028, REQ-029, REQ-137, REQ-140, RE
     route = cast(Route, plan.route)
     hit = plan.cache_hit[1] if route == Route.CACHE and plan.cache_hit else None
     note_request_route(route.name.lower())  # REQ-074: the route this field is answered by
+    if not compiled.is_aggregate:
+        from provisa.compiler.sql_types import answer_names
+        from provisa.executor.redirect import name_deliveries
+
+        # REQ-1224 (amended 2026-12-14): a result saved to a file names its columns as the
+        # field's answer does, by their fields.
+        name_deliveries(plan, answer_names(compiled.columns))
     result = await _executed(plan, state, root_field)
     if result.redirect is not None:
         return root_field, None, result.redirect, hit

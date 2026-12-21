@@ -171,7 +171,7 @@ def test_trino_registers_no_catalog_for_a_floored_source(settings):
     conn = _TrinoConn()
     state = SimpleNamespace(engine_conn=conn, engine_conn_kwargs=None)
 
-    engine.backend.register_source(state, source, "secret", catalog_name="src")
+    engine.backend.register_source(state, source, "secret", catalog_name="src", made_at=1)
 
     assert conn.statements == ["DROP CATALOG IF EXISTS src"]
     assert not any(_SOURCE_HOST in sql for sql in conn.statements)
@@ -187,7 +187,9 @@ def test_trino_registers_the_catalog_of_a_source_it_reads_live(monkeypatch):
     conn = _TrinoConn()
     state = SimpleNamespace(engine_conn=conn, engine_conn_kwargs=None)
 
-    engine.backend.register_source(state, _postgres_source(), "secret", catalog_name="src")
+    engine.backend.register_source(
+        state, _postgres_source(), "secret", catalog_name="src", made_at=1
+    )
 
     created = [sql for sql in conn.statements if sql.startswith("CREATE CATALOG src ")]
     assert len(created) == 1 and _SOURCE_HOST in created[0]

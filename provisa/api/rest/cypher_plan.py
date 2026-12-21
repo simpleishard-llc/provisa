@@ -172,6 +172,9 @@ class CypherTranslation:
     param_names: tuple[str, ...]
     # RETURN alias -> graph kind, read by row assembly. Shared: never mutated.
     graph_vars: dict[str, Any]
+    # REQ-2426: the relationships the statement names that were left out for its reader
+    # (gql.left_out), server-side only.
+    left_out: tuple[Any, ...]
 
     def bind(self, params: dict[str, Any]) -> list[Any]:
         """This request's values in binding order; an unsupplied parameter is refused."""
@@ -222,7 +225,13 @@ class _ShapedTranslation(CypherTranslation):
     @classmethod
     def of(cls, shape: CypherTranslation, lifted: Lifted) -> "_ShapedTranslation":
         return cls(
-            shape.semantic, shape.ordered_params, shape.param_names, shape.graph_vars, shape, lifted
+            shape.semantic,
+            shape.ordered_params,
+            shape.param_names,
+            shape.graph_vars,
+            shape.left_out,
+            shape,
+            lifted,
         )
 
     @property

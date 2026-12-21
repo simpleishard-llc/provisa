@@ -1362,6 +1362,10 @@ class Stack:
     def __exit__(self, *exc: Any) -> None:
         self.close()
 
+    #: Provisa's uvicorn worker processes. One (the default) runs no supervisor; the direct-path
+    #: load sweep runs one a CPU of Provisa's cores, as its load-test deployment does (REQ-1900).
+    workers = 1
+
     #: The services each placed on cores of their own, read back by ``facts``.
     PLACED: tuple[str, ...] = (*tq.SOURCES, "engine-pg", "trino", "zaychik")
 
@@ -1484,8 +1488,17 @@ class Stack:
             f"{PROJECT}-{engine}", _bytes(self.args.provisa_mem), cs.cpuset_text(self.plan.provisa)
         )
         server.launch_prefix = cl.join_cgroup(cgroup)
+        if self.workers > 1:
+            supervisor = self.out / f"provisa-{engine}-supervisor.sock"
+            # uvicorn fails to bind its supervisor over a socket file a last start left behind
+            supervisor.unlink(missing_ok=True)
+            server._extra_env.update(  # noqa: SLF001
+                server_worker_env(self.workers, server.http_port, supervisor)
+            )
         began = time.perf_counter()
         server.start(timeout=900)
+        if self.workers > 1:
+            cs.wait_workers(server.base_url, self.workers)
         self.server_cgroups[engine] = cgroup
         self.servers[engine] = server
         return time.perf_counter() - began
@@ -1740,6 +1753,22 @@ class Stack:
                 ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
             ).stdout.strip(),
         }
+
+
+def server_worker_env(workers: int, http_port: int, supervisor: Path) -> dict[str, str]:
+    """The environment of a Provisa server of ``workers`` uvicorn worker processes, as
+    ``competitor_stack.py`` starts one (REQ-1900): each worker on its own SO_REUSEPORT socket on
+    the HTTP port (and on the pgwire port), the supervisor on a unix socket nobody dials, and a new
+    launch id so the start applies the config."""
+    import uuid
+
+    return {
+        "UVICORN_WORKERS": str(workers),
+        "UVICORN_UDS": str(supervisor),
+        "PROVISA_WORKERS": str(workers),
+        "PROVISA_HTTP_LISTEN": f"127.0.0.1:{http_port}",
+        "PROVISA_LAUNCH_ID": str(uuid.uuid4()),
+    }
 
 
 def engine_env(engine: str, ports: Mapping[str, int]) -> dict[str, str]:

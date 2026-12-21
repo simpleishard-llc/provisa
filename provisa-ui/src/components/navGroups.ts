@@ -339,8 +339,9 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    // REQ-2259: the context layer -- documents, ontology, glossary, metrics, tags, classification --
-    // in one group, in this order. Context Health holds the steward summary and the health
+    // REQ-2259: the context layer in one group. REQ-1559 (amended 2026-12-19, CONTEXT RAIL GROUPS):
+    // four runs -- Context Health; Glossary, Ontology, Metrics, Entities; Tags, Classification;
+    // Documents, Search, Context Sync. Context Health holds the steward summary and the health
     // cards. Metrics, Tags and Classification are read-only views; editing stays in Data and
     // Admin.
     id: "context",
@@ -356,6 +357,7 @@ export const NAV_GROUPS: NavGroup[] = [
       },
       {
         to: "/context/glossary",
+        divider: true, // REQ-1559: Glossary, Ontology, Metrics and Entities below Context Health.
         labelKey: "navBar.itemGlossary",
         shortLabelKey: "navBar.shortGlossary",
         icon: BookA,
@@ -375,8 +377,16 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Gauge,
         capability: "glossary_read",
       },
+      // REQ-2281: the entities built from tags, a shared map of which records are the same thing.
+      {
+        to: "/context/entities",
+        labelKey: "navBar.itemEntities",
+        icon: Fingerprint,
+        capability: "glossary_read",
+      },
       {
         to: "/context/tags",
+        divider: true, // REQ-1559: Tags and Classification.
         labelKey: "navBar.itemTags",
         icon: TagIcon,
         capability: "glossary_read",
@@ -388,6 +398,14 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: ScanSearch,
         capability: "glossary_read",
       },
+      // REQ-2185: the reference library; everyone browses what they may read.
+      {
+        to: "/context/documents",
+        divider: true, // REQ-1559: Documents, Search and Context Sync.
+        labelKey: "navBar.itemDocuments",
+        icon: Library,
+        capability: "glossary_read",
+      },
       // REQ-2282: one question of every text the reader may read, for whoever may call
       // provisa.search_text: a command of the meta domain, which catalog_read reaches.
       {
@@ -395,20 +413,6 @@ export const NAV_GROUPS: NavGroup[] = [
         labelKey: "navBar.itemSearch",
         icon: Search,
         capability: "catalog_read",
-      },
-      // REQ-2281: the entities built from tags, a shared map of which records are the same thing.
-      {
-        to: "/context/entities",
-        labelKey: "navBar.itemEntities",
-        icon: Fingerprint,
-        capability: "glossary_read",
-      },
-      // REQ-2185: the reference library; everyone browses what they may read.
-      {
-        to: "/context/documents",
-        labelKey: "navBar.itemDocuments",
-        icon: Library,
-        capability: "glossary_read",
       },
       // REQ-2247: every outside system kept in step with Provisa, moved out of Admin with its
       // rights unchanged.
@@ -471,6 +475,7 @@ export const NAV_GROUPS: NavGroup[] = [
         // REQ-1327: the org's cache settings and the operations on its materialized views, each
         // tab to the right that holds it. The deployment's stores are on the Platform page.
         to: "/admin/cache",
+        divider: true, // REQ-1559: engines and runtime, below the organization.
         labelKey: "navBar.itemCache",
         icon: DatabaseZap,
         capability: "org_settings",
@@ -509,8 +514,16 @@ export const NAV_GROUPS: NavGroup[] = [
         capability: "org_settings",
         commercial: true,
       },
+      // REQ-1559 (ADMIN RAIL GROUPS): with the engines and runtime. REQ-2225: the cluster a Spark source connects to when it names no cluster.
+      {
+        to: "/admin/spark-cluster",
+        labelKey: "navBar.itemSparkCluster",
+        icon: Zap,
+        capability: "org_settings",
+      },
       {
         to: "/admin/security",
+        divider: true, // REQ-1559: security.
         labelKey: "navBar.itemSecurity",
         shortLabelKey: "navBar.shortSecurity",
         icon: Shield,
@@ -545,6 +558,7 @@ export const NAV_GROUPS: NavGroup[] = [
       // too, and each half of the page shows only to a holder of its own right.
       {
         to: "/admin/email",
+        divider: true, // REQ-1559: platform and deployment.
         labelKey: "navBar.itemEmail",
         icon: Mail,
         capability: "org_settings",
@@ -611,17 +625,11 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Container,
         capability: "org_settings",
       },
-      // REQ-2225: the cluster a Spark source connects to when it names no cluster.
-      {
-        to: "/admin/spark-cluster",
-        labelKey: "navBar.itemSparkCluster",
-        icon: Zap,
-        capability: "org_settings",
-      },
       // REQ-1483, REQ-1327: an import writes objects of several layers; any one of their rights
       // opens the page, and applying checks each declared object's own right.
       {
         to: "/admin/import",
+        divider: true, // REQ-1559: model setup.
         labelKey: "navBar.itemImport",
         icon: FileInput,
         capability: "table_registration",
@@ -647,6 +655,7 @@ export const NAV_GROUPS: NavGroup[] = [
       },
       {
         to: "/admin/reports",
+        divider: true, // REQ-1559: monitoring.
         labelKey: "navBar.itemReports",
         icon: FileBarChart,
         capability: "observability",

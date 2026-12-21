@@ -33,7 +33,7 @@ import logging
 import math
 import threading
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -76,12 +76,18 @@ _mem_fresh_lock = threading.Lock()
 #: table) -> digest. A table made for another shape is dropped and made again.
 _shapes: dict[tuple[str, str, str], str] = {}
 
+#: The fill tables this process made, by the org and environment it made them for: what
+#: :func:`drop_moved_fills` drops once their source's version is one no model holds (REQ-1895).
+_made: dict[tuple[str, str], dict[tuple[str, str, str], "FillTable"]] = {}
 
-@on_forget(size=lambda: len(_shapes) + len(_mem_fresh))
+
+@on_forget(size=lambda: len(_shapes) + len(_mem_fresh) + len(_made))
 def _forget_fills(org_id: str) -> None:
     """A deleted org's cache store schemas: their freshness and the shapes they were made as."""
     for key in [k for k in _shapes if schema_of_org(org_id, k[1])]:
         _shapes.pop(key, None)
+    for key in [k for k in _made if k[0] == org_id]:
+        _made.pop(key, None)
     for key in [k for k in _mem_fresh if schema_of_org(org_id, k[0])]:
         _mem_fresh.pop(key, None)
 
@@ -99,11 +105,14 @@ class _Column:
 
 @dataclass(frozen=True)
 class FillTable:
-    """Where one API table's fills are kept, and with which columns."""
+    """Where one API table's fills are kept, and with which columns: those of ``source_id``'s
+    connection at ``version`` (:func:`source_version`)."""
 
     loc: CacheLocation
     name: str
     columns: tuple[_Column, ...]  # the endpoint's response columns, then the two of the fill
+    source_id: str
+    version: int
 
     @property
     def data_columns(self) -> list[str]:
@@ -189,6 +198,8 @@ def fill_table(state: Any, endpoint: ApiEndpoint, api_source: Any) -> FillTable:
             endpoint.source_id, f"fills_{version}" if version else "fills", endpoint.table_name
         ),
         columns=tuple(columns),
+        source_id=endpoint.source_id,
+        version=version,
     )
 
 
@@ -349,6 +360,70 @@ def _ensure(conn: Any, table: FillTable) -> None:
             conn.fetchall()
         engine_cache.create_and_insert(conn, table.loc, table.name, [], list(table.columns))
         _shapes[key] = table.shape
+        _made.setdefault(_bound(), {})[key] = table
+
+
+def _bound() -> tuple[str, str]:
+    """The org and environment the work under way is for."""
+    from provisa.core.request_context import active_env, require_current_org
+
+    return require_current_org(), active_env()
+
+
+async def drop_fills_moved_from(state: Any) -> list[str]:
+    """:func:`drop_moved_fills` for the runtime of the bound org and environment, at the versions
+    of its sources it holds now, once every other worker holds them too
+    (``SourceWatch.until_known``): this worker raises them before the others have; off the event
+    loop. Nothing for a state that routes nothing (``org_runtime.sources_of``): it keeps no
+    versions."""
+    import asyncio
+
+    from provisa.api.org_runtime import sources_of
+
+    read = sources_of(state)
+    if read is None:
+        return []
+    watch = read.runtime.sources_watch
+    assert watch is not None, "watched before the sources of its model were read"
+    versions = dict(read.runtime.source_versions_now)
+    await watch.until_known(max(versions.values(), default=0))
+    return await asyncio.to_thread(drop_moved_fills, state.federation_engine, versions)
+
+
+def drop_moved_fills(engine: Any, versions: Mapping[str, int]) -> list[str]:
+    """Drop each fill table this process made for the bound org and environment whose source's
+    connection is at a newer version in ``versions`` (``OrgRuntime.source_versions_now``) than the
+    table was made for (REQ-1895): every read of a model that holds its version is refused by now,
+    on every worker (``SourceWatch.until_known``), so no model reads it again. A source with no
+    entry in ``versions`` has never changed. Returns the names dropped."""
+    made = _made.get(_bound(), {})
+    dropped: list[str] = []
+
+    def _moved() -> list[tuple[tuple[str, str, str], FillTable]]:
+        return [
+            (key, table)
+            for key, table in list(made.items())
+            if table.source_id in versions and table.version < versions[table.source_id]
+        ]
+
+    if not _moved():
+        return dropped  # no connection is taken for a build that moved nothing
+    # The connection first, then the lock, as ``store`` takes them (``_ensure``).
+    with engine.isolated_sync() as conn, _shapes_lock:
+        moved = _moved()
+        for key, table in moved:
+            conn.execute(f"DROP TABLE IF EXISTS {_ref(conn, table)}")
+            conn.fetchall()
+            made.pop(key)
+            _shapes.pop(key, None)
+            dropped.append(table.name)
+    with _mem_fresh_lock:
+        gone = {(t.loc.schema, t.name) for _, t in moved}
+        for fresh in [k for k in _mem_fresh if k[:2] in gone]:
+            del _mem_fresh[fresh]
+    for name in dropped:
+        log.info("[API FILLS] %s dropped: its source was pointed elsewhere", name)
+    return dropped
 
 
 def store(

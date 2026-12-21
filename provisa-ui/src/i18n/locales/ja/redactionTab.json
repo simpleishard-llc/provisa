@@ -18,7 +18,7 @@
     "kindReference": "参照",
     "patternPlaceholder": "正規表現（例：\\bEMP-\\d{6}\\b）",
     "referencePlaceholder": "${secret:NAME} または ${env:NAME}",
-    "add": "ルールを追加",
+    "add": "ルール",
     "remove": "ルールを削除",
     "saved": "保存しました。ルールは今から適用されます。"
   }

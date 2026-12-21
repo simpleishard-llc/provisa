@@ -26,6 +26,7 @@ import {
   TextInput,
   Textarea,
 } from "@mantine/core";
+import { DetailTabList } from "../components/detail/DetailTabList";
 import { FilterInput } from "../components/admin/FilterInput";
 import { MultiSelect } from "../components/MultiSelect";
 import { useCapability } from "../hooks/useCapability";
@@ -550,7 +551,7 @@ export function SecurityRolesPage() {
             onChange={(v) => v && detail.setTab(v)}
             keepMounted={false}
           >
-            <Tabs.List mb="sm" aria-label={t("roleRights.tabs")}>
+            <DetailTabList mb="sm" aria-label={t("roleRights.tabs")}>
               <Tabs.Tab value="details" data-testid={`role-tab-details-${r.id}`}>
                 {t("roleRights.tab_details")}
               </Tabs.Tab>
@@ -560,7 +561,7 @@ export function SecurityRolesPage() {
               <Tabs.Tab value="data" data-testid={`role-tab-data-${r.id}`}>
                 {t("roleRights.tab_data")}
               </Tabs.Tab>
-            </Tabs.List>
+            </DetailTabList>
             <Tabs.Panel value="details">
               <RoleRead role={r} />
             </Tabs.Panel>

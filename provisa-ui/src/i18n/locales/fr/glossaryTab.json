@@ -190,6 +190,8 @@
     "groundingValue_grounded": "Ancré",
     "groundingValue_grounded_pending": "Ancré · via un brouillon",
     "groundingValue_not_grounded": "Non ancré",
+    "groundingThroughMetrics_one": "Par la métrique {{metrics}}",
+    "groundingThroughMetrics_other": "Par les métriques {{metrics}}",
     "pendingOn": "Approuver {{terms}} l'ancre.",
     "filterStatus": "Statut",
     "filterStatusHint": "Afficher uniquement ces statuts",
@@ -308,6 +310,7 @@
     "groundingReachColumns_many": "Ancré : atteint les données dans {{count}} de colonnes",
     "groundingReachTables_many": "Ancré : atteint les données dans {{count}} de tables",
     "piiOnTip_many": "PII : activé. Marque {{count}} de colonnes. Désactivez pour retirer la marque du terme.",
-    "definedTitle": "Défini dans"
+    "definedTitle": "Défini dans",
+    "measuredByLabel": "Mesuré par"
   }
 }

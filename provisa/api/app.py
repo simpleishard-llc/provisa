@@ -1887,6 +1887,13 @@ async def _load_and_build(
     _apply_server_and_engine_config(
         raw_config, connect_engine=not engine_deferred, provision_engine=apply
     )
+    # REQ-918 (amended 2026-12-20): a process without the deployment's encryption key refuses here,
+    # at start, not at its first secret. After the server config: the encryption provider it
+    # configures decides whether secrets are written under the host-held key at all.
+    from provisa.core.secrets_store import require_the_deployments_key_at_start
+
+    assert state.admin_db is not None  # bound by _init_control_planes
+    await require_the_deployments_key_at_start(state.admin_db)
 
     _mark("engine-connect")
 
@@ -2056,6 +2063,12 @@ async def _load_and_build(
         from provisa.core.org_settings import own_domain_policy
 
         domain_policy.configure(*own_domain_policy(state._default_runtime().settings_overrides))
+        if apply:
+            # REQ-2147 (amended 2026-12-20): every classification kind of the org has its term,
+            # once the model is seeded (a demo's was just rebuilt from its file).
+            from provisa.profiler import kind_terms
+
+            await kind_terms.seed(conn)
 
         # A stored source's password is a ${secret:NAME} reference the org's vault resolves. From
         # here on every reader of a model section (views, hot tables, the schema build) reads the
@@ -2087,6 +2100,7 @@ async def _load_and_build(
                         update={"sources": [s for s in config.sources if s.id not in _kept]}
                     ),
                     state.federation_engine,
+                    made_at=_pools_made_at,
                 )
 
     _mark("load_config")
@@ -3292,6 +3306,11 @@ async def _build_org_runtime(
                         await _reload(rt)
                         # The rebuild's apply set the configuration's mode: the org's own again.
                         domain_policy.configure(*own_domain_policy(rt.settings_overrides))
+                    # REQ-2147 (amended 2026-12-20): every classification kind of the org has its
+                    # term, once the model is read (a demo's was just rebuilt from its file).
+                    from provisa.profiler import kind_terms
+
+                    await kind_terms.seed(conn)
                     from provisa.core import config_stamp
 
                     # REQ-1914: the stamp before the sources its connections are made from.
@@ -3328,6 +3347,7 @@ async def _build_org_runtime(
                             ),
                             state.federation_engine,
                             catalog_names=rt.source_catalogs,
+                            made_at=pools_made_at,
                         )
                 # REQ-1448: this build IS the repair a wake performs — a source whose catalog did not
                 # come back leaves the org dispatching at a coordinator that has never heard of it, and
@@ -3987,9 +4007,8 @@ async def _rebuild_schemas_impl(
     # REQ-1914: the masking rules are NOT cleared here. Requests run on their own threads while
     # this build reads the control plane, and one that found the rules empty would be answered
     # unmasked; _load_masking_rules builds the new set aside and publishes it in one assignment.
-    # Invalidate this org's MCP catalog search index (REQ-1008) — its catalog is changing, so the
-    # HNSW index is stale; its next search_catalog rebuilds it from the new catalog.
-    state.mcp_catalog_index = None
+    # REQ-1008: the model this builds holds no catalog search index (GovernedModel.to_build_on):
+    # its first search_catalog builds one from its own catalog.
 
     # REQ-1685: a graphql_remote source registered since boot (an applied import, the Sources
     # page) must be known to the landing loader before its tables are queryable. REQ-1914: each
@@ -4934,6 +4953,11 @@ async def _rewire_lifecycle() -> None:
     # A step that fails is the pass's failure (J743): inline at boot it fails the boot build;
     # detached, it is recorded on the pass and logged with the phase (build_after_answer).
     await wire_push_listeners(state=state, log=logging.getLogger(__name__))
+    # REQ-1895: the fill tables of a source's connection no model holds any more go. After the
+    # build that put its model in force: every worker refuses that connection by then.
+    from provisa.api_source.fill_cache import drop_fills_moved_from
+
+    await drop_fills_moved_from(state)
     await _init_ingest_engines()
     # REQ-1770: a table on a poll-only adapter-fetch source (rss is the current example) only got
     # its poll job (re)registered by wire_event_loop, which register_runtime calls but this

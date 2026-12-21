@@ -86,7 +86,7 @@ async def test_an_update_provisions_the_source_on_the_bound_engine_again(
         engine.reconcile_landed_tables = AsyncMock()
         engine.engine.unreachable_reason.return_value = None  # the engine reads the source
         monkeypatch.setattr(state, "federation_engine", engine, raising=False)
-        register, rebuild = MagicMock(), AsyncMock()
+        register, rebuild = MagicMock(return_value=None), AsyncMock()
         with (
             p,
             patch("provisa.api.admin.capabilities.require_capability", return_value=None),
@@ -101,3 +101,76 @@ async def test_an_update_provisions_the_source_on_the_bound_engine_again(
         assert register.call_args.args[1].id == "s"
         rebuild.assert_awaited()
         engine.reconcile_landed_tables.assert_awaited_once()
+
+
+async def test_an_update_the_engine_cannot_attach_is_saved_and_told(control_plane, monkeypatch):
+    """REQ-1914: the person saving is told, and the source says why, never only the log. The save
+    stands: every worker makes the catalog again from it at its next build."""
+    from provisa.api.app import state
+
+    async with _db(control_plane, source_signal="ttl", source_ttl=60) as db:
+        m, p = _mutation(db)
+        m = cast(Any, m)
+
+        @contextlib.asynccontextmanager
+        async def _no_vault():
+            yield
+
+        engine: Any = MagicMock()
+        engine.reconcile_landed_tables = AsyncMock()
+        engine.engine.unreachable_reason.return_value = None  # the engine reads the source
+        engine.register_source.side_effect = RuntimeError("the coordinator refused the catalog")
+        monkeypatch.setattr(state, "federation_engine", engine, raising=False)
+        with (
+            p,
+            patch("provisa.api.admin.capabilities.require_capability", return_value=None),
+            patch("provisa.core.secrets_store.bound_to_request_org", _no_vault),
+            patch("provisa.api.admin.schema_mutation._rebuild_schemas", AsyncMock()),
+        ):
+            source = _source_input(change_signal="ttl", cache_ttl=60)
+            source.host = "elsewhere"
+            result = await m.update_source(MagicMock(), source)
+        assert (result.success, result.code) == (False, "schema.source_unreachable")
+        assert "was saved, but the engine could not attach it" in result.message
+        assert result.params["missing"] == "the coordinator refused the catalog"
+        assert [row[1] for row in await _stored(db)] == ["elsewhere"]
+        unattached = state._active_runtime().attach_failures
+        assert unattached.pop("s") == "the coordinator refused the catalog"
+
+
+async def test_a_new_source_the_engine_cannot_attach_is_saved_and_told(control_plane, monkeypatch):
+    """REQ-1914: as for a change, so for a new source: saved, and the person saving told."""
+    from provisa.api.app import state
+
+    async with _db(control_plane, source_signal="ttl", source_ttl=60) as db:
+        m, p = _mutation(db)
+        m = cast(Any, m)
+
+        @contextlib.asynccontextmanager
+        async def _no_vault():
+            yield
+
+        engine: Any = MagicMock()
+        engine.engine.unreachable_reason.return_value = None  # the engine reads the source
+        engine.register_source.side_effect = RuntimeError("the coordinator refused the catalog")
+        monkeypatch.setattr(state, "federation_engine", engine, raising=False)
+        with (
+            p,
+            patch("provisa.api.admin.capabilities.require_capability", return_value=None),
+            patch("provisa.core.secrets_store.bound_to_request_org", _no_vault),
+            patch("provisa.api.admin.capabilities.require_reach_of_added_domains"),
+            patch("provisa.api.admin.schema_mutation._add_source_pool", AsyncMock()),
+            patch(
+                "provisa.api.admin.schema_mutation._refuse_over_source_limit",
+                new=AsyncMock(return_value=None),
+            ),
+            patch("provisa.api.admin.schema_mutation._rebuild_schemas", AsyncMock()),
+        ):
+            source = _source_input(change_signal="ttl", cache_ttl=60)
+            source.id = "t"
+            result = await m.create_source(MagicMock(), source)
+        assert (result.success, result.code) == (False, "schema.source_unreachable"), result
+        assert "was saved, but the engine could not attach it" in result.message
+        assert "t" in [row[0] for row in await _stored(db)]
+        unattached = state._active_runtime().attach_failures
+        assert unattached.pop("t") == "the coordinator refused the catalog"

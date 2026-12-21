@@ -72,22 +72,23 @@ export function PanelRowActions({ itemKey, actions, testId, children }: PanelRow
             )}
           </Group>
         </fieldset>
-        {asking?.confirm && (
-          <ConfirmDialog
-            opened
-            title={asking.confirm.title}
-            consequence={asking.confirm.consequence}
-            confirmLabel={asking.confirm.confirmLabel}
-            destructive={asking.danger === true}
-            testId={idOf(asking)}
-            onCancel={() => setAsking(null)}
-            onConfirm={async () => {
-              await asking.onSelect();
-              setAsking(null);
-            }}
-          />
-        )}
       </PanelActions>
+      {/* A dialog, not an action of the head: it stays out of the head's row and its (...) menu. */}
+      {asking?.confirm && (
+        <ConfirmDialog
+          opened
+          title={asking.confirm.title}
+          consequence={asking.confirm.consequence}
+          confirmLabel={asking.confirm.confirmLabel}
+          destructive={asking.danger === true}
+          testId={idOf(asking)}
+          onCancel={() => setAsking(null)}
+          onConfirm={async () => {
+            await asking.onSelect();
+            setAsking(null);
+          }}
+        />
+      )}
       <PanelBody>{children}</PanelBody>
     </>
   );

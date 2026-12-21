@@ -743,6 +743,18 @@ def _published_value_terms(
     return valued
 
 
+def _published_metric_terms(glossary: dict, exported: list[Table]) -> set[int]:  # REQ-1387
+    """The terms a metric grounds through a published table (REQ-1387, amended 2026-12-19, A
+    METRIC GROUNDS ITS TERM): a metric's table grounds its term in the export only when it
+    publishes, the same narrowing a class term's tables get."""
+    published = {(t.source_id, t.schema_name, t.table_name) for t in exported}
+    return {
+        ref["term_id"]
+        for ref in glossary.get("metric_refs", [])
+        if (ref["source_id"], ref["schema_name"], ref["table_name"]) in published
+    }
+
+
 def _roles(glossary: dict) -> dict[int, str]:  # REQ-2141
     """Each term's ontology role: class, property or concept. It follows the control plane's
     grounding, not what an export narrows to -- a Class whose tables are all withheld is still a
@@ -781,6 +793,7 @@ def _glossary_assets(
     refs_by_term, tables_by_term = _published_bindings(glossary, exported, published_columns)
     classes = set(tables_by_term)
     valued = _published_value_terms(glossary, exported, published_columns)  # REQ-2385
+    measured = _published_metric_terms(glossary, exported)  # REQ-1387 (amended 2026-12-19)
     roles = _roles(glossary)
     domains_by_term: dict[int, list[str]] = {}
     for row in glossary.get("domains", []):
@@ -791,7 +804,7 @@ def _glossary_assets(
     grounding = term_grounding(
         glossary.get("terms", []),
         [(e["from_term_id"], e["to_term_id"], e["rel_type"]) for e in glossary.get("edges", [])],
-        set(refs_by_term) | classes | valued,
+        set(refs_by_term) | classes | valued | measured,
     )
     published_roots = set(refs_by_term) | classes
     terms = []
@@ -848,7 +861,8 @@ def _grounded_terms(
     term's name too, so it stays only as a hop. Rooted here means holding a published column or
     table, the same narrowing ``_glossary_assets`` judges grounding on."""
     refs_by_term, tables_by_term = _published_bindings(glossary, exported, published_columns)
-    roots = set(refs_by_term) | set(tables_by_term)
+    # REQ-1387 (amended 2026-12-19): and the terms a metric grounds through a published table.
+    roots = set(refs_by_term) | set(tables_by_term) | _published_metric_terms(glossary, exported)
     terms = glossary.get("terms", [])
     view = agent_view(
         terms,

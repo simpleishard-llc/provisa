@@ -18,7 +18,7 @@
     "kindReference": "संदर्भ",
     "patternPlaceholder": "एक रेगुलर एक्सप्रेशन, जैसे \\bEMP-\\d{6}\\b",
     "referencePlaceholder": "${secret:NAME} या ${env:NAME}",
-    "add": "नियम जोड़ें",
+    "add": "नियम",
     "remove": "नियम हटाएँ",
     "saved": "सहेजा गया। नियम अब से लागू होते हैं।"
   }

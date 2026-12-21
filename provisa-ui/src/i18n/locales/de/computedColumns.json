@@ -2,7 +2,7 @@
   "computedColumns": {
     "title": "Berechnete Spalten",
     "badge": "berechnet",
-    "add": "Berechnete Spalte hinzufügen",
+    "add": "Berechnete Spalte",
     "addTitle": "Berechnete Spalte hinzufügen",
     "editTitle": "Berechnete Spalte bearbeiten",
     "edit": "{{name}} bearbeiten",

@@ -137,7 +137,7 @@ def generate_jsonapi_openapi_spec(
         if domain_filter is not None and domain_id not in domain_filter:
             continue
 
-        table_name = meta["table_name"]
+        table_name = meta["path_name"]  # REQ-2281: its model name, never a stored name
         table_description = field.description or ""
 
         # Accumulate tags (one per domain) with domain description

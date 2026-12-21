@@ -86,7 +86,9 @@ async def test_a_kept_insert_led_by_with_reads_its_rows_over_the_statements_ctes
     monkeypatch.setattr(environments, "org_schema", lambda org, env: "org_env")
     monkeypatch.setattr(request_context, "require_current_org", lambda: "org")
     monkeypatch.setattr(request_context, "active_env", lambda: "dev")
-    model.tenant_db = SimpleNamespace(acquire=_acquire)
+    model.tenant_db = SimpleNamespace(
+        acquire=_acquire, capabilities=SimpleNamespace(dialect="postgresql")
+    )
     model._active_runtime = lambda: SimpleNamespace(kept={_NEAR})
     tree = _pipeline._kept_write(governed)
     result = await keep(KeptMutation(tree, _NEAR, "analyst", None), model)

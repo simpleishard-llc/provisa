@@ -94,6 +94,14 @@ def _build_domain_schema(role: dict, domain_ids: list[str], cache: dict):
         reachable |= _reachable_table_ids(domain_id, tables, relationships)
         seed_ids |= {t["id"] for t in tables if t["domain_id"] == domain_id}
     reachable |= seed_ids
+    # REQ-2163: a Class table's served columns are those of the tables it is bound to, so each
+    # Class table in this schema brings its bound tables, as type definitions only (not roots).
+    reachable |= {
+        b["table_id"]
+        for t in tables
+        if t["id"] in reachable and "class_bindings" in t
+        for b in t["class_bindings"]
+    }
     filtered_tables = [t for t in tables if t["id"] in reachable]
     root_ids = seed_ids
     # The role is passed as it is: its own domain_access decides which of these tables it is

@@ -94,6 +94,7 @@ function state(overrides: Partial<AiModelsState> = {}): AiModelsState {
       table_selection: "claude-haiku-4-5-20251001",
       mcp_chat: "claude-opus-4-8",
       glossary_term_finding: "",
+      library_pdf_structure: "",
     },
     vector_models: [
       {
@@ -112,6 +113,7 @@ function state(overrides: Partial<AiModelsState> = {}): AiModelsState {
     ai_endpoints: [],
     model_limits: KNOWN_LIMITS,
     nl: { rate_limit: 60 },
+    library: { pdf_structure_by_model: false },
     api_keys_set: { anthropic: false },
     deployment_keys: true,
     restart_required_note: "AI model settings take effect after a service restart.",
@@ -169,6 +171,23 @@ describe("AiModelsTab", () => {
     expect(toast.notifySuccess).not.toHaveBeenCalled();
   });
 
+  // REQ-2389 (amended 2026-12-19): the org setting that lets the model named for reading PDFs
+  // read the structure of the PDFs the rules find none in.
+  it("shows the PDF-reading model with its setting, and saves the setting turned on", async () => {
+    mockFetch.mockResolvedValue(state());
+    mockSet.mockResolvedValue({ success: true, updated: [], restart_required: false });
+    render(<AiModelsTab />);
+
+    const setting = await screen.findByTestId("ai-models-library-pdf-structure");
+    expect(screen.getByTestId("ai-model-library_pdf_structure")).toHaveValue("");
+    expect(setting).not.toBeChecked();
+    fireEvent.click(setting);
+    fireEvent.click(screen.getByTestId("ai-models-save"));
+
+    await waitFor(() => expect(mockSet).toHaveBeenCalledTimes(1));
+    expect(mockSet.mock.calls[0][0].library).toEqual({ pdf_structure_by_model: true });
+  });
+
   it("saves a vector model's stated version", async () => {
     // REQ-2002: the version recorded with every use of the model, where its provider reports none.
     mockFetch.mockResolvedValue(state());
@@ -190,7 +209,11 @@ describe("AiModelsTab", () => {
   it("saves what one request to a vector model may hold and how many run at a time", async () => {
     // REQ-2282: an empty limit is the service's own (null).
     mockFetch.mockResolvedValue(state());
-    mockSet.mockResolvedValue({ success: true, updated: ["vector_models"], restart_required: false });
+    mockSet.mockResolvedValue({
+      success: true,
+      updated: ["vector_models"],
+      restart_required: false,
+    });
     render(<AiModelsTab />);
 
     const texts = await screen.findByRole("textbox", { name: "Texts per request" });
@@ -413,7 +436,8 @@ describe("AiModelsTab", () => {
     );
     render(<AiModelsTab />);
 
-    await waitFor(() => expect(screen.getAllByText(/set an API key for anthropic/).length).toBe(7));
+    // One note under each of the eight tasks' model fields (REQ-2389 added reading PDFs).
+    await waitFor(() => expect(screen.getAllByText(/set an API key for anthropic/).length).toBe(8));
     fireEvent.change(screen.getByTestId("ai-model-sql_generation"), {
       target: { value: "some-custom-model" },
     });
