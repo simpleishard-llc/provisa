@@ -63,9 +63,10 @@ impl PyTable {
     }
 
     /// Put `record` and its facts in place of what `key` held, with the permission
-    /// `old_until`/`old_warn` (none when `old_until` is None). Returns the record replaced and
-    /// when it was read, or None when there was none.
-    #[pyo3(signature = (key, record, *, completed_at, current_at, built_store, fits, failed, read_at, judged_at, old_until, old_warn))]
+    /// `old_until`/`old_warn`/`old_state` (none when `old_until` is None). `if_read_at`: only in
+    /// place of the entry read at that instant (None: whatever is held). Returns the record
+    /// replaced and when it was read, or None when it replaced none.
+    #[pyo3(signature = (key, record, *, completed_at, current_at, built_store, fits, failed, read_at, judged_at, old_until, old_warn, old_state, if_read_at))]
     #[allow(clippy::too_many_arguments)]
     fn publish(
         &self,
@@ -81,7 +82,9 @@ impl PyTable {
         judged_at: Option<f64>,
         old_until: Option<f64>,
         old_warn: bool,
-    ) -> Option<(PyObject, f64)> {
+        old_state: Option<String>,
+        if_read_at: Option<f64>,
+    ) -> PyResult<Option<(PyObject, f64)>> {
         let facts = Facts {
             completed_at,
             current_at,
@@ -89,10 +92,23 @@ impl PyTable {
             fits,
             failed,
         };
-        let old = old_until.map(|until| Old { until, warn: old_warn });
-        self.0
-            .publish(key, Entry { facts, read_at, record }, old, judged_at)
-            .map(|before| held(py, &before))
+        let old = match (old_until, old_state) {
+            (None, None) => None,
+            (Some(until), Some(state)) => Some(Old {
+                until,
+                warn: old_warn,
+                state,
+            }),
+            _ => {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "a permission is published with both its end and its build state, or neither",
+                ))
+            }
+        };
+        Ok(self
+            .0
+            .publish(key, Entry { facts, read_at, record }, old, judged_at, if_read_at)
+            .map(|before| held(py, &before)))
     }
 
     /// The verdict on a read of `key` at `now`, under `rule`, by an engine reading the store
@@ -129,16 +145,18 @@ impl PyTable {
         self.0.known(&key).map(|entry| held(py, &entry))
     }
 
-    /// Let reads of `key` answer from its old copy until `until`, with the warning when `warn`.
-    /// False when no entry is held.
-    #[pyo3(signature = (key, *, until, warn))]
-    fn grant_old(&self, key: Key, until: f64, warn: bool) -> bool {
-        self.0.grant_old(&key, Old { until, warn })
+    /// Let reads of `key` answer from its old copy until `until`, with the warning when `warn`,
+    /// given on a record of the build state `state`: only when the entry held is the one read at
+    /// `read_at`. False when it is not, and nothing is granted.
+    #[pyo3(signature = (key, *, read_at, until, warn, state))]
+    fn grant_old(&self, key: Key, read_at: f64, until: f64, warn: bool, state: String) -> bool {
+        self.0.grant_old(&key, read_at, Old { until, warn, state })
     }
 
-    /// The permission held for `key` as (until, warn), lapsed or not; None when there is none.
-    fn old(&self, key: Key) -> Option<(f64, bool)> {
-        self.0.old(&key).map(|old| (old.until, old.warn))
+    /// The permission held for `key` as (until, warn, state), lapsed or not; None when there is
+    /// none.
+    fn old(&self, key: Key) -> Option<(f64, bool, String)> {
+        self.0.old(&key).map(|old| (old.until, old.warn, old.state))
     }
 
     /// Drop the entry of `key`. True when one was held.

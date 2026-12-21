@@ -18,6 +18,7 @@ still asked for."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import itertools
 import time
@@ -230,6 +231,8 @@ def test_an_unknown_replica_and_a_lapsed_permission_are_pythons():
     assert (
         view.judge(ORG, key, rule, protected=False, store=STORE, now=after)[0] == freshness.PYTHON
     )
+    # A warned permission is given on a record whose last build failed.
+    view.read(ORG, key, _landed(key, age=600.0, state=replica_state.FAILED))
     view.grant_old(ORG, key, warn=True, now=NOW)
     assert (
         view.judge(ORG, key, rule, protected=False, store=STORE, now=NOW)[0] == freshness.OLD_WARNED
@@ -577,3 +580,144 @@ def test_the_reader_binds_each_org_environment_it_reads():
     finally:
         rb.store_identity = real
     assert sorted(seen, key=str) == sorted([("org-a", None), ("org-b", "staging")], key=str)
+
+
+# --- Second review (N1-N4): permissions land on the record judged; the reader per org environment
+
+
+def test_a_read_grants_only_onto_the_record_it_judged():
+    """N1. A read lets go of the replica's lock before it grants; a record another read
+    published meanwhile was never judged by it, and gets no permission from it."""
+    view = ReplicaStateView()
+    key = ("src", "public", "t")
+    rule = freshness.Rule.timed(60.0)
+    failed = _landed(key, age=600.0, state=replica_state.FAILED)
+    view.read(ORG, key, failed)  # read A's publish, under the lock
+    retried = dataclasses.replace(failed, build_state=replica_state.REQUESTED)
+    view.read(ORG, key, retried)  # read B's, before A's grant
+    view.grant_old_on(ORG, key, failed, warn=True, now=NOW)
+    assert view._table(ORG).old(key) is None
+    assert view.judge(ORG, key, rule, protected=False, store=STORE, now=NOW)[0] == freshness.PYTHON
+    # Onto the record it judged, it is granted, with the build state it was given on.
+    view.grant_old_on(ORG, key, retried, warn=True, now=NOW)
+    assert view._table(ORG).old(key)[1:] == (True, replica_state.REQUESTED)
+
+
+def test_a_grant_the_record_does_not_allow_is_refused():
+    """N1. An unwarned permission needs a refresh asked for that has not failed; a warned one, a
+    failed build that left the copy as it was."""
+    view = ReplicaStateView()
+    key = ("src", "public", "t")
+    idle = _landed(key, age=600.0)
+    view.read(ORG, key, idle)
+    view.grant_old_on(ORG, key, idle, warn=False, now=NOW)
+    view.grant_old_on(ORG, key, idle, warn=True, now=NOW)
+    assert view._table(ORG).old(key) is None
+    failed = _landed(key, age=600.0, state=replica_state.FAILED)
+    view.read(ORG, key, failed)
+    view.grant_old_on(ORG, key, failed, warn=False, now=NOW)
+    assert view._table(ORG).old(key) is None
+    mixed = dataclasses.replace(failed, build_progress={"first": False, "wrote": True})
+    view.read(ORG, key, mixed)
+    view.grant_old_on(ORG, key, mixed, warn=True, now=NOW)
+    assert view._table(ORG).old(key) is None
+
+
+def test_a_warned_permission_is_extended_only_while_the_state_it_was_given_on_holds():
+    """N1. The reader compares each record it reads with the build state the warned permission
+    was given on, not with the entry it happened to list."""
+    key = ("src", "public", "t")
+    failed = _landed(key, age=600.0, state=replica_state.FAILED)
+    retried = dataclasses.replace(failed, build_state=replica_state.REQUESTED)
+    view = ReplicaStateView()
+
+    def still(before, record, since):
+        return replica_state_view._still_old(
+            ORG, key, before, record, STORE, warn=True, since=since, view=view
+        )
+
+    assert still(failed, failed, replica_state.FAILED)
+    assert not still(retried, retried, replica_state.FAILED)
+    assert still(retried, retried, replica_state.REQUESTED)
+
+
+class _ReaderPlane:
+    def __init__(self):
+        self.waits: list = []
+
+    @contextlib.asynccontextmanager
+    async def _conn(self):
+        from provisa.core import database
+
+        self.waits.append(database._checkout_wait())
+        yield object()
+
+    def acquire(self):
+        return self._conn()
+
+
+def _reader_state(monkeypatch):
+    monkeypatch.setattr("provisa.federation.replica_builds.store_identity", lambda state: STORE)
+    return type("S", (), {"tenant_db": _ReaderPlane()})()
+
+
+@pytest.mark.asyncio
+async def test_the_readers_checkout_waits_no_longer_than_a_permission_lasts(monkeypatch):
+    """N4. The reader's control-plane checkout is bounded: a pass that waits longer extends no
+    permission."""
+    state = _reader_state(monkeypatch)
+    view = view_for(state)
+    key = ("src", "public", "t")
+    view.read(None, key, _landed(key, age=1.0))
+
+    async def read_many(conn, keys):
+        return {}
+
+    monkeypatch.setattr(replica_state, "read_many", read_many)
+    await view.reread(state, everything=True)
+    assert state.tenant_db.waits == [replica_state_view.CHECKOUT_WAIT_S]
+    assert replica_state_view.CHECKOUT_WAIT_S <= replica_state_view.OLD_S
+
+
+@pytest.mark.asyncio
+async def test_each_cause_of_a_failed_re_read_is_said_once_and_a_busy_pool_as_busy(
+    monkeypatch, caplog
+):
+    """N2, N4. A failing org environment is said once per cause, not every pass; a busy pool is
+    said to be busy, not unreachable."""
+    import logging
+
+    from sqlalchemy.exc import ProgrammingError
+
+    from provisa.core.database import PoolBusy
+
+    state = _reader_state(monkeypatch)
+    view = view_for(state)
+    key = ("src", "public", "t")
+    view.read(None, key, _landed(key, age=1.0))
+    monkeypatch.setattr(replica_state_view, "DOWN_FIRST_S", 0.0)
+    monkeypatch.setattr(replica_state_view, "DOWN_MAX_S", 0.0)
+    raised: list[BaseException] = []
+
+    async def read_many(conn, keys):
+        raise raised[-1]
+
+    monkeypatch.setattr(replica_state, "read_many", read_many)
+    caplog.set_level(logging.INFO, logger=replica_state_view.__name__)
+
+    def said(text):
+        return [r for r in caplog.records if text in r.getMessage()]
+
+    raised.append(ProgrammingError("SELECT", {}, Exception("relation missing")))
+    for _ in range(3):
+        await view.reread(state, everything=True)
+    assert len(said("failed (ProgrammingError)")) == 1
+    raised.append(PoolBusy("every connection is checked out"))
+    for _ in range(3):
+        await view.reread(state, everything=True)
+    assert len(said("control plane busy")) == 1
+    assert said("unreachable") == []
+    raised.append(ConnectionRefusedError("down"))
+    for _ in range(3):
+        await view.reread(state, everything=True)
+    assert len(said("control plane unreachable")) == 1

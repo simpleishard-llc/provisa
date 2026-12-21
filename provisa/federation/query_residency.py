@@ -1130,10 +1130,12 @@ async def ensure_resident(
                 return True
         return False
 
-    def _grant_old(key: ReplicaKey, *, warn: bool) -> None:
-        """Python answered this read from the old copy with its refresh asked for: the reads of
-        the next moment are answered so from the facts (``replica_state_view.OLD_S``)."""
-        view.grant_old(org_id, key, warn=warn, now=time.time())
+    def _grant_old(key: ReplicaKey, record: Any, *, warn: bool) -> None:
+        """Python answered this read from the old copy by ``record``, with its refresh asked for:
+        the reads of the next moment are answered so from the facts
+        (``replica_state_view.OLD_S``). Granted onto the entry of ``record`` only: the replica's
+        lock has been let go, and a record published since was never judged by this read."""
+        view.grant_old_on(org_id, key, record, warn=warn, now=time.time())
 
     # When the read began, before it first looks at any record: a landing after this answers
     # it whatever its TTL (_landed_since). Taken later, a build that lands between the read's
@@ -1196,7 +1198,7 @@ async def ensure_resident(
             if failed and _old_copy_serves(source, key, record):
                 # In the retry wait: answered at once from the copy it holds, with a warning.
                 _read_old_copy(key, record)
-                _grant_old(key, warn=True)
+                _grant_old(key, record, warn=True)
                 refreshing = True
                 continue
             if never_expires(t, source) and (
@@ -1218,12 +1220,12 @@ async def ensure_resident(
             if _old_copy_serves(source, key, record):
                 # The retry of a failed build is requested or running: not waited for.
                 _read_old_copy(key, record)
-                _grant_old(key, warn=True)
+                _grant_old(key, record, warn=True)
                 refreshing = True
                 continue
             if _answers_while_refreshing(source, key, record):
                 _read_from(key, record)
-                _grant_old(key, warn=False)
+                _grant_old(key, record, warn=False)
                 refreshing = True
                 continue
             if t.read_wait is not None and _nothing_landed(key, record):

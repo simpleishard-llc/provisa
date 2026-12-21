@@ -47,6 +47,7 @@ from sqlalchemy.exc import InterfaceError, OperationalError
 from provisa._encoders import freshness as _facts
 from provisa.core import model_epochs
 from provisa.core.connection_loop import CrossLoopLock
+from provisa.core.database import PoolBusy, checkout_wait
 from provisa.core.request_context import current_env, current_org
 from provisa.core.runtime_gone import RuntimeNotBuilt, left_to_the_next_runtime
 from provisa.federation.replica_state import (
@@ -80,6 +81,12 @@ READ_BATCH = 200
 #: failed one, doubling up to :data:`DOWN_MAX_S`, instead of trying every :data:`TICK_S`.
 DOWN_FIRST_S = 0.5
 DOWN_MAX_S = 5.0
+#: The longest the reader waits for a control-plane connection. A pass that waits longer than a
+#: permission lasts extends none of them: past this, the pool is busy and the pass is given up.
+CHECKOUT_WAIT_S = OLD_S
+
+#: A permission as published with a record: (until, warn, the build state it was given on).
+_Old = tuple[float, bool, str]
 
 
 def _at(value: Any) -> float | None:
@@ -94,9 +101,9 @@ class ReplicaStateView:
         self._tables: dict[_Scope, Any] = {}
         self._locks: dict[_Scoped, CrossLoopLock] = {}
         self._awaited: dict[_Scoped, str] = {}
-        #: Org environments whose control plane the reader found unreachable: when to try again
-        #: (``time.monotonic()``) and how long it waited last.
-        self._down: dict[_Scope, tuple[float, float]] = {}
+        #: Org environments whose re-read failed: when to try again (``time.monotonic()``), how
+        #: long it waited last, and the cause last said.
+        self._down: dict[_Scope, tuple[float, float, str]] = {}
 
     def _table(self, org_id: str | None) -> Any:
         """The table of ``org_id`` in the environment bound to this context."""
@@ -155,14 +162,17 @@ class ReplicaStateView:
         record: ReplicaRecord | None,
         *,
         by_read: bool = True,
-        old: tuple[float, bool] | None = None,
+        old: _Old | None = None,
         read_at: float | None = None,
+        if_read_at: float | None = None,
     ) -> None:
         """What the control plane just returned for this replica, published whole with its facts.
         ``by_read``: a read asked for it (False: the
         background reader, which does not make the replica one read recently). ``old``: the
-        permission (until, warn) published with it; none ends any held. ``read_at``: when the
-        record was read (``time.monotonic()``); None: now.
+        permission (until, warn, build state) published with it; none ends any held. ``read_at``:
+        when the record was read (``time.monotonic()``); None: now. ``if_read_at``: publish only
+        in place of the entry read at that instant, as the background reader listed it; a record
+        published since by a read is newer than the reader's, and stays (None: whatever is held).
 
         A new generation of it (a build completed, or its probe found the source unchanged,
         since the copy held) ends the reads kept under the one before (REQ-2404): their records
@@ -179,21 +189,58 @@ class ReplicaStateView:
             judged_at=time.time() if by_read else None,
             old_until=None if old is None else old[0],
             old_warn=False if old is None else old[1],
+            old_state=None if old is None else old[2],
+            if_read_at=if_read_at,
         )
         if before is not None and _generation(before[0]) != _generation(record):
             model_epochs.moved()
 
+    def grant_old_on(
+        self,
+        org_id: str | None,
+        key: ReplicaKey,
+        record: ReplicaRecord,
+        *,
+        warn: bool,
+        now: float,
+    ) -> None:
+        """Python answered a read of ``key`` from its old copy by ``record``, with its refresh
+        asked for (and, when ``warn``, its last build failed): reads in the :data:`OLD_S` after
+        ``record`` was read do the same without asking Python. Given only while the entry held is
+        the one of ``record``: a record another read or the background reader published since
+        was never judged by this read, and gets no permission from it (the read goes on; the next
+        one asks Python). Reckoned from when ``record`` was read, not from ``now``: a read that
+        joined a record another read took moments before gives no longer a permission than that
+        read could have."""
+        table = self._table(org_id)
+        held = table.known(key)
+        if held is None or held[0] is not record:
+            return
+        self._grant(table, key, held, warn=warn, now=now)
+
     def grant_old(self, org_id: str | None, key: ReplicaKey, *, warn: bool, now: float) -> None:
-        """Python answered a read of ``key`` from its old copy, with its refresh asked for (and,
-        when ``warn``, its last build failed): reads in the :data:`OLD_S` after the record it
-        answered by was read do the same without asking Python. Reckoned from that read, not from
-        ``now``: a read that joined a record another read took moments before gives no longer a
-        permission than that read could have."""
+        """:meth:`grant_old_on` the record held for ``key`` now."""
         table = self._table(org_id)
         held = table.known(key)
         if held is None:
             return
-        table.grant_old(key, until=now - (time.monotonic() - held[1]) + OLD_S, warn=warn)
+        self._grant(table, key, held, warn=warn, now=now)
+
+    @staticmethod
+    def _grant(table: Any, key: ReplicaKey, held: tuple, *, warn: bool, now: float) -> None:
+        """Grant onto the entry ``held``, read at ``held[1]``, if its record allows the
+        permission (:func:`_allows`), and only while that entry is the one held: the crate
+        compares when it was read, under its lock."""
+        record, read_at = held
+        if not _allows(record, warn=warn):
+            return
+        table.grant_old(
+            key,
+            read_at=read_at,
+            until=now - (time.monotonic() - read_at) + OLD_S,
+            warn=warn,
+            state=record.build_state,
+        )
 
     def await_definition(self, org_id: str | None, key: ReplicaKey, wanted: str | None) -> None:
         """Convergence found that the standing replica cannot answer the model any more (a
@@ -266,29 +313,44 @@ class ReplicaStateView:
                 left_to_the_next_runtime(gone, "re-reading replica records")
                 self._drop(scope, table)
                 continue
-            except (OSError, TimeoutError, OperationalError, InterfaceError) as e:
-                # Design section 4 (REQ-2404): with the control plane unreachable the entries keep
-                # their last facts; timed ones expire to Python, which fails as it does without
-                # the reader, and permissions lapse. Said once per outage, and tried again after
-                # a wait that doubles while it lasts.
-                waited = DOWN_FIRST_S if down is None else min(down[1] * 2, DOWN_MAX_S)
-                self._down[scope] = (time.monotonic() + waited, waited)
-                if down is None:
-                    log.warning(
-                        "re-reading replica records of org %s (%s): control plane unreachable: "
-                        "%s; tried again while it lasts, said again when it answers",
-                        org_id,
-                        env,
-                        e,
-                    )
+            except Exception as e:  # noqa: BLE001 — design section 4 (REQ-2404), said below
+                # The entries of this org environment keep their last facts: timed ones expire to
+                # Python, which fails as it does without the reader, and permissions lapse. The
+                # other org environments are re-read as before. Said once per cause, tried again
+                # after a wait that doubles while it lasts, said again when it re-reads.
+                self._failed(scope, down, e)
                 continue
             finally:
                 current_env.reset(tokens[1])
                 current_org.reset(tokens[0])
             if self._down.pop(scope, None) is not None:
                 log.info(
-                    "re-reading replica records of org %s (%s): control plane answers", org_id, env
+                    "re-reading replica records of org %s (%s): the control plane answers",
+                    org_id,
+                    env,
                 )
+
+    def _failed(self, scope: _Scope, down: tuple[float, float, str] | None, e: Exception) -> None:
+        """An org environment's re-read failed with ``e``: wait before the next, and say why
+        when the cause is new."""
+        if isinstance(e, PoolBusy):
+            cause = "control plane busy"
+        elif isinstance(e, (OSError, TimeoutError, OperationalError, InterfaceError)):
+            cause = "control plane unreachable"
+        else:
+            cause = f"failed ({type(e).__qualname__})"
+        waited = DOWN_FIRST_S if down is None else min(down[1] * 2, DOWN_MAX_S)
+        self._down[scope] = (time.monotonic() + waited, waited, cause)
+        if down is None or down[2] != cause:
+            log.warning(
+                "re-reading replica records of org %s (%s): %s: %s; tried again while it lasts, "
+                "said again when it re-reads",
+                scope[0],
+                scope[1],
+                cause,
+                e,
+                exc_info=cause.startswith("failed"),
+            )
 
     def _drop(self, scope: _Scope, table: Any) -> None:
         """Drop the table of ``scope`` if it is still the one held for it."""
@@ -306,9 +368,10 @@ class ReplicaStateView:
         before = {key: table.known(key) for key in keys}
         asked_wall, asked_at = time.time(), time.monotonic()
         records: dict = {}
-        async with state.tenant_db.acquire() as conn:
-            for at in range(0, len(keys), READ_BATCH):
-                records.update(await replica_state.read_many(conn, keys[at : at + READ_BATCH]))
+        with checkout_wait(CHECKOUT_WAIT_S):
+            async with state.tenant_db.acquire() as conn:
+                for at in range(0, len(keys), READ_BATCH):
+                    records.update(await replica_state.read_many(conn, keys[at : at + READ_BATCH]))
         for key in keys:
             held = before[key]
             if held is None:
@@ -326,15 +389,20 @@ class ReplicaStateView:
                 kept = (
                     old is not None
                     and time.time() < old[0]
-                    and _still_old(org_id, key, held[0], record, store, warn=old[1], view=self)
+                    and _still_old(
+                        org_id, key, held[0], record, store, warn=old[1], since=old[2], view=self
+                    )
                 )
+                # Only in place of the entry listed: a read that published without the replica's
+                # lock (a read waiting on a build) since the check above read a newer record.
                 self.read(
                     org_id,
                     key,
                     record,
                     by_read=False,
-                    old=(asked_wall + OLD_S, old[1]) if kept and old is not None else None,
+                    old=(asked_wall + OLD_S, old[1], old[2]) if kept and old is not None else None,
                     read_at=asked_at,
+                    if_read_at=held[1],
                 )
 
 
@@ -346,13 +414,14 @@ def _still_old(
     store: str,
     *,
     warn: bool,
+    since: str,
     view: ReplicaStateView,
 ) -> bool:
     """Whether the old copy a permission was given for may still answer, by the record just read
     (``query_residency``'s rules for it, REQ-860): no build has completed since, the copy is in
-    this engine's store and fits the model, and either its refresh is still asked for and has not
-    failed, or (``warn``) its last build failed, left the copy as it was, and is where it was when
-    the permission was last given or extended.
+    this engine's store and fits the model, and the record allows the permission
+    (:func:`_allows`); a warned one also only while the build state is ``since``, the one the
+    permission was given on.
 
     A warned permission lapses when the build state moves: a failed build whose retry is now asked
     for or running is answered as the read answers it, which for a table read live while it builds
@@ -361,13 +430,17 @@ def _still_old(
         return False
     if not record.exists_in(store) or not view.serves(org_id, key, record):
         return False
+    return _allows(record, warn=warn) and (not warn or record.build_state == since)
+
+
+def _allows(record: ReplicaRecord | None, *, warn: bool) -> bool:
+    """Whether ``record`` allows a permission to answer from the old copy (REQ-860): warned,
+    its last build failed and left the copy as it was (``written_in_place``: a copy of two builds
+    is never served); unwarned, its refresh is asked for or running and has not failed."""
+    if record is None:
+        return False
     if warn:
-        return (
-            before is not None
-            and record.build_state == before.build_state
-            and record.last_error is not None
-            and not record.written_in_place
-        )
+        return record.last_error is not None and not record.written_in_place
     return record.last_error is None and record.build_state in (REQUESTED, BUILDING)
 
 
