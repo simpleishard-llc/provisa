@@ -555,6 +555,9 @@ class QdrantDriver(DirectDriver):  # REQ-2000
     #: REQ-913: the statement written in PostgreSQL's ``$N``, the values a list; read here as
     #: the Qdrant calls it states.
     bind_style = TREE
+    #: REQ-1882: Qdrant's API has no cancel; each call carries the request's time limit
+    #: (``fetch.call_limit``).
+    no_cancel = "Qdrant source"
 
     def __init__(self) -> None:
         self._source_id: str | None = None
