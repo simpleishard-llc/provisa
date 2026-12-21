@@ -1504,11 +1504,15 @@ async def build_catalog_index(state: Any, provider: Any = None) -> int:
 
 
 async def _get_index(state: Any) -> Any:
-    """The bound org's catalog index, built lazily on first use."""
-    index = getattr(state, "mcp_catalog_index", None)
-    if index is None or not getattr(index, "built", False):
-        await build_catalog_index(state)
-        index = state.mcp_catalog_index
+    """The bound org's catalog index, built lazily on first use: of the model this search reads,
+    whatever is put in force while it is built (``build_catalog_index``)."""
+    from provisa.api.governed_model import on_model_read_now
+
+    with on_model_read_now(state):
+        index = getattr(state, "mcp_catalog_index", None)
+        if index is None or not getattr(index, "built", False):
+            await build_catalog_index(state)
+            index = state.mcp_catalog_index
     return index
 
 
