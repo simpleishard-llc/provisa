@@ -1,7 +1,6 @@
 {
   "relationshipsPage": {
     "loading": "Chargement des relations…",
-    "title": "Relations",
     "filterPlaceholder": "Filtrer par source ou cible…",
     "closeForm": "Fermer le formulaire",
     "addRelationship": "Relation",

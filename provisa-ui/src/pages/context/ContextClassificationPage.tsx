@@ -8,18 +8,17 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { useTranslation } from "react-i18next";
 import { ClassificationKindsTab } from "../../components/admin/ClassificationKindsTab";
 
 /** REQ-2259: the Classification page of the Context group -- the kinds and where each was
  * detected. REQ-2147 (amended 2026-11-25): a holder of sensitive_data adds a custom kind here
  * ("+ Kind") and changes or deletes one in its panel (?kind=<id>); decisions are made in the table
- * editor. ClassificationKindsTab draws the page's header, list and panel. */
+ * editor. ClassificationKindsTab draws the page's header (its filter and actions, no title), list
+ * and panel. */
 export function ContextClassificationPage() {
-  const { t } = useTranslation();
   return (
     <div className="page page-sticky-head">
-      <ClassificationKindsTab detections title={t("navBar.itemClassificationKinds")} />
+      <ClassificationKindsTab detections />
     </div>
   );
 }

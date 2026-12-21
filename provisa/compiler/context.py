@@ -300,8 +300,10 @@ def _build_junction_meta(  # REQ-1586
     rel: Mapping,
     table_lookup: Mapping[int, _TableInfoProto],
     physical_map: dict[tuple[str, str], str],
+    marked: frozenset[int],
 ) -> JunctionMeta | None:
-    """Resolve a relationship row's junction declaration into a JunctionMeta.
+    """Resolve a relationship row's junction declaration into a JunctionMeta. ``marked``: the
+    tables named by their catalog (:func:`_mark_named_by_catalog`).
 
     Returns None when the row declares no junction. A declared junction whose table is not in
     ``table_lookup`` is not visible to this role, so the edge itself is not registered — the caller
@@ -325,6 +327,7 @@ def _build_junction_meta(  # REQ-1586
         table_name=via_physical,
         domain_id=via_info.domain_id,
         original_table_name=via_info.table_name if via_physical != via_info.table_name else "",
+        named_by_catalog=via_info.table_id in marked,
     )
     from provisa.compiler.naming import apply_gql_name
 
@@ -436,8 +439,10 @@ def _register_relationship_joins(
     ctx: CompilationContext,
     table_lookup: Mapping[int, _TableInfoProto],
     physical_map: dict[tuple[str, str], str],
+    marked: frozenset[int],
 ) -> None:
-    """Register JoinMeta entries for all explicit relationships."""
+    """Register JoinMeta entries for all explicit relationships. ``marked``: the tables named by
+    their catalog (:func:`_mark_named_by_catalog`)."""
     from provisa.compiler.schema_gen import SchemaInput
 
     assert isinstance(si, SchemaInput)
@@ -475,6 +480,7 @@ def _register_relationship_joins(
             original_table_name=tgt_info.table_name
             if _tgt_physical_name != tgt_info.table_name
             else "",
+            named_by_catalog=tgt_info.table_id in marked,
         )
 
         src_col_type = _lookup_column_type(
@@ -518,7 +524,7 @@ def _register_relationship_joins(
             cypher_alias=rel.get("alias") or None,
             disable_cypher=rel.get("disable_cypher", False),
             source_json_key=rel.get("source_json_key") or None,
-            via=_build_junction_meta(si, rel, table_lookup, physical_map),
+            via=_build_junction_meta(si, rel, table_lookup, physical_map, marked),
             registered=True,
             # REQ-2371: a generated entity relationship carries no kind.
             relation_kind=rel.get("relation_kind"),
@@ -937,6 +943,7 @@ def build_context(  # REQ-008, REQ-009, REQ-151, REQ-393
         declared_unique.setdefault(tbl["id"], tbl.get("unique_constraints", []))
     for t in tables:
         _register_table_in_ctx(t, ctx, si, physical_map, declared_unique)
+    marked = _mark_named_by_catalog(ctx)  # REQ-039, REQ-1366
 
     ctx.row_level_tables = si.row_level_tables
     ctx.epoch_columns = _epoch_columns(si, physical_map)
@@ -945,7 +952,7 @@ def build_context(  # REQ-008, REQ-009, REQ-151, REQ-393
     ctx.read_columns = _columns_of_subtypes(si, physical_map, lambda s: s.base == "text")
     ctx.instant_columns = _instant_columns(si, physical_map)
 
-    _register_relationship_joins(si, ctx, table_lookup, physical_map)
+    _register_relationship_joins(si, ctx, table_lookup, physical_map, marked)
     _register_unserved_ends(si, ctx, table_lookup, domain_alias_map)
     _register_left_out_fields(si, ctx, table_lookup, domain_alias_map)
 
@@ -959,6 +966,24 @@ def build_context(  # REQ-008, REQ-009, REQ-151, REQ-393
     _register_listed_only(si, ctx, domain_alias_map)
 
     return ctx
+
+
+def _mark_named_by_catalog(ctx: CompilationContext) -> frozenset[int]:  # REQ-039, REQ-1366
+    """Mark each table of ``ctx`` whose physical ``schema.table`` names another table
+    (stage2.named_by_catalog_ids) as named by its catalog (``TableMeta.named_by_catalog``), under
+    every key it is held by; the ids marked, for the tables a join reaches."""
+    import dataclasses
+
+    from provisa.compiler.stage2 import named_by_catalog_ids
+
+    marked = named_by_catalog_ids(ctx)
+    replaced: dict[int, TableMeta] = {}
+    for key, meta in list(ctx.tables.items()):
+        if meta.table_id in marked:
+            if id(meta) not in replaced:
+                replaced[id(meta)] = dataclasses.replace(meta, named_by_catalog=True)
+            ctx.tables[key] = replaced[id(meta)]
+    return marked
 
 
 def _registry(

@@ -26,6 +26,7 @@
     "created": "המונח {{name}} נוצר.",
     "refsTitle": "מעוגן בעמודות",
     "noRefs": "לא מעוגן באף עמודה",
+    "refNotText": "מקושרת, לא טקסט",
     "colColumn": "עמודה",
     "colTable": "טבלה",
     "colSource": "מקור",

@@ -40,6 +40,7 @@ from provisa.api._pg_catalog_views import (
     registered_column_sql_name,
 )
 from provisa.compiler.sql_literals import sql_literal
+from provisa.compiler.sql_types import TEXT_TYPES
 from provisa.core.models import DERIVED_SOURCE_ID, DERIVED_TAGS, SYSTEM_TAGS
 from provisa.dq.contract import CHECKERS
 from provisa.security.rights import GOVERNANCE_META_COLUMNS, META_DOMAIN_ID  # noqa: E402,F401
@@ -1380,7 +1381,8 @@ _META_TABLE_VIEWS: dict[str, str] = {
         FROM tag_assignments
     """,
     # REQ-2145: every tag each column carries, its own and its glossary term's, each saying where
-    # it comes from -- computed here, never copied into tag_assignments.
+    # it comes from -- computed here, never copied into tag_assignments. natural_language reaches
+    # only a text column (REQ-2145, amended 2026-12-21).
     "effective_column_tags": """
         CREATE OR REPLACE VIEW effective_column_tags AS
         SELECT 'column:' || CAST(ta.id AS TEXT) AS id,
@@ -1398,12 +1400,17 @@ _META_TABLE_VIEWS: dict[str, str] = {
         FROM tag_assignments ta
         JOIN glossary_term_refs r ON r.term_id = ta.term_id
         JOIN glossary_terms gt ON gt.id = ta.term_id
+        LEFT JOIN table_columns tc ON tc.table_id = r.table_id AND tc.column_name = r.column_name
         WHERE ta.object_type = 'term'
           -- only the tags that reach columns pass to them (provisa.core.term_tags.FLOWING_TAGS)
-          AND ta.base_tag_id IN ('pii')
+          AND ta.base_tag_id IN ('pii', 'natural_language')
+          -- natural_language only to a text column (provisa.core.term_tags.TEXT_ONLY_TAGS,
+          -- provisa.compiler.sql_types.TEXT_TYPES)
+          AND (ta.base_tag_id <> 'natural_language'
+               OR LOWER(TRIM(SPLIT_PART(tc.data_type, '(', 1))) IN ({text_types}))
           -- only a defined, in-service term governs its columns (provisa.core.term_tags.governs)
           AND COALESCE(TRIM(gt.definition), '') <> '' AND NOT gt.retired
-    """,
+    """.format(text_types=", ".join(sql_literal(t, "postgres") for t in sorted(TEXT_TYPES))),
     # REQ-2208 (THE TAGS REPORT): every tag on every object, and every required tag missing from
     # one, with its citation measures and status. A row is read where the table it is about is
     # (META_ROW_SCOPED_VIEWS). After effective_column_tags and derived_tags, which it reads.
