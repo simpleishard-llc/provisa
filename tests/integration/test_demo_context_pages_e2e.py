@@ -239,37 +239,6 @@ def test_a_restart_adds_no_second_copy(instance: Instance):
         instance,
         "entities after a restart",
         lambda: {n: e["scan"] for n, e in _entities(instance).items()},
-        lambda s: {scan["state"] for scan in s.values()} == {"built"} or _diag(instance),
+        lambda s: {scan["state"] for scan in s.values()} == {"built"},
     )
     assert {t: d["id"] for t, d in _documents(instance).items()} == before
-
-
-_DIAG_AT = [0.0]
-
-
-def _diag(inst: Instance) -> bool:  # TEMPORARY diagnostic, removed before landing
-    import re
-
-    if not _DIAG_AT[0]:
-        _DIAG_AT[0] = time.monotonic()
-    if time.monotonic() - _DIAG_AT[0] < _FILLED_SECONDS - 6:
-        return False
-    r = httpx.post(
-        f"{inst.url}/admin/graphql",
-        json={"query": "{ mvList { id targetTable status lastRefreshAt rowCount lastError } }"},
-        headers={"X-Provisa-Role": _ADMIN},
-        timeout=120,
-    )
-    mvs = [
-        m for m in r.json()["data"]["mvList"] if "entit" in m["targetTable"] or "entit" in m["id"]
-    ]
-    lines = [
-        line[:400]
-        for line in inst.backend_log().splitlines()
-        if re.search(r"entit|hub|event loop|Traceback|Error|redefined", line, re.I)
-        and "materialize store lock" not in line
-        and '" 200 OK' not in line
-    ]
-    print("DIAG MVS", mvs)
-    print("DIAG LOG\n" + "\n".join(lines[-150:]))
-    return False
