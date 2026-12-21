@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import os
 import socket
+import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -111,6 +112,47 @@ INSTANCE_WRITER: str = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[
 # A lease long enough to outlive a single refresh step but short enough that a crashed
 # writer's claim is reclaimed promptly. Renewed by the heartbeat during a long refresh.
 DEFAULT_LEASE_SECONDS: int = 120
+
+#: The claims this process holds, by (state store, view): the store, the writer, and the
+#: definition version its build writes the stored rows as once it has begun to write them (None
+#: before). A process that stops releases each (:func:`release_held`): a build it abandons -- a
+#: scheduler job or background build the shutdown does not wait for -- leaves no live lease that
+#: keeps the next process from building the view until the lease runs out.
+_HELD: dict[tuple[int, str], tuple["Database", str, str | None]] = {}
+_HELD_LOCK = threading.Lock()
+
+
+def _hold(store: "Database", mv_id: str, writer: str, written: str | None) -> None:
+    with _HELD_LOCK:
+        _HELD[(id(store), mv_id)] = (store, writer, written)
+
+
+def _drop(store: "Database", mv_id: str, writer: str) -> None:
+    with _HELD_LOCK:
+        held = _HELD.get((id(store), mv_id))
+        if held is not None and held[1] == writer:
+            del _HELD[(id(store), mv_id)]
+
+
+def note_written(store: "Database", mv_id: str, writer: str, definition_version: str) -> None:
+    """The build holding ``writer``'s claim on ``mv_id`` has begun to write the stored rows, as
+    ``definition_version``: released unfinished, they are no definition's."""
+    _hold(store, mv_id, writer, definition_version)
+
+
+async def release_held(store: "Database", error: str) -> list[str]:
+    """Release every claim this process holds on ``store``, as a failed refresh releases its own
+    (:func:`release_refresh`, with ``error``): what the process stops with is built by the next
+    one at once. The ids of the views released."""
+    with _HELD_LOCK:
+        mine = [(k, v) for k, v in _HELD.items() if k[0] == id(store)]
+        for key, _ in mine:
+            del _HELD[key]
+    released: list[str] = []
+    for (_store_id, mv_id), (_store, writer, written) in mine:
+        if await release_refresh(store, mv_id, writer, error, written=written):
+            released.append(mv_id)
+    return released
 
 
 #: What the record says the stored rows are of while a build of another definition replaces them.
@@ -203,7 +245,10 @@ async def claim_refresh(
     )
     async with store.acquire() as conn:
         result = await conn.execute_core(stmt)
-    return result.rowcount == 1
+    if result.rowcount == 1:
+        _hold(store, mv_id, writer, None)
+        return True
+    return False
 
 
 async def renew_lease(
@@ -268,6 +313,8 @@ async def commit_refresh(
     )
     async with store.acquire() as conn:
         result = await conn.execute_core(stmt)
+    # Committed, or its lease lost: either way the claim is no longer this writer's to release.
+    _drop(store, mv_id, writer)
     return result.rowcount == 1
 
 
@@ -295,6 +342,7 @@ async def release_refresh(
     stmt = update(_mvt).where(_mvt.c.mv_id == mv_id, _mvt.c.writer == writer).values(**values)
     async with store.acquire() as conn:
         result = await conn.execute_core(stmt)
+    _drop(store, mv_id, writer)
     return result.rowcount == 1
 
 

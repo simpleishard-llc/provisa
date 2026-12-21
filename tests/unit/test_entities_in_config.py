@@ -848,3 +848,152 @@ async def test_an_environment_tree_carries_an_alias_list_by_its_table_path_and_a
         assert entity is not None
         assert entity["alias_lists"] == held
         assert _blocks(await store_model(conn)) == written
+
+
+# -- REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): cross-reference adapters -----
+
+#: An Informatica-style cross-reference table in billing mapping its CRM system to the customers.
+CROSSWALKS: list[dict[str, Any]] = [
+    {
+        "table": "billing.party_xref",
+        "golden_column": "rowid_object",
+        "system_column": "rowid_system",
+        "key_column": "pkey_src_object",
+        # A source table, a separator: none, as written back (each unset).
+        "mappings": [{"system": "CRM", "table": "sales.customers", "columns": ["id"]}],
+    }
+]
+
+
+def _crosswalk_raw(crosswalks: list[dict[str, Any]]) -> dict[str, Any]:
+    """A configuration whose ``party`` entity is the customers' full name with ``crosswalks``, the
+    billing domain holding a cross-reference table."""
+    raw = _raw({"groundings": [ENTITY["groundings"][2]], "crosswalks": crosswalks})
+    raw["tables"].append(
+        _table("billing", "party_xref", ["rowid_object", "rowid_system", "pkey_src_object"])
+    )
+    return raw
+
+
+async def test_a_declared_crosswalk_is_stored_written_back_and_a_reapply_holds(
+    control_plane, monkeypatch
+):
+    from provisa.core.store_config import store_model, with_store_model
+
+    async with _store(control_plane, monkeypatch) as conn:
+        raw = _crosswalk_raw(CROSSWALKS)
+        await _apply(conn, raw)
+        stored = [
+            {
+                "table_id": await _table_id(conn, "party_xref"),
+                "golden_column": "rowid_object",
+                "system_column": "rowid_system",
+                "source_table_column": None,
+                "key_column": "pkey_src_object",
+                "mappings": [
+                    {
+                        "system": "CRM",
+                        "source_table": None,
+                        "table_id": await _table_id(conn, "customers"),
+                        "separator": None,
+                        "columns": ["id"],
+                    }
+                ],
+            }
+        ]
+        entity = await store.get_entity(conn, "party")
+        assert entity is not None
+        assert entity["crosswalks"] == stored
+        model = await store_model(conn)
+        [block] = _blocks(model)
+        assert block["crosswalks"] == CROSSWALKS
+        await _apply(conn, with_store_model(raw, model))
+        entity = await store.get_entity(conn, "party")
+        assert entity is not None
+        assert entity["crosswalks"] == stored
+
+
+def _mapped(**changes: Any) -> list[dict[str, Any]]:
+    [walk] = CROSSWALKS
+    [mapping] = walk["mappings"]
+    return [{**walk, "mappings": [{**mapping, **changes}]}]
+
+
+@pytest.mark.parametrize(
+    ("crosswalks", "named"),
+    [
+        (
+            [{**CROSSWALKS[0], "table": "billing.nowhere"}],
+            "entity 'party': No table 'billing.nowhere' you can read",
+        ),
+        (
+            [{**CROSSWALKS[0], "golden_column": "nothing"}],
+            "entity 'party': Table billing.party_xref has no column 'nothing'",
+        ),
+        (
+            [{**CROSSWALKS[0], "golden_column": "rowid_system"}],
+            "entity 'party': A cross-reference adapter's golden-id, source-system",
+        ),
+        (
+            _mapped(columns=["full_name"]),
+            "entity 'party': Table sales.customers's key is id",
+        ),
+        (
+            _mapped(source_table="CUSTOMER"),
+            "entity 'party': A mapping names a source-table value exactly when",
+        ),
+        (
+            _mapped(separator=""),
+            "entity 'party': A separator is text that is not empty",
+        ),
+        (
+            [{**CROSSWALKS[0], "mappings": CROSSWALKS[0]["mappings"] * 2}],
+            "entity 'party': Source system 'CRM' is mapped twice",
+        ),
+        (
+            CROSSWALKS * 2,
+            "entity 'party': Entity 'party' is given one cross-reference table twice",
+        ),
+    ],
+)
+async def test_a_crosswalk_the_store_refuses_is_refused_by_name(
+    control_plane, monkeypatch, crosswalks, named
+):
+    async with _store(control_plane, monkeypatch) as conn:
+        with pytest.raises(ValueError, match=named):
+            await _apply(conn, _crosswalk_raw(crosswalks))
+
+
+async def test_an_environment_tree_carries_a_crosswalk_by_its_table_paths_and_a_deploy_writes_it_back(
+    control_plane, monkeypatch
+):
+    from sqlalchemy import delete
+
+    from provisa.core.env_deploy import deploy_tree
+    from provisa.core.env_project import project
+    from provisa.core.schema_org import entities, entity_aliases
+    from provisa.core.store_config import store_model
+
+    async with _store(control_plane, monkeypatch) as conn:
+        await _apply(conn, _crosswalk_raw(CROSSWALKS))
+        written = _blocks(await store_model(conn))
+        held = (await store.get_entity(conn, "party") or {})["crosswalks"]
+        tree = await project(conn, "org_default")
+    [body] = tree["terms/party.yaml"]["entity"]
+    [walk] = body["crosswalks"]
+    # Its tables by their paths, never their serials.
+    assert walk["table"] == "billing/tables/party_xref.yaml"
+    assert [m["table"] for m in walk["mappings"]] == ["sales/tables/customers.yaml"]
+    assert "table_id" not in walk and "table_id" not in walk["mappings"][0]
+
+    db = control_plane.org()
+    async with db.acquire() as conn:
+        await conn.execute_core(delete(entity_aliases))
+        await conn.execute_core(delete(entity_groundings))
+        await conn.execute_core(delete(entities))
+    await deploy_tree(db, "default", None, tree, ref="test")
+    async with _store(control_plane, monkeypatch) as conn:
+        entity = await store.get_entity(conn, "party")
+        assert entity is not None
+        assert entity["crosswalks"] == held
+        assert _blocks(await store_model(conn)) == written

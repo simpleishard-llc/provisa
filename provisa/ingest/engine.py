@@ -28,6 +28,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 
 from provisa.api.admin.secret_redaction import redact_url_password  # REQ-1575
+from provisa.core.sync_pool import kept_pool
 
 log = logging.getLogger(__name__)
 
@@ -109,10 +110,10 @@ def _cached(
 
         url = sync_store_url(raw_url())
         log.info("Creating ingest engine for source=%s url=%s", source_id, redact_url_password(url))
+        # REQ-1895: up to 15 kept, closed down to 5 once unused for POOL_IDLE_S.
         pool_kwargs: dict[str, Any] = {
             "pool_pre_ping": True,
-            "pool_size": 5,
-            "max_overflow": 10,
+            **kept_pool(url, least=5, most=15),
             "pool_timeout": _POOL_WAIT_S,
         }
         if url.startswith("postgresql"):

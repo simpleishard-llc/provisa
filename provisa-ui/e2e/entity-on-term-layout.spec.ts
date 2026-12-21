@@ -36,6 +36,9 @@ const PARTY = {
   block_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-12-03T10:00:00Z",
+  // Its class term's domains, as GET /admin/entities lists them (entities_router.py): a whole-org
+  // term, so the navbar's narrowing of the e2e org's domains never hides it (EntitiesPage.tsx).
+  domains: ["*"],
   sources: [],
   hidden_sources: 0,
   scan: SCAN,
@@ -52,6 +55,7 @@ const DETAIL = {
   aliases: [],
   // REQ-2281 (amended 2026-12-08): the entity's alias lists, an answer field the panel reads.
   alias_lists: [],
+  crosswalks: [],
   exclusions: [],
 };
 

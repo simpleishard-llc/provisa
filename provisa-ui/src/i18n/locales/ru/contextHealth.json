@@ -99,6 +99,15 @@
     "bulkAcceptUndo": "Отменить принятие",
     "bulkAcceptTitle": "Принять предложенные рёбра терминов",
     "bulkAcceptEdge": "Ребро термина",
-    "bulkAcceptCovers": "Связи"
+    "bulkAcceptCovers": "Связи",
+    "crosswalkTitle": "Отклонённые строки перекрёстных ссылок",
+    "crosswalkCount": "Несвязанные строки",
+    "crosswalkRow": "{{entity}} в {{domain}}: {{table}}, система {{system}}, ключ {{key}}",
+    "crosswalkReason": {
+      "no_golden_id": "Нет золотого ID",
+      "unmapped_system": "Ни одно сопоставление не называет её исходную систему (золотой ID {{golden}})",
+      "undecodable_key": "Её текст ключа не декодируется в ключ таблицы (золотой ID {{golden}})",
+      "no_source_row": "Ни у одной строки сопоставленной таблицы нет этого ключа (золотой ID {{golden}})"
+    }
   }
 }
