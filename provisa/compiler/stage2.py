@@ -675,7 +675,8 @@ def view_table_ids(
             stored[key] = table_id
     for view in wanted - stored.keys():
         named = table_map.get(view)
-        if named is not None and view in stored_as.get(named, {view}):
+        # Only a schema.table key is a name a domain serves; a catalog-physical one is none.
+        if named is not None and (view.count(".") != 1 or view in stored_as.get(named, {view})):
             stored[view] = named
     return stored
 
