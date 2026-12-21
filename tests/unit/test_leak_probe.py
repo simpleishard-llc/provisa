@@ -376,12 +376,19 @@ def test_a_returned_functions_frame_is_walked_past_to_what_keeps_it():
 
 def test_a_count_answers_each_types_objects_with_no_walk_to_their_holders(monkeypatch):
     """Two counts taken apart say what grew between them, in the time one pass over the heap takes:
-    a walk to the holders of what grew took minutes of a 30-rebuild test (run 49436095425)."""
+    a walk to the holders of what grew took minutes of a 30-rebuild test (run 49436095425).
+    Every type is counted, the few of it as well as the many: in a process holding more than 60
+    types each more numerous than what grew, a count of the 60 most numerous left it out
+    (run 50789986209)."""
     from provisa.core import held_sizes
 
     class Entry:
         pass
 
+    numerous = [type(f"Numerous{n}", (), {}) for n in range(80)]
+    monkeypatch.setitem(
+        held_sizes.__dict__, "_numerous_of_test", [kind() for kind in numerous for _ in range(6000)]
+    )
     monkeypatch.setenv(leak_probe.ENV, "1")
     client = TestClient(_app())
     walked: list[int] = []
