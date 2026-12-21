@@ -403,6 +403,75 @@ def test_a_read_that_fails_at_a_row_ends_as_pythons_does(server, records, at):
     assert [r["status_code"] for r in kept] == [500, 200, 200]
 
 
+def test_a_value_root_after_a_list_already_sent_fails_the_request_as_pythons_does(server, records):
+    """Python's own path reads every value root (an aggregate's map, a ``_by_pk`` row) before it
+    writes anything of the answer, and only then each list (``endpoint._answer_of_parts``): a value
+    root that fails fails the request, however many rows of a list come before it in the document.
+    A kept read is answered the same, never with the failure as an error beside rows already sent."""
+    query = "{ brittle(order_by: {id: asc}) { id part } zones_by_pk(id: 1) { id } }"
+    _kept(server, query, role="reader")
+    with psycopg.connect(_dsn(server), autocommit=True) as conn:
+        # The same columns, the key now a division that fails at the row the read names.
+        conn.execute("ALTER TABLE public.zones RENAME TO zones_kept")
+        conn.execute(
+            "CREATE VIEW public.zones AS SELECT id / (id - 1) * 0 + id AS id, borough "
+            "FROM public.zones_kept"
+        )
+        try:
+            served = _state(server)["served"]
+            records.settled()
+            failed = _ask(server, query, role="reader")
+            kept = records.rest()
+            records.settled()
+            assert _state(server)["served"] == served
+            pythons = _ask(server, query, role="reader", **_PYTHONS)
+            theirs = records.rest()
+            records.settled()
+        finally:
+            conn.execute("DROP VIEW public.zones")
+            conn.execute("ALTER TABLE public.zones_kept RENAME TO zones")
+    assert pythons.status == 500, pythons
+    assert failed == pythons
+    own = type(records)._ITS_OWN
+    assert [{k: v for k, v in r.items() if k not in own} for r in kept] == [
+        {k: v for k, v in r.items() if k not in own} for r in theirs
+    ]
+
+
+def test_a_list_before_a_value_root_that_fails_at_its_first_rows_is_the_read_that_fails(
+    server, records
+):
+    """The value root is read first on Python's own path, so the list's is the second read: the
+    failure a kept read hands to Python is raised there, at the list's read, and the value root's
+    read is recorded as the success it was."""
+    query = "{ brittle(order_by: {id: asc}) { id part } zones_by_pk(id: 1) { id } }"
+    _kept(server, query, role="reader")
+    with psycopg.connect(_dsn(server), autocommit=True) as conn:
+        # The same columns, one of them now a division that fails at row 10.
+        conn.execute("ALTER TABLE public.brittle RENAME TO brittle_kept")
+        conn.execute(
+            "CREATE VIEW public.brittle AS SELECT id, part / (id - 10) * 0 + 1 AS part, whole "
+            "FROM public.brittle_kept ORDER BY id"
+        )
+        try:
+            records.settled()
+            failed = _ask(server, query, role="reader")
+            kept = records.rest()
+            records.settled()
+            pythons = _ask(server, query, role="reader", **_PYTHONS)
+            theirs = records.rest()
+            records.settled()
+        finally:
+            conn.execute("DROP VIEW public.brittle")
+            conn.execute("ALTER TABLE public.brittle_kept RENAME TO brittle")
+    assert pythons.status == 500, pythons
+    assert failed == pythons
+    own = type(records)._ITS_OWN
+    assert [{k: v for k, v in r.items() if k not in own} for r in kept] == [
+        {k: v for k, v in r.items() if k not in own} for r in theirs
+    ]
+
+
 def test_the_deadline_part_way_ends_the_answer_unfinished(server, records):
     """A client that takes nothing more of an answer does not hold the source past the deadline."""
     from tests.unit.test_http_graphql_adapter import _set
