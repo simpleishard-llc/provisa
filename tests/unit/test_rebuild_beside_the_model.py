@@ -1134,7 +1134,6 @@ async def test_routes_read_before_a_change_and_stamped_after_it_are_read_again(
 #: is answered by parts of two models through it. A field added here needs such a reason; one that
 #: decides what a request reads belongs to the model (governed_model.GovernedModel).
 _BY_ITSELF = {
-    "mcp_catalog_index": "dropped, and built again by the next search",
     "dbt_model_tables": "the description of a warehouse table, read by the admin",
     "pg_notify_tables": "how a subscription learns of a change, not what it answers",
     "table_watermarks": "the column a subscription resumes by",

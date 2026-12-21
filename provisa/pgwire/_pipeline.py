@@ -3543,18 +3543,15 @@ async def _refuse_unheld(
     table, another region's copy), on which a row rule of a table behind it does not act. That the
     statement reads the table as well, where the rule does act, changes nothing of the view. An
     entity's tables hold copies of other tables' values in the same way (REQ-2281)."""
-    import sqlglot.expressions as exp
-
     from provisa.audit.pipeline import write_denial
-    from provisa.mv.view_read import tables_behind, tables_copied_behind
+    from provisa.compiler.stage2 import view_table_ids
+    from provisa.mv.view_read import tables_behind, tables_copied_behind, view_statement
 
     gov_ctx, view_map = again.gov_ctx, getattr(state, "view_sql_map", None) or {}
     elsewhere: set[int] = set()
-    for view in view_map:
-        own = gov_ctx.table_map.get(view)
+    for view, own in view_table_ids(gov_ctx.table_map, view_map).items():
         if own in again.table_ids:
-            schema, _, name = view.rpartition(".")
-            read = exp.select("*").from_(exp.table_(name, db=schema, quoted=True))
+            read = view_statement(view, own, gov_ctx.table_map)
             elsewhere |= tables_behind(read, view_map, state, gov_ctx) - {own}
     read_ids = {*again.table_ids, *again.views_read, *elsewhere}
     if tables_copied_behind(read_ids, view_map, state, gov_ctx) & rules.keys():
@@ -4381,6 +4378,12 @@ async def route_governed(
     _metric_semantic_sql = governed.metric_semantic_sql
     _table_ids = governed.table_ids
     _views_read = governed.views_read
+    if explain is not None:
+        # REQ-2426: a view's plan is its definition, expanded (a view nested in another's body
+        # among those read): described only to a reader shown each definition.
+        from provisa.api.view_definitions import refuse_withheld_explain
+
+        refuse_withheld_explain(state, role_id, (*_table_ids, *_views_read))
     governed_semantic = governed.governed_semantic
     # REQ-1163: when each relation that keeps versions is read -- its reference's own time, else
     # the request's.
@@ -8818,6 +8821,10 @@ async def _route_compiled(
             raise ValueError("EXPLAIN is only supported for read statements")
         if deliver is not None or buffered:
             raise ValueError("EXPLAIN cannot be combined with result delivery")
+        # REQ-2426: as on the raw-SQL stage, a view's plan is its definition, expanded.
+        from provisa.api.view_definitions import refuse_withheld_explain
+
+        refuse_withheld_explain(state, role_id, (*_table_ids, *views_read))
     _written_table_id = written_table_id(_compiled_tree, gov_ctx) if _is_write else None
     from provisa.codesource.writes import is_code_table
 

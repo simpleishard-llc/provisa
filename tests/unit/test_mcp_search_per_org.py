@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from provisa.api import search_commands
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -198,12 +199,60 @@ async def test_reloading_one_orgs_catalog_leaves_the_others_index(world):
     await _search(world, "second", "analyst", "sku")
     embedded = world.embedder.embedded
 
-    _publish(world, "second", [_table("sales", "offers", "price")])
-    token = set_current_org("second")
-    world.state.mcp_catalog_index = None  # what _rebuild_schemas_impl does for the org it rebuilds
-    reset_current_org(token)
+    _published(world, "second", [_table("sales", "offers", "price")])
 
     await _search(world, "first", "analyst", "email")
     assert world.embedder.embedded - embedded == 1, "only the query was embedded: no rebuild"
 
     assert _found(await _search(world, "second", "analyst", "price")) == {("sales", "offers")}
+
+
+# -- a search beside a rebuild (REQ-1914) ----------------------------------------------------------
+
+
+def _published(world, org: str, catalog: list[CatalogTable]) -> None:
+    """A rebuild of ``org`` with ``catalog``, put in force."""
+    runtime = world.state.org_registry.get(org)
+    with runtime.building():
+        _publish(world, org, catalog)
+        runtime.publish_model()
+
+
+@pytest.mark.asyncio
+async def test_a_search_while_the_catalog_is_rebuilt_leaves_no_index_of_the_old_one(world):
+    """The search reads the catalog in force; once the rebuilt one is, the next search reads it."""
+    import contextvars
+
+    _add_org(world, "first", {"analyst": ["sales"]}, [_table("sales", "customers", "email")])
+    runtime = world.state.org_registry.get("first")
+    outside = contextvars.copy_context()
+    with runtime.building():
+        # Another request, on its own task: the model in force is the one before.
+        task = asyncio.get_running_loop().create_task(
+            _search(world, "first", "analyst", "email"), context=outside
+        )
+        assert _found(await task) == {("sales", "customers")}
+        _publish(world, "first", [_table("sales", "offers", "price")])
+        runtime.publish_model()
+
+    assert _found(await _search(world, "first", "analyst", "price")) == {("sales", "offers")}
+
+
+@pytest.mark.asyncio
+async def test_a_search_that_ends_after_a_rebuild_leaves_no_index_of_the_old_catalog(world):
+    """The search began on the catalog before; the rebuilt one is put in force while it embeds."""
+    _add_org(world, "first", {"analyst": ["sales"]}, [_table("sales", "customers", "email")])
+    embed = world.embedder.embed
+    rebuilt: list[bool] = []
+
+    async def _rebuilt_meanwhile(texts, model):
+        if not rebuilt:
+            rebuilt.append(True)
+            _published(world, "first", [_table("sales", "offers", "price")])
+        return await embed(texts, model)
+
+    world.embedder.embed = _rebuilt_meanwhile
+    await _search(world, "first", "analyst", "email")
+    assert rebuilt
+
+    assert _found(await _search(world, "first", "analyst", "price")) == {("sales", "offers")}

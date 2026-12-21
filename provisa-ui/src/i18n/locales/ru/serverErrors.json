@@ -22,7 +22,8 @@
     "ai_models": {
       "vector_model_fields_required": "каждая запись vector_models требует id, provider и dimensions",
       "embedding_library_missing": "Модель эмбеддингов {{model}} использует провайдер {{provider}}, которому нужен дополнительный пакет {{extra}} (модуль {{module}} не установлен): pip install 'provisa[{{extra}}]'.",
-      "vector_model_batch_invalid": "Векторная модель {{model}}: {{field}} должно быть целым числом больше нуля"
+      "vector_model_batch_invalid": "Векторная модель {{model}}: {{field}} должно быть целым числом больше нуля",
+      "library_setting_invalid": "library.pdf_structure_by_model принимает значение true или false"
     },
     "ai": {
       "key_required": "У {{vendor}} нет ключа. Задайте его в разделе Администрирование, Модели ИИ.",
@@ -943,7 +944,10 @@
       },
       "owner_not_eligible": "У {{owner}} нет роли с возможностью data_product_owner, поэтому его нельзя назначить владельцем продукта данных {{data_product}}. Сначала назначьте такую роль.",
       "owner_role_not_eligible": "У роли {{role}} нет возможности data_product_owner, поэтому её нельзя назначить владельцем продукта данных {{data_product}}. Сначала дайте роли эту возможность.",
-      "owners_change_refused": "Изменить владельцев продукта данных {{data_product}} может только администратор организации или его текущий владелец."
+      "owners_change_refused": "Изменить владельцев продукта данных {{data_product}} может только администратор организации или его текущий владелец.",
+      "offer": {
+        "product_not_live": "Предложение делается только для действующего продукта данных; {{data_product}} в состоянии {{status}}."
+      }
     },
     "erd": {
       "database_unavailable": "Не удаётся прочитать макеты ERD: база данных недоступна",

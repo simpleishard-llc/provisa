@@ -141,7 +141,7 @@ def test_the_new_screens_inputs_are_named(route, keys):
 @pytest.mark.parametrize(
     ("source", "published"),
     [
-        ("components/erd/ErdView.tsx", "layout, layoutUnsaved: unsaved"),
+        ("components/erd/ErdView.tsx", "layoutUnsaved: saved.unsaved"),
         ("pages/TablesPage.tsx", "modeling: showModeling || null"),
         ("pages/tables/modeling/WizardFrame.tsx", 'useScreenInputs("/tables", { wizardStep:'),
         ("components/admin/GlossaryTab.tsx", "findTerms: findTermsOpen"),

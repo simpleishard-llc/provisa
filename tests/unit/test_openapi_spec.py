@@ -56,6 +56,7 @@ def _make_state(role_id: str = "admin") -> SimpleNamespace:
         "orders": {
             "schema_name": "public",
             "table_name": "orders",
+            "path_name": "orders",
             "domain_id": "default",
             "table_description": "Sales orders",
             "domain_description": "Default domain",
@@ -351,6 +352,7 @@ class TestAggregateGroupByParams:
             "orders": {
                 "domain_id": "sales",
                 "table_name": "orders",
+                "path_name": "orders",
                 "write_ops": ["delete", "insert", "update"],
                 "write_returns_rows": True,
                 "write_refused_forms": [],
@@ -434,6 +436,7 @@ class TestDomainFilter:
             "orders": {
                 "schema_name": "public",
                 "table_name": "orders",
+                "path_name": "orders",
                 "domain_id": "sales",
                 "table_description": None,
                 "domain_description": None,
@@ -444,6 +447,7 @@ class TestDomainFilter:
             "products": {
                 "schema_name": "public",
                 "table_name": "products",
+                "path_name": "products",
                 "domain_id": "catalog",
                 "table_description": None,
                 "domain_description": None,
@@ -470,6 +474,7 @@ def _two_table_state() -> RoleState:
         return {
             "schema_name": "public",
             "table_name": table,
+            "path_name": table,
             "domain_id": "sales",
             "table_description": None,
             "domain_description": None,

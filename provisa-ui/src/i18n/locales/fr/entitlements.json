@@ -95,6 +95,7 @@
       "editList": "Modifier la liste {{kind}}",
       "endList": "Clôturer la liste {{kind}}",
       "addList": "Ajouter une liste",
+      "list": "Liste",
       "endPrompt": "Clôturer la liste {{kind}}. La valeur par défaut du rôle s'applique de nouveau.",
       "endButton": "Clôturer la liste",
       "noRoles": "Cette personne n'a aucun rôle que vous administrez.",

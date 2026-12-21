@@ -241,6 +241,45 @@ describe("glossary status and grounding filters", () => {
     expect(screen.getByTestId("glossary-item-3")).toBeInTheDocument();
   });
 
+  // REQ-2277 (amended 2026-12-20): the status strip counts each status and drives the Status filter.
+  it("counts every term and each status, under the other filters", async () => {
+    render(<GlossaryTab />);
+    await screen.findByTestId("glossary-item-1");
+    const strip = screen.getByTestId("glossary-counts");
+    expect(within(strip).getByTestId("glossary-counts-total")).toHaveTextContent("All3");
+    expect(within(strip).getByTestId("glossary-counts-draft")).toHaveTextContent("Draft1");
+    expect(within(strip).getByTestId("glossary-counts-approved")).toHaveTextContent("Approved1");
+    expect(within(strip).getByTestId("glossary-counts-deprecated")).toHaveTextContent(
+      "Deprecated0",
+    );
+    expect(within(strip).getByTestId("glossary-counts-retired")).toHaveTextContent("Retired1");
+    await pick("glossary-grounding-filter", "Not grounded");
+    expect(within(strip).getByTestId("glossary-counts-total")).toHaveTextContent("All1");
+  });
+
+  it("narrows the list to a status chip, held as the Status filter", async () => {
+    render(<GlossaryTab />);
+    await screen.findByTestId("glossary-item-1");
+    const strip = screen.getByTestId("glossary-counts");
+    fireEvent.click(within(strip).getByRole("checkbox", { name: /Draft/ }));
+    expect(screen.queryByTestId("glossary-item-1")).not.toBeInTheDocument();
+    expect(screen.getByTestId("glossary-item-2")).toBeInTheDocument();
+    expect(window.localStorage.getItem(scopedKey("glossary.status"))).toBe("draft");
+    fireEvent.click(within(strip).getByRole("checkbox", { name: /All/ }));
+    expect(await screen.findByTestId("glossary-item-1")).toBeInTheDocument();
+    expect(screen.getByTestId("glossary-item-3")).toBeInTheDocument();
+  });
+
+  it("checks no chip while several statuses are picked", async () => {
+    render(<GlossaryTab />);
+    await screen.findByTestId("glossary-item-1");
+    await pick("glossary-status-filter", "Draft");
+    const strip = screen.getByTestId("glossary-counts");
+    expect(within(strip).getByRole("checkbox", { name: /Draft/ })).toBeChecked();
+    await pick("glossary-status-filter", "Retired");
+    for (const chip of within(strip).getAllByRole("checkbox")) expect(chip).not.toBeChecked();
+  });
+
   it("keeps no choice for the removed Deprecated checkbox", async () => {
     window.localStorage.setItem(scopedKey("glossary.showDeprecated"), "false");
     render(<GlossaryTab />);

@@ -32,6 +32,7 @@ from __future__ import annotations
 import codecs
 import collections
 import re
+import statistics
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -84,12 +85,27 @@ class Section:
     path: tuple[str, ...] = ()
 
 
+#: How a document's structure was decided (REQ-2389, amended 2026-12-19): what its author
+#: declared (styles, outline levels, bookmarks), heading numbers that run in sequence, lines set
+#: apart from the body text, a reading profile (:class:`ReadingProfile`), or nothing but position.
+DECLARED, NUMBERED, VISUAL, PROFILE, POSITION = (
+    "declared",
+    "numbered",
+    "visual",
+    "profile",
+    "position",
+)
+
+
 @dataclass
 class Document:
-    """A document as read: its title (None when it states none) and its sections."""
+    """A document as read: its title (None when it states none) and its sections. ``structure``
+    says how a PDF's or plain text's sections were found (:data:`DECLARED` ...
+    :data:`POSITION`); None for any other format."""
 
     title: str | None
     sections: list[Section]
+    structure: str | None = None
 
 
 def media_type_of_name(name: str) -> str:
@@ -160,7 +176,17 @@ def markdown_text(content: bytes, name: str) -> str:
 def read(content: bytes, media_type: str, name: str, charset: str | None = None) -> Document:
     """``content`` read as a document of ``media_type``; ``name`` (its file name or URL) names it
     in a refusal."""
-    document = _document(content, media_type, name, charset)
+    return _finished(_document(content, media_type, name, charset), name)
+
+
+def read_pdf(lines: PdfLines, name: str, profile: ReadingProfile | None = None) -> Document:
+    """A PDF, or plain text, read from its lines (:func:`pdf_lines`, :func:`text_lines`), by
+    ``profile`` when one is given (REQ-2389, amended 2026-12-19): the rules apply it as if its
+    author had declared it."""
+    return _finished(pdf_document(lines, profile), name)
+
+
+def _finished(document: Document, name: str) -> Document:
     document.sections = [s for s in document.sections if s.paragraphs]
     if not document.sections:
         raise UnreadableDocument(f"{name!r} holds no text")
@@ -639,11 +665,11 @@ def _cues(line: _Line, body: _Style, entries: set[str]) -> frozenset[str]:
     return frozenset(cues)
 
 
-def _levels(lines: Sequence[_Line], entries: set[str]) -> dict[int, int]:
-    """Each heading of ``lines`` with its level (1 outermost): what the author declared, with
-    numbered headings nested under it; else heading numbers that run in sequence, with lines
-    visual cues set apart placed between them; else the visual cues alone, ranked by size, then
-    by how many cues a line carries."""
+def _levels(lines: Sequence[_Line], entries: set[str]) -> tuple[dict[int, int], str]:
+    """Each heading of ``lines`` with its level (1 outermost), and how they were found: what the
+    author declared, with numbered headings nested under it; else heading numbers that run in
+    sequence, with lines visual cues set apart placed between them; else the visual cues alone,
+    ranked by size, then by how many cues a line carries; else none, by position."""
     declared = {i: line.level for i, line in enumerate(lines) if line.level is not None}
     candidates = [i for i, line in enumerate(lines) if line.level is None and _candidate(line)]
     numbering = _numbered(lines, sorted([*candidates, *declared]))
@@ -656,9 +682,9 @@ def _levels(lines: Sequence[_Line], entries: set[str]) -> dict[int, int]:
                 open_level, open_depth = declared[i], numbering.get(i, 0)
             else:
                 levels[i] = open_level + max(1, numbered[i] - open_depth)
-        return levels
+        return levels, DECLARED
     if not candidates:
-        return {}
+        return {}, POSITION
     bodies = _bodies(lines)
     cues = {i: _cues(lines[i], bodies[lines[i].page], entries) for i in candidates}
     styled = any(c & _FONT_CUES for c in cues.values())
@@ -674,7 +700,7 @@ def _levels(lines: Sequence[_Line], entries: set[str]) -> dict[int, int]:
 
     if not numbered:
         ranks = sorted({rank(i) for i in visual}, reverse=True)
-        return {i: ranks.index(rank(i)) + 1 for i in visual}
+        return {i: ranks.index(rank(i)) + 1 for i in visual}, (VISUAL if visual else POSITION)
     # Numbering is the structure; a line set apart more strongly than any numbered heading before
     # the first of them titles the document, one after them is a sibling of the outermost, one set
     # apart as a numbered heading is takes its level, and any other nests under the heading open.
@@ -692,15 +718,19 @@ def _levels(lines: Sequence[_Line], entries: set[str]) -> dict[int, int]:
         else:
             alike = [j for j in numbered if j < i and cues[j] == cues[i]]
             levels[i] = levels[max(alike)] if alike else open_level + 1
-    return levels
+    return levels, NUMBERED
 
 
 def _sections(lines: Sequence[_Line], *, by_page: bool = False) -> list[Section]:
-    """``lines`` as sections, each heading found by :func:`_levels` opening one; a line that joins
-    the line before it continues its paragraph. A document whose lines show no structure at all is
-    one section, or with ``by_page`` a section to a page."""
+    return _structured(lines, by_page=by_page)[0]
+
+
+def _structured(lines: Sequence[_Line], *, by_page: bool = False) -> tuple[list[Section], str]:
+    """``lines`` as sections, each heading found by :func:`_levels` opening one, and how they were
+    found; a line that joins the line before it continues its paragraph. A document whose lines
+    show no structure at all is one section, or with ``by_page`` a section to a page."""
     kept, entries = _left_out(lines)
-    levels = _levels(kept, entries)
+    levels, basis = _levels(kept, entries)
     first_page = kept[0].page if kept else None
     sections: list[Section] = [Section(heading=None, page=first_page)]
     headings = _Headings()
@@ -725,7 +755,447 @@ def _sections(lines: Sequence[_Line], *, by_page: bool = False) -> list[Section]
         else:
             section.paragraphs.append(line.text)
         after_heading = False
-    return sections
+    return sections, basis
+
+
+# -- a PDF's reading profile (REQ-2389, amended 2026-12-19) ---------------------------------------
+#
+# An unstructured PDF -- no bookmarks, no heading numbers that run in sequence, no lines set
+# clearly apart -- may be given a reading profile by the org's model: the pages its table of
+# contents and its index run over, and the style that marks each heading level. The rules apply
+# it to every line as if the author had declared it. A profile that does not fit its document is
+# refused by name (:func:`misfit`), and the rules read the document alone. Plain text with no
+# structure is given one the same way: its table of contents and index named by line (plain text
+# has no pages to speak of), its heading levels by the cues plain text carries.
+
+
+class ProfileRefused(ValueError):
+    """A reading profile that is not one, said naming why."""
+
+
+#: How far a line's size may be from a heading level's, in points, and still be set in it.
+_SIZE_GIVE = 0.25
+#: The most heading levels a profile names.
+_MOST_LEVELS = 6
+#: A profile that makes more than one line in this many a heading does not fit its document.
+_HEADING_SHARE = 3
+#: The style fields a heading level may name: a PDF's, and plain text's (the cues it carries).
+_PDF_FIELDS = ("size", "bold", "italic", "caps", "numbered", "font")
+_TEXT_FIELDS = ("caps", "numbered", "underline", "alone", "lead", "words")
+_STYLE_FIELDS = tuple(dict.fromkeys(_PDF_FIELDS + _TEXT_FIELDS))
+#: The row of characters under a line of plain text, by its underline (extract._Line.underline).
+_RULE_OF = {1: "-", 2: "="}
+_UNDERLINE = {rule: underline for underline, rule in _RULE_OF.items()}
+#: Where a profile's table of contents and index run: by page (a PDF) or by line (plain text).
+PAGE, LINE = "page", "line"
+
+
+@dataclass(frozen=True)
+class HeadingStyle:
+    """The style that marks one heading level: its ``size`` in points, whether it is ``bold``,
+    ``italic`` or all capitals (``caps``), its font family (``font``), and the form of its heading
+    number (``numbered``: an example such as ``1.2``, ``A.``, ``(a)``, ``Article 1``). Plain text's
+    cues: the row of characters under it (``underline``: ``=`` or ``-``), whether it stands
+    ``alone`` between blank lines, whether it is a ``lead`` (ending in a colon over an indented
+    block), and the most ``words`` it has. A field left None says nothing; a level names at least
+    one."""
+
+    size: float | None = None
+    bold: bool | None = None
+    italic: bool | None = None
+    caps: bool | None = None
+    numbered: str | None = None
+    font: str | None = None
+    underline: str | None = None
+    alone: bool | None = None
+    lead: bool | None = None
+    words: int | None = None
+
+    def to_json(self) -> dict[str, Any]:
+        return {f: getattr(self, f) for f in _STYLE_FIELDS if getattr(self, f) is not None}
+
+
+@dataclass(frozen=True)
+class ReadingProfile:
+    """How a PDF or plain text is read: where (first, last, from 1) its table of contents and its
+    index run, each None when it has none, by page or by line (``unit``), and the style of each
+    heading level, outermost first."""
+
+    contents: tuple[int, int] | None = None
+    index: tuple[int, int] | None = None
+    levels: tuple[HeadingStyle, ...] = ()
+    unit: str = PAGE
+
+    def to_json(self) -> dict[str, Any]:
+        def span(where: tuple[int, int] | None) -> dict[str, int] | None:
+            if where is None:
+                return None
+            return {f"first_{self.unit}": where[0], f"last_{self.unit}": where[1]}
+
+        return {
+            "contents": span(self.contents),
+            "index": span(self.index),
+            "levels": [level.to_json() for level in self.levels],
+        }
+
+    @classmethod
+    def from_json(cls, raw: Any) -> ReadingProfile:
+        """``raw`` (:meth:`to_json`'s shape) as a profile, or :class:`ProfileRefused` naming the
+        part that is not one."""
+        if not isinstance(raw, dict):
+            raise ProfileRefused("a reading profile is an object of contents, index and levels")
+        unknown = sorted(set(raw) - {"contents", "index", "levels"})
+        if unknown:
+            raise ProfileRefused(f"a reading profile has no {unknown[0]!r}")
+        levels = raw.get("levels") or []
+        if not isinstance(levels, list):
+            raise ProfileRefused("a reading profile's levels are a list, outermost first")
+        if len(levels) > _MOST_LEVELS:
+            raise ProfileRefused(f"a reading profile names at most {_MOST_LEVELS} heading levels")
+        contents = _runs(raw.get("contents"), "table of contents")
+        index = _runs(raw.get("index"), "index")
+        units = {where[1] for where in (contents, index) if where is not None}
+        if len(units) > 1:
+            raise ProfileRefused("the table of contents and the index are both by page or by line")
+        return cls(
+            contents=None if contents is None else contents[0],
+            index=None if index is None else index[0],
+            levels=tuple(_heading_style(level, n) for n, level in enumerate(levels, start=1)),
+            unit=units.pop() if units else PAGE,
+        )
+
+
+def _runs(raw: Any, what: str) -> tuple[tuple[int, int], str] | None:
+    """Where ``what`` runs, by page (``first_page``, ``last_page``) or by line (``first_line``,
+    ``last_line``), and which."""
+    if raw is None:
+        return None
+    unit = LINE if isinstance(raw, dict) and "first_line" in raw else PAGE
+    if not isinstance(raw, dict) or set(raw) != {f"first_{unit}", f"last_{unit}"}:
+        raise ProfileRefused(
+            f"the {what} is its first_page and last_page (or first_line and last_line), each "
+            f"from 1, or null"
+        )
+    first, last = raw[f"first_{unit}"], raw[f"last_{unit}"]
+    if not all(isinstance(p, int) and not isinstance(p, bool) and p >= 1 for p in (first, last)):
+        raise ProfileRefused(
+            f"the {what} is its first_{unit} and last_{unit}, each from 1, or null"
+        )
+    if first > last:
+        raise ProfileRefused(
+            f"the {what} ends on {unit} {last}, before it starts on {unit} {first}"
+        )
+    return (first, last), unit
+
+
+def _heading_style(raw: Any, level: int) -> HeadingStyle:
+    if not isinstance(raw, dict):
+        raise ProfileRefused(f"heading level {level} is an object of style fields")
+    unknown = sorted(set(raw) - set(_STYLE_FIELDS))
+    if unknown:
+        raise ProfileRefused(f"heading level {level} names {unknown[0]!r}, which is not a style")
+    size = raw.get("size")
+    if size is not None and (isinstance(size, bool) or not isinstance(size, (int, float))):
+        raise ProfileRefused(f"heading level {level}'s size is a number of points")
+    for flag in ("bold", "italic", "caps", "alone", "lead"):
+        if raw.get(flag) is not None and not isinstance(raw.get(flag), bool):
+            raise ProfileRefused(f"heading level {level}'s {flag} is true, false or null")
+    for named in ("numbered", "font"):
+        value = raw.get(named)
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            raise ProfileRefused(f"heading level {level}'s {named} is text or null")
+    underline = raw.get("underline")
+    if underline is not None and underline not in _UNDERLINE:
+        raise ProfileRefused(f"heading level {level}'s underline is = or -, or null")
+    words = raw.get("words")
+    if words is not None and (isinstance(words, bool) or not isinstance(words, int) or words < 1):
+        raise ProfileRefused(f"heading level {level}'s words is a number of words from 1, or null")
+    style = HeadingStyle(
+        size=None if size is None else float(size),
+        bold=raw.get("bold"),
+        italic=raw.get("italic"),
+        caps=raw.get("caps"),
+        numbered=(raw.get("numbered") or "").strip() or None,
+        font=(raw.get("font") or "").strip().lower() or None,
+        underline=underline,
+        alone=raw.get("alone"),
+        lead=raw.get("lead"),
+        words=words,
+    )
+    if not style.to_json():
+        raise ProfileRefused(f"heading level {level} names no style")
+    if style.numbered is not None:
+        _number_forms(style.numbered, level)
+    return style
+
+
+def _number_forms(example: str, level: int) -> frozenset[tuple[str, int]]:
+    """The heading numbers an example (``1.2``, ``A.``, ``(a)``) stands for: each scheme it may be
+    read in, with its depth."""
+    forms = frozenset((scheme, len(ordinals)) for scheme, ordinals in _readings(f"{example} X"))
+    if not forms:
+        raise ProfileRefused(
+            f"heading level {level}'s numbered {example!r} is not a heading number such as 1.2, "
+            f"A., (a) or Article 1"
+        )
+    return forms
+
+
+def _all_caps(text: str) -> bool:
+    letters = [c for c in text if c.isalpha()]
+    return len(letters) >= 3 and all(c.isupper() for c in letters)
+
+
+def _set_in(line: _Line, style: HeadingStyle, forms: frozenset[tuple[str, int]]) -> bool:
+    """Whether ``line`` is set in the heading style ``style`` (its number in one of ``forms``)."""
+    if style.size is not None and (line.size is None or abs(line.size - style.size) > _SIZE_GIVE):
+        return False
+    if style.bold is not None and line.bold != style.bold:
+        return False
+    if style.italic is not None and line.italic != style.italic:
+        return False
+    if style.caps is not None and _all_caps(line.text) != style.caps:
+        return False
+    if style.font is not None and (line.font or "").lower() != style.font:
+        return False
+    if style.underline is not None and line.underline != _UNDERLINE[style.underline]:
+        return False
+    if style.alone is not None and line.alone != style.alone:
+        return False
+    if style.lead is not None and line.lead != style.lead:
+        return False
+    if style.words is not None and len(line.text.split()) > style.words:
+        return False
+    return not forms or any((s, len(o)) in forms for s, o in _readings(line.text))
+
+
+def _within(at: int | None, where: tuple[int, int] | None) -> bool:
+    return at is not None and where is not None and where[0] <= at <= where[1]
+
+
+def _profiled(lines: Sequence[_Line], profile: ReadingProfile) -> list[_Line]:
+    """``lines`` as ``profile`` reads them: a line on its table of contents' or index's pages (or
+    lines) is marked part of it, and a line that could be a heading takes the first level whose
+    style it is set in, as if its author had declared it."""
+    import dataclasses
+
+    forms = [
+        _number_forms(s.numbered, n) if s.numbered else frozenset()
+        for n, s in enumerate(profile.levels, start=1)
+    ]
+    out: list[_Line] = []
+    for number, line in enumerate(lines, start=1):
+        line = dataclasses.replace(line)
+        at = number if profile.unit == LINE else line.page
+        if _within(at, profile.contents):
+            line.marked = "contents"
+        elif _within(at, profile.index):
+            line.marked = "index"
+        elif line.level is None and _candidate(line):
+            for n, (style, form) in enumerate(zip(profile.levels, forms), start=1):
+                if _set_in(line, style, form):
+                    line.level = n
+                    break
+        out.append(line)
+    return out
+
+
+def misfit(profile: ReadingProfile, read: PdfLines) -> str | None:
+    """Why ``profile`` does not fit the PDF or plain text ``read`` is, or None when it fits: it
+    names a style the format does not carry, or places its table of contents or index by page in
+    plain text or by line in a PDF; its table of contents or index runs past the document's end,
+    overlaps the other or leaves out every line; a heading level set as the body text is (with no
+    heading number to tell it), or that no line is set in; or so many lines set as headings that
+    they are not headings but body text."""
+    text = read.media_type == PLAIN
+    format_, fields, unit = (
+        ("plain text", _TEXT_FIELDS, LINE) if text else ("a PDF", _PDF_FIELDS, PAGE)
+    )
+    for n, style in enumerate(profile.levels, start=1):
+        foreign = [f for f in style.to_json() if f not in fields]
+        if foreign:
+            return f"its heading level {n} names {foreign[0]}, which {format_} does not carry"
+    spans = (("table of contents", profile.contents), ("index", profile.index))
+    if any(span is not None for _, span in spans) and profile.unit != unit:
+        return (
+            f"it places its table of contents or index by {profile.unit}; {format_} is placed "
+            f"by {unit}"
+        )
+    end = len(read.lines) if text else read.pages
+    for what, span in spans:
+        if span is not None and span[1] > end:
+            return f"its {what} runs to {unit} {span[1]}, and the document has {end}"
+    if profile.contents is not None and profile.index is not None:
+        (a, b), (c, d) = profile.contents, profile.index
+        if a <= d and c <= b:
+            return f"its table of contents and its index run over the same {unit}s"
+    if not profile.levels and profile.contents is None and profile.index is None:
+        return "it names no table of contents, no index and no heading level"
+    profiled = _profiled(read.lines, profile)
+    body = [line for line in profiled if not line.marked]
+    if not body:
+        return f"it leaves out every {unit} of the document"
+    size, bold, italic, _, font, _ = _most([(_style(line), len(line.text)) for line in body])
+    words = statistics.median_low(len(line.text.split()) for line in body)
+    text_style = _Line(
+        " ".join(["body"] * max(words, 2)), size=size, bold=bold, italic=italic, font=font
+    )
+    for n, style in enumerate(profile.levels, start=1):
+        said = ", ".join(f"{k} {v}" for k, v in style.to_json().items())
+        if style.numbered is None and _set_in(text_style, style, frozenset()):
+            return f"its heading level {n} ({said}) is the style of the body text"
+        if not any(line.level == n for line in body):
+            return f"no line of the document is set as its heading level {n} ({said})"
+    headings = sum(1 for line in body if line.level is not None)
+    if headings * _HEADING_SHARE > len(body):
+        return (
+            f"it makes {headings} of the document's {len(body)} lines headings: that is body "
+            f"text, not headings"
+        )
+    return None
+
+
+# -- a PDF's (or plain text's) lines, kept and sampled ---------------------------------------------
+
+
+@dataclass(frozen=True)
+class PdfLines:
+    """A PDF, or plain text (``media_type`` :data:`PLAIN`), as lines before its structure is
+    found: its title (None when it states none), its lines in reading order (a PDF's running
+    headers, footers and page numbers already left out), and how many pages it has (plain text's
+    form-feed pages)."""
+
+    title: str | None
+    lines: tuple[_Line, ...]
+    pages: int
+    media_type: str = PDF
+
+    def to_bytes(self) -> bytes:
+        """The lines kept compactly, for its reading to be redone without the file (a steward's
+        correction of its profile)."""
+        import json
+        import zlib
+
+        blank = _Line("")
+        rows = [
+            {f: v for f, v in vars(line).items() if v != getattr(blank, f) or f == "text"}
+            for line in self.lines
+        ]
+        held = {
+            "title": self.title,
+            "pages": self.pages,
+            "lines": rows,
+            "media_type": self.media_type,
+        }
+        return zlib.compress(json.dumps(held, separators=(",", ":")).encode("utf-8"))
+
+    @classmethod
+    def from_bytes(cls, data: bytes) -> PdfLines:
+        import json
+        import zlib
+
+        held = json.loads(zlib.decompress(data).decode("utf-8"))
+        return cls(
+            held["title"],
+            tuple(_Line(**row) for row in held["lines"]),
+            held["pages"],
+            held["media_type"],
+        )
+
+
+#: The most lines a sample of a PDF sends its model: the first lines (where a table of contents
+#: stands), the last (where an index stands), and the rest spread over the pages between.
+SAMPLE_LINES = 300
+_SAMPLE_HEAD, _SAMPLE_TAIL = 0.4, 0.2
+#: The most characters of a line a sample sends.
+_SAMPLE_CHARS = 120
+_NUMBER_PREFIX = (_DECIMAL, _NAMED, _UPPER, _PAREN)
+
+
+def _number_of(text: str) -> str | None:
+    for form in _NUMBER_PREFIX:
+        if match := form.match(text):
+            return match.group(0).strip()
+    return None
+
+
+def _style_of(line: _Line) -> dict[str, Any]:
+    return {
+        "size": line.size,
+        "bold": line.bold,
+        "italic": line.italic,
+        "caps": _all_caps(line.text),
+        "font": line.font,
+    }
+
+
+def _cues_of(line: _Line) -> dict[str, Any]:
+    """The cues a line of plain text carries (REQ-2389, amended 2026-12-19)."""
+    return {
+        "caps": _all_caps(line.text),
+        "underline": _RULE_OF.get(line.underline),
+        "alone": line.alone,
+        "lead": line.lead,
+    }
+
+
+def pdf_sample(read: PdfLines) -> dict[str, Any]:
+    """What the model is shown to decide a PDF's (or plain text's) reading profile: its pages and
+    lines counted, its body text's style, and a sample of at most :data:`SAMPLE_LINES` lines, each
+    with its page, text, style, number and whether it stands alone; for plain text, each line's
+    cues (:func:`_cues_of`), its words counted and whether it opens a block."""
+    lines = read.lines
+    count = len(lines)
+    if read.media_type == PLAIN:
+        style_of: Callable[[_Line], dict[str, Any]] = _cues_of
+    else:
+        style_of = _style_of
+    if count <= SAMPLE_LINES:
+        chosen = list(range(count))
+    else:
+        head, tail = int(SAMPLE_LINES * _SAMPLE_HEAD), int(SAMPLE_LINES * _SAMPLE_TAIL)
+        middle = SAMPLE_LINES - head - tail
+        span = count - head - tail
+        chosen = [
+            *range(head),
+            *(head + (k * span) // middle for k in range(middle)),
+            *range(count - tail, count),
+        ]
+    body = dict(_most([(tuple(style_of(line).items()), len(line.text)) for line in lines]))
+    if read.media_type == PLAIN:
+        body["words"] = statistics.median_low(len(line.text.split()) for line in lines)
+        return {
+            "pages": read.pages,
+            "lines": count,
+            "body": body,
+            "sample": [
+                {
+                    "line": k + 1,
+                    "text": lines[k].text[:_SAMPLE_CHARS],
+                    **style_of(lines[k]),
+                    "words": len(lines[k].text.split()),
+                    "opens": not lines[k].joins,
+                    "number": _number_of(lines[k].text),
+                }
+                for k in chosen
+            ],
+        }
+    return {
+        "pages": read.pages,
+        "lines": count,
+        "body": body,
+        "sample": [
+            {
+                "line": k + 1,
+                "page": lines[k].page,
+                "text": lines[k].text[:_SAMPLE_CHARS],
+                **_style_of(lines[k]),
+                "number": _number_of(lines[k].text),
+                "alone": lines[k].alone,
+            }
+            for k in chosen
+        ],
+    }
 
 
 # -- tables (REQ-2389: a row keeps its column names) ---------------------------------------------
@@ -1445,7 +1915,17 @@ def _read_plain(text: str) -> Document:
     cues plain text carries -- a short line standing alone between blank lines, all capitals, a
     line underlined by a row of = or - characters, a line ending in a colon over an indented
     block -- with its table of contents and index left out; paragraphs are its blank-line runs.
-    Text with no structure is one section, or a section to a page when form feeds break it."""
+    Text with no structure is one section, or a section to a page when form feeds break it. Its
+    ``structure`` says how its sections were found."""
+    return pdf_document(_plain_lines(text))
+
+
+def text_lines(content: bytes, name: str, charset: str | None = None) -> PdfLines:
+    """Plain text as its lines, each with the cues it carries (REQ-2389, amended 2026-12-19)."""
+    return _plain_lines(_text(content, charset, name))
+
+
+def _plain_lines(text: str) -> PdfLines:
     pages = text.split("\f")
     lines: list[_Line] = []
     for number, page in enumerate(pages, start=1):
@@ -1475,7 +1955,7 @@ def _read_plain(text: str) -> Document:
                 )
     if lines:
         lines[-1].alone = False  # the document's last line heads nothing
-    return Document(title=None, sections=_sections(lines, by_page=len(pages) > 1))
+    return PdfLines(title=None, lines=tuple(lines), pages=len(pages), media_type=PLAIN)
 
 
 def _read_pdf(content: bytes, name: str) -> Document:
@@ -1484,6 +1964,24 @@ def _read_pdf(content: bytes, name: str) -> Document:
     font, colour, or a short line standing alone); its running headers and footers, page numbers,
     table of contents and index left out. A section runs on across a page break; a PDF with no
     structure is read a section to a page."""
+    return pdf_document(pdf_lines(content, name))
+
+
+def pdf_document(read: PdfLines, profile: ReadingProfile | None = None) -> Document:
+    """A PDF's (or plain text's) sections from its lines: by ``profile`` when one is given, else
+    by the rules alone. Its ``structure`` says which (:data:`PROFILE` for a profile). A PDF with
+    no structure is read a section to a page; plain text so only when form feeds break it."""
+    lines = list(read.lines) if profile is None else _profiled(read.lines, profile)
+    by_page = read.media_type != PLAIN or read.pages > 1
+    sections, basis = _structured(lines, by_page=by_page)
+    return Document(
+        title=read.title, sections=sections, structure=PROFILE if profile is not None else basis
+    )
+
+
+def pdf_lines(content: bytes, name: str) -> PdfLines:
+    """A PDF as its lines, each with its page, style and spacing, its bookmarks declared on the
+    lines they name, and its running headers, footers and page numbers left out."""
     import io
 
     from pypdf import PdfReader
@@ -1509,7 +2007,7 @@ def _read_pdf(content: bytes, name: str) -> Document:
     _spaced(pages)
     lines = _bookmarked([line for page in pages for _, line in page], marks)
     title = _clean(metadata.title) if metadata is not None and metadata.title else None
-    return Document(title=title or None, sections=_sections(lines, by_page=True))
+    return PdfLines(title=title or None, lines=tuple(lines), pages=len(pages))
 
 
 def _word_rows(table: Any) -> list[Table]:

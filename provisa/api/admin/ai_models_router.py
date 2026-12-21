@@ -27,6 +27,7 @@ from fastapi import APIRouter, Request
 from provisa.core.http_failure import describe_http_failure
 from provisa.api.admin._platform_guard import require_org_settings
 from provisa.api.errors import ApiError
+from provisa.reference_library.structure_model import SETTING, SETTINGS_KEY, enabled
 
 router = APIRouter()
 
@@ -38,6 +39,9 @@ _AI_MODEL_ROLES = (
     "table_selection",
     "mcp_chat",  # REQ-1794: the right-hand chat assistant panel's model (provisa/api/mcp/chat.py)
     "glossary_term_finding",  # REQ-2179: Find terms (provisa/term_finding/model.py)
+    # REQ-2389 (amended 2026-12-19): reading unstructured PDFs
+    # (provisa/reference_library/structure_model.py)
+    "library_pdf_structure",
 )
 
 # REQ-1349: org-scoped writes are read back per request, so no restart is involved. The note is
@@ -102,6 +106,9 @@ async def get_ai_models(request: Request):  # REQ-464, REQ-419, REQ-500, REQ-370
         ],
         "ai_endpoints": list(cfg.get("ai_endpoints", []) or []),  # REQ-1790
         "nl": {"rate_limit": nl.get("rate_limit")},
+        # REQ-2389 (amended 2026-12-19): whether the model named for library_pdf_structure reads
+        # the structure of the PDFs the rules find none in.
+        "library": {SETTING: enabled(cfg)},
         "api_keys_set": api_keys_set,
         # REQ-1395: whether a vendor with no key set is called with the deployment's own (an
         # install of one organization); on a server of many organizations it is not called.
@@ -332,6 +339,19 @@ async def set_ai_models(request: Request):  # REQ-464, REQ-419, REQ-500, REQ-370
             seen_ids.add(ep_id)
         updates["ai_endpoints"] = endpoints or None
         updated.append("ai_endpoints")
+
+    if "library" in body:  # REQ-2389 (amended 2026-12-19)
+        on = (body["library"] or {}).get(SETTING)
+        if not isinstance(on, bool):
+            raise ApiError(
+                400,
+                "ai_models.library_setting_invalid",
+                f"library.{SETTING} is true or false",
+            )
+        library = dict(overrides.get(SETTINGS_KEY) or {})
+        library[SETTING] = on
+        updates[SETTINGS_KEY] = library
+        updated.append(f"library.{SETTING}")
 
     if "nl" in body and "rate_limit" in body["nl"]:
         nl = dict(overrides.get("nl") or {})

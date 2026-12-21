@@ -34,6 +34,7 @@ from provisa.lineage.graph import LineageGraph, build_column_graph
 from provisa.lineage.merge import MergedGraph
 from provisa.lineage.native import NativeTable, natives_payload, sql_column_name, with_native_hop
 from provisa.lineage.read_rights import readable_graph
+from provisa.lineage.statement import refuse_untraced
 from provisa.lineage.reported import (
     RegisteredTable,
     ReportedJob,
@@ -75,6 +76,7 @@ def lineage_graph_for(
     materialized: set[str] | None = None,
     natives: list[NativeTable] | None = None,
     relations: list[str] | None = None,
+    columns: dict[str, list[str]] | None = None,
     computed: list[ComputedTable] | None = None,
 ) -> dict:
     """The render-ready lineage graph JSON for ``sql``: :func:`statement_graph`'s graph with every
@@ -87,6 +89,7 @@ def lineage_graph_for(
         materialized=materialized,
         natives=natives,
         relations=relations,
+        columns=columns,
         computed=computed,
     )
     return _payload(graph, natives_payload(graph, natives or []))
@@ -101,6 +104,7 @@ def statement_graph(
     materialized: set[str] | None = None,
     natives: list[NativeTable] | None = None,
     relations: list[str] | None = None,
+    columns: dict[str, list[str]] | None = None,
     computed: list[ComputedTable] | None = None,
 ) -> LineageGraph:
     """Build the lineage graph for ``sql`` (REQ-1160/REQ-1161). Pure core, testable
@@ -113,15 +117,32 @@ def statement_graph(
     (as the federation graph names it) so it is the registry's own node.
     ``computed`` are the registered tables' computed columns (REQ-2378): each one the statement
     reads is a hop of its own, traced to the columns its expression reads.
-    Raises ValueError on unparseable SQL (surfaced as 422 by the endpoint)."""
+    ``columns`` are the registered relations' columns by relation, for which a ``*`` in the
+    statement's select list stands.
+    Raises :class:`~provisa.lineage.statement.UntraceableStatement` (a ValueError, surfaced as 422
+    by the endpoint) for a statement it cannot trace (REQ-1161, amended 2026-12-20): one that does
+    not parse, names a relation or command the model does not hold, or has no result column
+    deriving from a source."""
     from provisa.lineage.graph import requalify_relations
     from provisa.lineage.merge import _bare_to_full, build_federation_graph, merge_graphs
+    from provisa.lineage.statement import (
+        expand_stars,
+        parse_statement,
+        refuse_unresolved,
+        refuse_untraced,
+        unresolved_references,
+    )
 
+    view_map = dict(views or [])
+    tree = parse_statement(sql, dialect)
+    registry = {"relations": relations or [], "view_relations": list(view_map)}
+    refuse_unresolved(unresolved_references(tree, commands=commands or {}, **registry))
+    if expand_stars(tree, columns=columns or {}, **registry):
+        sql = tree.sql(dialect=dialect)
     try:
         stmt = build_column_graph(sql, dialect=dialect, commands=commands or {})
     except SqlglotError as exc:
         raise ValueError(f"could not parse SQL for lineage: {exc}") from exc
-    view_map = dict(views or [])
     # Transitive closure: a referenced view may itself read other views (pet_store.fun reads
     # pet_store.test). Expand ALL of them, not just the directly-referenced ones, so the statement
     # traces through every intervening view down to the base sources — the FULL lineage.
@@ -133,6 +154,7 @@ def statement_graph(
     if not closure:
         stmt = with_computed_hops(stmt, computed or [])
         with_native_hop(stmt, natives or [])
+        refuse_untraced(stmt)
         return stmt
     # Expand each view to its own lineage (down to base sources), then stitch the statement on top: a
     # view's output node ``<schema>.<table>.<col>`` shares the id the statement (or a downstream view)
@@ -146,6 +168,7 @@ def statement_graph(
     )
     graph = with_computed_hops(merge_graphs([fed.graph, stmt]).graph, computed or [])
     with_native_hop(graph, natives or [])
+    refuse_untraced(graph)
     return graph
 
 
@@ -187,7 +210,58 @@ def role_lineage(
     """:func:`caller_lineage` for a named role, where there is no request (a preflight's build
     role, a scheduled publish's target role)."""
     registered, readable = _role_reads(state, role_id, column_rows, computed)
-    return readable_graph(graph, registered=registered, readable=readable)
+    cut = readable_graph(graph, registered=registered, readable=readable)
+    return _definitions_withheld(state, role_id, cut, registered)
+
+
+def _definitions_withheld(
+    state, role_id: str | None, graph: LineageGraph, registered: set[str]
+) -> LineageGraph:
+    """REQ-2426: ``graph`` with no text of a view's definition its reader is not shown
+    (compiler.view_definition): each edge into one of that view's columns, or into a step of it
+    (a node feeding only such columns), keeps its ends and loses its expression, as an edge with a
+    hidden input does (lineage.read_rights). ``graph`` is not changed."""
+    from provisa.api.view_definitions import withheld_views
+    from provisa.lineage.graph import Edge
+
+    hidden = withheld_views(state, role_id)
+    withheld = {
+        _relation_of(t["domain_id"], t["table_name"]) for t in state.tables if t["id"] in hidden
+    }
+    if not withheld:
+        return graph
+    down: dict[str, list[str]] = {}
+    for e in graph.edges:
+        down.setdefault(e.source, []).append(e.target)
+
+    def of_withheld(nid: str) -> bool:
+        seen, stack = {nid}, [nid]
+        while stack:
+            node = graph.nodes.get(stack.pop())
+            if node is None:
+                continue
+            if node.relation in withheld:
+                return True
+            if node.relation in registered:
+                continue
+            for child in down.get(node.id, []):
+                if child not in seen:
+                    seen.add(child)
+                    stack.append(child)
+        return False
+
+    out = LineageGraph(nodes=dict(graph.nodes), outputs=list(graph.outputs))
+    for e in graph.edges:
+        if e.transform and of_withheld(e.target):
+            e = Edge(
+                e.source,
+                e.target,
+                "",
+                tuple(op for op in e.ops if op.kind == "command"),
+                origin=e.origin,
+            )
+        out.add_edge(e)
+    return out
 
 
 def _caller_reads(
@@ -254,7 +328,7 @@ async def lineage_graph(request: Request, body: LineageGraphRequest) -> dict:
     natives = await _native_tables(state)
     column_rows = await _fetch_registry_columns(state)
     computed = await _fetch_computed_tables(state, column_rows)
-    relations = sorted({_relation_of(r["domain_id"], r["table_name"]) for r in column_rows})
+    columns = registry_columns(column_rows)
     try:
         graph = statement_graph(
             body.sql,
@@ -263,13 +337,29 @@ async def lineage_graph(request: Request, body: LineageGraphRequest) -> dict:
             views=views,
             materialized=mats,
             natives=natives,
-            relations=relations,
+            relations=sorted(columns),
+            columns=columns,
             computed=computed,
         )
+        graph = caller_lineage(request, state, graph, column_rows, computed)
+        # REQ-1161: what the caller reads of it must trace too, or the page would draw a result
+        # box with no edges. Refused in the same words as an untraced statement, so a column the
+        # caller is not served reads as one the statement does not trace.
+        refuse_untraced(graph)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    graph = caller_lineage(request, state, graph, column_rows, computed)
     return _payload(graph, _natives_for(request, graph, natives))
+
+
+def registry_columns(column_rows: list[dict]) -> dict[str, list[str]]:
+    """Each registered relation's columns, by SQL name, in registry order (REQ-1161): what a ``*``
+    of a statement stands for."""
+    out: dict[str, list[str]] = {}
+    for row in column_rows:
+        out.setdefault(_relation_of(row["domain_id"], row["table_name"]), []).append(
+            sql_column_name(row)
+        )
+    return out
 
 
 async def _fetch_view_rows(state) -> list[dict]:

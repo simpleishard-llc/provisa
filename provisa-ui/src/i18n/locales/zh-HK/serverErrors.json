@@ -22,7 +22,8 @@
     "ai_models": {
       "vector_model_fields_required": "每個 vector_models 項目都需要 id、provider 及 dimensions",
       "embedding_library_missing": "嵌入模型 {{model}} 使用 {{provider}} 提供者，需要 {{extra}} 擴充套件（模組 {{module}} 未安裝）：pip install 'provisa[{{extra}}]'。",
-      "vector_model_batch_invalid": "向量模型 {{model}}：{{field}} 必須是大於零的整數"
+      "vector_model_batch_invalid": "向量模型 {{model}}：{{field}} 必須是大於零的整數",
+      "library_setting_invalid": "library.pdf_structure_by_model 為 true 或 false"
     },
     "ai": {
       "key_required": "{{vendor}} 沒有金鑰。請在 管理 > AI 模型 中設定。",
@@ -943,7 +944,10 @@
       },
       "owner_not_eligible": "{{owner}} 沒有具備 data_product_owner 能力的角色，因此不能被指定為數據產品 {{data_product}} 的擁有者。請先授予其此類角色。",
       "owner_role_not_eligible": "角色 {{role}} 不具備 data_product_owner 能力，因此不能被指定為數據產品 {{data_product}} 的擁有者。請先為該角色授予此能力。",
-      "owners_change_refused": "只有組織管理員或數據產品 {{data_product}} 的現任擁有者可以更改其擁有者。"
+      "owners_change_refused": "只有組織管理員或數據產品 {{data_product}} 的現任擁有者可以更改其擁有者。",
+      "offer": {
+        "product_not_live": "只有已上線的數據產品可以新增方案；{{data_product}} 為 {{status}}。"
+      }
     },
     "erd": {
       "database_unavailable": "無法讀取 ERD 版面:資料庫無法使用",

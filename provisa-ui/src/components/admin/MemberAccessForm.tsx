@@ -13,7 +13,7 @@ import { useTranslation } from "react-i18next";
 import { Button, TextInput } from "@mantine/core";
 import { Select } from "../Select";
 import { DateInput } from "@mantine/dates";
-import { Plus, X } from "lucide-react";
+import { X } from "lucide-react";
 import { grantMemberAccess } from "../../api/admin";
 import { useCapability } from "../../hooks/useCapability";
 import { tomorrow, untilEndOf } from "../../lib/grantUntil";
@@ -21,6 +21,7 @@ import { FieldGroup, FormEntry, FormField, FormFooter, FormLayout } from "../for
 import { MultiSelect } from "../MultiSelect";
 import { EntitlementPicker } from "../entitlements/EntitlementPicker";
 import { kindInfo, useEntitlementKinds } from "../entitlements/kinds";
+import { CreateButton } from "../CreateButton";
 
 /** One entitlement list of a grant the save makes. */
 interface ListRow {
@@ -217,16 +218,14 @@ export function MemberAccessForm({
         })}
       {assigns && (
         <FormField size="medium">
-          <Button
+          <CreateButton
             variant="default"
             size="xs"
-            leftSection={<Plus size={14} />}
             onClick={addList}
             disabled={roleIds.length === 0}
             data-testid="member-access-add-list"
-          >
-            {t("localUsers.addList")}
-          </Button>
+            label={t("localUsers.addList")}
+          />
         </FormField>
       )}
       {assigns && lists.length > 0 && (

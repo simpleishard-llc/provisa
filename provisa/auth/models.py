@@ -108,6 +108,11 @@ class RoleAssignment:  # REQ-120
     expires_at: datetime | None = field(default=None, compare=False)
 
 
+class DirectoryUnreachable(Exception):  # REQ-812
+    """An outside directory could not be asked what it holds of an account: unknown, which is
+    not a refusal."""
+
+
 class AuthProvider(ABC):  # REQ-120
     """Abstract base for authentication providers."""
 
@@ -131,7 +136,8 @@ class AuthProvider(ABC):  # REQ-120
 
     async def reread(self, identity: AuthIdentity) -> AuthIdentity:  # REQ-812
         """``identity`` as the provider holds it now: its roles read again at the source. Raises
-        ValueError, as sign-in does, when the account no longer signs in. Only a provider whose
+        ValueError, as sign-in does, when the account no longer signs in, and
+        :class:`DirectoryUnreachable` when the source cannot be asked. Only a provider whose
         :attr:`rereads` is true answers."""
         raise NotImplementedError(
             f"auth provider {self.provider_name!r} cannot re-read a signed-in identity"

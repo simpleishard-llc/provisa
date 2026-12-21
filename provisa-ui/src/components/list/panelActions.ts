@@ -16,6 +16,11 @@ import { createContext, useLayoutEffect, useMemo, useRef, useState } from "react
 
 export const PanelActionsContext = createContext<HTMLElement | null | undefined>(undefined);
 
+// REQ-2198: whether the panel's actions are disabled by a delete in progress. The head's own
+// fieldset disables the actions standing in it; this disables those moved into its (...) menu,
+// which is drawn outside the head.
+export const PanelLockedContext = createContext(false);
+
 // Where a form in a detail panel says what is wrong with it: one line under the panel's pinned
 // head, in view however far the form is scrolled. Same three values as the actions' slot.
 export const PanelNoticeContext = createContext<HTMLElement | null | undefined>(undefined);

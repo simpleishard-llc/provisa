@@ -16,13 +16,20 @@
 
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Stack, Table, Text, TextInput, Textarea } from "@mantine/core";
+import { Alert, Stack, Table, Text, TextInput } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { FileBarChart } from "lucide-react";
-import { useDeleteTable, useRegisterTable, useTables } from "../../hooks/useAdminQueries";
+import {
+  useDeleteTable,
+  useReadTableDetails,
+  useRegisterTable,
+  useTables,
+} from "../../hooks/useAdminQueries";
 import { DERIVED_SOURCE_ID } from "../../types/admin";
 import type { ListedTable } from "../../types/admin";
 import { GovernedTableViewer } from "../GovernedTableViewer";
+import { CodeEditorField } from "../CodeEditorField";
+import { SqlExplorerButton } from "../SqlExplorerButton";
 import { reportCellHref } from "../../lib/reportCellHref";
 import { useAuth } from "../../context/AuthContext";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
@@ -62,6 +69,7 @@ export function ReportsTab({ title }: { title: string }) {
   const { tables, loading: tablesLoading, refetch: refetchTables } = useTables({ inPage: true });
   const { registerTable } = useRegisterTable();
   const { deleteTable } = useDeleteTable();
+  const readTableDetails = useReadTableDetails();
 
   const reports = useMemo(
     () =>
@@ -139,6 +147,13 @@ export function ReportsTab({ title }: { title: string }) {
     }
   };
 
+  const fullRowOf = async (report: ListedTable) => {
+    const full = (await readTableDetails()).find((tbl) => tbl.id === report.id);
+    // Listed a moment ago and gone from the full read: deleted in between.
+    if (full === undefined) throw new Error(`Report ${nameOf(report)} is no longer registered`);
+    return full;
+  };
+
   const handleDelete = async (report: ListedTable) => {
     const result = await deleteTable(report.id);
     if (!result.success) throw new Error(result.message);
@@ -177,16 +192,19 @@ export function ReportsTab({ title }: { title: string }) {
         />
       </FormField>
       <FormField size="full">
-        <Textarea
+        <CodeEditorField
           label={t("reportsTab.sqlLabel")}
           value={addSql}
-          onChange={(e) => setAddSql(e.currentTarget.value)}
-          autosize
-          minRows={5}
-          styles={{ input: { fontFamily: "monospace" } }}
+          onChange={setAddSql}
+          language="sql"
           data-testid="report-sql-input"
           {...required.field("sql")}
         />
+      </FormField>
+      <FormField size="full">
+        <SqlExplorerButton sql={addSql} data-testid="report-sql-explorer">
+          {t("viewDefinitionForm.openSqlEditor")}
+        </SqlExplorerButton>
       </FormField>
       {addError && (
         <FormField size="full">
@@ -216,6 +234,16 @@ export function ReportsTab({ title }: { title: string }) {
         <CapabilityGate capability="table_registration">
           <PanelActions>
             <fieldset className="panel-action-set">
+              {/* A custom report is a view: its SQL is edited in the Explorer, whose Update view
+                  saves the whole row back, so the row is read in full on the press. */}
+              <SqlExplorerButton
+                sql={report.viewSql}
+                viewTable={() => fullRowOf(report)}
+                tip={t("tableReadView.editSqlTitle")}
+                data-testid="report-edit-sql"
+              >
+                {t("tableReadView.editSqlButton")}
+              </SqlExplorerButton>
               <PanelDelete
                 itemKey={report.tableName}
                 title={t("reportsTab.delete")}

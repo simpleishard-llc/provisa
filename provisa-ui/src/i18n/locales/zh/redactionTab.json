@@ -18,7 +18,7 @@
     "kindReference": "引用",
     "patternPlaceholder": "正则表达式，例如 \\bEMP-\\d{6}\\b",
     "referencePlaceholder": "${secret:NAME} 或 ${env:NAME}",
-    "add": "添加规则",
+    "add": "规则",
     "remove": "删除规则",
     "saved": "已保存。规则自现在起生效。"
   }

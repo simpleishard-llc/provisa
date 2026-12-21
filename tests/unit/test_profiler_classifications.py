@@ -278,6 +278,12 @@ async def test_the_kinds_are_listed_and_switched_by_the_decisions_own_right(
     monkeypatch.setattr(capmod, "_resolved_capabilities", lambda _identity, _state: held)
     request = cast(Any, _request())
     if admitted:
+        from provisa.profiler import kind_terms
+
+        # The org's kinds have their terms, as the org's build gives them (REQ-2147, amended
+        # 2026-12-20).
+        async with db.acquire() as conn:
+            await kind_terms.seed(conn)
         listed = await router_mod.list_kinds(request)
         assert {k["id"] for k in listed["kinds"]} == {k.id for k in catalogue()}
         everything_but_city = [k.id for k in catalogue() if k.id != "city"]

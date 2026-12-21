@@ -22,7 +22,8 @@
     "ai_models": {
       "vector_model_fields_required": "jeder vector_models-Eintrag erfordert id, provider und dimensions",
       "embedding_library_missing": "Das Embedding-Modell {{model}} verwendet den Anbieter {{provider}}, der das Extra {{extra}} benötigt (das Modul {{module}} ist nicht installiert): pip install 'provisa[{{extra}}]'.",
-      "vector_model_batch_invalid": "Vektormodell {{model}}: {{field}} muss eine ganze Zahl größer als null sein"
+      "vector_model_batch_invalid": "Vektormodell {{model}}: {{field}} muss eine ganze Zahl größer als null sein",
+      "library_setting_invalid": "library.pdf_structure_by_model ist true oder false"
     },
     "ai": {
       "key_required": "{{vendor}} hat keinen Schlüssel. Legen Sie einen unter Admin, KI-Modelle fest.",
@@ -943,7 +944,10 @@
       },
       "owner_not_eligible": "{{owner}} hat keine Rolle mit der Capability data_product_owner und kann daher nicht als Eigentümer des Datenprodukts {{data_product}} benannt werden. Weisen Sie zuerst eine solche Rolle zu.",
       "owner_role_not_eligible": "Die Rolle {{role}} hat die Capability data_product_owner nicht und kann daher nicht als Eigentümer des Datenprodukts {{data_product}} benannt werden. Geben Sie der Rolle zuerst diese Capability.",
-      "owners_change_refused": "Nur ein Org-Administrator oder ein aktueller Eigentümer des Datenprodukts {{data_product}} kann dessen Eigentümer ändern."
+      "owners_change_refused": "Nur ein Org-Administrator oder ein aktueller Eigentümer des Datenprodukts {{data_product}} kann dessen Eigentümer ändern.",
+      "offer": {
+        "product_not_live": "Ein Angebot wird nur für ein aktives Datenprodukt abgegeben; {{data_product}} ist {{status}}."
+      }
     },
     "erd": {
       "database_unavailable": "Die ERD-Layouts können nicht gelesen werden: Die Datenbank ist nicht verfügbar",

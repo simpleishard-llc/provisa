@@ -93,6 +93,7 @@
       "badge": "historial",
       "title": "Guarda historial: consúltelo a una fecha o tal como se registró (Viaje en el tiempo)"
     },
+    "active": "Activa",
     "withdrawn": "Retirada",
     "withdrawnTitle": "Fuera de producción: ningún rol la lee hasta que se restituya",
     "sourceWithdrawnTitle": "Su origen {{source}} está retirado: ningún rol la lee hasta que se restituya el origen",

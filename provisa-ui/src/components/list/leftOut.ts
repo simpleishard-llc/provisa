@@ -146,6 +146,8 @@ export function domainNarrowing<T>(
   domainsOf: (item: T) => readonly string[],
 ): Narrowing<T> | null {
   if (viewDomains === null) return null;
+  // REQ-2281 (amended 2026-12-20, ENTITIES IS A DOMAIN YOU CAN VIEW): entities narrows like every
+  // domain, so an entity hub or values table hides while Entities is unchecked.
   return {
     hides: (item) => {
       const own = domainsOf(item);
