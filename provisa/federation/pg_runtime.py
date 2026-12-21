@@ -770,18 +770,23 @@ class _AdbcConnectionPool(_IdleClosing):
 
     def renew(self, dsn: str) -> None:
         """Every connection from now on opens with ``dsn`` (REQ-986: its startup options): the idle
-        ones close now, and each checked out closes when it is given back."""
-        with self._lock:
-            self._connect = lambda: self._adbc_connect(dsn, autocommit=True)
-            idle, self._pool = self._pool, []
+        ones close now, and each checked out closes when it is given back. One section the
+        request's deadline does not interrupt (REQ-1905), as ``discard``: a raise between the count
+        and the close would lose a connection's place for good."""
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            with self._lock:
+                self._connect = lambda: self._adbc_connect(dsn, autocommit=True)
+                idle, self._pool = self._pool, []
+                for con in idle:
+                    del self._since[id(con)]
+                    self._created -= 1
+                self._stale = set(self._out)
+                self._stop_timer()
+                self._not_empty.notify_all()
             for con in idle:
-                del self._since[id(con)]
-                self._created -= 1
-            self._stale = set(self._out)
-            self._stop_timer()
-            self._not_empty.notify_all()
-        for con in idle:
-            con.close()
+                con.close()
 
 
 def _install_fuzzy_match(con: Any) -> bool:
