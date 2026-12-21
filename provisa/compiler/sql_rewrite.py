@@ -594,7 +594,17 @@ def tables_named(ctx: CompilationContext, table: exp.Table) -> list[tuple[str, s
             return [found]
         name = f"{schema}.{name}"
     elif pairs := by_name.get(name) or ([by_field[name]] if name in by_field else []):
-        return sorted({by_schema_name[(schema.lower(), held.lower())] for schema, held in pairs})
+        tables = set(pairs)
+        triples = {by_schema_name[(schema.lower(), held.lower())] for schema, held in tables}
+        if len(triples) < len(tables):
+            # Tables whose names differ only in letter case (``Customers`` and ``customers`` of
+            # one schema) are one entry by name in lower case: counted before it, they are
+            # several, never the one registered last.
+            return sorted(
+                (by_schema_name[(schema.lower(), held.lower())][0], schema, held)
+                for schema, held in tables
+            )
+        return sorted(triples)
     return sorted(context_derived(ctx, "governed_names", _governed_names).get(name, ()))
 
 

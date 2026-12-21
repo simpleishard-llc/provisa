@@ -125,6 +125,7 @@ def _state(
             "tables": [
                 {"id": 1, "source_id": "fx", "domain_id": "fx"},
                 {"id": 2, "source_id": "fx", "domain_id": "fx"},
+                {"id": 4, "source_id": "fx", "domain_id": "fx"},
             ],
         },
         tracked_functions={"rank_suppliers": RANK_SUPPLIERS},
@@ -839,6 +840,10 @@ def _masked_where_east() -> GovernanceContext:
         MaskType.by_source, source_column="region", by_source=(("east", hidden),)
     )
     gov.masking_rules[(1, "raw_address")] = (by_region, "varchar")
+    # What the definitions below read beside it: a supplier's name, and its offices' table.
+    gov.all_columns[1].append(("name", "varchar"))
+    gov.table_map.update({"fx.offices": 4, "offices": 4})
+    gov.all_columns[4] = [("supplier_id", "integer"), ("region", "varchar")]
     return gov
 
 

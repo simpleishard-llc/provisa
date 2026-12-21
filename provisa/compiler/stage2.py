@@ -1497,17 +1497,41 @@ class _Relation:  # REQ-039
         """The exposed name of the column a reference reads as ``name``: by its exposed name as
         PostgreSQL folds an unquoted one, its published name or its physical name. None when the
         relation exposes no such column."""
-        from provisa.compiler.naming import apply_sql_name
+        return column_named(self.columns, name, quoted, registered_name(gov_ctx, self.tid, name))
 
-        folded = name if quoted else name.lower()
-        physical = registered_name(gov_ctx, self.tid, name)
-        for out, phys in self.columns:
-            if folded == out or (not quoted and folded == out.lower()):
-                return out
-        for out, phys in self.columns:
-            if physical in (phys, apply_sql_name(phys)) or folded == apply_sql_name(phys).lower():
-                return out
-        return None
+
+def exposed_as(
+    gov_ctx: GovernanceContext, tid: int, physical: str, as_named: exp.Identifier | None
+) -> str:  # REQ-039, REQ-040
+    """The name a relation of table ``tid`` exposes its column ``physical`` under: the name an
+    alias column list gives it in its place (``as_named``), as PostgreSQL folds it, else its
+    published name, else its SQL name."""
+    from provisa.compiler.naming import apply_sql_name
+
+    if as_named is not None:
+        return folded_name(as_named)
+    return gov_ctx.published_name.get((tid, physical), apply_sql_name(physical))
+
+
+def column_named(
+    columns: Sequence[tuple[str, str]], name: str, quoted: bool, physical: str
+) -> str | None:  # REQ-039
+    """Of ``columns`` -- each a relation's column by the name it is exposed under, with its
+    physical name -- the exposed name of the one a reference reads as ``name`` (``quoted`` as
+    written; ``physical``, the registered name it resolves to): by its exposed name as PostgreSQL
+    folds an unquoted one, its published name or its physical name. None when none is it. The one
+    rule a column's name is resolved by, for a direct read (:class:`_Relation`) and for what a
+    stored view's output is computed from (``mv.transform_view_rules``)."""
+    from provisa.compiler.naming import apply_sql_name
+
+    folded = name if quoted else name.lower()
+    for out, _phys in columns:
+        if folded == out or (not quoted and folded == out.lower()):
+            return out
+    for out, phys in columns:
+        if physical in (phys, apply_sql_name(phys)) or folded == apply_sql_name(phys).lower():
+            return out
+    return None
 
 
 def _relation(node: exp.Expr | None) -> _Relation | None:  # pyright: ignore[reportPrivateImportUsage]
@@ -1634,10 +1658,7 @@ def _governed_relation(
         if not served and not view_body:
             continue
         sql_name = apply_sql_name(physical)
-        out = gov_ctx.published_name.get((tid, physical), sql_name)
-        as_named = next(names, None)
-        if as_named is not None:
-            out = as_named.name if as_named.quoted else as_named.name.lower()
+        out = exposed_as(gov_ctx, tid, physical, next(names, None))
         # A column registered at a path in its document is read by its own name: a source whose
         # connector resolves the path holds it so (Trino's live MongoDB catalog holds the
         # document instead, and the routed statement reads the path there,
@@ -1719,7 +1740,7 @@ def _governed_relation(
             relation.set(k, v)
     relation.meta[_GOVERNED] = True
     relation.meta[_RELATION] = _Relation(
-        tid, _folded(relation.args["alias"].this), columns, frozenset(hidden), carried_keys
+        tid, folded_name(relation.args["alias"].this), columns, frozenset(hidden), carried_keys
     )
     if tid in gov_ctx.stored_paths:
         _read_stored(relation.this, tbl, tid, gov_ctx)
@@ -1865,7 +1886,7 @@ def _extracted(column: exp.Column, keys: list[str]) -> exp.Expr:  # pyright: ign
     return value
 
 
-def _folded(identifier: exp.Identifier | None) -> str:
+def folded_name(identifier: exp.Identifier | None) -> str:
     if identifier is None:
         return ""
     return identifier.name if identifier.quoted else identifier.name.lower()
@@ -2008,14 +2029,14 @@ def _resolve(col: exp.Column, gov_ctx: GovernanceContext) -> tuple[_Relation, st
     if isinstance(col.this, exp.Star):
         return None
     quoted = bool(col.this.quoted) if isinstance(col.this, exp.Identifier) else False
-    qualifier = _folded(col.args.get("table"))
+    qualifier = folded_name(col.args.get("table"))
     scope = col.find_ancestor(exp.Select)
     while scope is not None:
         for item in _from_items(scope):
             relation = _relation(item)
             if qualifier:
                 if (
-                    _folded(item.args["alias"].this if item.args.get("alias") else None)
+                    folded_name(item.args["alias"].this if item.args.get("alias") else None)
                     != qualifier
                 ):
                     continue
@@ -2104,7 +2125,7 @@ def _refuse_unserved(col: exp.Column, gov_ctx: GovernanceContext) -> None:  # RE
         raise PermissionError(f"[V008] {reserved_name_message('SQL', col.name)}")
     if col.find_ancestor(exp.Lambda) is not None:
         return
-    qualifier = _folded(col.args.get("table"))
+    qualifier = folded_name(col.args.get("table"))
     first = col.find_ancestor(exp.Select)
     if first is not None and not qualifier and _names_an_output(col, first, exp.Order):
         return
@@ -2115,7 +2136,7 @@ def _refuse_unserved(col: exp.Column, gov_ctx: GovernanceContext) -> None:  # RE
         if qualifier:
             for item in items:
                 alias = item.args.get("alias")
-                if _folded(alias.this if alias else None) != qualifier:
+                if folded_name(alias.this if alias else None) != qualifier:
                     continue
                 relation = _relation(item)
                 if relation is not None and _unserved(relation, col, gov_ctx):
@@ -2191,9 +2212,9 @@ def _govern_whole_rows(tree: exp.Expr) -> None:  # pyright: ignore[reportPrivate
         if isinstance(col.this, exp.Star):
             if in_list or not col.table:
                 continue  # a select-list star is expanded with the rest (_expand_stars)
-            name = _folded(col.args.get("table"))
+            name = folded_name(col.args.get("table"))
         elif not col.table:
-            name = _folded(col.this)
+            name = folded_name(col.this)
         else:
             continue
         scope = col.find_ancestor(exp.Select)
@@ -2201,7 +2222,8 @@ def _govern_whole_rows(tree: exp.Expr) -> None:  # pyright: ignore[reportPrivate
             hits = [
                 item
                 for item in _from_items(scope)
-                if item.args.get("alias") is not None and _folded(item.args["alias"].this) == name
+                if item.args.get("alias") is not None
+                and folded_name(item.args["alias"].this) == name
             ]
             if hits:
                 relation = _relation(hits[0])
@@ -2298,12 +2320,12 @@ def _expand_stars(
             if isinstance(expr, exp.Star):
                 covered = items
             elif isinstance(expr, exp.Column) and isinstance(expr.this, exp.Star):
-                qualifier = _folded(expr.args.get("table"))
+                qualifier = folded_name(expr.args.get("table"))
                 covered = [
                     i
                     for i in items
                     if i.args.get("alias") is not None
-                    and _folded(i.args["alias"].this) == qualifier
+                    and folded_name(i.args["alias"].this) == qualifier
                 ]
             else:
                 expanded.append(expr)
@@ -3331,13 +3353,13 @@ def _govern_plain_write(
     """An UPDATE or DELETE whose expressions read only its target, governed in place: a column the
     role is not served is refused (V003) and a masked one is its mask. Returns the role's WHERE."""
     alias = _alias_for(target)
-    names = {_folded(target.this), alias.lower(), alias}
+    names = {folded_name(target.this), alias.lower(), alias}
     values = [e.expression for e in write.expressions] if isinstance(write, exp.Update) else []
     for part in [*values, role_where]:
         if part is None:
             continue
         for col in list(part.find_all(exp.Column)) if not isinstance(part, exp.Column) else [part]:
-            if col.table and _folded(col.args.get("table")) not in names:
+            if col.table and folded_name(col.args.get("table")) not in names:
                 continue
             _refuse_hidden(col, tid, gov_ctx)
             physical = registered_name(gov_ctx, tid, col.name)
@@ -3458,7 +3480,7 @@ def _govern_conflict(write: exp.Insert, target: exp.Table) -> None:
         if part.find(exp.Query) is not None:
             raise PermissionError("[V006] ON CONFLICT DO UPDATE may not read a subquery")
         for col in list(part.find_all(exp.Column)) if not isinstance(part, exp.Column) else [part]:
-            if _folded(col.args.get("table")) != "excluded":
+            if folded_name(col.args.get("table")) != "excluded":
                 raise PermissionError(
                     f"[V003] ON CONFLICT DO UPDATE may read EXCLUDED and constants, not the "
                     f"existing row's {col.name!r}"
@@ -3473,7 +3495,7 @@ def _govern_merge(
     from provisa.compiler.write_admission import ADMITTED
 
     alias = _alias_for(target)
-    names = {_folded(target.this), alias.lower(), alias}
+    names = {folded_name(target.this), alias.lower(), alias}
     on = write.args.get("on")
     if on is not None:
         if on.find(exp.Query) is not None:
@@ -3481,13 +3503,13 @@ def _govern_merge(
         for col in on.find_all(exp.Column):
             if not col.table:
                 raise PermissionError(f"[V006] qualify {col.name!r} in the MERGE's ON")
-            if _folded(col.args.get("table")) in names:
+            if folded_name(col.args.get("table")) in names:
                 _refuse_hidden(col, tid, gov_ctx)
     whens = write.args.get("whens")
     for col in whens.find_all(exp.Column) if whens is not None else []:
         if col.meta.get(ADMITTED):
             continue  # REQ-2001: the role's delete rule, which admission put there
-        if not col.table or _folded(col.args.get("table")) in names:
+        if not col.table or folded_name(col.args.get("table")) in names:
             if isinstance(col.parent, exp.EQ) and col.parent.this is col:
                 continue  # the column a WHEN sets
             if isinstance(col.parent, exp.Tuple) and isinstance(col.parent.parent, exp.Insert):
