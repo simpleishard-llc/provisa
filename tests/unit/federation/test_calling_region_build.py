@@ -332,7 +332,9 @@ async def test_a_calling_regions_build_is_no_change_of_its_table(monkeypatch):
     table_triggers.table_changed(SimpleNamespace(), _US_KEY)
     assert spawned == []
     table_triggers.table_changed(SimpleNamespace(), _US_KEY[:3])
-    assert spawned == ["triggers:change:s1.public.events", "entities:changed:s1.public.events"]
+    # REQ-2281 (amended 2026-12-19): an entity view is refreshed through the view machinery's
+    # event graph, so the change fires the table's triggers alone.
+    assert spawned == ["triggers:change:s1.public.events"]
 
 
 async def test_a_calling_regions_build_is_not_stamped_on_its_tables_node(

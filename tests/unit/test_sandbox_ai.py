@@ -62,6 +62,9 @@ def test_every_completion_role_of_a_sandbox_tier_org_uses_the_tier_model(tier_ai
                 "table_selection",
                 "mcp_chat",
                 "glossary_term_finding",
+                # REQ-2389 (amended 2026-12-19): named here like every role; the org setting
+                # pdf_structure_by_model still decides whether it reads a PDF's structure.
+                "library_pdf_structure",
             )
         }
         assert "vector_models" not in defaults  # no embedding model in a sandbox

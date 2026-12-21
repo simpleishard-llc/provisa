@@ -10,7 +10,7 @@
 // permission from the copyright holder.
 
 import { useLayoutEffect, type Ref } from "react";
-import { X } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { ActionIcon, Group, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { CopyButton } from "../CopyButton";
@@ -83,6 +83,8 @@ export function FilterInput({
           value={value}
           onChange={(e) => change(e.target.value)}
           data-testid={testId}
+          // On the input itself, so it is centred on the box in any container (REQ-2277).
+          leftSection={<Search size={14} aria-hidden data-testid={`${testId}-icon`} />}
           rightSection={
             <Group gap={2} wrap="nowrap">
               <CopyButton text={value} size={11} />

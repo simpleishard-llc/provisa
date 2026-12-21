@@ -295,6 +295,7 @@ CREATE TABLE IF NOT EXISTS registered_tables (
     modeling_history TEXT,  -- REQ-1320: originating entity history mode ('scd2' | 'snapshot' | NULL)
     view_metrics JSONB,     -- REQ-1318: declarative metric-view spec {metrics, dimensions, filters}; view_sql holds the generated SELECT
     golden_record JSONB,    -- REQ-2281: {entity, made_by, made_at} of a view adopting an entity's golden records
+    granted_roles JSONB,    -- REQ-2281: the roles an entity view was granted at its last sync; NULL for every other table
     -- REQ-1919: the rest of a table's settings, held here so the store alone owns the model.
     approval_hook BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-204/247
     hot           BOOLEAN,  -- NULL = auto-detect
@@ -3546,6 +3547,9 @@ CREATE TABLE IF NOT EXISTS reference_documents (
     collection_id   INTEGER REFERENCES reference_collections(id) ON DELETE CASCADE,
     member_path     TEXT,
     member_stamp    TEXT,
+    structure       TEXT,
+    reading_profile JSONB,
+    reading_lines   BYTEA,
     tenant_id       UUID,
     CONSTRAINT reference_documents_collection_id_member_path_key UNIQUE (collection_id, member_path)
 );
@@ -3566,6 +3570,11 @@ ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS collection_id INTEGER
     REFERENCES reference_collections(id) ON DELETE CASCADE;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS member_path TEXT;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS member_stamp TEXT;
+-- REQ-2389 (amended 2026-12-19): how a PDF's sections were found, its reading profile (the org's
+-- model's or a steward's), and the lines of a PDF the rules found no structure in.
+ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS structure TEXT;
+ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS reading_profile JSONB;
+ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS reading_lines BYTEA;
 ALTER TABLE reference_documents DROP CONSTRAINT IF EXISTS reference_documents_kind_check;
 ALTER TABLE reference_documents ADD CONSTRAINT reference_documents_kind_check
     CHECK (source_kind IN ('file', 'url', 'folder', 'github'));

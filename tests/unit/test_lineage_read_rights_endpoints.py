@@ -144,3 +144,29 @@ def test_the_statement_graph_is_capped_the_same_way(wired) -> None:
     )
     assert "v_orders" not in json.dumps(out)
     assert {n["id"] for n in out["nodes"]} >= {"sales.orders.amount", "sales.mart.amount"}
+
+
+def _statement(role: str | None, sql: str) -> dict:
+    return asyncio.run(lineage_graph(_as(role), LineageGraphRequest(sql=sql)))
+
+
+def test_a_statement_the_caller_reads_none_of_is_refused_not_drawn_empty(wired) -> None:
+    # REQ-1161 (amended 2026-12-20): never a result box with no edges. The analyst reads nothing
+    # sales.leak derives from, so the statement is refused -- in the words an untraced statement
+    # gets, never saying a column was withheld.
+    from fastapi import HTTPException
+
+    assert _statement("auditor", "SELECT x FROM sales.leak")["edges"]
+    with pytest.raises(HTTPException) as refused:
+        _statement("analyst", "SELECT x FROM sales.leak")
+    assert refused.value.status_code == 422
+    assert "no result column derives from a source column" in str(refused.value.detail)
+
+
+def test_a_statement_naming_a_relation_the_model_lacks_is_refused_naming_it(wired) -> None:
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as refused:
+        _statement("auditor", "SELECT amount FROM sales.nowhere")
+    assert refused.value.status_code == 422
+    assert "relation sales.nowhere" in str(refused.value.detail)

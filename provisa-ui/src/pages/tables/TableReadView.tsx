@@ -17,6 +17,7 @@ import { Fragment, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { ChartColumn, DatabaseZap, Eye, Pencil, ShieldCheck } from "lucide-react";
 import { Tip } from "../../components/Tip";
+import { SqlExplorerButton } from "../../components/SqlExplorerButton";
 import { ActionIcon, Badge, Box, Button, Group, Table, Text } from "@mantine/core";
 import type { NavigateFunction } from "react-router-dom";
 import type { RegisteredTable, DataProduct, Relationship, Source } from "../../types/admin";
@@ -194,19 +195,16 @@ export function TableReadView({
         <Group justify="flex-start" wrap="wrap">
           <ReplicatingMark build={build} size="detail" />
           {table.viewSql && (
-            <Tip text={t("tableReadView.editSqlTitle")}>
-              <Button
-                data-testid="table-read-view-edit-sql"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  navigate("/sql", { state: { sql: table.viewSql, viewTable: table } });
-                }}
-              >
-                {viewsOnly
-                  ? t("tableReadView.editSqlButton")
-                  : t("tableReadView.openInExplorerButton")}
-              </Button>
-            </Tip>
+            <SqlExplorerButton
+              sql={table.viewSql}
+              viewTable={table}
+              tip={t("tableReadView.editSqlTitle")}
+              data-testid="table-read-view-edit-sql"
+            >
+              {viewsOnly
+                ? t("tableReadView.editSqlButton")
+                : t("tableReadView.openInExplorerButton")}
+            </SqlExplorerButton>
           )}
           {table.viewSql && onEditDefinition && !hidingOnly && (
             <Tip text={t("tableReadView.editDefinitionTitle")}>
@@ -346,7 +344,7 @@ export function TableReadView({
               consequence={t("tableReadView.withdrawConsequence")}
               region={table.region}
               putBackRegions={putBackRegions}
-              scope={table.viewSql != null ? "view" : "table"}
+              scope={table.viewSql != null || table.viewSqlWithheld != null ? "view" : "table"}
               onWithdraw={() => onWithdraw(table.id)}
               onPutBack={(region) => onPutBack(table.id, region)}
               testId="table-read-view"

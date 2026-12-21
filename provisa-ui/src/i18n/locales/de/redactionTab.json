@@ -18,7 +18,7 @@
     "kindReference": "Referenz",
     "patternPlaceholder": "Ein regulärer Ausdruck, z. B. \\bEMP-\\d{6}\\b",
     "referencePlaceholder": "${secret:NAME} oder ${env:NAME}",
-    "add": "Regel hinzufügen",
+    "add": "Regel",
     "remove": "Regel entfernen",
     "saved": "Gespeichert. Die Regeln gelten ab sofort."
   }

@@ -354,6 +354,7 @@ registry_has() {{ :; }}
 {_function("slot_coordinator")}
 {_function("slots_json")}
 {_function("tf_unset_variables")}
+{_function("tf_variable_value")}
 {_function("release_terraform_ready")}
 {_function("release_disks_ready")}
 {_function("release_preflight")}

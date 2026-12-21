@@ -1020,6 +1020,13 @@ services:
       PROVISA_EMAIL_API_KEY: "\${PROVISA_EMAIL_API_KEY:-}"
       PROVISA_MAIL_FROM: "\${PROVISA_MAIL_FROM:-}"
       PROVISA_MAIL_BASE_URL: "\${PROVISA_MAIL_BASE_URL:-}"
+      # REQ-918 (amended 2026-12-20, ONE DEPLOYMENT KEY OUTSIDE THE VMS): the deployment's master
+      # encryption key (terraform/gcp-saas: the provisa-encryption-key secret, persisted into
+      # provisa.env by write_env_file), the one key every app container of every VM holds, the
+      # sandbox and regions tiers included (they merge this anchor). Passed through with no value:
+      # unset on the node, it stays unset in the container, and an app whose control plane records
+      # a key's fingerprint refuses at start (secrets_store.require_the_deployments_key_at_start).
+      PROVISA_ENCRYPTION_KEY:
       # REQ-1455/REQ-1474: the merchant of record, Stripe. This base REPLACES docker-compose.app.yml
       # and forwards no variable it does not name, so the commercial plugin's settings have to be
       # listed here or they never enter the container — provisa.env holding them is not enough.
@@ -1472,6 +1479,7 @@ write_env_file() {
              PROVISA_SANDBOX_REGIONS_PUBLISH PROVISA_SANDBOX_REGIONS_WAREHOUSE_PUBLISH \
              PROVISA_SANDBOX_INSTANCE PROVISA_SANDBOX_IDLE_STOP_SECONDS \
              ASKAMERICA_API_KEY \
+             PROVISA_ENCRYPTION_KEY \
              TRINO_HOST TRINO_PORT \
              PROVISA_ISOLATED_ENGINE_HOST_TEMPLATE PROVISA_ISOLATED_ENGINE_PORT; do
     if [ -n "${!var:-}" ]; then

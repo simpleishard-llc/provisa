@@ -44,6 +44,7 @@ const SSN = {
   families: ["text", "numeric"],
   threshold: 0.9,
   term: "us social security number",
+  termIds: [41],
   maskPreset: "ssn_last4",
   enabled: true,
 };
@@ -59,6 +60,7 @@ const CITY = {
   families: ["text"],
   threshold: 0.9,
   term: "city",
+  termIds: [42],
   maskPreset: null,
   enabled: true,
 };
@@ -74,6 +76,7 @@ const BADGE = {
   families: ["text", "numeric"],
   threshold: 0.8,
   term: "employee id",
+  termIds: [43],
   maskPreset: null,
   enabled: true,
 };
@@ -262,14 +265,25 @@ describe("ClassificationKindsTab", () => {
     expect(panel).toHaveTextContent("employee id");
   });
 
-  // REQ-2277 rule 6: the kind names its term by name, so it links to the Glossary narrowed by it.
-  it("links its term to the Glossary narrowed by the term's name", async () => {
+  // REQ-2147 (amended 2026-12-20): the kind's term exists from the moment the kind does, so its
+  // link opens that term in the Glossary.
+  it("links its term to the term itself in the Glossary", async () => {
     auth.capabilities = ["sensitive_data", "glossary_read"];
     render(<ClassificationKindsTab title="Classification" />);
     fireEvent.click(await screen.findByTestId("classification-kind-us_ssn"));
     const link = screen.getByTestId("classification-kind-read-term-us_ssn");
     expect(link).toHaveTextContent("us social security number");
-    expect(link).toHaveAttribute(
+    expect(link).toHaveAttribute("href", "/context/glossary?term=41");
+  });
+
+  // REQ-2277 rule 6: where several domains each hold a term of the name, the link opens the
+  // Glossary narrowed by the name.
+  it("links a term several domains hold to the Glossary narrowed by its name", async () => {
+    auth.capabilities = ["sensitive_data", "glossary_read"];
+    api.fetchClassificationKinds.mockResolvedValue(read([{ ...SSN, termIds: [41, 44] }]));
+    render(<ClassificationKindsTab title="Classification" />);
+    fireEvent.click(await screen.findByTestId("classification-kind-us_ssn"));
+    expect(screen.getByTestId("classification-kind-read-term-us_ssn")).toHaveAttribute(
       "href",
       "/context/glossary?search=us%20social%20security%20number",
     );

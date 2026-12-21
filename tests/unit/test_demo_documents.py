@@ -266,16 +266,17 @@ def test_every_build_that_ships_the_demo_ships_its_documents():
 
 
 async def test_the_context_step_leaves_the_entities_to_the_first_build(demo, monkeypatch, tmp_path):
-    """The demo's entities are built once at start, by the scheduler's first build
-    (provisa/events/app_wiring.py _register_entity_refresh); the context step builds none itself."""
-    from provisa.api import _entity_tables, app
+    """The demo's entity views get their first build after the schema build that registered
+    them (provisa/api/app.py, entities.views.first_builds); the context step builds none itself."""
+    from provisa.api import app
+    from provisa.entities import views
     from provisa.entities.text import scope
     from provisa.vector import text_runtime
 
     built: list[str] = []
     refreshed: list[frozenset] = []
 
-    async def build_entities():
+    async def build_entities(*args, **kwargs):
         built.append("entities")
 
     async def refresh_text(state, *, only):
@@ -290,7 +291,8 @@ async def test_the_context_step_leaves_the_entities_to_the_first_build(demo, mon
     async def no_documents(state, directory):
         return 0
 
-    monkeypatch.setattr(_entity_tables, "refresh_all", build_entities)
+    monkeypatch.setattr(views, "refresh", build_entities)
+    monkeypatch.setattr(views, "first_builds", build_entities)
     monkeypatch.setattr(text_runtime, "refresh_all", refresh_text)
     monkeypatch.setattr(scope, "load_targets", no_targets)
     monkeypatch.setattr(demo_context, "_scan_text", no_scan)

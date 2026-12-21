@@ -33,6 +33,7 @@ from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.parser import GraphQLValidationError, parse_query
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import compile_query
+from provisa.core.request_deadline import DeadlinePassed
 from provisa.pgwire import governed_plan
 from tests.unit.test_jsonapi import _build_test_schema
 from tests.role_state import RoleState
@@ -611,3 +612,27 @@ async def test_a_role_removed_while_its_request_is_planned_is_refused(env, monke
 
     came_to = await outcomes(monkeypatch, env.state, _ROLE, _ask, text)
     assert came_to[0] == "refused"
+
+
+def test_a_deadline_during_the_proof_keeps_the_shape_unproven(env, monkeypatch):
+    """The request's own deadline passing while its shape's proof compiles is the request's
+    failure, not the shape's: the next request proves the shape and every later value is bound."""
+    counting = generated_plan.parse_query
+    calls: list[str] = []
+
+    def deadline_at_the_proof(schema_, text, *args, **kwargs):
+        calls.append(text)
+        if len(calls) == 2:
+            raise DeadlinePassed()
+        return counting(schema_, text, *args, **kwargs)
+
+    monkeypatch.setattr(generated_plan, "parse_query", deadline_at_the_proof)
+    text = "{{ orders(where: {{id: {{eq: {}}}}}) {{ id }} }}"
+    with pytest.raises(DeadlinePassed):
+        env.run(text.format(1))
+    del env.parses[:]
+    for value in range(10, 20):
+        asked = text.format(value)
+        assert env.run(asked) == env.fresh(asked)
+    # One parse for the first of the ten and one for its proof; the other nine are bound.
+    assert len(env.parses) == 2

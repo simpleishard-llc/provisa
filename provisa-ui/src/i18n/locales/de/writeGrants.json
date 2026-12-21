@@ -27,7 +27,7 @@
     "presetLiteral": "{{column}} auf {{value}}",
     "addPreset": "Spalte setzen",
     "removePreset": "Diese Spalte entfernen",
-    "addGrant": "Schreibvorgang hinzufügen",
+    "addGrant": "Schreibvorgang",
     "removeGrant": "Diesen Schreibvorgang entfernen",
     "save": "Schreibvorgänge speichern",
     "saved": "Schreibvorgänge gespeichert.",

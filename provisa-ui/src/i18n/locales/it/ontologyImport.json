@@ -82,6 +82,7 @@
     "definition": "Definizione",
     "save": "Salva",
     "addAlignment": "Aggiungi allineamento",
+    "alignment": "Allineamento",
     "addAlignmentTitle": "Allinea {{name}}",
     "withTerm": "Con un termine del glossario",
     "withItem": "Con un altro elemento",

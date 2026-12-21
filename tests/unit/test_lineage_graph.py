@@ -137,6 +137,8 @@ def test_router_core_splices_commands():
     g = lineage_graph_for(
         "SELECT e.embedding FROM orders o JOIN enrich('main.public.orders') e ON o.id = e.id",
         _ENRICH,
+        # REQ-1161 (amended 2026-12-20): a statement reads relations the model holds.
+        relations=["orders", "main.public.orders"],
     )
     kinds = {n["id"]: n["kind"] for n in g["nodes"]}
     assert kinds.get("e.embedding") == "command"
@@ -168,7 +170,8 @@ def test_statement_traces_through_a_view_that_reads_another_view():
     # sources — the transitive closure of referenced views is expanded, not just the direct one.
     from provisa.api.admin.lineage_router import lineage_graph_for
 
-    test_sql = "SELECT users.name AS name FROM users u JOIN inquiries i ON u.id = i.user_id"
+    # REQ-1161 (amended 2026-12-20): the column traces to its source table, so the chain does.
+    test_sql = "SELECT users.name AS name FROM users JOIN inquiries ON users.id = inquiries.user_id"
     fun_sql = 'SELECT substring(t.name, 2) AS first_two FROM "pet_store"."test" t'
     views = [("pet_store.test", test_sql), ("pet_store.fun", fun_sql)]
     g = lineage_graph_for('SELECT first_two AS zzz FROM "pet_store"."fun"', {}, views=views)

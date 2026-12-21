@@ -21,8 +21,11 @@ import "../i18n";
 const ONE = { role: { id: "org_admin" }, selectedRoles: [{ id: "org_admin" }], loading: false };
 let auth = ONE;
 vi.mock("../context/AuthContext", () => ({ useAuth: () => auth }));
+// One Set for every render, as the provider's state is: a new one each render re-runs every
+// effect that depends on it, and one whose answer re-renders the page then runs without end.
+const checkedDomains = vi.hoisted(() => new Set<string>());
 vi.mock("../context/DomainFilterContext", () => ({
-  useDomainFilter: () => ({ checkedDomains: new Set<string>() }),
+  useDomainFilter: () => ({ checkedDomains }),
 }));
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useAdminQueries")>()),

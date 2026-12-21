@@ -245,6 +245,7 @@ export function AuthProvider({
   const [displayName, setDisplayName] = useState<string | null>(null);
   const [givenName, setGivenName] = useState<string | null>(null);
   const [familyName, setFamilyName] = useState<string | null>(null);
+  const [picture, setPicture] = useState<string | null>(null);
   // REQ-1935: both are an org's queries, so neither is sent as this mounts, before /auth/me has
   // settled which org is acting; the bootstrap below sends them.
   const { refetch: refetchRoles } = useRoles({ skip: true });
@@ -292,6 +293,7 @@ export function AuthProvider({
         setDisplayName(me.display_name ?? null);
         setGivenName(me.given_name ?? null);
         setFamilyName(me.family_name ?? null);
+        setPicture(me.picture);
         // REQ-1326: the server is the authority on which orgs this identity may act in. A stored
         // `provisa_org` is only honoured while it names an org `/auth/me` still reports membership
         // of; otherwise it is stale (org deleted, or left behind by a previous sign-in) and rides
@@ -341,6 +343,7 @@ export function AuthProvider({
         setDisplayName(null);
         setGivenName(null);
         setFamilyName(null);
+        setPicture(null);
       }
 
       let rolesError: string | null = null;
@@ -581,6 +584,7 @@ export function AuthProvider({
         displayName,
         givenName,
         familyName,
+        picture,
         authEnabled,
         multitenancy,
         controlPlaneId,

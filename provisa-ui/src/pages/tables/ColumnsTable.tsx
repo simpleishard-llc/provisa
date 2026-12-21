@@ -15,7 +15,7 @@
 import { RestrictedToCell } from "../../components/RestrictedToCell";
 import { RestrictedToInherited } from "../../components/RestrictedToInherited";
 import { Tip } from "../../components/Tip";
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Button, Checkbox, Table, Text, TextInput } from "@mantine/core";
 import { Select } from "../../components/Select";
 import { MultiSelect } from "../../components/MultiSelect";
@@ -51,8 +51,11 @@ export function ColumnsTable({
   tabValue,
   onTabChange,
   physicalNames = false,
+  marked,
 }: {
   columns: ColumnForm[];
+  /** Read-only: the column a link names, its row marked and brought into view. */
+  marked?: string;
   /** Read-only: the admin's read of the columns' own names, each with its SQL alias (a command's
    *  output columns, REQ-1159); else the consumer's view, one queried name per column (REQ-2158). */
   physicalNames?: boolean;
@@ -102,6 +105,7 @@ export function ColumnsTable({
         tabValue={tabValue}
         onTabChange={onTabChange}
         physicalNames={physicalNames}
+        marked={marked}
       />
     );
   }
@@ -170,6 +174,7 @@ function ReadOnlyColumns({
   tabValue,
   onTabChange,
   physicalNames,
+  marked,
 }: {
   columns: ColumnForm[];
   roles: Pick<Role, "id" | "parents">[];
@@ -181,8 +186,14 @@ function ReadOnlyColumns({
   tabValue?: ColumnTab;
   onTabChange?: (tab: ColumnTab) => void;
   physicalNames: boolean;
+  marked?: string;
 }) {
   const { t } = useTranslation();
+  // The row a link names is brought into view when it is first shown, not at each render.
+  const markedRow = useRef<HTMLTableRowElement | null>(null);
+  useEffect(() => {
+    markedRow.current?.scrollIntoView({ block: "center" });
+  }, [marked]);
   const [heldTab, setHeldTab] = useColumnTab(tabs);
   const tab = tabValue ?? heldTab;
   const setTab = onTabChange ?? setHeldTab;
@@ -227,7 +238,13 @@ function ReadOnlyColumns({
             </Table.Thead>
             <Table.Tbody>
               {columns.map((col) => (
-                <Table.Tr key={col.name} data-testid={testId && `${testId}-col-${col.name}`}>
+                <Table.Tr
+                  key={col.name}
+                  ref={col.name === marked ? markedRow : undefined}
+                  className={col.name === marked ? "row-selected" : undefined}
+                  data-linked={col.name === marked || undefined}
+                  data-testid={testId && `${testId}-col-${col.name}`}
+                >
                   <Table.Td ff="monospace" fz="sm">
                     <ColumnGlossaryHover
                       tableId={tableId}
