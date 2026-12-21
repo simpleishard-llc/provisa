@@ -86521,7 +86521,7 @@
     and proposes the fake (propose_fakes), the answer stored with the tour. (Amended 2026-11-05, THE ASSISTANT
     IS ASKED ABOUT A NAMED COLUMN:) customers.email declares its fake in the demo, so the assistant is asked
     which fake it would propose for customers.email from its latest profile, and answers through propose_fakes
-    with that column named: a named column is proposed from its profile even when it declares a fake. (Amended 2026-11-22 by the maintainer, to the built demo. The environments the demo creates are preprod and dev.)'
+    with that column named: a named column is proposed from its profile even when it declares a fake. (Amended 2026-11-22 by the maintainer, to the built demo. The environments the demo creates are preprod and dev.) (Amended 2026-12-21, maintainer:) A question about what fake Polly would propose for a column is answered with each proposal and its fake; she asks which to save (a multi-choice) only when the person asked her to save fakes.'
   use_case: 'A visitor opens the environments and test data demo and sees how Provisa answers: Can I test against
     realistic data without touching production?'
   scenario: 'Given the environments and test data demo started from its bundle
