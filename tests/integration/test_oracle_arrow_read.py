@@ -276,3 +276,73 @@ async def test_a_bfile_is_refused_by_name(driver):
         await driver.execute(_ora("SELECT BFILENAME('DATA_PUMP_DIR', 'none') AS f FROM DUAL"))
     assert refused.value.column == "f"
     assert refused.value.type_name == "DB_TYPE_BFILE"
+
+
+_PARSES = (
+    "SELECT n.name, s.value FROM v$mystat s JOIN v$statname n ON n.statistic# = s.statistic# "
+    "WHERE n.name IN ('parse count (total)', 'parse count (hard)')"
+)
+_TIMED_SELECT = f"SELECT ID, AMOUNT, LABEL, BORN FROM {_TABLE.upper()} ORDER BY ID"
+_TIMED_READS = 200
+
+
+async def test_what_parsing_a_described_statement_again_costs_a_query(driver, capsys):
+    """arrow_statement prepares a described statement again uncached, so its fetch parses it once
+    more (the LOB misreading it avoids: test_lobs_are_read_by_the_statement_as_it_was_described).
+    Measured on a statement with no LOB, which reads the same either way: the time a read takes
+    and the parses the session counts, with and without that prepare. A passing run states the
+    figures in its log."""
+    import statistics
+    import time
+
+    del driver  # its fixture seeds the table
+    conn = oracledb.connect(user="system", password="provisa", dsn=_dsn())
+    stats = conn.cursor()
+
+    def parses() -> dict[str, int]:
+        stats.execute(_PARSES)
+        return {name: int(value) for name, value in stats.fetchall()}
+
+    def read(again: bool) -> pa.Table:
+        with conn.cursor() as cur:
+            cur.parse(_TIMED_SELECT)
+            assert cur.description
+            if again:
+                cur.prepare(_TIMED_SELECT, cache_statement=False)
+        return pa.table(conn.fetch_df_all(_TIMED_SELECT, fetch_decimals=True))
+
+    try:
+        assert read(True).equals(read(False))  # the same rows either way
+        parses()
+        idle = [parses() for _ in range(2)]  # what reading the counts itself counts
+        noise = {k: idle[1][k] - idle[0][k] for k in idle[0]}
+        times: dict[bool, list[float]] = {True: [], False: []}
+        counted: dict[bool, dict[str, int]] = {}
+        for again in (False, True):
+            before = parses()
+            for _ in range(_TIMED_READS):
+                started = time.perf_counter()
+                read(again)
+                times[again].append((time.perf_counter() - started) * 1000)
+            after = parses()
+            counted[again] = {k: after[k] - before[k] - noise[k] for k in after}
+        for again in (True, False):  # once more each, in the other order, for the times alone
+            for _ in range(_TIMED_READS):
+                started = time.perf_counter()
+                read(again)
+                times[again].append((time.perf_counter() - started) * 1000)
+    finally:
+        stats.close()
+        conn.close()
+    median = {again: statistics.median(times[again]) for again in times}
+    with capsys.disabled():  # the run's record, in the log whether the test passes or not
+        print(
+            f"\n[oracle re-parse] {_TIMED_READS} reads each: cached median "
+            f"{median[False]:.3f} ms, parses {counted[False]}; prepared again median "
+            f"{median[True]:.3f} ms, parses {counted[True]}; cost per query "
+            f"{median[True] - median[False]:.3f} ms, "
+            f"{(counted[True]['parse count (total)'] - counted[False]['parse count (total)']) / _TIMED_READS:.2f} "
+            "parses"
+        )
+    # Both counted every read: the measurement is of what it claims.
+    assert counted[True]["parse count (total)"] >= _TIMED_READS

@@ -274,7 +274,9 @@ async def _update(control_plane, monkeypatch, source: SourceInput):
             p,
             patch("provisa.api.admin.capabilities.require_capability", return_value=None),
             patch("provisa.core.secrets_store.bound_to_request_org", _no_vault),
-            patch("provisa.api.admin.schema_mutation._register_source_on_engine"),
+            patch(
+                "provisa.api.admin.schema_mutation._register_source_on_engine", return_value=None
+            ),
             patch("provisa.api.admin.schema_mutation._rebuild_schemas", new=AsyncMock()),
         ):
             result = await cast(Any, m).update_source(MagicMock(), source)

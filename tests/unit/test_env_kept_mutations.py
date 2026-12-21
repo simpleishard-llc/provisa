@@ -251,7 +251,9 @@ async def test_a_kept_mutation_is_read_on_its_governed_tree(monkeypatch):
     ]
     state = SimpleNamespace(
         tables=[{"id": 7, "table_name": "orders", "columns": columns}],
-        tenant_db=SimpleNamespace(acquire=_acquire),
+        tenant_db=SimpleNamespace(
+            acquire=_acquire, capabilities=SimpleNamespace(dialect="postgresql")
+        ),
         _active_runtime=lambda: SimpleNamespace(kept={7}),
     )
     tree = _parsed("UPDATE sales.orders SET region = 'x' WHERE id = 1")

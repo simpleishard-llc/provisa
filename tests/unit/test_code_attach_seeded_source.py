@@ -47,10 +47,11 @@ def test_a_seeded_runtime_source_is_registered_on_the_engine():
         runtime_sources={"graphql-demo": _row("graphql-demo"), "other": _row("other")},
         source_catalogs={"graphql-demo": "graphql_demo", "other": "other"},
         federation_engine=SimpleNamespace(
-            register_source=lambda source, password, catalog_name=None: registered.append(
+            register_source=lambda source, password, catalog_name, made_at: registered.append(
                 (source.id, source.type.value, catalog_name)
             )
         ),
+        _active_runtime=lambda: SimpleNamespace(runtime_sources_at=1),
     )
     attach._register_on_engine(state, ["graphql-demo"])
     assert registered == [("graphql-demo", "graphql_remote", "graphql_demo")]

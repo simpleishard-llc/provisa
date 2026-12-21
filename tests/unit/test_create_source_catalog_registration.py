@@ -151,7 +151,7 @@ class _RecordingEngine:
         self.registered: list[tuple[str, str | None]] = []
         self.analyzed: list[tuple[str, str | None]] = []
 
-    def register_source(self, source, resolved_password, catalog_name=None) -> None:
+    def register_source(self, source, resolved_password, catalog_name=None, *, made_at) -> None:
         self.registered.append((source.id, catalog_name))
 
     def analyze(self, source, tables, catalog_name=None) -> None:
@@ -220,7 +220,7 @@ def test_dynamic_source_registers_and_analyzes_at_the_recorded_catalog(state, mo
         def acquire(self):
             return _Conn()
 
-    _register_source_on_engine(state, model, source_input)
+    assert _register_source_on_engine(state, model, source_input, 1) is None
     asyncio.run(_analyze_source_on_engine(state, _Pool(), model, source_input))
 
     assert engine.registered == [("pet-store-pg", "org_ks__pet_store_pg")]
