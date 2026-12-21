@@ -29101,3 +29101,13 @@ Maintainer 2026-12-21, from the design canvas https://claude.ai/artifact/GErcmk6
 **Code:** —
 
 **Tests:** —
+
+### REQ-2428 · Admin UI {#REQ-2428}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** ui
+
+Maintainer 2026-12-21, from the design canvas https://claude.ai/artifact/GErcmk6u8DZZbHkbMLuATF (artboard Admin dashboard with stat cards). ADMIN DASHBOARD AT A GLANCE. The Admin Dashboard (provisa-ui/src/pages/AdminPage.tsx, Dashboard section) is titled with a one-line description of what it shows and has a 24 h | 7 d | 30 d period switch that sets the period for every card that reports change or use. Its sections, top to bottom: (1) Needs attention: one item per open problem with the action that resolves it (for example a source whose schema changed since its last refresh, with Refresh schema; the single platform admin warning, with Add an admin). The section is absent when nothing needs attention. (2) System health: one tile per component of today's System health table (federation engine, metadata DB, cache, the materialized-view refresh loop, and the protocols as one tile naming any that are stopped), each with a status dot that differs in lightness as well as colour, a one-line detail, and a link to its detail. The full table stays reachable from the tiles. (3) Model: one card per count the dashboard shows today (sources, domains, tables, views with how many are materialized, relationships, roles, row-security rules), each with its change over the chosen period and linking to its page; the sources card says how many need attention. (4) Use: queries in the period with a per-hour bar chart and the change from the prior period; cache hit rate with its change and the most-missed query; 95th-percentile query time with its change and the slowest source. These cards need query metrics and stored counts over time that the UI does not read today; the server provides them per org, scoped to what the viewer may administer. The MCP server panel stays below, collapsed. Each card label is small capitals over a large figure, with the change in a colour that says whether it is good or bad. Built from the Mantine components the UI already uses; no new UI library. The Data Sources page keeps its list and adds only a health label per source and a count of those needing attention in its toolbar.
+
+**Code:** —
+
+**Tests:** —
