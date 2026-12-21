@@ -12,8 +12,11 @@
 
 Both checkers are pyproject EXTRAS — a Provisa install carries neither unless the operator chose one
 (``install.sh`` writes ``dq_checker:``, ``scripts/provisa`` turns it into ``PROVISA_EXTRAS``). So the
-test provisions what the shipped install provisions: a venv with the extra's packages in it, and the
-worker run under that interpreter. Nothing is installed into the environment running the tests.
+test provisions what the shipped install provisions: the extra's packages over Provisa's own
+runtime packages, and the worker run under that interpreter. The shipped worker runs under Provisa's
+own interpreter (``provisa.dq.runner.build_command`` uses ``sys.executable``), so it imports with
+every runtime dependency present; the checker venv sees the test environment's packages behind its
+own, never in their place. Nothing is installed into the environment running the tests.
 
 The venv is built once and cached under ``~/.cache`` — not /tmp, which a restart clears.
 """
@@ -25,6 +28,7 @@ import json
 import os
 import subprocess
 import sys
+import sysconfig
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -72,7 +76,13 @@ def checker_python() -> str:
 
 
 def checker_venv_python() -> str:
-    """A venv carrying both checker extras, built the way the shipped install builds them."""
+    """A venv carrying both checker extras over Provisa's runtime packages, as the shipped install
+    has them: the extras are installed into Provisa's own environment, and the worker imports
+    ``provisa.dq`` and so ``provisa.core.models`` with all of its dependencies.
+
+    The checker packages are installed in the venv itself; the test environment's site directories
+    are added behind them by a ``.pth`` file, rewritten on every call so a cached venv follows the
+    environment running the tests."""
     python = VENV_DIR / ("Scripts" if os.name == "nt" else "bin") / "python"
     if not python.exists():
         VENV_DIR.parent.mkdir(parents=True, exist_ok=True)
@@ -80,6 +90,19 @@ def checker_venv_python() -> str:
         subprocess.run(
             [str(python), "-m", "pip", "install", "--quiet", *CHECKER_PACKAGES], check=True
         )
+    venv_site = subprocess.run(
+        [str(python), "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    runtime_sites = dict.fromkeys(
+        (sysconfig.get_paths()["purelib"], sysconfig.get_paths()["platlib"])
+    )
+    Path(venv_site, "provisa_runtime.pth").write_text(
+        "".join(f"import site; site.addsitedir({site_dir!r})\n" for site_dir in runtime_sites),
+        encoding="utf-8",
+    )
     return str(python)
 
 
