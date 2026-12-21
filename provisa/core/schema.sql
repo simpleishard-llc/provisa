@@ -480,6 +480,7 @@ DO $$ BEGIN
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS modeling_history TEXT;  -- REQ-1320
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS view_metrics JSONB;  -- REQ-1318
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS golden_record JSONB;  -- REQ-2281
+    ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS granted_roles JSONB;  -- REQ-2281
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS enable_aggregates BOOLEAN NOT NULL DEFAULT TRUE;  -- REQ-2400
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS enable_group_by BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS live JSONB;
@@ -3530,6 +3531,11 @@ CREATE TABLE IF NOT EXISTS reference_collections (
     sign_in          JSONB,
     tenant_id        UUID
 );
+-- REQ-2389: these came after the table first landed; a control plane made before has none.
+ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS depth INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS follow_schemes JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS follow_hosts JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS sign_in JSONB;
 
 CREATE TABLE IF NOT EXISTS reference_documents (
     id              SERIAL PRIMARY KEY,
