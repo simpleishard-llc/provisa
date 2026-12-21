@@ -33,6 +33,7 @@ from provisa.federation.connector import Capability
 from provisa.mv.registry import MVRegistry
 from provisa.security.masking import MaskingRule, MaskType
 from tests.helpers import RendersTrees
+from tests.write_governance import grants_over
 
 pytestmark = pytest.mark.unit
 
@@ -57,9 +58,10 @@ def _table(table_id: int, source: str, schema: str, domain: str) -> dict:
         "schema_name": schema,
         "table_name": "customer",
         "governance": "pre-approved",
-        "write_ops": [],
-        "write_returns_rows": False,
+        "write_ops": ["insert", "update", "delete"],
+        "write_returns_rows": True,
         "write_refused_forms": [],
+        "write_grants": list(grants_over("admin", ["id", "name"]).values()),
         "columns": [
             {
                 "column_name": c,
@@ -149,6 +151,52 @@ class _Model:
         )
         return sorted(self.engine.con.execute(plan.physical_sql).fetchall())
 
+    async def graphql_greatest_name(self, role: str, table_id: int) -> str:
+        """The greatest ``name`` of the table's rows the role reads, by a GraphQL aggregate."""
+        from graphql import parse
+
+        from provisa.compiler.directives import NO_CACHE_HINT
+        from provisa.compiler.sql_gen import compile_query
+        from provisa.pgwire import _pipeline
+
+        from provisa.compiler.names_table import context_names
+
+        ctx = self.state.contexts[role]
+        (field,) = {
+            row.name
+            for row in context_names(ctx).rows
+            if row.surface == "graphql_aggregate" and row.table_id == table_id
+        }
+        query = f"{{ {field} {{ aggregate {{ max {{ name }} }} }} }}"
+        (compiled,) = compile_query(parse(query), ctx)
+        plan = await _pipeline._govern_and_route_compiled(
+            compiled.pipeline_statement(),
+            role,
+            state=self.state,
+            cache_hint=NO_CACHE_HINT,
+            compiled=compiled,
+            sdl_joins=True,
+        )
+        rows = self.engine.con.execute(plan.physical_sql).fetchall()
+        return str(rows)
+
+    async def graphql_delete(self, table_id: int, row_id: int) -> Any:
+        """The plan of a GraphQL mutation deleting the table's row ``row_id``, as admin."""
+        from graphql import parse
+
+        from provisa.api.data.mutations import _planned_write
+        from provisa.compiler.mutation_gen import compile_mutation
+
+        ctx = self.state.contexts["admin"]
+        (field,) = {m.field_name for m in ctx.tables.values() if m.table_id == table_id}
+        prefix, _, bare = field.rpartition("__")
+        name = f"{prefix}__delete{bare[0].upper()}{bare[1:]}" if prefix else f"delete{bare}"
+        document = parse(
+            f"mutation {{ {name}(where: {{id: {{eq: {row_id}}}}}) {{ affected_rows }} }}"
+        )
+        (mutation,) = compile_mutation(document, ctx, self.state.source_types)
+        return await _planned_write(mutation, "admin", self.state)
+
 
 @pytest.fixture
 def model(monkeypatch, request):
@@ -180,7 +228,7 @@ def model(monkeypatch, request):
             {
                 "id": r,
                 "description": "t",
-                "capabilities": ["usage", "ignore_relationships"],
+                "capabilities": ["usage", "ignore_relationships", "write"],
                 "domain_access": domains,
             }
             for r in _ROLES
@@ -334,3 +382,29 @@ async def test_graphql_reads_each_tables_own_rows_when_held_hot(model, role, tab
     model.hold(SALES)
     model.hold(HR)
     assert await model.graphql(role, table_id) == _expected(role, table_id, hot=True)
+
+
+@pytest.mark.parametrize(
+    "model", ["pg", "crm"], ids=["same source", "another source"], indirect=True
+)
+@_EACH
+async def test_graphql_aggregate_reads_each_tables_own_rows(model, role, table_id) -> None:
+    greatest = max(name for _, name in _expected(role, table_id))
+    assert greatest in await model.graphql_greatest_name(role, table_id)
+
+
+@pytest.mark.parametrize(
+    "model", ["pg", "crm"], ids=["same source", "another source"], indirect=True
+)
+@pytest.mark.parametrize("table_id", [SALES, HR], ids=["sales", "hr"])
+async def test_graphql_delete_writes_the_table_it_names(model, table_id) -> None:
+    plan = await model.graphql_delete(table_id, 1)
+    assert plan.source_id == model.addresses[table_id][0]
+    con = model.engine.con
+    con.execute(f"USE {plan.source_id}")
+    con.execute(plan.sql, plan.exec_params)
+    for each in (SALES, HR):
+        catalog, schema = model.addresses[each]
+        rows = sorted(con.execute(f"SELECT id, name FROM {catalog}.{schema}.customer").fetchall())
+        written = _SALES_ROWS if each == SALES else _HR_ROWS
+        assert rows == [row for row in written if each != table_id or row[0] != 1]
