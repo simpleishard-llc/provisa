@@ -122,7 +122,8 @@ function lastResult(body: string): { success: boolean; message: string } {
 async function entityRoutes(page: Page, saved: object[]) {
   await page.route(
     (url) => url.pathname === "/admin/entities",
-    (route) => route.fulfill({ json: { can_create: true, entities: [COMPANY] } }),
+    (route) =>
+      route.fulfill({ json: { can_create: true, entities: [{ ...COMPANY, domains: [] }] } }),
   );
   await page.route(
     (url) => url.pathname === "/admin/entities/company",
