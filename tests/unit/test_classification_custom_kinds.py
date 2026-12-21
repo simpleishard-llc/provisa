@@ -68,11 +68,16 @@ def _body(**over: Any) -> router_mod.CustomKind:
 
 
 @pytest.fixture
-def plane(control_plane, monkeypatch):
-    """The router bound to the test's own plane, the caller holding sensitive_data."""
+async def plane(control_plane, monkeypatch):
+    """The router bound to the test's own plane, the caller holding sensitive_data. The org's
+    kinds have their terms, as the org's build gives them (REQ-2147, amended 2026-12-20)."""
+    from provisa.profiler import kind_terms
+
     db = control_plane.org()
     monkeypatch.setattr(router_mod, "_db", lambda: db)
     monkeypatch.setattr(router_mod, "require_capability_request", lambda request, cap: None)
+    async with db.acquire() as conn:
+        await kind_terms.seed(conn)
     return db
 
 
