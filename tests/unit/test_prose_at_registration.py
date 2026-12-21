@@ -320,6 +320,76 @@ async def test_a_database_is_read_once_through_its_own_driver(tmp_path, monkeypa
     assert {len(str(v)) for v in got["notes"]} == {500}
 
 
+#: Each warehouse whose listing names a text type without its length: its driver's bind style and
+#: dialect, the catalog read it is sent, and that read's answer for a table of ``notes`` (an
+#: unbounded text), ``sku`` (400 characters) and ``label`` (60), recorded as the catalog states
+#: them: a type with no length (MAX, a CLOB) is left out by the read itself.
+_WAREHOUSE_LENGTHS = {
+    "snowflake": (
+        "pyformat",
+        "snowflake",
+        "SELECT column_name, character_maximum_length FROM information_schema.columns WHERE "
+        "table_schema = %(p1)s AND table_name = %(p2)s AND character_maximum_length > 0",
+        [("NOTES", 16777216), ("SKU", 400), ("LABEL", 60)],
+    ),
+    **{
+        kind: (
+            "qmark",
+            "tsql",
+            "SELECT COLUMN_NAME, CHARACTER_MAXIMUM_LENGTH FROM INFORMATION_SCHEMA.COLUMNS WHERE "
+            "TABLE_SCHEMA = ? AND TABLE_NAME = ? AND CHARACTER_MAXIMUM_LENGTH > 0",
+            [("sku", 400), ("label", 60)],
+        )
+        for kind in ("fabric", "synapse")
+    },
+    "saphana": (
+        "named",
+        "saphana",
+        'SELECT "COLUMN_NAME", "LENGTH" FROM "SYS"."TABLE_COLUMNS" WHERE "SCHEMA_NAME" = :p1 AND '
+        "\"TABLE_NAME\" = :p2 AND \"DATA_TYPE_NAME\" IN ('VARCHAR', 'NVARCHAR', 'CHAR', "
+        "'NCHAR', 'ALPHANUM', 'SHORTTEXT')",
+        [("SKU", 400), ("LABEL", 60)],
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", sorted(_WAREHOUSE_LENGTHS))
+async def test_a_warehouse_states_a_text_columns_length_from_its_catalog(kind):
+    """Snowflake, Fabric, Synapse and SAP HANA list a varchar as its type's name alone: the length
+    is read from the catalog, so a short label is not proposed as prose."""
+    import provisa.core.source_registry  # noqa: F401 -- registers the saphana dialect
+    from provisa.discovery.text_sample import catalog_lengths
+    from provisa.entities.prose import may_hold_prose
+    from provisa.executor.result import QueryResult
+    from provisa.transpiler import bind_style
+
+    style, dialect, text, recorded = _WAREHOUSE_LENGTHS[kind]
+    sent: list[Any] = []
+
+    async def execute(_source_id, bound):
+        sent.append(bound)
+        return QueryResult(rows=recorded, column_names=["name", "length"])
+
+    pools = types.SimpleNamespace(
+        has=lambda _source_id: True,
+        execute=execute,
+        bind_style=lambda _source_id: getattr(bind_style, style.upper()),
+        dialect_for=lambda _source_id: dialect,
+    )
+    lengths = await catalog_lengths(pools, kind, "wh", "sch", "tickets")
+    assert [(b.text, b.values) for b in sent] == [(text, ("sch", "tickets"))]
+    assert lengths == {name: length for name, length in recorded}
+    # Each column as its listing names it: TEXT (Snowflake), varchar, NVARCHAR, NCLOB.
+    spelled = {name.lower(): name for name, _length in recorded}
+    held = {
+        name: may_hold_prose(
+            SampledColumn(name, "text", length=lengths.get(spelled.get(name, name)))
+        )
+        for name in ("notes", "sku", "label")
+    }
+    assert held == {"notes": True, "sku": True, "label": False}
+
+
 async def test_a_file_is_read_through_the_engines_attach(tmp_path):
     from provisa.executor.pool import SourcePool
 
@@ -523,6 +593,36 @@ async def test_a_sample_that_cannot_be_read_is_said_beside_the_registration(org,
     assert result.success, result.message
     got = await registered_proposal(result.registered)
     assert (got.status, got.error) == ("failed", "the file is gone")
+
+
+async def test_a_table_its_login_is_listed_no_column_of_fails_naming_what_the_login_lacks(
+    org, monkeypatch
+):
+    """A login that holds no privilege on a table is listed none of its columns: the proposal
+    fails, naming the login and the privilege it lacks, rather than answering a sample of nothing."""
+    from provisa.api.admin._text_proposal import registered_proposal
+    from provisa.federation import registry_view
+
+    result = await schema_mutation_ops.register_table(_info(), _input())
+    assert result.success, result.message
+    listed = registry_view.registered_sources
+
+    async def with_login(state):
+        return [s.model_copy(update={"username": "reader"}) for s in await listed(state)]
+
+    async def none_listed(*_a):
+        return []
+
+    monkeypatch.setattr(registry_view, "registered_sources", with_login)
+    monkeypatch.setattr(
+        "provisa.api.admin.schema_query.resolve_available_columns_metadata", none_listed
+    )
+    got = await registered_proposal(result.registered)
+    assert (got.status, got.columns) == ("failed", [])
+    assert got.error == (
+        "the catalog of source 'src' lists no column of main.tickets to its login 'reader': "
+        "the login holds no privilege on the table there"
+    )
 
 
 async def test_the_tags_a_registration_states_are_put_on_and_embedded(org):
