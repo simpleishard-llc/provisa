@@ -748,7 +748,8 @@
       "rows_cut_unchecked": "Het antwoord heeft {{limit}} rijen, de rijlimiet die voor deze leesactie geldt ({{kind}}). Of er meer rijen overeenkomen, kon niet worden gecontroleerd: {{reason}}",
       "list_at_ceiling": "Een lijst bevat het maximum van {{limit}} items dat de rijlimiet voor deze leesbewerking toestaat ({{kind}}); er kunnen er meer zijn.",
       "approximate_index": "De meest gelijkende rijen zijn gevonden via een benaderende vectorindex: een rij die iets meer lijkt dan de laatst teruggegeven rij kan ontbreken.",
-      "path_cut": "Een pad zonder bovengrens is afgekapt op de dieptegrens van de graaf van {{limit}} hops: langere paden ontbreken in het antwoord."
+      "path_cut": "Een pad zonder bovengrens is afgekapt op de dieptegrens van de graaf van {{limit}} hops: langere paden ontbreken in het antwoord.",
+      "old_copy_served": "{{table}} is gelezen uit de kopie met stand {{current_as_of}}: het vernieuwen van die kopie is mislukt en wordt opnieuw geprobeerd."
     },
     "wikipedia": {
       "no_pages": "Geef minstens één startpagina op",

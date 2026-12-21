@@ -262,6 +262,10 @@ class _Plan:
     # (``query_residency.Residency.aged``, ``fresh_until``): how long a kept read of it lasts.
     replicas_aged: bool = True
     replicas_fresh_until: datetime | None = None
+    # REQ-860 (amended 2026-12-14): those of them read from their last completed copy because
+    # the build that was to refresh it failed, each with the time that copy is current as of
+    # (``Residency.past_freshness``): the audit record says the copy was past its freshness.
+    replicas_past_freshness: dict[tuple[str, str, str], datetime] = field(default_factory=dict)
     # REQ-1920: the stored views this region builds whose rows the physical statement reads, found
     # as it was planned (``view_read.stored_views_read``), by build id.
     stored_views: tuple[str, ...] = ()
@@ -445,6 +449,7 @@ class _Plan:
         """The source itself answers: its rows are no replica's and no stored view's."""
         self.replicas_read, self.views_read = {}, {}
         self.replicas_aged, self.replicas_fresh_until = True, None
+        self.replicas_past_freshness = {}
 
     def refuse_moved(self) -> None:
         """Refuse the plan when a source it reads has changed its connection since its model was

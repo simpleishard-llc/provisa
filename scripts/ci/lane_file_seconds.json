@@ -250,6 +250,7 @@
   "tests/integration/test_execution_routing.py": 0.0,
   "tests/integration/test_fabric_federation_engine_e2e.py": 0.0,
   "tests/integration/test_failed_land_fails_query_e2e.py": 28.9,
+  "tests/integration/test_failed_refresh_serves_old_copy_e2e.py": 60.0,
   "tests/integration/test_failed_remote_branch_fails_union_e2e.py": 32.5,
   "tests/integration/test_fake_functions_trino_e2e.py": 0.6,
   "tests/integration/test_fake_key_not_logged_e2e.py": 26.5,

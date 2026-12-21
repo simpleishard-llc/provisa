@@ -12793,5 +12793,6 @@
   "hi/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "hi/yourData.json::yourData.rest": "REST",
   "hi/yourData.json::yourData.sql": "SQL",
-  "hi/yourData.json::yourData.title": "Your data"
+  "hi/yourData.json::yourData.title": "Your data",
+  "hi/serverErrors.json::serverErrors.statement.old_copy_served": "{{table}} was read from its copy current as of {{current_as_of}}: the refresh of that copy failed, and it is being retried."
 }
