@@ -424,6 +424,54 @@ async def copy_entities_to_sandbox(template_org: str, org_id: str) -> None:
     )
 
 
+async def carry_entity_view_builds(template_org: str, org_id: str) -> list[dict]:
+    """The template's records of the builds of the entity views its model registers (REQ-2281),
+    into sandbox ``org_id``'s record, once their stored rows are copied into its store
+    (:func:`copy_to_sandbox`, :func:`copy_entities_to_sandbox`). Each entity view is a materialized
+    view (entities.served), and a read of its stored rows is answered only when its region's record
+    holds when their build completed (query_residency.note_stored_views): copied without the
+    record, every read of a sandbox's entities was refused until its own first refresh. The builds
+    carried, registered fresh by the sandbox's runtime build (``MVRegistry.carry``); each view
+    registered whose build the template's record does not hold is refused by name."""
+    from sqlalchemy import select
+
+    from provisa.api.admin.orgs_router import _pool
+    from provisa.core.database import Database
+    from provisa.core.environments import org_schema
+    from provisa.core.schema_org import mv_build_state
+    from provisa.core.view_builds import view_build_id
+    from provisa.entities import views
+    from provisa.entities.served import VIEW_SCHEMA
+
+    model = Database(
+        _pool().engine, name="org-model", search_path=org_schema(template_org), holds="model"
+    )
+    async with model.acquire() as conn:
+        held = await views.registered(conn)
+    wanted = sorted(
+        view_build_id(VIEW_SCHEMA, name) for name, row in held.items() if not row["retired"]
+    )
+    if not wanted:
+        raise RuntimeError(f"{template_org} registers none of its demo's entities")
+    async with _state_db(template_org).acquire() as conn:
+        builds = [
+            dict(r._mapping)
+            for r in (
+                await conn.execute_core(
+                    select(mv_build_state).where(
+                        mv_build_state.c.mv_id.in_(wanted), mv_build_state.c.status == "fresh"
+                    )
+                )
+            ).fetchall()
+        ]
+    missing = sorted(set(wanted) - {b["mv_id"] for b in builds})
+    if missing:
+        raise RuntimeError(
+            f"the {template_org} record holds these entity views as not built: {', '.join(missing)}"
+        )
+    return await _carry_records(org_id, builds)
+
+
 async def copy_views_to_sandbox(template_org: str, org_id: str, table_of: dict[str, str]) -> None:
     """The template's bitemporal views' append logs (``table_of``, by build id:
     :func:`bitemporal_view_builds`), into a sandbox's own store: the sandbox keeps their history,

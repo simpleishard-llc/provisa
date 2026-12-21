@@ -679,3 +679,68 @@ async def test_orchestration_noop_for_non_materialized_view(_gate_env):
     inp = SimpleNamespace(view_sql="SELECT 1", materialize=False, table_name="v")
     assert await ops._apply_mv_relationship_gate(info=None, input=inp) is None
     assert rec["created"] == [] and rec["queued"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("may_create", [True, False], ids=["auto-creates", "queues"])
+async def test_a_view_over_an_entitys_values_and_hub_joins_over_the_generated_relationship(
+    _gate_env, monkeypatch, may_create
+):
+    """REQ-1140, REQ-2281: a golden record view joins an entity's values view to its hub on
+    ``hub_key``, which the relationship the entities generate (``entity-values:<entity>``) already
+    joins. The gate counts it as approved: nothing is created or queued, since a stored
+    relationship on the same columns would take the generated one's field and the schema build
+    would refuse the model (run 50559333286, test_entity_party_e2e)."""
+    from types import SimpleNamespace
+
+    import provisa.api.app as appmod
+    import provisa.core.repositories.table as table_repo
+    import provisa.entities.groundings as groundings
+    import provisa.entities.mention_edges as mention_edges
+    import provisa.entities.store as entity_store
+    from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.entities.golden import record_sql
+    from provisa.entities.served import hub_table, values_table
+
+    rec, caps, ops = _gate_env
+    monkeypatch.setattr(caps, "has_capability", lambda info, c: may_create)
+    hub, values = hub_table("party"), values_table("party")
+    ids = {hub.alias: 101, values.alias: 102}
+    monkeypatch.setattr(
+        appmod.state,
+        "tables",
+        [
+            {
+                "id": ids[view.alias],
+                "source_id": DERIVED_SOURCE_ID,
+                "schema_name": view.schema_name,
+                "table_name": view.table_name,
+                "alias": view.alias,
+                "domain_id": view.domain_id,
+            }
+            for view in (hub, values)
+        ],
+        raising=False,
+    )
+    monkeypatch.setattr(
+        table_repo, "find_by_table_name", lambda conn, name: _async({"id": ids[name]})
+    )
+    monkeypatch.setattr(
+        table_repo,
+        "load_columns",
+        lambda conn, _id: _async(
+            [{"column_name": "hub_key", "alias": None}, {"column_name": "value", "alias": None}]
+        ),
+    )
+    monkeypatch.setattr(table_repo, "naming_rules", lambda conn: _async([]))
+    monkeypatch.setattr(entity_store, "list_entities", lambda conn: _async([{"name": "party"}]))
+    monkeypatch.setattr(groundings, "entity_sources", lambda conn: _async([]))
+    monkeypatch.setattr(mention_edges, "stating", lambda conn: _async([]))
+
+    golden = SimpleNamespace(
+        view_sql=record_sql("party", []),
+        materialize=True,
+        table_name="golden_party",
+    )
+    assert await ops._apply_mv_relationship_gate(info=None, input=golden) is None
+    assert rec["created"] == [] and rec["queued"] == []

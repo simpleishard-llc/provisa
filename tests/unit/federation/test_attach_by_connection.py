@@ -235,6 +235,31 @@ def test_a_source_moved_where_nothing_answers_is_refused_by_name(engine, files, 
     assert engine.cities(moved, "crm") == ("oslo",)  # the other source answers
 
 
+def _with_ingest(state: _Told, version: int) -> _Told:
+    """``state`` with an ingest source, ``pushed``, whose table ``main.items`` lives in the control
+    plane (``provisa_admin``): no engine attaches it. Its connection is at ``version``."""
+    state.runtime_sources["pushed"] = _row("pushed", None, type="ingest")
+    state.tables.append({**state.tables[0], "source_id": "pushed"})
+    state.source_catalogs = {**state.source_catalogs, "pushed": "provisa_admin"}
+    state.source_types = {**state.source_types, "pushed": "ingest"}
+    state.runtime.raise_source_versions({"pushed": version})
+    return state
+
+
+def test_a_table_no_engine_attaches_is_not_refused_once_its_rows_are_read_again(engine, files):
+    """A walk from rows older than an ingest, profiler or checker source records its table as
+    refused, as it does any source's. The walk of the rows read again attaches nothing of it, by
+    design, and leaves no refusal: its reads go to the control plane, where it lives."""
+    old = _with_ingest(_told(changed=False, shop=files["lyon"], crm=files["oslo"]), 2)
+    assert engine.cities(old, "crm") == ("oslo",)
+    with pytest.raises(SourceNotAttached, match="'pushed' has changed"):
+        engine.cities(old, "provisa_admin")
+    read_again = _with_ingest(_told(changed=False, shop=files["lyon"], crm=files["oslo"]), 1)
+    with pytest.raises(Exception) as caught:  # the control plane is not attached in this test
+        engine.cities(read_again, "provisa_admin")
+    assert not isinstance(caught.value, SourceNotAttached), caught.value
+
+
 def test_an_environment_built_anew_reads_the_database_it_names(engine, files):
     """Its runtime was dropped and built again: the engine is the process's and stays."""
     own = {sid: f"org_default_env_qa__{sid}" for sid in _PROD}

@@ -17,6 +17,7 @@ reading no registered table."""
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,7 +26,7 @@ import pytest
 
 from provisa.api import _entity_tables, demo_replicas, demo_sandbox, demo_templates
 from provisa.core import org_files
-from provisa.core.request_context import require_current_org
+from provisa.core.request_context import require_current_org, reset_current_org, set_current_org
 from provisa.entities.runner import EntityRefreshFailed, ScanStatus
 
 pytestmark = pytest.mark.unit
@@ -107,9 +108,29 @@ async def test_a_sandbox_of_a_demo_with_no_replica_is_given_its_templates_entiti
         con.execute(f'CREATE TABLE "{schema}"."{hub}" AS SELECT \'Acme\' AS display_name')
         con.execute(f'CREATE TABLE "{schema}"."{other}" AS SELECT 1 AS id')
     _store(_SANDBOX)
-    await demo_sandbox.carry_landed_data(_TEMPLATE, _SANDBOX, _config("customer"), "shop")
+    build = {"mv_id": "view-entity_views.entity_hub__customer_0a1b2c3d", "status": "fresh"}
+    asked: list[tuple[str, str]] = []
+
+    async def carry_entity_view_builds(template_org: str, org_id: str) -> list[dict]:
+        asked.append((template_org, org_id))
+        return [build]
+
+    monkeypatch.setattr(demo_replicas, "carry_entity_view_builds", carry_entity_view_builds)
+    carried = await demo_sandbox.carry_landed_data(_TEMPLATE, _SANDBOX, _config("customer"), "shop")
     given = demo_replicas._replicas_schema(_SANDBOX)
     assert demo_replicas._held_rows(_SANDBOX, [hub, other], given) == {hub: 1}
+    # Each with its template's record of its build: a read of a hub is refused without it.
+    assert asked == [(_TEMPLATE, _SANDBOX)]
+    assert carried == [build]
+
+
+async def test_a_demo_declaring_no_entity_carries_no_entity_build(monkeypatch):
+    async def carry_entity_view_builds(template_org: str, org_id: str) -> list[dict]:
+        raise AssertionError("no entity to carry")
+
+    monkeypatch.setattr("provisa.api.demo_region_seed.regional", lambda: False)
+    monkeypatch.setattr(demo_replicas, "carry_entity_view_builds", carry_entity_view_builds)
+    assert await demo_sandbox.carry_landed_data(_TEMPLATE, _SANDBOX, _config(), "shop") == []
 
 
 async def test_a_template_holding_none_of_its_entities_opens_no_sandbox(monkeypatch, tmp_path):
@@ -122,34 +143,32 @@ async def test_a_template_holding_none_of_its_entities_opens_no_sandbox(monkeypa
         await demo_sandbox.carry_landed_data(_TEMPLATE, _SANDBOX, _config("customer"), "shop")
 
 
-async def test_an_entity_another_build_is_building_is_read_once_that_build_finishes(
+async def test_an_entity_another_build_is_running_is_judged_once_that_build_ends(
     monkeypatch, books
 ):
-    """The template's after-answer pass or a watcher rebuild was building customer when the
-    template read its status, so realcustomers failed as ``customer: running`` (e2e-core
-    demo-tour-walk). The status read is the finished build's."""
-    import asyncio
-
-    from provisa.api._entity_tables import ENTITY_LOCKS, bound, held
-
-    building = asyncio.Event()
-    finish = asyncio.Event()
-    others: list[asyncio.Task] = []
+    """The template's event loop builds an entity view on its own (entities.views.generate), under
+    the entity's lock. A preparation that read the entity's status while that build ran failed the
+    template as 'trader: running' (release 520 run 50559333286)."""
+    running, finish = asyncio.Event(), asyncio.Event()
 
     async def other_build() -> None:
-        async with held(ENTITY_LOCKS, (*bound(), "customer")):
-            book = _entity_tables.scan_book()
-            book.statuses["customer"] = ScanStatus("running")
-            building.set()
-            await finish.wait()
-            book.statuses["customer"] = ScanStatus("built")
+        token = set_current_org(_TEMPLATE)
+        try:
+            lock = (*_entity_tables.bound(), "customer")
+            async with _entity_tables.held(_entity_tables.ENTITY_LOCKS, lock):
+                _entity_tables.scan_book().statuses["customer"] = ScanStatus("running")
+                running.set()
+                await finish.wait()
+                _entity_tables.scan_book().statuses["customer"] = ScanStatus("built")
+        finally:
+            reset_current_org(token)
 
     async def refresh() -> None:
-        _entity_tables.scan_book().statuses["customer"] = ScanStatus("built")
-        others.append(asyncio.create_task(other_build()))
-        await building.wait()
+        # The preparation's own refresh lost the view's claim to the build under way.
+        await running.wait()
         asyncio.get_running_loop().call_later(0.2, finish.set)
 
     _refresh(monkeypatch, refresh)
+    other = asyncio.create_task(other_build())
     assert await demo_templates.build_entities(_config("customer"), _TEMPLATE) == []
-    await others[0]
+    await other

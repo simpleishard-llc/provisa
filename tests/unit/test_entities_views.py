@@ -337,38 +337,38 @@ def test_the_event_loop_builds_an_entity_view_by_its_entity_build_and_no_other_v
 
 @pytest.mark.asyncio
 async def test_the_view_processor_builds_an_entity_view_it_tells_to_build_whole(monkeypatch):
-    """The event loop's view processor tells every view it starts whether to build whole
-    (``on_started``) and passes the answer to the view's generate as ``whole``. An entity view's
-    generate takes it: run 50559335304 failed every entity view build with TypeError there."""
+    """The view processor tells every view it starts whether its rows are of another definition
+    (``whole=``); an entity view's generate takes it and runs its entity build (release 520
+    Docker Image run 50559329139: TypeError on the event loop)."""
     from provisa.events.processor import MVTableProcessor
 
     built: list[tuple[str, str]] = []
 
-    async def build(state, kind, key):
+    async def _build(state, kind, key):
         built.append((kind, key))
 
-    async def landed_rows(state, view):
+    async def _landed_rows(state, view):
         return 3
 
-    monkeypatch.setattr(views, "build", build)
-    monkeypatch.setattr(views, "landed_rows", landed_rows)
+    monkeypatch.setattr(views, "build", _build)
+    monkeypatch.setattr(views, "landed_rows", _landed_rows)
+    mv = _entity_mv(entity_view=(served.LINKS, "crm"))
 
-    async def started() -> bool:
+    async def _started() -> bool:
         return True
 
-    mv = _entity_mv(entity_view=(served.HUB, "party"))
     proc = MVTableProcessor(
-        "mv.entity_hub",
+        "mv.entity",
         change_signal="ttl",
         watermark_column=None,
         dependents_of=lambda n: [],
         db=None,
         name="box-1",
         generate=views.generate(SimpleNamespace(), mv),
-        on_started=started,
+        on_started=_started,
     )
     assert await proc.handle([], prior_hash=None) == ("replace", {"rows": 3}, None)
-    assert built == [(served.HUB, "party")]
+    assert built == [(served.LINKS, "crm")]
 
 
 def test_an_entity_views_build_is_not_lowered_and_its_store_table_is_its_builds():
