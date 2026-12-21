@@ -1,0 +1,172 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""Regression tests from the review of the replica facts (REQ-2404). Each test states what the
+read did before the facts answered it: the facts must give the same answer, and the background
+reader must outlive an org environment whose runtime is gone."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from provisa._encoders import freshness
+from provisa.core.request_context import (
+    current_org,
+    reset_current_env,
+    reset_current_org,
+    set_current_env,
+    set_current_org,
+)
+from provisa.core.runtime_gone import RuntimeNotBuilt
+from provisa.federation import replica_state, replica_state_view
+from provisa.federation.query_residency import replica_rule
+from provisa.federation.replica_state_view import ReplicaStateView, view_for
+from tests.unit.test_query_residency import (
+    STORE,
+    _Backend,
+    _failed_rebuild,
+    _key,
+    _source,
+    _state,
+    _table,
+)
+from tests.unit.test_replica_facts import (  # noqa: F401 — fixtures
+    NOW,
+    ORG,
+    _expired,
+    _landed,
+    _old_rule,
+    plane,
+    wiring,
+)
+
+pytestmark = pytest.mark.unit
+
+
+def test_probe_fits_published_before_convergence_marks_the_copy_unfitting():
+    """F1. Convergence (another thread) marks the copy as not answering the model between the
+    moment ``read`` computes ``fits`` and the moment it publishes. Main judged ``serves`` at each
+    read, so the copy is not fresh; the facts must not say FRESH."""
+    view = ReplicaStateView()
+    key = ("src", "public", "t")
+    record = _landed(key, age=1.0, definition="d1")
+    real_serves = view.serves
+
+    def racing(org_id, k, rec):
+        answer = real_serves(org_id, k, rec)
+        view.await_definition(org_id, k, "d2")  # convergence lands here
+        return answer
+
+    view.serves = racing  # type: ignore[method-assign]
+    view.read(ORG, key, record)
+    view.serves = real_serves  # type: ignore[method-assign]
+    source = _source("src")
+    table = _table("src", "t", cache_ttl=60)
+    rule = replica_rule(source, table, None)
+    verdict, _held = view.judge(ORG, key, rule, protected=False, store=STORE, now=NOW)
+    main_fresh = _old_rule(
+        source,
+        table,
+        record,
+        store=STORE,
+        serves=view.serves(ORG, key, record),
+        protected=False,
+        role=None,
+        now=NOW,
+    )
+    assert main_fresh is False
+    assert verdict != freshness.FRESH
+
+
+@pytest.mark.asyncio
+async def test_probe_reader_pass_survives_a_dropped_runtime(monkeypatch):
+    """F2. An org environment whose runtime was dropped (engine wake, environment change, org
+    deletion) while its replicas were read in the last minute. The sibling keepers survive a
+    failed pass; the reader's pass must not raise."""
+
+    class _Gone:
+        def acquire(self):
+            raise RuntimeNotBuilt("org-gone", "staging", "dropped")
+
+    monkeypatch.setattr("provisa.federation.replica_builds.store_identity", lambda state: STORE)
+    state = type("S", (), {"tenant_db": _Gone()})()
+    view = view_for(state)
+    key = ("src", "public", "t")
+    tokens = set_current_org("org-gone"), set_current_env("staging")
+    try:
+        view.read("org-gone", key, _landed(key, age=1.0))
+    finally:
+        reset_current_env(tokens[1])
+        reset_current_org(tokens[0])
+    await view.reread(state, everything=True)
+
+
+@pytest.mark.asyncio
+async def test_probe_reader_task_keeps_running_after_a_dropped_runtime(monkeypatch):
+    """F2. The long-lived reader is still running after one org environment's runtime is gone:
+    every other org environment in the worker depends on it."""
+
+    class _Gone:
+        def acquire(self):
+            raise RuntimeNotBuilt("org-gone", "staging", "dropped")
+
+    monkeypatch.setattr("provisa.federation.replica_builds.store_identity", lambda state: STORE)
+    monkeypatch.setattr(replica_state_view, "TICK_S", 0.01)
+    monkeypatch.setattr(replica_state_view, "EVERY_TICKS", 1)
+    state = type("S", (), {"tenant_db": _Gone()})()
+    view = view_for(state)
+    key = ("src", "public", "t")
+    tokens = set_current_org("org-gone"), set_current_env("staging")
+    try:
+        view.read("org-gone", key, _landed(key, age=1.0))
+    finally:
+        reset_current_env(tokens[1])
+        reset_current_org(tokens[0])
+    reader = asyncio.get_running_loop().create_task(replica_state_view.keep(state))
+    try:
+        await asyncio.sleep(0.2)
+        assert not reader.done(), reader.exception() if reader.done() else None
+    finally:
+        reader.cancel()
+
+
+@pytest.mark.asyncio
+async def test_probe_live_while_building_table_after_a_failed_refresh(wiring, plane, monkeypatch):  # noqa: F811
+    """F3. A busy (promoted, live-attached) table whose refresh failed: answered from the old
+    copy with a warning while FAILED. Once its retry is requested (last_error kept until a build
+    completes) main reads it live (``live_while_building``); the facts must give the same answer."""
+    monkeypatch.setattr(replica_state_view, "OLD_S", 5.0)
+    monkeypatch.setattr(
+        "provisa.federation.replica_routing.live_while_building", lambda source, table, engine: True
+    )
+    wiring.hold = True  # the retry stays requested
+    pets = _table("pets-db", "pets", cache_ttl=60)
+    state = _state([_source("pets-db")], [pets], _Backend(), plane)
+    await _expired(plane, pets)
+    await _failed_rebuild(plane, pets)
+    first = await _residency_of(state)
+    assert first.past_freshness  # FAILED: the old copy with its warning, on main and branch
+    async with plane.acquire() as conn:
+        assert await replica_state.request_build(conn, _key(pets), replica_state.REASON_OPERATOR)
+    view = view_for(state)
+    await view.reread(state, everything=False)  # the background reader's pass
+    from_facts = await _residency_of(state)
+    view.forget(current_org.get(None))  # Python decides, as on main
+    by_python = await _residency_of(state)
+    assert _key(pets) not in by_python.replicas_read  # main: read live while the retry runs
+    assert from_facts.replicas_read.keys() == by_python.replicas_read.keys()
+    assert from_facts.past_freshness == by_python.past_freshness
+
+
+async def _residency_of(state):
+    from tests.unit.test_query_residency import _residency
+
+    return await _residency(state, {"pets-db"})
