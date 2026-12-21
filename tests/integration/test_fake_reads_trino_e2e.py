@@ -24,7 +24,7 @@ import pytest
 import sqlalchemy as sa
 import trino
 
-from provisa.compiler import stage2
+from provisa.compiler import naming, stage2
 from provisa.compiler.stage2 import GovernanceContext
 from tests.sql_text import apply_governance
 from provisa.core.catalog import create_catalog
@@ -108,7 +108,14 @@ def key(monkeypatch):
 
 def _gov() -> GovernanceContext:
     gov = GovernanceContext(role_id="analyst")
-    gov.table_map = {f"public.{_TABLE}": 1}
+    # REQ-1366 (A QUALIFIED NAME NEVER FALLS BACK): a catalog-qualified reference is governed by
+    # its catalog-physical name alone, which the pipeline's table map holds
+    # (stage2.context_relation_names); a map holding only public.<table> governs no
+    # sales_pg.public.<table> read.
+    gov.table_map = {
+        f"public.{_TABLE}": 1,
+        naming.physical_relation_name("sales_pg", "public", _TABLE): 1,
+    }
     gov.all_columns = {1: list(_COLUMNS)}
     gov.visible_columns = {1: None}
     for name, decl in _FAKES.items():
