@@ -2100,6 +2100,7 @@ async def _load_and_build(
                         update={"sources": [s for s in config.sources if s.id not in _kept]}
                     ),
                     state.federation_engine,
+                    made_at=_pools_made_at,
                 )
 
     _mark("load_config")
@@ -3346,6 +3347,7 @@ async def _build_org_runtime(
                             ),
                             state.federation_engine,
                             catalog_names=rt.source_catalogs,
+                            made_at=pools_made_at,
                         )
                 # REQ-1448: this build IS the repair a wake performs — a source whose catalog did not
                 # come back leaves the org dispatching at a coordinator that has never heard of it, and

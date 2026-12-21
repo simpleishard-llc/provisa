@@ -106,7 +106,9 @@ async def test_an_admin_edit_of_a_source_keeps_its_region(control_plane):
             # The save provisions the source on the engine and rebuilds the schemas: this
             # stand-in has neither engine nor vault, and what is checked is the stored region.
             patch("provisa.core.secrets_store.bound_to_request_org", _no_vault),
-            patch("provisa.api.admin.schema_mutation._register_source_on_engine"),
+            patch(
+                "provisa.api.admin.schema_mutation._register_source_on_engine", return_value=None
+            ),
             patch("provisa.api.admin.schema_mutation._rebuild_schemas", new=AsyncMock()),
         ):
             result = await m.update_source(

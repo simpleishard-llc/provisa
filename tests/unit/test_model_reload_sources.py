@@ -82,7 +82,7 @@ def worker(monkeypatch):
     attached: list[tuple[str, str | None]] = []
     released: list[tuple[str, str]] = []
     engine = SimpleNamespace(
-        register_source=lambda source, _pw, catalog_name=None: attached.append(
+        register_source=lambda source, _pw, catalog_name=None, made_at=None: attached.append(
             (source.id, catalog_name)
         ),
         release_source=lambda sid, catalog: released.append((sid, catalog)),
@@ -186,6 +186,39 @@ def test_a_moved_source_is_taken_off_this_workers_engine(worker, change, release
     worker.runtime.source_catalogs.update(a="acme_a", b="acme_b")
     _reconcile([{**_row("a"), **change}, _row("b")])
     assert worker.released == released
+
+
+def test_a_moved_source_is_attached_again_from_the_rows_just_read(worker):
+    """REQ-1914: an engine's catalog is every worker's, and the worker that saved the change may
+    not have lived to make it again: each worker that meets the change does, from the rows its
+    build read, unless it was made from rows as new (``attach_record``)."""
+    made: list[tuple[str, str, int | None]] = []
+    worker.state.federation_engine.register_source = (
+        lambda source, _pw, catalog_name=None, made_at=None: made.append(
+            (source.host, catalog_name, made_at)
+        )
+    )
+    _reconcile([_row("a"), _row("b")])
+    worker.runtime.source_catalogs.update(a="acme_a", b="acme_b")
+    worker.runtime.sources_at = 7
+    _reconcile([_row("a", host="db2"), _row("b")])
+    assert made == [("db2", "acme_a", 7)]
+
+
+def test_a_moved_source_the_engine_cannot_attach_is_refused_by_name(worker):
+    """Its catalog is of the connection before: no read of the model naming the new one reaches
+    it, and why is shown on the source."""
+
+    def _refused(_source, _pw, catalog_name=None, made_at=None):
+        raise RuntimeError("coordinator refused the catalog")
+
+    worker.state.federation_engine.register_source = _refused
+    worker.state.source_pools.has = lambda _sid: True
+    _reconcile([_row("a"), _row("b")])
+    worker.runtime.source_catalogs.update(a="acme_a", b="acme_b")
+    _reconcile([_row("a", host="db2"), _row("b")])
+    assert worker.runtime.unreached_sources == {"a"}
+    assert worker.runtime.attach_failures == {"a": "coordinator refused the catalog"}
 
 
 def test_an_attach_that_cannot_be_removed_does_not_stop_the_reload(worker, caplog):

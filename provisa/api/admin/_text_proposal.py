@@ -53,6 +53,18 @@ FAILED = "failed"  # the registration stands; reading the sample raised
 log = logging.getLogger(__name__)
 
 
+class NoColumnsListed(Exception):
+    """The source's catalog shows its login no column of the table: a catalog lists a table's
+    columns only to a login that holds a privilege on the table."""
+
+    def __init__(self, login: str | None, source_id: str, schema_name: str, table_name: str):
+        who = f"login {login!r}" if login else "login"
+        super().__init__(
+            f"the catalog of source {source_id!r} lists no column of {schema_name}.{table_name} "
+            f"to its {who}: the login holds no privilege on the table there"
+        )
+
+
 def _sampled(
     columns: Sequence[AvailableColumnType],
     key: Sequence[str] | None,
@@ -105,7 +117,8 @@ async def text_proposal(
 ) -> TextProposalType:
     """What registering ``table_name`` proposes for its text: one read of the table, judged by the
     org's classification kinds. ``key``: the key the registration declares; None takes the one the
-    source declares. A source that cannot be read raises."""
+    source declares. A source that cannot be read raises, as does a table its catalog lists no
+    column of (:class:`NoColumnsListed`)."""
     from provisa.api.admin.schema_query import resolve_available_columns_metadata
     from provisa.api.app import state
     from provisa.core.secrets_store import bound_to_request_org
@@ -128,8 +141,11 @@ async def text_proposal(
             SimpleNamespace(source_id=source_id, schema_name=schema_name, table_name=table_name)
         )
         key = declared.primary_key if declared is not None and declared.primary_key else None
+    listed = await resolve_available_columns_metadata(source_id, schema_name, table_name)
+    if not listed:
+        raise NoColumnsListed(source.username, source_id, schema_name, table_name)
     columns = _sampled(
-        await resolve_available_columns_metadata(source_id, schema_name, table_name),
+        listed,
         key,
         await catalog_lengths(state.source_pools, source_type, source_id, schema_name, table_name),
     )
