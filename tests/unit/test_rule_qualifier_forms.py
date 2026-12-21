@@ -141,3 +141,90 @@ _PUBLISHED = [
 async def test_a_rule_on_a_published_table_reads_what_it_saves(monkeypatch, rule, ids):
     assert _saved(rule, "journeys") is None
     assert _on_duckdb(await _physical(monkeypatch, rule, "journeys")) == ids
+
+
+#: Rules that name the rule's table by a quoted name in another letter case, by a schema it is
+#: not in, or by a name PostgreSQL does not answer: a quoted name keeps its case, so ``"Trips"``
+#: is not ``trips``; a schema-qualified name is a table of that schema. The save refuses each, as
+#: every read does, on the table and on the same table published under another name.
+_NOT_THE_TABLE = [
+    ('"Trips".fare > 15', None),
+    ('EXISTS (SELECT 1 FROM s.zones z WHERE z.id = 2 AND "Trips".id = 2)', None),
+    ("x.trips.fare > 15", None),
+    ("zones.trips.fare > 15", None),
+    ('"Journeys".fare > 15', "journeys"),
+    ("x.journeys.fare > 15", "journeys"),
+]
+
+
+@pytest.mark.parametrize(("rule", "alias"), _NOT_THE_TABLE)
+def test_the_save_refuses_a_name_the_table_does_not_go_by(rule, alias):
+    assert _saved(rule, alias) is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("rule", "alias"), _NOT_THE_TABLE)
+async def test_every_read_refuses_a_name_the_table_does_not_go_by(monkeypatch, rule, alias):
+    with pytest.raises(RuleNameUnanswered):
+        await _physical(monkeypatch, rule, alias)
+
+
+#: Bare names, outside the rule's subqueries, that no column of the row answers: a quoted name in
+#: another letter case than the table's, or than a column the table does not register. The save
+#: refuses each; so does every read, which would otherwise leave the name to an engine that binds
+#: it without case.
+_NO_COLUMN = [
+    '"TRIPS" IS NOT NULL',
+    '"Trips" IS NOT NULL',
+    '"PART" IS NOT NULL',
+    '"Id" = 2 OR "PART" IS NULL',
+    "part IS NOT NULL",
+]
+
+
+@pytest.mark.parametrize("rule", _NO_COLUMN)
+def test_the_save_refuses_a_bare_name_no_column_answers(rule):
+    assert _saved(rule) is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rule", _NO_COLUMN)
+async def test_every_read_refuses_a_bare_name_no_column_answers(monkeypatch, rule):
+    with pytest.raises(RuleNameUnanswered):
+        await _physical(monkeypatch, rule)
+
+
+#: A schema-qualified name is not the relation a subquery reads under an alias of that name: it is
+#: the rule's own table, as PostgreSQL reads it. Each saves and reads the row with fare 20.
+_SCHEMA_QUALIFIED = [
+    "EXISTS (SELECT 1 FROM s.zones AS trips WHERE s.trips.fare > 15)",
+    "EXISTS (SELECT 1 FROM s.zones AS trips WHERE S.Trips.fare > 15)",
+]
+
+
+@pytest.mark.parametrize("rule", _SCHEMA_QUALIFIED)
+def test_the_save_takes_a_schema_qualified_name_as_the_table(rule):
+    assert _saved(rule) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rule", _SCHEMA_QUALIFIED)
+async def test_a_schema_qualified_name_reads_the_row(monkeypatch, clickhouse, rule):  # noqa: F811
+    physical = await _physical(monkeypatch, rule)
+    assert _on_duckdb(physical) == [2]
+    assert source._on_clickhouse(clickhouse, physical) == ["2"]
+
+
+#: An unquoted qualifier folds before it is compared with a relation's name: ``TRIPS`` is
+#: ``trips``, not the subquery's ``"TRIPS"``, so it reads the row. It saves and reads the row
+#: with fare 20 (ClickHouse refuses a correlated IN of its own accord, so DuckDB alone runs it).
+_FOLDED = 'id IN (SELECT "TRIPS".id FROM s.zones AS "TRIPS" WHERE TRIPS.fare > 15)'
+
+
+def test_the_save_folds_an_unquoted_qualifier():
+    assert _saved(_FOLDED) is None
+
+
+@pytest.mark.asyncio
+async def test_a_folded_qualifier_reads_the_row(monkeypatch):
+    assert _on_duckdb(await _physical(monkeypatch, _FOLDED)) == [2]
