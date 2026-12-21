@@ -635,6 +635,7 @@ async def apply_configuration(
 
     model_db = state.model_db
     assert model_db is not None, "the caller refuses a request with no org bound"
+    refuse_unlowered_config_views(config)  # REQ-039: before anything of it is stored
     _populate_source_catalog_names(config)
 
     # REQ-1327: the mode an apply registers under is its transaction's alone. Once it has committed,
@@ -675,6 +676,18 @@ async def apply_configuration(
         await embed_terms(require_current_org())
 
     await saved_to_its_end(_save())
+
+
+def refuse_unlowered_config_views(config: ProvisaConfig) -> None:  # REQ-039
+    """Refuse the configuration ``config`` when a view it declares -- a ``views:`` entry or a
+    ``tables:`` entry's ``view_sql`` -- holds a form its lowering does not write out as it reads
+    (sql_rewrite.refuse_unlowered_view): raises ValueError naming the view and the form, as the
+    view's save does (_table_ops.view_form_refusal), before anything of ``config`` is stored."""
+    from provisa.compiler.sql_rewrite import refuse_unlowered_view
+
+    for table in config.tables:
+        if table.view_sql:
+            refuse_unlowered_view(table.view_sql, f"view {table.table_name!r}")
 
 
 def openapi_entry(row: dict, auth: Any) -> dict:  # REQ-316, REQ-1957, REQ-2265
@@ -897,8 +910,14 @@ def _load_mv_and_views_config(
                     col["description"] = desc
                     break
 
+    from provisa.compiler.sql_rewrite import refuse_unlowered_view
+
     mv_configs = raw_config.get("materialized_views", [])
     for mvc in mv_configs:
+        if mvc.get("sql"):
+            # REQ-039: a form its lowering does not write out as it reads is refused here, naming
+            # the view, never left to stop every schema build that lowers it.
+            refuse_unlowered_view(mvc["sql"], f"materialized view {mvc['id']!r}")
         jp = None
         if "join_pattern" in mvc:
             jp_cfg = mvc["join_pattern"]

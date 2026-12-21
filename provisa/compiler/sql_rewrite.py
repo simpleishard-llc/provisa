@@ -646,6 +646,22 @@ def _renamed_elsewhere(ctx: CompilationContext, physical: TableKey) -> bool:  # 
     )
 
 
+def unwrap_one_relation_groups(tree: exp.Expr) -> None:  # REQ-039
+    """Replace, in place, each pair of parentheses round one relation and nothing else -- no
+    alias on them and no join in them: ``a JOIN (b) ON ..``, ``a JOIN ((b)) ON ..``, ``a JOIN
+    (b AS x) ON ..`` -- by that relation. They say nothing, so the relation is lowered as the
+    same SQL written without them. Parentheses under an alias, ``(b) x``, are left as they are."""
+    # Innermost first: ``((b))`` is ``(b)`` once its inner pair is replaced.
+    for group in reversed(list(tree.find_all(exp.Subquery))):
+        relation = group.this
+        if (
+            {key for key, value in group.args.items() if value} == {"this"}
+            and isinstance(relation, exp.Table)
+            and not relation.args.get("joins")
+        ):
+            group.replace(relation)
+
+
 def unlowered_forms(tree: exp.Expr) -> list[str]:  # REQ-039
     """Each FROM item of ``tree`` -- read after :func:`stage2.flatten_leftmost_join_groups` --
     that no lowering writes out as it reads (:func:`normalized_tables` rebuilds a table from its
@@ -685,13 +701,15 @@ def unlowered_forms(tree: exp.Expr) -> list[str]:  # REQ-039
 def view_form_problem(sql: str) -> str | None:  # REQ-039
     """The first form of the view or materialized view SQL ``sql`` its lowering does not write
     out as it reads (:func:`unlowered_forms`), read as lowering reads it (left-deep groups
-    flattened); None: it holds none. Raises sqlglot's ParseError on SQL that does not parse."""
+    flattened, one relation's parentheses unwrapped); None: it holds none. Raises sqlglot's
+    ParseError on SQL that does not parse."""
     from provisa.compiler.stage2 import flatten_leftmost_join_groups
 
     # REQ-913: admin-rule -- a view's SQL as its administrator wrote it: at its save, before it
     # is stored, and at the schema build, before it is lowered.
     tree = sqlglot.parse_one(sql, read="postgres")
     flatten_leftmost_join_groups(tree)
+    unwrap_one_relation_groups(tree)
     problems = unlowered_forms(tree)
     return problems[0] if problems else None
 
@@ -736,6 +754,7 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
     # REQ-039: a left-deep group, ((a JOIN b ON ..) LEFT JOIN c ON ..), is a JOIN after a JOIN, as
     # governance reads it: a view's or MV's SQL, never governed, is read so too, its JOINs kept.
     flatten_leftmost_join_groups(tree)
+    unwrap_one_relation_groups(tree)
     for lateral in tree.find_all(exp.Lateral):
         if lateral.args.get("joins"):
             # REQ-039: a JOIN written on a LATERAL is no part of it written out: refused by name,

@@ -80,6 +80,7 @@ from provisa.api.app_loaders import (
     _deploy_approval_hook,
     _setup_approval_hook,
     hooked_tables,
+    refuse_unlowered_config_views,
 )
 from provisa.api.app_rebuild import (
     _finalize_rebuild_state,
@@ -1945,6 +1946,9 @@ async def _load_and_build(
     from provisa.vector.providers import require_provider_libraries
 
     require_provider_libraries(config.vector_models)
+    # REQ-039: a view the file declares of a form no lowering writes out stops the start here,
+    # naming it, before the file seeds the store.
+    refuse_unlowered_config_views(config)
     state.config = config
     state.multitenancy = config.multitenancy
     # REQ-1337: org_admin holds the platform_settings right only in a single-tenant deployment.

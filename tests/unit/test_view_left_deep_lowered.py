@@ -130,7 +130,48 @@ _REFUSED = {
         "SELECT * FROM s.zones PIVOT (SUM(id) FOR name IN ('a', 'b'))",
         "carries a PIVOT or UNPIVOT",
     ),
+    "one relation in parentheses under an alias": (
+        "SELECT a.id FROM s.zones a JOIN (s.x) b ON b.id = a.id",
+        "is a parenthesised FROM item",
+    ),
 }
+
+#: One relation in parentheses on the right of a join, and the same view written without them.
+_ONE_IN_PARENTHESES = {
+    "(s.x)": (
+        "SELECT a.id FROM s.zones a JOIN (s.x) ON x.id = a.id",
+        "SELECT a.id FROM s.zones a JOIN s.x ON x.id = a.id",
+    ),
+    "((s.x))": (
+        "SELECT a.id FROM s.zones a JOIN ((s.x)) ON x.id = a.id",
+        "SELECT a.id FROM s.zones a JOIN s.x ON x.id = a.id",
+    ),
+    "(s.x AS b)": (
+        "SELECT a.id FROM s.zones a JOIN (s.x AS b) ON b.id = a.id",
+        "SELECT a.id FROM s.zones a JOIN s.x AS b ON b.id = a.id",
+    ),
+}
+
+
+@pytest.mark.parametrize("form", list(_ONE_IN_PARENTHESES))
+def test_one_relation_in_parentheses_lowers_as_written_without_them(form):
+    """The parentheses round one relation and say nothing: the view is lowered as the same view
+    written without them, and reads what it says."""
+    from provisa.api.app_rebuild import compile_view_sql_to_physical
+    from provisa.compiler.sql_rewrite import view_form_problem
+
+    sql, without = _ONE_IN_PARENTHESES[form]
+    assert view_form_problem(sql) is None
+    lowered = compile_view_sql_to_physical(sql, CompilationContext())
+    assert lowered == compile_view_sql_to_physical(without, CompilationContext())
+    assert _ids(lowered) == [1, 2]
+
+
+@pytest.mark.parametrize("form", list(_ONE_IN_PARENTHESES))
+async def test_a_view_of_one_relation_in_parentheses_is_registered(plane, form):  # noqa: F811
+    result = await _register(**_view(_ONE_IN_PARENTHESES[form][0]))
+    assert result.success, result.message
+    assert len(await _view_rows(plane)) == 1
 
 
 def _view(sql: str) -> dict:
