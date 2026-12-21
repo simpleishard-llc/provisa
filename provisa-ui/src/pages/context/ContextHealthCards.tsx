@@ -11,7 +11,7 @@
 // REQ-2259: Context Health's cards, each built only from a signal already specified and each
 // number linked to the page it counts, drawn as a link only for a viewer holding that page's right.
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Alert,
@@ -68,48 +68,16 @@ import { fetchReviewsDue, type DocumentReviewsDue } from "../../api/referenceLib
 import { fetchReview, fetchSyncing, type SyncEntry } from "../../api/syncing";
 import { detailHref } from "../../components/list/useDetailParam";
 import { REVIEWS_DUE_PARAM } from "../library/libraryParts";
-import { inViewDomains, useViewDomains } from "../../lib/viewDomains";
+import { inViewDomains } from "../../lib/viewDomains";
+import { useViewRead, type Read } from "./healthReads";
 import { inContextHealth } from "../../lib/internalDomains";
 import { hasCapability } from "../../lib/capabilities";
 import { useAuth } from "../../context/AuthContext";
 import { BulkAcceptTermEdges } from "./BulkAcceptTermEdges";
 
-/** A read a card shows: loading, its value, or the server's refusal in words. */
-type Read<T> =
-  { state: "loading" } | { state: "ready"; value: T } | { state: "failed"; error: string };
-
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** ``load``'s result, read again whenever ``seq`` changes: loading until the read for this
- * ``seq`` is in. */
-function useRead<T>(load: () => Promise<T>, seq = 0): Read<T> {
-  const [held, setHeld] = useState<{ seq: number; read: Read<T> } | null>(null);
-  useEffect(() => {
-    let live = true;
-    load().then(
-      (value) => live && setHeld({ seq, read: { state: "ready", value } }),
-      (e: unknown) => live && setHeld({ seq, read: { state: "failed", error: message(e) } }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [load, seq]);
-  return held === null || held.seq !== seq ? { state: "loading" } : held.read;
-}
-
-/** REQ-2259 (amended 2026-12-04): ``load`` of the navbar's narrowing (useViewDomains; null for
- * none), read again whenever the narrowing or ``seq`` changes: every card counts only the selected
- * domains, and clearing the filter counts everything the role reads. */
-function useViewRead<T>(
-  load: (within: ReadonlySet<string> | null) => Promise<T>,
-  seq = 0,
-): Read<T> {
-  const within = useViewDomains();
-  const bound = useCallback(() => load(within), [load, within]);
-  return useRead(bound, seq);
-}
-
-function HealthCard({
+export function HealthCard({
   title,
   testId,
   children,
@@ -129,7 +97,7 @@ function HealthCard({
 }
 
 /** The card's body once ``read`` is in: a loader until then, the refusal if it failed. */
-function Body<T>({
+export function Body<T>({
   read,
   testId,
   children,

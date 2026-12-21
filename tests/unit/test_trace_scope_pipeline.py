@@ -75,6 +75,7 @@ def served(control_plane, monkeypatch):
             False,
             {"pg"},
             (),
+            {},
         )
 
     # The routing stage itself (its cache included) is replaced: every execution reaches it.

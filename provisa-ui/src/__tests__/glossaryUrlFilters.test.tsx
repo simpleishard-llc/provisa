@@ -14,6 +14,7 @@
 // glossaryRelatedToParam.test.tsx.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { useLocation } from "react-router-dom";
 import { fireEvent, render, screen, waitFor } from "../test-utils/render";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
 import type { GlossaryTermSummary } from "../api/glossary";
@@ -67,8 +68,9 @@ const filter = {
 };
 vi.mock("../context/DomainFilterContext", () => ({ useDomainFilter: () => filter }));
 
-import { listGlossaryTerms } from "../api/glossary";
+import { fetchGlossaryTerm, listGlossaryTerms } from "../api/glossary";
 import { storageKey as scopedKey } from "../lib/browserStorage";
+import { TEST_VIEWER } from "../test-setup";
 
 const mockList = vi.mocked(listGlossaryTerms);
 
@@ -124,8 +126,20 @@ const TERMS = [
 const listed = () =>
   TERMS.map((t) => t.id).filter((id) => screen.queryByTestId(`glossary-item-${id}`) !== null);
 
+function Where() {
+  const location = useLocation();
+  return <output data-testid="where">{location.search}</output>;
+}
+const where = () => screen.getByTestId("where").textContent ?? "";
+
 async function open(url: string) {
-  render(<GlossaryTab />, { initialEntries: [url] });
+  render(
+    <>
+      <GlossaryTab />
+      <Where />
+    </>,
+    { initialEntries: [url] },
+  );
   await screen.findByTestId("glossary-list");
   await waitFor(() => expect(listed().length).toBeGreaterThan(0));
 }
@@ -135,6 +149,9 @@ describe("the term list filtered by its URL", () => {
     window.localStorage.clear();
     mockList.mockReset();
     mockList.mockResolvedValue(TERMS);
+    // A term opened stays loading: what is asked is whether one opens, not what it shows.
+    vi.mocked(fetchGlossaryTerm).mockReset();
+    vi.mocked(fetchGlossaryTerm).mockReturnValue(new Promise(() => {}));
   });
 
   it.each([
@@ -181,5 +198,33 @@ describe("the term list filtered by its URL", () => {
     window.localStorage.setItem(scopedKey("glossary.agentVisible"), "true");
     await open("/context/ontology");
     await waitFor(() => expect(listed()).toEqual([1, 2, 4]));
+  });
+
+  // REQ-2260, maintainer 2026-12-21: a link naming list filters decides the visit. It opens with
+  // no term, whether the term left open is one the filters show or one they leave out; only a
+  // plain visit reopens it.
+  const REMEMBERED = scopedKey(`detail.${TEST_VIEWER}.ontology`);
+
+  it.each([
+    ["one the filters leave out", "5"],
+    ["one the filters show", "1"],
+  ])("a filter link opens no term, the term left open being %s", async (_, remembered) => {
+    window.localStorage.setItem(REMEMBERED, remembered);
+    await open("/context/ontology?panel=terms&agentVisible=1");
+    await waitFor(() => expect(listed()).toEqual([1, 2, 4]));
+    await waitFor(() => expect(where()).toBe("?agentVisible=1"));
+    // Every effect the list's read sets off has run: the address still names no term.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(where()).not.toContain("term=");
+    expect(screen.queryByTestId("detail-out-of-list")).toBeNull();
+    expect(vi.mocked(fetchGlossaryTerm)).not.toHaveBeenCalled();
+    // The term stays remembered for the next plain visit.
+    expect(window.localStorage.getItem(REMEMBERED)).toBe(remembered);
+  });
+
+  it("a plain visit reopens the term left open", async () => {
+    window.localStorage.setItem(REMEMBERED, "1");
+    await open("/context/ontology");
+    await waitFor(() => expect(where()).toBe("?term=1"));
   });
 });

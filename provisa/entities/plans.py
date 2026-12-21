@@ -24,6 +24,8 @@ from typing import TYPE_CHECKING
 from provisa.entities import store
 from provisa.entities.attribute_checks import AttributeCheck, identity_pairs
 from provisa.entities.build import AliasList, Exclusion, Grounding, Lookup
+from provisa.entities.crosswalk import Crosswalk
+from provisa.entities.crosswalk_store import CrosswalkTable, load_crosswalks
 from provisa.entities.graph import EdgeExclusion, EdgeSource, EdgeType, MentionSource
 from provisa.entities.model import ATTRIBUTE_ROLE, Entity, EntityRefused
 from provisa.entities.text.found import approved_values
@@ -112,6 +114,10 @@ class EntityPlan:
     #: checks of the relationships feeding its attributes (:mod:`provisa.entities.attribute_checks`).
     looked_up: tuple[LookedUpTable, ...] = ()
     checks: tuple[AttributeCheck, ...] = ()
+    #: REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the entity's
+    #: cross-reference adapters, and their tables in each domain they write observations to.
+    crosswalks: tuple[Crosswalk, ...] = ()
+    crosswalked: tuple[CrosswalkTable, ...] = ()
 
     @property
     def groundings(self) -> list[Grounding]:
@@ -122,10 +128,10 @@ class EntityPlan:
         return [a.alias_list for a in self.listed]
 
     @property
-    def signalled(self) -> "list[GroundedColumn | ListedTable | LookedUpTable]":
-        """Every table whose change refreshes the entity: its sources', its alias lists' and those
-        its attributes are looked up in."""
-        return [*self.grounded, *self.listed, *self.looked_up]
+    def signalled(self) -> "list[GroundedColumn | ListedTable | LookedUpTable | CrosswalkTable]":
+        """Every table whose change refreshes the entity: its sources', its alias lists', those
+        its attributes are looked up in and its cross-reference tables (amended 2026-12-20)."""
+        return [*self.grounded, *self.listed, *self.looked_up, *self.crosswalked]
 
     @property
     def domains(self) -> set[str]:
@@ -349,6 +355,9 @@ async def load_plans(
                 if other["name"] != name and row["term_id"] in closures[other["name"]]
             )
         )
+        crosswalks, crosswalked = await load_crosswalks(
+            conn, row, table_node, {c["table_id"] for c in mine}
+        )
         plans.append(
             EntityPlan(
                 row["term_id"],
@@ -359,6 +368,8 @@ async def load_plans(
                 listed=await _listed_tables(conn, row, table_node, rules),
                 looked_up=_looked_up_tables(mine),
                 checks=await _attribute_checks(conn, mine, table_node),
+                crosswalks=crosswalks,
+                crosswalked=crosswalked,
             )
         )
     plans.extend(await builtin_plans(conn))

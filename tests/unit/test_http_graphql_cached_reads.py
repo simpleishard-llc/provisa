@@ -143,9 +143,11 @@ def _answered_as_python_does(
     fields: int,
     role: str,
     replicas: list[str] | None = None,
+    held: list[str] | None = None,
 ) -> None:
     """The adapter's answer from the cache, its headers and its records are Python's. ``replicas``:
-    the tables each field's rows were read from a replica of, which its record names (REQ-1920)."""
+    the tables each field's rows were read from a replica of, and ``held`` those read from their
+    rows held in memory, which its record names (REQ-1920)."""
     missed = _ask(boot, query, variables, role=role)
     assert ("x-provisa-cache", "MISS") in missed.headers, missed
     pythons, _ = _aged(_ask(boot, query, variables, role=role, **_PYTHONS))
@@ -166,8 +168,9 @@ def _answered_as_python_does(
         for age in [r["data_age"] for r in rows]:  # the request's own too, its last
             assert age.pop("cache_age_seconds") == said
             assert age.pop("cached_region") == rows[0]["region"]
-            assert list(age) == (["replicas"] if replicas else [])
+            assert list(age) == ["replicas"] * bool(replicas) + ["in_memory"] * bool(held)
             assert [r["table"] for r in age.get("replicas", [])] == (replicas or [])
+            assert [r["table"] for r in age.get("in_memory", [])] == (held or [])
     assert kept == expected
 
 
@@ -189,7 +192,7 @@ def test_a_cached_answer_names_the_replicas_its_entry_was_built_from(server, rec
     held = redis.Redis.from_url(store.url())
     built = {"source": "s", "schema": "a", "table": "t", "built_at": "2026-01-02T03:04:05+00:00"}
     view = {"view": "views.v", "built_at": "2026-01-03T03:04:05+00:00"}
-    live = {"region": "eu", "replicas": [], "views": []}
+    live = {"region": "eu", "replicas": [], "views": [], "in_memory": []}
     reads = [{**live, "views": [view]}, {**live, "replicas": [built]}] + [live] * (fields - 2)
     for key in held.scan_iter("*:meta"):
         meta = json.loads(held.get(key))
@@ -779,7 +782,8 @@ def test_a_cached_answer_of_the_engines_is_given_and_recorded_as_python_does(
 ):
     query = _cached(FEDERATED[name])
     replicas = ["zones"] if name in ("a replica", "a replica joined to a source") else []
-    _answered_as_python_does(federated, federated_records, query, None, 1, role, replicas)
+    held = ["hubs"] if name == "a hot table joined to a source" else []
+    _answered_as_python_does(federated, federated_records, query, None, 1, role, replicas, held)
     if role == "masked" and name != "an API asked with a parameter":
         (rows,) = json.loads(_ask(federated, query, role=role).body)["data"].values()
         assert [r["id"] for r in rows] == [1]  # its row filter
