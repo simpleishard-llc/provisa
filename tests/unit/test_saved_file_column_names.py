@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 02a3c20f-2c08-4acc-809f-6abefe5a923d
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -16,12 +17,8 @@ import pytest
 import sqlglot
 
 from provisa.compiler.sql_types import ColumnRef, answer_names
-from provisa.executor.redirect import (
-    Delivery,
-    RedirectConfig,
-    _named_as_answered,
-    name_deliveries,
-)
+from provisa.executor.redirect import _named_as_answered, name_deliveries
+from tests.helpers import stand_in_delivery
 
 
 def _named(sql: str, names: tuple[str, ...]) -> str:
@@ -73,25 +70,14 @@ def test_answer_names_are_fields_and_a_relationships_are_dotted():
 
 
 def test_both_deliveries_of_a_plan_are_named():
-    config = RedirectConfig(
-        enabled=True,
-        threshold=10,
-        bucket="b",
-        endpoint_url="",
-        access_key="",
-        secret_key="",
-        ttl=60,
-    )
     plan = SimpleNamespace(
-        materialize=Delivery(output_format="csv", config=config),
+        materialize=stand_in_delivery(output_format="csv"),
         auto_deliver=None,
     )
     name_deliveries(plan, ["id", "shelfCode"])
     assert plan.materialize.column_names == ("id", "shelfCode")
     assert plan.auto_deliver is None
 
-    plan = SimpleNamespace(
-        materialize=None, auto_deliver=Delivery(output_format="csv", config=config)
-    )
+    plan = SimpleNamespace(materialize=None, auto_deliver=stand_in_delivery(output_format="csv"))
     name_deliveries(plan, ["shelfCode"])
     assert plan.auto_deliver.column_names == ("shelfCode",)
