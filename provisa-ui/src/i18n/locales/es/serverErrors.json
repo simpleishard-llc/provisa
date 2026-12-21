@@ -1166,6 +1166,14 @@
       "scan_running": "{{title}} se está escaneando ahora; vuelva a escanearlo cuando termine ese escaneo",
       "read_only": "Este documento no se edita aquí: {{reason}}",
       "source_changed": "{{address}} cambió en su origen desde que se abrió para editarlo; no se sobrescribió: ábralo de nuevo para editar lo que contiene ahora"
+    },
+    "pin": {
+      "database_unavailable": "El almacén de fijados no está disponible",
+      "label_required": "Un fijado necesita una etiqueta",
+      "not_found": "No tiene ese fijado",
+      "sign_in_required": "Inicie sesión para guardar fijados",
+      "target_invalid": "Un fijado de consulta guarda un lenguaje y su texto; uno de vista, métrica o informe nombra lo que guarda",
+      "target_not_found": "No existe ningún objeto ({{kind}}) así que pueda leer"
     }
   }
 }

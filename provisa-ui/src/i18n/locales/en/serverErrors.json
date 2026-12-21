@@ -1166,6 +1166,14 @@
       "scan_running": "{{title}} is being scanned now; rescan it once that scan has ended",
       "read_only": "This document is not edited here: {{reason}}",
       "source_changed": "{{address}} changed at its source since it was opened for editing; it was not overwritten: open it again to edit what it holds now"
+    },
+    "pin": {
+      "database_unavailable": "The pin store is unavailable",
+      "label_required": "A pin needs a label",
+      "not_found": "You have no such pin",
+      "sign_in_required": "Sign in to keep pins",
+      "target_invalid": "A query pin keeps a language and its text; a view, metric or report pin names what it keeps",
+      "target_not_found": "There is no such {{kind}} you can read"
     }
   }
 }

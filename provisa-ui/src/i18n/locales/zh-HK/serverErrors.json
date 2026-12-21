@@ -1166,6 +1166,14 @@
       "scan_running": "{{title}} 正在掃描；請在該掃描結束後重新掃描",
       "read_only": "此文件不在此處編輯：{{reason}}",
       "source_changed": "{{address}} 自開啟編輯以來已在來源被更改；未被覆寫：請重新開啟以編輯其目前內容"
+    },
+    "pin": {
+      "database_unavailable": "釘選儲存區無法使用",
+      "label_required": "釘選需要標籤",
+      "not_found": "您沒有這個釘選",
+      "sign_in_required": "請登入以保存釘選",
+      "target_invalid": "查詢釘選保存語言及其文字；檢視、指標或報告釘選指明所保存的對象",
+      "target_not_found": "沒有您可讀取的此類 {{kind}}"
     }
   }
 }

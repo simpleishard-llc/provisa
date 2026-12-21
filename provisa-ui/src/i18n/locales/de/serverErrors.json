@@ -1166,6 +1166,14 @@
       "scan_running": "{{title}} wird gerade gescannt; scannen Sie es erneut, sobald dieser Scan beendet ist",
       "read_only": "Dieses Dokument wird hier nicht bearbeitet: {{reason}}",
       "source_changed": "{{address}} wurde an der Quelle geändert, seit es zum Bearbeiten geöffnet wurde; es wurde nicht überschrieben: Öffnen Sie es erneut, um den aktuellen Inhalt zu bearbeiten"
+    },
+    "pin": {
+      "database_unavailable": "Der Pin-Speicher ist nicht verfügbar",
+      "label_required": "Ein Pin braucht eine Bezeichnung",
+      "not_found": "Sie haben keinen solchen Pin",
+      "sign_in_required": "Melden Sie sich an, um Pins zu speichern",
+      "target_invalid": "Ein Abfrage-Pin enthält eine Sprache und ihren Text; ein View-, Metrik- oder Berichts-Pin benennt, was er enthält",
+      "target_not_found": "Es gibt kein solches Objekt ({{kind}}), das Sie lesen können"
     }
   }
 }

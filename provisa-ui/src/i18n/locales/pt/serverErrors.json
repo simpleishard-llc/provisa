@@ -1166,6 +1166,14 @@
       "scan_running": "{{title}} está sendo verificado agora; verifique-o novamente quando essa verificação terminar",
       "read_only": "Este documento não é editado aqui: {{reason}}",
       "source_changed": "{{address}} mudou na origem desde que foi aberto para edição; não foi substituído: abra-o novamente para editar o que contém agora"
+    },
+    "pin": {
+      "database_unavailable": "O armazenamento de fixados não está disponível",
+      "label_required": "Um fixado precisa de um rótulo",
+      "not_found": "Você não tem esse fixado",
+      "sign_in_required": "Entre para guardar fixados",
+      "target_invalid": "Um fixado de consulta guarda uma linguagem e seu texto; um de visão, métrica ou relatório indica o que guarda",
+      "target_not_found": "Não existe esse objeto ({{kind}}) que você possa ler"
     }
   }
 }
