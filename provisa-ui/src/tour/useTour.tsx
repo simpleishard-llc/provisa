@@ -74,7 +74,7 @@ import { getStored, getStoredJson, removeStored, setStored } from "../lib/browse
 import { readBulk, removeBulk, writeBulk } from "../lib/bulkStorage";
 import { kept } from "../lib/resultWithQuery";
 import { runUiActions } from "../mcp/uiActions";
-import { ANCHOR_WAIT_MS, waitForElement, watchStepStops } from "./waitForElement";
+import { ANCHOR_WAIT_MS, ElementNotFound, waitForElement, watchStepStops } from "./waitForElement";
 import { keepClearOf } from "./clearOfGraph";
 import { TourRunningContext } from "./tourRunning";
 import { TourStatusOverlay } from "./TourStatusOverlay";
@@ -1118,8 +1118,13 @@ export function TourProvider({ children }: { children: ReactNode }) {
         // Next is clicked, which is the delay that makes an advance feel dead on a loaded machine.
         // The NEXT step on this itinerary, which is not i + 1 when a step between them was dropped.
         if (!isLast) warmStep(steps[pos + 1]);
-      } catch {
+      } catch (failed) {
         settle();
+        // REQ-2052: a wait that timed out names the selector it waited on (a step's clickBefore,
+        // readySelector or anchor), unless the page gave its own reason first.
+        if (absentReason === null && failed instanceof ElementNotFound) {
+          absentReason = failed.message;
+        }
         // The anchor never appeared: the page is still working, or this step's target is gone
         // (layout changed / gated by permission). The two are indistinguishable from here, so
         // hand the choice to the visitor — Retry re-enters the step, Skip moves past it, Exit

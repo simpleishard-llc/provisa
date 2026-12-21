@@ -162,9 +162,18 @@ describe("a find_terms step", () => {
   it("opens Find terms from the glossary's menu, then types the address, starts and cancels", () => {
     const [find] = STEPS;
     expect(find.route).toBe("/context/ontology");
-    // Opened as a scan step opens it, each click waiting for what it opens: a menu pressed as an
+    // Opened from the glossary's menu, each click waiting for what it opens: a menu pressed as an
     // action inside a running tour closed again before its item was pressed.
-    expect(find.ensureOpen).toEqual(STEPS[1].ensureOpen);
+    expect(find.ensureOpen).toEqual([
+      {
+        click: '[data-testid="glossary-generate-menu"]',
+        unlessPresent: '[data-testid="find-terms-dialog"], [data-testid="glossary-find-terms-btn"]',
+      },
+      {
+        click: '[data-testid="glossary-find-terms-btn"]',
+        unlessPresent: '[data-testid="find-terms-dialog"]',
+      },
+    ]);
     expect(find.actions).toEqual([
       { do: "press", target: { testId: "find-terms-mode-url" } },
       { do: "fill", target: { testId: "find-terms-url" }, value: RULE },
@@ -318,18 +327,13 @@ describe("a scan step", () => {
     expect(api.fetchScan).toHaveBeenCalledWith(7);
   });
 
-  it("opens Find terms first when it is not open", () => {
+  it("opens Find terms on its list by the window's deep link, on the page it continues", () => {
     const [, scan] = STEPS;
-    expect(scan.ensureOpen).toEqual([
-      {
-        click: '[data-testid="glossary-generate-menu"]',
-        unlessPresent: '[data-testid="find-terms-dialog"], [data-testid="glossary-find-terms-btn"]',
-      },
-      {
-        click: '[data-testid="glossary-find-terms-btn"]',
-        unlessPresent: '[data-testid="find-terms-dialog"]',
-      },
-    ]);
+    // Not by the window drawn on the page: the step before's window, closing, is still drawn as
+    // this step starts (tourScanStepReopens.test.tsx).
+    expect(scan.route).toBe("/context/ontology?findTerms=open");
+    expect(scan.capability).toBe("glossary_read");
+    expect(scan.ensureOpen).toBeUndefined();
     expect(scan.clickAfterNext).toBe('[data-testid="find-terms-dialog"] .mantine-Modal-close');
   });
 });

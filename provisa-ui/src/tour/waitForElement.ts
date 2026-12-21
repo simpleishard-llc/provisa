@@ -23,6 +23,15 @@
  */
 export const ANCHOR_WAIT_MS = 45000;
 
+/** A wait whose element never came: `selector` names it, so a step that stops says which wait. */
+export class ElementNotFound extends Error {
+  readonly selector: string;
+  constructor(selector: string, timeoutMs: number) {
+    super(`element not found within ${timeoutMs}ms: ${selector}`);
+    this.selector = selector;
+  }
+}
+
 export function waitForElement(
   selector: string,
   timeoutMs = ANCHOR_WAIT_MS,
@@ -48,7 +57,7 @@ export function waitForElement(
     });
     const timer = setTimeout(() => {
       stop();
-      reject(new Error(`Tour: element not found within ${timeoutMs}ms: ${selector}`));
+      reject(new ElementNotFound(selector, timeoutMs));
     }, timeoutMs);
     // Without this the observer outlives the step that started it — up to ANCHOR_WAIT_MS of
     // observing a document the provider has already left.

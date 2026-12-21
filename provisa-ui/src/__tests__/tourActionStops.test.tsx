@@ -110,3 +110,55 @@ describe("a tour step whose action cannot be done", () => {
     vi.useRealTimers();
   });
 });
+
+// A step with no actions whose wait times out (a scan step's clickBefore, readySelector or anchor)
+// stops naming the selector it waited on, so a walk that stops says which of the three never came.
+const SCAN_DEMO: NamedDemo = {
+  name: "scanstops",
+  exampleQueries: [],
+  tour: [
+    {
+      key: "scanStopsRuleTerms",
+      route: "/context/ontology",
+      capability: "glossary_read",
+      scan: RULE,
+    },
+  ],
+  landing: null,
+  notebook: [],
+  orgFiles: [],
+};
+
+describe("a tour step whose wait times out", () => {
+  it("stops naming the selector it waited on", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(
+      <MantineProvider>
+        <MemoryRouter initialEntries={["/context/ontology"]}>
+          <NamedDemoContext.Provider value={SCAN_DEMO}>
+            <TourProvider>
+              <Launcher />
+              {/* Find terms open, its list of scans holding no done scan of the rule. */}
+              <div data-testid="find-terms-dialog">
+                <div data-testid="find-terms-scans" />
+              </div>
+            </TourProvider>
+          </NamedDemoContext.Provider>
+        </MemoryRouter>
+      </MantineProvider>,
+    );
+    fireEvent.click(screen.getByText("launch"));
+    for (let waited = 0; waited < ANCHOR_WAIT_MS + 10000; waited += 1000) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+    }
+    expect(
+      screen.getByText(/find-terms-scans.*data-find-terms-open/, {
+        selector: ".tour-status-message",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("tour.status.stuck")).toBeNull();
+    vi.useRealTimers();
+  });
+});
