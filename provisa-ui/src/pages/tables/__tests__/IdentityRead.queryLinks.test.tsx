@@ -313,7 +313,7 @@ describe("a parameterized table's query links", () => {
     const got = await open("rest");
     expect(got.to).toBe("/openapi");
     expect(got.state.autoRun).toBe(false);
-    expect(got.state.openApiUrl).toMatch(/^GET \/data\/rest\/sales\/customers\?limit=25&params=/);
+    expect(got.state.openApiUrl).toMatch(/^GET \/data\/rest\/sales\/clients\?limit=25&params=/);
     expect(paramsOf(got.state.openApiUrl)).toEqual(PARAMS);
   });
 
@@ -321,7 +321,7 @@ describe("a parameterized table's query links", () => {
     const got = await open("jsonapi");
     expect(got.to).toBe("/jsonapi");
     expect(got.state.autoRun).toBe(false);
-    expect(got.state.jsonapiUrl).toMatch(/^\/data\/jsonapi\/sales\/customers\?page%5Bsize%5D=25&/);
+    expect(got.state.jsonapiUrl).toMatch(/^\/data\/jsonapi\/sales\/clients\?page%5Bsize%5D=25&/);
     expect(paramsOf(got.state.jsonapiUrl)).toEqual(PARAMS);
   });
 
