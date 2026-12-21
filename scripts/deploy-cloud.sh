@@ -966,8 +966,10 @@ STORE_CREDENTIALS="$CP_HOME/store-credentials.env"
 # first-launch wrote the control-plane compose, and the start of provisa.service that followed
 # failed. Read on the node, from this boot's journal of the script.
 startup_stopped_at_stack() {
-  NODE="$1" ssh_node "sudo test -s $CP_YML && sudo journalctl -u google-startup-scripts.service -b --no-pager \
-    | grep -q 'Job for provisa.service failed'"
+  # The journal is read whole into a variable, then matched: a quiet grep on a pipe stops reading
+  # at the first match, and the writer's broken pipe would fail the check.
+  NODE="$1" ssh_node "sudo test -s $CP_YML && j=\$(sudo journalctl -u google-startup-scripts.service -b --no-pager) \
+    && case \"\$j\" in *'Job for provisa.service failed'*) true ;; *) false ;; esac"
 }
 
 # Writes write_control_plane_compose's output for the node to $1.
@@ -2618,8 +2620,9 @@ case "$TARGET" in
   commerce)
     # REQ-2424: the node's STRIPE_ values brought to the deployment's .env (a Stripe account move),
     # nothing else: each differing value replaced, the stack recreated only if one was, then the
-    # running container's settings and the commercial seam checked. Any failure stops the run.
-    push_commerce_replace; commerce_recreate; verify_api; stage_commerce_compose running; preflight_commerce; verify_commerce ;;
+    # running container's settings, its engine path and the commercial seam checked. Any failure
+    # stops the run.
+    push_commerce_replace; commerce_recreate; verify_api; verify_engine; stage_commerce_compose running; preflight_commerce; verify_commerce ;;
   verify-demos)
     # No build, push or restart: the cloud as it is now, its demos walked as a deploy's last step
     # walks them (verify_sandbox_demos), each failed demo named.

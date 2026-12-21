@@ -33,6 +33,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")
 pgserver = pytest.importorskip("pixeltable_pgserver")
 psycopg2 = pytest.importorskip("psycopg2")
 
+from provisa.core.sync_pool import SOURCE_POOL_MAX  # noqa: E402
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime  # noqa: E402
 
 _ROWS = [(1, 10, "a"), (2, 30, "b"), (3, None, "c"), (4, 20, "d"), (5, None, "e"), (6, 40, "f")]
@@ -120,6 +121,7 @@ async def test_a_postgresql_source_answers_a_sorted_page_as_postgres_does(pg, tm
         table_name="items",
         path=None,
         max_live_concurrency=None,  # REQ-1909: a source always carries its cap; none here
+        pool_max=SOURCE_POOL_MAX,  # REQ-1909: every Source carries its pool_max (model default)
     )
     rt = DuckDBFederationRuntime(materialize_dsn=f"duckdb:///{tmp_path / 'store.duckdb'}")
     rt.attach_source(src)
@@ -143,6 +145,7 @@ async def test_a_large_sorted_page_past_the_nulls_holds_the_keyed_rows_too(pg, t
         table_name="many",
         path=None,
         max_live_concurrency=None,
+        pool_max=SOURCE_POOL_MAX,  # REQ-1909: every Source carries its pool_max (model default)
     )
     rt = DuckDBFederationRuntime(materialize_dsn=f"duckdb:///{tmp_path / 'store.duckdb'}")
     rt.attach_source(src)
