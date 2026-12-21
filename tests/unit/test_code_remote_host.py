@@ -64,8 +64,16 @@ ORDERS = schema_text(pa.schema([("n", pa.int64())]))
 
 
 @pytest.fixture
-def started(tmp_path):
+def started(host):
     """A remote host on a free port, its state in a directory of its own; its pairing code."""
+    _process, port, pairing = host
+    return port, pairing
+
+
+@pytest.fixture
+def host(tmp_path):
+    """A remote host on a free port, its state in a directory of its own: its process, its port
+    and its pairing code."""
     code = tmp_path / "code"
     code.mkdir()
     (code / "shop.py").write_text(_CODE)
@@ -99,7 +107,7 @@ def started(tmp_path):
             port = int(line.rsplit(" ", 1)[1])
             break
     assert pairing is not None, "the host printed no pairing code"
-    yield port, pairing
+    yield process, port, pairing
     process.terminate()
     process.wait(timeout=10)
 
@@ -240,6 +248,48 @@ def test_a_read_carrying_its_statement_is_answered_with_it_applied_on_the_host(s
                     residual={**residual, "sql": "SELECT nope FROM orders"},
                 )
             )
+        assert worker.ping()
+    finally:
+        worker.stop()
+
+
+def _cpu_s(pid: int) -> float:
+    """The CPU seconds the process ``pid`` has used, every thread of it."""
+    import psutil
+
+    times = psutil.Process(pid).cpu_times()
+    return times.user + times.system
+
+
+def test_a_read_cancelled_at_its_deadline_stops_its_statement_on_the_host(host):
+    """REQ-1882, REQ-1905: the request's deadline cancels a read the host answers with its
+    statement applied, and the host stops the statement too -- not only the function's rows,
+    which have all come: DuckDB's join of them would otherwise run on, the read long ended."""
+    from provisa.core import request_deadline
+
+    process, port, code = host
+    identity = remote.new_identity()
+    pin = remote.pair("127.0.0.1", port, code, identity, BOUNDS).pin
+    worker = _worker(port, pin, identity)
+    worker.start()
+    try:
+        residual = {
+            # A join the optimizer cannot prove empty from the columns' statistics: it runs
+            # whole, far past the deadline, over rows the function answers at once.
+            "sql": "SELECT count(*) AS n FROM shop.orders AS a, shop.orders AS b, "
+            "shop.orders AS c WHERE hash(a.n, b.n, c.n) = 0 AND a._nf_n = 2000",
+            "dialect": "duckdb",
+            "table": "orders",
+            "schema": ORDERS,
+            "arguments": _ipc_text(pa.table({"n": pa.array([2000], pa.int64())})),
+        }
+        with request_deadline.within(1.0), pytest.raises(TimeoutError):
+            list(worker.batches("orders", "table", [2000], ["n"], schema=ORDERS, residual=residual))
+        time.sleep(1.0)  # the host's cancel lands
+        before = _cpu_s(process.pid)
+        time.sleep(2.0)
+        spent = _cpu_s(process.pid) - before
+        assert spent < 0.5, f"the host spent {spent:.1f}s of CPU on a read cancelled before"
         assert worker.ping()
     finally:
         worker.stop()
