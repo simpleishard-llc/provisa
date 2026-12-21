@@ -308,6 +308,24 @@ def stand_in_plan(**fields: Any) -> _Plan:
     return plan
 
 
+def stand_in_delivery(**fields: Any) -> Any:  # noqa: ANN401 -- a redirect.Delivery
+    """THE stand-in for a delivery a plan carries (``redirect.Delivery``): a real one, in
+    ``output_format`` (parquet unless named), over an enabled redirect config with no object store.
+    ``fields`` replace the delivery's own."""
+    from provisa.executor.redirect import Delivery, RedirectConfig
+
+    config = RedirectConfig(
+        enabled=True,
+        threshold=10,
+        bucket="b",
+        endpoint_url="",
+        access_key="",
+        secret_key="",
+        ttl=60,
+    )
+    return Delivery(**{"output_format": "parquet", "config": config, **fields})
+
+
 def live_read() -> dict[str, Any]:
     """What a response-cache entry keeps of a statement read live in this process's region."""
     from provisa.audit.provenance import read_from

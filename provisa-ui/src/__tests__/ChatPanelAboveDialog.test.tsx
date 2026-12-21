@@ -101,6 +101,29 @@ describe("Polly above an open dialog (REQ-2277, amended 2026-12-16)", () => {
     expect(screen.getByTestId("entity-name")).toHaveValue("customer");
   });
 
+  it("picks an emoji and takes Escape in the picker without closing the dialog (REQ-1795)", async () => {
+    const onClose = vi.fn();
+    render(<PollyBesideDialog onClose={onClose} />);
+    fireEvent.click(screen.getByTestId("chat-panel-toggle"));
+    const box = (await screen.findByPlaceholderText(/Ask me a question/)) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "ab" } });
+    box.setSelectionRange(1, 1);
+
+    fireEvent.click(screen.getByTestId("chat-panel-emoji"));
+    const picker = await screen.findByTestId("chat-panel-emoji-picker");
+    fireEvent.keyDown(picker, { key: "Escape" });
+    fireEvent.click(screen.getByTestId("chat-panel-emoji"));
+    const party = (await screen.findAllByTestId("emoji-option")).find(
+      (o) => o.textContent === "🎉",
+    );
+    fireEvent.mouseDown(party!);
+    fireEvent.click(party!);
+
+    await waitFor(() => expect(box.value).toBe("a🎉b"));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId("entity-dialog")).toBeInTheDocument();
+  });
+
   it("her approval prompt sits above her and answering it leaves the dialog open", async () => {
     const onClose = vi.fn();
     vi.spyOn(globalThis, "fetch")

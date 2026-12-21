@@ -87,10 +87,17 @@ def test_a_binary_field_reads_as_its_columns_type(landed, raw, value):
     assert _from_copy_binary("c", landed, raw) == value
 
 
-def test_copy_out_sends_one_copydata_per_row_in_text_and_csv():
+def test_copy_out_sends_one_copydata_per_row():
+    """As PostgreSQL does: in binary the header goes with the first row, the trailer alone."""
+    from provisa.pgwire.copy_binary import _rows_to_copy_binary
     from provisa.pgwire.copy_handler import _copy_out_messages
 
     rows = [[1, "Alice"], [2, "line\nbreak"]]
     assert _copy_out_messages(rows, 2, "text", []) == [b"1\tAlice\n", b"2\tline\\nbreak\n"]
     assert _copy_out_messages(rows, 2, "csv", []) == [b"1,Alice\n", b'2,"line\nbreak"\n']
-    assert len(_copy_out_messages(rows, 2, "binary", ["int4", "text"])) == 1
+    tags = ["int4", "text"]
+    binary = _copy_out_messages(rows, 2, "binary", tags)
+    assert len(binary) == 3
+    assert binary[2] == b"\xff\xff"
+    assert b"".join(binary) == _rows_to_copy_binary(rows, tags)
+    assert _copy_out_messages([], 2, "binary", tags) == [_rows_to_copy_binary([], tags)]

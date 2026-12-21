@@ -150,7 +150,7 @@
         "minted_pgwire": "已签发令牌的 PostgreSQL wire",
         "minted_flight": "已签发令牌的 Arrow Flight"
       },
-      "addRow": "添加行",
+      "addRow": "行",
       "removeRow": "删除行"
     },
     "transportHelp": {

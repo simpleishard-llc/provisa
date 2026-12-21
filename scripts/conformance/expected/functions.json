@@ -113,13 +113,13 @@
    "total": 3319,
    "base": {
     "passed": 908,
-    "wrong_answer": 126,
+    "wrong_answer": 123,
     "engine_error": 424,
-    "refused_by_name": 781
+    "refused_by_name": 784
    },
    "edge": {
-    "served": 641,
-    "wrong_answer": 233,
+    "served": 645,
+    "wrong_answer": 229,
     "engine_error": 34,
     "documented_limit": 0
    }
@@ -143,13 +143,13 @@
    "total": 3319,
    "base": {
     "passed": 924,
-    "wrong_answer": 124,
+    "wrong_answer": 121,
     "engine_error": 410,
-    "refused_by_name": 781
+    "refused_by_name": 784
    },
    "edge": {
-    "served": 625,
-    "wrong_answer": 256,
+    "served": 629,
+    "wrong_answer": 252,
     "engine_error": 43,
     "documented_limit": 0
    }
@@ -233,13 +233,13 @@
    "total": 3319,
    "base": {
     "passed": 927,
-    "wrong_answer": 123,
+    "wrong_answer": 120,
     "engine_error": 408,
-    "refused_by_name": 781
+    "refused_by_name": 784
    },
    "edge": {
-    "served": 626,
-    "wrong_answer": 256,
+    "served": 630,
+    "wrong_answer": 252,
     "engine_error": 45,
     "documented_limit": 0
    }
@@ -6074,10 +6074,6 @@
   {"case": "mariadb::min(timestamp with time zone)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"min\"(c1) AS v FROM (VALUES ('2024-06-15 12:30:45+00'::timestamp with time zone), ('1999-12-31 23:59:59+02'::timestamp with time zone), ('2000-02-29 00:00:00-05'::timestamp with time zone)) AS t(c1)", "said": "'1999-12-31 21:59:59', PostgreSQL '1999-12-31 21:59:59+00'", "job": "J1388b", "since": "2026-11-22"},
   {"case": "mariadb::min(timestamp without time zone)", "at": "edge", "kind": "wrong_answer", "calls": 5, "statement": "SELECT pg_catalog.\"min\"(c1) AS v FROM (VALUES ('4713-01-01 00:00:00 BC'::timestamp without time zone), ('4713-01-01 00:00:00 BC'::timestamp without time zone)) AS t(c1) LIMIT 1001", "edge": "timestamp without time zone least", "said": "'4713-01-01 00:00:00', PostgreSQL '4713-01-01 00:00:00 BC'", "job": "J1388b", "since": "2026-11-22"},
   {"case": "mariadb::min_scale(numeric)", "at": "base", "kind": "engine_error", "statement": "SELECT pg_catalog.\"min_scale\"(NULL::numeric) AS v", "said": "ERROR:  (1305, 'FUNCTION provisa.SPLIT_PART does not exist')", "sqlstate": "42000", "job": "J1388b", "since": "2026-11-22"},
-  {"case": "mariadb::mod(bigint, bigint)", "at": "edge", "kind": "wrong_answer", "calls": 1, "statement": "SELECT pg_catalog.\"mod\"(3::bigint, '0'::bigint) AS v LIMIT 1001", "edge": "bigint zero", "said": "answered [(None,)], PostgreSQL raised 22012 ERROR:  division by zero", "job": "J1388b", "since": "2026-12-16"},
-  {"case": "mariadb::mod(integer, integer)", "at": "edge", "kind": "wrong_answer", "calls": 1, "statement": "SELECT pg_catalog.\"mod\"(3::integer, '0'::integer) AS v LIMIT 1001", "edge": "integer zero", "said": "answered [(None,)], PostgreSQL raised 22012 ERROR:  division by zero", "job": "J1388b", "since": "2026-12-16"},
-  {"case": "mariadb::mod(numeric, numeric)", "at": "edge", "kind": "wrong_answer", "calls": 2, "statement": "SELECT pg_catalog.\"mod\"(2.5::numeric, '0'::numeric) AS v LIMIT 1001", "edge": "numeric zero", "said": "answered [(None,)], PostgreSQL raised 22012 ERROR:  division by zero", "job": "J1388b", "since": "2026-12-16"},
-  {"case": "mariadb::mod(smallint, smallint)", "at": "edge", "kind": "wrong_answer", "calls": 1, "statement": "SELECT pg_catalog.\"mod\"(3::smallint, '0'::smallint) AS v LIMIT 1001", "edge": "smallint zero", "said": "answered [(None,)], PostgreSQL raised 22012 ERROR:  division by zero", "job": "J1388b", "since": "2026-12-16"},
   {"case": "mariadb::mode(ORDER BY anyelement)", "at": "base", "kind": "engine_error", "statement": "SELECT pg_catalog.\"mode\"() WITHIN GROUP (ORDER BY NULL::integer) AS v", "said": "ERROR:  (1064, \"You have an error in your SQL syntax; check the manual that corresponds to your MariaDB server version for the right syntax to use near '(ORDER BY CASE WHEN CAST(NULL AS SIGNED) IS NULL THEN 1 ELSE 0 END, CAST(NULL...' at line 1\")", "sqlstate": "42000", "job": "J1388b", "since": "2026-11-22"},
   {"case": "mariadb::money(integer)", "at": "edge", "kind": "wrong_answer", "calls": 1, "statement": "SELECT pg_catalog.\"money\"('2147483648'::integer) AS v LIMIT 1001", "edge": "integer past the type", "said": "answered [('$2,147,483,648.00',)], PostgreSQL raised 22003 ERROR:  value \"2147483648\" is out of range for type integer", "job": "J1388b", "since": "2026-11-22"},
   {"case": "mariadb::money(numeric)", "at": "edge", "kind": "wrong_answer", "calls": 1, "statement": "SELECT pg_catalog.\"money\"('NaN'::numeric) AS v LIMIT 1001", "edge": "numeric special", "said": "answered [('$0.00',)], PostgreSQL raised 0A000 ERROR:  cannot convert NaN to bigint", "job": "J1388b", "since": "2026-11-22"},
@@ -6408,10 +6404,7 @@
   {"case": "mariadb::to_char(real, text)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"to_char\"(100::real, 'FM999.00'::text) AS v", "said": "None, PostgreSQL '100.00'", "job": "J1388b", "since": "2026-11-22"},
   {"case": "mariadb::to_char(timestamp with time zone, text)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"to_char\"('2000-02-29 00:00:00-05'::timestamp with time zone, 'FM999.00'::text) AS v", "said": "'FM999.00', PostgreSQL '999.00'", "job": "J1388b", "since": "2026-11-22"},
   {"case": "mariadb::to_char(timestamp without time zone, text)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"to_char\"('2000-02-29 00:00:00'::timestamp without time zone, 'FM999.00'::text) AS v", "said": "'FM999.00', PostgreSQL '999.00'", "job": "J1388b", "since": "2026-11-22"},
-  {"case": "mariadb::to_date(text, text)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"to_date\"('1999'::text, 'YYYY'::text) AS v", "said": "result type oids [25], PostgreSQL [1082]", "job": "J1388b", "since": "2026-12-16"},
   {"case": "mariadb::to_json(anyelement)", "at": "base", "kind": "engine_error", "statement": "SELECT pg_catalog.\"to_json\"(NULL::integer) AS v", "said": "ERROR:  (1305, 'FUNCTION provisa.TO_JSON does not exist')", "sqlstate": "42000", "job": "J1388b", "since": "2026-11-22"},
-  {"case": "mariadb::to_timestamp(double precision)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"to_timestamp\"('1999'::double precision) AS v", "said": "'1970-01-01 00:33:19', PostgreSQL '1970-01-01 00:33:19+00'", "job": "J1388b", "since": "2026-11-22"},
-  {"case": "mariadb::to_timestamp(text, text)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"to_timestamp\"('2024-06-15 12:30:45'::text, 'YYYY-MM-DD HH24:MI:SS'::text) AS v", "said": "'2024-06-15 12:30:45', PostgreSQL '2024-06-15 12:30:45+00'", "job": "J1388b", "since": "2026-12-16"},
   {"case": "mariadb::to_tsquery(regconfig, text)", "at": "edge", "kind": "engine_error", "calls": 2, "statement": "SELECT pg_catalog.\"to_tsquery\"('english'::regconfig, '日本語テキスト😀'::text) AS v LIMIT 1001", "edge": "text multi-byte", "said": "ERROR:  to_tsquery() has no form on mysql", "sqlstate": "0A000", "postgres": "answers", "job": "J1388b", "since": "2026-11-22"},
   {"case": "mariadb::to_tsquery(text)", "at": "edge", "kind": "engine_error", "calls": 2, "statement": "SELECT pg_catalog.\"to_tsquery\"('日本語テキスト😀'::text) AS v LIMIT 1001", "edge": "text multi-byte", "said": "ERROR:  to_tsquery() has no form on mysql", "sqlstate": "0A000", "postgres": "answers", "job": "J1388b", "since": "2026-11-22"},
   {"case": "mariadb::to_tsvector(json)", "at": "edge", "kind": "engine_error", "calls": 1, "statement": "SELECT pg_catalog.\"to_tsvector\"('\"日本語😀\"'::json) AS v LIMIT 1001", "edge": "json multi-byte", "said": "ERROR:  to_tsvector() has no form on mysql", "sqlstate": "0A000", "postgres": "answers", "job": "J1388b", "since": "2026-11-22"},
@@ -8089,10 +8082,6 @@
   {"case": "mysql::min(timestamp with time zone)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"min\"(c1) AS v FROM (VALUES ('2024-06-15 12:30:45+00'::timestamp with time zone), ('1999-12-31 23:59:59+02'::timestamp with time zone), ('2000-02-29 00:00:00-05'::timestamp with time zone)) AS t(c1)", "said": "'1999-12-31 21:59:59', PostgreSQL '1999-12-31 21:59:59+00'", "job": "J1388b", "since": "2026-11-22"},
   {"case": "mysql::min(timestamp without time zone)", "at": "edge", "kind": "wrong_answer", "calls": 5, "statement": "SELECT pg_catalog.\"min\"(c1) AS v FROM (VALUES ('4713-01-01 00:00:00 BC'::timestamp without time zone), ('4713-01-01 00:00:00 BC'::timestamp without time zone)) AS t(c1) LIMIT 1001", "edge": "timestamp without time zone least", "said": "'4713-01-01 00:00:00', PostgreSQL '4713-01-01 00:00:00 BC'", "job": "J1388b", "since": "2026-11-22"},
   {"case": "mysql::min_scale(numeric)", "at": "base", "kind": "engine_error", "statement": "SELECT pg_catalog.\"min_scale\"(NULL::numeric) AS v", "said": "ERROR:  (1305, 'FUNCTION provisa.SPLIT_PART does not exist')", "sqlstate": "42000", "job": "J1388b", "since": "2026-11-22"},
-  {"case": "mysql::mod(bigint, bigint)", "at": "edge", "kind": "wrong_answer", "calls": 1, "statement": "SELECT pg_catalog.\"mod\"(3::bigint, '0'::bigint) AS v LIMIT 1001", "edge": "bigint zero", "said": "answered [(None,)], PostgreSQL raised 22012 ERROR:  division by zero", "job": "J1388b", "since": "2026-12-16"},
-  {"case": "mysql::mod(integer, integer)", "at": "edge", "kind": "wrong_answer", "calls": 1, "statement": "SELECT pg_catalog.\"mod\"(3::integer, '0'::integer) AS v LIMIT 1001", "edge": "integer zero", "said": "answered [(None,)], PostgreSQL raised 22012 ERROR:  division by zero", "job": "J1388b", "since": "2026-12-16"},
-  {"case": "mysql::mod(numeric, numeric)", "at": "edge", "kind": "wrong_answer", "calls": 2, "statement": "SELECT pg_catalog.\"mod\"(2.5::numeric, '0'::numeric) AS v LIMIT 1001", "edge": "numeric zero", "said": "answered [(None,)], PostgreSQL raised 22012 ERROR:  division by zero", "job": "J1388b", "since": "2026-12-16"},
-  {"case": "mysql::mod(smallint, smallint)", "at": "edge", "kind": "wrong_answer", "calls": 1, "statement": "SELECT pg_catalog.\"mod\"(3::smallint, '0'::smallint) AS v LIMIT 1001", "edge": "smallint zero", "said": "answered [(None,)], PostgreSQL raised 22012 ERROR:  division by zero", "job": "J1388b", "since": "2026-12-16"},
   {"case": "mysql::mode(ORDER BY anyelement)", "at": "base", "kind": "engine_error", "statement": "SELECT pg_catalog.\"mode\"() WITHIN GROUP (ORDER BY NULL::integer) AS v", "said": "ERROR:  (1064, \"You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near '() WITHIN GROUP (ORDER BY CASE WHEN CAST(NULL AS SIGNED) IS NULL THEN 1 ELSE 0 E' at line 1\")", "sqlstate": "42000", "job": "J1388b", "since": "2026-11-22"},
   {"case": "mysql::money(integer)", "at": "edge", "kind": "wrong_answer", "calls": 1, "statement": "SELECT pg_catalog.\"money\"('2147483648'::integer) AS v LIMIT 1001", "edge": "integer past the type", "said": "answered [('$2,147,483,648.00',)], PostgreSQL raised 22003 ERROR:  value \"2147483648\" is out of range for type integer", "job": "J1388b", "since": "2026-11-22"},
   {"case": "mysql::money(numeric)", "at": "edge", "kind": "wrong_answer", "calls": 1, "statement": "SELECT pg_catalog.\"money\"('NaN'::numeric) AS v LIMIT 1001", "edge": "numeric special", "said": "answered [('$0.00',)], PostgreSQL raised 0A000 ERROR:  cannot convert NaN to bigint", "job": "J1388b", "since": "2026-11-22"},
@@ -8427,10 +8416,7 @@
   {"case": "mysql::to_char(real, text)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"to_char\"(100::real, 'FM999.00'::text) AS v", "said": "None, PostgreSQL '100.00'", "job": "J1388b", "since": "2026-11-22"},
   {"case": "mysql::to_char(timestamp with time zone, text)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"to_char\"('2000-02-29 00:00:00-05'::timestamp with time zone, 'FM999.00'::text) AS v", "said": "'FM999.00', PostgreSQL '999.00'", "job": "J1388b", "since": "2026-11-22"},
   {"case": "mysql::to_char(timestamp without time zone, text)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"to_char\"('2000-02-29 00:00:00'::timestamp without time zone, 'FM999.00'::text) AS v", "said": "'FM999.00', PostgreSQL '999.00'", "job": "J1388b", "since": "2026-11-22"},
-  {"case": "mysql::to_date(text, text)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"to_date\"('1999'::text, 'YYYY'::text) AS v", "said": "None, PostgreSQL '1999-01-01'", "job": "J1388b", "since": "2026-12-16"},
   {"case": "mysql::to_json(anyelement)", "at": "base", "kind": "engine_error", "statement": "SELECT pg_catalog.\"to_json\"(NULL::integer) AS v", "said": "ERROR:  (1305, 'FUNCTION provisa.TO_JSON does not exist')", "sqlstate": "42000", "job": "J1388b", "since": "2026-11-22"},
-  {"case": "mysql::to_timestamp(double precision)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"to_timestamp\"('1999'::double precision) AS v", "said": "'1970-01-01 00:33:19', PostgreSQL '1970-01-01 00:33:19+00'", "job": "J1388b", "since": "2026-11-22"},
-  {"case": "mysql::to_timestamp(text, text)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"to_timestamp\"('2024-06-15 12:30:45'::text, 'YYYY-MM-DD HH24:MI:SS'::text) AS v", "said": "'2024-06-15 12:30:45', PostgreSQL '2024-06-15 12:30:45+00'", "job": "J1388b", "since": "2026-12-16"},
   {"case": "mysql::to_tsquery(regconfig, text)", "at": "edge", "kind": "engine_error", "calls": 2, "statement": "SELECT pg_catalog.\"to_tsquery\"('english'::regconfig, '日本語テキスト😀'::text) AS v LIMIT 1001", "edge": "text multi-byte", "said": "ERROR:  to_tsquery() has no form on mysql", "sqlstate": "0A000", "postgres": "answers", "job": "J1388b", "since": "2026-11-22"},
   {"case": "mysql::to_tsquery(text)", "at": "edge", "kind": "engine_error", "calls": 2, "statement": "SELECT pg_catalog.\"to_tsquery\"('日本語テキスト😀'::text) AS v LIMIT 1001", "edge": "text multi-byte", "said": "ERROR:  to_tsquery() has no form on mysql", "sqlstate": "0A000", "postgres": "answers", "job": "J1388b", "since": "2026-11-22"},
   {"case": "mysql::to_tsvector(json)", "at": "edge", "kind": "engine_error", "calls": 1, "statement": "SELECT pg_catalog.\"to_tsvector\"('\"日本語😀\"'::json) AS v LIMIT 1001", "edge": "json multi-byte", "said": "ERROR:  to_tsvector() has no form on mysql", "sqlstate": "0A000", "postgres": "answers", "job": "J1388b", "since": "2026-11-22"},
@@ -12933,10 +12919,6 @@
   {"case": "tidb::min(timestamp with time zone)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"min\"(c1) AS v FROM (VALUES ('2024-06-15 12:30:45+00'::timestamp with time zone), ('1999-12-31 23:59:59+02'::timestamp with time zone), ('2000-02-29 00:00:00-05'::timestamp with time zone)) AS t(c1)", "said": "'1999-12-31 21:59:59', PostgreSQL '1999-12-31 21:59:59+00'", "job": "J1388b", "since": "2026-11-22"},
   {"case": "tidb::min(timestamp without time zone)", "at": "edge", "kind": "wrong_answer", "calls": 5, "statement": "SELECT pg_catalog.\"min\"(c1) AS v FROM (VALUES ('4713-01-01 00:00:00 BC'::timestamp without time zone), ('4713-01-01 00:00:00 BC'::timestamp without time zone)) AS t(c1) LIMIT 1001", "edge": "timestamp without time zone least", "said": "'4713-01-01 00:00:00', PostgreSQL '4713-01-01 00:00:00 BC'", "job": "J1388b", "since": "2026-11-22"},
   {"case": "tidb::min_scale(numeric)", "at": "base", "kind": "engine_error", "statement": "SELECT pg_catalog.\"min_scale\"(NULL::numeric) AS v", "said": "ERROR:  (1305, 'FUNCTION test.split_part does not exist')", "sqlstate": "42000", "job": "J1388b", "since": "2026-11-22"},
-  {"case": "tidb::mod(bigint, bigint)", "at": "edge", "kind": "wrong_answer", "calls": 1, "statement": "SELECT pg_catalog.\"mod\"(3::bigint, '0'::bigint) AS v LIMIT 1001", "edge": "bigint zero", "said": "answered [(None,)], PostgreSQL raised 22012 ERROR:  division by zero", "job": "J1388b", "since": "2026-12-16"},
-  {"case": "tidb::mod(integer, integer)", "at": "edge", "kind": "wrong_answer", "calls": 1, "statement": "SELECT pg_catalog.\"mod\"(3::integer, '0'::integer) AS v LIMIT 1001", "edge": "integer zero", "said": "answered [(None,)], PostgreSQL raised 22012 ERROR:  division by zero", "job": "J1388b", "since": "2026-12-16"},
-  {"case": "tidb::mod(numeric, numeric)", "at": "edge", "kind": "wrong_answer", "calls": 2, "statement": "SELECT pg_catalog.\"mod\"(2.5::numeric, '0'::numeric) AS v LIMIT 1001", "edge": "numeric zero", "said": "answered [(None,)], PostgreSQL raised 22012 ERROR:  division by zero", "job": "J1388b", "since": "2026-12-16"},
-  {"case": "tidb::mod(smallint, smallint)", "at": "edge", "kind": "wrong_answer", "calls": 1, "statement": "SELECT pg_catalog.\"mod\"(3::smallint, '0'::smallint) AS v LIMIT 1001", "edge": "smallint zero", "said": "answered [(None,)], PostgreSQL raised 22012 ERROR:  division by zero", "job": "J1388b", "since": "2026-12-16"},
   {"case": "tidb::mode(ORDER BY anyelement)", "at": "base", "kind": "engine_error", "statement": "SELECT pg_catalog.\"mode\"() WITHIN GROUP (ORDER BY NULL::integer) AS v", "said": "ERROR:  (1064, 'You have an error in your SQL syntax; check the manual that corresponds to your TiDB version for the right syntax to use line 1 column 12 near \"() WITHIN GROUP (ORDER BY CASE WHEN CAST(NULL AS SIGNED) IS NULL THEN 1 ELSE 0 END, CAST(NULL AS SIGNED)) AS v\" ')", "sqlstate": "42000", "job": "J1388b", "since": "2026-11-22"},
   {"case": "tidb::money(integer)", "at": "edge", "kind": "wrong_answer", "calls": 1, "statement": "SELECT pg_catalog.\"money\"('2147483648'::integer) AS v LIMIT 1001", "edge": "integer past the type", "said": "answered [('$2,147,483,648.00',)], PostgreSQL raised 22003 ERROR:  value \"2147483648\" is out of range for type integer", "job": "J1388b", "since": "2026-11-22"},
   {"case": "tidb::money(numeric)", "at": "edge", "kind": "wrong_answer", "calls": 1, "statement": "SELECT pg_catalog.\"money\"('NaN'::numeric) AS v LIMIT 1001", "edge": "numeric special", "said": "answered [('$0.00',)], PostgreSQL raised 0A000 ERROR:  cannot convert NaN to bigint", "job": "J1388b", "since": "2026-11-22"},
@@ -13271,10 +13253,7 @@
   {"case": "tidb::to_char(real, text)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"to_char\"(100::real, 'FM999.00'::text) AS v", "said": "None, PostgreSQL '100.00'", "job": "J1388b", "since": "2026-11-22"},
   {"case": "tidb::to_char(timestamp with time zone, text)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"to_char\"('2000-02-29 00:00:00-05'::timestamp with time zone, 'FM999.00'::text) AS v", "said": "'FM999.00', PostgreSQL '999.00'", "job": "J1388b", "since": "2026-11-22"},
   {"case": "tidb::to_char(timestamp without time zone, text)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"to_char\"('2000-02-29 00:00:00'::timestamp without time zone, 'FM999.00'::text) AS v", "said": "'FM999.00', PostgreSQL '999.00'", "job": "J1388b", "since": "2026-11-22"},
-  {"case": "tidb::to_date(text, text)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"to_date\"('1999'::text, 'YYYY'::text) AS v", "said": "None, PostgreSQL '1999-01-01'", "job": "J1388b", "since": "2026-12-16"},
   {"case": "tidb::to_json(anyelement)", "at": "base", "kind": "engine_error", "statement": "SELECT pg_catalog.\"to_json\"(NULL::integer) AS v", "said": "ERROR:  (1305, 'FUNCTION test.to_json does not exist')", "sqlstate": "42000", "job": "J1388b", "since": "2026-11-22"},
-  {"case": "tidb::to_timestamp(double precision)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"to_timestamp\"('1999'::double precision) AS v", "said": "'1970-01-01 00:33:19', PostgreSQL '1970-01-01 00:33:19+00'", "job": "J1388b", "since": "2026-11-22"},
-  {"case": "tidb::to_timestamp(text, text)", "at": "base", "kind": "wrong_answer", "statement": "SELECT pg_catalog.\"to_timestamp\"('2024-06-15 12:30:45'::text, 'YYYY-MM-DD HH24:MI:SS'::text) AS v", "said": "'2024-06-15 12:30:45', PostgreSQL '2024-06-15 12:30:45+00'", "job": "J1388b", "since": "2026-12-16"},
   {"case": "tidb::to_tsquery(regconfig, text)", "at": "edge", "kind": "engine_error", "calls": 2, "statement": "SELECT pg_catalog.\"to_tsquery\"('english'::regconfig, '日本語テキスト😀'::text) AS v LIMIT 1001", "edge": "text multi-byte", "said": "ERROR:  to_tsquery() has no form on mysql", "sqlstate": "0A000", "postgres": "answers", "job": "J1388b", "since": "2026-11-22"},
   {"case": "tidb::to_tsquery(text)", "at": "edge", "kind": "engine_error", "calls": 2, "statement": "SELECT pg_catalog.\"to_tsquery\"('日本語テキスト😀'::text) AS v LIMIT 1001", "edge": "text multi-byte", "said": "ERROR:  to_tsquery() has no form on mysql", "sqlstate": "0A000", "postgres": "answers", "job": "J1388b", "since": "2026-11-22"},
   {"case": "tidb::to_tsvector(json)", "at": "edge", "kind": "engine_error", "calls": 1, "statement": "SELECT pg_catalog.\"to_tsvector\"('\"日本語😀\"'::json) AS v LIMIT 1001", "edge": "json multi-byte", "said": "ERROR:  to_tsvector() has no form on mysql", "sqlstate": "0A000", "postgres": "answers", "job": "J1388b", "since": "2026-11-22"},

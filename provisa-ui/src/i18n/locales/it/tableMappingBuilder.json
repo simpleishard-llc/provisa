@@ -28,7 +28,7 @@
     "removeLabel": "Rimuovi etichetta {{label}}",
     "addLabel": "Aggiungi etichetta",
     "columns": "Colonne",
-    "addColumn": "Aggiungi",
+    "addColumn": "Colonna",
     "columnName": "Nome",
     "columnType": "Tipo",
     "columnNamePlaceholder": "column_name",

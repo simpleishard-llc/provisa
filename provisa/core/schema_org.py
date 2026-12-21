@@ -326,6 +326,9 @@ registered_tables = Table(
     # REQ-2281: a materialized view made from an entity's record view, the evidence of adopting its
     # records as golden records: {entity, made_by, made_at}; NULL for every other table.
     Column("golden_record", JSON(none_as_null=True)),
+    # REQ-2281 (amended 2026-12-19): the org's roles an entity view was granted at its last sync;
+    # a sync grants every column only to a role not in it. NULL for every other table.
+    Column("granted_roles", JSON(none_as_null=True)),
     # REQ-2130: the glossary term this table's rows are instances of; one per table (schema.sql).
     Column("class_term_id", Integer, ForeignKey("glossary_terms.id", ondelete="SET NULL")),
     # REQ-2141: derived by sync, not declared by config or grounded by a person (schema.sql).
@@ -2576,6 +2579,19 @@ source_watchers = Table(
     Column("checked_at", DateTime(timezone=True), nullable=False),
 )
 
+# REQ-1914: each engine catalog of this model's sources that the engine can say nothing of (a Trino
+# catalog's properties cannot be read back): the ``model`` stamp the source rows it was made from
+# are no older than, and the mark of the connection it was made of
+# (provisa/federation/attach_record.py).
+engine_attaches = Table(
+    "engine_attaches",
+    metadata,
+    Column("catalog", Text, primary_key=True),
+    Column("source_id", Text, nullable=False),
+    Column("made_at", BigInteger, nullable=False),
+    Column("mark", Text, nullable=False),
+)
+
 # REQ-1395: per-org secrets (e.g. Anthropic API key), encrypted at rest via
 # provisa.encryption.runtime.encryption_service() — same pattern as api_sources.auth.
 # Kept out of org_settings because that table's `value` column is unencrypted JSON.
@@ -3298,6 +3314,13 @@ reference_documents = Table(
     ),
     Column("member_path", Text, nullable=True),
     Column("member_stamp", Text, nullable=True),
+    # REQ-2389 (amended 2026-12-19): how a PDF's sections were found (declared, numbered, visual,
+    # profile, position); its reading profile, by the org's model or a steward's correction, kept
+    # for its content (its content_sha256) so an unchanged file is never sent again; and, for a PDF
+    # the rules found no structure in, its lines, so a correction is applied without the file.
+    Column("structure", Text, nullable=True),
+    Column("reading_profile", JSON(none_as_null=True), nullable=True),
+    Column("reading_lines", LargeBinary, nullable=True),
     Column("tenant_id", Uuid),
     CheckConstraint(
         "source_kind IN ('file', 'url', 'folder', 'github')", name="reference_documents_kind_check"

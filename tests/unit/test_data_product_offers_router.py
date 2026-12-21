@@ -315,3 +315,87 @@ def test_an_offer_as_listed_previews_each_contract_as_the_callers_acting_role(mo
     assert by_table[2]["preview"] is None
     # The contract offered is the offer's role's, untouched by the preview.
     assert by_table[1]["contract"]["terms"]["fields"] == []
+
+
+# -- REQ-2180 (amended 2026-12-20, OFFERS ONLY ON A LIVE PRODUCT) -----------------------------------
+
+
+class _Acquire:
+    def __init__(self, conn: Any) -> None:
+        self.conn = conn
+
+    async def __aenter__(self) -> Any:
+        return self.conn
+
+    async def __aexit__(self, *_exc: Any) -> bool:
+        return False
+
+
+def _offer_routes(monkeypatch, status: str) -> list[str]:
+    """The router wired to a product of ``status``; returns the names of the offers saved."""
+    from provisa.core.models import DataProductOffer
+
+    saved: list[str] = []
+    conn = SimpleNamespace(transaction=lambda: _Acquire(None))
+    state = _state(model_db=SimpleNamespace(acquire=lambda: _Acquire(conn)))
+
+    async def product(_conn: Any, product_id: str) -> dict:
+        return {"id": product_id, "domain_id": "sales", "status": status}
+
+    async def save(_conn: Any, _pid: str, body: DataProductOffer, **_kw: Any) -> dict:
+        saved.append(body.name)
+        return {"id": 9, "name": body.name}
+
+    async def derive(*_a: Any) -> None:
+        return None
+
+    async def offer_view(_conn: Any, _request: Any, row: dict, **_kw: Any) -> dict:
+        return {"id": row["id"], "name": row["name"]}
+
+    async def list_offers(_conn: Any, _pid: str) -> list[dict]:
+        return [{"id": 4, "name": "made-while-live"}]
+
+    monkeypatch.setattr(router, "_state", lambda: state)
+    monkeypatch.setattr(router, "_product", product)
+    monkeypatch.setattr(router, "require_right_in_domains_request", lambda *_a: None)
+    monkeypatch.setattr(router, "require_capability_request", lambda *_a: None)
+    monkeypatch.setattr(router, "require_active_org_id", lambda *_a: None)
+    monkeypatch.setattr(router, "published", lambda _s: None)
+    monkeypatch.setattr(router.offers, "save", save)
+    monkeypatch.setattr(router.offers, "list_offers", list_offers)
+    monkeypatch.setattr(router, "derive", derive)
+    monkeypatch.setattr(router, "_offer_view", offer_view)
+    return saved
+
+
+def _new_offer() -> Any:
+    from provisa.core.models import DataProductOffer
+
+    return DataProductOffer(name="default", role_id="viewer")
+
+
+@pytest.mark.parametrize("status", ["draft", "deprecated", "retired"])
+def test_an_offer_is_refused_on_a_product_that_is_not_live(monkeypatch, status):
+    from provisa.api.errors import ApiError
+
+    saved = _offer_routes(monkeypatch, status)
+    with pytest.raises(ApiError) as refused:
+        asyncio.run(router.add_offer("dp", _new_offer(), _request()))
+    assert refused.value.status_code == 409
+    assert refused.value.code == "data_product.offer.product_not_live"
+    assert "only on a live data product" in str(refused.value.detail)
+    assert status in str(refused.value.detail)
+    assert saved == []
+
+
+def test_an_offer_is_made_on_a_live_product(monkeypatch):
+    saved = _offer_routes(monkeypatch, "live")
+    made = asyncio.run(router.add_offer("dp", _new_offer(), _request()))
+    assert made == {"id": 9, "name": "default"}
+    assert saved == ["default"]
+
+
+def test_a_deprecated_products_existing_offers_are_still_listed(monkeypatch):
+    _offer_routes(monkeypatch, "deprecated")
+    listed = asyncio.run(router.list_offers("dp", _request()))
+    assert listed == {"offers": [{"id": 4, "name": "made-while-live"}]}

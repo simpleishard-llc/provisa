@@ -956,6 +956,8 @@ class PlannedRead:
     #: REQ-2171: the role's number-declared registered columns (CompilationContext.number_columns),
     #: by which a returned node's money properties are written as numbers.
     number_columns: frozenset[tuple[int, str]]
+    #: REQ-2426: the relationships left out for the reader (CypherTranslation.left_out).
+    left_out: tuple[Any, ...] = ()
 
 
 async def planned_read(  # REQ-345, REQ-2222
@@ -982,7 +984,7 @@ async def planned_read(  # REQ-345, REQ-2222
 
     try:
         from provisa.cypher.parser import parse_cypher, CypherParseError
-        from provisa.gql.translator import cypher_to_sql
+        from provisa.gql.translator import translate_cypher
         from provisa.gql.graph_rewriter import apply_graph_rewrites
         from provisa.cypher.params import collect_param_names, bind_params, CypherParamError
         from provisa.gql.assembler import assemble_rows, to_serializable
@@ -1067,12 +1069,21 @@ async def planned_read(  # REQ-345, REQ-2222
             return _non_corr_calls, False
 
         # Stages 1-2: Translate + graph rewrites
+        # REQ-2426: the relationships the translation leaves out for the reader, which the kept
+        # translation records.
+        left_out: list[Any] = []
+
+        def translating(ast: Any, label_map: Any, params: dict) -> tuple[Any, list, dict]:
+            sql_ast, ordered, graph_vars, found = translate_cypher(ast, label_map, params)
+            left_out[:] = found
+            return sql_ast, ordered, graph_vars
+
         try:
             _sql_result = _build_sql_from_ast(
                 ast,
                 label_map,
                 body.model_copy(update={"params": params}),
-                cypher_to_sql,
+                translating,
                 apply_graph_rewrites,
                 role_id,
                 state,
@@ -1106,6 +1117,7 @@ async def planned_read(  # REQ-345, REQ-2222
             ordered_params=tuple(ordered_params),
             param_names=tuple(param_names),
             graph_vars=graph_vars,
+            left_out=tuple(left_out),  # REQ-2426
         )
         return made, not composed
 
@@ -1170,7 +1182,14 @@ async def planned_read(  # REQ-345, REQ-2222
     if isinstance(plan, Response):
         return plan
     return PlannedRead(
-        plan, graph_vars, drawn, involved, label_map, temp, frozenset(ctx.number_columns)
+        plan,
+        graph_vars,
+        drawn,
+        involved,
+        label_map,
+        temp,
+        frozenset(ctx.number_columns),
+        translation.left_out,
     )
 
 

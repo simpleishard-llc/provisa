@@ -49,10 +49,12 @@ ONTOLOGY = {
     "slow page",
     "abandoned interest",
 }
-#: Rows a view lists (the customers served 5xx, the slowest pages, the viewed but not bought), not
-#: a column any table holds, nor a kind, part or value of one: related to the data, not grounded in
-#: it (REQ-1387, DOWN IS FROM BROADER TO NARROWER), so no agent sees them.
-UNGROUNDED = {"server error", "slow page", "abandoned interest"}
+#: Rows a view lists (the slowest pages, the viewed but not bought), not a column any table holds,
+#: nor a kind, part or value of one: related to the data, not grounded in it (REQ-1387, DOWN IS
+#: FROM BROADER TO NARROWER), so no agent sees them. "server error" is grounded through its metric,
+#: server_error_rate, which reads the access log (REQ-1387 amended 2026-12-19, A METRIC GROUNDS ITS
+#: TERM).
+UNGROUNDED = {"slow page", "abandoned interest"}
 
 
 @pytest.fixture

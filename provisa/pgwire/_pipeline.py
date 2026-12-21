@@ -262,6 +262,10 @@ class _Plan:
     # (``query_residency.Residency.aged``, ``fresh_until``): how long a kept read of it lasts.
     replicas_aged: bool = True
     replicas_fresh_until: datetime | None = None
+    # REQ-860 (amended 2026-12-14): those of them read from their last completed copy because
+    # the build that was to refresh it failed, each with the time that copy is current as of
+    # (``Residency.past_freshness``): the audit record says the copy was past its freshness.
+    replicas_past_freshness: dict[tuple[str, str, str], datetime] = field(default_factory=dict)
     # REQ-1920: the stored views this region builds whose rows the physical statement reads, found
     # as it was planned (``view_read.stored_views_read``), by build id.
     stored_views: tuple[str, ...] = ()
@@ -445,6 +449,7 @@ class _Plan:
         """The source itself answers: its rows are no replica's and no stored view's."""
         self.replicas_read, self.views_read = {}, {}
         self.replicas_aged, self.replicas_fresh_until = True, None
+        self.replicas_past_freshness = {}
 
     def refuse_moved(self) -> None:
         """Refuse the plan when a source it reads has changed its connection since its model was
@@ -1725,6 +1730,28 @@ def _reject_physical_source_refs(parsed: Any, state: Any) -> None:
                 f"Invalid table reference {tbl.sql(dialect='postgres')!r}: physical source names "
                 "are internal. Reference the semantic schema.table shown in the catalog."
             )
+
+
+def _drop_served_database(parsed: Any, state: Any) -> bool:  # REQ-1235, REQ-1366
+    """Drop the catalog from each table reference that names the served database
+    (``"provisa"."sales"."orders"``), in place; whether any was dropped.
+
+    PostgreSQL takes ``current_database().schema.table`` as ``schema.table``: the database
+    qualifier names the one database the client is connected to, never a source catalog (those are
+    refused, :func:`_reject_physical_source_refs`). Read by its catalog-physical key a qualified
+    name never falls back (REQ-1366), so the reference is given its ``schema.table`` form here,
+    before governance reads it. A catalog naming any other database is left as written."""
+    import sqlglot.expressions as _exp
+
+    from provisa.pgwire.catalog_data import served_database_name
+
+    database = served_database_name(state)
+    dropped = False
+    for tbl in parsed.find_all(_exp.Table):
+        if tbl.db and tbl.catalog == database:
+            tbl.set("catalog", None)
+            dropped = True
+    return dropped
 
 
 def _reject_view_writes(parsed: Any, state: Any, gov: Any) -> None:
@@ -3085,6 +3112,10 @@ async def _govern_anew(
             _metric_semantic_sql = normalized_sql
 
     _reject_physical_source_refs(_parsed_input, state)
+    if _drop_served_database(_parsed_input, state):
+        normalized_sql = _parsed_input.sql(dialect="postgres")
+        if _metric_semantic_sql is not None:
+            _metric_semantic_sql = normalized_sql
     # REQ-1157: view/MV-backed relations are query-only
     _reject_view_writes(_parsed_input, state, _governance())
     # REQ-1529: and a branch writes only through a binding whose supplier admits it.
@@ -3543,18 +3574,15 @@ async def _refuse_unheld(
     table, another region's copy), on which a row rule of a table behind it does not act. That the
     statement reads the table as well, where the rule does act, changes nothing of the view. An
     entity's tables hold copies of other tables' values in the same way (REQ-2281)."""
-    import sqlglot.expressions as exp
-
     from provisa.audit.pipeline import write_denial
-    from provisa.mv.view_read import tables_behind, tables_copied_behind
+    from provisa.compiler.stage2 import view_table_ids
+    from provisa.mv.view_read import tables_behind, tables_copied_behind, view_statement
 
     gov_ctx, view_map = again.gov_ctx, getattr(state, "view_sql_map", None) or {}
     elsewhere: set[int] = set()
-    for view in view_map:
-        own = gov_ctx.table_map.get(view)
+    for view, own in view_table_ids(gov_ctx.table_map, view_map).items():
         if own in again.table_ids:
-            schema, _, name = view.rpartition(".")
-            read = exp.select("*").from_(exp.table_(name, db=schema, quoted=True))
+            read = view_statement(view, own, gov_ctx.table_map)
             elsewhere |= tables_behind(read, view_map, state, gov_ctx) - {own}
     read_ids = {*again.table_ids, *again.views_read, *elsewhere}
     if tables_copied_behind(read_ids, view_map, state, gov_ctx) & rules.keys():
@@ -4381,6 +4409,12 @@ async def route_governed(
     _metric_semantic_sql = governed.metric_semantic_sql
     _table_ids = governed.table_ids
     _views_read = governed.views_read
+    if explain is not None:
+        # REQ-2426: a view's plan is its definition, expanded (a view nested in another's body
+        # among those read): described only to a reader shown each definition.
+        from provisa.api.view_definitions import refuse_withheld_explain
+
+        refuse_withheld_explain(state, role_id, (*_table_ids, *_views_read))
     governed_semantic = governed.governed_semantic
     # REQ-1163: when each relation that keeps versions is read -- its reference's own time, else
     # the request's.
@@ -8818,6 +8852,10 @@ async def _route_compiled(
             raise ValueError("EXPLAIN is only supported for read statements")
         if deliver is not None or buffered:
             raise ValueError("EXPLAIN cannot be combined with result delivery")
+        # REQ-2426: as on the raw-SQL stage, a view's plan is its definition, expanded.
+        from provisa.api.view_definitions import refuse_withheld_explain
+
+        refuse_withheld_explain(state, role_id, (*_table_ids, *views_read))
     _written_table_id = written_table_id(_compiled_tree, gov_ctx) if _is_write else None
     from provisa.codesource.writes import is_code_table
 

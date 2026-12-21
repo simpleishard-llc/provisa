@@ -181,10 +181,17 @@ class _Pool:
 
 
 @pytest.mark.parametrize(
-    ("given", "measured"), [("numeric(38,2)", True), ("numeric(20,5)", False), ("numeric", False)]
+    ("given", "measured", "native"),
+    [
+        ("numeric(38,2)", True, "numeric"),
+        # REQ-826: the declared size is recorded over the source's numeric, so an engine that
+        # cannot hold the source's numeric reads it cast to that size at its source.
+        ("numeric(20,5)", False, "numeric(20,5)"),
+        ("numeric", False, None),
+    ],
 )
 async def test_the_form_declares_a_size_by_giving_one_other_than_the_measured(
-    monkeypatch, given, measured
+    monkeypatch, given, measured, native
 ):
     async def _listed(*_a: Any) -> list[AvailableColumnType]:
         return [
@@ -206,6 +213,7 @@ async def test_the_form_declares_a_size_by_giving_one_other_than_the_measured(
     column = Column(name="ratio", data_type=given, visible_to=[])
     assert await _table_ops._settle_nested_columns(_Pool(), asked, [column]) is None
     assert size_measured(given, column.native_type) is measured
+    assert column.native_type == native
 
 
 @pytest.fixture
@@ -243,6 +251,42 @@ async def test_the_model_keeps_the_record_until_another_size_is_declared(org_pla
     assert await _saved("numeric(38,2)") is True  # another setting saved, the type restated
     assert await _saved("numeric(20,5)") is False
     assert await _saved("numeric(38,2)") is False  # declared
+
+
+async def test_a_size_declared_over_a_measured_one_is_still_read_exactly(org_plane):
+    """REQ-826, REQ-1961: a person who gives a measured numeric another size declares it, and the
+    model keeps the record that its source's numeric has none -- the declared size -- so DuckDB
+    reads it cast to that size at its source (``exact_numeric``), not as a double. Declared
+    again, the record follows; given a type that is no sized numeric, it is dropped."""
+
+    def _amount(data_type: str, **stated: Any) -> Table:
+        return _held(Column(name="ratio", data_type=data_type, visible_to=["admin"], **stated))
+
+    def _wide(column: dict[str, Any]) -> dict[str, str]:
+        table = {
+            "source_id": "pg",
+            "schema_name": "public",
+            "table_name": "hosts",
+            "columns": [column],
+        }
+        state = SimpleNamespace(
+            schema_build_cache={"tables": [table]},
+            source_types={"pg": "postgresql"},
+            catalog_for=lambda source_id: source_id,
+        )
+        return {name: held.wide for name, held in wide_numeric_tables(state).items()}
+
+    await _stored(
+        org_plane, _amount("numeric(38,2)", native_type="numeric", native_platform="postgresql")
+    )
+    declared = await _stored(org_plane, _amount("numeric(20,5)"))
+    assert (declared["native_type"], declared["native_platform"]) == ("numeric(20,5)", "postgresql")
+    assert not size_measured(declared["data_type"], declared["native_type"])
+    assert _judged(declared) == ([], [])
+    assert _wide(declared) == {("pg", "public", "hosts"): {"ratio": "numeric(20,5)"}}
+    again = await _stored(org_plane, _amount("numeric(18,3)"))
+    assert _wide(again) == {("pg", "public", "hosts"): {"ratio": "numeric(18,3)"}}
+    assert (await _stored(org_plane, _amount("integer")))["native_type"] is None
 
 
 def _held(column: Column) -> Table:

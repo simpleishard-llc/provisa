@@ -288,10 +288,24 @@ const PANELS: Readonly<Record<string, Panel>> = {
   },
 };
 
+/** Elements whose `label` names an action, not a field: CreateButton draws a page's "+ <Thing>". */
+const ACTION_ELEMENTS = new Set(["CreateButton"]);
+
+/** The element a prop at `index` belongs to: the nearest JSX opener before it. */
+function elementAt(text: string, index: number): string | undefined {
+  const openers = [...text.slice(0, index).matchAll(/<([A-Z][\w.]*)/g)];
+  return openers.at(-1)?.[1];
+}
+
 /** The catalog keys a file gives as a field's label: `label={t("key")}`. */
 function formLabels(file: string): string[] {
   const text = readFileSync(resolve(SRC, file), "utf8");
-  return [...text.matchAll(/(?<![-\w])label=\{t\("([^"]+)"/g)].map((m) => m[1]);
+  return [...text.matchAll(/(?<![-\w])label=\{t\("([^"]+)"/g)]
+    .filter((m) => {
+      const element = elementAt(text, m.index);
+      return element === undefined || !ACTION_ELEMENTS.has(element);
+    })
+    .map((m) => m[1]);
 }
 
 /** Every catalog key a file reads: `t("key")`. */

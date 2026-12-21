@@ -13,7 +13,7 @@
 // role's schema gives the table, so a surface the role has no name on has no example.
 
 import { rootKey, type MetaReader } from "../../api/metaGraph";
-import { tableSqlRef } from "../../naming";
+import { modelTableName, tableSqlRef } from "../../naming";
 
 export interface TableRef {
   domainId: string;
@@ -39,7 +39,7 @@ export const sqlExample = (tb: TableRef): ExampleLink => ({
 
 export const jsonApiExample = (tb: TableRef): ExampleLink => ({
   to: "/jsonapi",
-  state: { jsonapiUrl: `/data/jsonapi/${tb.domainId}/${tb.tableName}`, autoRun: true },
+  state: { jsonapiUrl: `/data/jsonapi/${tb.domainId}/${modelTableName(tb)}`, autoRun: true },
 });
 
 // By the root field and the columns the role's own schema gives it -- the compiler's names, never

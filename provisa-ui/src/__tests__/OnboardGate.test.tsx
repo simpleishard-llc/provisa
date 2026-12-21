@@ -103,6 +103,7 @@ function identity({
     display_name: null,
     given_name: null,
     family_name: null,
+    picture: null,
     dev_mode: false,
     billing: false,
     active_org_id: null,

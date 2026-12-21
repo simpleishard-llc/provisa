@@ -22,7 +22,8 @@
     "ai_models": {
       "vector_model_fields_required": "cada entrada de vector_models requiere id, provider y dimensions",
       "embedding_library_missing": "El modelo de embeddings {{model}} usa el proveedor {{provider}}, que necesita el extra {{extra}} (el módulo {{module}} no está instalado): pip install 'provisa[{{extra}}]'.",
-      "vector_model_batch_invalid": "Modelo vectorial {{model}}: {{field}} debe ser un número entero mayor que cero"
+      "vector_model_batch_invalid": "Modelo vectorial {{model}}: {{field}} debe ser un número entero mayor que cero",
+      "library_setting_invalid": "library.pdf_structure_by_model es true o false"
     },
     "ai": {
       "key_required": "{{vendor}} no tiene clave. Configure una en Administración, Modelos de IA.",
@@ -747,7 +748,8 @@
       "rows_cut_unchecked": "La respuesta tiene {{limit}} filas, el límite de filas que se aplica a esta lectura ({{kind}}). No se pudo comprobar si coinciden más filas: {{reason}}",
       "list_at_ceiling": "Una lista contiene el máximo de {{limit}} entradas que permite el límite de filas para esta lectura ({{kind}}); puede tener más.",
       "approximate_index": "Las filas más similares se encontraron mediante un índice vectorial aproximado: puede faltar una fila algo más similar que la última devuelta.",
-      "path_cut": "Una ruta sin límite superior se cortó en el límite de profundidad del grafo de {{limit}} saltos: faltan en la respuesta las rutas más largas."
+      "path_cut": "Una ruta sin límite superior se cortó en el límite de profundidad del grafo de {{limit}} saltos: faltan en la respuesta las rutas más largas.",
+      "old_copy_served": "{{table}} se leyó de su copia vigente a {{current_as_of}}: la actualización de esa copia falló y se está reintentando."
     },
     "wikipedia": {
       "no_pages": "Indique al menos una página de inicio",
@@ -943,7 +945,10 @@
       },
       "owner_not_eligible": "{{owner}} no tiene ningún rol con la capacidad data_product_owner, por lo que no puede ser nombrado propietario del producto de datos {{data_product}}. Asígnele primero un rol así.",
       "owner_role_not_eligible": "El rol {{role}} no tiene la capacidad data_product_owner, por lo que no puede ser nombrado propietario del producto de datos {{data_product}}. Otorgue primero esa capacidad al rol.",
-      "owners_change_refused": "Solo un administrador de la organización o un propietario actual del producto de datos {{data_product}} puede cambiar sus propietarios."
+      "owners_change_refused": "Solo un administrador de la organización o un propietario actual del producto de datos {{data_product}} puede cambiar sus propietarios.",
+      "offer": {
+        "product_not_live": "Solo se hace una oferta sobre un producto de datos activo; {{data_product}} está {{status}}."
+      }
     },
     "erd": {
       "database_unavailable": "No se pueden leer los diseños del ERD: la base de datos no está disponible",

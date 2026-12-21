@@ -34,6 +34,7 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
+import { DetailTabList } from "../../components/detail/DetailTabList";
 import { Pencil, RefreshCw } from "lucide-react";
 import {
   IDENTIFIER_KIND_RULES,
@@ -439,7 +440,7 @@ export function EntityPanel({
         </Alert>
       )}
       <Tabs value={tab} onChange={(next) => next !== null && onTab(next)} keepMounted={false}>
-        <Tabs.List aria-label={t("entitiesPage.panelTabs")}>
+        <DetailTabList aria-label={t("entitiesPage.panelTabs")}>
           <Tabs.Tab value="overview" data-testid="entity-tab-overview">
             {t("entitiesPage.panelTab.overview")}
           </Tabs.Tab>
@@ -452,7 +453,7 @@ export function EntityPanel({
           <Tabs.Tab value="references" data-testid="entity-tab-references">
             {t("entitiesPage.panelTab.references")}
           </Tabs.Tab>
-        </Tabs.List>
+        </DetailTabList>
         <Tabs.Panel value="overview" pt="sm">
           <PanelBody>
             <DetailFields

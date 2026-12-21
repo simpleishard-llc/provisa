@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "../test-utils/render";
 import { offeredTagsFor } from "../test-utils/offeredTags";
 import type { Tag, TagAssignment, TagTarget } from "../types/admin";
@@ -413,7 +413,10 @@ describe("TagControl", () => {
     const apply = screen.getByTestId("tag-apply-entity");
     expect(apply).toBeDisabled();
     fireEvent.click(screen.getByTestId("tag-param-entity"));
-    fireEvent.click(await screen.findByRole("option", { name: "vendor" }));
+    // The list opens in place inside the popover, which scrolls (overflow auto). jsdom has no layout,
+    // so floating-ui's hide middleware sees a zero-size reference inside that clipping box and the
+    // list carries display: none; its options are queried with hidden, as TagCitations' picks are.
+    fireEvent.click(await screen.findByRole("option", { name: "vendor", hidden: true }));
     expect(apply).not.toBeDisabled();
     fireEvent.click(apply);
     expect(assignSpy).toHaveBeenCalledWith(
@@ -696,4 +699,69 @@ describe("TagControl: row rules, roles and metrics", () => {
       );
     },
   );
+});
+
+// REQ-2277: a dropdown stays on screen. The picker lists every tag with its description, so on a
+// column near the bottom of the page it flipped above and ran off the top of the window. Each
+// dropdown is bounded to the space beside its target and scrolls inside.
+describe("TagControl: dropdowns fit the window", () => {
+  // jsdom lays nothing out and reports a 0x0 window; give it one, so the space left is measurable.
+  const VIEWPORT_HEIGHT = 600;
+  beforeEach(() => {
+    Object.defineProperty(document.documentElement, "clientHeight", {
+      configurable: true,
+      value: VIEWPORT_HEIGHT,
+    });
+    Object.defineProperty(document.documentElement, "clientWidth", {
+      configurable: true,
+      value: 1280,
+    });
+    mockTags = [
+      {
+        id: "deprecated",
+        description: "Marked for removal",
+        appliesTo: ["table"],
+        isSystem: true,
+        derived: false,
+        reasonPolicy: "required",
+        expiresPolicy: "optional",
+        paramPolicy: "none",
+        requiresCitation: false,
+        required: false,
+        allowedDomains: [],
+        citations: [],
+        needsReview: false,
+        paramValues: [],
+      },
+    ];
+    mockAssignments = [
+      { tagId: "deprecated", objectType: "table", tableId: 7, reason: "Replaced by orders_v2" },
+    ];
+  });
+  afterEach(() => {
+    delete (document.documentElement as unknown as Record<string, unknown>).clientHeight;
+    delete (document.documentElement as unknown as Record<string, unknown>).clientWidth;
+  });
+
+  async function expectBounded(inside: HTMLElement) {
+    const dropdown = inside.closest<HTMLElement>(".mantine-Popover-dropdown");
+    expect(dropdown).not.toBeNull();
+    await waitFor(() => expect(dropdown!.style.maxHeight).toMatch(/^\d+(\.\d+)?px$/));
+    const maxHeight = parseFloat(dropdown!.style.maxHeight);
+    expect(maxHeight).toBeGreaterThan(0);
+    expect(maxHeight).toBeLessThanOrEqual(VIEWPORT_HEIGHT);
+    expect(dropdown!.style.overflowY).toBe("auto");
+  }
+
+  it("the picker's dropdown is bounded to the window and scrolls inside", async () => {
+    render(<TagControl objectType="table" tableId={7} />);
+    fireEvent.click(screen.getByTestId("tag-picker-toggle"));
+    await expectBounded(await screen.findByTestId("tag-option-deprecated"));
+  });
+
+  it("a pill's dropdown is bounded to the window and scrolls inside", async () => {
+    render(<TagControl objectType="table" tableId={7} />);
+    fireEvent.click(screen.getByTestId("tag-pill-deprecated"));
+    await expectBounded(await screen.findByTestId("tag-detail-deprecated"));
+  });
 });

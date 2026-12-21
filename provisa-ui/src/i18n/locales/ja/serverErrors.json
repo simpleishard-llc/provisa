@@ -22,7 +22,8 @@
     "ai_models": {
       "vector_model_fields_required": "各 vector_models エントリには id、provider、dimensions が必要です",
       "embedding_library_missing": "埋め込みモデル {{model}} は {{provider}} プロバイダーを使用しており、{{extra}} エクストラが必要です（モジュール {{module}} がインストールされていません）: pip install 'provisa[{{extra}}]'。",
-      "vector_model_batch_invalid": "ベクトルモデル {{model}}: {{field}} は 0 より大きい整数である必要があります"
+      "vector_model_batch_invalid": "ベクトルモデル {{model}}: {{field}} は 0 より大きい整数である必要があります",
+      "library_setting_invalid": "library.pdf_structure_by_model は true または false です"
     },
     "ai": {
       "key_required": "{{vendor}} にキーがありません。管理 > AIモデルで設定してください。",
@@ -747,7 +748,8 @@
       "rows_cut_unchecked": "回答は {{limit}} 行で、この読み取りに適用される行数制限と同じです ({{kind}})。さらに一致する行があるかどうかは確認できませんでした: {{reason}}",
       "list_at_ceiling": "リストには、この読み取り ({{kind}}) で行数上限が許す最大 {{limit}} 件のエントリが含まれています。さらにある可能性があります。",
       "approximate_index": "最も類似した行は近似ベクトルインデックスで見つけました。返された最後の行よりわずかに類似度の高い行が欠けている可能性があります。",
-      "path_cut": "上限のないパスがグラフの深さ上限 {{limit}} ホップで打ち切られました。それより長いパスは結果に含まれていません。"
+      "path_cut": "上限のないパスがグラフの深さ上限 {{limit}} ホップで打ち切られました。それより長いパスは結果に含まれていません。",
+      "old_copy_served": "{{table}} は {{current_as_of}} 時点のコピーから読み取られました。このコピーの更新に失敗したため、再試行しています。"
     },
     "wikipedia": {
       "no_pages": "開始ページを1つ以上指定してください",
@@ -943,7 +945,10 @@
       },
       "owner_not_eligible": "{{owner}} は data_product_owner 機能を持つロールを保持していないため、データプロダクト {{data_product}} のオーナーに指定できません。先にそのようなロールを付与してください。",
       "owner_role_not_eligible": "ロール {{role}} は data_product_owner 機能を持たないため、データプロダクト {{data_product}} のオーナーに指定できません。先にロールにその機能を付与してください。",
-      "owners_change_refused": "データプロダクト {{data_product}} のオーナーを変更できるのは、組織管理者または現在のオーナーだけです。"
+      "owners_change_refused": "データプロダクト {{data_product}} のオーナーを変更できるのは、組織管理者または現在のオーナーだけです。",
+      "offer": {
+        "product_not_live": "オファーは公開中のデータプロダクトにのみ出せます。{{data_product}} は {{status}} です。"
+      }
     },
     "erd": {
       "database_unavailable": "ERD レイアウトを読み取れません: データベースが利用できません",

@@ -200,15 +200,16 @@ def _said(table: str) -> str:
     )
 
 
-def test_a_hop_to_the_far_table_says_the_role_is_served_no_column_of_it(server):
-    from neo4j.exceptions import Neo4jError
-
+def test_a_hop_to_the_far_table_is_left_out_and_matches_nothing(server):
+    """REQ-2426 (amended 2026-12-20, EVERY RELATIONSHIP IS OPTIONAL, NO ATTRIBUTE): a hop to the
+    far table is left out for the role, as if it had no rows; it was refused before."""
     hop = "MATCH (o:Orders)-[]->(p:Products) RETURN o.id AS id LIMIT 1"
     status, body = _http(server, "/data/cypher", {"query": hop})
-    assert status >= 400 and _said("ProductCatalog:Products") in body, body
-    with pytest.raises(Neo4jError) as refused:
-        _bolt(server, _ROLE, hop)
-    assert _said("ProductCatalog:Products") in str(refused.value)
+    assert status == 200, body
+    assert json.loads(body)["rows"] == [], body
+    assert _bolt(server, _ROLE, hop) == []
+    optional = "MATCH (o:Orders) OPTIONAL MATCH (o)-[]->(p:Products) RETURN o.id AS id LIMIT 1"
+    assert [list(row) for row in _bolt(server, _ROLE, optional)] == [["id"]]
 
 
 def test_a_join_to_the_far_table_says_the_role_is_served_no_column_of_it(server):
@@ -230,13 +231,15 @@ def test_a_join_to_the_far_table_says_the_role_is_served_no_column_of_it(server)
 
 
 def test_a_column_the_role_is_not_served_is_not_read_through_the_hop(server):
+    """REQ-2426 (amended 2026-12-20): the hop is left out, so nothing of the far table is read."""
     for column in ("price", "name"):
         status, body = _http(
             server,
             "/data/cypher",
             {"query": f"MATCH (o:Orders)-[]->(p:Products) RETURN p.{column} AS v LIMIT 1"},
         )
-        assert status >= 400, body
+        assert status == 200, body
+        assert json.loads(body)["rows"] == [], body
 
 
 def test_the_pgwire_catalog_says_the_role_reads_no_column_of_the_far_table(server):

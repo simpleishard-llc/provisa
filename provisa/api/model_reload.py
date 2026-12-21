@@ -252,9 +252,13 @@ async def _reconcile_sources(rows: dict[str, dict]) -> None:
             for sid in (*added, *changed)
             if rows[sid][BINDING_COLUMN] not in (UNBOUND, SYNTHETIC)
         ]
-        attach = [m for m in models if m.id in unattached]
-        await _connect_sources(state, models, attach, made_at=rt.sources_at)
+        # REQ-1914: and a moved one this worker's engine holds a catalog of is made again from the
+        # rows just read, unless the catalog was made from rows as new (``attach_record``): the
+        # worker that saved the change may not have lived to.
+        attach = [m for m in models if m.id in unattached or m.id in moved]
+        failed = await _connect_sources(state, models, attach, made_at=rt.sources_at)
         _reached(state, rt, models)
+        _refuse_unattached(rt, {sid: why for sid, why in failed.items() if sid in moved})
         log.info("source state rebuilt: added=%s changed=%s", added, changed)
     if removed:
         log.info("source state dropped: %s", removed)
@@ -336,9 +340,9 @@ async def _renew_clone(rt: "OrgRuntime") -> object:
 
 async def _connect_sources(
     state: Any, models: list[Any], attach: list[Any], *, made_at: int
-) -> list[str]:
+) -> dict[str, str]:
     """Give each of ``models``, read after the ``model`` stamp ``made_at``, its pool, and attach those of ``attach`` on this worker's engine.
-    The ids the engine did not attach."""
+    Why the engine did not attach each it did not, by id."""
     from provisa.api.app_loaders import _build_source_pools_and_enums
 
     shim = SimpleNamespace(
@@ -350,20 +354,44 @@ async def _connect_sources(
         cast("ProvisaConfig", shim), extra_sources=models, made_at=made_at
     )
     if not attach:
-        return []
-    from provisa.core.config_loader import register_sources, resolved_source
+        return {}
+    from provisa.core.config_loader import attach_failures, resolved_source
     from provisa.core.secrets_store import bound_to_request_org
 
     # The one call create_source and the boot make, here for the worker that did not.
     async with bound_to_request_org():
-        failed = register_sources(
+        failed = attach_failures(
             state.federation_engine,
             [resolved_source(m) for m in attach],
             state.source_catalogs,
+            made_at=made_at,
         )
+    for model in attach:
+        record_unattached(state, model.id, failed.get(model.id))
     if failed:
-        log.error("sources not attached on this worker's engine: %s", failed)
+        log.error("sources not attached on this worker's engine: %s", sorted(failed))
     return failed
+
+
+def record_unattached(state: Any, source_id: str, why: str | None) -> None:
+    """Record why the engine of ``state`` could not attach ``source_id`` (REQ-1914), shown on the
+    source (``SourceType.engine_unattached``); None: it was attached."""
+    failures = state._active_runtime().attach_failures
+    if why is None:
+        failures.pop(source_id, None)
+    else:
+        failures[source_id] = why
+
+
+def _refuse_unattached(rt: "OrgRuntime", failed: dict[str, str]) -> None:
+    """REQ-1914: a moved source the engine could not attach from its new connection is refused by
+    name until it is (:func:`reconnect_moved`): the catalog the engine holds is of the one
+    before."""
+    if not failed:
+        return
+    _put_unreached(rt, rt.unreached_sources | frozenset(failed))
+    rt.unreached_retry_at = time.monotonic() + _RECONNECT_AFTER_S
+    log.warning("sources refused until the engine attaches them: %s", sorted(failed))
 
 
 def _put_unreached(rt: "OrgRuntime", sources: frozenset[str]) -> None:
@@ -400,12 +428,16 @@ async def reconnect_moved(rt: "OrgRuntime") -> None:
                     # The stamp first: the rows are none older (publish_source_rows).
                     made_at, model = rt.runtime_sources_at, source_from_row(rt.runtime_sources[sid])
                     await state.source_pools.remove(sid)
-                    await _connect_sources(state, [model], [], made_at=made_at)
+                    # REQ-1914: and its catalog, which another worker may have made meanwhile.
+                    failed = await _connect_sources(state, [model], [model], made_at=made_at)
             except Exception:  # allow-ble: it stays refused by name, and is tried again
                 log.exception("source %s could not be connected", sid)
                 rt.unreached_retry_at = time.monotonic() + _RECONNECT_AFTER_S
             else:
-                _reached(state, rt, [model])
+                if failed:
+                    rt.unreached_retry_at = time.monotonic() + _RECONNECT_AFTER_S
+                else:
+                    _reached(state, rt, [model])
 
 
 async def _start_reconnect(rt: "OrgRuntime") -> object:

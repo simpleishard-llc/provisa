@@ -31,6 +31,7 @@ import {
   Tabs,
   Text,
 } from "@mantine/core";
+import { DetailTabList } from "../../components/detail/DetailTabList";
 import { DataMultiSelect as MultiSelect } from "../../components/Select";
 import { Check, Pencil, RefreshCw, RotateCw, Send, TriangleAlert, Upload, X } from "lucide-react";
 import {
@@ -43,6 +44,7 @@ import {
   retryLibraryDocument,
   setLibraryDomains,
   uploadLibraryVersion,
+  type LibraryAssignmentCitedBy,
   type LibraryCitedBy,
   type LibraryDocument,
   type LibraryDocumentDetail,
@@ -55,13 +57,14 @@ import { PanelDuplicate } from "../../components/list/PanelDuplicate";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { PanelActions } from "../../components/list/SplitPane";
 import { TagControl } from "../../components/TagControl";
-import { objectHref, objectName } from "../../components/tagObjectLink";
+import { objectHref, sectionOf } from "../../components/tagObjectLink";
 import { detailHref } from "../../components/list/useDetailParam";
 import { Link, useSearchParams } from "react-router-dom";
 import { sectionMark } from "../../lib/entityHref";
 import { Tip } from "../../components/Tip";
-import { IndexBadge, ReaderBadges, StatusBadge } from "./LibraryBadges";
+import { DocumentStatusBadge, IndexBadge, ReaderBadges } from "./LibraryBadges";
 import { ACCEPT, useReaderOptions, when } from "./libraryParts";
+import { CorrectReadingProfile, ReadingSummary } from "./LibraryReading";
 import { LibraryWriteForm } from "./LibraryWriteForm";
 
 function message(e: unknown): string {
@@ -188,6 +191,15 @@ function CitedByTab({ cited }: { cited: LibraryCitedBy | null }) {
     (c.section_page !== null
       ? t("tagCitations.page", { page: c.section_page })
       : t("tagCitations.citedByWholeDocument"));
+  // A tagged object by the name the server gives it; a section's after its document's title, a
+  // row rule's (its target) with its role.
+  const targetName = (c: LibraryAssignmentCitedBy) => {
+    if (c.rls_rule !== null)
+      return `${c.object_name} · ${t("tagsTab.scope_role")} ${c.rls_rule.role_id}`;
+    if (c.object_type !== "section") return c.object_name;
+    const { heading, page } = sectionOf(c.object_key);
+    return `${c.object_name} · ${heading ?? t("tagCitations.page", { page })}`;
+  };
   const mark = (c: { state: string; needs_review: boolean }) =>
     c.needs_review && (
       <Badge
@@ -305,7 +317,7 @@ function CitedByTab({ cited }: { cited: LibraryCitedBy | null }) {
                 </Table.Td>
                 <Table.Td>
                   <Anchor size="xs" component={Link} to={objectHref(c.object_type, c.object_key)}>
-                    {t(`tagsTab.scope_${c.object_type}`)} · {objectName(c.object_key)}
+                    {t(`tagsTab.scope_${c.object_type}`)} · {targetName(c)}
                   </Anchor>
                 </Table.Td>
                 <Table.Td>
@@ -685,7 +697,7 @@ export function LibraryDetail({
         keepMounted={false}
         className={editing ? "reflib-fill" : undefined}
       >
-        <Tabs.List aria-label={t("referenceLibrary.detailPanel")}>
+        <DetailTabList aria-label={t("referenceLibrary.detailPanel")}>
           <Tabs.Tab value="overview" data-testid="reflib-tab-overview">
             {t("referenceLibrary.tabOverview")}
           </Tabs.Tab>
@@ -715,7 +727,7 @@ export function LibraryDetail({
           <Tabs.Tab value="readers" disabled={editing} data-testid="reflib-tab-readers">
             {t("referenceLibrary.tabReaders")}
           </Tabs.Tab>
-        </Tabs.List>
+        </DetailTabList>
         <Tabs.Panel value="overview" pt="sm" className={editing ? "reflib-fill" : undefined}>
           {editing ? (
             <LibraryWriteForm doc={doc} onSaved={onChanged} onClose={() => setEditing(false)} />
@@ -736,6 +748,31 @@ export function LibraryDetail({
                     ),
                 },
                 { label: t("referenceLibrary.fieldIndex"), value: <IndexBadge doc={doc} /> },
+                // REQ-2389 (amended 2026-12-19): how a PDF's structure was read, and a steward's
+                // correction of its reading profile.
+                ...(detail?.reading
+                  ? [
+                      {
+                        label: t("referenceLibrary.fieldStructure"),
+                        value: (
+                          <Stack gap="xs">
+                            <ReadingSummary reading={detail.reading} />
+                            {canEdit && detail.reading.correctable && (
+                              <CorrectReadingProfile
+                                documentId={doc.id}
+                                reading={detail.reading}
+                                onCorrected={() =>
+                                  fetchLibraryDocument(doc.id)
+                                    .then(setDetail)
+                                    .catch((e) => setError(message(e)))
+                                }
+                              />
+                            )}
+                          </Stack>
+                        ),
+                      },
+                    ]
+                  : []),
                 // REQ-2185 (amended 2026-12-19): why a folder's file is not edited here.
                 ...(doc.collection_id !== null && detail?.read_only_reason
                   ? [
@@ -757,7 +794,7 @@ export function LibraryDetail({
                   : []),
                 {
                   label: t("referenceLibrary.fieldStatus"),
-                  value: <StatusBadge status={doc.status} />,
+                  value: <DocumentStatusBadge status={doc.status} />,
                 },
                 // REQ-2208: the registry's tags on the document, the chip every taggable object has.
                 {
