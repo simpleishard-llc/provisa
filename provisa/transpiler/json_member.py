@@ -214,10 +214,57 @@ def _clickhouse_stamp(held: str, offset: str) -> JsonText:
     )
 
 
+#: A longer interval unit of ClickHouse's: the field of PostgreSQL's (months, days, microseconds) its
+#: count fills, and how many of that field one of it is (as clickhouse_answer_types reads one).
+_CLICKHOUSE_LONGER = {
+    "Minute": ("u", 60000000),
+    "Hour": ("u", 3600000000),
+    "Day": ("d", 1),
+    "Week": ("d", 7),
+    "Month": ("m", 1),
+    "Quarter": ("m", 3),
+    "Year": ("m", 12),
+}
+
+
+def _clickhouse_longer(unit: str, count: str) -> str:
+    """An interval of a minute or longer, ``count`` of its ``unit``, as its duration: its months,
+    days or microseconds as PostgreSQL's ``interval 'N unit'`` holds them, none carried into
+    another."""
+
+    def field(name: str) -> str:
+        # REQ-913: template a form authored at import from this module's constants
+        branches = ", ".join(
+            f"match({unit}, 'Interval{u}'), {count} * {each}"
+            for u, (held, each) in _CLICKHOUSE_LONGER.items()
+            if held == name
+        )
+        # REQ-913: template a form authored at import from this module's constants
+        return f"multiIf({branches}, 0)"
+
+    def part(value: str, letter: str) -> str:
+        # REQ-913: template a form authored at import from this module's constants
+        return f"if({value} = 0, '', concat(toString({value}), '{letter}'))"
+
+    # REQ-913: template a form authored at import from this module's constants
+    duration = (
+        "if(m = 0 AND d = 0 AND u = 0, 'PT0S', concat(if(m < 0 OR d < 0 OR u < 0, '-', ''), 'P', "
+        f"{part('intDiv(abs(m), 12)', 'Y')}, {part('modulo(abs(m), 12)', 'M')}, "
+        f"{part('abs(d)', 'D')}, if(u = 0, '', concat('T', "
+        f"{part('intDiv(abs(u), 3600000000)', 'H')}, "
+        f"{part('modulo(intDiv(abs(u), 60000000), 60)', 'M')}))))"
+    )
+    # REQ-913: template a form authored at import from this module's constants
+    return (
+        f"arrayElement(arrayMap((m, d, u) -> {duration}, "
+        f"[{field('m')}], [{field('d')}], [{field('u')}]), 1)"
+    )
+
+
 def _clickhouse_interval() -> JsonText:
-    """An interval of ClickHouse's that has a fixed length, a count of its unit, as its duration.
-    One of a longer unit is its count, as the top level answers it, and one held as text that
-    text."""
+    """An interval of ClickHouse's, a count of its unit, as its duration: one of a fixed length
+    as its microseconds, one of a longer unit as the field PostgreSQL holds it in. One held as text
+    is that text."""
     count = "toInt64OrNull(toString(__v))"
     unit = "toTypeName(__v)"
     # REQ-913: template a form authored at import from this module's constants
@@ -257,6 +304,8 @@ def _clickhouse_interval() -> JsonText:
     return JsonText(
         f"multiIf(match({unit}, 'Interval(Second|Millisecond|Microsecond|Nanosecond)'), "
         f"concat('\"', arrayElement(arrayMap(u -> {duration}, [{micros}]), 1), '\"'), "
+        f"match({unit}, 'Interval({'|'.join(_CLICKHOUSE_LONGER)})'), "
+        f"concat('\"', {_clickhouse_longer(unit, count)}, '\"'), "
         "toJSONString(__v))"
     )
 
