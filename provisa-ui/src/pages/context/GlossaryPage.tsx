@@ -146,7 +146,7 @@ export function GlossaryPage() {
 
   if (error !== null) {
     return (
-      <div className="page">
+      <div className="page page-sticky-head">
         {header}
         <Alert color="red" data-testid="glossary-error">
           {t("glossaryPage.loadFailed", { message: error })}
@@ -156,7 +156,7 @@ export function GlossaryPage() {
   }
   if (entries === null) {
     return (
-      <div className="page">
+      <div className="page page-sticky-head">
         {header}
         <Loader size="sm" />
       </div>
@@ -173,10 +173,13 @@ export function GlossaryPage() {
         }))
       : [{ letter: null, entries: page.rows }];
 
+  // Maintainer 2026-12-21: the list pages' layout (App.css .page-sticky-head). The head, sort, letter
+  // bar and count hold their place, the pager stays beneath, and only the term list scrolls, in the
+  // page's one scrollport (.table-scroll), so a letter jumped to never takes the head off screen.
   return (
-    <div className="page" data-testid="glossary-page">
+    <div className="page page-sticky-head" data-testid="glossary-page">
       {header}
-      <Stack gap="md" maw={880}>
+      <Stack gap="md" maw={880} mb="md">
         <Text c="dimmed" size="sm">
           {t("glossaryPage.intro")}
         </Text>
@@ -221,28 +224,29 @@ export function GlossaryPage() {
             {entries.length === 0 ? t("glossaryPage.empty") : t("glossaryPage.noMatch")}
           </Text>
         )}
-        {sections.map((section) => (
-          <Stack key={section.letter ?? "recent"} gap="sm">
-            {section.letter !== null && (
-              <Title
-                order={3}
-                id={letterAnchor(section.letter)}
-                data-testid={`glossary-section-${section.letter}`}
-                style={{
-                  borderBottom: "1px solid var(--mantine-color-default-border)",
-                  scrollMarginTop: 80,
-                }}
-              >
-                {section.letter === "#" ? t("glossaryPage.otherLetter") : section.letter}
-              </Title>
-            )}
-            {section.entries.map((entry) => (
-              <EntryView key={entry.key} entry={entry} onTerm={goToTerm} />
-            ))}
-          </Stack>
-        ))}
-        <ListPager state={page.state} />
       </Stack>
+      <div className="table-scroll" data-testid="glossary-scroll">
+        <Stack gap="md" maw={880}>
+          {sections.map((section) => (
+            <Stack key={section.letter ?? "recent"} gap="sm">
+              {section.letter !== null && (
+                <Title
+                  order={3}
+                  id={letterAnchor(section.letter)}
+                  data-testid={`glossary-section-${section.letter}`}
+                  style={{ borderBottom: "1px solid var(--mantine-color-default-border)" }}
+                >
+                  {section.letter === "#" ? t("glossaryPage.otherLetter") : section.letter}
+                </Title>
+              )}
+              {section.entries.map((entry) => (
+                <EntryView key={entry.key} entry={entry} onTerm={goToTerm} />
+              ))}
+            </Stack>
+          ))}
+        </Stack>
+      </div>
+      <ListPager state={page.state} />
     </div>
   );
 }
