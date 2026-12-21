@@ -26,9 +26,10 @@ writes nothing.
 - An adopted term holding a column: its definition is rewritten when the kinds change only where
   it is still the one written from the kinds as they were (a steward's wording wins); its pii
   follows the kinds' sensitivity; a deprecation the sync made is lifted.
-- An adopted term holding no column, whose wording no steward edited, is deprecated, and its pii
-  taken off: a pii mark on a term holding no column reaches nothing (REQ-2145, tag_wrong_kind).
-  One a steward worded is left alone.
+- An adopted term holding no column loses its pii: a pii mark on a term holding no column reaches
+  nothing, and on a Concept it is a tag on the wrong kind of term (REQ-2145, tag_wrong_kind). Its
+  first column puts it back. One whose wording no steward edited is also deprecated; one a steward
+  worded is otherwise left alone.
 - A term no kind names any more (an added kind deleted, or its term renamed) is deprecated unless a
   column still carries it.
 - Disabling a kind keeps its term: a disabled kind is still a kind of the org.
@@ -251,14 +252,9 @@ async def took_column(conn: "Connection", term_id: int) -> None:
     await _keep(conn, term_id, row, kinds, None, datetime.datetime.now(datetime.UTC))
 
 
-async def _retire_unheld(
-    conn: "Connection", term_id: int, reason: str, today: datetime.date
-) -> None:
-    """Deprecate a kind's term holding no column, its pii taken off first: on a term holding no
-    column it reaches nothing (REQ-2145)."""
+async def _deprecate(conn: "Connection", term_id: int, reason: str, today: datetime.date) -> None:
     from provisa.core.repositories import glossary as glossary_repo
 
-    await _set_pii(conn, term_id, carried=False)
     await glossary_repo.deprecate_term(
         conn, term_id, reason=reason, retire_on=None, by=None, today=today
     )
@@ -289,10 +285,15 @@ async def sync(
         if kinds is not None and held:
             await _keep(conn, term_id, row, kinds, was.get(name), now)
             continue
-        if held or term_status(row) != "approved":
-            continue  # a column still carries a term no kind names; a deprecated one stays so
+        if held:
+            continue  # a column still carries a term no kind names
+        # A pii mark on a term holding no column reaches nothing, and on a Concept it is a tag on
+        # the wrong kind of term (REQ-2145); the first column puts it back (took_column).
+        await _set_pii(conn, term_id, carried=False)
+        if term_status(row) != "approved":
+            continue  # deprecated already (its last column left it, or a steward's)
         if kinds is None:
-            await _retire_unheld(conn, term_id, UNNAMED_REASON, today)
+            await _deprecate(conn, term_id, UNNAMED_REASON, today)
             continue
         current = (row["definition"] or "").strip()
         kinds_words = {definition_of(kinds)}
@@ -300,7 +301,7 @@ async def sync(
             kinds_words.add(definition_of(was[name]))
         if current and current not in kinds_words:
             continue  # a steward worded it: left alone
-        await _retire_unheld(conn, term_id, NO_COLUMN_REASON, today)
+        await _deprecate(conn, term_id, NO_COLUMN_REASON, today)
 
 
 async def seed(conn: "Connection") -> None:

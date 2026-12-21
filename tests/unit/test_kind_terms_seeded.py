@@ -285,6 +285,34 @@ async def test_a_kind_term_a_steward_worded_is_left_alone(org):
 
 
 @pytest.mark.asyncio
+async def test_a_kind_term_whose_last_column_moves_away_loses_its_pii_and_is_not_flagged(org):
+    db, ids = org
+    await _confirm(db, ids["notes"], "us_ssn")
+    async with db.acquire() as conn:  # the column moves to another meaning
+        await glossary_repo.move_ref(conn, ids["notes"], "note", ids["party"])
+    await _seed(db)
+    assert term_status(await _term(db, SSN)) == "deprecated"
+    assert await _tags(db, SSN) == []
+    assert await _misplaced(db) == []
+    await _confirm(db, ids["customers"], "us_ssn")
+    assert term_status(await _term(db, SSN)) == "approved"
+    assert await _tags(db, SSN) == ["pii"]
+
+
+@pytest.mark.asyncio
+async def test_a_sensitive_kind_term_a_steward_worded_holding_no_column_is_not_flagged(org):
+    db, _ids = org
+    term_id = await _kind_term_as_the_2026_12_20_sync_left_it(
+        db, SSN, definition="The number the payroll team files."
+    )
+    await _seed(db)
+    term = await _term(db, SSN)
+    assert term["id"] == term_id and term_status(term) == "approved"
+    assert term["definition"] == "The number the payroll team files."
+    assert await _misplaced(db) == []
+
+
+@pytest.mark.asyncio
 async def test_no_kind_term_is_flagged_for_a_tag_on_the_wrong_kind(org):
     db, ids = org
     await _seed(db)
