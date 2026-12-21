@@ -69989,7 +69989,7 @@
     returned equal those of the same predicate run directly in PostgreSQL.'
   target: 2027-Q1
 - id: REQ-2399
-  status: proposed
+  status: complete
   since: 2026-12
   group: 6. Execution, Routing, Caching & Performance
   category: GraphQL Response Streaming
@@ -70039,6 +70039,11 @@
     back. A requested redirect answers a short JSON with the file link; its file is written from cursor batches and
     uploaded in parts, never held whole.)'
   target: 2027-Q1
+  tests:
+  - tests/unit/test_cache_answer_parts.py
+  - tests/unit/test_http_graphql_cached_burst.py
+  - tests/unit/test_sql_gen_root_key_order.py
+  - tests/unit/test_graphql_plan_cache.py
 - id: REQ-1859
   status: in-progress
   group: 11. Platform, Infrastructure & Delivery
