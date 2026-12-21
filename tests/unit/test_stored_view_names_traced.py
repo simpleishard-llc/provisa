@@ -133,7 +133,7 @@ def test_a_reader_with_no_mask_reads_each_form_as_stored(form):
         ("SELECT id, clean_address(s.raw_address) FROM fx.suppliers AS t", "s.raw_address"),
         (
             "SELECT o.id, clean_address(o.raw_address) FROM fx.offices AS o",
-            "fx.offices",
+            "'o'",
         ),
     ],
 )
@@ -149,6 +149,25 @@ def test_a_stored_column_no_output_is_is_refused_by_name():
     state = _state(MVStatus.FRESH, definition="SELECT id, raw_address AS street FROM fx.suppliers")
     with pytest.raises(PermissionError, match="V003.*'city'.*cannot be traced"):
         _answered(_STATEMENT, state, _reader())
+
+
+def test_a_stored_column_kept_in_its_authors_letter_case_is_its_output():
+    """An engine that keeps an unquoted name's case registers ``AS ID`` as ``ID``."""
+    gov = _reader(masked=("id",))
+    gov.all_columns[2] = [("ID", "integer"), *gov.all_columns[2][1:]]
+    definition = "SELECT id AS ID, clean_address(raw_address) FROM fx.suppliers"
+    answered = _answered(_STATEMENT, _state(MVStatus.FRESH, definition=definition), gov)
+    assert "CAST(NULL AS INT)" in answered
+
+
+def test_outputs_told_apart_only_by_letter_case_are_refused():
+    gov = _reader()
+    gov.all_columns[2] = [("Id", "integer"), *gov.all_columns[2][1:]]
+    definition = (
+        'SELECT id AS "ID", raw_address AS "iD", clean_address(raw_address) FROM fx.suppliers'
+    )
+    with pytest.raises(PermissionError, match="V003.*'id'.*letter case"):
+        _answered(_STATEMENT, _state(MVStatus.FRESH, definition=definition), gov)
 
 
 # --- a view below -----------------------------------------------------------------------------------
@@ -170,6 +189,21 @@ def test_a_mask_on_the_view_below_holds_through_each_form(form):
     from provisa.security.masking import MaskingRule, MaskType
 
     state, gov, views = _over_a_view(_BELOW[form])
+    gov.masking_rules[(3, "raw_address")] = (MaskingRule(MaskType.constant, value="***"), "varchar")
+    items = _items(_read_over(state, gov, views))
+    assert items["city"] == _MASKED and items["id"] == _STORED_ID
+
+
+def test_a_mask_on_the_view_below_holds_on_an_output_under_its_published_name():
+    """The view below gives raw_address as ``addr``, the name its table publishes it under."""
+    from provisa.security.masking import MaskingRule, MaskType
+
+    state, gov, views = _over_a_view(
+        "SELECT S.id, clean_address(S.addr) FROM fx.local_suppliers AS S"
+    )
+    views["fx.local_suppliers"] = "SELECT id, raw_address AS addr, region FROM fx.suppliers"
+    gov.published = {3: {"addr": "raw_address"}}
+    gov.published_name = {(3, "raw_address"): "addr"}
     gov.masking_rules[(3, "raw_address")] = (MaskingRule(MaskType.constant, value="***"), "varchar")
     items = _items(_read_over(state, gov, views))
     assert items["city"] == _MASKED and items["id"] == _STORED_ID

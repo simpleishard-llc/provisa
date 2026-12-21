@@ -339,7 +339,7 @@ class _Lineage:
                 for i, (name, lineage) in enumerate(left)
             ]
         if not isinstance(query, exp.Select):
-            raise ViewOutputUntraced(self.view, query.sql(dialect="postgres"))
+            raise ViewOutputUntraced(self.view, query.key)
         scope = _Scope(outer)
         for relation in _relations(query):
             scope.sources.append((_alias_of(relation), self._source(relation, local, scope)))
@@ -359,8 +359,10 @@ class _Lineage:
         """A CTE's outputs, under its column list. A recursive one's are read again over what they
         were found to be until nothing more is found: each row may be computed from any before."""
         names = _column_list(cte)
+        if not recursive:
+            return _renamed(self.of_query(cte.this, ctes, outer), names)
         found: Outputs = []
-        if recursive and isinstance(cte.this, exp.SetOperation):
+        if isinstance(cte.this, exp.SetOperation):
             found = _renamed(self.of_query(cte.this.left, ctes, outer), names)
         while True:
             ctes[name] = found
@@ -373,17 +375,21 @@ class _Lineage:
         """The lineage of each output of ``view``, read by the definition: what its own body
         computes it from, and the column of the view's registered table it is, whose mask and
         visibility for the reader hold on it as an input's do."""
-        from provisa.compiler.stage2 import column_named, view_table_id  # noqa: PLC0415
+        from provisa.compiler.stage2 import view_table_id  # noqa: PLC0415
 
         outputs = self.of_query(parsed_view(self.views[view]), {}, None)
         table_id = view_table_id(view, self.table_map)
         if table_id is None:
             return outputs
-        columns = [(c, c) for c in self.columns_of(table_id)]
-        return [
-            (name, lineage | {(table_id, column_named(columns, name, True, name) or name)})
-            for name, lineage in outputs
-        ]
+        table = self._table(table_id)
+        found: Outputs = []
+        for name, lineage in outputs:
+            # The output's name as PostgreSQL folded it, read against the registered columns.
+            own = table.column(name, False, self.gov)
+            if own is None:
+                raise ViewOutputUntraced(self.view, name)
+            found.append((name, lineage | own))
+        return found
 
     def _table(self, table_id: int) -> _Source:
         """A registered table's columns, each as a relation reading it exposes it (the direct
@@ -401,7 +407,7 @@ class _Lineage:
             for column in expression.find_all(exp.Column):
                 lineage = own.column(column.name, True, self.gov)
                 if lineage is None:
-                    raise ViewOutputUntraced(self.view, column.sql(dialect="postgres"))
+                    raise ViewOutputUntraced(self.view, column.name)
                 found |= lineage
             outputs.append((name, frozenset(found)))
             physical.append(name)
@@ -433,7 +439,7 @@ class _Lineage:
         if isinstance(relation, (exp.Unnest, exp.Values)):
             return self._function(relation, relation, scope, ctes)
         if not isinstance(relation, exp.Table):
-            raise ViewOutputUntraced(self.view, relation.sql(dialect="postgres"))
+            raise ViewOutputUntraced(self.view, relation.alias_or_name)
         if (command := _command_of(relation, self.commands)) is not None:
             return _Source(_renamed(self._command(relation, command), names))
         if not isinstance(relation.this, exp.Identifier):
@@ -446,7 +452,7 @@ class _Lineage:
         if (table_id := table_id_of(relation, self.table_map)) is not None:
             table = self._table(table_id)
             return _Source(_renamed(table.outputs, names), table_id, table.physical)
-        raise ViewOutputUntraced(self.view, relation.sql(dialect="postgres"))
+        raise ViewOutputUntraced(self.view, relation.alias_or_name)
 
     def _function(
         self,
@@ -481,7 +487,7 @@ class _Lineage:
             elif (table_id := table_id_of(table, self.table_map)) is not None:
                 inputs |= {(table_id, column) for column in self.columns_of(table_id)}
             else:
-                raise ViewOutputUntraced(self.view, table.sql(dialect="postgres"))
+                raise ViewOutputUntraced(self.view, table.name)
         return [(c["name"], frozenset(inputs)) for c in command.get("output_columns") or []]
 
     def _column(self, column: exp.Column, scope: _Scope) -> Lineage:
@@ -518,7 +524,8 @@ class _Lineage:
                 if rows:
                     return rows[0].whole()
             current = current.parent
-        raise ViewOutputUntraced(self.view, column.sql(dialect="postgres"))
+        said = ".".join(p for p in (column.table, column.name) if p)
+        raise ViewOutputUntraced(self.view, said)
 
     def _expression(
         self,
@@ -560,7 +567,7 @@ class _Lineage:
             holder = folded_name(item.args.get("table"))
             held = [s for a, s in scope.sources if a == holder]
             if not held:
-                raise ViewOutputUntraced(self.view, item.sql(dialect="postgres"))
+                raise ViewOutputUntraced(self.view, f"{item.table}.*")
             return list(held[0].outputs)
         return [(output_name(item), self._expression(item, scope, ctes))]
 
@@ -624,10 +631,20 @@ def output_lineage(
 
 def lineage_of(outputs: Outputs, name: str) -> Lineage | None:
     """The lineage of the output a stored column ``name`` is, by the one rule a column's name is
-    resolved by; None when no output is it."""
+    resolved by: the output of its name as it is, else the one output of its name in any letter
+    case, as an engine that keeps an unquoted name's case stores it; None when no output is it.
+    Two outputs that differ only in letter case are not told apart, and are refused."""
     from provisa.compiler.stage2 import column_named  # noqa: PLC0415
 
+    cased = {o for o, _ in outputs if o.lower() == name.lower()}
+    if name not in cased and len(cased) > 1:
+        raise PermissionError(
+            f"[V003] Column {name!r} is several outputs of its view's definition, told apart "
+            "only by letter case"
+        )
     out = column_named([(o, o) for o, _ in outputs], name, True, name)
+    if out is None:
+        out = next(iter(cased), None)
     if out is None:
         return None
     return frozenset().union(*(lin for o, lin in outputs if o == out))
