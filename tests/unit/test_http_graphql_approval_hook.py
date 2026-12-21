@@ -47,6 +47,7 @@ from tests.unit.test_http_graphql_adapter import (
     postgres,  # noqa: F401 -- a fixture
 )
 from tests.unit.test_http_graphql_windowed_views import _cached, _field
+from tests.unit.table_version import VERSIONS_QUERY, version_in
 
 _SEEN = ["org_admin", "analyst", "masked"]
 _FARES = "fares-pg"
@@ -294,18 +295,16 @@ def test_a_covered_read_is_answered_as_the_hook_says_and_the_rest_stay_kept(serv
     assert len(policy.asked) == (0 if hook == "is down" else 3)
 
 
-def test_a_flag_set_while_requests_run_holds_for_every_request_after_it(server, policy):
-    """The flag of ``trips``' source is set while a client asks for trips without a pause: every
-    request that begins once the save is answered is asked for, and the hook denies it. Cleared,
-    the read is kept again."""
-    _kept(server, _TRIPS, _TWO)
-    policy.deny()
+def _while_asking(boot: Any, query: str, variables: Any, change: Any) -> tuple[list, list]:
+    """Whether each answer to ``query`` was the hook's denial, asked for without a pause by a
+    client while ``change`` is made: those of the requests begun before it, and of those begun
+    once it returned."""
     answers: list[tuple[float, bool]] = []
     stop = threading.Event()
 
     def asking() -> None:
-        with _connect(server) as sock:
-            body = json.dumps({"query": _TRIPS, "variables": _TWO}).encode()
+        with _connect(boot) as sock:
+            body = json.dumps({"query": query, "variables": variables}).encode()
             while not stop.is_set():
                 began = time.monotonic()
                 answer = _send(sock, "POST", "/data/graphql", body, {"X-Provisa-Role": "analyst"})
@@ -316,23 +315,81 @@ def test_a_flag_set_while_requests_run_holds_for_every_request_after_it(server, 
     try:
         time.sleep(0.5)
         before = time.monotonic()
-        _save_source(server, True)
-        flagged = time.monotonic()
+        change()
+        done = time.monotonic()
         time.sleep(1.0)
     finally:
         stop.set()
         client.join()
-    assert any(not denied for began, denied in answers if began < before)
-    after = [denied for began, denied in answers if began > flagged]
-    assert after and all(after), answers
-    asked = len(policy.asked)
-    assert asked >= len(after)
+    return (
+        [denied for began, denied in answers if began < before],
+        [denied for began, denied in answers if began > done],
+    )
+
+
+def test_a_source_flag_set_while_requests_run_holds_for_every_request_after_it(server, policy):
+    """The flag of ``trips``' source is set while a client asks for trips: every request that
+    begins once the save is answered is asked for, and the hook denies it. Cleared, the read is
+    kept again, and the hook is not asked for it."""
+    _kept(server, _TRIPS, _TWO)
+    policy.deny()
+    before, after = _while_asking(server, _TRIPS, _TWO, lambda: _save_source(server, True))
+    assert before and not any(before)
+    assert after and all(after)
+    assert len(policy.asked) >= len(after)
     _save_source(server, False)
     policy.approve()
     _kept(server, _TRIPS, _TWO)
     policy.asked.clear()
     _ask(server, _TRIPS, _TWO)
     assert policy.asked == []
+
+
+def _save_parcels(boot: Any, flagged: bool) -> None:
+    """Save ``parcels`` as an editor saves it, at the version it reads, its flag set or cleared;
+    in force once this returns."""
+    with _connect(boot) as sock:
+        read = json.dumps({"query": VERSIONS_QUERY}).encode()
+        held = _send(sock, "POST", "/admin/graphql", read, {"X-Provisa-Role": "org_admin"})
+        version = version_in(json.loads(held.body), _FARES, "parcels")
+        columns = ", ".join(
+            f'{{name: "{name}", visibleTo: {json.dumps(_SEEN)}}}' for name in _PARCELS_COLUMNS
+        )
+        mutation = (
+            f'mutation {{ updateTable(input: {{sourceId: "{_FARES}", domainId: "sales", '
+            f'version: {version}, schemaName: "public", tableName: "parcels", '
+            f"approvalHook: {json.dumps(flagged)}, columns: [{columns}]}}) "
+            "{ success message } }"
+        )
+        answer = _send(
+            sock,
+            "POST",
+            "/admin/graphql",
+            json.dumps({"query": mutation}).encode(),
+            {"X-Provisa-Role": "org_admin"},
+        )
+    assert answer.status == 200, answer
+    assert json.loads(answer.body)["data"]["updateTable"]["success"], answer
+
+
+def test_a_tables_flag_cleared_and_set_while_requests_run(server, policy):
+    """Cleared while a client asks for parcels, every request after the save is answered without
+    the hook, and the read is kept; set again, every request after it is asked for and denied."""
+    query, _root = _covered(server)["itself"]
+    policy.deny()
+    try:
+        before, after = _while_asking(server, query, None, lambda: _save_parcels(server, False))
+        assert before and all(before)
+        assert after and not any(after)
+        _kept(server, query)
+        policy.asked.clear()
+        _ask(server, query)
+        assert policy.asked == []
+        before, after = _while_asking(server, query, None, lambda: _save_parcels(server, True))
+        assert before and not any(before)
+        assert after and all(after)
+    finally:
+        _save_parcels(server, True)
 
 
 def test_the_scope_all_set_while_reads_are_kept_asks_for_each(server, policy):

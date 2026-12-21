@@ -10,7 +10,7 @@
 
 """A plan says whether the approval hook was asked for its statement (REQ-203, REQ-204), so a read
 kept for the compiled adapter (REQ-2404) is one the hook does not cover, and one it covers stays
-Python's on every request: through a view, a join or the response cache too. The scope ``all``
+Python's on every request: through a view, a Class, a join or the response cache too. The scope ``all``
 covers every read."""
 
 # Requirements: REQ-203, REQ-204, REQ-2404
@@ -36,6 +36,7 @@ from tests.unit.test_approval_hook_holds import (  # noqa: F401
 )
 from tests.unit.test_cache_before_route import pipe  # noqa: F401
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
+from tests.unit.test_ontology_classes import CLIENTS, ORDERS, built  # noqa: F401
 
 _ORDERS, _PAYMENTS = 1, 2
 
@@ -149,3 +150,45 @@ def test_a_hook_set_leaves_the_deployment_able_to_keep_reads():
         security_high=False,
     )
     kept_reads.check_deployment(state)
+
+
+# --- a Class ----------------------------------------------------------------------------------------
+
+
+async def _class_plan(state):
+    """A read of the Class ``ontology.customer``, over customers and clients, as the analyst."""
+    from unittest.mock import AsyncMock, patch
+
+    from provisa.pgwire import _pipeline
+    from provisa.transpiler.router import RouteDecision
+
+    decision = RouteDecision(route=Route.DIRECT, source_id="pg", dialect="postgres", reason="t")
+
+    async def _route(exec_sql, governed_sql, gov_ctx, ctx, state, **kwargs):
+        return exec_sql, decision, False, {"pg"}, (), {}
+
+    with (
+        patch.object(_pipeline, "_optimize_and_route", side_effect=_route),
+        patch("provisa.audit.pipeline.write_audit", AsyncMock(return_value=None)),
+    ):
+        return await _pipeline._govern_and_route("SELECT * FROM ontology.customer", "analyst")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("flagged", "asked"), [(CLIENTS, True), (ORDERS, False)])
+async def test_a_class_is_asked_for_as_the_tables_bound_to_it(
+    built,  # noqa: F811
+    monkeypatch,
+    flagged,
+    asked,
+):
+    """REQ-2163: a Class is the union of the tables grounded in it; the hook is asked for it as
+    for a read of each, and of none other. (The application's own state: given back after.)"""
+    hook = _Hook()
+    monkeypatch.setattr(built, "approval_hook", hook, raising=False)
+    monkeypatch.setattr(built, "approval_hook_config", ApprovalHookConfig(), raising=False)
+    monkeypatch.setattr(built, "table_approval_hooks", {flagged: True}, raising=False)
+    monkeypatch.setattr(built, "source_approval_hooks", {}, raising=False)
+    plan = await _class_plan(built)
+    assert plan.approval_asked is asked
+    assert len(hook.asked) == int(asked)
