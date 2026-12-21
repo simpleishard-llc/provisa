@@ -366,6 +366,22 @@ def _vocabulary(boot, user: str, role: str) -> dict:
 def _sparql(boot, user: str, role: str) -> tuple[int, str]:
     vocabulary = _vocabulary(boot, "ana", "gleif_analyst")
     [edge] = [e["iri"] for e in vocabulary["edges"] if e["type"] == "CHILD_OF"]
+    _dbg = [p for p in vocabulary["predicates"] if p["iri"].endswith("/lei#display_name")]
+    if len(_dbg) != 1:
+        _schema = _call(boot, "ana", "gleif_analyst", "GET", "/data/graph-schema")
+        raise AssertionError(
+            "DIAG "
+            + json.dumps(
+                {
+                    "preds": _dbg,
+                    "classes": vocabulary["classes"],
+                    "nodes": _schema["node_labels"],
+                    "rels": _schema["relationship_types"],
+                    "entities": _call(boot, "ana", "gleif_analyst", "GET", "/admin/entities"),
+                },
+                default=str,
+            )[:60000]
+        )
     [value] = [p["iri"] for p in vocabulary["predicates"] if p["iri"].endswith("/lei#display_name")]
     query = (
         f'SELECT ?ancestor WHERE {{ ?c <{value}> "Alpha Ltd" . ?c <{edge}>+ ?a . '
