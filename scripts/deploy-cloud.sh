@@ -966,8 +966,10 @@ STORE_CREDENTIALS="$CP_HOME/store-credentials.env"
 # first-launch wrote the control-plane compose, and the start of provisa.service that followed
 # failed. Read on the node, from this boot's journal of the script.
 startup_stopped_at_stack() {
-  NODE="$1" ssh_node "sudo test -s $CP_YML && sudo journalctl -u google-startup-scripts.service -b --no-pager \
-    | grep -q 'Job for provisa.service failed'"
+  # The journal is read whole into a variable, then matched: `journalctl | grep -q` stops reading
+  # at the first match, and the writer's broken pipe would fail the check.
+  NODE="$1" ssh_node "sudo test -s $CP_YML && j=\$(sudo journalctl -u google-startup-scripts.service -b --no-pager) \
+    && case \"\$j\" in *'Job for provisa.service failed'*) true ;; *) false ;; esac"
 }
 
 # Writes write_control_plane_compose's output for the node to $1.
