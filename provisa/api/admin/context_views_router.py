@@ -113,10 +113,13 @@ def kind_detections(
     disabled: frozenset[str],
     accepted: Iterable[dict],
     readable: ColumnReadable,
+    term_ids: dict[str, list[int]],
 ) -> list[dict]:  # REQ-2259
     """Each classification kind, with the columns it was detected on (``accepted``: rows with
-    ``kind``, ``table_id``, ``table_ref`` and ``column_name``), named when readable, else counted."""
+    ``kind``, ``table_id``, ``table_ref`` and ``column_name``), named when readable, else counted,
+    and the ids of its term (``term_ids``, by term name: REQ-2147, amended 2026-12-20)."""
     from provisa.profiler.classifications import kind_doc
+    from provisa.profiler.kind_terms import term_name
 
     by_kind: dict[str, list[dict]] = {}
     for a in accepted:
@@ -127,6 +130,7 @@ def kind_detections(
         out.append(
             {
                 **kind_doc(k, k.id not in disabled),
+                "termIds": term_ids[term_name(k)],
                 "detections": named,
                 "hiddenDetections": hidden,
             }
@@ -187,7 +191,7 @@ async def classification_in_context(request: Request) -> dict:
     from provisa.api.admin.read_rights import reader_for_request
     from provisa.core.schema_org import profiler_classifications as pc
     from provisa.core.schema_org import registered_tables as rt
-    from provisa.profiler import classifications
+    from provisa.profiler import classifications, kind_terms
 
     reader = reader_for_request(request)
     pool = await _pool()
@@ -208,6 +212,7 @@ async def classification_in_context(request: Request) -> dict:
                 .order_by(rt.c.table_name, pc.c.physical_column)
             )
         ).fetchall()
+        terms = await kind_terms.term_ids(cast("Connection", conn))
     accepted = [
         {
             "kind": r.kind,
@@ -218,7 +223,7 @@ async def classification_in_context(request: Request) -> dict:
         for r in rows
     ]
     return {
-        "kinds": kind_detections(settings.kinds, settings.disabled, accepted, reader.column),
+        "kinds": kind_detections(settings.kinds, settings.disabled, accepted, reader.column, terms),
         **classifications.kind_choices(),
     }
 

@@ -46,8 +46,11 @@ let refuse: string | null = null;
 let setHeld: (o: SourceSetupOutcomes) => void = () => undefined;
 
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => auth }));
+// One Set for every render, as the provider's state is: a new one each render re-runs every
+// effect that depends on it, and one whose answer re-renders the page then runs without end.
+const checkedDomains = vi.hoisted(() => new Set<string>());
 vi.mock("../../../context/DomainFilterContext", () => ({
-  useDomainFilter: () => ({ checkedDomains: new Set<string>(), domainsEnabled: false }),
+  useDomainFilter: () => ({ checkedDomains, domainsEnabled: false }),
 }));
 vi.mock("../../../hooks/useAdminQueries", () => ({
   useTables: () => ({ tables, loading: false, refetch: refetchTables }),

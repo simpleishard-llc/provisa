@@ -258,11 +258,6 @@ class OrgRuntime:
 
     # REQ-2219: the entitlement masks computed for this runtime's requests.
     entitlement_masks: MaskCache = field(default_factory=MaskCache)
-    # REQ-1008: this runtime's catalog search index (DuckDB VSS HNSW), over its own catalog and
-    # embedded with its own model: built lazily on first search_catalog, set None on catalog
-    # reload. Any so the mcp package owns the type.
-    mcp_catalog_index: Any = None
-
     # REQ-1877: the org's kept governed plans (pgwire/governed_plan.py) and validate outcomes —
     # see provisa/compiler/compiled_query_cache.py. Scoped per org, same as
     # `contexts`/`rls_contexts`, so one org's plans never leak into another's. A plan answers only
@@ -432,6 +427,7 @@ class OrgRuntime:
     class_tables = ModelPart[dict[str, dict]]()
     refused_classes = ModelPart[dict[int, str]]()
     class_bodies = ModelPart[dict]()
+    mcp_catalog_index = ModelPart[Any]()  # REQ-1008: this model's catalog search index
     approval_hook = ModelPart[Any]()
     approval_hook_config = ModelPart[Any]()
     table_approval_hooks = ModelPart[dict[str, bool]]()

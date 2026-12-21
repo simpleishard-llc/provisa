@@ -2063,6 +2063,12 @@ async def _load_and_build(
         from provisa.core.org_settings import own_domain_policy
 
         domain_policy.configure(*own_domain_policy(state._default_runtime().settings_overrides))
+        if apply:
+            # REQ-2147 (amended 2026-12-20): every classification kind of the org has its term,
+            # once the model is seeded (a demo's was just rebuilt from its file).
+            from provisa.profiler import kind_terms
+
+            await kind_terms.seed(conn)
 
         # A stored source's password is a ${secret:NAME} reference the org's vault resolves. From
         # here on every reader of a model section (views, hot tables, the schema build) reads the
@@ -3300,6 +3306,11 @@ async def _build_org_runtime(
                         await _reload(rt)
                         # The rebuild's apply set the configuration's mode: the org's own again.
                         domain_policy.configure(*own_domain_policy(rt.settings_overrides))
+                    # REQ-2147 (amended 2026-12-20): every classification kind of the org has its
+                    # term, once the model is read (a demo's was just rebuilt from its file).
+                    from provisa.profiler import kind_terms
+
+                    await kind_terms.seed(conn)
                     from provisa.core import config_stamp
 
                     # REQ-1914: the stamp before the sources its connections are made from.
@@ -3996,9 +4007,8 @@ async def _rebuild_schemas_impl(
     # REQ-1914: the masking rules are NOT cleared here. Requests run on their own threads while
     # this build reads the control plane, and one that found the rules empty would be answered
     # unmasked; _load_masking_rules builds the new set aside and publishes it in one assignment.
-    # Invalidate this org's MCP catalog search index (REQ-1008) — its catalog is changing, so the
-    # HNSW index is stale; its next search_catalog rebuilds it from the new catalog.
-    state.mcp_catalog_index = None
+    # REQ-1008: the model this builds holds no catalog search index (GovernedModel.to_build_on):
+    # its first search_catalog builds one from its own catalog.
 
     # REQ-1685: a graphql_remote source registered since boot (an applied import, the Sources
     # page) must be known to the landing loader before its tables are queryable. REQ-1914: each
