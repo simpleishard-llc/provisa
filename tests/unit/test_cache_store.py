@@ -21,6 +21,10 @@ import pytest
 from provisa.cache.store import CachedResult, NoopCacheStore, RedisCacheStore
 
 
+#: What an entry keeps of a statement read live (``audit.provenance.read_from``).
+_READ = {"region": "eu", "replicas": [], "views": [], "in_memory": []}
+
+
 class TestRedisCacheStorePrefixedKey:
     def _make_store(self) -> RedisCacheStore:
         return RedisCacheStore(redis_url="redis://localhost:6379/0")
@@ -50,7 +54,7 @@ class TestRedisCacheStoreGet:
     @pytest.mark.asyncio
     async def test_get_no_tenant_uses_base_prefix(self):
         store = self._make_store()
-        meta = json.dumps({"cached_at": time.time(), "ttl": 60, "reads": [{}]}).encode()
+        meta = json.dumps({"cached_at": time.time(), "ttl": 60, "reads": [_READ]}).encode()
         mock_redis = MagicMock()
         mock_redis.mget = AsyncMock(return_value=[b"data", meta])
         store._redis = mock_redis
@@ -63,7 +67,7 @@ class TestRedisCacheStoreGet:
     @pytest.mark.asyncio
     async def test_get_with_tenant_uses_tenant_prefix(self):
         store = self._make_store()
-        meta = json.dumps({"cached_at": time.time(), "ttl": 60, "reads": [{}]}).encode()
+        meta = json.dumps({"cached_at": time.time(), "ttl": 60, "reads": [_READ]}).encode()
         mock_redis = MagicMock()
         mock_redis.mget = AsyncMock(return_value=[b"data", meta])
         store._redis = mock_redis
@@ -120,9 +124,8 @@ class TestRedisCacheStoreGetCommands:
     @pytest.mark.asyncio
     async def test_a_hit_is_one_command_and_returns_the_entry(self):
         store = self._store()
-        reads = [
-            {"region": "eu", "replicas": [], "views": [{"view": "v", "built_at": "2026-01-01"}]}
-        ]
+        view = {"view": "v", "built_at": "2026-01-01"}
+        reads = [{"region": "eu", "replicas": [], "views": [view], "in_memory": []}]
         await store.set("hitkey", b"rows", ttl=60, reads=reads)
         sent = self._record(store)
 
@@ -135,6 +138,16 @@ class TestRedisCacheStoreGetCommands:
             ("MGET", "provisa:cache:acme:hitkey", "provisa:cache:acme:hitkey:meta"),
             ("MGET", "provisa:cache:hitkey", "provisa:cache:hitkey:meta"),
         ]
+
+    @pytest.mark.asyncio
+    async def test_an_entry_whose_reads_do_not_say_what_was_held_in_memory_is_a_miss(self):
+        """REQ-1920: an entry written before its reads named the rows held in memory they were
+        read from could not give a record of a hit what it says."""
+        store = self._store()
+        await store.set(
+            "old", b"rows", ttl=60, reads=[{"region": "eu", "replicas": [], "views": []}]
+        )
+        assert await store.get("old", tenant_id=None) is None
 
     @pytest.mark.asyncio
     async def test_a_miss_is_one_command_and_returns_none(self):

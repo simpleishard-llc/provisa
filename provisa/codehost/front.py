@@ -66,7 +66,7 @@ import struct
 import subprocess  # nosec B404 - argv-list invocation of the image's own worker
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -367,6 +367,9 @@ class _Running:
         self.pending = 0
         self.lane: _Lane | None = None
         self.own: int | None = None
+        #: A residual's interrupt (residual.Interrupt), from when its statement is made: a cancel
+        #: stops the statement too, not only the function's rows.
+        self.interrupt: Callable[[], None] | None = None
 
 
 class _Failed(Exception):
@@ -571,14 +574,20 @@ class Worker:
         schema = _schema(residual["schema"])
         arguments = _table(base64.b64decode(residual["arguments"]))
         rows = pa.RecordBatchReader.from_batches(schema, statement.batches(ipcs()))
+        interrupt = statement.Interrupt()
+        with self._lock:
+            running.interrupt = interrupt
+            cancelled = running.cancelled
+        if cancelled:
+            interrupt()  # cancelled before the statement had its interrupt: it starts stopped
         try:
             # REQ-913: client-statement -- the statement enters the image as text in its dialect
             # (the frame's protocol); parsed once here, and residual reads the tree.
             tree = sqlglot.parse_one(residual["sql"], read=residual["dialect"])
-            answered = statement.answer(
+            answered = statement.answer_reads(
                 tree,
-                residual["table"],
-                statement.with_arguments(rows, arguments),
+                {residual["table"]: statement.with_arguments(rows, arguments)},
+                interrupt,
             )
             sent = False
             for batch in answered:
@@ -680,6 +689,10 @@ class Worker:
         with self._lock:
             running.cancelled = True
             lane, own = running.lane, running.own
+            interrupt = running.interrupt
+        # A residual's statement still computing its answer stops (REQ-1905).
+        if interrupt is not None:
+            interrupt()
         # An answer waiting for Provisa's credit is let go: it stops at once.
         running.credits.release()
         if lane is not None and own is not None:

@@ -25,10 +25,11 @@ stage applied — once, where it was decided:
 ``data_age`` is taken at the terminal, from how the rows were answered: a response-cache hit
 gives the entry's age, a read as of a time gives that time, a read of replicas gives each replica
 read and when the build it was read from completed (``replicas``), a read of a view's stored rows
-the same of the view (``views``), a live read gives nothing (current at ``logged_at``). A cached
-answer gives what it was read from as its entry kept it, for the replicas and views may have been
-built again since, and the region whose data that was (``cached_region``): the row's own region is
-the one that answered, from its cache."""
+the same of the view (``views``), a read of a table or view whose rows the process held in memory
+names it with when those rows were read (``in_memory``), a live read gives nothing (current at
+``logged_at``). A cached answer gives what it was read from as its entry kept it, for the replicas
+and views may have been built again since, and the region whose data that was (``cached_region``):
+the row's own region is the one that answered, from its cache."""
 
 from __future__ import annotations
 
@@ -184,10 +185,25 @@ def _region_of(plan: Any) -> str:
     return process_region.region() if plan.answered_in is None else plan.answered_in
 
 
+def _in_memory(key: tuple[str, str, str], read_at: Any) -> dict[str, str]:
+    """A table or view whose rows held in memory a read was answered from (REQ-1920): a table
+    named as a replica is, a view by its key as a stored view is."""
+    from provisa.compiler.view_expand import view_key
+    from provisa.core.models import DERIVED_SOURCE_ID
+
+    source, schema, table = key
+    named = (
+        {"view": view_key(schema, table)}
+        if source == DERIVED_SOURCE_ID
+        else {"source": source, "schema": schema, "table": table}
+    )
+    return {**named, "read_at": read_at.isoformat()}
+
+
 def read_from(plan: Any) -> dict[str, Any]:
-    """What ``plan``'s rows were read from: the region whose data they are, and each replica and
-    each stored view with when the build it was read from completed (UTC, ISO 8601). Its audit row
-    and its response-cache entry both record it. A replica read from its last completed copy
+    """What ``plan``'s rows were read from: the region whose data they are, each replica and each stored view with when the build it was read from completed, and each table or
+    view answered from its rows held in memory with when those were read (UTC, ISO 8601). Its audit
+    row and its response-cache entry both record it. A replica read from its last completed copy
     because its refresh failed is marked past its freshness (REQ-860, amended 2026-12-14)."""
     past = plan.replicas_past_freshness
     return {
@@ -206,11 +222,17 @@ def read_from(plan: Any) -> dict[str, Any]:
             {"view": view, "built_at": built_at.isoformat()}
             for view, built_at in sorted(plan.views_read.items())
         ],
+        # In the order a record of several statements gives them (merged_age).
+        "in_memory": sorted(
+            (_in_memory(key, at) for key, at in plan.held_read.items()),
+            key=lambda held: tuple(held.values()),
+        ),
     }
 
 
-#: The parts of a data age that list what was read, each with when its build completed.
-_BUILDS = ("replicas", "views")
+#: The parts of a data age that list what was read, each with when its build completed or, for
+#: rows held in memory, when they were read.
+_BUILDS = ("replicas", "views", "in_memory")
 
 
 def _builds(read: dict[str, Any]) -> dict[str, Any]:
