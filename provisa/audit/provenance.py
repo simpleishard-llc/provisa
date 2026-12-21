@@ -225,7 +225,11 @@ def read_from(plan: Any) -> dict[str, Any]:
             {"view": view, "built_at": built_at.isoformat()}
             for view, built_at in sorted(plan.views_read.items())
         ],
-        "in_memory": [_in_memory(key, at) for key, at in sorted(plan.held_read.items())],
+        # In the order a record of several statements gives them (merged_age).
+        "in_memory": sorted(
+            (_in_memory(key, at) for key, at in plan.held_read.items()),
+            key=lambda held: tuple(held.values()),
+        ),
     }
 
 

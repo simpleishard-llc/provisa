@@ -21,6 +21,10 @@ import pytest
 from provisa.cache.store import CachedResult, NoopCacheStore, RedisCacheStore
 
 
+#: What an entry keeps of a statement read live (``audit.provenance.read_from``).
+_READ = {"region": "eu", "sources": ["pg"], "replicas": [], "views": [], "in_memory": []}
+
+
 class TestRedisCacheStorePrefixedKey:
     def _make_store(self) -> RedisCacheStore:
         return RedisCacheStore(redis_url="redis://localhost:6379/0")
@@ -50,7 +54,7 @@ class TestRedisCacheStoreGet:
     @pytest.mark.asyncio
     async def test_get_no_tenant_uses_base_prefix(self):
         store = self._make_store()
-        meta = json.dumps({"cached_at": time.time(), "ttl": 60, "reads": [{}]}).encode()
+        meta = json.dumps({"cached_at": time.time(), "ttl": 60, "reads": [_READ]}).encode()
         mock_redis = MagicMock()
         mock_redis.mget = AsyncMock(return_value=[b"data", meta])
         store._redis = mock_redis
@@ -63,7 +67,7 @@ class TestRedisCacheStoreGet:
     @pytest.mark.asyncio
     async def test_get_with_tenant_uses_tenant_prefix(self):
         store = self._make_store()
-        meta = json.dumps({"cached_at": time.time(), "ttl": 60, "reads": [{}]}).encode()
+        meta = json.dumps({"cached_at": time.time(), "ttl": 60, "reads": [_READ]}).encode()
         mock_redis = MagicMock()
         mock_redis.mget = AsyncMock(return_value=[b"data", meta])
         store._redis = mock_redis

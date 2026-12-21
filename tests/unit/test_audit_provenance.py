@@ -346,7 +346,9 @@ def test_a_cached_answers_record_names_the_sources_its_entry_names_not_the_plans
         written.append(said)
 
     monkeypatch.setattr(pipeline, "write_audit", write)
-    pending = pipeline.PendingAudit("alice", "http", "analyst", "SELECT 1", [], 0.0, 1, {})
+    pending = pipeline.PendingAudit(
+        "alice", "http", "analyst", "SELECT 1", [], 0.0, 1, {}, language="sql"
+    )
     entry = SimpleNamespace(
         age_seconds=5,
         reads=[{**_READ, "sources": ["crm", "pg"]}, {**_READ, "sources": ["s3"]}],
