@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import asyncio
 import datetime
-import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -263,10 +262,9 @@ async def test_a_translation_made_with_a_replaced_context_answers_no_later_reque
     assert pipe.translate.call_count == 2
 
 
-# -- a date, a timestamp or a uuid is a value too (REQ-1877, amended 2026-12-14) -------------------
+# -- a date or a timestamp is a value too (REQ-1877, amended 2026-12-14) -------------------------
 
 _ID = "550e8400-e29b-41d4-a716-44665544000{}"
-_UTC = datetime.timezone.utc
 
 
 @SURFACES
@@ -285,22 +283,9 @@ _UTC = datetime.timezone.utc
             ["2024-01-01", "2024-01-02", "2024-01-03"],
             [datetime.datetime(2024, 1, 2), datetime.datetime(2024, 1, 3)],
         ),
-        (
-            "o.instant >= '{}'",
-            ["2024-01-01 10:00:00+05", "2024-01-01T01:00:00Z", "2024-01-01 02:00:00+00:00"],
-            [
-                datetime.datetime(2024, 1, 1, 1, tzinfo=_UTC),
-                datetime.datetime(2024, 1, 1, 2, tzinfo=_UTC),
-            ],
-        ),
-        (
-            "o.ref = '{}'",
-            [_ID.format(1), _ID.format(2), _ID.format(3)],
-            [uuid.UUID(_ID.format(2)), uuid.UUID(_ID.format(3))],
-        ),
     ],
 )
-async def test_a_moment_or_a_uuid_is_bound_as_its_column_s_type(pipe, send, where, values, bound):
+async def test_a_date_is_bound_as_its_column_s_type(pipe, send, where, values, bound):
     """Bound as its column's own type, never as its text."""
     for value in values:
         await send(pipe, f"MATCH (o:Orders) WHERE {where.format(value)} RETURN o.id", {})
@@ -308,6 +293,27 @@ async def test_a_moment_or_a_uuid_is_bound_as_its_column_s_type(pipe, send, wher
     params = [list(params or ()) for _sql, params in pipe.governed[1:]]
     assert params == [[value] for value in bound]
     assert all(type(p[0]) is type(value) for p, value in zip(params, bound))
+
+
+@SURFACES
+@pytest.mark.parametrize(
+    ("where", "values"),
+    [
+        (
+            "o.instant >= '{}'",
+            ["2024-01-01 10:00:00+05", "2024-01-01T01:00:00Z", "2024-01-01 02:00:00+00:00"],
+        ),
+        ("o.ref = '{}'", [_ID.format(1), _ID.format(2), _ID.format(3)]),
+    ],
+)
+async def test_an_instant_or_a_uuid_stays_in_the_text(pipe, send, where, values):
+    """Not every engine's driver binds a uuid or an aware datetime yet: each statement is
+    translated on its own text, and none binds the value it writes. One more translation, with
+    the values lifted, finds no column they decide nothing in, and keeps the shape per text."""
+    for value in values:
+        await send(pipe, f"MATCH (o:Orders) WHERE {where.format(value)} RETURN o.id", {})
+    assert pipe.translate.call_count == len(values) + 1
+    assert [list(params or ()) for _sql, params in pipe.governed] == [[] for _ in values]
 
 
 @pytest.mark.parametrize(

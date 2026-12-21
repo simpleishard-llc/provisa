@@ -18,7 +18,6 @@ from __future__ import annotations
 import dataclasses
 import datetime
 import inspect
-import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -951,12 +950,10 @@ async def test_a_value_compared_with_a_name_or_a_constant_is_its_own_statement_s
         assert await outcome(ask(orders, sql)) == own, value
 
 
-# -- a date, a timestamp or a uuid is a value too (REQ-1877, amended 2026-12-14) -------------------
+# -- a date or a timestamp is a value too (REQ-1877, amended 2026-12-14) -------------------------
 
 _DAY = datetime.date
 _AT = datetime.datetime
-_ZONE = datetime.timezone
-_HOUR = datetime.timedelta(hours=1)
 _ID = "550e8400-e29b-41d4-a716-44665544000{}"
 
 
@@ -1031,22 +1028,11 @@ def test_a_typed_literal_in_another_spelling_keeps_its_statement_per_text(sql):
             ["2024-01-01", "2024-01-02", "2024-01-03"],
             [_AT(2024, 1, 2), _AT(2024, 1, 3)],
         ),
-        (
-            "o.instant >= '{}'",
-            ["2024-01-01 10:00:00+05", "2024-01-01T01:00:00Z", "2024-01-01 06:00:00-01:30"],
-            [
-                _AT(2024, 1, 1, 1, tzinfo=_ZONE.utc),
-                _AT(2024, 1, 1, 6, tzinfo=_ZONE(-1.5 * _HOUR)),
-            ],
-        ),
-        (
-            "o.ref = '{}'",
-            [_ID.format(1), _ID.format(2), _ID.format(3).upper()],
-            [uuid.UUID(_ID.format(2)), uuid.UUID(_ID.format(3))],
-        ),
     ],
 )
-async def test_a_moment_or_a_uuid_is_bound_as_its_column_s_type(orders, ask, where, values, bound):
+async def test_a_date_or_a_timestamp_is_bound_as_its_column_s_type(
+    orders, ask, where, values, bound
+):
     """Statements that differ only in it share one plan, proven once."""
     sql = "SELECT o.id FROM sales.orders AS o WHERE " + where
     plans = [await ask(orders, sql.format(value)) for value in values]
@@ -1054,6 +1040,27 @@ async def test_a_moment_or_a_uuid_is_bound_as_its_column_s_type(orders, ask, whe
     assert not plans[0].exec_params and len({plan.sql for plan in plans[1:]}) == 1
     assert [plan.exec_params for plan in plans[1:]] == [[value] for value in bound]
     assert all(type(p.exec_params[0]) is type(value) for p, value in zip(plans[1:], bound))
+
+
+@pytest.mark.parametrize("ask", [_sql, _built])
+@pytest.mark.parametrize(
+    ("where", "values"),
+    [
+        (
+            "o.instant >= '{}'",
+            ["2024-01-01 10:00:00+05", "2024-01-01T01:00:00Z", "2024-01-01 06:00:00-01:30"],
+        ),
+        ("o.ref = '{}'", [_ID.format(1), _ID.format(2), _ID.format(3).upper()]),
+    ],
+)
+async def test_an_instant_or_a_uuid_stays_in_the_text(orders, ask, where, values):
+    """Not every engine's driver binds a uuid or an aware datetime yet: each statement is planned
+    on its own text, with its value written in it."""
+    sql = "SELECT o.id FROM sales.orders AS o WHERE " + where
+    plans = [await ask(orders, sql.format(value)) for value in values]
+    assert orders.calls["govern"] == len(values)
+    for plan, value in zip(plans, values):
+        assert not plan.exec_params and value in plan.sql, plan.sql
 
 
 @pytest.mark.parametrize("ask", [_sql, _built])
@@ -1146,8 +1153,11 @@ def test_a_moment_of_a_column_another_source_type_holds_is_not_bound():
     of = statement_shape._operand_of
     assert of(registered_type("date", None)) == statement_shape.Operand("date")
     assert of(registered_type("timestamp", "timestamp(3) without time zone")) is not None
-    assert of(registered_type("timestamptz", "timestamp with time zone")) is not None
-    assert of(registered_type("uuid", "uuid")) is not None
+    # Not every engine's driver binds an aware datetime or a uuid yet.
+    assert of(registered_type("timestamptz", "timestamp with time zone")) is None
+    assert of(registered_type("timestamptz", None)) is None
+    assert of(registered_type("uuid", "uuid")) is None
+    assert of(registered_type("uuid", None)) is None
     # Oracle's DATE holds a time; a uuid as char(36) compares as text.
     assert of(registered_type("timestamp", "date")) is None
     assert of(registered_type("uuid", "char(36)")) is None

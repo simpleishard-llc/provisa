@@ -240,7 +240,7 @@ class _ShapedTranslation(CypherTranslation):
 
     def bind(self, params: dict[str, Any]) -> list[Any]:
         """The client's values as the shape binds them, then the lifted ones as their columns'
-        own types (a date, a timestamp, a uuid): a client's temporal parameter is bound as the
+        own types (a date, a timestamp): a client's temporal parameter is bound as the
         text its placeholder is cast from, and these have no cast."""
         named = zip(_lifted_names(len(self.lifted.values)), self.lifted.values)
         values = self.shape.bind({**params, **dict(named)})

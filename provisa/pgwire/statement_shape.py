@@ -19,12 +19,14 @@ way to read the value, and every later stage binds it.
 
 A value is taken out only where it can decide nothing (:func:`operands`): the operand of a
 comparison, an IN or a BETWEEN that stands by itself in a WHERE, against a registered column of a
-type the value is written in. A date, a timestamp or a UUID is such a value too, in strict ISO or
-canonical form, a ``DATE`` or ``TIMESTAMP`` literal included (REQ-1877, amended 2026-12-14): it is
-bound as its column's own type, wherever every engine reads the text as that value
-(:meth:`Operand.bound`). Everything else stays in the text, so in the key: a LIMIT, a
-position, a cast's or a function's argument, a moment its text names (``today``, ``now``,
-``infinity``, ``epoch``), a form the session's DateStyle or TimeZone reads, a join
+type the value is written in. A date or a timestamp with no offset is such a value too, in strict
+ISO form, a ``DATE`` or ``TIMESTAMP`` literal included (REQ-1877, amended 2026-12-14): it is
+bound as its column's own type (a ``date``, a naive ``datetime``, which every driver binds),
+wherever every engine reads the text as that value (:meth:`Operand.bound`). Everything else stays
+in the text, so in the key: a LIMIT, a position, a cast's or a function's argument, a uuid and an
+instant (a timestamptz column's value, until every engine's driver binds them), a moment its text
+names (``today``, ``now``, ``infinity``, ``epoch``), a form the session's DateStyle or TimeZone
+reads, a join
 condition, the value of a relationship's constant side or of a junction's type column, a condition
 on a table that takes parameters, the length of an IN list, a condition inside an expression the
 statement writes twice or leaves unnamed (:func:`_written_twice`).
@@ -44,7 +46,6 @@ import dataclasses
 import datetime
 import logging
 import re
-import uuid
 from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -71,7 +72,7 @@ class Typed:
 
 Value = str | int | float | Decimal | Typed
 #: A value as it is bound against its column.
-Bound = str | int | float | Decimal | datetime.date | uuid.UUID
+Bound = str | int | float | Decimal | datetime.date
 Language = Literal["sql", "cypher"]
 
 #: More values than this and the statement is kept per text: each is a bound value of the driver's
@@ -282,23 +283,20 @@ def split(text: str, language: Language) -> StatementText | None:
 # -- where a value decides nothing ----------------------------------------------------------------
 
 
-#: A date, then a time to seconds with up to six digits of their fraction after a space or a 'T',
-#: then an offset: ISO 8601's forms every engine reads alike whatever its DateStyle.
+#: A date, then a time to seconds with up to six digits of their fraction after a space or a 'T':
+#: ISO 8601's forms every engine reads alike whatever its DateStyle. A time with an offset is not
+#: one of them: it stays in the text.
 _MOMENT = re.compile(
     r"(?P<year>[0-9]{4})-(?P<month>[0-9]{2})-(?P<day>[0-9]{2})"
     r"(?:[ T](?P<hour>[0-9]{2}):(?P<minute>[0-9]{2}):(?P<second>[0-9]{2})"
-    r"(?:\.(?P<fraction>[0-9]{1,6}))?"
-    r"(?P<offset>Z|[+-](?P<zone_hour>[0-9]{2})(?::(?P<zone_minute>[0-9]{2}))?)?)?"
+    r"(?:\.(?P<fraction>[0-9]{1,6}))?)?"
 )
-#: The furthest offset from UTC a zone has.
-_ZONE_HOURS = 14
-_UUID = re.compile(r"[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}")
 
 
 def _moment(text: str) -> datetime.date | None:
-    """The date (a ``date``) or the date and time (a ``datetime``, aware where it names an offset)
-    ``text`` writes in strict ISO form; None for any other text, and for a day, a time or an
-    offset no calendar or clock holds, whose refusal is the engine's to give."""
+    """The date (a ``date``) or the date and time with no offset (a naive ``datetime``) ``text``
+    writes in strict ISO form; None for any other text, one with an offset included, and for a day
+    or a time no calendar or clock holds, whose refusal is the engine's to give."""
     found = _MOMENT.fullmatch(text)
     if found is None:
         return None
@@ -306,22 +304,12 @@ def _moment(text: str) -> datetime.date | None:
     try:
         if found["hour"] is None:
             return datetime.date(*day)
-        zone = None
-        if found["offset"] == "Z":
-            zone = datetime.timezone.utc
-        elif found["offset"] is not None:
-            hours, minutes = int(found["zone_hour"]), int(found["zone_minute"] or 0)
-            if hours > _ZONE_HOURS or minutes > 59:
-                return None
-            sign = -1 if found["offset"][0] == "-" else 1
-            zone = datetime.timezone(sign * datetime.timedelta(hours=hours, minutes=minutes))
         return datetime.datetime(
             *day,
             int(found["hour"]),
             int(found["minute"]),
             int(found["second"]),
             int((found["fraction"] or "").ljust(6, "0")),
-            tzinfo=zone,
         )
     except ValueError:
         return None
@@ -331,9 +319,7 @@ def _moment(text: str) -> datetime.date | None:
 class Operand:
     """What a lifted value is compared with: the type its column is registered as."""
 
-    kind: Literal[
-        "text", "integer", "decimal", "double", "date", "timestamp", "timestamptz", "uuid"
-    ]
+    kind: Literal["text", "integer", "decimal", "double", "date", "timestamp"]
     #: An integer's range; a decimal's digits before and after its point.
     low: int = 0
     high: int = 0
@@ -343,10 +329,6 @@ class Operand:
         not hold: the statement is then kept on its text."""
         if self.kind in _MOMENTS:
             return self._moment(value)
-        if self.kind == "uuid":
-            if isinstance(value, str) and _UUID.fullmatch(value):
-                return uuid.UUID(value)
-            return None
         if isinstance(value, Typed):
             return None
         if self.kind == "text" or isinstance(value, str):
@@ -369,10 +351,7 @@ class Operand:
 
         - a date against a date column, and against a timestamp column as its midnight;
         - a timestamp with no offset against a timestamp column. PostgreSQL drops an offset given
-          to one and DuckDB does not; and a time against a date column is not read alike either;
-        - a timestamp with an offset against a timestamptz column, as its instant. One with none,
-          a date, and a ``TIMESTAMP`` literal (whose offset PostgreSQL drops) are read in the
-          session's TimeZone."""
+          to one and DuckDB does not; and a time against a date column is not read alike either."""
         if isinstance(value, Typed):
             typed, text = value.type, value.text
         elif isinstance(value, str):
@@ -385,11 +364,7 @@ class Operand:
         timed = isinstance(moment, datetime.datetime)
         if self.kind == "date":
             return None if timed or typed == "timestamp" else moment
-        if self.kind == "timestamp":
-            if not timed:
-                return datetime.datetime(moment.year, moment.month, moment.day)
-            return moment if moment.tzinfo is None else None
-        return moment if timed and moment.tzinfo is not None and typed is None else None
+        return moment if timed else datetime.datetime(moment.year, moment.month, moment.day)
 
 
 _INTEGERS = {
@@ -398,29 +373,23 @@ _INTEGERS = {
     "bigint": Operand("integer", -(2**63), 2**63 - 1),
 }
 _VARYING = frozenset({"varchar", "character varying", "text"})
-_MOMENTS = frozenset({"date", "timestamp", "timestamptz"})
-_TYPED = {
-    "date": Operand("date"),
-    "timestamp": Operand("timestamp"),
-    "timestamptz": Operand("timestamptz"),
-    "uuid": Operand("uuid"),
-}
+_MOMENTS = {"date": Operand("date"), "timestamp": Operand("timestamp")}
 _COMPARES = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
 _HOLDS = (exp.And, exp.Or, exp.Not, exp.Paren)
 
 
 def _operand_of(registered: Any) -> Operand | None:
     """The operand a column registered as ``registered`` (``result_shape.RegisteredType``) takes,
-    or None for a type a value's own form does not say (json, char(n)). A date, a timestamp or a
-    uuid is one only where the source's own type, when recorded, is that type too: a uuid held as
-    char(36) compares as text."""
+    or None for a type a value's own form does not say (json, char(n)), or one not every engine's
+    driver binds yet (a uuid, a timestamptz). A date or a timestamp is one only where the source's
+    own type, when recorded, is that type too: Oracle's DATE holds a time."""
     native = registered.native
     name = str(registered).strip().lower()
     held = name.split("(", 1)[0].strip()
-    if held in _MOMENTS or held == "uuid":
+    if held in _MOMENTS:
         from provisa.core.ir_types import to_ir
 
-        return _TYPED[held] if native is None or to_ir(native) == held else None
+        return _MOMENTS[held] if native is None or to_ir(native) == held else None
     if native is not None and native.strip().lower().split("(", 1)[0].strip() not in _VARYING:
         return None
     if held in _VARYING:

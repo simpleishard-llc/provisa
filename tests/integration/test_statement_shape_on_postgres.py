@@ -105,9 +105,9 @@ async def test_a_kept_moment_answers_as_its_text_does_on_postgres(
     ask,
     form,
 ):
-    """A date, a timestamp, an instant or a uuid bound as its column's type (REQ-1877, amended
-    2026-12-14), read through the PostgreSQL source's driver in a session not on UTC: the rows,
-    or the refusal, of each value's own text."""
+    """A date or a timestamp bound as its column's type, an instant or a uuid kept in the text
+    (REQ-1877, amended 2026-12-14), read through the PostgreSQL source's driver in a session not
+    on UTC: the rows, or the refusal, of each value's own text."""
     driver = PostgreSQLDriver()
     await driver.connect(
         min_pool=1,
