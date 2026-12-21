@@ -4951,6 +4951,11 @@ async def _rewire_lifecycle() -> None:
     # A step that fails is the pass's failure (J743): inline at boot it fails the boot build;
     # detached, it is recorded on the pass and logged with the phase (build_after_answer).
     await wire_push_listeners(state=state, log=logging.getLogger(__name__))
+    # REQ-1895: the fill tables of a source's connection no model holds any more go. After the
+    # build that put its model in force: every worker refuses that connection by then.
+    from provisa.api_source.fill_cache import drop_fills_moved_from
+
+    await drop_fills_moved_from(state)
     await _init_ingest_engines()
     # REQ-1770: a table on a poll-only adapter-fetch source (rss is the current example) only got
     # its poll job (re)registered by wire_event_loop, which register_runtime calls but this
