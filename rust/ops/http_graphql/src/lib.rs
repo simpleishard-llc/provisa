@@ -1,4 +1,7 @@
-// REQ-2404: the HTTP GraphQL adapter (docs/arch/compiled-operations.md, section 7).
+// REQ-2404: the HTTP GraphQL adapter (docs/arch/compiled-operations.md, sections 7 and 8).
+//
+// What does not depend on GraphQL or HTTP is one core (core/), which each front uses: GraphQL over
+// HTTP is the first.
 //
 // It answers a `POST /data/graphql` whose plan is kept, on the listener's thread, without the GIL:
 // the principal (ops_token), the plan (ops_plans), each root field's values (ops_bind), its
@@ -12,6 +15,8 @@
 #[cfg(unix)]
 mod answer;
 #[cfg(unix)]
+pub mod core;
+#[cfg(unix)]
 mod front;
 #[cfg(unix)]
 mod hit;
@@ -20,8 +25,6 @@ mod http;
 #[cfg(unix)]
 mod json;
 #[cfg(unix)]
-mod run;
-#[cfg(unix)]
 mod sending;
 #[cfg(unix)]
 mod written;
@@ -29,13 +32,12 @@ mod written;
 #[cfg(unix)]
 pub use answer::{Answer, Outcome};
 #[cfg(unix)]
-pub use front::{
-    Adapter, Cached, CachedTimes, Cancel, Connection, Connections, Encoder, Fault, Field, Front, HitHeaders, LogLine,
-    Org, Part, Pending, Reads, Recorder, Run, Said, Secured, Seen, Served, Started, Statements, Thrown, Tracer, Unwritten,
-    Writing,
+pub use crate::core::{
+    Cancel, Client, Connection, Connections, Encoder, Fault, Part, Pending, Recorder, Run, Said, Started, Statements,
+    Thrown, Unwritten, Writing,
 };
 #[cfg(unix)]
-pub use run::Client;
+pub use front::{Adapter, Cached, CachedTimes, Field, Front, HitHeaders, LogLine, Org, Reads, Secured, Seen, Served, Tracer};
 #[cfg(unix)]
 pub use http::{next, Ask, Next, FAILURE_HEADER};
 

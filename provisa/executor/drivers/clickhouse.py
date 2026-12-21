@@ -47,9 +47,9 @@ from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX, BlockingPool
 from provisa.transpiler.bind_style import CLICKHOUSE_CONNECT, BindStyle, BoundStatement
 from provisa.executor.drivers.arrow_result import arrow_table_rows, source_arrow_result
-from provisa.executor.drivers import clickhouse_condition_cache
+from provisa.federation import clickhouse_condition_cache
 from provisa.executor.drivers.base import DirectDriver
-from provisa.executor.drivers.clickhouse_condition_cache import ClickHouseConditionCacheForced
+from provisa.federation.clickhouse_condition_cache import ClickHouseConditionCacheForced
 from provisa.executor.drivers.clickhouse_arrow import (
     ARROW_SETTINGS,
     CHType,

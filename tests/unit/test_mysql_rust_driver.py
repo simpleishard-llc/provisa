@@ -160,10 +160,10 @@ def _full_driver() -> tuple[mysql_rust.MySQLRustDriver, _FullPool]:
 def test_a_kept_read_of_a_mysql_source_is_run_by_its_python_driver():
     """REQ-2404, REQ-2415: the MySQL family's driver runs a kept read's statement for the compiled
     adapter, as the PyMySQL driver it replaced did, and tells its line how many threads to run."""
-    from provisa.api.http_graphql import _run_by_python
+    from provisa.api.kept_reads import run_by_python
 
     driver, _pool = _full_driver()
-    assert _run_by_python(driver)
+    assert run_by_python(driver)
     assert driver.pool_max == 4
     assert driver.pool_name == "mysql:far:3306/db"
 
