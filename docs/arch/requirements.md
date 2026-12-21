@@ -29141,3 +29141,13 @@ Maintainer 2026-12-21, from the design canvas https://claude.ai/artifact/GErcmk6
 **Code:** —
 
 **Tests:** —
+
+### REQ-2432 · Chat UI {#REQ-2432}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** ui
+
+Maintainer 2026-12-21 (relates to [REQ-2430](#REQ-2430), [REQ-2115](#REQ-2115), [REQ-1804](#REQ-1804)). POLLY HINTS: A SPARKLE, NOT A TOAST. When the reader is doing by hand something Polly could do for them, the Polly button shows a brief sparkle; no toast, banner or dialog is used for this, since toasts carry real events (saves, errors). Hovering or focusing the button while the hint is live shows the hint as its tooltip in one sentence naming what Polly can do here (for example: Polly can filter and sort these results for you), and the same sentence is announced once through a polite live region, so the animation is never the only signal. Choosing the button opens Polly with that request offered as a suggestion, not sent. Triggers are specific moments, each named in one list in the UI code: the reader sets column filters or a sort by hand twice on one result; the reader starts filtering a result that is a sample or partial; the reader asks Ask in plain English for a similar question again. New triggers are added to that list only. Each hint shows at most once per session, never while Polly is open, and never when her model is not configured ([REQ-1804](#REQ-1804)). With prefers-reduced-motion the sparkle is a still dot on the button. A user setting, shown in the UI with the user's other preferences, turns all Polly hints off.
+
+**Code:** —
+
+**Tests:** —
