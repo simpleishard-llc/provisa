@@ -676,7 +676,7 @@ async def _settle_nested_columns(pool, input, columns) -> "MutationResult | None
     by its preview -- asked, Elasticsearch looked up an index of the table's name and failed 404."""
     from provisa.api.admin.introspect import SourceNotListable
     from provisa.api.admin.types import MutationResult
-    from provisa.core.ir_types import base_type
+    from provisa.core.ir_types import base_type, declared_numeric_native
     from provisa.core.native_types import natively_nested
     from provisa.core.nested_columns import NativelyNestedRefused, settle_natively_nested
     from provisa.core.repositories.table import stored_column_types
@@ -717,6 +717,11 @@ async def _settle_nested_columns(pool, input, columns) -> "MutationResult | None
             # type it registers as; given another type, the column is that type alone.
             if (c.data_type or "").lower() == (listed.data_type or "").lower():
                 c.native_type = listed.native_type
+                c.native_platform = listed.native_platform
+            elif declared := declared_numeric_native(c.data_type, listed.native_type):
+                # REQ-826: a numeric given another size than the one listed keeps the record of
+                # its source's numeric, so an engine that cannot hold it reads it exactly.
+                c.native_type = declared
                 c.native_platform = listed.native_platform
             continue
         try:
