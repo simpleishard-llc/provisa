@@ -87,8 +87,19 @@ def _top_scope(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUs
 
 
 def rule_columns(rule: exp.Expr) -> set[str]:  # pyright: ignore[reportPrivateImportUsage]
-    """The columns of its table a row rule reads: those outside any subquery of the rule."""
-    return {c.name for c in rule.find_all(exp.Column) if _top_scope(c)}
+    """The columns of its table a row rule reads: those outside any subquery of the rule, and
+    those a subquery of it qualifies by a name no relation of the rule goes by -- the row's,
+    by a name its table goes by (REQ-1676), which governance qualifies to the row
+    (``rls.qualified_filter``). A bare column inside a subquery is the subquery's here; one
+    governance judges the row's is refused by name where the build does not keep it
+    (:func:`reader_rows`)."""
+    from provisa.compiler.cte_utils import relation_named  # noqa: PLC0415
+
+    return {
+        c.name
+        for c in rule.find_all(exp.Column)
+        if _top_scope(c) or (c.table and relation_named(c) is None)
+    }
 
 
 def _projection(select: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -463,22 +474,37 @@ def stored_beside(
 # --- the read -------------------------------------------------------------------------------------
 
 
-def _reader_filter(
-    rule: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-    alias: str,
-    table_id: int,
-    held: str,
-    gov: "GovernanceContext",
-) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
-    """The reader's row ``rule`` on the input read as ``alias``, read over the stored table
-    (under ``held``)'s kept columns of it."""
-    from provisa.compiler.rls import cast_session_terms, refuse_unresolved_tables  # noqa: PLC0415
+#: The name a reader's row rule on a stored view's input reads the input's row by while it is
+#: qualified (:func:`_row_rule`): each column so named is then read of the stored row's kept
+#: input column (:func:`_reader_filter`). Statements may not name ``_provisa_*``.
+_INPUT_ROW = "_provisa_input_row"
 
-    refuse_unresolved_tables(rule)  # REQ-039: a table it names no one registered table by
-    pred = rule.copy()
-    cast_session_terms(pred, {name: dtype for name, dtype in gov.all_columns.get(table_id, [])})
+
+def _row_rule(
+    rule: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    table_id: int,
+    gov: "GovernanceContext",
+) -> tuple[exp.Expr, list[str]]:  # pyright: ignore[reportPrivateImportUsage]
+    """The reader's row ``rule`` on input ``table_id``, qualified as every row rule is where it
+    stands in a statement (``stage2._own_rule``: its relations under governance's reserved names,
+    each column of the row qualified to it), over the row read as :data:`_INPUT_ROW`; with the
+    columns of the row it reads."""
+    from provisa.compiler.stage2 import _own_rule  # noqa: PLC0415
+
+    pred = _own_rule(gov, table_id, rule, _INPUT_ROW)
+    columns = {c.name for c in pred.find_all(exp.Column) if c.table == _INPUT_ROW}
+    return pred, sorted(columns)
+
+
+def _reader_filter(
+    pred: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    alias: str,
+    held: str,
+) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """The reader's row rule ``pred`` (:func:`_row_rule`) on the input read as ``alias``, read
+    over the stored table (under ``held``)'s kept columns of it."""
     for column in list(pred.find_all(exp.Column)):
-        if _top_scope(column):
+        if column.table == _INPUT_ROW:
             column.replace(exp.column(rule_input(alias, column.name), table=held, quoted=True))
     return pred
 
@@ -549,15 +575,11 @@ def _related_filter(
     """EXISTS a row of the table ``name`` under the reader's ``rule`` whose ``input_column`` is
     the stored row's ``view_column``: the reader's rule on that input, held through its
     relationship to the view."""
-    from provisa.compiler.rls import cast_session_terms, refuse_unresolved_tables  # noqa: PLC0415
+    from provisa.compiler.stage2 import _own_rule  # noqa: PLC0415
 
-    refuse_unresolved_tables(rule)  # REQ-039: a table it names no one registered table by
     inner = f"__rule_{table_id}"
-    pred = rule.copy()
-    cast_session_terms(pred, {n: dtype for n, dtype in gov.all_columns.get(table_id, [])})
-    for column in list(pred.find_all(exp.Column)):
-        if _top_scope(column):
-            column.replace(exp.column(column.name, table=inner, quoted=True))
+    # Qualified as every row rule is where it stands in a statement, over the row read as inner.
+    pred = _own_rule(gov, table_id, rule, inner)
     joined = exp.EQ(
         this=exp.column(input_column, table=inner, quoted=True),
         expression=exp.column(view_column, table=held, quoted=True),
@@ -622,7 +644,7 @@ def reader_rows(
         rule = gov.rls_rules.get(table_id)
         if rule is None:
             continue
-        columns = sorted(rule_columns(rule))
+        pred, columns = _row_rule(rule, table_id, gov)
         missing = [c for c in columns if (alias, c) not in kept_set]
         if missing:
             raise PermissionError(
@@ -631,7 +653,7 @@ def reader_rows(
             )
         if stored is None or any(rule_input(alias, c) not in stored for c in columns):
             raise ViewAwaitsRuleRebuild(view)
-        filters.append(_reader_filter(rule, alias, table_id, held, gov))
+        filters.append(_reader_filter(pred, alias, held))
         filtered.add(table_id)
     given = command_inputs(definition, gov.table_map, commands)
     keys = view_keys(view_table_id, given, state.relationships)
