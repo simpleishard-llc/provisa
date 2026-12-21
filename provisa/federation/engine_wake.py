@@ -599,7 +599,11 @@ async def restore_shared_terminal(state: Any, shard: str, stamp: int) -> None:
         # holds now — read from the store, never from the file.
         from provisa.core.secrets_store import bound_to_request_org
 
+        from provisa.core import config_stamp
+
         async with state.model_db.acquire() as conn, bound_to_request_org():
+            # REQ-1914: the stamp before the sources the catalogs are made from.
+            made_at = (await config_stamp.read_on(conn))[config_stamp.MODEL]
             config = await store_config(raw, conn)
             # REQ-1921: a withdrawn source is attached by no engine.
             from provisa.core.repositories import source as source_repo
@@ -611,6 +615,7 @@ async def restore_shared_terminal(state: Any, shard: str, stamp: int) -> None:
                 ),
                 state.federation_engine,
                 catalog_names=default.source_catalogs,
+                made_at=made_at,
             )
         # A catalog that did not come back is not a boot-time inconvenience here: the resumed
         # coordinator now serves every shared-lane org WITHOUT it, and the next query answers a raw

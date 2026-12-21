@@ -544,12 +544,56 @@ INSTANT_OF_WALL = Feature(
 )
 
 
+#: sqlglot's nodes of to_date and to_timestamp, by PostgreSQL's name.
+_STAMPS_OF = {
+    exp.StrToDate: "to_date",
+    exp.StrToTime: "to_timestamp",
+    exp.UnixToTime: "to_timestamp",
+}
+
+
+def my_stamps_refused(node: exp.Expr, dialect: str) -> exp.Expr | None:
+    """to_date and to_timestamp on the MySQL family (MySQL, MariaDB, TiDB), refused by name: the
+    family holds no zoned instant, which to_timestamp answers; FROM_UNIXTIME answers NULL before
+    1970; STR_TO_DATE answers NULL of a template that leaves a field out (PostgreSQL's to_date('1999',
+    'YYYY') is 1999-01-01) and of a day past its month's (PostgreSQL's 22008), and MariaDB's is a
+    text."""
+    name = _STAMPS_OF.get(type(node))
+    if name is None:
+        return None
+    raise Refused(trino.no_form(name, dialect), ruling=True)
+
+
+#: to_date and to_timestamp of a text, by the template.
+TEXT_STAMPS = Feature(
+    "to_date(text, text)|to_timestamp(text, text)",
+    FAMILY,
+    "The date or the instant a text says in a template.",
+    read=Side(
+        rules=(
+            Rule(
+                None,
+                {"mysql": Rewrite(my_stamps_refused, mentions=r"\bto_(?:date|timestamp)\b")},
+            ),
+        ),
+    ),
+)
+
+
 UNIX_SECONDS = Feature(
     "to_timestamp(double precision)",
     FAMILY,
     "The instant a count of seconds after 1970-01-01 UTC is.",
     read=Side(
-        rules=(Rule(None, {"clickhouse": Rewrite(unix_seconds, mentions=r"\bto_timestamp\b")}),),
+        rules=(
+            Rule(
+                None,
+                {
+                    "clickhouse": Rewrite(unix_seconds, mentions=r"\bto_timestamp\b"),
+                    "mysql": Rewrite(my_stamps_refused, mentions=r"\bto_timestamp\b"),
+                },
+            ),
+        ),
         limitations={
             "clickhouse": (
                 Limitation(
@@ -599,6 +643,7 @@ FEATURES: tuple[Feature, ...] = (
     TRANSACTION_TIMESTAMP,
     CLOCK_TIMESTAMP,
     UNIX_SECONDS,
+    TEXT_STAMPS,
     STAMP_SCALED,
     INSTANT_OF_WALL,
     TO_CHAR,

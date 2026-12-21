@@ -235,6 +235,31 @@ def test_a_source_moved_where_nothing_answers_is_refused_by_name(engine, files, 
     assert engine.cities(moved, "crm") == ("oslo",)  # the other source answers
 
 
+def _with_ingest(state: _Told, version: int) -> _Told:
+    """``state`` with an ingest source, ``pushed``, whose table ``main.items`` lives in the control
+    plane (``provisa_admin``): no engine attaches it. Its connection is at ``version``."""
+    state.runtime_sources["pushed"] = _row("pushed", None, type="ingest")
+    state.tables.append({**state.tables[0], "source_id": "pushed"})
+    state.source_catalogs = {**state.source_catalogs, "pushed": "provisa_admin"}
+    state.source_types = {**state.source_types, "pushed": "ingest"}
+    state.runtime.raise_source_versions({"pushed": version})
+    return state
+
+
+def test_a_table_no_engine_attaches_is_not_refused_once_its_rows_are_read_again(engine, files):
+    """A walk from rows older than an ingest, profiler or checker source records its table as
+    refused, as it does any source's. The walk of the rows read again attaches nothing of it, by
+    design, and leaves no refusal: its reads go to the control plane, where it lives."""
+    old = _with_ingest(_told(changed=False, shop=files["lyon"], crm=files["oslo"]), 2)
+    assert engine.cities(old, "crm") == ("oslo",)
+    with pytest.raises(SourceNotAttached, match="'pushed' has changed"):
+        engine.cities(old, "provisa_admin")
+    read_again = _with_ingest(_told(changed=False, shop=files["lyon"], crm=files["oslo"]), 1)
+    with pytest.raises(Exception) as caught:  # the control plane is not attached in this test
+        engine.cities(read_again, "provisa_admin")
+    assert not isinstance(caught.value, SourceNotAttached), caught.value
+
+
 def test_an_environment_built_anew_reads_the_database_it_names(engine, files):
     """Its runtime was dropped and built again: the engine is the process's and stays."""
     own = {sid: f"org_default_env_qa__{sid}" for sid in _PROD}
@@ -347,3 +372,102 @@ def test_a_result_still_being_read_neither_holds_the_change_up_nor_is_cut_short(
     assert engine.cities(moved, "shop") == ("riga",)
     cities = [row[0] for row in held.rows]
     assert (len(cities), set(cities)) == (199_999, {"lyon"})
+
+
+def _turns(taken: list[str]) -> SimpleNamespace:
+    """A watch whose workers' turns record each name taken."""
+    from contextlib import contextmanager
+
+    @contextmanager
+    def one_at_a_time(name: str):
+        taken.append(name)
+        yield
+
+    return SimpleNamespace(in_force=lambda: True, one_at_a_time=one_at_a_time)
+
+
+@pytest.mark.parametrize("engine", ["clickhouse"], indirect=True)
+def test_a_dropped_source_is_dropped_in_its_catalogs_turn(engine, files):
+    """ClickHouse has no lock of its own: its workers take turns by catalog, and a drop is one."""
+    taken: list[str] = []
+    state = _told(_turns(taken), changed=False, shop=files["lyon"], crm=files["oslo"])
+    assert engine.cities(state, "shop", "crm") == ("lyon", "oslo")
+    taken.clear()
+    engine.backend.drop_source(state, "shop")
+    assert taken == ["provisa.attach/shop"]
+
+
+def _scanned(runtime, source, table: str) -> None:
+    """A view made as a pg_duckdb scan or a MotherDuck sync makes one: of ``source``, over
+    ``table``, with no foreign server of its own."""
+    from provisa.federation.duckdb_quoting import table_node
+
+    cur = runtime._con.cursor()
+    runtime._create_live_view(cur, source, table_node("public", table))
+
+
+def _scan_source(path: str) -> SimpleNamespace:
+    from provisa.core.models import SourceType
+
+    return SimpleNamespace(
+        id="shop",
+        catalog="shop",
+        schema_name="main",
+        table_name="items",
+        type=SourceType("csv"),
+        path=path,
+    )
+
+
+def _city_tables(runtime) -> None:
+    cur = runtime._con.cursor()
+    for city in ("lyon", "riga"):
+        cur.execute(f"CREATE TABLE IF NOT EXISTS public.{city} AS SELECT '{city}'::text AS city")
+
+
+def _live(runtime) -> list[tuple]:
+    cur = runtime._con.cursor()
+    cur.execute('SELECT city FROM "shop_main"."items"')
+    return cur.fetchall()
+
+
+@pytest.mark.parametrize("engine", ["postgres"], indirect=True)
+def test_a_slower_worker_leaves_the_view_another_made_of_the_new_place(engine):
+    """Two processes share the engine. The second makes the view of the source's new place
+    before the first lets go of its own, made of the place before: the new one stands."""
+    first = engine.backend._runtime
+    _city_tables(first)
+    _scanned(first, _scan_source("/data/lyon.csv"), "lyon")
+    second = engine.process()._runtime
+    _scanned(second, _scan_source("/data/riga.csv"), "riga")
+    first.release_source("shop", "shop")
+    assert _live(second) == [("riga",)]
+
+
+@pytest.mark.parametrize("engine", ["postgres"], indirect=True)
+def test_a_view_is_not_replaced_from_rows_older_than_its_source(engine):
+    """Whether the rows are the source's still is asked in the view's own turn, which the
+    statement replacing it is made in."""
+    import psycopg2
+
+    from provisa.federation.attach_connection import Attaching, MovedOn, attaching
+
+    runtime = engine.backend._runtime
+    _city_tables(runtime)
+    _scanned(runtime, _scan_source("/data/riga.csv"), "riga")
+    held_when_asked: list[int] = []
+
+    def refuse(source_id: str) -> None:
+        with psycopg2.connect(engine._dsn) as other:
+            cur = other.cursor()
+            cur.execute("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted")
+            held_when_asked.append(cur.fetchone()[0])
+        raise MovedOn(source_id)
+
+    from contextlib import nullcontext
+
+    with attaching(Attaching(refuse, lambda _name: nullcontext())):
+        with pytest.raises(MovedOn):
+            _scanned(runtime, _scan_source("/data/lyon.csv"), "lyon")
+    assert held_when_asked and held_when_asked[0] >= 1
+    assert _live(runtime) == [("riga",)]

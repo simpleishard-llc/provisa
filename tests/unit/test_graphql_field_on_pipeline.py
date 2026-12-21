@@ -33,7 +33,7 @@ from provisa.compiler.sql_types import ColumnRef, CompiledQuery
 from provisa.executor.result import QueryResult
 from provisa.transpiler.router import Route
 from tests.unit.json_encoder.rows import field_answer
-from tests.helpers import stand_in_plan
+from tests.helpers import stand_in_delivery, stand_in_plan
 
 _HINT = CacheHint(opt_in=True, ttl=30, debug_trace=False)
 
@@ -145,7 +145,7 @@ async def test_a_cache_hit_reports_its_record(pipeline):
 
 
 async def test_a_forced_delivery_answers_with_its_handle(pipeline):
-    delivery = SimpleNamespace(output_format="parquet")
+    delivery = stand_in_delivery()
     handle = {"sink": "object-store", "redirect_url": "https://x/r", "row_count": 9}
     pipeline.plans.append(_plan(route=Route.ENGINE, materialize=delivery))
     pipeline.results.append(QueryResult(rows=[], column_names=[], redirect=handle))

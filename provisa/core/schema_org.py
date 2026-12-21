@@ -2582,6 +2582,19 @@ source_watchers = Table(
     Column("checked_at", DateTime(timezone=True), nullable=False),
 )
 
+# REQ-1914: each engine catalog of this model's sources that the engine can say nothing of (a Trino
+# catalog's properties cannot be read back): the ``model`` stamp the source rows it was made from
+# are no older than, and the mark of the connection it was made of
+# (provisa/federation/attach_record.py).
+engine_attaches = Table(
+    "engine_attaches",
+    metadata,
+    Column("catalog", Text, primary_key=True),
+    Column("source_id", Text, nullable=False),
+    Column("made_at", BigInteger, nullable=False),
+    Column("mark", Text, nullable=False),
+)
+
 # REQ-1395: per-org secrets (e.g. Anthropic API key), encrypted at rest via
 # provisa.encryption.runtime.encryption_service() — same pattern as api_sources.auth.
 # Kept out of org_settings because that table's `value` column is unencrypted JSON.

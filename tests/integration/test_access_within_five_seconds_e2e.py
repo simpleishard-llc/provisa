@@ -459,9 +459,14 @@ def test_a_worker_that_cannot_reach_its_control_plane_answers_nothing(server):
                 admin.execute(f'ALTER DATABASE "{server.database}" ALLOW_CONNECTIONS true'.encode())
         load.all_answered(since=ended, within=90)
 
+    # Every read of the control plane fails at once while it is closed, so a request answered
+    # after it reopened may have confirmed its access then: what is held to the bound is a request
+    # begun past it and answered while the plane was still closed. A request takes seconds of its
+    # own here (run 50559333286: one begun 1-2 s before the reopen was answered just after it).
     for reader in load.readers[who.name]:
         answered = [a for a in reader.asked if a.refusal is None]
-        assert not [a for a in answered if began + _BOUND_S <= a.began < ended - 1], reader.protocol
+        held = [a for a in answered if began + _BOUND_S <= a.began and a.ended < ended]
+        assert not held, (reader.protocol, held)
     # An open connection is refused the statement, not ended: the one connection answers again.
     one = next(r for r in load.readers[who.name] if r.protocol == "pgwire, one connection")
     said = {a.refusal.sqlstate for a in one.refusals(began + _BOUND_S, ended - 1)}  # type: ignore[union-attr]

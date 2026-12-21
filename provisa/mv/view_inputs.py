@@ -40,6 +40,7 @@ from typing import Any
 import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import physical_tables
+from provisa.compiler.table_spellings import row_spellings  # noqa: F401  (re-exported)
 from provisa.compiler.view_expand import parsed_view
 from provisa.mv.models import TableIdentity
 
@@ -225,33 +226,6 @@ _TABLE_ARGUMENTS = frozenset({"table_ref", "result_set"})
 
 def _keys(parts: Iterable[str]) -> str:
     return ".".join(p.lower() for p in parts)
-
-
-def row_spellings(row: dict, catalog: str | None) -> list[tuple[str, ...]]:
-    """Every spelling a reference may name the registered table ``row`` by, from the row alone:
-    its name (as registered and as the model spells it), qualified by its domain, its schema, its
-    source's engine ``catalog`` (when known) and the model's own spelling of that catalog, and its
-    alias."""
-    from provisa.compiler.naming import apply_sql_name, domain_to_sql_name, source_to_catalog
-
-    out: list[tuple[str, ...]] = []
-    original = row["table_name"]
-    for name in {original, apply_sql_name(original)}:
-        out.append((name,))
-        if row.get("domain_id"):
-            out.append((domain_to_sql_name(row["domain_id"]), name))
-        out.append((row["schema_name"], name))
-        if catalog is not None:
-            out.append((catalog, row["schema_name"], name))
-        # The model's own spelling of the source's catalog, the same in every org and
-        # environment: a view written once names it so (the demo config's dim_pet reads
-        # "pet_store_sqlite"."pet_store"."pets"), while the physical catalog above is
-        # prefixed outside the default org's prod. The compiler binds a schema-qualified
-        # name whatever catalog it carries (sql_rewrite); this resolves it the same.
-        out.append((source_to_catalog(row["source_id"]), row["schema_name"], name))
-    if row.get("alias"):
-        out.append((apply_sql_name(row["alias"]),))
-    return out
 
 
 class ModelIndex:
