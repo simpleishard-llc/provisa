@@ -95,6 +95,28 @@ def key_column_unsized_result(unsized: KeyColumnUnsized) -> MutationResult:  # R
     )
 
 
+async def _approved_relationships(conn: "Connection") -> list[dict]:  # REQ-1140, REQ-2281
+    """The relationships a materialized view may join over: every stored one, and each one the
+    entities generate between the build's tables and its registered entity views (REQ-2281), which
+    the schema build serves as approved. A view joining over a generated one (a golden record view
+    joins an entity's values view to its hub) needs no stored relationship of its own: one would
+    take the generated relationship's field and the build would refuse the model."""
+    from provisa.api._entity_tables import entity_relationships
+    from provisa.api.app import state
+    from provisa.core.repositories import relationship as relationship_repo
+    from provisa.core.repositories import table as table_repo
+    from provisa.entities.served import served_ids
+
+    stored = await relationship_repo.list_all(conn)
+    if not served_ids(state.tables):
+        # Every generated relationship joins a registered entity view; with none there is none.
+        return stored
+    generated, _entities, _declared, _declarations = await entity_relationships(
+        conn, stored, await table_repo.naming_rules(conn), state.tables
+    )
+    return [*stored, *generated]
+
+
 async def _apply_mv_relationship_gate(
     info: StrawberryInfo, input: TableInput, *, approved: bool = False
 ) -> MutationResult | None:  # REQ-1140, REQ-1327
@@ -124,7 +146,7 @@ async def _apply_mv_relationship_gate(
 
     pool = await _get_pool()
     async with pool.acquire() as conn:
-        relationships = await relationship_repo.list_all(conn)
+        relationships = await _approved_relationships(conn)
 
         async def _resolve(name: str) -> int | None:
             tbl = await table_repo.find_by_table_name(conn, name)
