@@ -17,6 +17,7 @@ test_cdc_landing_debounce.py)."""
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -52,6 +53,19 @@ def _kafka_table(table_name: str = "orders", with_pk: bool = True) -> dict:
             },
         ],
     }
+
+
+@pytest.fixture(autouse=True)
+def source_versions():
+    """The version of each source's connection the wiring reads beside its rows (REQ-1914): none
+    moved unless a test says so."""
+    versions: dict[str, int] = {}
+    # Every served source has a version; one no write has touched is at 0 (``read_on``).
+    with patch(
+        "provisa.core.source_version.read_on",
+        AsyncMock(side_effect=lambda _conn: defaultdict(int, versions)),
+    ):
+        yield versions
 
 
 def _key(node: str) -> tuple:
@@ -232,6 +246,53 @@ async def test_a_listener_whose_table_is_withdrawn_is_stopped_on_the_next_wire()
     assert not refunds.done() and _key("kafka_src/s.refunds") in state.push_listener_disconnects
     await shutdown_push_listeners(state)
     assert refunds.done()
+
+
+@pytest.mark.asyncio
+async def test_a_listener_whose_source_moved_is_started_again_on_the_new_place(source_versions):
+    """REQ-1895: a source pointed elsewhere has its running listener stopped on the next wire, and
+    one started on the new place, without a restart; a source that did not move keeps its own."""
+    import asyncio
+
+    state = _FakeState()
+    before = Source(id="kafka_src", type=SourceType.kafka, host="broker:9092")
+    after = Source(id="kafka_src", type=SourceType.kafka, host="other-broker:9092")
+    dialled: list[str] = []
+
+    def _provider(_kind, config):
+        dialled.append(config["bootstrap_servers"])
+        return MagicMock()
+
+    async def _runs_until_stopped(**kwargs):
+        await asyncio.sleep(3600)
+
+    with (
+        patch(
+            "provisa.api.admin.db_queries.fetch_tables", AsyncMock(return_value=[_kafka_table()])
+        ),
+        patch(
+            "provisa.federation.registry_view.registered_sources",
+            AsyncMock(side_effect=[[before], [before], [after]]),
+        ),
+        patch("provisa.subscriptions.registry.get_provider", _provider),
+        patch("provisa.events.push_wiring._run_listener", _runs_until_stopped),
+    ):
+        source_versions["kafka_src"] = 3
+        first = await wire_push_listeners(state=state, log=logging.getLogger("test"))
+        old = state.push_listener_handles[_key("kafka_src/s.orders")]
+        old_stop = state.push_listener_disconnects[_key("kafka_src/s.orders")]
+        unmoved = await wire_push_listeners(state=state, log=logging.getLogger("test"))
+        assert unmoved == [] and not old.done()
+
+        source_versions["kafka_src"] = 9  # the source is pointed elsewhere
+        moved = await wire_push_listeners(state=state, log=logging.getLogger("test"))
+
+    assert len(first) == 1 and len(moved) == 1
+    assert old_stop.is_set() and old.done() and old not in state.push_listener_tasks
+    new = state.push_listener_handles[_key("kafka_src/s.orders")]
+    assert new is moved[0] and not new.done()
+    assert dialled == ["broker:9092", "other-broker:9092"]
+    await shutdown_push_listeners(state)
 
 
 def _captured_table(signal: str | None) -> dict:

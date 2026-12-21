@@ -101,7 +101,10 @@ def _wired(monkeypatch, *, table_signal, source_signal):
 
     monkeypatch.setattr(push_wiring, "spawn_long_lived", _spawn)
     state = SimpleNamespace(
-        push_listener_disconnects={}, push_listener_tasks=[], push_listener_handles={}
+        push_listener_disconnects={},
+        push_listener_tasks=[],
+        push_listener_handles={},
+        push_listener_sources={},
     )
     src = SimpleNamespace(id="shop", database="shop", change_signal=source_signal)
     tbl = {
@@ -112,8 +115,8 @@ def _wired(monkeypatch, *, table_signal, source_signal):
         "change_signal": table_signal,
     }
     log = SimpleNamespace(info=lambda *a, **k: None)
-    first = push_wiring._start_change_stream(state, src, tbl, log=log)
-    again = push_wiring._start_change_stream(state, src, tbl, log=log)
+    first = push_wiring._start_change_stream(state, src, tbl, version=0, log=log)
+    again = push_wiring._start_change_stream(state, src, tbl, version=0, log=log)
     return started, first, again
 
 
