@@ -133,3 +133,61 @@ def test_an_unreachable_source_is_pymysqls_2003():
         asyncio.run(driver.connect("127.0.0.1", port, "db", "u", "p", 1, 1))
     assert refused.value.args[0] == 2003
     assert refused.value.args[1].startswith("Can't connect to MySQL server on '127.0.0.1' (")
+
+
+class _FullPool:
+    """A Rust pool every connection of which is lent: each lend waits for nothing and fails as the
+    Rust pool does once its wait has passed, naming the wait it was given."""
+
+    name = "mysql:far:3306/db"
+
+    def __init__(self) -> None:
+        self.waits: list[float] = []
+
+    def lend(self, wait_s: float) -> Any:  # noqa: ANN401
+        self.waits.append(wait_s)
+        message = f"{self.name}: no connection returned within {wait_s:.1f}s (all 4 checked out)"
+        raise _mysql_error("pool_timeout", 0, message, None)
+
+
+def _full_driver() -> tuple[mysql_rust.MySQLRustDriver, _FullPool]:
+    driver = mysql_rust.MySQLRustDriver()
+    pool = _FullPool()
+    driver._pool, driver._most = pool, 4
+    return driver, pool
+
+
+def test_a_kept_read_of_a_mysql_source_is_run_by_its_python_driver():
+    """REQ-2404, REQ-2415: the MySQL family's driver runs a kept read's statement for the compiled
+    adapter, as the PyMySQL driver it replaced did, and tells its line how many threads to run."""
+    from provisa.api.http_graphql import _run_by_python
+
+    driver, _pool = _full_driver()
+    assert _run_by_python(driver)
+    assert driver.pool_max == 4
+
+
+def test_a_borrower_whose_wait_began_in_a_line_waits_only_for_what_is_left_of_it():
+    """REQ-2404: a kept read taken from its source's line after part of its wait passed there waits
+    in the pool only for what is left of it, and is told the whole wait, as BlockingPool's
+    borrower is (tests/unit/test_shared_sync_pools.py)."""
+    from provisa.core import sync_pool
+
+    driver, pool = _full_driver()
+    with sync_pool.line_waited(left_s=0.2, whole_s=10.0):
+        with pytest.raises(PoolTimeout) as raised:
+            driver._lend()
+    assert pool.waits == [0.2]
+    assert str(raised.value) == str(driver.no_connection(10.0))
+    assert (
+        str(raised.value)
+        == "mysql:far:3306/db: no connection returned within 10.0s (all 4 checked out)"
+    )
+
+
+def test_a_borrower_outside_a_line_waits_the_pools_whole_wait():
+    driver, pool = _full_driver()
+    with pytest.raises(PoolTimeout) as raised:
+        driver._lend()
+    assert pool.waits == [driver._ACQUIRE_TIMEOUT]
+    assert str(raised.value) == str(driver.no_connection(driver._ACQUIRE_TIMEOUT))

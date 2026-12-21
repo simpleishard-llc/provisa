@@ -35,7 +35,7 @@ import pymysql
 import pymysql.converters
 import pymysql.err
 
-from provisa.core import request_deadline
+from provisa.core import request_deadline, sync_pool
 from provisa.core.sync_pool import SOURCE_POOL_MAX, PoolTimeout
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream, GeneratedColumn
 from provisa.executor.drivers.mysql import (
@@ -179,6 +179,7 @@ class MySQLRustDriver(DirectDriver):  # REQ-2415
 
     def __init__(self, require_ssl: bool = False) -> None:
         self._pool: Any = None
+        self._most = 0  # the pool's maxsize, set as it opens
         # SingleStore Cloud refuses a connection without TLS (singlestore_rust_driver); the other
         # types connect without it, as their PyMySQL driver does.
         self._require_ssl = require_ssl
@@ -209,19 +210,34 @@ class MySQLRustDriver(DirectDriver):  # REQ-2415
                 most=max_pool,
                 connect_timeout_s=CONNECT_TIMEOUT_S,
             )
+        self._most = max_pool
 
     def _require_pool(self) -> Any:  # noqa: ANN401 — a mysqlexec.Pool
         if self._pool is None:
             raise RuntimeError("MySQLRustDriver is not connected")
         return self._pool
 
+    @property
+    def pool_max(self) -> int:
+        """The most connections the source's pool opens in this worker (REQ-2404: the threads
+        that run its kept reads' statements)."""
+        self._require_pool()
+        return self._most
+
+    def no_connection(self, wait_s: float) -> PoolTimeout:
+        """What the source's pool tells a borrower that waited ``wait_s`` for a connection none
+        returned (REQ-2404: a kept read that waited as long to be run), as BlockingPool does."""
+        return sync_pool.no_connection(self._require_pool().name, wait_s, self._most)
+
     def _lend(self) -> Any:  # noqa: ANN401 — a mysqlexec.Lent
-        wait_s = self._ACQUIRE_TIMEOUT
-        budget = request_deadline.remaining()
-        if budget is not None:
-            wait_s = max(min(wait_s, budget), 0.0)
-        with _translated():
-            return self._require_pool().lend(wait_s)
+        """A connection, waited for as BlockingPool's borrower waits (``sync_pool.waits``): a
+        borrower told none was returned is told the wait it was owed, as BlockingPool's is."""
+        wait_s, named_s = sync_pool.waits(self._ACQUIRE_TIMEOUT)
+        try:
+            with _translated():
+                return self._require_pool().lend(max(wait_s, 0.0))
+        except PoolTimeout:
+            raise self.no_connection(named_s) from None
 
     @contextlib.contextmanager
     def _borrow(self) -> Iterator[Any]:

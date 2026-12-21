@@ -1307,12 +1307,14 @@ def _run_by_python(driver: Any) -> bool:
     """Whether a kept read of ``driver``'s source has its statement run by the driver itself, for
     the adapter. REQ-2404 (amended 2026-12-14): a direct source that is not PostgreSQL, where its
     driver's call leaves room under the budget of a request; measured for MySQL, Oracle and SQL
-    Server, the drivers named here. Any other is Python's, request and all."""
+    Server, the drivers named here. Any other is Python's, request and all. The MySQL family's is
+    the Rust driver (REQ-2415), whose statements Python calls as it called PyMySQL's."""
     from provisa.executor.drivers.mysql import MySQLDriver
+    from provisa.executor.drivers.mysql_rust import MySQLRustDriver
     from provisa.executor.drivers.oracle import OracleDriver
     from provisa.executor.drivers.sqlserver import SQLServerDriver
 
-    return type(driver) in (MySQLDriver, OracleDriver, SQLServerDriver)
+    return type(driver) in (MySQLDriver, MySQLRustDriver, OracleDriver, SQLServerDriver)
 
 
 @dataclass(frozen=True)
