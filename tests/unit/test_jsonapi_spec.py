@@ -43,6 +43,7 @@ def _make_state(role_id: str = "admin") -> SimpleNamespace:
         "pets": {
             "schema_name": "public",
             "table_name": "Pets",
+            "path_name": "Pets",
             "domain_id": "store",
             "table_description": "Pet records",
             "domain_description": "Pet store domain",
@@ -209,6 +210,7 @@ class TestDomainFilter:
             "pets": {
                 "schema_name": "public",
                 "table_name": "Pets",
+                "path_name": "Pets",
                 "domain_id": "store",
                 "table_description": None,
                 "domain_description": None,
@@ -216,6 +218,7 @@ class TestDomainFilter:
             "orders": {
                 "schema_name": "public",
                 "table_name": "Orders",
+                "path_name": "Orders",
                 "domain_id": "sales",
                 "table_description": None,
                 "domain_description": None,

@@ -270,6 +270,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "object_versions",
         # REQ-1914: the workers reading this environment's model.
         "source_watchers",
+        # REQ-1914: what this environment's engine catalogs were made of.
+        "engine_attaches",
         # The layout this environment's schema was given: its own DDL's, which no copy changes.
         "schema_layout",
         # REQ-1939: an environment's synthetic datasets belong to it alone -- they replace its

@@ -192,6 +192,7 @@ def client(monkeypatch):
             gql: {
                 "domain_id": "shelter",
                 "table_name": meta.table_name,
+                "path_name": meta.path_name,
                 "write_ops": [],
                 "write_returns_rows": False,
                 "write_refused_forms": [],

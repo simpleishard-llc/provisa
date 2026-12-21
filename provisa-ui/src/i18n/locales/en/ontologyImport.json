@@ -77,6 +77,7 @@
     "definition": "Definition",
     "save": "Save",
     "addAlignment": "Add alignment",
+    "alignment": "Alignment",
     "addAlignmentTitle": "Align {{name}}",
     "withTerm": "With a glossary term",
     "withItem": "With another item",

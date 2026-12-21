@@ -69,7 +69,7 @@ def _update_patches(p, rebuild: AsyncMock, monkeypatch):
         p,
         patch("provisa.api.admin.capabilities.require_capability", return_value=None),
         patch("provisa.core.secrets_store.bound_to_request_org", _no_vault),
-        patch("provisa.api.admin.schema_mutation._register_source_on_engine", MagicMock()),
+        patch("provisa.api.admin.schema_mutation._register_source_on_engine", return_value=None),
         patch("provisa.api.admin.schema_mutation._rebuild_schemas", rebuild),
     ):
         yield

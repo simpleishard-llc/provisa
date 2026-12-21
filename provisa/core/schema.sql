@@ -295,6 +295,7 @@ CREATE TABLE IF NOT EXISTS registered_tables (
     modeling_history TEXT,  -- REQ-1320: originating entity history mode ('scd2' | 'snapshot' | NULL)
     view_metrics JSONB,     -- REQ-1318: declarative metric-view spec {metrics, dimensions, filters}; view_sql holds the generated SELECT
     golden_record JSONB,    -- REQ-2281: {entity, made_by, made_at} of a view adopting an entity's golden records
+    granted_roles JSONB,    -- REQ-2281: the roles an entity view was granted at its last sync; NULL for every other table
     -- REQ-1919: the rest of a table's settings, held here so the store alone owns the model.
     approval_hook BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-204/247
     hot           BOOLEAN,  -- NULL = auto-detect
@@ -479,6 +480,7 @@ DO $$ BEGIN
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS modeling_history TEXT;  -- REQ-1320
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS view_metrics JSONB;  -- REQ-1318
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS golden_record JSONB;  -- REQ-2281
+    ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS granted_roles JSONB;  -- REQ-2281
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS enable_aggregates BOOLEAN NOT NULL DEFAULT TRUE;  -- REQ-2400
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS enable_group_by BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS live JSONB;
@@ -2911,6 +2913,17 @@ CREATE TABLE IF NOT EXISTS source_watchers (
     checked_at TIMESTAMPTZ NOT NULL
 );
 
+-- REQ-1914: each engine catalog of this model's sources that the engine can say nothing of (a
+-- Trino catalog's properties cannot be read back): the 'model' stamp the source rows it was made
+-- from are no older than, and the mark of the connection it was made of
+-- (provisa/federation/attach_record.py).
+CREATE TABLE IF NOT EXISTS engine_attaches (
+    catalog   TEXT PRIMARY KEY,
+    source_id TEXT NOT NULL,
+    made_at   BIGINT NOT NULL,
+    mark      TEXT NOT NULL
+);
+
 -- REQ-1395: per-org secrets (e.g. the org's Anthropic API key), encrypted at rest via
 -- provisa.encryption.runtime.encryption_service() — same pattern as api_sources.auth.
 -- Never echoed back in reads; write-only from the admin API.
@@ -3518,6 +3531,11 @@ CREATE TABLE IF NOT EXISTS reference_collections (
     sign_in          JSONB,
     tenant_id        UUID
 );
+-- REQ-2389: these came after the table first landed; a control plane made before has none.
+ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS depth INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS follow_schemes JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS follow_hosts JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS sign_in JSONB;
 
 CREATE TABLE IF NOT EXISTS reference_documents (
     id              SERIAL PRIMARY KEY,
@@ -3546,6 +3564,9 @@ CREATE TABLE IF NOT EXISTS reference_documents (
     collection_id   INTEGER REFERENCES reference_collections(id) ON DELETE CASCADE,
     member_path     TEXT,
     member_stamp    TEXT,
+    structure       TEXT,
+    reading_profile JSONB,
+    reading_lines   BYTEA,
     tenant_id       UUID,
     CONSTRAINT reference_documents_collection_id_member_path_key UNIQUE (collection_id, member_path)
 );
@@ -3566,6 +3587,11 @@ ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS collection_id INTEGER
     REFERENCES reference_collections(id) ON DELETE CASCADE;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS member_path TEXT;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS member_stamp TEXT;
+-- REQ-2389 (amended 2026-12-19): how a PDF's sections were found, its reading profile (the org's
+-- model's or a steward's), and the lines of a PDF the rules found no structure in.
+ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS structure TEXT;
+ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS reading_profile JSONB;
+ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS reading_lines BYTEA;
 ALTER TABLE reference_documents DROP CONSTRAINT IF EXISTS reference_documents_kind_check;
 ALTER TABLE reference_documents ADD CONSTRAINT reference_documents_kind_check
     CHECK (source_kind IN ('file', 'url', 'folder', 'github'));

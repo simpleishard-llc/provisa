@@ -150,7 +150,7 @@
         "minted_pgwire": "PostgreSQL wire for minted tokens",
         "minted_flight": "Arrow Flight for minted tokens"
       },
-      "addRow": "Add row",
+      "addRow": "Row",
       "removeRow": "Remove row"
     },
     "transportHelp": {

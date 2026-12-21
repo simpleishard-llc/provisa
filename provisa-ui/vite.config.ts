@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { defineConfig } from "vite";
+import { defineConfig, searchForWorkspaceRoot } from "vite";
 import type { Plugin } from "vite";
 import { Agent as HttpAgent, request as httpRequest } from "http";
 import react from "@vitejs/plugin-react";
@@ -394,6 +394,14 @@ export default defineConfig((config) => ({
     // to 127.0.0.1 with Chromium's host-resolver-rules; Vite rejects a Host it was not told to
     // serve, so both zones are named here. `.test` is reserved (RFC 6761) and resolves nowhere.
     allowedHosts: [".provisa.test", ".example.test"],
+    fs: {
+      // REQ-1795: the emoji picker imports the reply emoji table from Polly's package, outside this
+      // project; naming it keeps the default (the workspace root) and lets the dev server serve it.
+      allow: [
+        searchForWorkspaceRoot(process.cwd()),
+        path.resolve(__dirname, "../provisa/api/mcp/reply_emoji.json"),
+      ],
+    },
     watch: {
       // macOS creates binary ._* AppleDouble files on exFAT volumes — exclude from watching
       ignored: ["**/._*"],

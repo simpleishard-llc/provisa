@@ -241,7 +241,9 @@ def reversible(orders, monkeypatch):
     async def _acquire():
         yield object()
 
-    orders.state.tenant_db = SimpleNamespace(acquire=_acquire)
+    orders.state.tenant_db = SimpleNamespace(
+        acquire=_acquire, capabilities=SimpleNamespace(dialect="postgresql")
+    )
     monkeypatch.setattr(env_changes, "keep", _keep)
     monkeypatch.setattr(app, "_rebuild_schemas", _rebuilt)
     monkeypatch.setattr(environments, "org_schema", lambda _org, _env: "org_env")

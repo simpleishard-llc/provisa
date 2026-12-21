@@ -62,6 +62,9 @@ interface DomainFilterContextValue {
 // REQ-2277 (amended 2026-12-18): a system domain (isInternalDomain) is never checked by default --
 // not on a first visit, not when first seen, not when the stored selection is restored. It is
 // checked only while it is one the user selected (`chosenSystem`).
+// REQ-2281 (amended 2026-12-20, ENTITIES IS A DOMAIN YOU CAN VIEW, superseding REQ-2277's
+// ENTITIES IS NEVER A SELECTION): entities is one of those system domains, checked only while the
+// user selected it.
 export function mergeCheckedDomains(
   available: string[],
   savedChecked: string[] | null,
@@ -81,11 +84,12 @@ export function mergeCheckedDomains(
 // are saved as restored: saving only the known set made a new domain "known but not checked" on the
 // next load, so it read as unchecked by the user and its tables vanished from every list.
 export function restoreCheckedDomains(available: string[], keys: DomainSelectionKeys): Set<string> {
+  const chosenSystem = getStoredJson<string[]>(keys.chosenSystem) ?? [];
   const merged = mergeCheckedDomains(
     available,
     getStoredJson(keys.checked),
     getStoredJson(keys.known),
-    getStoredJson<string[]>(keys.chosenSystem) ?? [],
+    chosenSystem,
   );
   setStored(keys.known, JSON.stringify(available));
   setStored(keys.checked, JSON.stringify([...merged]));

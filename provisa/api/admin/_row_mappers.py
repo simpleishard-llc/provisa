@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from provisa.api.admin.types import (
     DomainType,
@@ -162,8 +162,15 @@ def _source_from_row(row, *, connection: bool) -> SourceType:
         is_system=bool(row.get("is_system", False)),
         cdc=_cdc_from_row(row) if connection else None,
         indexes_unread=source_indexes.unread(state, row["id"]) if connection else None,  # REQ-2404
+        engine_unattached=_unattached(state, row["id"]),  # REQ-1914
         setup_outcomes=setup_outcomes_type(row["setup_outcomes"]),  # REQ-2262
     )
+
+
+def _unattached(state: Any, source_id: str) -> str | None:  # REQ-1914
+    """Why the engine could not attach ``source_id`` at its last save or change; None where it did
+    (``model_reload.record_unattached``)."""
+    return state._active_runtime().attach_failures.get(source_id)
 
 
 def setup_outcomes_type(stored: dict) -> SourceSetupOutcomesType:  # REQ-2262

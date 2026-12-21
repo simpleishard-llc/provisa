@@ -82,6 +82,7 @@
     "definition": "הגדרה",
     "save": "שמירה",
     "addAlignment": "הוספת התאמה",
+    "alignment": "התאמה",
     "addAlignmentTitle": "התאמת {{name}}",
     "withTerm": "עם מונח במילון",
     "withItem": "עם פריט אחר",

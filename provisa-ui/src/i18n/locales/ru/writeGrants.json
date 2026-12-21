@@ -27,7 +27,7 @@
     "presetLiteral": "{{column}} = {{value}}",
     "addPreset": "Задать столбец",
     "removePreset": "Удалить этот столбец",
-    "addGrant": "Добавить запись",
+    "addGrant": "Запись",
     "removeGrant": "Удалить эту запись",
     "save": "Сохранить записи",
     "saved": "Записи сохранены.",

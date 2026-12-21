@@ -227,7 +227,7 @@ class _FillConn:
 def _verify_api_fills_delegate(shared_data):
     """``fill_cache.stale_hashes`` reads each argument set's fetch time and leaves the TTL
     decision to the shared evaluate()."""
-    table = fill_cache.FillTable(CacheLocation("c", "sch", "relational"), "tbl", ())
+    table = fill_cache.FillTable(CacheLocation("c", "sch", "relational"), "tbl", (), "src", 0)
     fill_cache._mem_fresh.clear()
     fresh = _FillConn(shared_data["pg_cached_at_fresh"])
     assert fill_cache.stale_hashes(fresh, table, ["phash"], ttl=300) == [], (

@@ -150,6 +150,8 @@ Provisa's route for each query comes from `POST /data/explain`. The run checks i
 
 `routing_bench.py tables` also reads the `.json.xz` a results page keeps. The results are in `results/routing-2026-12-18.md` (all three groups) and `results/routing-direct-2026-12-19.md` (the single-source group with kept-plan serving on pgwire).
 
+`load_sweep.py` asks how much load the direct path's added time holds to. It sends a point lookup to the source and to Provisa at fixed arrival rates a Provisa core, Provisa pinned to a known core count with one uvicorn worker a CPU, and reports the highest rate a core at which Provisa adds under 1 ms at the p50 and under 2 ms at the p95. The results are in `results/direct-load-sweep-2026-12-19.md`.
+
 ## Sanity and chaos
 
 `bench_sanity.py` flags cells that moved 2x or more against the last run on the same VM, and relationships that went the wrong way within a run. `harness_trial.py` writes its report as `<engine>-sanity.json`. A flag needs an explanation and fails nothing by itself.

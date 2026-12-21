@@ -28,7 +28,7 @@
     "removeLabel": "Remover rótulo {{label}}",
     "addLabel": "Adicionar rótulo",
     "columns": "Colunas",
-    "addColumn": "Adicionar",
+    "addColumn": "Coluna",
     "columnName": "Nome",
     "columnType": "Tipo",
     "columnNamePlaceholder": "column_name",

@@ -27,9 +27,9 @@ from sqlalchemy import insert, update
 from sqlglot import exp
 
 from provisa.core.schema_org import registered_tables, relationships, table_columns
-from provisa.entities import groundings, store
+from provisa.entities import groundings, store, views
 from provisa.entities.attribute_checks import checked
-from provisa.entities.schedule import entities_fed_by
+from provisa.mv.view_inputs import table_refs
 from tests.unit.test_entity_attributes_from_term import _conn, _ref, _table, _term
 
 PETS = (
@@ -155,13 +155,21 @@ async def test_a_lookups_columns_are_attributes_named_by_table_and_column(contro
         await store.update_entity(
             conn, "pet", attribute_survivorship={"statuses.label": "most_recent"}
         )
+        plan = await _plan(conn)
     assert {s["key_space"] for s in held} == {"statuses.label", "statuses.changed_at"}
     assert {(s["table_id"], s["column_name"], s["role"]) for s in held} == {
         (ids["pets"], "status_code", "attribute")
     }
     # The lookup table is no source of the entity, so nothing of it names or identifies a row.
     assert ids["statuses"] not in {s["table_id"] for s in found}
-    assert entities_fed_by(found, ("pg", "src", "statuses")) == {"pet"}
+    # Yet a change to it refreshes the entity: the link view reading pets reads the lookup table
+    # too, so the materialized views' event graph reaches the entity from it.
+    reads = {
+        tuple(ref[-2:])
+        for domain_id in plan.domains
+        for ref in table_refs(views.link_definition(domain_id, [plan], []).sql(dialect="postgres"))
+    }
+    assert ("src", "statuses") in reads
 
 
 @pytest.mark.asyncio

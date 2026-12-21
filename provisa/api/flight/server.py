@@ -2069,7 +2069,7 @@ class ProvisaFlightServer(
         from provisa.gql.translator import (
             CypherCrossSourceError,
             CypherTranslateError,
-            cypher_to_sql,
+            translate_cypher,
         )
         from provisa.pgwire._pipeline import _govern_and_route_compiled, require_governed_plan
 
@@ -2131,7 +2131,9 @@ class ProvisaFlightServer(
                 raise _flight_error(f"Cypher param error: {exc}", exc) from exc
 
             try:
-                sql_ast, ordered_params, graph_vars = cypher_to_sql(ast, label_map, params)
+                sql_ast, ordered_params, graph_vars, left_out = translate_cypher(
+                    ast, label_map, params
+                )
             except UnservedHopRefused as exc:
                 self._run_on_loop(record_unserved_hop(exc, query_text, role_id, self._state))
                 raise _flight_error(str(exc), exc) from exc
@@ -2148,6 +2150,7 @@ class ProvisaFlightServer(
                 ordered_params=tuple(ordered_params),
                 param_names=tuple(param_names),
                 graph_vars=graph_vars,
+                left_out=left_out,  # REQ-2426
             )
             return made, True
 

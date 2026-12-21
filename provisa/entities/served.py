@@ -385,6 +385,59 @@ def values_relationship_row(
     ).as_row(target_table_name=entity_name, via_table_name=None, naming_rules=naming_rules)
 
 
+def source_field_names(
+    forward: Iterable[tuple[str, Mapping[str, Any]]], naming_rules: list[dict]
+) -> list[str]:
+    """The fields one hub reaches its source tables under (REQ-2281, amended 2026-12-20: THE HUB
+    REACHES ITS SOURCES), one per ``(domain_id, table)`` pair, ``table`` the source table's row
+    as the build holds it: each named for its table as a registered one-to-many relationship to
+    it is (its GraphQL field, plural, in the convention in force:
+    ``relationship.store_effective_names``). Two source tables of one name in different
+    domains would take one field of the hub, so each of those is named for its domain and table
+    (``crm_customers``)."""
+    from provisa.compiler.naming import active_gql_convention
+    from provisa.compiler.schema_gen import table_convention
+    from provisa.core.relationship_names import derive_graphql_alias, target_field_name
+
+    convention = active_gql_convention()
+
+    def field(table_field: str) -> str:
+        named = derive_graphql_alias(table_field, "one-to-many", convention)
+        # A one-to-many relationship reaching a table is always named (derive_graphql_alias
+        # returns None only for one reaching no table).
+        assert named is not None, table_field
+        return named
+
+    pairs = list(forward)
+    table_fields = [
+        target_field_name(
+            t["table_name"],
+            t.get("alias"),
+            naming_rules,
+            table_convention(t),
+            schema_name=t["schema_name"],
+        )
+        for _, t in pairs
+    ]
+    plain = [field(f) for f in table_fields]
+    return [
+        field(f"{domain_to_sql_name(domain_id).lower()}_{table_field}")
+        if plain.count(name) > 1
+        else name
+        for (domain_id, _), table_field, name in zip(pairs, table_fields, plain, strict=True)
+    ]
+
+
+def source_relationship_type(table_name: str) -> str:
+    """The Cypher type a hub reaches its source table ``table_name`` under (REQ-2281, amended
+    2026-12-20): a one-to-many relationship's derived type, ``HAS_`` and the table's name singular
+    (``customers`` is ``HAS_CUSTOMER``), apart from the ``IS_<ENTITY>`` type its rows reach the hub
+    under, so neither walk returns the other's edges."""
+    from provisa.core.relationship_names import derive_cypher_alias
+
+    return derive_cypher_alias(table_name, "one-to-many")
+
+
 def relationships(
     entities: Iterable[dict],
     sources: Iterable[dict],
@@ -392,14 +445,16 @@ def relationships(
     registered: Iterable[dict],
     naming_rules: list[dict],
     ids: Mapping[tuple[str, str], int],
+    tables: Mapping[int, Mapping[str, Any]],
 ) -> list[dict]:
     """The relationship rows a schema build adds: one from each registered values table to its
     hub on ``hub_key``, and one from each table with a name, identifier or authoritative key
     grounding (:data:`RELATED_ROLES`) to its registered hub through its domain's registered link
-    table. ``sources`` are the ``groundings.entity_sources`` rows; ``registered`` the build's
-    registered relationships, which suppress a generated one on the same columns; ``ids`` the
-    registered views' ids (:func:`served_ids`)."""
-    from provisa.entities.relationships import generated_relationships
+    table, with its reverse from the hub to the table (amended 2026-12-20). ``sources`` are the
+    ``groundings.entity_sources`` rows; ``registered`` the build's registered relationships, which
+    suppress a generated one on the same columns; ``ids`` the registered views' ids
+    (:func:`served_ids`); ``tables`` the build's tables by id, which name each reverse."""
+    from provisa.entities.relationships import generated_relationships, source_relationship_id
 
     columns = list(sources)
     held = list(registered)
@@ -419,7 +474,7 @@ def relationships(
             for c in columns
             if c["entity"] == name and c["role"] in RELATED_ROLES and (LINKS, c["domain_id"]) in ids
         }
-        for rel in generated_relationships(
+        forward = generated_relationships(
             name,
             [grounded[k] for k in sorted(grounded)],
             hub_table_id=hub_id,
@@ -430,10 +485,33 @@ def relationships(
                 for c in columns
                 if c["entity"] == name and c["owned"]
             },
-        ):
+        )
+        for rel in forward:
             rels.append(
                 rel.as_row(
                     target_table_name=name,
+                    via_table_name=LINK_TABLE,
+                    naming_rules=naming_rules,
+                )
+            )
+        # THE HUB REACHES ITS SOURCES (amended 2026-12-20): each forward relationship's reverse,
+        # for a source table the build serves; one it does not serve (withdrawn, or outside the
+        # build's schema filter) is reached by no field, as its forward relationship reaches none.
+        reached = [rel for rel in forward if rel.source_table_id in tables]
+        domain_of = {k[0]: g.domain_id for k, g in grounded.items()}
+        fields = source_field_names(
+            [(domain_of[r.source_table_id], tables[r.source_table_id]) for r in reached],
+            naming_rules,
+        )
+        for rel, field in zip(reached, fields, strict=True):
+            table_name = tables[rel.source_table_id]["table_name"]
+            rels.append(
+                rel.reverse(
+                    id=source_relationship_id(name, domain_of[rel.source_table_id], table_name),
+                    alias=source_relationship_type(table_name),
+                    graphql_alias=field,
+                ).as_row(
+                    target_table_name=table_name,
                     via_table_name=LINK_TABLE,
                     naming_rules=naming_rules,
                 )

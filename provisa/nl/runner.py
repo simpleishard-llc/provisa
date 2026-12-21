@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from provisa.api.jsonapi.naming import physical_rel_name
 from provisa.api.role_surface import role_surface
+from provisa.compiler.naming import model_table_name
 from provisa.cypher.named_references import named_or_refused
 from provisa.grpc.proto_gen import _to_proto_type_name
 from provisa.nl.job import BranchResult, InMemoryJobStore, NlTarget, RedisJobStore
@@ -561,7 +562,7 @@ def _generate_jsonapi_query(
     user_nodes: dict,
 ) -> tuple[str | None, str | None]:
     if plan is not None:
-        base = f"/data/jsonapi/{plan.meta.domain_id}/{plan.meta.table_name}"
+        base = f"/data/jsonapi/{plan.meta.domain_id}/{plan.meta.path_name}"
         aggregate_param = ",".join(plan.funcs) if plan.funcs else "true"
         if plan.is_aggregate_only:
             return f"{base}?aggregate={aggregate_param}", None
@@ -570,7 +571,7 @@ def _generate_jsonapi_query(
             # physical (REQ-1417); an included resource carries its own fields.
             params = []
             if plan.row_fields_api:
-                params.append(f"fields[{plan.meta.table_name}]={','.join(plan.row_fields_api)}")
+                params.append(f"fields[{plan.meta.path_name}]={','.join(plan.row_fields_api)}")
             if plan.row_include_api:
                 params.append(f"include={','.join(plan.row_include_api)}")
             return f"{base}?{'&'.join([*params, _JSONAPI_ROW_PAGE])}", None
@@ -591,7 +592,8 @@ def _generate_jsonapi_query(
     nm = user_nodes.get(type_name)
     if nm is None or nm.domain_id is None:
         return None, "NOT_APPLICABLE"
-    return f"/data/jsonapi/{nm.domain_id}/{nm.table_name}?{_JSONAPI_ROW_PAGE}", None
+    name = model_table_name(nm.table_name, nm.alias)
+    return f"/data/jsonapi/{nm.domain_id}/{name}?{_JSONAPI_ROW_PAGE}", None
 
 
 def _generate_openapi_query(
@@ -600,7 +602,7 @@ def _generate_openapi_query(
     user_nodes: dict,
 ) -> tuple[str | None, str | None]:
     if plan is not None:
-        base = f"GET /data/rest/{plan.meta.domain_id}/{plan.meta.table_name}"
+        base = f"GET /data/rest/{plan.meta.domain_id}/{plan.meta.path_name}"
         aggregate_param = ",".join(plan.funcs) if plan.funcs else "true"
         if plan.is_aggregate_only:
             return f"{base}?aggregate={aggregate_param}", None
@@ -629,7 +631,10 @@ def _generate_openapi_query(
     # own default), unlike _generate_jsonapi_query's equivalent branch just above, which caps the
     # same case at ?page[size]=20 — reported live as OpenAPI silently fetching every row with no
     # visible query param, inconsistent with the JSON:API deep link for the identical question.
-    return f"GET /data/rest/{nm.domain_id}/{nm.table_name}?limit=20", None
+    return (
+        f"GET /data/rest/{nm.domain_id}/{model_table_name(nm.table_name, nm.alias)}?limit=20",
+        None,
+    )
 
 
 async def _resolve_llm_org_ctx(app_state: AppState) -> tuple[dict | None, dict[str, str]]:

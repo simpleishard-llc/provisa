@@ -112,13 +112,50 @@ def parse_query(  # REQ-007, REQ-011, REQ-039
             table does not take (``ctx`` resolves the field to its table).
         graphql.error.GraphQLSyntaxError: If the query has syntax errors.
     """
+    from provisa.compiler.left_out import (
+        NotAvailable,
+        for_validation,
+        refuse_condition_on_left_out,
+    )
+
     document = parse(query)
-    errors = validate(schema, document)
+    # REQ-2426: the relationships left out for the reader are taken out before validation, so a
+    # statement naming one validates as if it were never asked; the document returned keeps them,
+    # and compile_query leaves them out again, recording each on its root (compiler.left_out).
+    try:
+        errors = validate(schema, for_validation(document, ctx, _root_types(document, ctx)))
+    except NotAvailable as exc:
+        raise GraphQLValidationError([exc]) from exc
     if errors:
         _refuse_missing_capability(document, ctx)
         _refuse_unoffered_writes(document, schema, ctx)
+        try:
+            refuse_condition_on_left_out(document, ctx)
+        except NotAvailable as exc:
+            raise GraphQLValidationError([exc]) from exc
         raise GraphQLValidationError(errors)
     return document
+
+
+def _root_types(document: DocumentNode, ctx: "CompilationContext") -> dict[str, str]:
+    """Each query root field of ``document`` that names a table of ``ctx`` -> the table's type
+    (REQ-2426: the type its relationships are registered under)."""
+    from provisa.compiler import names_table
+
+    if not ctx.left_out_fields:
+        return {}
+    out: dict[str, str] = {}
+    for definition in document.definitions:
+        if not isinstance(definition, OperationDefinitionNode):
+            continue
+        for sel in definition.selection_set.selections:
+            name = getattr(getattr(sel, "name", None), "value", None)
+            if name is None or name in out:
+                continue
+            resolved = names_table.root_field(ctx, name)
+            if resolved is not None:
+                out[name] = resolved[1].type_name
+    return out
 
 
 #: How a root field names its table beyond the table's own field name (query and mutation forms).

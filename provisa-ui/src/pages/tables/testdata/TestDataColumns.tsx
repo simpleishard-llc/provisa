@@ -10,7 +10,7 @@
 
 import type { MaskEntry } from "../../../lib/masks";
 import { ActionIcon, Badge, Button, Checkbox, Group, Table, Text, TextInput } from "@mantine/core";
-import { SlidersHorizontal, Sparkles } from "lucide-react";
+import { Dices, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { fetchFakeCatalog, proposeFakes, type FakeCatalog } from "../../../api/fakes";
@@ -86,7 +86,7 @@ export function TestDataColumns({
         <Button
           size="xs"
           variant="light"
-          leftSection={<Sparkles size={14} />}
+          leftSection={<Dices size={14} />}
           onClick={fill}
           data-tour="fill-from-profile"
           data-testid="testdata-fill"

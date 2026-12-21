@@ -25,11 +25,14 @@ vi.mock("../../hooks/useCapability", async (importOriginal) => ({
   // REQ-1327: the roles page acts for a holder of the rights its actions ask.
   useCapability: () => true,
 }));
+// One Set for every render, as the provider's state is: a new one each render re-runs every
+// effect that depends on it, and one whose answer re-renders the page then runs without end.
+const checkedDomains = vi.hoisted(() => new Set<string>());
 vi.mock("../../context/DomainFilterContext", () => ({
   useDomainFilter: () => ({
     setDomains: vi.fn(),
     setSelectedDomain: vi.fn(),
-    checkedDomains: new Set<string>(),
+    checkedDomains,
   }),
 }));
 

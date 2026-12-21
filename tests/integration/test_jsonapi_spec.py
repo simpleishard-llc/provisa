@@ -68,6 +68,7 @@ def _make_app_and_state(role_id: str = "admin"):
             "pets": {
                 "schema_name": "public",
                 "table_name": "Pets",
+                "path_name": "Pets",
                 "domain_id": "store",
                 "table_description": "Pet records",
                 "domain_description": "Pet store domain",
@@ -171,6 +172,7 @@ class TestSpecEndpoint:
                 "cats": {
                     "schema_name": "public",
                     "table_name": "Cats",
+                    "path_name": "Cats",
                     "domain_id": "feline",
                     "table_description": None,
                     "domain_description": None,
@@ -178,6 +180,7 @@ class TestSpecEndpoint:
                 "dogs": {
                     "schema_name": "public",
                     "table_name": "Dogs",
+                    "path_name": "Dogs",
                     "domain_id": "canine",
                     "table_description": None,
                     "domain_description": None,

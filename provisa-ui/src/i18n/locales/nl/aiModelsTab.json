@@ -61,6 +61,9 @@
     "limitsDefaultNote": "Standaard: voor dit model is geen gepubliceerde waarde bekend.",
     "limitsResetKnown": "Gepubliceerde limieten gebruiken",
     "limitsResetDefault": "Standaardlimieten gebruiken",
-    "limitsIncomplete": "Voer beide limieten voor {{model}} in als gehele getallen groter dan nul."
+    "limitsIncomplete": "Voer beide limieten voor {{model}} in als gehele getallen groter dan nul.",
+    "role_library_pdf_structure": "Ongestructureerde pdf's lezen",
+    "libraryPdfStructureLabel": "De structuur van ongestructureerde pdf's met dit model lezen",
+    "libraryPdfStructureHint": "Bij een pdf zonder bladwijzers, zonder kopnummers en zonder duidelijke koppen bepaalt het model waar de inhoudsopgave, het register en de koppen staan, en de regels lezen hem daarnaar. Uit, of zonder model, lezen alleen de regels hem. Elk bestand wordt één keer verzonden."
   }
 }

@@ -62,6 +62,7 @@ from provisa.core.glossary import (
     approvals_that_ground,
     grounded_term_ids,
     infer_key,
+    metric_groundings,
     table_business_name,
     key_word,
     normalize_term,
@@ -76,7 +77,7 @@ from provisa.core.glossary import (
 from provisa.compiler.sql_types import key_list
 from provisa.core.models import Cardinality
 from provisa.core.repositories import identity
-from provisa.core.repositories.consequences import admit_delete
+from provisa.core.repositories.consequences import Change, admit_delete, assess
 from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
 from provisa.reference_library.domain_tables import owned_kind
 from provisa.core.schema_org import (
@@ -89,6 +90,7 @@ from provisa.core.schema_org import (
     glossary_term_statements,
     glossary_term_value_refs,
     glossary_terms,
+    metrics,
     registered_tables,
     relationships,
     table_columns,
@@ -1476,17 +1478,33 @@ async def _derivation_target(conn: "Connection", name: str, domain: str) -> int 
     return next(iter(found)) if len(found) == 1 else None
 
 
+async def keep_in_service(conn: "Connection", term_id: int) -> bool:
+    """Revive a term the model deprecated when it lost its last column (:func:`_settle_terms`):
+    something names it again -- a column ref deriving it, a classification kind (REQ-2147). A
+    curator's deprecation (``deprecation_asserted``) is not this flag and is left alone. True when
+    the term was deprecated so. The save passes the consequences gate (REQ-1969) as every save of
+    a term does; it neither deletes the term nor takes anything out of it."""
+    assessment = await assess(conn, Change(ObjectRef("glossary_term", term_id)))
+    if not assessment.passes(None):
+        raise RuntimeError(
+            f"glossary term {term_id}: the consequences gate did not pass keeping it in service "
+            f"({assessment.verdict.value})"
+        )
+    result = await conn.execute_core(
+        update(glossary_terms)
+        .where(glossary_terms.c.id == term_id, glossary_terms.c.deprecated.is_(True))
+        .values(deprecated=False, changed_at=_now())
+    )
+    return (result.rowcount or 0) > 0
+
+
 async def _find_or_create_term(conn: "Connection", name: str, domain: str) -> int:
     """Attach a column ref's term by name, told apart by the ref's ``domain`` (REQ-1591),
     creating it if needed; a deprecated one is revived. (Its role follows from the ref it gains:
     REQ-2141.)"""
     term_id = await _derivation_target(conn, name, domain)
     if term_id is not None:
-        await conn.execute_core(
-            update(glossary_terms)
-            .where(glossary_terms.c.id == term_id, glossary_terms.c.deprecated.is_(True))
-            .values(deprecated=False, changed_at=_now())
-        )
+        await keep_in_service(conn, term_id)
         return term_id
     return await conn.insert_returning(
         glossary_terms, {"name": name, "deprecated": False, "changed_at": _now()}, returning="id"
@@ -1544,9 +1562,18 @@ def _is_concept(node: dict) -> bool:
 class _TermGraph:
     """In-memory term graph for the dangling-abstract-term reachability check."""
 
-    def __init__(self, terms: dict[int, dict], edges: list[tuple[int, int, str]]):
+    def __init__(
+        self,
+        terms: dict[int, dict],
+        edges: list[tuple[int, int, str]],
+        metric_grounds: "dict[int, list[str]] | None" = None,
+    ):
         self.terms = terms
         self.edges = edges
+        # REQ-1387 (amended 2026-12-19, A METRIC GROUNDS ITS TERM): the metrics grounding each
+        # term, by name. They root the term for its grounding only, never its ``rooted`` flag:
+        # the term is still a Concept (REQ-2141), and settling its refs is unchanged.
+        self.metric_grounds = metric_grounds or {}
 
     def remove(self, term_id: int) -> None:
         self.terms.pop(term_id, None)
@@ -1659,11 +1686,85 @@ async def _load_graph(conn: "Connection") -> _TermGraph:
         }
         for r in term_rows
     }
-    return _TermGraph(terms, [(r.from_term_id, r.to_term_id, r.rel_type) for r in edge_rows])
+    return _TermGraph(
+        terms,
+        [(r.from_term_id, r.to_term_id, r.rel_type) for r in edge_rows],
+        await metric_groundings_of(conn),
+    )
+
+
+async def metric_groundings_of(conn: "Connection") -> dict[int, list[str]]:
+    """Each term a metric grounds, with the metrics grounding it (REQ-1387, amended 2026-12-19):
+    the metrics in service naming a term (REQ-2243) whose expression reads a registered table,
+    by its virtual name (alias, else table name), as ``dataset_metrics`` resolves one."""
+    named = (
+        await conn.execute_core(
+            select(metrics.c.name, metrics.c.expression, metrics.c.term_id).where(
+                metrics.c.term_id.is_not(None), metrics.c.retired.is_(False)
+            )
+        )
+    ).fetchall()
+    if not named:
+        return {}
+    tables = {
+        r.alias or r.table_name
+        for r in (
+            await conn.execute_core(
+                select(registered_tables.c.table_name, registered_tables.c.alias)
+            )
+        ).fetchall()
+    }
+    return metric_groundings(((r.name, r.expression, r.term_id) for r in named), tables)
+
+
+async def _metric_table_refs(conn: "Connection") -> list[dict]:
+    """Each (term, metric, table) a metric grounds its term through (REQ-1387, amended
+    2026-12-19): the registered tables, by config identity, whose virtual name the metric's
+    expression reads, for the metrics :func:`metric_groundings_of` finds grounding a term."""
+    from provisa.compiler.metric_expand import metric_reference_tables
+
+    grounding = await metric_groundings_of(conn)
+    if not grounding:
+        return []
+    by_name: dict[str, list[dict]] = {}
+    for r in (
+        await conn.execute_core(
+            select(
+                registered_tables.c.source_id,
+                registered_tables.c.schema_name,
+                registered_tables.c.table_name,
+                registered_tables.c.alias,
+            )
+        )
+    ).fetchall():
+        by_name.setdefault(r.alias or r.table_name, []).append(
+            {"source_id": r.source_id, "schema_name": r.schema_name, "table_name": r.table_name}
+        )
+    expressions = {
+        r.name: r.expression
+        for r in (
+            await conn.execute_core(
+                select(metrics.c.name, metrics.c.expression).where(
+                    metrics.c.name.in_([m for names in grounding.values() for m in names])
+                )
+            )
+        ).fetchall()
+    }
+    return [
+        {"term_id": term_id, "metric": name, **table}
+        for term_id, names in sorted(grounding.items())
+        for name in names
+        for read in metric_reference_tables(name, expressions[name])
+        for table in by_name.get(read, [])
+    ]
 
 
 def _rooted(graph: _TermGraph) -> set[int]:
-    return {tid for tid, node in graph.terms.items() if node["rooted"]}
+    """The terms holding data for grounding (REQ-1387): those holding a column, a value or a
+    table, and those a metric grounds (amended 2026-12-19, A METRIC GROUNDS ITS TERM)."""
+    return {tid for tid, node in graph.terms.items() if node["rooted"]} | {
+        tid for tid in graph.metric_grounds if tid in graph.terms
+    }
 
 
 async def grounding(conn: "Connection") -> dict[int, str]:
@@ -1993,6 +2094,9 @@ async def get_term(conn: "Connection", term_id: int) -> dict | None:
     term["is_abstract"] = not term["ref_count"] and not term["table_count"]  # REQ-2141: derived
     term["status"] = term_status(row._mapping)  # REQ-1387, REQ-2144
     term["grounding"] = (await grounding(conn))[term_id]  # REQ-1387
+    # REQ-1387 (amended 2026-12-19, A METRIC GROUNDS ITS TERM): the metrics grounding the term,
+    # which the term panel names as its grounding.
+    term["grounding_metrics"] = (await metric_groundings_of(conn)).get(term_id, [])
     # REQ-1387 findings: the draft terms whose approval alone would ground a pending term.
     unlocking = (await pending_on(conn)).get(term_id, [])
     term["pending_on"] = [{"term_id": tid, "name": await term_name(conn, tid)} for tid in unlocking]
@@ -3639,6 +3743,9 @@ async def export_graph(conn: "Connection") -> dict:
             )
         ).fetchall()
     ]
+    # REQ-1387 (amended 2026-12-19, A METRIC GROUNDS ITS TERM): each table, by config identity,
+    # a metric naming a term reads -- the term is rooted in the export when one of them publishes.
+    metric_refs = await _metric_table_refs(conn)
     # REQ-2141 (amended 2026-12-08): a term the ontology leaves out is not exported, nor anything
     # of it, nor an edge reaching it.
     scope = await term_domains(conn)
@@ -3649,9 +3756,9 @@ async def export_graph(conn: "Connection") -> dict:
         if not term_excluded_from_ontology(scope.get(t["id"], set()), technical)
     }
     terms = [t for t in terms if t["id"] in kept]
-    refs, table_refs, value_refs, experts = (
+    refs, table_refs, value_refs, metric_refs, experts = (
         [r for r in rows if r["term_id"] in kept]
-        for rows in (refs, table_refs, value_refs, experts)
+        for rows in (refs, table_refs, value_refs, metric_refs, experts)
     )
     edges = [e for e in edges if e["from_term_id"] in kept and e["to_term_id"] in kept]
     # REQ-2141: abstract is derived -- a term rooted in no column and no table is a Concept.
@@ -3673,6 +3780,7 @@ async def export_graph(conn: "Connection") -> dict:
         "refs": refs,
         "table_refs": table_refs,
         "value_refs": value_refs,
+        "metric_refs": metric_refs,
         "edges": edges,
         "experts": experts,
         "domains": domains,

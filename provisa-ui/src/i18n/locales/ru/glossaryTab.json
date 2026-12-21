@@ -190,6 +190,10 @@
     "groundingValue_grounded": "Привязан",
     "groundingValue_grounded_pending": "Привязан · через черновик",
     "groundingValue_not_grounded": "Не привязан",
+    "groundingThroughMetrics_one": "Через метрику {{metrics}}",
+    "groundingThroughMetrics_few": "Через метрики {{metrics}}",
+    "groundingThroughMetrics_many": "Через метрики {{metrics}}",
+    "groundingThroughMetrics_other": "Через метрики {{metrics}}",
     "pendingOn": "Утверждение {{terms}} привяжет его.",
     "filterStatus": "Статус",
     "filterStatusHint": "Показывать только эти статусы",
@@ -324,6 +328,7 @@
     "groundingReachTables_many": "Привязан: достигает данных в таблицах: {{count}}",
     "piiOnTip_few": "PII: вкл. Помечает {{count}} столбца. Выключите, чтобы снять пометку с термина.",
     "piiOnTip_many": "PII: вкл. Помечает столбцов: {{count}}. Выключите, чтобы снять пометку с термина.",
-    "definedTitle": "Определено в"
+    "definedTitle": "Определено в",
+    "measuredByLabel": "Измеряется метриками"
   }
 }

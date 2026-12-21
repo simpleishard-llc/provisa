@@ -18,6 +18,8 @@ replacement. The figure of a resampled round:
 * p50: the nearest-rank median of the resample, a timed-out request counted as the slowest of all.
   The r-th smallest of n draws from a sorted list is its element at ``floor(n * U)``, U the r-th
   smallest of n uniforms, which is Beta(r, n - r + 1): one draw, exact.
+* p95, asked for by name (the direct-path load sweep, REQ-2404): the same, at the nearest rank of
+  95%. A round's own p95 is that rank of its requests.
 * req/s: the round's requests a second scaled by its mean time over the resample's mean time. Every
   client sends its next request when its answer is in, so requests a second go with the inverse of
   the mean time (Little's law); a timed-out request answered nothing and is no part of it.
@@ -48,8 +50,11 @@ SEED = 2396
 
 AHEAD, BEHIND, TIE, UNDECIDED = "ahead", "behind", "tie", "undecided"
 # Whether a lower figure is the better one.
-LOWER_IS_BETTER = {"p50": True, "rps": False}
-FIGURES = tuple(LOWER_IS_BETTER)
+LOWER_IS_BETTER = {"p50": True, "rps": False, "p95": True}
+# The figures every comparison reports; p95 is compared only where a caller names it.
+FIGURES = ("p50", "rps")
+# The share of requests at or under each percentile figure.
+QUANTILES = {"p50": 0.5, "p95": 0.95}
 
 
 @dataclass(frozen=True)
@@ -62,7 +67,17 @@ class Round:
     rps: float
 
     def figure(self, name: str) -> float:
-        return self.p50 if name == "p50" else self.rps
+        if name == "p50":
+            return self.p50
+        if name == "rps":
+            return self.rps
+        return nearest_rank(self.took_ms, QUANTILES[name])
+
+
+def nearest_rank(ordered: Sequence[float], share: float) -> float:
+    """The nearest-rank percentile of ascending ``ordered``: the smallest value with at least
+    ``share`` of the values at or under it."""
+    return ordered[max(1, math.ceil(len(ordered) * share)) - 1]
 
 
 def round_of(step: Mapping[str, Any]) -> Round:
@@ -78,9 +93,9 @@ def round_of(step: Mapping[str, Any]) -> Round:
     return Round(took, p50, step["rps"])
 
 
-def _p50_resamples(took: Sequence[float], draw: random.Random) -> list[float]:
+def _rank_resamples(took: Sequence[float], share: float, draw: random.Random) -> list[float]:
     n = len(took)
-    rank = max(1, math.ceil(n / 2))
+    rank = max(1, math.ceil(n * share))
     return [took[min(n - 1, int(n * draw.betavariate(rank, n - rank + 1)))] for _ in range(WITHIN)]
 
 
@@ -96,8 +111,8 @@ def _rps_resamples(held: Round, draw: random.Random) -> list[float]:
 
 def resamples(held: Round, name: str, draw: random.Random) -> list[float]:
     """``WITHIN`` figures of the round, each of a resample of its requests."""
-    if name == "p50":
-        return _p50_resamples(held.took_ms, draw)
+    if name in QUANTILES:
+        return _rank_resamples(held.took_ms, QUANTILES[name], draw)
     return _rps_resamples(held, draw)
 
 

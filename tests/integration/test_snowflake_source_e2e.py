@@ -239,3 +239,59 @@ async def test_a_bulk_load_is_whole_or_not_at_all(seeded):  # REQ-586
         )
     finally:
         await pool.close_all()
+
+
+@pytest.mark.asyncio
+async def test_a_text_columns_declared_length_is_read_from_the_catalog(seeded):
+    """REQ-2282: Snowflake lists a varchar as TEXT, its length left out, so the length a short
+    label declares is read from the catalog, and the label is not proposed as prose."""
+    import snowflake.connector as sf
+
+    from provisa.api.admin.introspect import native_columns
+    from provisa.discovery.text_sample import catalog_lengths
+    from provisa.entities.prose import LEAST_DECLARED_LENGTH, SampledColumn, may_hold_prose
+
+    conn = sf.connect(
+        account=os.environ["SNOWFLAKE_ACCOUNT"],
+        user=os.environ["SNOWFLAKE_USER"],
+        password=os.environ["SNOWFLAKE_PASSWORD"],
+        warehouse=os.environ.get("SNOWFLAKE_WAREHOUSE", "COMPUTE_WH"),
+    )
+    try:
+        conn.cursor().execute(  # dropped with the run's database, by ``seeded``
+            f"CREATE TABLE {_DB}.{_SCHEMA}.TICKETS (TICKET_ID NUMBER(10,0), NOTES STRING, "
+            "SKU VARCHAR(400), LABEL VARCHAR(60))"
+        )
+    finally:
+        conn.close()
+    pool = SourcePool()
+    await pool.add(
+        source_id=_SID,
+        source_type="snowflake",
+        host=os.environ["SNOWFLAKE_ACCOUNT"],
+        port=443,
+        database=_DB,
+        user=os.environ["SNOWFLAKE_USER"],
+        password=os.environ["SNOWFLAKE_PASSWORD"],
+        extra={
+            "account": os.environ["SNOWFLAKE_ACCOUNT"],
+            "warehouse": os.environ.get("SNOWFLAKE_WAREHOUSE", "COMPUTE_WH"),
+        },
+        made_at=0,
+    )
+    try:
+        handles = pool.now("a test")
+        listed = await native_columns(_SID, "snowflake", _SCHEMA, "TICKETS", handles)
+        lengths = await catalog_lengths(handles, "snowflake", _SID, _SCHEMA, "TICKETS")
+    finally:
+        await pool.close_all()
+    assert listed is not None
+    assert dict(listed)["LABEL"] == "TEXT"  # the listing's type: no length
+    assert (lengths["SKU"], lengths["LABEL"]) == (400, 60)
+    assert lengths["NOTES"] >= LEAST_DECLARED_LENGTH  # a STRING states Snowflake's largest
+    assert "TICKET_ID" not in lengths
+    held = {
+        name: may_hold_prose(SampledColumn(name, "text", length=lengths[name]))
+        for name in ("NOTES", "SKU", "LABEL")
+    }
+    assert held == {"NOTES": True, "SKU": True, "LABEL": False}
