@@ -89,6 +89,15 @@
     "bulkAcceptUndo": "復原",
     "bulkAcceptTitle": "接受建議的術語邊",
     "bulkAcceptEdge": "術語邊",
-    "bulkAcceptCovers": "關係"
+    "bulkAcceptCovers": "關係",
+    "crosswalkTitle": "被拒絕的交叉參照列",
+    "crosswalkCount": "未連結的列",
+    "crosswalkRow": "{{domain}} 中的 {{entity}}：{{table}}，系統 {{system}}，鍵 {{key}}",
+    "crosswalkReason": {
+      "no_golden_id": "沒有黃金 ID",
+      "unmapped_system": "沒有對應指定其來源系統（黃金 ID {{golden}}）",
+      "undecodable_key": "其鍵文字無法解碼為該表的鍵（黃金 ID {{golden}}）",
+      "no_source_row": "對應表中沒有列具有此鍵（黃金 ID {{golden}}）"
+    }
   }
 }

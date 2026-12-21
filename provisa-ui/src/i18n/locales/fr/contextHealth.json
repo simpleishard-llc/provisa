@@ -94,6 +94,15 @@
     "bulkAcceptUndo": "Annuler l'acceptation",
     "bulkAcceptTitle": "Accepter les arêtes de terme suggérées",
     "bulkAcceptEdge": "Arête de terme",
-    "bulkAcceptCovers": "Relations"
+    "bulkAcceptCovers": "Relations",
+    "crosswalkTitle": "Lignes de références croisées refusées",
+    "crosswalkCount": "Lignes non reliées",
+    "crosswalkRow": "{{entity}} dans {{domain}} : {{table}}, système {{system}}, clé {{key}}",
+    "crosswalkReason": {
+      "no_golden_id": "Aucun identifiant doré",
+      "unmapped_system": "Aucune association n'indique son système source (identifiant doré {{golden}})",
+      "undecodable_key": "Son texte de clé ne se décode pas en clé de la table (identifiant doré {{golden}})",
+      "no_source_row": "Aucune ligne de la table associée n'a cette clé (identifiant doré {{golden}})"
+    }
   }
 }

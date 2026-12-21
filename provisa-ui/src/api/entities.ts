@@ -252,6 +252,76 @@ export type EntityAliasListInput =
   | EntityAliasListStored
   | { canonical: string; alias: string; score: string | null; cutoff: number | null };
 
+/** REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): one source-system (and
+ * source-table) value of a cross-reference table mapped to a registered table, with the key
+ * columns its key text decodes into, in order, and a composite key's separator. */
+export interface EntityCrosswalkMappingStored {
+  system: string;
+  source_table: string | null;
+  table_id: number;
+  separator: string | null;
+  columns: string[];
+}
+
+/** A cross-reference adapter as stored: an MDM hub's cross-reference table, its golden-id,
+ * source-system, optional source-table and source-key columns, and its mappings. */
+export interface EntityCrosswalkStored {
+  table_id: number;
+  golden_column: string;
+  system_column: string;
+  source_table_column: string | null;
+  key_column: string;
+  mappings: EntityCrosswalkMappingStored[];
+}
+
+/** A mapping as an edit names it: its table by its domain.table address; no columns is the
+ * table's one key column. */
+export interface EntityCrosswalkMappingInput {
+  system: string;
+  source_table: string | null;
+  table: string;
+  separator: string | null;
+  columns: string[] | null;
+}
+
+/** A new adapter as an edit names it: its tables by their domain.table addresses. */
+export interface EntityCrosswalkNew {
+  table: string;
+  golden_column: string;
+  system_column: string;
+  source_table_column: string | null;
+  key_column: string;
+  mappings: EntityCrosswalkMappingInput[];
+}
+
+/** An adapter as read: its tables' addresses where the reader reads every domain it names; one it
+ * cannot read is ``hidden`` and unnamed. */
+export type EntityCrosswalk = EntityCrosswalkStored &
+  (
+    | { hidden: true }
+    | {
+        hidden: false;
+        table: string;
+        mappings: (EntityCrosswalkMappingStored & { table: string })[];
+      }
+  );
+
+/** An adapter as an edit sends it: a held one unchanged, or a new one by its addresses. */
+export type EntityCrosswalkInput = EntityCrosswalkStored | EntityCrosswalkNew;
+
+/** REQ-2281 (amended 2026-12-20, Context Health): a cross-reference row an adapter refused, and
+ * why. */
+export interface CrosswalkRefusal {
+  entity: string;
+  domain_id: string;
+  table_name: string;
+  reason: "no_golden_id" | "unmapped_system" | "undecodable_key" | "no_source_row";
+  system: string | null;
+  source_table: string | null;
+  key_text: string | null;
+  golden_id: string | null;
+}
+
 export interface EntityExclusion {
   id: number;
   hub_key: string;
@@ -295,6 +365,8 @@ export interface EntityDetail extends EntitySummary {
   aliases: EntityAlias[];
   /** REQ-2281 (amended 2026-12-08). */
   alias_lists: EntityAliasList[];
+  /** REQ-2281 (amended 2026-12-20). */
+  crosswalks: EntityCrosswalk[];
   exclusions: EntityExclusion[];
 }
 
@@ -420,6 +492,8 @@ export const updateEntity = (
     attribute_survivorship?: Record<string, EntitySurvivorship>;
     /** REQ-2281 (amended 2026-12-08): the alias lists, replacing the entity's. */
     alias_lists?: EntityAliasListInput[];
+    /** REQ-2281 (amended 2026-12-20): the cross-reference adapters, replacing the entity's. */
+    crosswalks?: EntityCrosswalkInput[];
   },
 ) =>
   call<{ name: string }>("updateEntity", `/admin/entities/${encodeURIComponent(name)}`, {
@@ -568,6 +642,14 @@ export const fetchEntityVetoes = (domains: ReadonlySet<string> | null) =>
   call<{ vetoes: VetoedPair[]; hidden_count: number }>(
     "fetchEntityVetoes",
     `/admin/entities/vetoes${selectedDomainsQuery(domains)}`,
+  );
+
+/** REQ-2281 (amended 2026-12-20, Context Health): every entity's refused cross-reference rows in
+ * the domains the caller reaches; the others are counted in ``hidden_count``. */
+export const fetchCrosswalkRefusals = (domains: ReadonlySet<string> | null) =>
+  call<{ refusals: CrosswalkRefusal[]; hidden_count: number }>(
+    "fetchCrosswalkRefusals",
+    `/admin/entities/crosswalk-refusals${selectedDomainsQuery(domains)}`,
   );
 
 /** REQ-2374: a block of an entity's rows past its block size limit, never compared: its key as

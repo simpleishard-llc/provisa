@@ -94,6 +94,15 @@
     "bulkAcceptUndo": "Desfazer",
     "bulkAcceptTitle": "Aceitar arestas de termo sugeridas",
     "bulkAcceptEdge": "Aresta de termo",
-    "bulkAcceptCovers": "Relações"
+    "bulkAcceptCovers": "Relações",
+    "crosswalkTitle": "Linhas de referência cruzada recusadas",
+    "crosswalkCount": "Linhas não ligadas",
+    "crosswalkRow": "{{entity}} em {{domain}}: {{table}}, sistema {{system}}, chave {{key}}",
+    "crosswalkReason": {
+      "no_golden_id": "Sem ID dourado",
+      "unmapped_system": "Nenhum mapeamento indica seu sistema de origem (ID dourado {{golden}})",
+      "undecodable_key": "Seu texto de chave não se decodifica na chave da tabela (ID dourado {{golden}})",
+      "no_source_row": "Nenhuma linha da tabela mapeada tem esta chave (ID dourado {{golden}})"
+    }
   }
 }
