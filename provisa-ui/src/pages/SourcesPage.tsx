@@ -1941,11 +1941,8 @@ export function SourcesPage() {
   return (
     <div className="page page-sticky-head">
       <div className="page-header">
-        <FilterInput
-          value={sourceSearch}
-          onChange={updateSearch}
-          placeholder={t("sourcesPage.filterPlaceholder")}
-        />
+        {/* With no page title, the region choice takes the header's left track, before the
+            filter in the middle and the actions at the right. */}
         <RegionSelector
           regions={regions}
           connected={connected}
@@ -1953,6 +1950,11 @@ export function SourcesPage() {
           onChange={setRegionSel}
           hidden={regionHidden}
           error={regionError}
+        />
+        <FilterInput
+          value={sourceSearch}
+          onChange={updateSearch}
+          placeholder={t("sourcesPage.filterPlaceholder")}
         />
         <PageActions>
           {/* Not shown while its form is open: the panel has its own close. */}
