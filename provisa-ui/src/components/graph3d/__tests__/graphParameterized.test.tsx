@@ -43,10 +43,15 @@ vi.mock("../graphScene", () => ({
   },
 }));
 
+// The ERD's graph, a stand-in rendering its header row: only its Include box is read here.
+vi.mock("../../provisa-graph/ProvisaGraph", () => ({
+  ProvisaGraph: ({ header }: { header: React.ReactNode }) => <div>{header}</div>,
+}));
+
 import { GraphExplorer } from "../GraphExplorer";
+import { ErdPanel } from "../../erd/ErdPanel";
 import { ONTOLOGY_SCOPE, withoutParameterized } from "../graphModel";
 import { glossaryGraph, type TermRow } from "../ontologyData";
-import { getStored } from "../../../lib/browserStorage";
 
 // Table 11 has a parameter column (REQ-1986's mark): its parameters are read with it.
 const ref = (table: number, column: string, parameters: string[] = []) => ({
@@ -132,7 +137,6 @@ describe("REQ-2174: graphs and parameterized tables", () => {
     await waitFor(() => expect(drawnOf("table")).toEqual(["t:10", "t:11"]));
     expect(drawnOf("column")).toEqual(["c:10:email", "c:11:temp"]);
     expect(screen.queryByTestId("x-parameterized-hidden")).toBeNull();
-    expect(getStored("graph.includeParameterized")).toBe("true");
     unmount();
 
     made.scenes.length = 0;
@@ -166,5 +170,35 @@ describe("REQ-2174: graphs and parameterized tables", () => {
     expect(away.graph.nodes.some((n) => n.id === "t:11" || n.id === "c:11:temp")).toBe(false);
     expect(away.graph.edges.some((e) => [e.a, e.b].includes("c:11:temp"))).toBe(false);
     expect(away.hidden).toBe(1);
+  });
+
+  // Maintainer 2026-12-21: the choice is kept per graph surface: the ERD's is not the ontology
+  // graph's, either way round.
+  it("is the surface's own: the ERD and the ontology graph each keep their own", async () => {
+    const erd = () =>
+      render(
+        <ErdPanel
+          tables={[]}
+          relationships={[]}
+          domains={[]}
+          checkedDomains={null}
+          onTableClick={() => undefined}
+        />,
+      );
+    const graph = open();
+    await waitFor(() => expect(made.scenes).toHaveLength(1));
+    fireEvent.click(screen.getByTestId("x-include-parameterized"));
+    graph.unmount();
+    const first = erd();
+    const box = () => screen.getByTestId("erd-include-parameterized") as HTMLInputElement;
+    expect(box().checked).toBe(false);
+    fireEvent.click(box());
+    fireEvent.click(box());
+    expect(box().checked).toBe(false);
+    first.unmount();
+    made.scenes.length = 0;
+    open();
+    await waitFor(() => expect(made.scenes).toHaveLength(1));
+    expect((screen.getByTestId("x-include-parameterized") as HTMLInputElement).checked).toBe(true);
   });
 });
