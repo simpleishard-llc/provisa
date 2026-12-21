@@ -89,14 +89,15 @@ class QdrantConnection:  # REQ-1983
         )
 
 
-#: The seconds a read may take: Qdrant's client waits no longer for one by default.
+#: The seconds a call may take: Qdrant's client waits no longer for one by default.
 CALL_SECONDS = 5
 
 
-def read_limit() -> int | None:
-    """The time limit a request's read carries, in whole seconds: Qdrant stops the read at it. Its
-    API has no cancel, so this is what ends the read of a request that has ended (REQ-1905,
-    ``executor.statement_cancel.NO_CANCEL``). None outside a request."""
+def call_limit() -> int | None:
+    """The time limit each call of a request's read or write carries, in whole seconds: Qdrant
+    stops a read at it, and stops waiting on a write at it (:func:`provisa.qdrant.direct.applied`).
+    Its API has no cancel, so this is what ends the call of a request that has ended (REQ-1882,
+    REQ-1905, ``executor.statement_cancel.NO_CANCEL``). None outside a request."""
     left = request_deadline.remaining()
     return None if left is None else max(1, min(CALL_SECONDS, math.ceil(left)))
 
@@ -165,7 +166,7 @@ def sample(conn: QdrantConnection, collection: str, n: int) -> list[dict]:
         limit=n,
         with_payload=True,
         with_vectors=False,
-        timeout=read_limit(),
+        timeout=call_limit(),
     )
     return [document(p) for p in points]
 
@@ -183,7 +184,7 @@ def iter_collection_batches(
             offset=offset,
             with_payload=True,
             with_vectors=vectors,
-            timeout=read_limit(),
+            timeout=call_limit(),
         )
         if points:
             yield [document(p) for p in points]
@@ -199,7 +200,7 @@ def retrieve(
         ids=ids,
         with_payload=True,
         with_vectors=vectors,
-        timeout=read_limit(),
+        timeout=call_limit(),
     )
     return [document(p) for p in points]
 
@@ -225,7 +226,7 @@ def scroll_matching(
             offset=offset,
             with_payload=True,
             with_vectors=vectors,
-            timeout=read_limit(),
+            timeout=call_limit(),
         )
         found.extend(document(p) for p in points)
         if offset is None:
@@ -255,7 +256,7 @@ def search(
         score_threshold=score_threshold,
         with_payload=True,
         with_vectors=vectors,
-        timeout=read_limit(),
+        timeout=call_limit(),
     )
     return [document(p) for p in response.points]
 
@@ -285,6 +286,6 @@ def search_each(
             )
             for r in requests
         ],
-        timeout=read_limit(),
+        timeout=call_limit(),
     )
     return [[document(p) for p in response.points] for response in responses]
