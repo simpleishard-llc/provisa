@@ -11,7 +11,7 @@
 // REQ-2006: a demo sandbox is opened from /demos/<name> with no sign-in and handed to its own
 // address with the visitor's token; its welcome notice names every limit it runs under, each with
 // the value the settings that enforce it hold.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router-dom";
@@ -498,6 +498,101 @@ describe("the live demo link", () => {
     openAt("nope");
     expect(await screen.findByTestId("demo-open-refused")).toHaveTextContent("nope");
     expect(screen.queryByTestId("demo-open-retry")).toBeNull();
+  });
+});
+
+describe("the live demo link in a background tab", () => {
+  const status = { demo: "weblogs", state: "building", places_free: 3, queued: null };
+
+  function tabShown(visible: boolean) {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => (visible ? "visible" : "hidden"),
+    });
+  }
+
+  /** The demo is not ready at its first status and ready at every one after. */
+  function readyAfterOneCheck() {
+    vi.mocked(openDemoSandbox)
+      .mockRejectedValueOnce(new SandboxRefused("Wait.", "sandbox.demo_not_ready"))
+      .mockResolvedValueOnce({ org_id: "sbx0123456789ab", demo: "weblogs", token: "t" });
+    vi.mocked(fetchDemoStatus)
+      .mockResolvedValueOnce({ ...status, ready: false })
+      .mockResolvedValue({ ...status, state: "ready", ready: true });
+  }
+
+  afterEach(() => {
+    // The skipped-timer test wraps the fake setTimeout: unwrap it before the real timers return.
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    tabShown(true);
+  });
+
+  it("opens the demo on the first check after it is ready while the tab is hidden", async () => {
+    vi.useFakeTimers();
+    tabShown(false);
+    vi.mocked(openDemoSandbox)
+      .mockRejectedValueOnce(new SandboxRefused("Wait.", "sandbox.demo_not_ready"))
+      .mockResolvedValueOnce({ org_id: "sbx0123456789ab", demo: "weblogs", token: "t" });
+    vi.mocked(fetchDemoStatus).mockResolvedValue({ ...status, state: "ready", ready: true });
+    openAt("weblogs");
+    await advance(5000);
+    expect(fetchDemoStatus).toHaveBeenCalledTimes(1);
+    expect(assign).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks again at once when the tab is shown, and opens the ready demo", async () => {
+    vi.useFakeTimers();
+    tabShown(false);
+    readyAfterOneCheck();
+    openAt("weblogs");
+    await advance(5000);
+    expect(fetchDemoStatus).toHaveBeenCalledTimes(1);
+    await advance(1000);
+    expect(assign).not.toHaveBeenCalled();
+    tabShown(true);
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await advance(0);
+    expect(fetchDemoStatus).toHaveBeenCalledTimes(2);
+    expect(assign).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks again at once when the window gets focus, and opens the ready demo", async () => {
+    vi.useFakeTimers();
+    tabShown(false);
+    readyAfterOneCheck();
+    openAt("weblogs");
+    await advance(5000);
+    await advance(1000);
+    expect(assign).not.toHaveBeenCalled();
+    tabShown(true);
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await advance(0);
+    expect(fetchDemoStatus).toHaveBeenCalledTimes(2);
+    expect(assign).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not leave a ready demo unopened when the browser skips the poll's own timer", async () => {
+    vi.useFakeTimers();
+    tabShown(false);
+    readyAfterOneCheck();
+    // A hidden tab's browser holds back the 5-second wait between checks: that timer never fires.
+    const timeout = window.setTimeout;
+    vi.spyOn(window, "setTimeout").mockImplementation(((
+      handler: TimerHandler,
+      ms?: number,
+      ...rest: unknown[]
+    ) => (ms === 5000 ? 0 : timeout(handler, ms, ...rest))) as typeof window.setTimeout);
+    openAt("weblogs");
+    await advance(6000);
+    expect(fetchDemoStatus).toHaveBeenCalledTimes(1);
+    await advance(6000);
+    expect(fetchDemoStatus).toHaveBeenCalledTimes(2);
+    expect(assign).toHaveBeenCalledTimes(1);
   });
 });
 
