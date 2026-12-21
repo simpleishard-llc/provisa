@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 38a7006a-af03-430d-9eb8-e20b54bbe41e
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """Every source driver's ``execute`` registers a cancel with the request's deadline, or says in
 the code why it has none (REQ-1882, REQ-1905).
 
