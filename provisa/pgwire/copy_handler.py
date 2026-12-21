@@ -183,10 +183,16 @@ def _queryresult_to_copy_bytes(result: QueryResult, fmt: str) -> bytes:
 def _copy_out_messages(
     rows: Sequence[Sequence[object]], col_count: int, fmt: str, binary_tags: list[str]
 ) -> list[bytes]:
-    """The CopyData payloads of a COPY TO: one per row in text and csv, as PostgreSQL sends them
-    (a client counts rows by its CopyData messages); the whole stream in binary."""
+    """The CopyData payloads of a COPY TO, one per row as PostgreSQL sends them (a client reads a
+    row from each CopyData message: psycopg's copy.rows()). In binary the stream's header goes
+    with the first row and its trailer in a message of its own."""
     if fmt == "binary":
-        return [_rows_to_copy_binary(rows, binary_tags)]
+        empty = _rows_to_copy_binary([], binary_tags)
+        header, trailer = empty[:-2], empty[-2:]
+        bodies = [_rows_to_copy_binary([row], binary_tags)[len(header) : -2] for row in rows]
+        if not bodies:
+            return [empty]
+        return [header + bodies[0], *bodies[1:], trailer]
     encode = _rows_to_copy_csv if fmt == "csv" else _rows_to_copy_text
     return [encode([row], col_count) for row in rows]
 
@@ -441,16 +447,16 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
                 and not plan.writes_tables
                 and streams_from_terminal(plan)
             ):
-                messages, nrows = self._exec_engine_flight(plan, fmt)
+                messages, nrows, ncols = self._exec_engine_flight(plan, fmt)
             else:
-                messages, nrows = self._exec_direct_plan(plan, fmt)
+                messages, nrows, ncols = self._exec_direct_plan(plan, fmt)
         except Exception:
             self._finalize_audit(plan, 500, session)
             raise
         plan.row_count = nrows
         self._finalize_audit(plan, 200, session)
 
-        self._send_copy_out_response(fmt)
+        self._send_copy_out_response(fmt, ncols)
         self._send_copy_data(messages)
         self._send_copy_done()
         return nrows
@@ -468,7 +474,8 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
             _srv._run_with_org(session, finalize_audit(plan, status_code)), timeout=30
         )
 
-    def _exec_engine_flight(self, plan: _Plan, fmt: str) -> tuple[list[bytes], int]:
+    def _exec_engine_flight(self, plan: _Plan, fmt: str) -> tuple[list[bytes], int, int]:
+        """The CopyData payloads, the row count and the column count of the engine's answer."""
         from provisa.api.app import state
         from provisa.federation.execution_auth import plan_authorization
         from provisa.federation.query_residency import make_resident
@@ -494,21 +501,25 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         names = table.column_names
         rows = [[row.get(n) for n in names] for row in table.to_pylist()]
         tags = [_arrow_binary_tag(f.type) for f in table.schema]
-        return _copy_out_messages(rows, table.num_columns, fmt, tags), table.num_rows
+        messages = _copy_out_messages(rows, table.num_columns, fmt, tags)
+        return messages, table.num_rows, table.num_columns
 
-    def _exec_direct_plan(self, plan: _Plan, fmt: str) -> tuple[list[bytes], int]:
+    def _exec_direct_plan(self, plan: _Plan, fmt: str) -> tuple[list[bytes], int, int]:
+        """The CopyData payloads, the row count and the column count of the pipeline's answer."""
         from provisa.pgwire._pipeline import _execute_plan
 
         result = run_on_connection_loop(_execute_plan(plan), timeout=request_timeout_for("pgwire"))
         count = len(result.column_names)
         types = result.column_types or []
         tags = [_sql_binary_tag(types[i] if i < len(types) else None) for i in range(count)]
-        return _copy_out_messages(result.rows, count, fmt, tags), len(result.rows)
+        return _copy_out_messages(result.rows, count, fmt, tags), len(result.rows), count
 
-    def _send_copy_out_response(self, fmt: str) -> None:
-        # overall_format: 0=text, 1=binary; col_count 0 means unknown/variable (REQ-883)
+    def _send_copy_out_response(self, fmt: str, col_count: int) -> None:
+        """CopyOutResponse as PostgreSQL sends it: the overall format (0 text and csv, 1 binary),
+        the result's column count, and each column's format, the same as the overall one
+        (REQ-883). A client sizes its row parser from the count (psycopg's copy.rows())."""
         overall = 1 if fmt == "binary" else 0
-        body = struct.pack("!bh", overall, 0)
+        body = struct.pack(f"!bh{col_count}h", overall, col_count, *([overall] * col_count))
         # One write per message: sent whole or not at all (see server._send_pg_error).
         self._h.wfile.write(struct.pack("!ci", _COPY_OUT_RESPONSE, len(body) + 4) + body)
         self._h.wfile.flush()
