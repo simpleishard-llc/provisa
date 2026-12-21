@@ -273,6 +273,12 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
             changed = await views.sync(conn)
     if changed:
         await _rebuild_schemas()
+    # Each view's build record seeded before any is built, then this worker brought to the model
+    # as stored: a build replaces another definition's rows only on a worker holding it
+    # (``mv.refresh``: model_current), and the seeds, a registration another refresh made, or
+    # another worker's change may each have moved it past the model this worker built.
+    await views.seed_builds(state)
+    await _rebuild_schemas(announce=False, if_stale=True)
     with_edges = names is None if edges is None else edges
     golden = await views.refresh(state, names, edges=with_edges)
     if changed:

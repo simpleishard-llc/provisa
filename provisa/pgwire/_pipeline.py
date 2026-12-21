@@ -3547,23 +3547,47 @@ async def _narrowed_by_approval(
     assert governed.role is not None  # it was governed as this role
     role = governed.role
     given = governed.session_vars
-    again, shared = await _govern_anew(
+    again, shared = await _held_by_stored_rows(
+        _govern_anew(
+            governed.sql,
+            ModelView(state, governed.role_id, governed.sql, governed.surface),
+            role,
+            session_vars=lambda: given if given is not None else session_vars_for(role),
+            product_statement=governed.product_statement,
+            as_of=governed.as_of,
+            relation_argument=governed.relation_argument,
+            parsed=governed.reading,
+            front=governed.front,
+            narrow=lambda governance: narrowed(governance, rules),
+        ),
         governed.sql,
-        ModelView(state, governed.role_id, governed.sql, governed.surface),
-        role,
-        session_vars=lambda: given if given is not None else session_vars_for(role),
-        product_statement=governed.product_statement,
-        as_of=governed.as_of,
-        relation_argument=governed.relation_argument,
-        parsed=governed.reading,
-        front=governed.front,
-        narrow=lambda governance: narrowed(governance, rules),
+        governed.role_id,
+        governed.parsed,
+        governed.gov_ctx,
+        state,
     )
     if shared and again.settings_read:
         values = given if given is not None else session_vars_for(role)
         again = await _bound_to_session(again, values, state)
     await _refuse_unheld(rules, again, governed.sql, governed.role_id, state)
     return dataclasses.replace(again, session_vars=given, reading=governed.reading)
+
+
+async def _held_by_stored_rows[T](
+    governing: Awaitable[T], sql: str, role_id: str, tree: Any, gov_ctx: Any, state: Any
+) -> T:  # REQ-203, REQ-2131
+    """``governing``, a governing of the statement again under the approval hook's filter. A
+    bitemporal view's kept history that cannot hold a row rule refuses it (``RowRuleUnheld``): the
+    role's own rules were held when the statement was governed first, so the rule unheld is the
+    hook's filter, and the statement is denied as one whose filter cannot be applied there."""
+    from provisa.audit.pipeline import write_denial
+    from provisa.mv.transform_view_rules import RowRuleUnheld
+
+    try:
+        return await governing
+    except RowRuleUnheld:
+        await write_denial(sql, role_id, tree, gov_ctx, state)  # REQ-1386
+        raise ApprovalDenied(_NOT_ON_STORED_ROWS) from None
 
 
 async def _refuse_unheld(
@@ -3590,7 +3614,7 @@ async def _refuse_unheld(
         raise ApprovalDenied(_NOT_ON_ENTITY_ROWS)
     if elsewhere & rules.keys() or not rules.keys() <= {*again.table_ids, *again.views_read}:
         await write_denial(sql, role_id, again.parsed, gov_ctx, state)  # REQ-1386
-        raise ApprovalDenied("its filter cannot be applied to the stored rows a view is read from")
+        raise ApprovalDenied(_NOT_ON_STORED_ROWS)
 
 
 @dataclass
@@ -8041,13 +8065,20 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
         from provisa.compiler.approval_filter import narrowed
 
         _governed = await _compiled_for_session(
-            await _govern_compiled(
-                statement,
-                view,
-                _session_vars(),
-                sdl_joins=sdl_joins,
-                as_of=as_of,
-                narrow=lambda governance: narrowed(governance, _rules),
+            await _held_by_stored_rows(
+                _govern_compiled(
+                    statement,
+                    view,
+                    _session_vars(),
+                    sdl_joins=sdl_joins,
+                    as_of=as_of,
+                    narrow=lambda governance: narrowed(governance, _rules),
+                ),
+                sql,
+                role_id,
+                _compiled_tree,
+                gov_ctx,
+                state,
             ),
             _session_vars(),
         )
@@ -8406,6 +8437,7 @@ async def approved_kept_read(
 
 #: Why a filter on a table refuses a read of an entity table its values were copied to.
 _NOT_ON_ENTITY_ROWS = "its filter cannot be applied to the entity values copied from a table"
+_NOT_ON_STORED_ROWS = "its filter cannot be applied to the stored rows a view is read from"
 
 
 class ApprovalDenied(PermissionError):  # REQ-203

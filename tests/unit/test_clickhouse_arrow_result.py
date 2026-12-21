@@ -23,7 +23,6 @@ from __future__ import annotations
 import asyncio
 import io
 import ipaddress
-import json
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -47,12 +46,6 @@ def _chdb(sql: str, fmt: str, settings: dict[str, str] | None = None) -> bytes:
     return chdb.query(f"{sql} SETTINGS {_UTC}{extra}", fmt).bytes()
 
 
-class _Described:
-    def __init__(self, rows: list[list[Any]]) -> None:
-        self.result_rows = rows
-        self.column_names = ()
-
-
 class _ChdbClient:
     """A clickhouse-connect client answered by chdb, recording what it was asked."""
 
@@ -69,15 +62,24 @@ class _ChdbClient:
 
     def query_arrow(self, sql, parameters=None, use_strings=None, settings=None):
         self.calls.append(("arrow", sql, {"use_strings": use_strings, "settings": settings}))
+        if parameters:
+            from clickhouse_connect.driver.binding import bind_query
+
+            # Its values bound into the text, as clickhouse-connect binds them client-side.
+            sql = bind_query(sql, parameters, timezone.utc)[0]
         pinned = {k: v for k, v in (settings or {}).items() if k != "query_id"}
         raw = _chdb(sql, "Arrow", {**self.server_settings, **pinned})
         return pa.ipc.open_file(io.BytesIO(raw)).read_all()
 
     def query(self, sql, parameters=None, settings=None):
-        self.calls.append(("query", sql, parameters))
-        if not sql.startswith("DESCRIBE ("):
-            raise AssertionError(f"rows read for {sql!r}")
-        return _Described(json.loads(_chdb(sql, "JSONCompact"))["data"])
+        # clickhouse-connect's row read takes any text holding "INSERT INTO" for an INSERT.
+        raise AssertionError(f"clickhouse-connect's row read asked: {sql!r}")
+
+    def command(self, sql, parameters=None, settings=None):
+        from clickhouse_connect.driver.summary import QuerySummary
+
+        self.calls.append(("command", sql, parameters))
+        return QuerySummary({"written_rows": "0"})
 
     def close(self) -> None:
         pass
@@ -150,39 +152,73 @@ def test_an_empty_result_names_its_columns_from_the_arrow_schema():
 
 
 def test_a_statement_with_no_result_set_is_run_as_a_command():
-    class _Commands(_ChdbClient):
-        def query(self, sql, parameters=None, settings=None):
-            self.calls.append(("query", sql, parameters))
-            return _Described([[""]]) if not sql.startswith("DESCRIBE") else _Described([])
-
-        def query_arrow(self, *a, **k):
-            raise AssertionError("a command read as Arrow")
-
-    client = _Commands()
+    client = _ChdbClient()
     result = asyncio.run(
         _driver(client).execute(authored("CREATE TABLE t (id Int64) ENGINE = Memory", "clickhouse"))
     )
     assert not is_arrow(result)
-    # The statement as written from its tree.
-    assert client.calls[0][:2] == ("query", "CREATE TABLE t (id Int64) ENGINE=Memory")
+    # The statement as written from its tree; the server's summary is its answer.
+    assert client.calls[0][:2] == ("command", "CREATE TABLE t (id Int64) ENGINE=Memory")
+    assert (result.rows, result.column_names) == ([(0,)], ["written_rows"])
 
 
 def test_an_insert_is_run_and_never_described():
     """REQ-586: ClickHouse refuses to DESCRIBE an INSERT, so asking for its columns failed a write
     whose rows were already in the table."""
-
-    class _Writes(_ChdbClient):
-        def query(self, sql, parameters=None, settings=None):
-            self.calls.append(("query", sql, parameters))
-            assert not sql.startswith("DESCRIBE"), "an INSERT described"
-            return _Described([[""]])
-
-    client = _Writes()
+    client = _ChdbClient()
     result = asyncio.run(
         _driver(client).execute(authored("INSERT INTO t VALUES (1)", "clickhouse"))
     )
     assert (result.rows, result.column_names) == ([], [])
-    assert [call[0] for call in client.calls] == ["query"]
+    assert [call[0] for call in client.calls] == ["command"]
+
+
+_LOOKS_LIKE_AN_INSERT = "x INSERT INTO y"
+
+
+def test_a_query_holding_insert_into_text_is_read_as_a_query():
+    """REQ-913: what a statement is comes from its tree. clickhouse-connect takes any text holding
+    "INSERT INTO" (whitespace before it) for an INSERT, a string literal's or a value's bound into
+    the query; such a query is read as Arrow all the same, with rows or with none, and its
+    DESCRIBE too."""
+    from tests.bound_statements import bound
+
+    text = _LOOKS_LIKE_AN_INSERT
+    asked = {
+        "literal": authored(
+            f"SELECT toInt64(number) AS id, '{text}' AS note FROM numbers(2)", "clickhouse"
+        ),
+        "no row": authored(f"SELECT toInt64(1) AS id, '{text}' AS note WHERE 0", "clickhouse"),
+        "typed": authored(
+            f"SELECT toDateTime('2024-01-02 03:04:05', 'UTC') AS at, '{text}' AS note", "clickhouse"
+        ),
+        "value": bound(
+            "SELECT 1 AS id WHERE $1 <> ''",
+            [text],
+            style=ClickHouseDriver.bind_style,
+            dialect="clickhouse",
+        ),
+    }
+    answered = {}
+    kinds = {}
+    for name, statement in asked.items():
+        client = _ChdbClient()
+        result = asyncio.run(_driver(client).execute(statement))
+        answered[name] = (result.rows, result.column_names)
+        kinds[name] = [c[0] for c in client.calls]
+    assert answered == {
+        "literal": ([(0, text), (1, text)], ["id", "note"]),
+        "no row": ([], ["id", "note"]),
+        "typed": ([(datetime(2024, 1, 2, 3, 4, 5), text)], ["at", "note"]),
+        "value": ([(1,)], ["id"]),
+    }
+    # The typed column's DESCRIBE is read as Arrow too.
+    assert kinds == {
+        "literal": ["arrow"],
+        "no row": ["arrow"],
+        "typed": ["arrow", "arrow"],
+        "value": ["arrow"],
+    }
 
 
 # -- Each value as the row read gives it ---------------------------------------------------------
@@ -364,7 +400,7 @@ def test_a_streamed_read_gives_what_a_whole_read_gives():
     assert stream.schema == whole.table.schema
     assert streamed.equals(whole.table)
     # The schema was resolved once, before the first batch: one DESCRIBE.
-    assert [kind for kind, *_ in stream_client.calls] == ["stream", "query"]
+    assert [kind for kind, *_ in stream_client.calls] == ["stream", "arrow"]
     assert stream_client.calls[1][1] == f"DESCRIBE ({authored(_AMBIGUOUS, 'clickhouse').text})"
 
     # The row face of the stream gives the whole read's rows, typed alike.
