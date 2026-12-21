@@ -31,7 +31,8 @@ domain's link and entity edge table is a registered materialized view.
   observations into its links, the hub and its values, and maps it to its broader entities; a
   values view is written by its hub's build; an edge view rebuilds its domain's edges.
 * :func:`first_builds` -- each registered view whose stored table does not stand yet is built once,
-  after the schema build that registered it.
+  after the schema build that registered it; :func:`start_first_builds` runs them detached from
+  that build's after-answer pass, as ``mv.view_rebuild.rebuild_redefined`` runs its rebuilds.
 * :func:`refresh` -- a steward's refresh, a grounding change's and a text scan's: the named
   entities' views, then the edge views, each refreshed by the materialized view machinery.
 """
@@ -40,7 +41,10 @@ domain's link and entity edge table is a registered materialized view.
 
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
 import logging
+import threading
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -91,6 +95,11 @@ log = logging.getLogger(__name__)
 #: The order the views of a refresh are built in: a hub reads its link views' observations, a
 #: values view is its hub's, an edge reads the link tables.
 BUILD_ORDER = (LINKS, HUB, VALUES, EDGES)
+
+#: The first builds under way in this process, by the registry (org environment) they build for:
+#: one at a time, so a pass that starts while another's are running builds none of them again.
+_FIRST_BUILDS: dict[int, concurrent.futures.Future[None]] = {}
+_FIRST_BUILDS_LOCK = threading.Lock()
 
 
 def _node(catalog: str, schema: str, table: str) -> exp.Table:
@@ -626,7 +635,30 @@ async def first_builds(state: Any) -> list[str]:
     """Each registered entity view whose stored table does not stand yet, built once through the
     materialized view machinery, links first. Returns the ids of the builds run. With none
     registered the store is not asked: an engine with no store of its own (embedded ClickHouse)
-    has none to answer (r516 B3)."""
+    has none to answer (r516 B3).
+
+    One run at a time per org environment in this process: a run that finds another under way
+    waits for it, then builds only what still does not stand -- a view that run built is not
+    built again."""
+    if not _registered_builds(state):
+        return []
+    key = id(state.mv_registry)
+    while True:
+        with _FIRST_BUILDS_LOCK:
+            running = _FIRST_BUILDS.get(key)
+            if running is None:
+                mine = _FIRST_BUILDS[key] = concurrent.futures.Future()
+                break
+        await asyncio.wrap_future(running)
+    try:
+        return await _first_builds(state)
+    finally:
+        with _FIRST_BUILDS_LOCK:
+            del _FIRST_BUILDS[key]
+        mine.set_result(None)
+
+
+async def _first_builds(state: Any) -> list[str]:
     builds = _registered_builds(state)
     if not builds:
         return []
@@ -638,6 +670,19 @@ async def first_builds(state: Any) -> list[str]:
         await _refresh(state, mv)
         ran.append(mv.id)
     return ran
+
+
+def start_first_builds(state: Any) -> concurrent.futures.Future[None] | None:
+    """REQ-2281 (amended 2026-12-01): :func:`first_builds` on a background worker, detached from
+    the build's after-answer pass that calls it, as ``mv.view_rebuild.rebuild_redefined`` starts
+    its rebuilds: the pass, and a boot's answer to ``/health``, never wait on an entity build. A
+    read of a view before its first build ends answers as a read of any stored view not built
+    yet. The future of the work started; None when no entity view is registered."""
+    from provisa.core.connection_loop import spawn_background  # noqa: PLC0415
+
+    if not _registered_builds(state):
+        return None
+    return spawn_background(first_builds(state), name="entity views: first builds")
 
 
 def _answer(view: ServedTable, mv: "MVDefinition", book: Any) -> None:
