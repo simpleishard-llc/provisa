@@ -62,6 +62,7 @@ vi.mock("../../../api/lineage", () => ({
 }));
 
 import { OntologyModal } from "../OntologyGraph";
+import { setStored } from "../../../lib/browserStorage";
 import { WHOLE, termGraph, termPreset } from "../ontologyPresets";
 
 // species and breed are the shelter's columns' terms, breed KIND_OF species; clinic, a term of the
@@ -85,6 +86,9 @@ const WORLD: World = world({
 
 beforeEach(() => {
   window.localStorage.clear();
+  // A reader who chose 3D for this graph, where its Focus filter is (a term's graph opens in 2D,
+  // as its inline graph does: maintainer 2026-12-21). The modal here keeps the whole ontology's.
+  setStored("graph3d.ontology.org", JSON.stringify({ flat: false }));
   wire.sent.length = 0;
   view.domains = null;
   wire.read = server(WORLD).read;

@@ -669,13 +669,13 @@ def test_a_neo4j_statement_is_terminated(reader):
 
 @pytest.mark.parametrize(("budget", "limit"), [(1.5, 2), (60, 5), (None, None)])
 def test_a_qdrant_read_carries_what_is_left_of_the_request(budget, limit):
-    from provisa.qdrant.fetch import read_limit
+    from provisa.qdrant.fetch import call_limit
 
     if budget is None:
-        assert read_limit() is None
+        assert call_limit() is None
         return
     with request_deadline.within(budget):
-        assert read_limit() == limit
+        assert call_limit() == limit
 
 
 def test_every_qdrant_read_carries_the_limit():

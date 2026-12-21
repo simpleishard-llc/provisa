@@ -36,6 +36,7 @@ from provisa.entities.runner import EntityStore, ScanBook
 if TYPE_CHECKING:
     from provisa.core.database import Connection
     from provisa.entities.alias_review import Evidence
+    from provisa.entities.crosswalk_store import CrosswalkTable
     from provisa.entities.model import Entity
     from provisa.entities.plans import (
         DeclaredEdges,
@@ -46,6 +47,16 @@ if TYPE_CHECKING:
     )
     from provisa.entities.references import Link
     from provisa.entities.weights import NameWeight
+
+    #: A table whose change signal an entity's or edge view's refresh reads.
+    Tagged = (
+        GroundedColumn
+        | ListedTable
+        | LookedUpTable
+        | CrosswalkTable
+        | DeclaredEdges
+        | DocumentTexts
+    )
 
 log = logging.getLogger(__name__)
 
@@ -214,7 +225,7 @@ async def register_entity_tables(
 async def _signal(
     state: Any,
     domain_id: str,
-    tagged: "Sequence[GroundedColumn | ListedTable | LookedUpTable | DeclaredEdges | DocumentTexts]",
+    tagged: "Sequence[Tagged]",
 ) -> str | None:
     """The domain's change signal: its grounded (or declared) tables' input token
     (``mv.input_signals``), None when one of them offers none."""
@@ -228,7 +239,7 @@ async def _signal(
 
 async def signals_read(
     state: Any,
-    tagged: "Sequence[GroundedColumn | ListedTable | LookedUpTable | DeclaredEdges | DocumentTexts]",
+    tagged: "Sequence[Tagged]",
 ) -> "Callable[[str, Any], Awaitable[str | None]]":
     """Every domain's change signal among ``tagged`` (grouped by domain), read before anything is
     built: a watermark that cannot be read (``WatermarkReadError``) fails the refresh here, with no
@@ -262,6 +273,12 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
             changed = await views.sync(conn)
     if changed:
         await _rebuild_schemas()
+    # Each view's build record seeded before any is built, then this worker brought to the model
+    # as stored: a build replaces another definition's rows only on a worker holding it
+    # (``mv.refresh``: model_current), and the seeds, a registration another refresh made, or
+    # another worker's change may each have moved it past the model this worker built.
+    await views.seed_builds(state)
+    await _rebuild_schemas(announce=False, if_stale=True)
     with_edges = names is None if edges is None else edges
     golden = await views.refresh(state, names, edges=with_edges)
     if changed:
@@ -355,6 +372,17 @@ async def blocks(name: str, domains: list[str]) -> list[dict]:
     from provisa.entities.runner import read_blocks
 
     return await read_blocks(entity_store(state, f"blocks of {name}"), name, domains)
+
+
+async def crosswalk_refusals(name: str, domains: list[str]) -> list[dict]:
+    """REQ-2281 (amended 2026-12-20): entity ``name``'s cross-reference rows its adapters refused,
+    in the observation tables of ``domains``, read as the system."""
+    from provisa.api.app import state
+    from provisa.entities.runner import read_crosswalk_refusals
+
+    return await read_crosswalk_refusals(
+        entity_store(state, f"crosswalk refusals of {name}"), name, domains
+    )
 
 
 async def column_aliases(name: str, domains: list[str]) -> list[dict]:

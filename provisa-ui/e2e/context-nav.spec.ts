@@ -25,7 +25,8 @@ test("the Context group opens the Ontology, Documents, Context Sync and Context 
 
   await list.getByRole("link", { name: "Documents", exact: true }).click();
   await expect(page).toHaveURL(/\/context\/documents$/);
-  await expect(page.getByTestId("page-title")).toHaveText("Documents");
+  // No page title (maintainer 2026-12-15): the Documents page is known by its filter.
+  await expect(page.getByTestId("reflib-filter")).toBeVisible();
 
   await list.getByRole("link", { name: "Context Sync", exact: true }).click();
   await expect(page).toHaveURL(/\/context\/sync$/);

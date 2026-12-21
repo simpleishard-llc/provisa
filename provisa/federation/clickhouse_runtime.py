@@ -61,6 +61,14 @@ from provisa.federation.attach_connection import (
     one_at_a_time,
     refuse_moved_on,
 )
+from provisa.federation.clickhouse_answer_types import (
+    asks_types,
+    described,
+    may_need,
+    retypes,
+    typed_stream,
+    typed_table,
+)
 from provisa.federation.clickhouse_quoting import bind_table, ch_ident, ch_lit
 from provisa.federation.clickhouse_store import drop_table_ddl, system_rows
 from provisa.federation.execution_auth import kept_write, write_held
@@ -68,8 +76,8 @@ from provisa.federation.file_locks import ReadersWriterGate
 from provisa.federation.sql_nodes import insert_select, select_all
 from provisa.federation.sql_nodes import table as table_node
 from provisa.federation.land_guard import LandGuard
-from provisa.executor.drivers import clickhouse_condition_cache
-from provisa.executor.drivers.clickhouse import result_names
+from provisa.federation import clickhouse_condition_cache
+from provisa.executor.drivers.clickhouse import read_rows
 from provisa.executor.result import QueryResult, ResultStream
 
 if TYPE_CHECKING:
@@ -327,11 +335,15 @@ class _ServerBackend:
         self._client.command(sql, parameters=params or None)
 
     def query(self, sql: str, params: dict | None = None) -> tuple[list[tuple], list[str]]:
+        # Read as Arrow, its values those the row read gives (read_rows): clickhouse-connect's row
+        # read (client.query) takes any text holding "INSERT INTO" -- a string literal -- for an
+        # INSERT and asks the server for no output format.
         qid = str(uuid.uuid4())
+        settings = _settings(qid, sql)
         with request_deadline.cancel_on_deadline(lambda: self._kill(qid)):
-            res = self._client.query(sql, parameters=params or None, settings=_settings(qid, sql))
-            names = result_names(self._client, sql, params or None, res.column_names)
-        return [tuple(r) for r in res.result_rows], names
+            return read_rows(
+                self._client, sql, params or None, settings, settings.get("session_timezone")
+            )
 
     def query_arrow(self, sql: str, params: dict | None = None) -> pa.Table:
         # clickhouse-connect requests FORMAT Arrow and returns a native pyarrow Table — no row
@@ -1108,7 +1120,7 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         ask = kept_write()
         if ask is not None:
             with write_held(self._attach_gate, ask):
-                return self._whole(*self._driven(statement))
+                return self._whole(statement, self._driven(statement))
         schema, batches = self.run_arrow_stream(statement)
         return stream_rows_from_arrow(
             *bytes_stream(schema, batches),
@@ -1116,13 +1128,27 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
             declared=schema,
         )
 
-    def _whole(self, sql: str, params: dict | None) -> ResultStream:
-        """The answer of ``sql`` read whole, so a String column is text or bytes in all of it."""
+    def _whole(self, statement: BoundStatement, driven: tuple[str, dict | None]) -> ResultStream:
+        """The answer of ``statement`` (run as ``driven``) read whole, so a String column is text
+        or bytes in all of it."""
         import pyarrow as pa
 
-        schema, batches = self._backend.query_arrow_stream(sql, params)
-        table = table_bytes_where_not_text(pa.Table.from_batches(batches, schema=schema))
-        return stream_rows_from_arrow(table.schema, iter(table.to_batches()), declared=schema)
+        schema, batches = self._backend.query_arrow_stream(*driven)
+        table = pa.Table.from_batches(batches, schema=schema)
+        typed = typed_table(table, self._retypes(statement, schema))
+        held = table_bytes_where_not_text(typed)
+        return stream_rows_from_arrow(held.schema, iter(held.to_batches()), declared=typed.schema)
+
+    def _retypes(
+        self, statement: BoundStatement, schema: pa.Schema
+    ) -> dict[int, tuple[pa.DataType, Any]]:
+        """The columns of the answer of ``statement`` (``schema`` its Arrow)
+        that are of a type ClickHouse's Arrow has no form of, read of the statement's own types
+        (clickhouse_answer_types)."""
+        if not (asks_types(statement) and may_need(schema)):
+            return {}
+        rows, _ = self._backend.query(*self._driven(described(statement)))
+        return retypes(schema, [str(row[1]) for row in rows])
 
     async def run(self, statement: BoundStatement) -> QueryResult:
         sql, params = self._driven(statement)
@@ -1131,7 +1157,7 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         def _held(sql: str, params: dict | None) -> ResultStream:
             # REQ-1895: a governed write is asked again once it has its turn on the executor.
             with write_held(self._attach_gate, ask):
-                return self._whole(sql, params)
+                return self._whole(statement, (sql, params))
 
         return await run_async_materialized(_held, sql, params)
 
@@ -1141,7 +1167,9 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         columnar end-to-end; its values go as typed server-side parameters
         (:data:`TYPED_PARAMETERS`), by name."""
         with write_held(self._attach_gate, kept_write()):
-            return self._backend.query_arrow(*self._driven(statement))
+            driven = self._driven(statement)
+            table = self._backend.query_arrow(*driven)
+            return typed_table(table, self._retypes(statement, table.schema))
 
     def run_arrow_stream(
         self, statement: BoundStatement
@@ -1150,10 +1178,13 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         iterator)`` — the ENGINE ARROW_STREAM terminal for the Flight server (REQ-986). A
         governed write is read whole, inside its hold (``write_held``)."""
         ask = kept_write()
+        driven = self._driven(statement)
         if ask is None:
-            return self._backend.query_arrow_stream(*self._driven(statement))
+            schema, batches = self._backend.query_arrow_stream(*driven)
+            return typed_stream(schema, batches, self._retypes(statement, schema))
         with write_held(self._attach_gate, ask):
-            table = self._backend.query_arrow(*self._driven(statement))
+            table = self._backend.query_arrow(*driven)
+            table = typed_table(table, self._retypes(statement, table.schema))
         return table.schema, iter(table.to_batches())
 
     @property

@@ -113,7 +113,7 @@ mod here {
             self.lender.get().0.closed()
         }
 
-        fn lend(self: Arc<Self>) -> crate::front::Lending {
+        fn lend(self: Arc<Self>) -> crate::core::Lending {
             Box::pin(async move {
                 let lender = &self.lender.get().0;
                 let grant = match lender.line_up().ok()? {
@@ -545,6 +545,10 @@ mod here {
                 (false, _) => b"null",
             }
         }
+
+        fn is_list(&self) -> bool {
+            self.field.is_list()
+        }
     }
 
     impl Writing for Writer {
@@ -719,7 +723,7 @@ mod here {
             let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
             json::body(body)
                 .and_then(|body| Ask::of(&headers, body))
-                .is_some_and(|ask| self.0.holds(&ask, role.or(ask.roles).unwrap_or_default()))
+                .is_some_and(|ask| self.0.holds(&ask, role.or(ask.headers.roles).unwrap_or_default()))
         }
 
         /// `valid_until`: seconds since the epoch at which the plan is not served any more (the
@@ -786,7 +790,7 @@ mod here {
                 bytes,
             };
             // An unsecured caller's role is the header it sent; a resolved one's is its principal's.
-            let role = role.or(ask.roles).unwrap_or_default();
+            let role = role.or(ask.headers.roles).unwrap_or_default();
             Ok(self.0.keep(&ask, role, bound.into_iter().map(Into::into).collect(), plan))
         }
 
@@ -835,7 +839,7 @@ mod here {
                 },
                 bytes: CACHED_BYTES + body.len(),
             };
-            let role = role.or(ask.roles).unwrap_or_default();
+            let role = role.or(ask.headers.roles).unwrap_or_default();
             Ok(self.0.keep(&ask, role, Vec::new(), plan))
         }
 

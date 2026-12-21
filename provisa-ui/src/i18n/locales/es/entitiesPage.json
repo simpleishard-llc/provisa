@@ -1,6 +1,5 @@
 {
   "entitiesPage": {
-    "title": "Entidades",
     "filterPlaceholder": "Filtrar entidades",
     "loading": "Cargando entidades...",
     "intro": "Una entidad indica qué registros de distintas fuentes son lo mismo. Sus fuentes son los anclajes de su término, cada uno con un rol; Provisa construye su hub y sus vínculos.",
@@ -206,6 +205,27 @@
         "mention": "Texto analizado"
       }
     },
-    "definedTitle": "Definido en"
+    "definedTitle": "Definido en",
+    "crosswalksTitle": "Tablas de referencias cruzadas",
+    "crosswalksHelp": "La tabla de referencias cruzadas de un hub de MDM vincula cada registro de origen con su ID dorado. Indique la tabla, sus columnas de ID dorado, sistema de origen y clave de origen, y asigne cada sistema de origen a una tabla registrada; las filas que comparten un ID dorado son un registro.",
+    "noCrosswalks": "No hay tablas de referencias cruzadas.",
+    "crosswalkHidden": "Una tabla de referencias cruzadas en un dominio que no puede leer",
+    "crosswalkColumns": "ID dorado {{golden}}, sistema {{system}}, clave {{key}}:",
+    "crosswalkMapping": "{{system}} a {{table}}",
+    "removeCrosswalk": "Quitar tabla de referencias cruzadas",
+    "crosswalkTableLabel": "Tabla de referencias cruzadas",
+    "crosswalkGoldenLabel": "Columna de ID dorado",
+    "crosswalkSystemLabel": "Columna de sistema de origen",
+    "crosswalkSourceTableLabel": "Columna de tabla de origen",
+    "crosswalkKeyLabel": "Columna de clave de origen",
+    "crosswalkMappingSystemLabel": "Sistema de origen",
+    "crosswalkMappingSourceTableLabel": "Tabla de origen",
+    "crosswalkMappingTableLabel": "Se asigna a la tabla",
+    "crosswalkMappingColumnsLabel": "Columnas de clave, en orden",
+    "crosswalkMappingColumnsDefault": "La única columna de clave de la tabla",
+    "crosswalkMappingSeparatorLabel": "Separador",
+    "addCrosswalkMapping": "Añadir asignación",
+    "removeCrosswalkMapping": "Quitar asignación",
+    "addCrosswalk": "Añadir tabla de referencias cruzadas"
   }
 }

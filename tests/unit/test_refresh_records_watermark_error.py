@@ -187,6 +187,10 @@ def entity_refresh(monkeypatch):
     async def unchanged(_conn) -> bool:
         return False
 
+    async def current(**_kwargs) -> bool:
+        # The worker already holds the model as stored: nothing to load.
+        return False
+
     async def refresh_mv(state, mv) -> None:
         # As mv.refresh.refresh_mv runs an entity view's build: its failure is the view's error.
         try:
@@ -200,11 +204,13 @@ def entity_refresh(monkeypatch):
         "state",
         SimpleNamespace(
             model_db=SimpleNamespace(acquire=_acquire),
+            tenant_db=None,
             federation_engine=object(),
             mv_registry=_registered(served.hub_table("party"), served.edge_table("e1")),
         ),
         raising=False,
     )
+    monkeypatch.setattr(app, "_rebuild_schemas", current)
     monkeypatch.setattr(plans, "load_plans", load_plans)
     monkeypatch.setattr(plans, "load_edge_plan", load_edge_plan)
     monkeypatch.setattr(runner, "refresh_plan", refresh_plan)

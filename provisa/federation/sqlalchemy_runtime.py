@@ -28,6 +28,7 @@ from decimal import Decimal
 from typing import Any
 
 from provisa.core import request_deadline
+from provisa.core.sync_pool import kept_pool
 from provisa.executor.result import QueryResult, ResultStream, StreamingQueryResult
 from provisa.executor.statement_cancel import dbapi_cancel, driver_of
 from provisa.federation.runtime_support import (
@@ -158,6 +159,19 @@ def _deadline_bounded(cancel: Callable[[], None] | None) -> Iterator[None]:
         yield
 
 
+def _fetched(conn: Any, cancel: Callable[[], None] | None, fetch: Callable[[], Any]) -> Any:  # noqa: ANN401
+    """A stream's next batch, ``fetch()``, cancellable at the request's deadline. A batch a cancel
+    was sent for has its connection invalidated now: the stream gives it back later, once this
+    error has been handled, and its pool must not lend it again (``request_deadline.spoiled``)."""
+    try:
+        with _deadline_bounded(cancel):
+            return fetch()
+    except BaseException as exc:
+        if request_deadline.spoiled(exc):
+            conn.invalidate()
+        raise
+
+
 class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
     def __init__(self, *, url: str, catalog_qualified: bool = True) -> None:
         from sqlalchemy import create_engine, event, make_url
@@ -165,7 +179,12 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
         # REQ-990: a SingleStore store's bulk write streams through LOAD DATA LOCAL INFILE, which
         # the client only honours when local_infile is enabled on the connection.
         local_infile = make_url(url).get_backend_name() == "singlestoredb"
-        self._sa = create_engine(url, connect_args={"local_infile": True} if local_infile else {})
+        # REQ-1895: up to 15 kept, closed down to 5 once unused for POOL_IDLE_S.
+        self._sa = create_engine(
+            url,
+            connect_args={"local_infile": True} if local_infile else {},
+            **kept_pool(url, least=5, most=15),
+        )
         if self._sa.dialect.driver == "psycopg2":
             event.listen(self._sa, "connect", _psycopg2_connected(self._sa.dialect.name))
         self._con = self._sa.raw_connection()  # a DBAPI connection (cursor) — cache terminal + run
@@ -267,8 +286,7 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
 
         def _batches() -> Any:
             while True:
-                with _deadline_bounded(cancel):
-                    chunk = result.fetchmany(_STREAM_BATCH_ROWS)
+                chunk = _fetched(conn, cancel, lambda: result.fetchmany(_STREAM_BATCH_ROWS))
                 if not chunk:
                     return
                 yield [typed(r) for r in chunk]
@@ -298,8 +316,7 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
 
         def _batches() -> Any:
             while True:
-                with request_deadline.cancel_on_deadline(cur.cancel):
-                    chunk = cur.fetchmany(_STREAM_BATCH_ROWS)
+                chunk = _fetched(conn, cur.cancel, lambda: cur.fetchmany(_STREAM_BATCH_ROWS))
                 if not chunk:
                     return
                 yield [tuple(r) for r in chunk]

@@ -48,7 +48,9 @@ import sqlglot
 from provisa.federation.execution_auth import plan_authorization
 from provisa.federation.model_answers import answers_in_force, holds_no_rows_aside, wakes_engine
 
+from provisa.api.governed_model import governed_on
 from provisa.api.org_runtime import sources_read as _sources_read
+from provisa.api.role_surface import built_surface
 from provisa.audit.pipeline import PendingAudit
 from provisa.core import handed_failure, source_indexes
 from provisa.core.session_time_zone import zone_cache_key
@@ -62,6 +64,7 @@ from provisa.pgwire.governed_plan import (
     DecisionSlot,
     ModelView,
     PlanSlot,
+    acting_runtime,
     for_session,
     governance_settings,
     planned,
@@ -272,6 +275,10 @@ class _Plan:
     # REQ-1920: every stored view the rows were read from, this region's or another's, by its name,
     # with the completion time (UTC) of the build read. Set with ``replicas_read``.
     views_read: dict[str, datetime] = field(default_factory=dict)
+    # REQ-1920 (amended 2026-12-14): every table and view the statement was answered from the rows
+    # this process holds of it in memory (the hot tier, put in as constants), by its registered
+    # (source, schema, table), with when those rows were read (UTC). Set as it is optimized.
+    held_read: dict[tuple[str, str, str], datetime] = field(default_factory=dict)
     # REQ-1922: the region whose data answered, when the statement read only what one other
     # region keeps, in place there (``query_residency.Residency.answered_in``); the audit record
     # names it. None: this node's region answered.
@@ -672,6 +679,12 @@ async def _optimize_and_route(
 
         exec_tree = _view.tree
         answered_reads_stand(exec_tree, ctx)
+    # REQ-1920: the rows held in memory before this statement asks for any: one of these put in
+    # answers it from memory; rows the stage fetches now and holds are a live read.
+    _hot_manager = getattr(state, "hot_manager", None)
+    _held_before = (
+        {} if _hot_manager is None else _hot_manager.entries_for((*table_ids, *views_read))
+    )
     # ``extra_selections``: the fields a GraphQL query reads of a graphql_remote table beyond its
     # columns (``CompiledQuery.gql_remote_extra_selections``), fetched with it.
     _rewrites, _values_ctes, _dropped = await _materialize_api_to_engine_cache(
@@ -686,15 +699,17 @@ async def _optimize_and_route(
         role_id=gov_ctx.role_id,
     )
     # The registered tables the names in those are keys of, read before the names are replaced.
-    _ids_of = (
+    _rows_of = (
         {
-            r.key: r.row["id"]
+            r.key: r.row
             for r in statement_reads(state, exec_tree, (*table_ids, *views_read))
             if r.row is not None
         }
         if _values_ctes or _dropped
         else {}
     )
+    _ids_of = {key: row["id"] for key, row in _rows_of.items()}
+    held = _held_read(_values_ctes, _rows_of, _held_before)
     _actually_dropped: set[str] = set()
     if _dropped:
         from provisa.compiler.nf_extractor import drop_union_branches_for_table, reads_table
@@ -803,7 +818,22 @@ async def _optimize_and_route(
         # REQ-2167: a statement reading no table is the engine's, which names SELECT 1 "1";
         # PostgreSQL names it ?column?.
         name_as_postgres(exec_tree)
-    return exec_tree, decision, optimized, sources, tuple(opt_labels)
+    return exec_tree, decision, optimized, sources, tuple(opt_labels), held
+
+
+def _held_read(
+    values_ctes: dict[str, Any], rows_of: dict[str, dict], held_before: dict[int, Any]
+) -> dict[tuple[str, str, str], datetime]:
+    """Each registered table or view ``values_ctes`` put in from the rows held in memory before
+    the statement was optimized (``held_before``, by id), by its (source, schema, table), with when
+    those rows were read (REQ-1920)."""
+    held: dict[tuple[str, str, str], datetime] = {}
+    for name, rows in values_ctes.items():
+        row = rows_of.get(name)
+        if row is None or held_before.get(row["id"]) is not rows:
+            continue
+        held[(row["source_id"], row["schema_name"], row["table_name"])] = rows.read_at
+    return held
 
 
 def _refuse_unbound(state: Any, sources: Any) -> None:
@@ -1358,7 +1388,7 @@ async def _route_by_model(exec_tree: Any, governed_sql: str, gov_ctx, ctx, state
     if routed:
         return routed[-1]
     _refuse_unbound(state, kept[1])
-    return exec_tree, kept[0], False, set(kept[1]), ()
+    return exec_tree, kept[0], False, set(kept[1]), (), {}
 
 
 async def _optimize_and_route_cached(
@@ -1432,7 +1462,7 @@ async def _optimize_and_route_cached(
         )
         if _kept_decision is not None:
             _refuse_unbound(state, _kept_decision[1])
-            return exec_tree, _kept_decision[0], False, set(_kept_decision[1]), ()
+            return exec_tree, _kept_decision[0], False, set(_kept_decision[1]), (), {}
 
     # A request's route hint is the request's own: its decision is not the shape's to keep. A
     # statement a view answers depends on the view being fresh now: never the shape's to keep.
@@ -1513,7 +1543,7 @@ async def _optimize_and_route_cached(
         )
         if _slot is not None:
             _slot.keep((decision, frozenset(_cached.sources)))
-        return exec_tree, decision, False, set(_cached.sources), ()
+        return exec_tree, decision, False, set(_cached.sources), (), {}
 
     result = await _optimize_and_route(
         _routed_tree(),
@@ -1531,7 +1561,7 @@ async def _optimize_and_route_cached(
         read_args=read_args,
         building=building,
     )
-    _exec_tree_out, decision, optimized, sources, opt_labels = result
+    _exec_tree_out, decision, optimized, sources, opt_labels, _ = result
     # Guaranteed by would_materialize_optimize(exec_tree, state) being False (see module
     # docstring): no rewrite/inline/drop branch had anything to act on, so the statement passed
     # through unchanged
@@ -1604,13 +1634,15 @@ async def _hot_routed(slot: DecisionSlot, state: Any, route: Callable[[], Awaita
     request is given its own copy, which the stages after routing may change."""
     kept = slot.cached()
     if kept is None:
-        tree, decision, optimized, sources, labels = await route()
+        tree, decision, optimized, sources, labels, held = await route()
         if labels and all(label.startswith(_HOT_INLINE) for label in labels):
-            slot.keep((tree.copy(), decision, optimized, frozenset(sources), labels))
-        return tree, decision, optimized, sources, labels
-    tree, decision, optimized, sources, labels = kept
+            # The rows held hot and when they were read are kept with it: the slot is left behind
+            # when they are held again (_hot_route_slot).
+            slot.keep((tree.copy(), decision, optimized, frozenset(sources), labels, held))
+        return tree, decision, optimized, sources, labels, held
+    tree, decision, optimized, sources, labels, held = kept
     _refuse_unbound(state, sources)
-    return tree.copy(), decision, optimized, set(sources), labels
+    return tree.copy(), decision, optimized, set(sources), labels, dict(held)
 
 
 def _hot_generation(state: Any) -> int | None:
@@ -2382,31 +2414,48 @@ async def _govern_and_route_planned(
     # REQ-1163: a relation's time given as a bound value is part of the statement it governs.
     if params and "=>" in sql:  # REQ-913: walk-test, only a named argument takes a bound time
         sql, params, parsed = _bind_travel_params(sql, params, parsed)
-    # REQ-2092: what governing costs a request (a kept plan's lookup included), beside the others
-    with _stage(_tracer, "pipeline.governance", name="governance", request_only=True):
-        governed = await govern_statement(
-            sql,
-            role_id,
-            session_vars=session_vars,
-            product_statement=product_statement,
+    # REQ-2396: governed and routed in work bound once to the model of the role's surface; each
+    # stage still refuses a role the model in force no longer has.
+    with _role_model_held(role_id, sql):
+        # REQ-2092: what governing costs a request (a kept plan's lookup included), beside the
+        # others
+        with _stage(_tracer, "pipeline.governance", name="governance", request_only=True):
+            governed = await govern_statement(
+                sql,
+                role_id,
+                session_vars=session_vars,
+                product_statement=product_statement,
+                as_of=as_of,
+                relation_argument=relation_argument,
+                parsed=parsed,
+                by_shape=explain is None and building is None,
+            )
+        return await _route_bounded(
+            governed,
+            approved=approved,
+            params=params,
             as_of=as_of,
-            relation_argument=relation_argument,
-            parsed=parsed,
-            by_shape=explain is None and building is None,
+            deliver=deliver,
+            buffered=buffered,
+            explain=explain,
+            serve_cached=serve_cached,
+            wire_formats=wire_formats,
+            route_hint=route_hint,
+            building=building,
         )
-    return await _route_bounded(
-        governed,
-        approved=approved,
-        params=params,
-        as_of=as_of,
-        deliver=deliver,
-        buffered=buffered,
-        explain=explain,
-        serve_cached=serve_cached,
-        wire_formats=wire_formats,
-        route_hint=route_hint,
-        building=building,
-    )
+
+
+def _role_model_held(role_id: str, sql: str) -> contextlib.AbstractContextManager[None]:
+    """The work of one request on the model of ``role_id``'s surface as it is now, bound once
+    (``governed_model.governed_on``), so each stage that takes the same surface after it is not
+    bound again (REQ-2396). A role with no surface is refused by the stage that takes it."""
+    from provisa.api.app import state
+
+    runtime = acting_runtime(state)
+    held = runtime.surfaces.get(role_id)
+    if held is None:
+        return contextlib.nullcontext()
+    return governed_on(state, built_surface(held), role_id, sql, runtime)
 
 
 def _bind_travel_params(
@@ -3477,7 +3526,6 @@ async def _route_bounded(governed: "_Governed", *, approved: bool = False, **how
     again. Said by ``kept_mutations`` alone, whose reads are such steps."""
     from provisa.api.app import state
     from provisa.api.data.materialization import statement_scratch
-    from provisa.api.governed_model import governed_on
 
     with (
         statement_scratch() as scratch,
@@ -3528,7 +3576,6 @@ async def admit_read(sql: str, role_id: str, state: Any) -> None:  # REQ-2282, R
     """Raise the refusal ``role_id`` would get for the read ``sql`` under its rights or by the
     approval hook, and run nothing: the statement is neither routed nor sent to a source. What is
     kept of governing it serves the read itself (REQ-1877); the hook is asked again for that one."""
-    from provisa.api.governed_model import governed_on
 
     governed = await govern_statement(sql, role_id)
     with governed_on(state, governed.surface, role_id):
@@ -3547,23 +3594,47 @@ async def _narrowed_by_approval(
     assert governed.role is not None  # it was governed as this role
     role = governed.role
     given = governed.session_vars
-    again, shared = await _govern_anew(
+    again, shared = await _held_by_stored_rows(
+        _govern_anew(
+            governed.sql,
+            ModelView(state, governed.role_id, governed.sql, governed.surface),
+            role,
+            session_vars=lambda: given if given is not None else session_vars_for(role),
+            product_statement=governed.product_statement,
+            as_of=governed.as_of,
+            relation_argument=governed.relation_argument,
+            parsed=governed.reading,
+            front=governed.front,
+            narrow=lambda governance: narrowed(governance, rules),
+        ),
         governed.sql,
-        ModelView(state, governed.role_id, governed.sql, governed.surface),
-        role,
-        session_vars=lambda: given if given is not None else session_vars_for(role),
-        product_statement=governed.product_statement,
-        as_of=governed.as_of,
-        relation_argument=governed.relation_argument,
-        parsed=governed.reading,
-        front=governed.front,
-        narrow=lambda governance: narrowed(governance, rules),
+        governed.role_id,
+        governed.parsed,
+        governed.gov_ctx,
+        state,
     )
     if shared and again.settings_read:
         values = given if given is not None else session_vars_for(role)
         again = await _bound_to_session(again, values, state)
     await _refuse_unheld(rules, again, governed.sql, governed.role_id, state)
     return dataclasses.replace(again, session_vars=given, reading=governed.reading)
+
+
+async def _held_by_stored_rows[T](
+    governing: Awaitable[T], sql: str, role_id: str, tree: Any, gov_ctx: Any, state: Any
+) -> T:  # REQ-203, REQ-2131
+    """``governing``, a governing of the statement again under the approval hook's filter. A
+    bitemporal view's kept history that cannot hold a row rule refuses it (``RowRuleUnheld``): the
+    role's own rules were held when the statement was governed first, so the rule unheld is the
+    hook's filter, and the statement is denied as one whose filter cannot be applied there."""
+    from provisa.audit.pipeline import write_denial
+    from provisa.mv.transform_view_rules import RowRuleUnheld
+
+    try:
+        return await governing
+    except RowRuleUnheld:
+        await write_denial(sql, role_id, tree, gov_ctx, state)  # REQ-1386
+        raise ApprovalDenied(_NOT_ON_STORED_ROWS) from None
 
 
 async def _refuse_unheld(
@@ -3590,7 +3661,7 @@ async def _refuse_unheld(
         raise ApprovalDenied(_NOT_ON_ENTITY_ROWS)
     if elsewhere & rules.keys() or not rules.keys() <= {*again.table_ids, *again.views_read}:
         await write_denial(sql, role_id, again.parsed, gov_ctx, state)  # REQ-1386
-        raise ApprovalDenied("its filter cannot be applied to the stored rows a view is read from")
+        raise ApprovalDenied(_NOT_ON_STORED_ROWS)
 
 
 @dataclass
@@ -3790,6 +3861,7 @@ async def _step_rows(plan: "_Plan", read: "_Plan", state: Any) -> QueryResult:
     result = (await _execute_plan_bound(read, state)).materialize()
     plan.replicas_read = {**plan.replicas_read, **read.replicas_read}
     plan.views_read = {**plan.views_read, **read.views_read}
+    plan.held_read = {**plan.held_read, **read.held_read}
     return result
 
 
@@ -4699,6 +4771,7 @@ async def route_governed(
         _optimized,
         _sources,
         _opts,
+        _held_rows,
     ) = await _route_by_model(
         _physical,
         governed_semantic,
@@ -5038,6 +5111,7 @@ async def route_governed(
             sources=frozenset(_sources),
             route_reason=decision.reason,
             optimizations=_opts,
+            held_read=_held_rows,
             pk_bounds=_row_level_bounds(Route.ENGINE, _row_level),  # REQ-1865, REQ-1915
             response_cacheable=_raw_cacheable,  # REQ-1897
             cache_sql=governed_semantic,
@@ -5194,6 +5268,7 @@ async def route_governed(
             sources=frozenset(_sources),
             route_reason=decision.reason,
             optimizations=_opts,
+            held_read=_held_rows,
             pk_bounds=_row_level_bounds(decision.route, _row_level),  # REQ-1865, REQ-1915
             response_cacheable=_raw_cacheable,  # REQ-1897
             cache_sql=governed_semantic,
@@ -8041,13 +8116,20 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
         from provisa.compiler.approval_filter import narrowed
 
         _governed = await _compiled_for_session(
-            await _govern_compiled(
-                statement,
-                view,
-                _session_vars(),
-                sdl_joins=sdl_joins,
-                as_of=as_of,
-                narrow=lambda governance: narrowed(governance, _rules),
+            await _held_by_stored_rows(
+                _govern_compiled(
+                    statement,
+                    view,
+                    _session_vars(),
+                    sdl_joins=sdl_joins,
+                    as_of=as_of,
+                    narrow=lambda governance: narrowed(governance, _rules),
+                ),
+                sql,
+                role_id,
+                _compiled_tree,
+                gov_ctx,
+                state,
             ),
             _session_vars(),
         )
@@ -8406,6 +8488,7 @@ async def approved_kept_read(
 
 #: Why a filter on a table refuses a read of an entity table its values were copied to.
 _NOT_ON_ENTITY_ROWS = "its filter cannot be applied to the entity values copied from a table"
+_NOT_ON_STORED_ROWS = "its filter cannot be applied to the stored rows a view is read from"
 
 
 class ApprovalDenied(PermissionError):  # REQ-203
@@ -9017,6 +9100,7 @@ async def _route_compiled(
         _optimized,
         sources,
         _opts,
+        _held_rows,
     ) = await _route_by_model(
         _exec_tree,
         governed_sql,
@@ -9250,6 +9334,7 @@ async def _route_compiled(
             sources=frozenset(sources),
             route_reason=decision.reason,
             optimizations=_opts,
+            held_read=_held_rows,
             pk_bounds=_row_level_bounds(Route.ENGINE, row_level),  # REQ-1865, REQ-1915
             # REQ-1897: the compiled surfaces (GraphQL-via-plan, Cypher, REST, JSON:API, gRPC)
             # hand this function a read the compiler built from a query AST; writes take the
@@ -9345,6 +9430,9 @@ async def _route_compiled(
                 generated=True,
                 # As a source of PostgreSQL's dialect is sent it (direct_physical).
                 json_build_object=dialect == "postgres",
+                # REQ-2403: the physical statement's text, written above; the marks since are the
+                # tables' meta, which no text holds.
+                written=physical_sql,
             )
             _direct = (_lowered_direct, _lowered_direct.text(), physical_sql)
             if not _optimized:
@@ -9387,6 +9475,7 @@ async def _route_compiled(
             sources=frozenset(sources),
             route_reason=decision.reason,
             optimizations=_opts,
+            held_read=_held_rows,
             pk_bounds=_row_level_bounds(decision.route, row_level),  # REQ-1865, REQ-1915
             # REQ-1897: the compiled surfaces (GraphQL-via-plan, Cypher, REST, JSON:API, gRPC)
             # hand this function a read the compiler built from a query AST; writes take the

@@ -258,3 +258,97 @@ def alone(
         "row_bytes": sum(sizes) / len(sizes),
         "sql": [s.sql for s in requests[0]],
     }
+
+
+# ---- what PostgreSQL spends on a request, sent by a product or replayed (the part ``sent``)
+# A plan's figures of one run: its costs, and its times, rows and loops.
+_FIGURES = re.compile(r"\s*\((?:cost=|actual )[^)]*\)")
+
+
+def cpu_per_run(cpu_s: Callable[[], float], run: Callable[[], None], n: int) -> tuple[float, float]:
+    """PostgreSQL's CPU milliseconds and the wall milliseconds a call of ``run``, over ``n`` calls
+    one after another; ``cpu_s`` is the server's CPU seconds so far."""
+    before, began = cpu_s(), time.perf_counter()
+    for _ in range(n):
+        run()
+    wall = time.perf_counter() - began
+    return (cpu_s() - before) * 1000 / n, wall * 1000 / n
+
+
+def shape(plan: str) -> str:
+    """``plan``'s nodes, each with its relation and index, without what differs from one run of it
+    to the next or between a value bound and one given as a parameter: its figures, keys and
+    conditions."""
+    lines = plan.splitlines()[:1] + [ln for ln in plan.splitlines()[1:] if "->" in ln]
+    return "\n".join(_FIGURES.sub("", line).rstrip() for line in lines)
+
+
+def execute_text(name: str, values: Sequence[str | None]) -> str:
+    """The SQL ``EXECUTE`` of the prepared statement ``name`` with ``values``, each a literal of
+    the type the statement gave it."""
+    if not values:
+        return f"EXECUTE {name}"
+    spelled = ("NULL" if v is None else "'" + v.replace("'", "''") + "'" for v in values)
+    return f"EXECUTE {name}({', '.join(spelled)})"
+
+
+class Replay:
+    """A request's statements sent again on one connection over libpq, as ``alone`` sends them:
+    each prepared by name with ``prepared`` (PostgreSQL keeps its plan, custom for the first five
+    runs and then the one its cost model picks), else parsed and planned at every run."""
+
+    def __init__(self, dsn: str, request: Sequence[Statement], prepared: bool) -> None:
+        self._dsn, self._request, self._prepared = dsn, list(request), prepared
+        self._names: dict[str, str] = {}
+        self._conn: psycopg.Connection[Any] | None = None
+
+    def __enter__(self) -> Replay:
+        self._conn = psycopg.connect(self._dsn, autocommit=True, application_name=MINE)
+        if self._prepared:
+            for s in self._request:
+                if planless(s.sql) or s.sql in self._names:
+                    continue
+                name = f"replayed_{len(self._names)}"
+                made = self._conn.pgconn.prepare(name.encode(), s.sql.encode(), parameter_types(s))
+                if made.status != psycopg.pq.ExecStatus.COMMAND_OK:
+                    raise RuntimeError(f"{made.error_message.decode()}: {s.sql[:400]}")
+                self._names[s.sql] = name
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        assert self._conn is not None
+        self._conn.close()
+
+    def __call__(self) -> None:
+        assert self._conn is not None
+        pg = self._conn.pgconn
+        for s in self._request:
+            values = [None if v is None else v.encode() for v in s.values]
+            if s.sql in self._names:
+                result = pg.exec_prepared(self._names[s.sql].encode(), values)
+            elif values:
+                result = pg.exec_params(s.sql.encode(), values, parameter_types(s))
+            else:
+                result = pg.exec_(s.sql.encode())
+            if result.status not in (
+                psycopg.pq.ExecStatus.TUPLES_OK,
+                psycopg.pq.ExecStatus.COMMAND_OK,
+            ):
+                raise RuntimeError(f"{result.error_message.decode()}: {s.sql[:400]}")
+
+    def plans(self) -> list[str]:
+        """The plan PostgreSQL runs each prepared statement with now, run once: after five runs,
+        the one its plan cache keeps."""
+        assert self._conn is not None
+        out = []
+        for s in self._request:
+            if s.sql not in self._names:
+                continue
+            asked = f"EXPLAIN (ANALYZE, BUFFERS) {execute_text(self._names[s.sql], s.values)}"
+            result = self._conn.pgconn.exec_(asked.encode())
+            if result.status != psycopg.pq.ExecStatus.TUPLES_OK:
+                raise RuntimeError(f"{result.error_message.decode()}: {asked[:400]}")
+            out.append(
+                b"\n".join(result.get_value(n, 0) or b"" for n in range(result.ntuples)).decode()
+            )
+        return out

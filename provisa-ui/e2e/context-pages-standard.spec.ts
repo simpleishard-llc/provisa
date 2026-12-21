@@ -17,28 +17,37 @@ import { test, expect } from "./coverage";
 
 test.describe.configure({ timeout: 180_000 });
 
-const PAGES: { route: string; filter: boolean }[] = [
-  { route: "/context/health", filter: false },
-  { route: "/context/glossary", filter: true },
-  { route: "/context/metrics", filter: true },
-  { route: "/context/tags", filter: true },
-  { route: "/context/classification", filter: true },
-  { route: "/context/search", filter: false },
-  { route: "/context/documents", filter: true },
-  { route: "/context/sync", filter: true },
-  { route: "/admin/tags", filter: true },
-  { route: "/admin/classification-kinds", filter: true },
+// ``titled``: Context Health (a work surface, REQ-2277 rule 15) and the Admin pages keep their page
+// title; the other Context pages draw none (maintainer 2026-12-15), their (?) at the foot of the
+// section's list. Search has no header: its form heads the page.
+const PAGES: { route: string; filter: boolean; titled: boolean }[] = [
+  { route: "/context/health", filter: false, titled: true },
+  { route: "/context/glossary", filter: true, titled: false },
+  { route: "/context/metrics", filter: true, titled: false },
+  { route: "/context/tags", filter: true, titled: false },
+  { route: "/context/classification", filter: true, titled: false },
+  { route: "/context/documents", filter: true, titled: false },
+  { route: "/context/sync", filter: true, titled: false },
+  { route: "/admin/tags", filter: true, titled: true },
+  { route: "/admin/classification-kinds", filter: true, titled: true },
 ];
 
 for (const width of [1280, 1900]) {
   test(`the Context pages draw the standard header at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
-    for (const { route, filter } of PAGES) {
+    for (const { route, filter, titled } of PAGES) {
       await page.goto(route);
       // Behind a CapabilityGate: the header renders once the identity bootstrap resolves.
       const header = page.locator(".page-header").first();
       await expect(header, route).toBeVisible({ timeout: 90_000 });
-      await expect(header.getByTestId("page-title"), route).toBeVisible();
+      await expect(header.getByTestId("page-title"), route).toHaveCount(titled ? 1 : 0);
+      // The page's (?) is in the title or at the foot of the section's list, never both.
+      await expect(page.getByTestId("page-help"), route).toHaveCount(1);
+      if (!titled)
+        await expect(
+          page.locator(".section-nav__foot").getByTestId("page-help"),
+          route,
+        ).toBeVisible();
       await testInfo.attach(`${route.replaceAll("/", "_")}-${width}.png`, {
         body: await page.screenshot({ fullPage: false }),
         contentType: "image/png",
@@ -72,5 +81,22 @@ for (const width of [1280, 1900]) {
           `${route}: actions at the header's right edge`,
         ).toBeLessThan(4);
     }
+  });
+}
+
+for (const width of [1280, 1900]) {
+  test(`Context Search heads itself with its form, its help in the list, at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/context/search");
+    await expect(page.getByTestId("search-form")).toBeVisible({ timeout: 90_000 });
+    await expect(page.locator(".page-header")).toHaveCount(0);
+    await expect(page.getByTestId("page-title")).toHaveCount(0);
+    await expect(page.locator(".section-nav__foot").getByTestId("page-help")).toBeVisible();
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow, "page wider than the window").toBeLessThanOrEqual(0);
   });
 }

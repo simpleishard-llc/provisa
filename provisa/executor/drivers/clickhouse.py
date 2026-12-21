@@ -41,13 +41,15 @@ import uuid
 from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
+from sqlglot import exp
+
 from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX, BlockingPool
 from provisa.transpiler.bind_style import CLICKHOUSE_CONNECT, BindStyle, BoundStatement
 from provisa.executor.drivers.arrow_result import arrow_table_rows, source_arrow_result
-from provisa.executor.drivers import clickhouse_condition_cache
+from provisa.federation import clickhouse_condition_cache
 from provisa.executor.drivers.base import DirectDriver
-from provisa.executor.drivers.clickhouse_condition_cache import ClickHouseConditionCacheForced
+from provisa.federation.clickhouse_condition_cache import ClickHouseConditionCacheForced
 from provisa.executor.drivers.clickhouse_arrow import (
     ARROW_SETTINGS,
     CHType,
@@ -110,11 +112,16 @@ def _is_broken(exc: BaseException) -> bool:
 
 def described_types(client: Any, sql: str, parameters: dict[str, Any] | None) -> list[CHType]:  # noqa: ANN401 — a clickhouse-connect client
     """The result columns' ClickHouse types, from ClickHouse's own ``DESCRIBE (query)``, as
-    clickhouse-connect's registry parses them (the ``CHType`` ``clickhouse_arrow`` converts by)."""
+    clickhouse-connect's registry parses them (the ``CHType`` ``clickhouse_arrow`` converts by).
+
+    The description is read as Arrow, a read whose output format is named: clickhouse-connect's
+    row read (``client.query``) takes any text holding "INSERT INTO" -- a string literal, a value
+    bound into the query -- for an INSERT and asks the server for no format, so a query holding
+    such a text was answered in one the client could not read."""
     from clickhouse_connect.datatypes.registry import get_from_name
 
-    described = client.query(f"DESCRIBE ({sql})", parameters=parameters)
-    return [get_from_name(row[1]) for row in described.result_rows]
+    described = client.query_arrow(f"DESCRIBE ({sql})", parameters=parameters, use_strings=True)
+    return [get_from_name(name) for name in described.column("type").to_pylist()]
 
 
 def rows_reader(types: Sequence[CHType]) -> Callable[[Any], list[tuple]]:
@@ -138,23 +145,43 @@ def _builder(types: tuple[str, ...]) -> Callable[[Any], list[tuple]]:
 
 
 def _read_arrow(
-    client: Any, sql: str, parameters: dict[str, Any] | None, query_id: str
-) -> tuple[Any, list[Any] | None, Any]:  # noqa: ANN401 — a clickhouse-connect client
-    """ClickHouse's Arrow output of ``sql`` (REQ-2194), with the ClickHouse types of its columns
-    (``DESCRIBE``) and the zone the row read gives each DateTime when ``needs_types`` says its
-    schema is ambiguous, else None for both. Every whole read converts it with
-    :func:`_converted`; a streamed read converts each batch the same way (``_ArrowStreamCursor``)."""
+    client: Any,  # noqa: ANN401 — a clickhouse-connect client
+    sql: str,
+    parameters: dict[str, Any] | None,
+    settings: dict[str, str],
+    zone: str | None = None,
+) -> tuple[Any, list[Any] | None, Any]:
+    """ClickHouse's Arrow output of ``sql`` (REQ-2194) under ``settings`` (its ``query_id`` among
+    them), with the ClickHouse types of its columns (``DESCRIBE``) and the zone the row read gives
+    each DateTime when ``needs_types`` says its schema is ambiguous, else None for both. ``zone``
+    is the ``session_timezone`` the statement runs in, when it names one: the zone the row read
+    takes from the server's answer. Every whole read converts it with :func:`_converted`; a
+    streamed read converts each batch the same way (``_ArrowStreamCursor``)."""
     table = client.query_arrow(
-        sql,
-        parameters=parameters,
-        use_strings=True,
-        settings={"query_id": query_id, **ARROW_SETTINGS},
+        sql, parameters=parameters, use_strings=True, settings={**settings, **ARROW_SETTINGS}
     )
     if not needs_types(table.schema):
         return table, None, None
     types = described_types(client, sql, parameters)
-    zone_of = client.create_query_context(query=sql, parameters=parameters).active_tz
-    return table, types, zone_of
+    query = client.create_query_context(query=sql, parameters=parameters, query_tz=zone)
+    return table, types, query.active_tz
+
+
+def read_rows(
+    client: Any,  # noqa: ANN401 — a clickhouse-connect client
+    sql: str,
+    parameters: dict[str, Any] | None,
+    settings: dict[str, str],
+    zone: str | None = None,
+) -> tuple[list[tuple], list[str]]:
+    """The rows of the query ``sql`` and its column names, each value as clickhouse-connect's row
+    read gives it, read as Arrow (:func:`_read_arrow`, REQ-2194). An Arrow read names its output
+    format, where the row read (``client.query``) takes any text holding "INSERT INTO" for an
+    INSERT and asks for none; its schema names the columns of a result with no row."""
+    table, types, zone_of = _read_arrow(client, sql, parameters, settings, zone)
+    converted = _converted(table, types, zone_of)
+    to_rows = arrow_table_rows if types is None else rows_reader(types)
+    return to_rows(converted), list(converted.column_names)
 
 
 def _converted(table: Any, types: list[Any] | None, zone_of: Any) -> Any:  # noqa: ANN401 — a pyarrow Table
@@ -270,21 +297,22 @@ class ClickHouseDriver(DirectDriver):  # REQ-986
         exec_sql, ch_params = _client_args(statement, self.bind_style)
         query_id = uuid.uuid4().hex
         with self._require_pool().connection(is_broken=_is_broken) as client:
-            context = client.create_query_context(query=exec_sql, parameters=ch_params)
             with request_deadline.cancel_on_deadline(lambda: self._kill_query(query_id)):
-                if context.is_command or context.is_insert:
-                    # No result set: clickhouse-connect answers the statement with its summary.
-                    res = client.query(
+                # REQ-913: what the statement is comes from its tree, never from
+                # clickhouse-connect's reading of its text, which takes any text holding
+                # "INSERT INTO" (a string literal, a bound value) for an INSERT.
+                if statement.writes:
+                    answered = client.command(
                         exec_sql, parameters=ch_params, settings={"query_id": query_id}
                     )
-                    if context.is_insert:
-                        # REQ-586: it answers no columns, and ClickHouse describes no INSERT: asked
-                        # to, it refused one whose rows it had just written.
+                    if isinstance(statement.lowered, exp.Insert):
+                        # REQ-586: an INSERT answers no columns.
                         return QueryResult(rows=[], column_names=[])
-                    names = result_names(client, exec_sql, ch_params, res.column_names)
-                    return QueryResult(rows=[tuple(r) for r in res.result_rows], column_names=names)
+                    return _command_answer(answered)
                 # The result as Arrow (REQ-2194), its values those the row read gives.
-                table, types, zone_of = _read_arrow(client, exec_sql, ch_params, query_id)
+                table, types, zone_of = _read_arrow(
+                    client, exec_sql, ch_params, {"query_id": query_id}
+                )
         converted = _converted(table, types, zone_of)
         if types is None:
             return source_arrow_result(converted)
@@ -335,7 +363,7 @@ class ClickHouseDriver(DirectDriver):  # REQ-986
         query_id = uuid.uuid4().hex
         with self._require_pool().connection(is_broken=_is_broken) as client:
             with request_deadline.cancel_on_deadline(lambda: self._kill_query(query_id)):
-                table, types, zone_of = _read_arrow(client, sql, params, query_id)
+                table, types, zone_of = _read_arrow(client, sql, params, {"query_id": query_id})
         return _converted(table, types, zone_of)
 
     def iter_arrow_batches(self, statement: BoundStatement) -> Iterator[Any]:
@@ -365,16 +393,19 @@ class ClickHouseDriver(DirectDriver):  # REQ-986
         return self._pool is not None
 
 
-def result_names(
-    client: Any, sql: str, parameters: dict[str, Any] | None, answered: Sequence[str]
-) -> list[str]:
-    """The statement's result columns. ClickHouse can answer a query that matches no row with no
-    block at all, and clickhouse-connect then reports no column names; a SELECT with no rows still
-    has its columns, so they are read from ClickHouse's own ``DESCRIBE (query)``."""
-    if answered:
-        return list(answered)
-    described = client.query(f"DESCRIBE ({sql})", parameters=parameters)
-    return [row[0] for row in described.result_rows]
+def _command_answer(answered: Any) -> QueryResult:  # noqa: ANN401 — what client.command answers
+    """What clickhouse-connect's ``command`` answers a statement that writes, as its ``query``
+    answers one: the server's summary (each of its counts a column), or the text the server
+    wrote."""
+    from clickhouse_connect.driver.summary import QuerySummary
+
+    if isinstance(answered, QuerySummary):
+        res = answered.as_query_result()
+        return QueryResult(
+            rows=[tuple(r) for r in res.result_rows], column_names=list(res.column_names)
+        )
+    rows = [tuple(answered)] if isinstance(answered, list) else [(answered,)]
+    return QueryResult(rows=rows, column_names=[])
 
 
 class _ArrowStreamCursor:

@@ -74,7 +74,7 @@ from provisa.core.glossary import (
     table_excluded_from_ontology,
     term_excluded_from_ontology,
 )
-from provisa.compiler.sql_types import key_list
+from provisa.compiler.sql_types import is_text_type, key_list
 from provisa.core.models import Cardinality
 from provisa.core.repositories import identity
 from provisa.core.repositories.consequences import Change, admit_delete, assess
@@ -2065,13 +2065,27 @@ async def get_term(conn: "Connection", term_id: int) -> dict | None:
                 registered_tables.c.table_name,
                 registered_tables.c.alias,
                 registered_tables.c.domain_id,
+                table_columns.c.data_type,
             )
             .join(registered_tables, glossary_term_refs.c.table_id == registered_tables.c.id)
+            .outerjoin(
+                table_columns,
+                (table_columns.c.table_id == glossary_term_refs.c.table_id)
+                & (table_columns.c.column_name == glossary_term_refs.c.column_name),
+            )
             .where(glossary_term_refs.c.term_id == term_id)
             .order_by(registered_tables.c.table_name, glossary_term_refs.c.column_name)
         )
     ).fetchall()
-    term["refs"] = [dict(r._mapping) for r in refs]
+    # REQ-2145 (amended 2026-12-21): whether each column is text, the only kind natural_language
+    # on the term reaches; the detail lists the others as linked but not text.
+    term["refs"] = [
+        {
+            **{k: v for k, v in r._mapping.items() if k != "data_type"},
+            "text": is_text_type(r.data_type),
+        }
+        for r in refs
+    ]
     term["ref_count"] = len(term["refs"])
     # REQ-1159 (amended 2026-11-25): the commands' output columns the term is the meaning of.
     command_refs = (

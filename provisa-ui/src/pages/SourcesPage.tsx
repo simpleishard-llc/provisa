@@ -8,7 +8,6 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { PageTitle } from "../components/PageTitle";
 import { ttlText } from "../components/form/cacheTtl";
 import { useSetSourceRegion, useRegionChoices } from "../hooks/useRegionQueries";
 import { useRegionSelection } from "../hooks/useRegionSelection";
@@ -29,7 +28,7 @@ import { ActionIcon, Alert, Badge, Button, Group, Table, TextInput } from "@mant
 import { Select } from "../components/Select";
 import { FilterInput } from "../components/admin/FilterInput";
 import { TipSurface } from "../components/Tip";
-import { RefreshCw, Database } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { fetchSettings, fetchSourceReach } from "../api/admin";
 import type { PlatformSettings, SourceReach } from "../api/admin";
 import {
@@ -1942,12 +1941,8 @@ export function SourcesPage() {
   return (
     <div className="page page-sticky-head">
       <div className="page-header">
-        <PageTitle icon={Database}>{t("sourcesPage.title")}</PageTitle>
-        <FilterInput
-          value={sourceSearch}
-          onChange={updateSearch}
-          placeholder={t("sourcesPage.filterPlaceholder")}
-        />
+        {/* With no page title, the region choice takes the header's left track, before the
+            filter in the middle and the actions at the right. */}
         <RegionSelector
           regions={regions}
           connected={connected}
@@ -1955,6 +1950,11 @@ export function SourcesPage() {
           onChange={setRegionSel}
           hidden={regionHidden}
           error={regionError}
+        />
+        <FilterInput
+          value={sourceSearch}
+          onChange={updateSearch}
+          placeholder={t("sourcesPage.filterPlaceholder")}
         />
         <PageActions>
           {/* Not shown while its form is open: the panel has its own close. */}

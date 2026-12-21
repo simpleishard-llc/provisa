@@ -46,6 +46,7 @@ from provisa.compiler.rls import (
     every_row,
     model_only_names,
     name_tables_as_registered,
+    own_names,
     qualified_filter,
     row_names,
     written_as_said,
@@ -643,6 +644,20 @@ def context_table_map(ctx: Any) -> dict[str, int]:
     """Every name a statement gives a table of ``ctx``, to its id: what governance reads a
     statement's references by, and so what anything else reading one must read it by."""
     return context_relation_names(ctx).table_map
+
+
+def named_by_catalog_ids(ctx: Any) -> frozenset[int]:  # REQ-039, REQ-1366
+    """The tables of ``ctx`` whose physical ``schema.table`` the table map gives another table (a
+    domain's SQL name, ranked above it: :func:`_domain_names_first`) or none (ambiguous): a
+    statement compiled for one names it by its catalog-physical name, which is its alone."""
+    from provisa.compiler.naming import registered_name
+
+    table_map = context_table_map(ctx)
+    return frozenset(
+        meta.table_id
+        for meta in ctx.tables.values()
+        if registered_name(f"{meta.schema_name}.{meta.table_name}", table_map) != meta.table_id
+    )
 
 
 def view_table_ids(
@@ -2493,7 +2508,8 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
     if written_as_said(rule):
         rule = _named_rule(rule, gov_ctx)
     rule = rule_in_full(rule, gov_ctx)
-    names = _names_of(gov_ctx, tid, {c.table for c in rule.find_all(exp.Column) if c.table})
+    # REQ-1676: each qualifier, and each bare name (a whole row of the table), as written.
+    names = own_names((key for key, held in gov_ctx.table_map.items() if held == tid), rule)
     column_types = {name: dtype for name, dtype in gov_ctx.all_columns.get(tid, [])}
 
     # REQ-263: a table the rule reads, however it reaches it, holds only its stored columns ...
@@ -2526,18 +2542,6 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
             computed, [name for name, _ in gov_ctx.parameter_columns.get(tid, [])], published
         ),
         answers_of,
-    )
-
-
-def _names_of(gov_ctx: GovernanceContext, tid: int, said: set[str]) -> frozenset[str]:
-    """Those of the names ``said`` that the table ``tid`` goes by."""
-    return frozenset(
-        name
-        for name in said
-        if any(
-            table_id == tid and (key == name or key.endswith(f".{name}"))
-            for key, table_id in gov_ctx.table_map.items()
-        )
     )
 
 

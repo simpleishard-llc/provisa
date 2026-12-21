@@ -1,8 +1,6 @@
 {
   "tablesPage": {
     "loading": "Загрузка таблиц...",
-    "titleViews": "Представления",
-    "titleTables": "Таблицы",
     "filterPlaceholderViews": "Фильтр представлений…",
     "filterPlaceholderTables": "Фильтр по источнику, домену или таблице…",
     "addTable": "Таблица",

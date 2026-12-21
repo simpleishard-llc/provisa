@@ -8,8 +8,6 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { Gauge } from "lucide-react";
-import { PageTitle } from "../components/PageTitle";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -598,7 +596,6 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
     // The list and its panel share the height the heading leaves; each scrolls by itself.
     <div className="page page-sticky-head">
       <div className="page-header">
-        <PageTitle icon={Gauge}>{t("metricsPage.title")}</PageTitle>
         <FilterInput
           value={search}
           onChange={setSearch}

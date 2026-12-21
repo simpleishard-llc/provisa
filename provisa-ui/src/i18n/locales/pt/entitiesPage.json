@@ -1,6 +1,5 @@
 {
   "entitiesPage": {
-    "title": "Entidades",
     "filterPlaceholder": "Filtrar entidades",
     "loading": "Carregando entidades...",
     "intro": "Uma entidade diz quais registros de diferentes fontes são a mesma coisa. Suas fontes são as ancoragens do seu termo, cada uma com um papel; o Provisa constrói o seu hub e os seus vínculos.",
@@ -206,6 +205,27 @@
         "mention": "Texto analisado"
       }
     },
-    "definedTitle": "Definido em"
+    "definedTitle": "Definido em",
+    "crosswalksTitle": "Tabelas de referência cruzada",
+    "crosswalksHelp": "A tabela de referência cruzada de um hub de MDM liga cada registro de origem ao seu ID dourado. Indique a tabela, suas colunas de ID dourado, sistema de origem e chave de origem, e mapeie cada sistema de origem para uma tabela registrada; linhas que compartilham um ID dourado são um registro.",
+    "noCrosswalks": "Nenhuma tabela de referência cruzada.",
+    "crosswalkHidden": "Uma tabela de referência cruzada em um domínio que você não pode ler",
+    "crosswalkColumns": "ID dourado {{golden}}, sistema {{system}}, chave {{key}}:",
+    "crosswalkMapping": "{{system}} para {{table}}",
+    "removeCrosswalk": "Remover tabela de referência cruzada",
+    "crosswalkTableLabel": "Tabela de referência cruzada",
+    "crosswalkGoldenLabel": "Coluna de ID dourado",
+    "crosswalkSystemLabel": "Coluna de sistema de origem",
+    "crosswalkSourceTableLabel": "Coluna de tabela de origem",
+    "crosswalkKeyLabel": "Coluna de chave de origem",
+    "crosswalkMappingSystemLabel": "Sistema de origem",
+    "crosswalkMappingSourceTableLabel": "Tabela de origem",
+    "crosswalkMappingTableLabel": "Mapeia para a tabela",
+    "crosswalkMappingColumnsLabel": "Colunas de chave, em ordem",
+    "crosswalkMappingColumnsDefault": "A única coluna de chave da tabela",
+    "crosswalkMappingSeparatorLabel": "Separador",
+    "addCrosswalkMapping": "Adicionar mapeamento",
+    "removeCrosswalkMapping": "Remover mapeamento",
+    "addCrosswalk": "Adicionar tabela de referência cruzada"
   }
 }

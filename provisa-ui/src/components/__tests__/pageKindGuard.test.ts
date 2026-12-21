@@ -12,7 +12,9 @@
 // component is one of lib/workSurfaces.ts, the requirement's list) or an object management page.
 // This guard fails:
 // - a management page without the shared page anatomy's header: its title is the standard
-//   PageTitle (pageHelpGuard proves a "title" placement draws one; pageHeaderGuard holds the header);
+//   PageTitle (pageHelpGuard proves a "title" placement draws one; pageHeaderGuard holds the header),
+//   except a Data or Context page, which has no title and its (?) at the foot of the section's list
+//   (maintainer 2026-12-15, laid out as Explore);
 // - a bespoke control (a canvas, a graph, a 3D scene, a diagram, the GraphiQL editor) drawn by a
 //   management page anywhere but inside a work surface embedded in it (EMBEDDED_WORK_SURFACES);
 // - a hand-made form control (<button>, <input>, <textarea>, or a <select> not styled as the forms'
@@ -28,6 +30,7 @@ import { dirname, relative, resolve } from "node:path";
 import ts from "typescript";
 import { EMBEDDED_WORK_SURFACES, WORK_SURFACE_FILES } from "../../lib/workSurfaces";
 import { PAGE_HELP } from "../pageHelpRegistry";
+import { activeGroupId } from "../navGroups";
 import { PAGE_ROUTES, SRC, appComponentFile, drawnClosure } from "./appRoutes";
 
 /** Pages of the app that are not console pages: the documentation reader and a new
@@ -165,8 +168,14 @@ describe("two kinds of page (REQ-2277 rule 1)", () => {
     }
   });
 
+  /** The sections whose management pages draw no title (maintainer 2026-12-15). */
+  const UNTITLED_SECTIONS: readonly (string | null)[] = ["data", "context"];
+
   it.each(MANAGEMENT.map((p) => [p.path]))("%s draws the standard page title", (path) => {
-    expect(PAGE_HELP[path]?.placement, `${path} has no PageTitle in its header`).toBe("title");
+    const untitled = UNTITLED_SECTIONS.includes(activeGroupId(path));
+    expect(PAGE_HELP[path]?.placement, `${path}: its header's head is the section's`).toBe(
+      untitled ? "list" : "title",
+    );
   });
 
   it("draws no bespoke control on a management page outside an embedded work surface", () => {

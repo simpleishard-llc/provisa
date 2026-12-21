@@ -121,7 +121,6 @@
     "standingChoicesHelp": "每次运行按方向对每种差异的处理方式。保留待定或无固定选择时，差异留在此处由数据管理员处理。",
     "standingKind": "差异类型",
     "compare": "与目录比较",
-    "title": "上下文同步",
     "filterPlaceholder": "筛选条目…",
     "importCron": "导入计划",
     "importCronHelp": "无人值守导入的 Cron 表达式。每次运行仅在固定选择如此规定且只有目录更改了该值时才采用目录的值；其他差异一律保留待定，由数据管理员处理。留空则仅按需导入。",

@@ -26,6 +26,7 @@
     "created": "Termo {{name}} criado.",
     "refsTitle": "Ancorado em colunas",
     "noRefs": "Ancorado em nenhuma coluna",
+    "refNotText": "Vinculada, não é texto",
     "colColumn": "Coluna",
     "colTable": "Tabela",
     "colSource": "Origem",
