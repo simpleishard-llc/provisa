@@ -71,10 +71,10 @@ from decimal import Decimal
 from itertools import count, islice
 from typing import Any
 
-from graphql import GraphQLSchema
+from graphql import GraphQLError, GraphQLSchema
 
 from provisa.compiler.params import ValueRead, recorded_uses
-from provisa.compiler.parser import parse_query
+from provisa.compiler.parser import GraphQLValidationError, parse_query
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.sql_types import CompilationContext, CompiledQuery
 from provisa.compiler.sql_where import _ISO_DATE_RE, decimal_digits
@@ -446,7 +446,10 @@ class GraphQLShape:
         with recorded_uses() as uses:
             try:
                 twin = compile_text(text, variables)
-            except Exception:  # allow-ble: REQ-1877, the schema or the compiler reads this shape differently for another value: it is kept per text, and no request is refused for its proof
+            except (GraphQLValidationError, GraphQLError, ValueError):
+                # REQ-1877: the schema or the compiler reads this shape differently for another
+                # value: it is kept per text, and no request is refused for its proof. Anything
+                # else, the request's own deadline included, is the request's failure.
                 return None
         if any(_same(use.value, other) for use in uses.deciding() for other in others):
             return None  # the compiler read that value, though it may bind it at another place
