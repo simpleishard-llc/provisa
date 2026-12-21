@@ -35,9 +35,9 @@ _DEFAULT_POLL_INTERVAL = 5.0
 class IngestPollingProvider(NotificationProvider):  # REQ-336
     """Polls an ingest backing table for the rows numbered past the last one given.
 
-    Provisa owns the write path for ingest tables, and it numbers their rows in the order their
-    posts commit (:func:`provisa.ingest.ddl.commit_order`): a row numbered at or below the last
-    one given never commits later, so every committed event is given, and none twice, without
+    The ingest router numbers the rows of its posts in the order the posts commit
+    (:func:`provisa.ingest.ddl.commit_order`): a row numbered at or below the last one given
+    never commits later, so every committed event is given, and none twice, without
     database-level LISTEN/NOTIFY support.
     """
 
