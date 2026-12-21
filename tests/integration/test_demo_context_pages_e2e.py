@@ -87,8 +87,11 @@ def _get(inst: Instance, path: str, role: str = _ADMIN) -> dict[str, Any]:
 
 
 def _search(inst: Instance, question: str, role: str = _ADMIN) -> list[dict]:
-    """The Search page's own statement, as ``role``: its hits."""
-    return [h for h in _answer(inst, question, role) if h["not_searched"] is None]
+    """The Search page's own statement, as ``role``: its hits (not a column not searched, nor a
+    word corrected)."""
+    return [
+        h for h in _answer(inst, question, role) if h["not_searched"] is None and h["typed"] is None
+    ]
 
 
 def _answer(inst: Instance, question: str, role: str) -> list[dict]:

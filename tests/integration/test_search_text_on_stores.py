@@ -280,7 +280,7 @@ def built(request, tmp_path_factory):
     from provisa.entities.text import scope
     from provisa.federation.materialize_broker import get_broker
     from provisa.pgwire import _pipeline
-    from provisa.vector import providers, text_runs, text_runtime
+    from provisa.vector import name_vocabulary, providers, text_runs, text_runtime
 
     engine = Engine(request.param)
     if engine.kind == "duckdb":
@@ -377,6 +377,16 @@ def built(request, tmp_path_factory):
     mp.setattr(tools, "enabled_embedding_model", model)
     mp.setattr(providers, "get_provider", lambda name: Provider())
     mp.setattr(_pipeline, "execute_sql_batch", execute_sql_batch)
+
+    # The names a word may be corrected to (REQ-2282 KEYWORD SEARCH): none here, so the words
+    # are searched as typed.
+    async def no_names(_state, _role):
+        from provisa.entities.text import patterns as pl
+        from provisa.vector.name_vocabulary import HeldNames, ReaderNames
+
+        return ReaderNames(HeldNames.of(pl.build([], [], []), {}), frozenset(), frozenset())
+
+    mp.setattr(name_vocabulary, "names_for", no_names)
     try:
         _seed(engine)
         counts = asyncio.run(text_runtime.refresh_all(state))
@@ -529,7 +539,7 @@ async def test_a_restricted_role_reads_neither_the_hidden_rows_nor_the_masked_co
     rows = await search_text_command(
         {"question": QUESTION, "k": 10, "domains": "", "tables": ""}, built.state, "restricted"
     )
-    hits = [r for r in rows if r["not_searched"] is None]
+    hits = [r for r in rows if r["not_searched"] is None and r["typed"] is None]
     assert [r["row_key"] for r in hits] == ["1", "2"]
     assert {r["column"] for r in hits} == {"body"}
     assert "board member" not in json.dumps(rows) and "internal" not in json.dumps(rows)
