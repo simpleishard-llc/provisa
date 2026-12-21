@@ -64,22 +64,30 @@ The mix, Provisa:
 | text | 16 | 5,901 | 5,900 | 0 | 1 | 672 | 3.52 | 0.67 |
 | text | 64 | 6,363 | 6,363 | 0 | 0 | 701 | 35.5 | 0.67 |
 
-The one compile with 16 clients was a `child_filter_10000` request whose limit (10,000) had not
-been seen with its dates. The probe recorded it as "new values written in the text of a known
-document", together with the proof compile of its shape (zone 49, limit 10,001).
+The one compile with 16 clients was a `child_filter_10000` request with limit 10,000. The probe
+recorded it as "new values written in the text of a known document", together with the proof
+compile of its shape (zone 49, limit 10,001). Why it compiled is inferred from the code, not
+measured: that limit had not been sent with those dates, and Python keeps the dates in its shape.
 
-Before and after, values in the text:
+The restricted role (a row filter and a masked column on the child table), played in the smoke step
+before the timed run with forms up to 100 rows, gave the same result: with values in the text,
+the adapter answered all 2,659 requests at 1 client and all 7,385 at 16, with no compile.
 
-| Clients | Compiled, before | Compiled, after | Requests/s, before | Requests/s, after | Server CPU ms/request, before | after |
+Before and after. The two runs were on different VMs, and the mix with variables also got faster
+between them (212 to 304 requests a second with 1 client, 487 to 671 with 16), so the comparison
+is of text against variables within each run:
+
+| Clients | Compiled in text, before | after | Text / variables, requests/s, before | after | Text - variables, server CPU ms/request, before | after |
 |---|---|---|---|---|---|---|
-| 1 | 332 of 873 (38%) | 0 of 2,538 | 103 | 300 | 6.32 | 0.61 |
-| 16 | 1,215 of 3,359 (36%) | 1 of 5,901 | 379 | 672 | 9.10 | 0.67 |
-| 64 | 1,056 of 3,879 (27%) | 0 of 6,363 | 427 | 701 | 8.12 | 0.67 |
+| 1 | 332 of 873 (38%) | 0 of 2,538 | 0.49 | 0.99 | +5.61 | -0.01 |
+| 16 | 1,215 of 3,359 (36%) | 1 of 5,901 | 0.78 | 1.00 | +8.22 | +0.02 |
+| 64 | 1,056 of 3,879 (27%) | 0 of 6,363 | 0.88 | 1.01 | +7.28 | +0.01 |
 
-With values in the text, Provisa now matches its own run with variables: the requests a second
-are within 1.5% at every client count, and the server CPU a request within 0.02 ms. The earlier
-run's variables figures (212, 487 and 487 a second) came from another VM. They are not compared
-with these.
+Writing the values in the text cost up to half the requests a second on 2026-12-13, and 5.6 to
+8.2 ms of server CPU a request. It now costs nothing that this run can tell apart. For context
+only, the absolute figures with values in the text went from 103, 379 and 427 requests a second
+to 300, 672 and 701, and from 6.32, 9.10 and 8.12 ms of server CPU a request to 0.61, 0.67 and
+0.67.
 
 The same mix against Hasura on the same VM, values in the text:
 
@@ -99,7 +107,9 @@ less than Hasura at every client count. The mix's steps, as the bench wrote them
 A value that decides the statement or its route must stay in the key; bound, it would let one
 request's plan answer another's. A limit is one when a row ceiling reads it, or when it decides
 whether a read may be cut past one batch (`_check_cut`), because the adapter sends the answer's
-head before the last row is read. So is a value the compiler folds into the statement: a
+head before the last row is read. The limit of a nested list that is only ordered, of at most
+1,000 rows, is another: REQ-2404 (amended 2026-12-14, A SMALL LIST LIMIT IS WRITTEN IN THE
+STATEMENT) has the compiler write it into the statement so that PostgreSQL keeps one plan for it. So is a value the compiler folds into the statement: a
 comparison with a virtual column, an enum's name, or an `@include` or `@skip` argument. The third
 kind is a value the binder would hold in another form than the compiler does, such as a float, an
 integer past 32 bits, or text it would have to unescape. Bound as sent, such a value could select
@@ -121,8 +131,11 @@ since the compiler writes it as a `TIMESTAMP` literal.
 
 The adapter could also bind a root field's `limit` when no row ceiling reads it and the stated
 bound fits one batch: about 60 lines in `_compared` and `_check_cut`, and one Rust slot kind. A
-limit a ceiling reads must stay in the key. The mix draws three limits a size, and after warm-up
-none reached Python, so this run measured no gain from it.
+limit a ceiling reads must stay in the key, and so must a small nested list's limit, which is
+written in the statement. Most limits in the mix are nested (`zone_trips`, `two_lists`,
+`three_levels`, `child_filter`), so this change would reach little beyond `trip_zone` and
+`zones_page`. The mix draws three limits a size, and after warm-up none reached Python, so this
+run measured no gain from it.
 
 ## Not reproduced
 
