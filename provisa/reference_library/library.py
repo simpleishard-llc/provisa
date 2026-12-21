@@ -252,7 +252,8 @@ class _Read:
     title: str | None
     sha256: str
     passages: list[store.StoredPassage]
-    #: How a PDF was read (REQ-2389, amended 2026-12-19); none of it for any other format.
+    #: How a PDF or plain text was read (REQ-2389, amended 2026-12-19); none of it for any
+    #: other format.
     reading: store.Reading = store.UNREAD
 
 
@@ -268,13 +269,18 @@ async def _read(content: Content, model_db: Database) -> _Read:
 
     sha256 = hashlib.sha256(content.data).hexdigest()
     reading = store.UNREAD
-    if content.media_type == extract.PDF:
-        # REQ-2389 (amended 2026-12-19): a PDF the rules find no structure in may be read by a
-        # profile from the org's model, kept for its content.
+    if content.media_type in (extract.PDF, extract.PLAIN):
+        # REQ-2389 (amended 2026-12-19): a PDF or plain text the rules find no structure in may be
+        # read by a profile from the org's model, kept for its content.
         try:
-            document, reading = await structure_model.read_pdf(
-                content.data, content.name, sha256, model_db
-            )
+            if content.media_type == extract.PDF:
+                document, reading = await structure_model.read_pdf(
+                    content.data, content.name, sha256, model_db
+                )
+            else:
+                document, reading = await structure_model.read_text(
+                    content.data, content.name, content.charset, sha256, model_db
+                )
         except (extract.UnreadableDocument, structure_model.ModelUnavailable) as exc:
             raise LibraryRefused(str(exc)) from None
     else:
@@ -574,10 +580,11 @@ async def _replace(
 async def correct_reading(
     conn: Connection, document_id: int, profile: Any, by: str | None
 ) -> store.Reading:
-    """REQ-2389 (amended 2026-12-19): a steward's correction of a PDF's reading profile, its
-    sections found again by it from the lines kept for it. Its content is unchanged, so its
-    citations that were current stay so. Refused naming why when the document is not a PDF the
-    rules found no structure in, or the profile is not one or does not fit it."""
+    """REQ-2389 (amended 2026-12-19): a steward's correction of a PDF's or plain text's reading
+    profile, its sections found again by it from the lines kept for it. Its content is unchanged,
+    so its citations that were current stay so. Refused naming why when the document is not a PDF
+    or plain text the rules found no structure in, or the profile is not one or does not fit
+    it."""
     from provisa.reference_library import citations, structure_model
 
     held = await _ready(conn, document_id)

@@ -14,7 +14,7 @@ A save that touches nothing else is HARMLESS and saved. One that does is CONSEQU
 affected object with its outcome, and is saved only on confirmation of exactly that list. One
 something blocks is NOT_FEASIBLE and names it."""
 
-# Requirements: REQ-1969, REQ-1918, REQ-020, REQ-2340, REQ-2411
+# Requirements: REQ-1969, REQ-1918, REQ-020, REQ-2340, REQ-2411, REQ-2147
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ from provisa.channels import store as channel_store
 from provisa.core.database import Database
 from provisa.core.models import Column, Table
 from provisa.core.repositories import integrity
+from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories import table as table_repo
 from provisa.core.repositories.consequences import (
     JUDGEMENTS,
@@ -39,6 +40,7 @@ from provisa.core.repositories.integrity import KINDS, ObjectRef
 from provisa.core.schema_org import (
     creation_requests,
     domains,
+    glossary_terms,
     metrics,
     registered_tables,
     relationships,
@@ -192,6 +194,27 @@ async def test_a_channels_members_invitations_and_posts_do_not_block_its_deletio
         assert found.verdict is Verdict.HARMLESS
         with pytest.raises(NotImplementedError, match="channel"):
             await assess(conn, Change(ObjectRef("channel", channel)))
+
+
+async def test_keeping_a_term_in_service_is_harmless_and_its_deletion_still_judged(plane):
+    """REQ-2147: reviving a term the model deprecated takes nothing out of it; its deletion is
+    judged as every kind's, and a term has no columns to drop."""
+    async with plane.acquire() as conn:
+        term = await conn.insert_returning(
+            glossary_terms, {"name": "buyer", "deprecated": True}, returning="id"
+        )
+        kept = await assess(conn, Change(ObjectRef("glossary_term", term)))
+        assert kept.verdict is Verdict.HARMLESS
+        assert await glossary_repo.keep_in_service(conn, term)
+        assert not (
+            await conn.execute_core(
+                select(glossary_terms.c.deprecated).where(glossary_terms.c.id == term)
+            )
+        ).scalar_one()
+        deleted = await assess(conn, Change(ObjectRef("glossary_term", term), deletes=True))
+        assert deleted.verdict is Verdict.HARMLESS
+        with pytest.raises(NotImplementedError, match="glossary_term"):
+            await assess(conn, Change(ObjectRef("glossary_term", term), drops_columns=("x",)))
 
 
 async def test_a_kind_with_no_judgement_is_refused_by_name(plane):

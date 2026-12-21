@@ -326,6 +326,9 @@ registered_tables = Table(
     # REQ-2281: a materialized view made from an entity's record view, the evidence of adopting its
     # records as golden records: {entity, made_by, made_at}; NULL for every other table.
     Column("golden_record", JSON(none_as_null=True)),
+    # REQ-2281 (amended 2026-12-19): the org's roles an entity view was granted at its last sync;
+    # a sync grants every column only to a role not in it. NULL for every other table.
+    Column("granted_roles", JSON(none_as_null=True)),
     # REQ-2130: the glossary term this table's rows are instances of; one per table (schema.sql).
     Column("class_term_id", Integer, ForeignKey("glossary_terms.id", ondelete="SET NULL")),
     # REQ-2141: derived by sync, not declared by config or grounded by a person (schema.sql).
