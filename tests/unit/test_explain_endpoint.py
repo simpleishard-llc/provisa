@@ -11,10 +11,11 @@
 """``POST /data/explain``: each language stops where it hands SQL to the one pipeline, and the
 answer is what that pipeline planned (REQ-2222, REQ-1519)."""
 
-# Requirements: REQ-1519, REQ-2222
+# Requirements: REQ-1519, REQ-2222, REQ-2426
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -25,6 +26,7 @@ from httpx import ASGITransport, AsyncClient
 
 from tests.sql_text import compiled_query, entry_parts
 from provisa.compiler.params import entry_statement
+from provisa.compiler.sql_types import LeftOut
 from provisa.compiler.sql_validator import GovernanceRefused, ValidationViolation
 from provisa.executor.result import QueryResult
 from provisa.pgwire import _pipeline
@@ -215,7 +217,7 @@ class TestEachLanguage:
         assert planned_read.await_args.kwargs == {"explain": False}
 
     async def test_sparql(self, door, monkeypatch):
-        compiled = SimpleNamespace(empty=False)
+        compiled = SimpleNamespace(empty=False, left_out=())
         monkeypatch.setattr(
             "provisa.api.rest.sparql_router.compiled_query",
             AsyncMock(return_value=(compiled, MagicMock())),
@@ -243,10 +245,10 @@ class TestEachLanguage:
     async def test_a_sparql_answered_without_a_statement_describes_none(self, door, monkeypatch):
         monkeypatch.setattr(
             "provisa.api.rest.sparql_router.compiled_query",
-            AsyncMock(return_value=(SimpleNamespace(empty=True), MagicMock())),
+            AsyncMock(return_value=(SimpleNamespace(empty=True, left_out=()), MagicMock())),
         )
         response = await _explain(door, "sparql", "ASK {}")
-        assert response.json() == {"language": "sparql", "statements": []}
+        assert response.json() == {"language": "sparql", "statements": [], "skipped": []}
         door.compiled.assert_not_awaited()
 
     async def test_grpc_row_read(self, door, monkeypatch):
@@ -479,3 +481,46 @@ class TestCypherStopsAtTheHandoff:
         assert json.loads(bytes(answer.body))["code"] == "cypher.not_explainable"
         put_rows.assert_not_awaited()
         assert pipe.governed == []
+
+
+_LEFT = LeftOut("orders-to-products", "product", 2)
+_SKIPPED = [{"relationship": "product", "reason": "not readable by this role"}]
+
+
+class TestLeftOut:
+    """REQ-2426 (amended 2026-12-20, EVERY RELATIONSHIP IS OPTIONAL, NO ATTRIBUTE): explain shows
+    each relationship left out for the role skipped for lack of rights, by the name the statement
+    wrote, never the table it leads to."""
+
+    async def test_graphql(self, door, monkeypatch):
+        compiled = dataclasses.replace(_COMPILED, left_out=(_LEFT, _LEFT))
+        monkeypatch.setattr(
+            "provisa.api.generated_plan.compile_generated_graphql",
+            MagicMock(return_value=[compiled]),
+        )
+        response = await _explain(door, "graphql", "{ orders { id product { name } } }")
+        assert response.json()["skipped"] == _SKIPPED
+        assert "products" not in json.dumps(response.json()["skipped"])
+
+    async def test_cypher(self, door, monkeypatch):
+        from provisa.api.rest.cypher_router import PlannedRead
+
+        planned = PlannedRead(_plan(), {}, [], False, None, None, frozenset(), (_LEFT,))
+        monkeypatch.setattr(
+            "provisa.api.rest.cypher_router.planned_read", AsyncMock(return_value=planned)
+        )
+        response = await _explain(door, "cypher", "MATCH (o)-[:product]->(p) RETURN o")
+        assert response.json()["skipped"] == _SKIPPED
+
+    async def test_sparql_answered_without_a_statement(self, door, monkeypatch):
+        monkeypatch.setattr(
+            "provisa.api.rest.sparql_router.compiled_query",
+            AsyncMock(return_value=(SimpleNamespace(empty=True, left_out=(_LEFT,)), MagicMock())),
+        )
+        response = await _explain(door, "sparql", "ASK {}")
+        assert response.json()["skipped"] == _SKIPPED
+
+    async def test_nothing_left_out_is_none_skipped(self, door, monkeypatch):
+        _patch_compile(monkeypatch)
+        response = await _explain(door, "graphql", "{ orders { id } }")
+        assert response.json()["skipped"] == []

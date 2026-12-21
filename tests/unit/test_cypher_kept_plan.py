@@ -347,8 +347,10 @@ class _Pipeline:
 
         monkeypatch.setattr(app_mod, "state", state, raising=False)
         monkeypatch.setattr("provisa.compiler.sql_rewrite.make_semantic_sql", lambda sql, _c: sql)
-        self.translate = MagicMock(wraps=translator.cypher_to_sql)
-        monkeypatch.setattr(translator, "cypher_to_sql", self.translate)
+        # REQ-2426: every surface translates through translate_cypher, which records what it
+        # leaves out beside the translation.
+        self.translate = MagicMock(wraps=translator.translate_cypher)
+        monkeypatch.setattr(translator, "translate_cypher", self.translate)
         self.parse = MagicMock(wraps=parser.parse_cypher)
         monkeypatch.setattr(parser, "parse_cypher", self.parse)
         self.governed: list[tuple[str, list | None]] = []
