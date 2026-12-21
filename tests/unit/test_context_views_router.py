@@ -133,10 +133,12 @@ def test_kind_detections_hide_unreadable_and_report_enabled():
         frozenset({"custom.zip"}),
         [_row(2, "email", kind="email_address"), _row(3, "contact", kind="email_address")],
         _readable,
+        {"email address": [7], "zip": [8]},
     )
     assert out[0]["detections"] == [{"tableId": 2, "tableRef": "s.public.t2", "column": "email"}]
     assert out[0]["hiddenDetections"] == 1
     assert out[0]["enabled"] is True
+    assert out[0]["termIds"] == [7]
     # A shipped pattern kind states its test as a custom kind would, to be copied into one.
     assert out[0]["custom"] is False and out[0]["pattern"] == kind_of("email_address").pattern
     assert out[1] == {
@@ -153,6 +155,7 @@ def test_kind_detections_hide_unreadable_and_report_enabled():
         "term": "zip",
         "maskPreset": None,
         "enabled": False,
+        "termIds": [8],
         "detections": [],
         "hiddenDetections": 0,
     }

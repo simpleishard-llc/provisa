@@ -178,7 +178,7 @@ const COUNTS: Record<string, { to: string; state: Record<string, unknown> }> = {
   },
   rest: {
     to: "/openapi",
-    state: { openApiUrl: "GET /data/rest/sales/customers?aggregate=count", autoRun: true },
+    state: { openApiUrl: "GET /data/rest/sales/clients?aggregate=count", autoRun: true },
   },
   grpc: {
     to: "/grpc",
@@ -190,7 +190,7 @@ const COUNTS: Record<string, { to: string; state: Record<string, unknown> }> = {
   },
   jsonapi: {
     to: "/jsonapi",
-    state: { jsonapiUrl: "/data/jsonapi/sales/customers?aggregate=count", autoRun: true },
+    state: { jsonapiUrl: "/data/jsonapi/sales/clients?aggregate=count", autoRun: true },
   },
   mcp: { to: "/explore", state: { mcpQuestion: runSql('select count(*) from "sales"."clients"') } },
 };
@@ -226,7 +226,7 @@ const GROUPED: Record<string, { to: string; state: Record<string, unknown> }> = 
   rest: {
     to: "/openapi",
     state: {
-      openApiUrl: "GET /data/rest/sales/customers?aggregate=count&groupBy=full_name",
+      openApiUrl: "GET /data/rest/sales/clients?aggregate=count&groupBy=full_name",
       autoRun: true,
     },
   },
@@ -241,7 +241,7 @@ const GROUPED: Record<string, { to: string; state: Record<string, unknown> }> = 
   jsonapi: {
     to: "/jsonapi",
     state: {
-      jsonapiUrl: "/data/jsonapi/sales/customers?aggregate=count&groupBy=full_name",
+      jsonapiUrl: "/data/jsonapi/sales/clients?aggregate=count&groupBy=full_name",
       autoRun: true,
     },
   },
