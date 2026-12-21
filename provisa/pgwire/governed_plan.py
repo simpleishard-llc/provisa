@@ -93,14 +93,19 @@ def acting_runtime(state: Any) -> Any:
     return state._active_runtime() if hasattr(type(state), "_active_runtime") else state
 
 
-def _generation(state: Any, runtime: Any, model: Any = None) -> tuple[Any, Any]:
-    """``(schema_boot_id, schema_version)`` of the model this work reads (``model``; None: the
-    runtime's), as ``AppState.schema_boot_id`` names it in work bound to that model."""
-    if runtime is state:
-        return (state.schema_boot_id, state.schema_version)
-    held = runtime.model if model is None else model
-    # AppState.model_id, of a runtime whose work reads ``held``.
-    return (f"{state.boot_id}.{held.serial}", state.schema_version)
+def _generation(state: Any, runtime: Any) -> tuple[Any, Any]:
+    """``(schema_boot_id, schema_version)`` of the model this work reads."""
+    boot = state.schema_boot_id if runtime is state else state.model_id(runtime)
+    return (boot, state.schema_version)
+
+
+def _generation_of(state: Any, runtime: Any, model: Any) -> tuple[Any, Any]:
+    """:func:`_generation` of work reading ``model`` (None: the runtime's), bound to it only where
+    this work reads another: a request a rebuild has overtaken already."""
+    if model is None or runtime is state or runtime.model is model:
+        return _generation(state, runtime)
+    with runtime.reading(model):
+        return _generation(state, runtime)
 
 
 def _roles_in_force(runtime: Any, model: Any) -> dict:
@@ -253,7 +258,7 @@ class ModelView:
         if role is None:
             raise refused_role(state, role_id, statement)
         self.role: dict = role
-        self.generation = _generation(state, runtime, surface.model)
+        self.generation = _generation_of(state, runtime, surface.model)
         self.anchors = (surface.context, surface.rls, *_anchors(state, runtime, role, model))
         self.settings = governance_settings(state)
 
