@@ -182,29 +182,65 @@ def _with_own_rules(view: str, body: str, gov: "GovernanceContext") -> "str | ex
     # by its stored name, it is served what the reader's grant on it serves; a view served no
     # column is refused: its body, put in with none of its own rules, would read every column in
     # clear (REQ-2201).
-    if named != view_table(view) and not served_columns(table_id, gov):
+    if named == view and not served_columns(table_id, gov):
         raise PermissionError(f"[V003] No column of {view_table(view)!r} is visible to this role")
     if not narrowed(table_id, gov):
         return body
     # A view's name may be a reserved word (the Class "order"), and the fragment's alias is it.
-    schema, _, name = named.rpartition(".")
-    own = govern_fragment(
-        exp.select("*").from_(exp.table_(name, db=schema or None, quoted=True)), gov
-    )
-    # The fragment reads only this view, by the name chosen here: bare, it is this view.
+    relation = _view_relation(named)
+    own = govern_fragment(exp.select("*").from_(relation), gov)
+    # The fragment reads only this view, by the name chosen here: bare, it is this view; under a
+    # catalog, the derived source's (_qualified_view_name).
+    if relation.catalog:
+        return expand_view_tree(own, {view: body}, unqualified=True, view_catalog=relation.catalog)
     return expand_view_tree(own, {view: body}, unqualified=True)
 
 
 def _registered_view_name(view: str, gov: "GovernanceContext") -> str | None:
     """A name the reader's table map holds for the registered table stored as the view keyed
-    ``view`` (``schema.name``): the bare name when it is that table's, else its stored qualified
-    name. None when no registered table is stored under it."""
+    ``view`` (``schema.name``, ``stage2.view_table_id``): the bare name when it is that table's,
+    else :func:`_qualified_view_name`. None when no registered table is stored as it."""
+    from provisa.compiler.stage2 import view_table_id  # noqa: PLC0415
     from provisa.compiler.view_expand import view_table  # noqa: PLC0415
 
-    table_id = gov.table_map.get(view)
+    table_id = view_table_id(view, gov.table_map)
     if table_id is None:
         return None
-    return view_table(view) if gov.table_map.get(view_table(view)) == table_id else view
+    if gov.table_map.get(view_table(view)) == table_id:
+        return view_table(view)
+    return _qualified_view_name(view, table_id, gov.table_map)
+
+
+def _qualified_view_name(view: str, table_id: int, table_map: Mapping[str, int]) -> str:
+    """A qualified name ``table_map`` gives the registered table ``table_id`` stored as the view
+    keyed ``view``: that key, its stored name, unless the key is another table's served name
+    (REQ-1366); then its catalog-physical name, which only a view the reader's compilation context
+    holds has, and only such a view loses its stored name to another (``stage2.view_table_ids``)."""
+    if table_map.get(view) == table_id:
+        return view
+    (named,) = (
+        name
+        for name, held in table_map.items()
+        if held == table_id and name.partition(".")[2] == view
+    )
+    return named
+
+
+def view_statement(view: str, table_id: int, table_map: Mapping[str, int]) -> "exp.Select":
+    """``SELECT *`` of the view keyed ``view``, stored as the registered table ``table_id``
+    (``stage2.view_table_ids``), by a name the reader's ``table_map`` gives that table."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    return exp.select("*").from_(_view_relation(_qualified_view_name(view, table_id, table_map)))
+
+
+def _view_relation(named: str) -> "exp.Table":
+    """The table reference reading the qualified ``named`` (``[catalog.]schema.name``)."""
+    from sqlglot import exp  # noqa: PLC0415
+
+    *qualifiers, name = named.split(".")
+    catalog, schema = [None, None, *qualifiers][-2:]
+    return exp.table_(name, db=schema, catalog=catalog, quoted=True)
 
 
 def _said_names(row: dict) -> set[str]:
@@ -379,11 +415,17 @@ def view_names(
     catalog the name is that table, though its ``schema.name`` is a view's -- governance reads a
     catalog-qualified reference by that name first (``naming.table_id_of``). Read from the reader's
     ``table_map`` -- the names governance itself reads the reference by -- so a name is the view's
-    exactly when governance would read it as the view's table."""
-    ids = {table_map[view]: view for view in view_sql_map if view in table_map}
+    exactly when governance would read it as the view's table. A view's key that names another
+    table (its served name, which wins, REQ-1366) maps to None: under it that table is read, not
+    the view."""
+    from provisa.compiler.stage2 import view_table_ids  # noqa: PLC0415
+
+    ids = {own: view for view, own in view_table_ids(table_map, view_sql_map).items()}
     names: dict[str, str | None] = {}
     for name, table_id in table_map.items():
         if name in view_sql_map:
+            if ids.get(table_id) != name:
+                names[name] = ids.get(table_id)
             continue
         dots = name.count(".")
         if dots == 1 and table_id in ids:
@@ -491,13 +533,14 @@ def expanded_views(marked: "exp.Expr", table_map: Mapping[str, int]) -> tuple[in
     is no table a relationship names, and is not among them."""
     import sqlglot.expressions as exp  # noqa: PLC0415
 
+    from provisa.compiler.stage2 import view_table_id  # noqa: PLC0415
     from provisa.compiler.view_expand import marked_view  # noqa: PLC0415
 
     ids: list[int] = []
     # REQ-913: the statement is a tree, walked and never changed.
     for sub in marked.find_all(exp.Subquery):
         view = marked_view(sub.alias)
-        table_id = None if view is None else table_map.get(view)
+        table_id = None if view is None else view_table_id(view, table_map)
         if table_id is not None and table_id not in ids:
             ids.append(table_id)
     return tuple(ids)
@@ -511,6 +554,7 @@ def tables_behind(
     what a policy that covers a table covers through a view of it. A table a view's code command
     is given is one of them, as it is for the reader's rules (``transform_view_rules.tables_read``,
     REQ-2249). An owned view is a table of its domain, whose inputs are the system's (REQ-2282)."""
+    from provisa.compiler.stage2 import view_table_id  # noqa: PLC0415
     from provisa.compiler.view_expand import read_views  # noqa: PLC0415
     from provisa.mv.transform_view_rules import tables_read  # noqa: PLC0415
     from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
@@ -520,7 +564,7 @@ def tables_behind(
     owned, commands = _owned_reads(state), view_commands(state)
     behind: set[int] = set()
     for view in read_views(tree, definitions, names=names) - owned:
-        if (own := gov.table_map.get(view)) is not None:
+        if (own := view_table_id(view, gov.table_map)) is not None:
             behind.add(own)
         behind |= tables_read(definitions[view], gov.table_map, definitions, commands, owned)
     return behind
@@ -549,14 +593,14 @@ def views_behind(
     """Every registered table the rows of the views among ``table_ids`` come from, those views'
     own tables among them (:func:`tables_behind`): what a read of them named by id, with no
     statement of its own, reads."""
-    import sqlglot.expressions as exp  # noqa: PLC0415
+    from provisa.compiler.stage2 import view_table_ids  # noqa: PLC0415
 
     behind: set[int] = set()
-    for view in view_sql_map:
-        if gov.table_map.get(view) in table_ids:
-            schema, _, name = view.rpartition(".")
-            read = exp.select("*").from_(exp.table_(name, db=schema, quoted=True))
-            behind |= tables_behind(read, view_sql_map, state, gov)
+    for view, own in view_table_ids(gov.table_map, view_sql_map).items():
+        if own in table_ids:
+            behind |= tables_behind(
+                view_statement(view, own, gov.table_map), view_sql_map, state, gov
+            )
     return behind
 
 

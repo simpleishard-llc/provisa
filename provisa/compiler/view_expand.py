@@ -261,8 +261,15 @@ def _view_named(
     db = tbl.args.get("db")
     quoted = bool(tbl.this.quoted) or (isinstance(db, exp.Identifier) and bool(db.quoted))
     if db is not None:
-        view = _view_under(view_key(_folded(db), name), keys, names, unquoted, quoted=quoted)
         catalog = tbl.args.get("catalog")
+        view = _view_under(
+            view_key(_folded(db), name),
+            keys,
+            names,
+            unquoted,
+            quoted=quoted,
+            cataloged=catalog is not None,
+        )
         if view is None or catalog is None:
             return view
         if _catalog_reads(_folded(catalog), _folded(db), name, view, names, view_catalog):
@@ -283,9 +290,17 @@ def _view_under(
     unquoted: Mapping[str, str],
     *,
     quoted: bool,
+    cataloged: bool = False,
 ) -> str | None:
     """The view a reference qualified ``key`` (``schema.name``) names: its own key, another
-    qualified name ``names`` gives it, or, wholly unquoted, ``unquoted``'s."""
+    qualified name ``names`` gives it, or, wholly unquoted, ``unquoted``'s. Not ``cataloged`` (no
+    catalog before it), a key ``names`` gives another table (None) or another view is that one's:
+    the name is its served name, which wins over the view's stored one (REQ-1366,
+    ``mv.view_read.view_names``). Under a catalog the catalog-physical name decides
+    (:func:`_catalog_reads`)."""
+    if not cataloged and names is not None and key in names:
+        other = names[key]
+        return other if other in keys else None
     if key in keys:
         return key
     other = (names or {}).get(key)

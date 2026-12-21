@@ -3543,18 +3543,15 @@ async def _refuse_unheld(
     table, another region's copy), on which a row rule of a table behind it does not act. That the
     statement reads the table as well, where the rule does act, changes nothing of the view. An
     entity's tables hold copies of other tables' values in the same way (REQ-2281)."""
-    import sqlglot.expressions as exp
-
     from provisa.audit.pipeline import write_denial
-    from provisa.mv.view_read import tables_behind, tables_copied_behind
+    from provisa.compiler.stage2 import view_table_ids
+    from provisa.mv.view_read import tables_behind, tables_copied_behind, view_statement
 
     gov_ctx, view_map = again.gov_ctx, getattr(state, "view_sql_map", None) or {}
     elsewhere: set[int] = set()
-    for view in view_map:
-        own = gov_ctx.table_map.get(view)
+    for view, own in view_table_ids(gov_ctx.table_map, view_map).items():
         if own in again.table_ids:
-            schema, _, name = view.rpartition(".")
-            read = exp.select("*").from_(exp.table_(name, db=schema, quoted=True))
+            read = view_statement(view, own, gov_ctx.table_map)
             elsewhere |= tables_behind(read, view_map, state, gov_ctx) - {own}
     read_ids = {*again.table_ids, *again.views_read, *elsewhere}
     if tables_copied_behind(read_ids, view_map, state, gov_ctx) & rules.keys():

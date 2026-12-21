@@ -12,7 +12,7 @@ using SQLGlot. Input: plain SQL string. Output: governed SQL string.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 import dataclasses
 from dataclasses import dataclass, field
@@ -643,6 +643,45 @@ def context_table_map(ctx: Any) -> dict[str, int]:
     """Every name a statement gives a table of ``ctx``, to its id: what governance reads a
     statement's references by, and so what anything else reading one must read it by."""
     return context_relation_names(ctx).table_map
+
+
+def view_table_ids(
+    table_map: Mapping[str, int], views: Iterable[str]
+) -> dict[str, int]:  # REQ-1366
+    """Each of the views keyed ``views`` (their stored ``schema.table``, ``view_expand.view_key``)
+    to the registered table stored as it, for the reader whose ``table_map`` it is; a view no
+    registered table is stored as for the reader is left out.
+
+    A view of the reader's compilation context is found by its catalog-physical name, under the
+    derived source's catalog in whatever org form (``naming.is_own_catalog``). One outside it (one
+    the reader is served no column of) has no catalog-physical name in the map, which
+    :func:`_relation_claims` gives the context's tables alone: it is found by its stored name.
+    Never by the stored name where a table of the context holds that name: the name is then that
+    table's served one, which wins (REQ-1366, :func:`_domain_names_first`), and the view read by it
+    would be judged by that table's rules."""
+    from provisa.compiler.naming import is_own_catalog
+    from provisa.core.models import DERIVED_SOURCE_ID
+
+    wanted = set(views)
+    stored: dict[str, int] = {}
+    in_context: set[int] = set()
+    for name, table_id in table_map.items():
+        catalog, _, key = name.partition(".")
+        if key.count(".") != 1:
+            continue
+        in_context.add(table_id)
+        if key in wanted and is_own_catalog(catalog, DERIVED_SOURCE_ID):
+            stored[key] = table_id
+    for view in wanted - stored.keys():
+        named = table_map.get(view)
+        if named is not None and named not in in_context:
+            stored[view] = named
+    return stored
+
+
+def view_table_id(view: str, table_map: Mapping[str, int]) -> int | None:  # REQ-1366
+    """The registered table stored as the view keyed ``view`` (:func:`view_table_ids`)."""
+    return view_table_ids(table_map, (view,)).get(view)
 
 
 def context_full_names(ctx: Any) -> dict[int, tuple[str, str]]:  # REQ-039
