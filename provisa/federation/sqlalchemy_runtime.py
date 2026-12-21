@@ -158,6 +158,19 @@ def _deadline_bounded(cancel: Callable[[], None] | None) -> Iterator[None]:
         yield
 
 
+def _fetched(conn: Any, cancel: Callable[[], None] | None, fetch: Callable[[], Any]) -> Any:  # noqa: ANN401
+    """A stream's next batch, ``fetch()``, cancellable at the request's deadline. A batch a cancel
+    was sent for has its connection invalidated now: the stream gives it back later, once this
+    error has been handled, and its pool must not lend it again (``request_deadline.spoiled``)."""
+    try:
+        with _deadline_bounded(cancel):
+            return fetch()
+    except BaseException as exc:
+        if request_deadline.spoiled(exc):
+            conn.invalidate()
+        raise
+
+
 class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
     def __init__(self, *, url: str, catalog_qualified: bool = True) -> None:
         from sqlalchemy import create_engine, event, make_url
@@ -267,8 +280,7 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
 
         def _batches() -> Any:
             while True:
-                with _deadline_bounded(cancel):
-                    chunk = result.fetchmany(_STREAM_BATCH_ROWS)
+                chunk = _fetched(conn, cancel, lambda: result.fetchmany(_STREAM_BATCH_ROWS))
                 if not chunk:
                     return
                 yield [typed(r) for r in chunk]
@@ -298,8 +310,7 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
 
         def _batches() -> Any:
             while True:
-                with request_deadline.cancel_on_deadline(cur.cancel):
-                    chunk = cur.fetchmany(_STREAM_BATCH_ROWS)
+                chunk = _fetched(conn, cur.cancel, lambda: cur.fetchmany(_STREAM_BATCH_ROWS))
                 if not chunk:
                     return
                 yield [tuple(r) for r in chunk]

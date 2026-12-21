@@ -15,6 +15,7 @@ PROVISA_LEAK_PROBE=1 -- no deployment sets it, and without it the route is not t
 
 from __future__ import annotations
 
+import sys
 import tracemalloc
 
 import pytest
@@ -383,6 +384,15 @@ def test_a_count_answers_each_types_objects_with_no_walk_to_their_holders(monkey
         pass
 
     monkeypatch.setenv(leak_probe.ENV, "1")
+    # The heap of a whole unit run holds more than the answer's number of types each more numerous
+    # than these entries (run 50789508817): hold that here, so the count does not depend on what
+    # ran before it in the same process. The answer is then asked for every type, so the entries
+    # are in it whatever their rank.
+    crowd = [type(f"Crowd{i}", (), {}) for i in range(leak_probe._COUNTED)]
+    monkeypatch.setitem(
+        held_sizes.__dict__, "_crowd_of_test", [kind() for kind in crowd for _ in range(6000)]
+    )
+    monkeypatch.setattr(leak_probe, "_COUNTED", sys.maxsize)
     client = TestClient(_app())
     walked: list[int] = []
     referrers = leak_probe.gc.get_referrers
