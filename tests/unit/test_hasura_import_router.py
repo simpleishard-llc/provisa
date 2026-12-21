@@ -204,7 +204,7 @@ def _wire_apply(monkeypatch) -> dict:
         seen["order"].append("apply_config")
         seen["config"] = config
 
-    def _register(engine, sources, catalog_names):  # noqa: ARG001
+    def _register(engine, sources, catalog_names, *, made_at):  # noqa: ARG001
         seen["order"].append("catalogs issued")
         seen["catalog_names"] = catalog_names
 

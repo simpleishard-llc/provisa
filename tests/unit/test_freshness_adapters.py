@@ -117,7 +117,7 @@ def _fill_table():
     from provisa.api_source.engine_cache import CacheLocation
 
     fill_cache._mem_fresh.clear()
-    return fill_cache.FillTable(CacheLocation("c", "sch", "relational"), "tbl", ())
+    return fill_cache.FillTable(CacheLocation("c", "sch", "relational"), "tbl", (), "src", 0)
 
 
 def test_a_fill_fetched_recently_is_fresh():

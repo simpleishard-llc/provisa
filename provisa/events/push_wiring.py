@@ -302,7 +302,13 @@ async def wire_push_listeners(*, state: Any, log: Any) -> list[LongLived]:
     REQ-1921: a listener whose table is no longer wired is stopped. That covers a table
     withdrawn (it leaves ``fetch_tables``), a deleted one, and a change stream whose signal no
     longer opts in. Every schema rebuild re-runs this, so a table that is withdrawn stops landing
-    there."""
+    there.
+
+    REQ-1895: a listener records the ``model`` stamp read before the rows it was started from. One
+    whose source's connection is at a newer version than that (``source_version``) was started
+    from rows that may be of the place before: it is stopped and started again from the rows just
+    read. It listens at the new place, on every worker whose rebuild runs this, without a
+    restart."""
     db = getattr(state, "model_db", None)
     engine = getattr(state, "federation_engine", None)
     if db is None or engine is None:
@@ -315,11 +321,16 @@ async def wire_push_listeners(*, state: Any, log: Any) -> list[LongLived]:
         return []
 
     from provisa.api.admin.db_queries import fetch_tables
+    from provisa.core import config_stamp, source_version
     from provisa.federation.registry_view import registered_sources
 
     async with db.acquire() as conn:
+        # The stamp first: no row read after it is older (``SourcePool.behind``). The versions
+        # last, of every source read: one withdrawn between the reads is at the stamp now.
+        made_at = (await config_stamp.read_on(conn))[config_stamp.MODEL]
         tables = await fetch_tables(conn)
         sources = {s.id: s for s in await registered_sources(state, conn)}
+        versions = await source_version.read_on(conn, sources)
 
     if not hasattr(state, "push_listener_disconnects"):
         state.push_listener_disconnects = {}
@@ -327,6 +338,9 @@ async def wire_push_listeners(*, state: Any, log: Any) -> list[LongLived]:
         state.push_listener_tasks = []
     if not hasattr(state, "push_listener_handles"):
         state.push_listener_handles = {}
+    if not hasattr(state, "push_listener_sources"):
+        state.push_listener_sources = {}
+    await _stop_moved(state, versions, log=log)
 
     started: list[LongLived] = []
 
@@ -354,7 +368,7 @@ async def wire_push_listeners(*, state: Any, log: Any) -> list[LongLived]:
         if source_type in _CHANGE_STREAM_SOURCE_TYPES:
             if _change_feed_opted_in(src, tbl):
                 wired.add(source_node(tbl["source_id"], tbl["schema_name"], tbl["table_name"]))
-            task = _start_change_stream(state, src, tbl, log=log)
+            task = _start_change_stream(state, src, tbl, made_at=made_at, log=log)
             if task is not None:
                 started.append(task)
             continue
@@ -441,6 +455,7 @@ async def wire_push_listeners(*, state: Any, log: Any) -> list[LongLived]:
         started.append(task)
         state.push_listener_tasks.append(task)
         state.push_listener_handles[_listener_key(node)] = task
+        state.push_listener_sources[_listener_key(node)] = (src.id, made_at)
         log.info(
             "push listener started for %s (source=%r type=%s, debounce_quiet=%.1fs "
             "debounce_max_delay=%.1fs)",
@@ -451,7 +466,7 @@ async def wire_push_listeners(*, state: Any, log: Any) -> list[LongLived]:
             debounce_max_delay,
         )
 
-    started.extend(_start_logical_streams(state, logical, wired, log=log))
+    started.extend(_start_logical_streams(state, logical, wired, made_at, log=log))
     await _stop_unwired(state, wired, log=log)
     await _drop_unfollowed_slots(state, logical, sources, log=log)
     await _settle_pipelines(state, engine, wired, log=log)
@@ -462,6 +477,7 @@ def _start_logical_streams(
     state: Any,
     logical: dict[str, tuple[Any, list[tuple[str, str, int]]]],
     wired: set[str],
+    made_at: int,
     *,
     log: Any,
 ) -> list[LongLived]:
@@ -492,6 +508,7 @@ def _start_logical_streams(
         )
         state.push_listener_tasks.append(task)
         state.push_listener_handles[_listener_key(node)] = task
+        state.push_listener_sources[_listener_key(node)] = (src.id, made_at)
         started.append(task)
         log.info(
             "logical replication listener started for source %r (%d tables)", src.id, len(followed)
@@ -883,10 +900,8 @@ def _schedule_batch_poll(state: Any, store: Any, schema: str, delays: dict, *, o
 
 async def _stop_unwired(state: Any, wired: set[str], *, log: Any, timeout: float = 10.0) -> None:
     """Stop every running listener whose node is not in ``wired`` (REQ-1921): its table was
-    withdrawn, was deleted, or no longer opts into its change feed. The disconnect flag lets a
-    listener between events flush its partial batch and exit; the cancel ends one blocked
-    waiting for the next event. A later wire starts it again if its table comes back."""
-    handles = state.push_listener_handles
+    withdrawn, was deleted, or no longer opts into its change feed. A later wire starts it again
+    if its table comes back."""
     org, env, _ = _listener_key("")
     # Only this org and environment's listeners: another runtime's are wired by its own pass.
     unwired = [
@@ -894,9 +909,42 @@ async def _stop_unwired(state: Any, wired: set[str], *, log: Any, timeout: float
         for key in state.push_listener_disconnects
         if key[:2] == (org, env) and key[2] not in wired
     ]
-    for key in unwired:
+    await _stop(
+        state,
+        unwired,
+        "its table is no longer wired (withdrawn, deleted, or its change feed is off)",
+        log=log,
+        timeout=timeout,
+    )
+
+
+async def _stop_moved(
+    state: Any, versions: dict[str, int], *, log: Any, timeout: float = 10.0
+) -> None:
+    """Stop every running listener of this org and environment whose source's connection is at
+    a newer version than the ``model`` stamp read before the rows it was started from (REQ-1895):
+    it may listen at the place before. The wiring pass that follows starts it again from the rows
+    it read. One whose source is no longer read is left to :func:`_stop_unwired`."""
+    org, env, _ = _listener_key("")
+    moved = [
+        key
+        for key, (source_id, made_at) in state.push_listener_sources.items()
+        if key[:2] == (org, env) and source_id in versions and versions[source_id] > made_at
+    ]
+    await _stop(state, moved, "its source was pointed elsewhere", log=log, timeout=timeout)
+
+
+async def _stop(
+    state: Any, keys: list[tuple[str, str | None, str]], why: str, *, log: Any, timeout: float
+) -> None:
+    """Stop the running listeners of ``keys`` and forget them, each waited for: two listeners of
+    one table never land at once. The disconnect flag lets a listener between events flush its
+    partial batch and exit; the cancel ends one blocked waiting for the next event."""
+    handles = state.push_listener_handles
+    for key in keys:
         node = key[2]
         state.push_listener_disconnects.pop(key).set()
+        state.push_listener_sources.pop(key, None)
         handle = handles.pop(key, None)
         if handle is None:
             continue
@@ -905,11 +953,7 @@ async def _stop_unwired(state: Any, wired: set[str], *, log: Any, timeout: float
             state.push_listener_tasks.remove(handle)
         if not await handle.wait(timeout):
             log.warning("push listener %s did not stop within %.0fs", node, timeout)
-        log.info(
-            "push listener stopped for %s: its table is no longer wired (withdrawn, deleted, or "
-            "its change feed is off)",
-            node,
-        )
+        log.info("push listener stopped for %s: %s", node, why)
 
 
 def _source_type_of(src: Any) -> str:
@@ -922,7 +966,9 @@ def _change_feed_opted_in(src: Any, tbl: dict) -> bool:
     return signal == _CHANGE_FEED_SIGNAL
 
 
-def _start_change_stream(state: Any, src: Any, tbl: dict, *, log: Any) -> LongLived | None:
+def _start_change_stream(
+    state: Any, src: Any, tbl: dict, *, made_at: int, log: Any
+) -> LongLived | None:
     """Start the change-stream listener of one table of a change-feed source (REQ-1861), when the
     table's effective change signal opts it in and no listener is running for it."""
     from provisa.events.nodes import source_node
@@ -953,6 +999,7 @@ def _start_change_stream(state: Any, src: Any, tbl: dict, *, log: Any) -> LongLi
     )
     state.push_listener_tasks.append(task)
     state.push_listener_handles[_listener_key(node)] = task
+    state.push_listener_sources[_listener_key(node)] = (src.id, made_at)
     log.info(
         "change stream listener started for %s (source=%r, debounce_quiet=%.1fs "
         "debounce_max_delay=%.1fs)",
@@ -1265,8 +1312,10 @@ def stop_runtime_listeners(state: Any, org_id: str, env: str) -> None:
     disconnects = getattr(state, "push_listener_disconnects", {})
     handles = getattr(state, "push_listener_handles", {})
     tasks = getattr(state, "push_listener_tasks", [])
+    started_at = getattr(state, "push_listener_sources", {})
     for key in [key for key in disconnects if key[:2] == wanted]:
         disconnects.pop(key).set()
+        started_at.pop(key, None)
         handle = handles.pop(key, None)
         if handle is None:
             continue

@@ -44,6 +44,7 @@ def _clean():
     def forget():
         fill_cache._mem_fresh.clear()
         fill_cache._shapes.clear()
+        fill_cache._made.clear()
         engine_cache._SCHEMA_EXISTS_CACHE.clear()
 
     forget()
@@ -707,3 +708,62 @@ async def test_a_fill_calls_the_api_with_the_endpoints_default_parameters_under_
     ]
     table = fill_cache.fill_table(state, pets, _api_source())
     assert fill_cache.is_mem_fresh(table, {}) and fill_cache.is_mem_fresh(table, {"status": "sold"})
+
+
+def _store_tables(con) -> set[str]:
+    return {r[0] for r in con.execute("SELECT table_name FROM duckdb_tables()").fetchall()}
+
+
+def test_the_fills_of_a_version_no_model_holds_are_dropped_once_the_source_moved(
+    store, monkeypatch
+):
+    """REQ-1895: a source pointed elsewhere keeps its fills of the place before in a table of that
+    version (``fill_table``). Once this worker's models hold only a newer version, the table goes
+    from the store: no model reads it again. The table of the version held stays, and so does
+    another source's."""
+    state, con = store
+    versions = {"api": 3, "other": 4}
+    monkeypatch.setattr(fill_cache, "source_version", lambda _state, sid: versions[sid])
+
+    def _filled(endpoint: ApiEndpoint) -> fill_cache.FillTable:
+        table = fill_cache.fill_table(state, endpoint, _api_source())
+        with state.federation_engine.isolated_sync() as conn:
+            fill_cache.store(conn, table, {"h": [{"id": 1, "name": "a"}]}, ttl=300)
+        return table
+
+    before = _filled(_endpoint())
+    other = _filled(_endpoint(source_id="other"))
+    versions["api"] = 9  # the source is pointed elsewhere
+    after = _filled(_endpoint())
+    assert {before.name, after.name, other.name} <= _store_tables(con)
+
+    dropped = fill_cache.drop_moved_fills(state.federation_engine, versions)
+
+    assert dropped == [before.name]
+    assert before.name not in _store_tables(con)
+    assert {after.name, other.name} <= _store_tables(con)
+    assert all(key[2] != before.name for key in fill_cache._shapes)
+    # Dropped once: a second sweep finds nothing left to drop.
+    assert fill_cache.drop_moved_fills(state.federation_engine, versions) == []
+
+
+async def test_the_fills_are_dropped_only_once_every_worker_holds_the_newer_version(monkeypatch):
+    """This worker raises a source's version before the others have (``SourceWatch``): its fill
+    tables of the version before go only once every worker refuses that version."""
+    order: list[tuple] = []
+
+    class _Watch:
+        async def until_known(self, stamp: int) -> None:
+            order.append(("until_known", stamp))
+
+    runtime = SimpleNamespace(sources_watch=_Watch(), source_versions_now={"api": 9, "other": 4})
+    monkeypatch.setattr(
+        "provisa.api.org_runtime.sources_of", lambda _state: SimpleNamespace(runtime=runtime)
+    )
+    monkeypatch.setattr(
+        fill_cache,
+        "drop_moved_fills",
+        lambda engine, versions: order.append(("drop", dict(versions))) or [],
+    )
+    await fill_cache.drop_fills_moved_from(SimpleNamespace(federation_engine=object()))
+    assert order == [("until_known", 9), ("drop", {"api": 9, "other": 4})]

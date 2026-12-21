@@ -46,7 +46,7 @@ import time
 import uuid
 import weakref
 from collections.abc import Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -93,7 +93,7 @@ class Reader(Protocol):
 
 
 @contextmanager
-def _on(db: "Database") -> Iterator["sa.Connection"]:
+def connected(db: "Database") -> Iterator["sa.Connection"]:
     """A connection to ``db``'s engine whose statements name the tables of its org schema, for a
     thread with no event loop."""
     from provisa.core.database import bounded_connection
@@ -166,7 +166,7 @@ class SourceWatch:
         """Take up what has changed, record it, and count it from before it was read."""
         with self._checking:
             steady, wall = time.monotonic(), time.time()
-            with _on(self._db) as conn:
+            with connected(self._db) as conn:
                 if self._take_up(conn, steady >= self._stored + LEASE_S / _WRITES):
                     self._stored = steady
                     self._until = (steady + LEASE_S, wall + LEASE_S)
@@ -241,7 +241,7 @@ class SourceWatch:
         """Count on nothing known from now, and hold up no one."""
         with self._checking:
             self._until, self._stored = (0.0, 0.0), float("-inf")
-            with _on(self._db) as conn:
+            with connected(self._db) as conn:
                 conn.execute(
                     delete(source_watchers).where(source_watchers.c.node_id == self._node_id)
                 )
@@ -280,23 +280,27 @@ class SourceWatch:
                 return
             await asyncio.sleep(_ASK_S)
 
-    @contextmanager
-    def one_at_a_time(self, name: str) -> Iterator[None]:
-        """No other worker of this control plane is in the block of the same ``name`` meanwhile:
-        for what the workers change on an engine that has no lock to offer them. A transaction's
-        advisory lock: it goes with this worker's session if the worker does."""
-        from provisa.core.database import (
-            CONTROL_PLANE_LOCK_HOLD_S,
-            CONTROL_PLANE_LOCK_WAIT_S,
-            take_pg_transaction_lock,
-        )
+    def one_at_a_time(self, name: str) -> AbstractContextManager[None]:
+        """No other worker of this control plane is in the block of the same ``name`` meanwhile
+        (:func:`one_at_a_time`)."""
+        return one_at_a_time(self._db, name)
 
-        key = int.from_bytes(hashlib.sha256(name.encode()).digest()[:8], signed=True)
-        with _on(self._db) as conn:
-            take_pg_transaction_lock(
-                conn, key, CONTROL_PLANE_LOCK_WAIT_S, CONTROL_PLANE_LOCK_HOLD_S
-            )
-            yield
+
+@contextmanager
+def one_at_a_time(db: "Database", name: str) -> Iterator[None]:
+    """No other worker of the control plane ``db`` is in the block of the same ``name`` meanwhile:
+    for what the workers change on an engine that has no lock to offer them. A transaction's
+    advisory lock: it goes with this worker's session if the worker does."""
+    from provisa.core.database import (
+        CONTROL_PLANE_LOCK_HOLD_S,
+        CONTROL_PLANE_LOCK_WAIT_S,
+        take_pg_transaction_lock,
+    )
+
+    key = int.from_bytes(hashlib.sha256(name.encode()).digest()[:8], signed=True)
+    with connected(db) as conn:
+        take_pg_transaction_lock(conn, key, CONTROL_PLANE_LOCK_WAIT_S, CONTROL_PLANE_LOCK_HOLD_S)
+        yield
 
 
 _watches: dict[tuple[int, str], SourceWatch] = {}

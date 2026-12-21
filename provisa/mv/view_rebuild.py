@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from provisa.compiler.stage2 import GovernanceContext
     from provisa.core.database import Database
     from provisa.mv.models import Definition, MVDefinition
+    from provisa.mv.registry import MVRegistry
 
 
 class ViewBeingRebuilt(ReadRefused):
@@ -157,6 +158,18 @@ async def holds_another(
     if mv.built is None and mv.recorded is None:
         await _settle_by(state, store, [mv], ours=True)
     return mv.holds_another(now)
+
+
+def left_unfinished(registry: "MVRegistry", mv_id: str, version: str) -> None:
+    """The build of ``version`` of the view ``mv_id`` wrote its stored rows and failed: they are
+    no definition's, as the region's record says (``coordination.unfinished_build``), and are
+    taken for the view's here no more than there."""
+    from provisa.mv.coordination import unfinished_build  # noqa: PLC0415
+
+    mv = registry.get(mv_id)
+    if mv is not None:
+        mv.built = mv.settled = None
+        mv.recorded = unfinished_build(version)
 
 
 async def _reload_hot(state: Any, mv: "MVDefinition") -> None:
