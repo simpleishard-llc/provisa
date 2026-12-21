@@ -243,8 +243,9 @@ class MySQLRustDriver(DirectDriver):  # REQ-2415
     def _borrow(self) -> Iterator[Any]:
         """A connection for one statement. Taking it and giving it back are each a section the
         request's deadline does not interrupt (REQ-1905), as BlockingPool.connection's; one whose
-        statement the deadline's raise cut short is closed. Any other goes back, and the pool keeps
-        it only when it can serve the next statement."""
+        statement the deadline's raise cut short, or a cancel was sent for, is closed
+        (``request_deadline.spoiled``). Any other goes back, and the pool keeps it only when it can
+        serve the next statement."""
         shield = request_deadline.shielded()
         lent = None
         failure: BaseException | None = None
@@ -261,7 +262,7 @@ class MySQLRustDriver(DirectDriver):  # REQ-2415
                 shield.settle()
                 if lent is None:
                     pass  # nothing was taken
-                elif failure is not None and request_deadline.interrupted(failure):
+                elif request_deadline.spoiled(failure):
                     lent.discard()
                 else:
                     lent.give_back()
@@ -398,8 +399,8 @@ class MyStream(DirectResultStream):  # REQ-1190, REQ-2415
             if isinstance(head, list):
                 self.column_names = head
             self._settle()
-        except BaseException:
-            self._release(completed=False)
+        except BaseException as exc:
+            self._release(completed=False, spoiled=request_deadline.spoiled(exc))
             raise
 
     def _settle(self) -> None:
@@ -407,14 +408,19 @@ class MyStream(DirectResultStream):  # REQ-1190, REQ-2415
         if self._lent is not None and not self._lent.in_rows:
             self._release(completed=True)
 
-    def _release(self, *, completed: bool) -> None:
+    def _release(self, *, completed: bool, spoiled: bool = False) -> None:
         """Give the connection back (a completed read) or kill its statement and close it (any
-        other). Inside the shield: the request's deadline does not interrupt it (REQ-1905)."""
+        other). One a cancel was sent for (``spoiled``) is closed even when its result has ended:
+        the cancel could stop the next borrower's statement. Inside the shield: the request's
+        deadline does not interrupt it (REQ-1905)."""
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
             lent, self._lent = self._lent, None
             if lent is None:
+                return
+            if spoiled:
+                lent.discard()
                 return
             if completed or not lent.in_rows:
                 # Its result has ended: the pool keeps it when it can serve the next statement.
@@ -435,8 +441,8 @@ class MyStream(DirectResultStream):  # REQ-1190, REQ-2415
         try:
             with _translated(), request_deadline.cancel_on_deadline(lent.kill):
                 batch = lent.next_rows(size)
-        except BaseException:
-            self._release(completed=False)
+        except BaseException as exc:
+            self._release(completed=False, spoiled=request_deadline.spoiled(exc))
             raise
         self._settle()
         return batch

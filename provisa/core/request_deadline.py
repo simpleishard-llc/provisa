@@ -140,6 +140,34 @@ def interrupted(exc: BaseException) -> bool:
     return False
 
 
+# The attribute that marks the error a statement ended with when a cancel was sent for it.
+_CANCEL_SENT = "provisa_cancel_sent"
+
+
+def cancel_sent(exc: BaseException) -> bool:
+    """Whether ``exc`` is, or was caused by, the end of a statement a cancel was sent for
+    (:meth:`Deadline._registered`). A cancel names the connection, not the statement: one that
+    reaches the server after the statement ended can stop what runs next on that connection, and
+    PostgreSQL's signal, Oracle's break and a ``KILL QUERY`` each act on the server after the
+    driver's call returns."""
+    seen = 0
+    cause: BaseException | None = exc
+    while cause is not None and seen < 8:
+        if getattr(cause, _CANCEL_SENT, False) is True:
+            return True
+        cause = cause.__cause__ or cause.__context__
+        seen += 1
+    return False
+
+
+def spoiled(exc: BaseException | None) -> bool:
+    """Whether a connection whose work ended with ``exc`` must be closed rather than given back to
+    its pool: the watchdog's raise cut it (:func:`interrupted`), or a cancel was sent for a
+    statement on it (:func:`cancel_sent`). Every pool asks this where it takes a connection back,
+    so no cancel can reach another borrower's statement."""
+    return exc is not None and (interrupted(exc) or cancel_sent(exc))
+
+
 def let_go(exc: BaseException) -> None:
     """Release what the frames a raise cut through were still holding, now.
 
@@ -170,6 +198,10 @@ _RAISE_SOON_S = 0.002
 # by this same deadline to report its own timeout.
 _CANCEL_GRACE_S = 0.25
 _EXPIRY_GRACE_S = 0.05
+# How long a statement's scope, as it ends, waits for a cancel sent for it to return. Each cancel
+# bounds its own work (a side connection's connect timeout); past this the connection is closed
+# by its pool all the same (``spoiled``), so the wait only keeps the close after the cancel.
+_CANCEL_SETTLE_S = 10.0
 
 _set_async_exc = ctypes.pythonapi.PyThreadState_SetAsyncExc
 
@@ -470,6 +502,9 @@ class Deadline:
         self._next = 0
         # The statements of ``_cancels`` already cancelled: none is cancelled again.
         self._sent: set[int] = set()
+        # The cancels of ``_sent`` by statement, each set once its call has returned: the
+        # statement's scope does not end before (``_registered``).
+        self._firing: dict[int, threading.Event] = {}
         self._stopped = False
         # Why the budget ended early, when it was not the clock (the process is stopping).
         self._ended: str | None = None
@@ -502,24 +537,31 @@ class Deadline:
     def remaining(self) -> float:
         return max(0.0, self.expires - time.monotonic())
 
-    def _take_cancels(self) -> list[Callable[[], None]]:
+    def _take_cancels(self) -> list[tuple[Callable[[], None], threading.Event]]:
         """The cancels of the statements in flight not cancelled yet, each given once: a driver's
         cancel names the connection, and a second one can reach what runs there next. Called with
         the lock held, as the budget is found to have ended: a statement begun after the clock
-        restarts (``_restart_clock``) is not among them."""
-        due = [cancel for key, cancel in self._cancels.items() if key not in self._sent]
-        self._sent.update(self._cancels)
+        restarts (``_restart_clock``) is not among them. Each comes with what is set once its call
+        has returned, which the statement's scope waits for as it ends."""
+        due: list[tuple[Callable[[], None], threading.Event]] = []
+        for key, cancel in self._cancels.items():
+            if key not in self._sent:
+                self._sent.add(key)
+                done = self._firing[key] = threading.Event()
+                due.append((cancel, done))
         return due
 
     @staticmethod
-    def _fire(cancels: list[Callable[[], None]]) -> None:
-        for cancel in cancels:
+    def _fire(cancels: list[tuple[Callable[[], None], threading.Event]]) -> None:
+        for cancel, done in cancels:
             try:
                 cancel()
             except Exception:
                 # One statement's cancel failing must not stop the others being cancelled; the
                 # failure is reported and that statement ends at its own driver's limit.
                 log.exception("request deadline: cancelling an in-flight statement failed")
+            finally:
+                done.set()
 
     def _at_expiry(self) -> float | None:
         """What the watchdog does when the budget runs out, in order. Each step ends work the
@@ -535,8 +577,9 @@ class Deadline:
             cancels = self._take_cancels()
         # 1. The blocking statement in flight, through its driver's cancel — and then time for
         # that to end the request the clean way: the driver raises its own error, the connection
-        # stays usable, and whatever was waiting on exactly this deadline (a pool, a queue, a
-        # slot) reports its own timeout. The raise below is for what none of that reaches.
+        # is closed by its pool rather than lent again (``spoiled``), and whatever was waiting on
+        # exactly this deadline (a pool, a queue, a slot) reports its own timeout. The raise below
+        # is for what none of that reaches.
         if first:
             self._fire(cancels)
             return _CANCEL_GRACE_S if in_statement else _EXPIRY_GRACE_S
@@ -685,6 +728,11 @@ class Deadline:
 
     @contextlib.contextmanager
     def _registered(self, cancel: Callable[[], None]) -> Generator[None]:
+        """The enclosed statement cancellable through ``cancel``. A statement a cancel was sent
+        for ends only once that cancel has returned, and ends with the error :func:`cancel_sent`
+        names, whether or not the cancel reached it: its pool closes the connection rather than
+        lending it again (:func:`spoiled`), so the cancel cannot stop another borrower's
+        statement."""
         with self._lock:
             if self.fired:
                 raise self.expired_error()
@@ -692,20 +740,42 @@ class Deadline:
             self._next += 1
             self._cancels[key] = cancel
         try:
-            try:
-                yield
-            except Exception as exc:
-                if self.fired:
-                    raise self.expired_error() from exc
-                raise
-            # A call that came back after the budget passed — a driver whose cancel arrived too
-            # late to interrupt it, or work a cancel does not reach (rows already received being
-            # converted) — ends the request here rather than handing it more to do.
-            self.check()
-        finally:
-            with self._lock:
-                self._cancels.pop(key, None)
-                self._sent.discard(key)
+            yield
+        except BaseException as exc:
+            sent = self._unregister(key)
+            if sent and isinstance(exc, Exception):
+                raise self._cancel_sent_error() from exc
+            if isinstance(exc, Exception) and self.fired:
+                raise self.expired_error() from exc
+            raise
+        if self._unregister(key):
+            raise self._cancel_sent_error()
+        # A call that came back after the budget passed — a driver whose cancel arrived too
+        # late to interrupt it, or work a cancel does not reach (rows already received being
+        # converted) — ends the request here rather than handing it more to do.
+        self.check()
+
+    def _unregister(self, key: int) -> bool:
+        """The statement ``key`` names has ended: no cancel is sent for it from now on. Whether
+        one was, once that cancel's call has returned."""
+        with self._lock:
+            self._cancels.pop(key, None)
+            sent = key in self._sent
+            self._sent.discard(key)
+            firing = self._firing.pop(key, None)
+        if firing is not None and not firing.wait(_CANCEL_SETTLE_S):
+            log.warning(
+                "request deadline: a statement's cancel had not returned after %gs; its "
+                "connection is closed rather than pooled",
+                _CANCEL_SETTLE_S,
+            )
+        return sent
+
+    def _cancel_sent_error(self) -> TimeoutError:
+        """The error a statement a cancel was sent for ends with (:func:`cancel_sent`)."""
+        error = self.expired_error()
+        vars(error)[_CANCEL_SENT] = True
+        return error
 
 
 class _Watchdog:

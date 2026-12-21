@@ -231,9 +231,12 @@ def test_the_request_deadline_cancels_the_statement(connected):
     with pytest.raises(TimeoutError):
         asyncio.run(_request())
     assert time.monotonic() - started < 1.5 and lib.cancelled == 1
-    lib.block = False  # the connection it ran on is still good: reused
+    lib.block = False
+    # A cancel was sent for the connection it ran on: closed, not lent again, so a late cancel
+    # cannot stop the next statement (request_deadline.spoiled). The next one runs on a new one.
     assert asyncio.run(driver.execute(authored("SELECT 2"))).rows == [("SELECT 2",)]
-    assert len(lib.connections) == 1
+    assert len(lib.connections) == 2
+    assert lib.connections[0].closed and not lib.connections[1].closed
 
 
 def test_a_broken_connection_is_closed_not_pooled(connected):

@@ -672,6 +672,21 @@ def _registered_builds(state: Any) -> list[tuple[ServedTable, "MVDefinition"]]:
     return sorted(out, key=lambda vm: (BUILD_ORDER.index(vm[0].kind), vm[0].table_name))
 
 
+async def seed_builds(state: Any) -> None:
+    """Seed the record of each registered entity view's build (``mv.coordination.ensure_mv_row``)
+    before a refresh builds any. A record seeded is a write to the model: seeded by the refresh of
+    a view, it would leave this worker behind the model it stored, and the next view's refresh
+    refused where its stored rows are of another definition (``mv.refresh``: model_current). The
+    caller brings the worker to the model as stored after it (``_entity_tables``)."""
+    if state.tenant_db is None:
+        return
+    from provisa.mv.coordination import ensure_mv_row
+
+    for _view, mv in _registered_builds(state):
+        if mv.consistency == "shared":
+            await ensure_mv_row(state.model_db, state.tenant_db, mv)
+
+
 async def _refresh(state: Any, mv: "MVDefinition") -> bool:
     """``mv`` refreshed by the materialized view machinery, one refresh of it at a time in this
     process. Whether its build ran.
