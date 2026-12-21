@@ -91,6 +91,7 @@
   "tests/integration/test_code_source_remote_host.py": 512.6,
   "tests/integration/test_code_source_sidecar_clickhouse.py": 150.0,
   "tests/integration/test_code_source_sidecar_trino.py": 180.0,
+  "tests/integration/test_engine_catalog_made_of_trino.py": 30.0,
   "tests/integration/test_code_source_secrets.py": 88.1,
   "tests/integration/test_code_source_services_e2e.py": 190.6,
   "tests/integration/test_code_sources_e2e.py": 91.0,
