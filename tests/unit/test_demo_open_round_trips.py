@@ -74,6 +74,8 @@ def _copy(monkeypatch, rows: list[dict]) -> tuple[list[tuple], list[str]]:
     monkeypatch.setattr(materialize_broker, "copy_schema", _copy_schema)
     monkeypatch.setattr(demo_replicas, "_store_path", lambda org: f"/stores/{org}.duckdb")
     monkeypatch.setattr(demo_replicas, "_replicas_schema", lambda org: f"org_{org}_replicas")
+    # The template's tables, as its store holds them (the store paths above are not real files).
+    monkeypatch.setattr(demo_replicas, "_template_data", lambda org: ["orders"])
     monkeypatch.setattr(demo_replicas, "_state_db", lambda org: _StateDb(rows))
     monkeypatch.setattr(replica_state, "completed_rows", _completed)
     monkeypatch.setattr(replica_state, "record_copied", _record_copied)
