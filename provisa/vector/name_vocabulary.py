@@ -1,0 +1,175 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 3f6b1d2e-8a47-4c19-9e0b-5d2c7a41f8e3
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2282 KEYWORD SEARCH: the names a search's words are corrected to, held in memory.
+
+The names are those the text scan links (``_entity_text.load_patterns``): every name an entity's
+hub rows hold and every alias of the entity, and every glossary term's own name (a synonym is a
+term of its own, seen by its own domains). Each is split into its words (:func:`name_words`), and
+each word is held with what holds it: an entity (by its name) or a term (by its id).
+
+They are read once per model build of an org environment (:func:`held`, keyed by the schema
+version a build moves) and kept, so a search reads nothing for them. A reader sees an entity's
+names where it reads that entity's hub with its name columns plain and no row rule, and a term
+where it may read the glossary and the term is in its domains (``glossary.readable_term``):
+a correction is only ever to a name the reader may see, so it never reveals one
+(:class:`ReaderNames`).
+"""
+
+# Requirements: REQ-2282
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from provisa.entities.text.patterns import PatternList
+
+#: What holds a name word: an entity's names (by the entity's name) or a term (by its id).
+ENTITY = "entity"
+TERM = "term"
+Owner = tuple[str, str]
+
+#: The hub columns a reader must read plainly to see an entity's names.
+NAME_COLUMNS = ("norm_name", "display_name")
+
+
+def name_words(name: str) -> list[str]:
+    """The words of ``name`` a search's word may be corrected to: those its keyword search would
+    look for (``text_search.words``), less the common words."""
+    from provisa.vector.common_words import COMMON_WORDS
+    from provisa.vector.text_search import MIN_WORD, _tokens
+
+    return [w for w in _tokens(name.lower()) if len(w) >= MIN_WORD and w not in COMMON_WORDS]
+
+
+@dataclass(frozen=True)
+class HeldNames:
+    """Every name word, by its length, with what holds it; and each term's domains."""
+
+    by_length: Mapping[int, Mapping[str, frozenset[Owner]]]
+    term_domains: Mapping[str, frozenset[str]]
+
+    @classmethod
+    def of(cls, patterns: "PatternList", term_domains: Mapping[int, Iterable[str]]) -> "HeldNames":
+        """The entity names of ``patterns`` and its terms' own names, ``term_domains`` each term's
+        domains (``glossary.term_domains``: a term absent has none)."""
+        from provisa.entities.text.patterns import ENTITY as ENTITY_PATTERN
+
+        owners: dict[str, set[Owner]] = {}
+        for p in patterns.patterns:
+            if p.key.kind == ENTITY_PATTERN and p.key.entity is not None:
+                for word in name_words(p.phrase):
+                    owners.setdefault(word, set()).add((ENTITY, p.key.entity))
+        for term_id, name in patterns.term_names.items():
+            for word in name_words(name):
+                owners.setdefault(word, set()).add((TERM, term_id))
+        by_length: dict[int, dict[str, frozenset[Owner]]] = {}
+        for word, held in owners.items():
+            by_length.setdefault(len(word), {})[word] = frozenset(held)
+        return cls(
+            by_length,
+            {
+                term_id: frozenset(str(d) for d in term_domains.get(int(term_id), ()))
+                for term_id in patterns.term_names
+            },
+        )
+
+
+class ReaderNames:
+    """The words of :class:`HeldNames` one reader sees: those held by an entity of ``entities``
+    or a term of ``terms`` (``text_search.KnownNames``)."""
+
+    def __init__(self, held: HeldNames, entities: frozenset[str], terms: frozenset[str]) -> None:
+        self._held = held
+        self._seen = frozenset({(ENTITY, e) for e in entities} | {(TERM, t) for t in terms})
+
+    def _sees(self, owners: frozenset[Owner]) -> bool:
+        return not owners.isdisjoint(self._seen)
+
+    def of_length(self, length: int) -> Iterator[str]:
+        for word, owners in self._held.by_length.get(length, {}).items():
+            if self._sees(owners):
+                yield word
+
+    def sees(self, word: str) -> bool:
+        owners = self._held.by_length.get(len(word), {}).get(word)
+        return owners is not None and self._sees(owners)
+
+
+def readable_entities(state: Any, role: str) -> frozenset[str]:
+    """The entities whose names ``role`` sees: those whose hub it reads, its name columns plain and
+    no row rule of the role on it (a row rule may hide a row whose name a correction would tell)."""
+    from provisa.api.catalog_commands import _role_governance
+    from provisa.api.mcp.column_state import column_state
+    from provisa.entities.served import HUB, served_ids
+
+    gov = _role_governance(state, role)
+    return frozenset(
+        entity
+        for (kind, entity), table_id in served_ids(state.tables).items()
+        if kind == HUB
+        and table_id not in gov.rls_rules
+        and all(column_state(gov, table_id, c) == "plain" for c in NAME_COLUMNS)
+    )
+
+
+def readable_terms(state: Any, role: str, held: HeldNames) -> frozenset[str]:
+    """The terms ``role`` may read: none without the glossary read right, else those in its
+    domains (``glossary.readable_term``)."""
+    from provisa.core.glossary import readable_term
+    from provisa.reference_library.retrieve import role_domains
+    from provisa.security.rights import Capability, capabilities_for_claims
+
+    if Capability.GLOSSARY_READ.value not in capabilities_for_claims([role], state.roles):
+        return frozenset()
+    allowed = role_domains(state, role)
+    return frozenset(
+        t for t, domains in held.term_domains.items() if readable_term(allowed, domains)
+    )
+
+
+#: Each org environment's names, with the schema version they were read at.
+_HELD: dict[tuple[str, str], tuple[int, HeldNames]] = {}
+_GUARD = threading.Lock()
+
+
+def _bound() -> tuple[str, str]:
+    from provisa.core.request_context import active_env, require_current_org
+
+    return require_current_org(), active_env()
+
+
+async def held(state: Any) -> HeldNames:
+    """The bound org environment's names, read once for each schema version."""
+    from provisa.api._entity_text import load_patterns
+    from provisa.core.repositories.glossary import term_domains
+
+    key, version = _bound(), state.schema_version
+    with _GUARD:
+        found = _HELD.get(key)
+    if found is not None and found[0] == version:
+        return found[1]
+    async with state.model_db.acquire() as conn:
+        patterns = await load_patterns(state, conn)
+        domains = await term_domains(conn)
+    names = HeldNames.of(patterns, domains)
+    with _GUARD:
+        _HELD[key] = (version, names)
+    return names
+
+
+async def names_for(state: Any, role: str) -> ReaderNames:  # REQ-2282
+    """The name words ``role`` sees (:class:`ReaderNames`)."""
+    names = await held(state)
+    return ReaderNames(names, readable_entities(state, role), readable_terms(state, role, names))
