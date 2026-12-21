@@ -1,0 +1,127 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 3b8e1f64-7c2a-4d95-a0e6-58f1c9d24b37
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2281: an entity refresh replaces the stored rows of a view the model redefined only on a
+worker holding the model as stored (``mv.refresh``: model_current). The refresh's own writes to the
+model -- each view's build record, seeded on its first build -- are made before any view is
+built, and the worker is brought to the model as stored after them, so no view's build is refused
+for a write the same refresh made."""
+
+# Requirements: REQ-2281
+
+from __future__ import annotations
+
+import contextlib
+from types import SimpleNamespace
+
+import pytest
+
+from provisa.core.request_context import current_org
+
+
+class _Conn:
+    @contextlib.asynccontextmanager
+    async def transaction(self):
+        yield
+
+
+@contextlib.asynccontextmanager
+async def _acquire():
+    yield _Conn()
+
+
+@pytest.fixture
+def refresh(monkeypatch):
+    """refresh_entities over entity ``party`` in domain d1: its link, hub and values views
+    registered as shared materialized views; each step it takes recorded in order."""
+    from provisa.api import _entity_tables, app
+    from provisa.entities import plans, served, views
+    from provisa.mv import coordination
+    from provisa.mv.models import MVDefinition
+    from provisa.mv.registry import MVRegistry
+
+    token = current_org.set("acme")
+    steps: list[tuple] = []
+    plan = SimpleNamespace(entity=SimpleNamespace(name="party"), domains={"d1"})
+
+    async def load_plans(_conn, _ref):
+        return [plan]
+
+    async def unchanged(_conn) -> bool:
+        return False
+
+    async def rebuild(**kwargs) -> bool:
+        steps.append(("rebuild", kwargs))
+        return False
+
+    async def ensure_mv_row(_model, _state, mv) -> None:
+        steps.append(("seed", mv.id))
+
+    async def refresh_mv(_state, mv) -> bool:
+        steps.append(("build", mv.id))
+        return True
+
+    class _Store:
+        async def exists(self, _view) -> bool:
+            return True
+
+    registry = MVRegistry()
+    views_of = [served.link_table("d1"), served.hub_table("party"), served.values_table("party")]
+    for view in views_of:
+        registry.register(
+            MVDefinition(
+                id=view.mv_id,
+                source_tables=[],
+                target_catalog="store",
+                target_schema="views",
+                target_table=f"store_{view.table_name}",
+                sql="SELECT 1",
+                entity_view=(view.kind, view.key),
+            )
+        )
+    state = SimpleNamespace(
+        model_db=SimpleNamespace(acquire=_acquire),
+        tenant_db=object(),
+        federation_engine=object(),
+        mv_registry=registry,
+    )
+    monkeypatch.setattr(app, "state", state, raising=False)
+    monkeypatch.setattr(app, "_rebuild_schemas", rebuild)
+    monkeypatch.setattr(plans, "load_plans", load_plans)
+    monkeypatch.setattr(views, "sync", unchanged)
+    monkeypatch.setattr(views, "_refresh", refresh_mv)
+    monkeypatch.setattr(views, "entity_store", lambda _s, _r: _Store())
+    monkeypatch.setattr(coordination, "ensure_mv_row", ensure_mv_row)
+    yield SimpleNamespace(tables=_entity_tables, steps=steps, ids=[v.mv_id for v in views_of])
+    _entity_tables._BOOKS.pop(_entity_tables.bound(), None)
+    current_org.reset(token)
+
+
+async def test_every_build_record_is_seeded_and_the_worker_made_current_before_any_build(refresh):
+    await refresh.tables.refresh_entities({"party"}, edges=False)
+    steps = refresh.steps
+    first_build = next(i for i, s in enumerate(steps) if s[0] == "build")
+    before = steps[:first_build]
+    # Each registered view's record is seeded, so no build writes the model.
+    assert sorted(s[1] for s in before if s[0] == "seed") == sorted(refresh.ids)
+    # After the last seed, the worker loads the model as stored -- a reload, announced by the
+    # change that made it -- before the first build.
+    last_seed = max(i for i, s in enumerate(before) if s[0] == "seed")
+    assert ("rebuild", {"announce": False, "if_stale": True}) in before[last_seed:]
+    assert not any(s[0] == "seed" for s in steps[first_build:])
+    assert sorted(s[1] for s in steps if s[0] == "build") == sorted(refresh.ids)
+
+
+async def test_no_record_is_seeded_without_a_state_store(refresh):
+    from provisa.api import app
+
+    app.state.tenant_db = None
+    await refresh.tables.refresh_entities({"party"}, edges=False)
+    assert not any(s[0] == "seed" for s in refresh.steps)

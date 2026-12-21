@@ -67,6 +67,7 @@ const rights = vi.hoisted(() => ({ canEdit: true }));
 vi.mock("../hooks/useCapability", () => ({ useCapability: () => rights.canEdit }));
 
 import { LibraryPage } from "../pages/library/LibraryPage";
+import { RoutePageHelp } from "../components/RoutePageHelp";
 import { scopeChange } from "../components/admin/referenceScope";
 import { NAV_BAR } from "../components/navGroups";
 import { entityHref, sectionMark } from "../lib/entityHref";
@@ -172,7 +173,8 @@ describe("LibraryPage", () => {
     expect(await screen.findByTestId("reflib-why")).toHaveTextContent(
       "Why: the documents that give your data its meaning",
     );
-    expect(screen.getByTestId("page-title")).toHaveTextContent("Documents");
+    // Maintainer 2026-12-15: no page title; the help is at the foot of the section's list.
+    expect(screen.queryByTestId("page-title")).toBeNull();
   });
 
   it("filters the list by title, source or reader", async () => {
@@ -538,7 +540,7 @@ describe("LibraryPage", () => {
     expect(screen.queryByText("Retrieval")).toBeNull();
   });
 
-  it("heads the page as the other list pages do: the filter beside the title, then + Document", async () => {
+  it("heads the page as the other list pages do: the filter, then + Document", async () => {
     render(<LibraryPage />);
     await screen.findByTestId("reflib-row-3");
     const filter = screen.getByTestId("reflib-filter");
@@ -855,11 +857,17 @@ describe("LibraryPage", () => {
   });
 
   // REQ-2277 rule 8: the help is the page title's, read from the registry for /context/documents.
-  it("carries the page's (?) help in its title", async () => {
-    render(<LibraryPage />, { initialEntries: ["/context/documents"] });
+  it("carries the page's (?) help at the foot of the section's list, not in the page", async () => {
+    render(
+      <>
+        <LibraryPage />
+        <RoutePageHelp placement="list" />
+      </>,
+      { initialEntries: ["/context/documents"] },
+    );
     await screen.findByTestId("reflib-row-3");
     const help = screen.getByRole("button", { name: "About this page" });
-    expect(screen.getByTestId("page-title")).toContainElement(help);
+    expect(document.querySelector('[data-tour="reference-library"]')).not.toContainElement(help);
     fireEvent.click(help);
     const card = await screen.findByTestId("page-help-card");
     expect(card).toHaveTextContent("Not a document store.");

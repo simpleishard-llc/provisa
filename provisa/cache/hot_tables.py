@@ -95,6 +95,22 @@ class HotTableCandidate:  # REQ-236, REQ-237
     column_types: Mapping[str, str]
 
 
+@dataclass(frozen=True)
+class _Configured:  # REQ-230, issue #436
+    """A config table declared ``hot: true``, by the identity the config names it with (source,
+    schema, table). It is found among the registered tables, and read under the catalog the engine
+    reads its source under, each time it is loaded: the model it is loaded under may have changed
+    since the last load."""
+
+    source_id: str
+    schema: str
+    declared: str
+    pk_column: str
+    source_type: str
+    #: The source's config entry: a SQLite table is read from its path.
+    source_cfg: Mapping
+
+
 def _scope_parts() -> tuple[str, int | None]:
     """Where the request is acting (org and environment) and the model that runtime loaded."""
     from provisa.api.app import state
@@ -121,6 +137,9 @@ class _Place:
     # Candidates counted above the auto threshold under this model: not counted again until
     # the model changes.
     too_large: set[int] = field(default_factory=set)
+    #: The tables configured hot here (issue #436), and whether they were loaded under ``stamp``.
+    configured: list[_Configured] = field(default_factory=list)
+    configured_loaded: bool = False
 
     def put(self, entry: HotTableEntry) -> None:
         # REQ-1920: every entry is made hot here, as soon as its rows were read.
@@ -191,6 +210,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         elif place.stamp != stamp:
             place.empty()
             place.too_large.clear()
+            place.configured_loaded = False
             place.stamp = stamp
         return place
 
@@ -493,6 +513,104 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         """Register a table as an auto-promotion candidate."""
         self._candidates[candidate.table_id] = candidate
 
+    def configure(self, table: _Configured) -> None:  # REQ-230, issue #436
+        """Keep ``table`` hot in the acting org and environment under every model it takes."""
+        self._place().configured.append(table)
+
+    async def load_configured(  # REQ-230, issue #436
+        self,
+        engine,
+        registered: list[dict],
+        api_endpoints: dict,
+        api_sources: dict,
+        source_catalogs: dict[str, str],
+    ) -> None:
+        """Load the tables configured hot in the acting org and environment, once under each model
+        the runtime takes: a new model stamp empties the place (:meth:`_place`), and its rebuild
+        calls this, so they are hot again rather than read from their source until the next boot.
+        Each is found among ``registered`` (the tables of the model now in force) and read under
+        ``source_catalogs``' catalog for its source, as :func:`init_hot_tables` finds it."""
+        place = self._place()
+        if place.configured_loaded:
+            return
+        stamp = place.stamp
+        ids = _registered_ids(registered)
+        registered_by_id = {int(row["id"]): row for row in registered}
+        failed = False
+        for table in place.configured:
+            found = _registered_name(table.source_id, table.schema, table.declared, ids)
+            if found is None:
+                # The model in force no longer registers the table (it was removed after boot):
+                # it is not a table of this model, so there is nothing of it to hold. The boot
+                # refuses a config table that is not registered (init_hot_tables).
+                log.warning(
+                    "hot: true table %s/%s.%s is not registered under model %s; not loaded",
+                    table.source_id,
+                    table.schema,
+                    table.declared,
+                    stamp,
+                )
+                continue
+            try:
+                await self._load_configured_table(
+                    table,
+                    found,
+                    ids,
+                    registered_by_id,
+                    engine,
+                    api_endpoints,
+                    api_sources,
+                    source_catalogs,
+                )
+            # complexity-gate: allow-ble=1 reason="A configured hot table is read from its source (an engine, a SQLite file or an OpenAPI endpoint), whose failure taxonomy is unbounded. Its load runs in the model's rebuild: a source that is down must not fail the save that rebuilt the model, as it does not fail the hot tier's refresh (app_startup._hot_refresh_loop). The failure is logged with its traceback, the table's reads go to its source meanwhile, and the next rebuild tries it again (configured_loaded is not set)."
+            except Exception:
+                log.exception("hot: true table %s failed to load under model %s", found, stamp)
+                failed = True
+        # Loaded under ``stamp`` only: a model taken while they loaded empties the place again,
+        # and the next call loads them under that one. One that failed is tried again by the next.
+        if not failed and self._place().stamp == stamp:
+            place.configured_loaded = True
+
+    async def _load_configured_table(
+        self,
+        table: _Configured,
+        found: str,
+        ids: Mapping[tuple[str, str, str], int],
+        registered_by_id: Mapping[int, dict],
+        engine,
+        api_endpoints: dict,
+        api_sources: dict,
+        source_catalogs: dict[str, str],
+    ) -> None:
+        """Load configured ``table``, registered under ``found``, from its source."""
+        from provisa.api.data.materialization import _registered_types
+
+        table_id = ids[(table.source_id, table.schema, found)]
+        column_types = _registered_types(registered_by_id[table_id])
+        if table.source_type == "sqlite":
+            await self.load_table_from_sqlite(
+                dict(table.source_cfg), table_id, found, table.pk_column, column_types
+            )
+        elif table.source_type == "openapi":
+            await self.load_table_from_openapi(
+                api_endpoints[(table.source_id, found)],
+                api_sources[table.source_id],
+                table_id,
+                found,
+                table.pk_column,
+                column_types,
+            )
+        else:
+            await self.load_table(
+                engine,
+                table_id,
+                found,
+                table.schema,
+                lowered_catalog(source_catalogs, table.source_id),
+                table.pk_column,
+                column_types,
+            )
+
     async def promote_on_read(self, engine, table_id: int) -> None:  # REQ-236
         """A statement read candidate ``table_id``: make it hot when the whole table is small
         enough. What the statement read is never the hot rows — it may be filtered, limited or
@@ -670,6 +788,35 @@ def max_rows() -> int:
     return own if own is not None else settings_registry.value("hot_tables.auto_threshold")
 
 
+def _registered_ids(registered: list[dict]) -> dict[tuple[str, str, str], int]:
+    """Each registered table's id by its identity (source, schema, table)."""
+    return {
+        (row["source_id"], row["schema_name"], row["table_name"]): int(row["id"])
+        for row in registered
+    }
+
+
+def _registered_name(
+    source_id: str, schema_name: str, declared: str, ids: Mapping[tuple[str, str, str], int]
+) -> str | None:
+    """The name config table ``declared`` is registered under, None when it is not registered.
+    REQ-471: a table on a source the engine cannot attach is registered under its settled SQL
+    name (config_loader._settle_table_names); an attached one under the name declared."""
+    from provisa.compiler.naming import apply_sql_name
+
+    found = [
+        name
+        for name in dict.fromkeys((declared, apply_sql_name(declared)))
+        if (source_id, schema_name, name) in ids
+    ]
+    if len(found) > 1:
+        raise ValueError(
+            f"hot tables: config table {source_id}/{schema_name}.{declared} is "
+            f"registered twice ({', '.join(found)})"
+        )
+    return found[0] if found else None
+
+
 async def init_hot_tables(  # REQ-230, REQ-231, REQ-236, REQ-237
     raw_config: dict,
     engine,
@@ -728,13 +875,9 @@ async def init_hot_tables(  # REQ-230, REQ-231, REQ-236, REQ-237
     source_cfgs = {s["id"]: s for s in raw_config.get("sources", []) if "id" in s}
     rels_list = raw_config.get("relationships", [])
     # Each config table is one registered table: the hot tier keys it by that table's id.
-    ids = {
-        (row["source_id"], row["schema_name"], row["table_name"]): int(row["id"])
-        for row in registered
-    }
+    ids = _registered_ids(registered)
 
     from provisa.api.data.materialization import _registered_types
-    from provisa.compiler.naming import apply_sql_name
 
     registered_by_id = {int(row["id"]): row for row in registered}
 
@@ -742,19 +885,11 @@ async def init_hot_tables(  # REQ-230, REQ-231, REQ-236, REQ-237
         declared = tbl_cfg.get("table") or tbl_cfg.get("table_name")
         schema_name = tbl_cfg.get("schema") or tbl_cfg.get("schema_name")
         source_id = tbl_cfg["source_id"]
-        # REQ-471: a table on a source the engine cannot attach is registered under its settled
-        # SQL name (config_loader._settle_table_names); an attached one under the name declared.
-        found = [
-            name
-            for name in dict.fromkeys((declared, apply_sql_name(declared)))
-            if (source_id, schema_name, name) in ids
-        ]
-        if len(found) != 1:
+        tbl_name = _registered_name(source_id, schema_name, declared, ids)
+        if tbl_name is None:
             raise ValueError(
-                f"hot tables: config table {source_id}/{schema_name}.{declared} is "
-                + ("not registered" if not found else f"registered twice ({', '.join(found)})")
+                f"hot tables: config table {source_id}/{schema_name}.{declared} is not registered"
             )
-        tbl_name = found[0]
         table_id = ids[(source_id, schema_name, tbl_name)]
         source_cfg = source_cfgs.get(source_id, {})
         source_type = source_cfg.get("type", "")
@@ -774,25 +909,19 @@ async def init_hot_tables(  # REQ-230, REQ-231, REQ-236, REQ-237
         )
 
         if override is True:
-            # Loaded now, and also a candidate: what is loaded here is hot only under the model
-            # loaded now, and a candidate is how the table becomes hot again after it changes.
+            # Loaded below, under the model loaded now, and again under each model the runtime
+            # takes after it (issue #436: HotTableManager.load_configured, from the rebuild).
             hot_mgr.register_candidate(candidate)
-            if source_type == "sqlite":
-                await hot_mgr.load_table_from_sqlite(
-                    source_cfg, table_id, tbl_name, pk_col, column_types
-                )
-            elif source_type == "openapi":
-                await hot_mgr.load_table_from_openapi(
-                    api_endpoints[(source_id, tbl_name)],
-                    api_sources[source_id],
-                    table_id,
-                    tbl_name,
-                    pk_col,
-                    column_types,
-                )
-            elif source_type in _ENGINE_BACKED:
-                await hot_mgr.load_table(
-                    engine, table_id, tbl_name, schema_name, catalog, pk_col, column_types
+            if source_type == "sqlite" or source_type == "openapi" or source_type in _ENGINE_BACKED:
+                hot_mgr.configure(
+                    _Configured(
+                        source_id=source_id,
+                        schema=schema_name,
+                        declared=declared,
+                        pk_column=pk_col,
+                        source_type=source_type,
+                        source_cfg=source_cfg,
+                    )
                 )
             else:
                 log.debug(
@@ -815,4 +944,5 @@ async def init_hot_tables(  # REQ-230, REQ-231, REQ-236, REQ-237
             hot_mgr.register_candidate(candidate)
             log.debug("Registered hot table candidate %s by row-count (REQ-236)", tbl_name)
 
+    await hot_mgr.load_configured(engine, registered, api_endpoints, api_sources, source_catalogs)
     return hot_mgr

@@ -35,7 +35,7 @@ import pymysql
 import pymysql.converters
 import pymysql.err
 
-from provisa.core import request_deadline
+from provisa.core import request_deadline, sync_pool
 from provisa.core.sync_pool import SOURCE_POOL_MAX, PoolTimeout
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream, GeneratedColumn
 from provisa.executor.drivers.mysql import (
@@ -179,6 +179,7 @@ class MySQLRustDriver(DirectDriver):  # REQ-2415
 
     def __init__(self, require_ssl: bool = False) -> None:
         self._pool: Any = None
+        self._most = 0  # the pool's maxsize, set as it opens
         # SingleStore Cloud refuses a connection without TLS (singlestore_rust_driver); the other
         # types connect without it, as their PyMySQL driver does.
         self._require_ssl = require_ssl
@@ -209,26 +210,47 @@ class MySQLRustDriver(DirectDriver):  # REQ-2415
                 most=max_pool,
                 connect_timeout_s=CONNECT_TIMEOUT_S,
             )
+        self._most = max_pool
 
     def _require_pool(self) -> Any:  # noqa: ANN401 — a mysqlexec.Pool
         if self._pool is None:
             raise RuntimeError("MySQLRustDriver is not connected")
         return self._pool
 
+    @property
+    def pool_name(self) -> str:
+        """The name the source's pool is opened under (REQ-2404: what a kept read names it by)."""
+        return str(self._require_pool().name)
+
+    @property
+    def pool_max(self) -> int:
+        """The most connections the source's pool opens in this worker (REQ-2404: the threads
+        that run its kept reads' statements)."""
+        self._require_pool()
+        return self._most
+
+    def no_connection(self, wait_s: float) -> PoolTimeout:
+        """What the source's pool tells a borrower that waited ``wait_s`` for a connection none
+        returned (REQ-2404: a kept read that waited as long to be run), as BlockingPool does."""
+        return sync_pool.no_connection(self._require_pool().name, wait_s, self._most)
+
     def _lend(self) -> Any:  # noqa: ANN401 — a mysqlexec.Lent
-        wait_s = self._ACQUIRE_TIMEOUT
-        budget = request_deadline.remaining()
-        if budget is not None:
-            wait_s = max(min(wait_s, budget), 0.0)
-        with _translated():
-            return self._require_pool().lend(wait_s)
+        """A connection, waited for as BlockingPool's borrower waits (``sync_pool.waits``): a
+        borrower told none was returned is told the wait it was owed, as BlockingPool's is."""
+        wait_s, named_s = sync_pool.waits(self._ACQUIRE_TIMEOUT)
+        try:
+            with _translated():
+                return self._require_pool().lend(max(wait_s, 0.0))
+        except PoolTimeout:
+            raise self.no_connection(named_s) from None
 
     @contextlib.contextmanager
     def _borrow(self) -> Iterator[Any]:
         """A connection for one statement. Taking it and giving it back are each a section the
         request's deadline does not interrupt (REQ-1905), as BlockingPool.connection's; one whose
-        statement the deadline's raise cut short is closed. Any other goes back, and the pool keeps
-        it only when it can serve the next statement."""
+        statement the deadline's raise cut short, or a cancel was sent for, is closed
+        (``request_deadline.spoiled``). Any other goes back, and the pool keeps it only when it can
+        serve the next statement."""
         shield = request_deadline.shielded()
         lent = None
         failure: BaseException | None = None
@@ -245,7 +267,7 @@ class MySQLRustDriver(DirectDriver):  # REQ-2415
                 shield.settle()
                 if lent is None:
                     pass  # nothing was taken
-                elif failure is not None and request_deadline.interrupted(failure):
+                elif request_deadline.spoiled(failure):
                     lent.discard()
                 else:
                     lent.give_back()
@@ -382,8 +404,8 @@ class MyStream(DirectResultStream):  # REQ-1190, REQ-2415
             if isinstance(head, list):
                 self.column_names = head
             self._settle()
-        except BaseException:
-            self._release(completed=False)
+        except BaseException as exc:
+            self._release(completed=False, spoiled=request_deadline.spoiled(exc))
             raise
 
     def _settle(self) -> None:
@@ -391,14 +413,19 @@ class MyStream(DirectResultStream):  # REQ-1190, REQ-2415
         if self._lent is not None and not self._lent.in_rows:
             self._release(completed=True)
 
-    def _release(self, *, completed: bool) -> None:
+    def _release(self, *, completed: bool, spoiled: bool = False) -> None:
         """Give the connection back (a completed read) or kill its statement and close it (any
-        other). Inside the shield: the request's deadline does not interrupt it (REQ-1905)."""
+        other). One a cancel was sent for (``spoiled``) is closed even when its result has ended:
+        the cancel could stop the next borrower's statement. Inside the shield: the request's
+        deadline does not interrupt it (REQ-1905)."""
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
             lent, self._lent = self._lent, None
             if lent is None:
+                return
+            if spoiled:
+                lent.discard()
                 return
             if completed or not lent.in_rows:
                 # Its result has ended: the pool keeps it when it can serve the next statement.
@@ -419,8 +446,8 @@ class MyStream(DirectResultStream):  # REQ-1190, REQ-2415
         try:
             with _translated(), request_deadline.cancel_on_deadline(lent.kill):
                 batch = lent.next_rows(size)
-        except BaseException:
-            self._release(completed=False)
+        except BaseException as exc:
+            self._release(completed=False, spoiled=request_deadline.spoiled(exc))
             raise
         self._settle()
         return batch

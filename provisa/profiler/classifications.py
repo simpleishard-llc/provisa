@@ -471,6 +471,7 @@ async def accept_effects(
     from provisa.core.repositories import glossary as glossary_repo
     from provisa.core.repositories import tag as tag_repo
     from provisa.core.term_tags import inherited_snapshot, tag_changes_of_moves
+    from provisa.profiler import kind_terms
 
     term: str | None = None
     note: str | None = None
@@ -491,6 +492,9 @@ async def accept_effects(
             confirm_tag_loss=confirm_tag_loss,
             carry_tags=carry_tags,
         )
+        # REQ-2147 (amended 2026-12-21): the kind's term is defined, approved and marked pii with
+        # its first column.
+        await kind_terms.took_column(conn, term_id)
         term = kind.term
     if kind.sensitive:
         tag_row = await tag_repo.get(conn, "pii")
@@ -521,9 +525,11 @@ async def accept_command_column_effects(
     from provisa.core.models import TagAssignment
     from provisa.core.repositories import glossary as glossary_repo
     from provisa.core.repositories import tag as tag_repo
+    from provisa.profiler import kind_terms
 
     term_id = await glossary_repo._find_or_create_term(conn, kind.term, domain_id)  # noqa: SLF001
     await glossary_repo.ground_command_column(conn, term_id, command_name, column)
+    await kind_terms.took_column(conn, term_id)  # REQ-2147 (amended 2026-12-21)
     if not kind.sensitive:
         return
     tag_row = await tag_repo.get(conn, "pii")

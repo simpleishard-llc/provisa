@@ -19,7 +19,6 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Alert, Button, Code, Group, Text, TextInput } from "@mantine/core";
-import { Search } from "lucide-react";
 import {
   fetchSearchScope,
   readHitRow,
@@ -32,7 +31,6 @@ import {
 import { CopyButton } from "../../components/CopyButton";
 import { EntityPageLink } from "../../components/EntityLink";
 import { MultiSelect } from "../../components/MultiSelect";
-import { PageTitle } from "../../components/PageTitle";
 import { DetailFields } from "../../components/detail/DetailFields";
 import { PanelBody } from "../../components/list/PanelBody";
 import { SplitPane } from "../../components/list/SplitPane";
@@ -215,9 +213,6 @@ export function SearchPage() {
 
   return (
     <div className="page page-sticky-head" data-testid="search-page">
-      <div className="page-header">
-        <PageTitle icon={Search}>{t("searchPage.title")}</PageTitle>
-      </div>
       <form
         onSubmit={(e) => {
           e.preventDefault();

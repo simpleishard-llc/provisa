@@ -2064,8 +2064,8 @@ async def _load_and_build(
 
         domain_policy.configure(*own_domain_policy(state._default_runtime().settings_overrides))
         if apply:
-            # REQ-2147 (amended 2026-12-20): every classification kind of the org has its term,
-            # once the model is seeded (a demo's was just rebuilt from its file).
+            # REQ-2147 (amended 2026-12-21): the kinds' terms kept in step with the kinds, once the
+            # model is seeded (a demo's was just rebuilt from its file).
             from provisa.profiler import kind_terms
 
             await kind_terms.seed(conn)
@@ -3306,8 +3306,8 @@ async def _build_org_runtime(
                         await _reload(rt)
                         # The rebuild's apply set the configuration's mode: the org's own again.
                         domain_policy.configure(*own_domain_policy(rt.settings_overrides))
-                    # REQ-2147 (amended 2026-12-20): every classification kind of the org has its
-                    # term, once the model is read (a demo's was just rebuilt from its file).
+                    # REQ-2147 (amended 2026-12-21): the kinds' terms kept in step with the kinds,
+                    # once the model is read (a demo's was just rebuilt from its file).
                     from provisa.profiler import kind_terms
 
                     await kind_terms.seed(conn)
@@ -3799,6 +3799,24 @@ async def _converge_after_seed(org_id: str, env: str) -> None:
     start_replica_convergence()
 
 
+async def _load_configured_hot_tables() -> None:  # REQ-230, issue #436
+    """The runtime took a model stamp, which empties its hot tier's place: the tables configured
+    ``hot: true`` there are loaded again under it (``HotTableManager.load_configured``, which loads
+    them once per model). No hot manager: the cache is off, or a boot whose engine is still waking
+    has not loaded the hot tier yet (``_load_and_build._load_hot_tables``), and loads it under the
+    model in force once it serves."""
+    hot_mgr = state.hot_manager
+    if hot_mgr is None:
+        return
+    await hot_mgr.load_configured(
+        state.federation_engine,
+        state.tables,
+        state.api_endpoints,
+        state.api_sources,
+        state.source_catalogs,
+    )
+
+
 @rebuild_trace.caused
 async def _rebuild_schemas(
     raw_config: dict | None = None,
@@ -3842,6 +3860,7 @@ async def _rebuild_schemas(
                 loaded = state._active_runtime().model_stamp
                 if await _built_current():
                     record.outcome = rebuild_trace.CURRENT
+                    await _load_configured_hot_tables()
                     return state._active_runtime().model_stamp != loaded
             # REQ-1882: the replica routing reads the model this rebuild builds from once, for the
             # landed tables' reconcile and the routes it publishes alike.
@@ -3855,6 +3874,8 @@ async def _rebuild_schemas(
                 state._active_runtime().building(),
             ):
                 await _rebuild_schemas_impl(raw_config, announce=announce, converge=converge)
+            # After the model is in force: its stamp is the one the hot rows are loaded under.
+            await _load_configured_hot_tables()
     finally:
         # One line per build, with its phases, cause, stamps and counts; a slow one at WARNING,
         # which a hosted tier logs at: how its operator sees what a slow save or open spent, and
@@ -3958,6 +3979,21 @@ async def _rebuild_schemas_impl(
         from provisa.entitlements.store import write_role_rows
 
         await write_role_rows(cast("Connection", _names_conn))
+        # REQ-2282: each domain a kept library document relates to owns its documents and
+        # sections tables -- registered here, so a domain created or reached by a whole-org
+        # document is served as the library now stands. A domain whose last document left keeps
+        # its tables, empty, with its stewards' rules.
+        from provisa.reference_library.domain_tables import sync as _sync_library_tables
+
+        await _sync_library_tables(cast("Connection", _names_conn))
+        # REQ-2281 (amended 2026-12-01): each entity's hub and values view, and each domain's link
+        # and edge view, registered as the model now declares them. Before the stamp read for the
+        # same reason: a registration advances it, and a build loaded at the stamp before its own
+        # registrations leaves this worker behind the model it stored, refusing to replace the
+        # rows of a view the registration redefined (mv.refresh: model_current).
+        from provisa.entities.views import sync as _sync_entity_views
+
+        await _sync_entity_views(cast("Connection", _names_conn))
 
     _build.phase(rebuild_trace.STAMP_READ)
     _stamped_runtime = state._active_runtime()
@@ -4021,18 +4057,6 @@ async def _rebuild_schemas_impl(
     _build.phase(rebuild_trace.TABLES)
     async with state.model_db.acquire() as conn:
         _pg = cast("Connection", conn)
-        # REQ-2282: each domain a kept library document relates to owns its documents and
-        # sections tables -- registered here, so a domain created or reached by a whole-org
-        # document is served as the library now stands. A domain whose last document left keeps
-        # its tables, empty, with its stewards' rules.
-        from provisa.reference_library.domain_tables import sync as _sync_library_tables
-
-        await _sync_library_tables(_pg)
-        # REQ-2281 (amended 2026-12-01): each entity's hub and values view, and each domain's link
-        # and edge view, registered as the model now declares them, before the tables are read.
-        from provisa.entities.views import sync as _sync_entity_views
-
-        await _sync_entity_views(_pg)
         tables = await _fetch_tables(_pg)
         # REQ-1942: a table generated into a synthetic store is read as an ordinary table.
         from provisa.synthetic.datasets import as_generated, synthetic_sources
@@ -6780,6 +6804,9 @@ def create_app() -> FastAPI:
     from provisa.api.admin.channels_router import router as channels_router
 
     app.include_router(channels_router)  # REQ-2411
+    from provisa.api.admin.pins_router import router as pins_router
+
+    app.include_router(pins_router)  # REQ-2425
     from provisa.api.auth_router import router as auth_router
 
     app.include_router(auth_router)

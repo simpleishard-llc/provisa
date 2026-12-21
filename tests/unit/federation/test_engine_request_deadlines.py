@@ -162,7 +162,9 @@ def test_clickhouse_http_backend_kills_its_query_id() -> None:
     seen: dict[str, str] = {}
 
     class _Client:
-        def query(self, sql: str, parameters: Any, settings: dict) -> Any:
+        # Its rows are read as Arrow (read_rows): clickhouse-connect's row read takes any text
+        # holding "INSERT INTO" for an INSERT.
+        def query_arrow(self, sql: str, parameters: Any, use_strings: bool, settings: dict) -> Any:
             seen["qid"] = settings["query_id"]
             b.block()
 

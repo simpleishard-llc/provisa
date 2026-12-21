@@ -142,12 +142,13 @@ beforeEach(() => {
   });
 });
 
-// Maintainer 2026-11-18: the page title is "Sources", not "Data Sources".
+// Maintainer 2026-12-15: the Sources page draws no title; its (?) is at the foot of the section's
+// list, as the Explore pages have it.
 describe("the Sources page title", () => {
-  it("reads Sources", async () => {
+  it("is not drawn: the header holds the filter and + Source", async () => {
     render(<SourcesPage />);
-    const title = await screen.findByTestId("page-title");
-    expect(within(title).getByRole("heading", { level: 2 })).toHaveTextContent(/^Sources$/);
+    expect(await screen.findByTestId("sources-add-toggle")).toBeInTheDocument();
+    expect(screen.queryByTestId("page-title")).toBeNull();
   });
 });
 

@@ -531,7 +531,7 @@ def arrow_type_name(t: Any) -> str:
         return "DATE"
     if pa.types.is_time(t):
         return "TIME"
-    if pa.types.is_duration(t):
+    if pa.types.is_duration(t) or pa.types.is_interval(t):
         return "INTERVAL"
     if pa.types.is_binary(t) or pa.types.is_large_binary(t) or pa.types.is_fixed_size_binary(t):
         return "BLOB"

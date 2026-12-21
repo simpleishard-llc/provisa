@@ -117,7 +117,7 @@ def kind_detections(
 ) -> list[dict]:  # REQ-2259
     """Each classification kind, with the columns it was detected on (``accepted``: rows with
     ``kind``, ``table_id``, ``table_ref`` and ``column_name``), named when readable, else counted,
-    and the ids of its term (``term_ids``, by term name: REQ-2147, amended 2026-12-20)."""
+    and the ids of its term (``term_ids``, by term name: REQ-2147, amended 2026-12-21)."""
     from provisa.profiler.classifications import kind_doc
     from provisa.profiler.kind_terms import term_name
 
@@ -130,7 +130,8 @@ def kind_detections(
         out.append(
             {
                 **kind_doc(k, k.id not in disabled),
-                "termIds": term_ids[term_name(k)],
+                # REQ-2147 (amended 2026-12-21): a kind no column carries has no term.
+                "termIds": term_ids.get(term_name(k), []),
                 "detections": named,
                 "hiddenDetections": hidden,
             }

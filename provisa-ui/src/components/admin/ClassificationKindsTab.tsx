@@ -144,7 +144,9 @@ export function ClassificationKindsTab({
   title,
 }: {
   detections?: boolean;
-  title: string;
+  /** Admin's page title; the Context page names none and draws no title (maintainer 2026-12-15:
+   *  its (?) is at the foot of the section's list). */
+  title?: string;
 }) {
   const { t } = useTranslation();
   const canEdit = useCapability("sensitive_data");
@@ -564,7 +566,7 @@ export function ClassificationKindsTab({
   return (
     <>
       <div className="page-header">
-        <PageTitle icon={ScanSearch}>{title}</PageTitle>
+        {title !== undefined && <PageTitle icon={ScanSearch}>{title}</PageTitle>}
         <FilterInput
           value={search}
           onChange={setSearch}
