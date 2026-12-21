@@ -215,7 +215,7 @@ def test_a_name_is_looked_up_through_every_select_around_it(rule):
     ("rule", "why"),
     [
         ("ID > 1", "'ID' is not a column of 'trips'"),
-        ("EXISTS (SELECT 1 FROM s.zones Z WHERE z.id = 1)", "qualifier 'z' names no table"),
+        ('EXISTS (SELECT 1 FROM s.zones "Z" WHERE z.id = 1)', "'z.id' names no column of the row"),
         # REQ-263, REQ-1676 (lead's decision, fix 7): the save gives exactly the apply's
         # refusal, which names the stored column.
         ("EXISTS (SELECT 1 FROM s.zones z WHERE z.ID = 1)", "its column is 'id'. Write it as z.\"id\""),
@@ -225,6 +225,11 @@ def test_a_name_is_looked_up_through_every_select_around_it(rule):
 def test_letter_case_is_read_as_written(rule, why):
     problem = _saved(rule)
     assert problem is not None and why in problem
+
+
+def test_an_unquoted_alias_is_read_folded():
+    # REQ-039: ``Z`` unquoted is ``z``, as PostgreSQL folds it, at save as where it is applied.
+    assert _saved("EXISTS (SELECT 1 FROM s.zones Z WHERE z.id = 1)") is None
 
 
 def test_a_predicate_that_is_no_boolean_says_how_to_make_it_one():
