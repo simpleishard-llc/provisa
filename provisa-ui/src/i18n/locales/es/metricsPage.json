@@ -1,6 +1,5 @@
 {
   "metricsPage": {
-    "title": "Métricas",
     "filterPlaceholder": "Filtrar métricas…",
     "newMetric": "+ Métrica",
     "addLabel": "Métrica",

@@ -268,7 +268,7 @@ A kept request enqueues `Record::Parts`: the shared constant and an `Event` of u
 - Records leave in the order they were accepted, across both kinds and all callers.
 - A full queue holds the caller until its deadline, or 30 s without one, then refuses with today's text. The statement fails with it.
 - An event loop must not block, so the adapter calls `try_enqueue`. When the queue is full it waits on a worker thread with the request's deadline.
-- The record is accepted before the first byte of the answer is sent, as now.
+- The record is accepted before the first byte of the answer is sent, as now, except in an answer streamed as its rows are read: the compiled adapter hands its records over once every root field is read, after the part of the document already sent (section 7).
 - `accepted` and `settled` count as they do in the writer. `flush`, `close`, the shutdown budget, the retry of held rows and the exit hook keep their meaning.
 - The writer's thread opens the queue before it reads and closes it before its last drain. A record is accepted before that drain and written, or refused with `NotRunning`. A caller held by a full queue when it closes is refused too.
 - A caller wakes the writer for a batch's first record and for the one that fills it, and for no other.
@@ -396,7 +396,7 @@ The adapter reads the header names it knows and sends a request with any other `
 3. Apply the rules of the table below that can refuse. A refusal is written by Python.
 4. Hash and find the plan. Tighten the deadline to the role's `role_limit_ms`.
 5. Bind every root field's statement.
-6. For each root field, in order: execute it, and encode each chunk of its rows as it arrives. One connection serves them all.
+6. Read every value root first (an aggregate's map, a `_by_pk` row), in the document's order, with nothing sent: a value root that fails fails the request, as on Python's own path. Then, for each list root in order: execute it, and encode each chunk of its rows as it arrives. One connection serves them all.
 7. Enqueue the audit events.
 8. Write the headers and body, and count its bytes.
 
@@ -461,7 +461,7 @@ PostgreSQL takes most of what is left. On an Apple laptop a kept read took 0.95 
 
 ## 8. The core and its fronts
 
-The adapter of section 7 answers `POST /data/graphql` alone. The maintainer asked on 2026-12-14 for the same path to serve SQL, Cypher and SPARQL (REQ-2404). What does not depend on GraphQL is one core in `rust/ops/http_graphql/src/core/`, and each endpoint is a front that uses it. GraphQL over HTTP is the first front. pgwire and Bolt use the same core next (`lead/reports/adapter-sessions-design-input.md`), so its interface names no HTTP: the caller comes in already resolved, and rows go out to an encoder the front gives. `[design]`
+The adapter of section 7 answers `POST /data/graphql` alone. The maintainer asked on 2026-12-14 for the same path to serve SQL, Cypher and SPARQL (REQ-2404). What does not depend on GraphQL is one core in `rust/ops/http_graphql/src/core/`, and each endpoint is a front that uses it. GraphQL over HTTP is the first front. pgwire and Bolt are to use the same core next, so its interface names no HTTP: the caller comes in already resolved, and rows go out to an encoder the front gives. `[design]`
 
 ### What the core does
 
@@ -469,16 +469,16 @@ The adapter of section 7 answers `POST /data/graphql` alone. The maintainer aske
 |---|---|---|
 | The caller | takes a `Caller` (org, user, role) the front resolved | `core/org.rs` |
 | The kept read and its versions | finds the plan in the org's registry by the key the front computes, and refuses a stale one | `core/org.rs` |
-| The deadline | the transport's, then the role's own (REQ-1980), and the client leaving | `core/run.rs` |
+| The deadline | holds the request's deadline and watches for the client leaving (`Limits`); the front sets the deadline: the transport's, then the role's own (REQ-1980) | `core/run.rs`; set in `answer.rs` |
 | Binding | binds each statement's `Template` from the values the front reads (`ops_bind::Inputs`) | `core/source.rs` |
 | The run on a source | lends a connection, runs the statement in chunks, or has Python's driver run it, and keeps the connection from one statement to the next | `core/source.rs`, `core/run.rs` |
 | The reply | holds what is written until it can no longer be taken back, then sends it in frames the front writes | `core/out.rs` |
-| The audit record | hands each record to the queue before the first byte is sent | `core/record.rs` |
+| The audit record | hands each record to the queue once every statement is read: before the first byte of an answer held whole, after the bytes already sent of one streamed as its rows are read | `core/record.rs` |
 | Metering | counts the bytes of each org's answers for Python's meter (`Meter`) | `core/record.rs` |
 
-`[code]` `tests/unit/test_http_graphql_core_boundary.py` holds that no file under `core/` names the HTTP request, its framing or GraphQL, and that no other file of the crate holds a copy of what the core does. `core::tests` serves a kept read through a front of the test's own, which names a statement by its text, takes values by their place and frames its reply as length-prefixed parts.
+`[code]` `tests/unit/test_http_graphql_core_boundary.py` holds that no file under `core/` names the HTTP request, its framing or GraphQL, and that no other file of the crate defines five of the core's names again: `struct Running`, `struct Source`, `async fn record(`, `struct Limits` and `fn off_the_loop`. `core::tests` serves a kept read through a front of the test's own, which names a statement by its text, takes values by their place and frames its reply as length-prefixed parts.
 
-The Python half of the core is `provisa/api/kept_reads.py` `[code]`. Whether any front's read may be kept is decided there, by the deployment, the org, the plan, its route and its row bound. It builds the records a served request leaves. It also runs the statements of a source whose Python driver runs them, through the front's `Reader`. GraphQL's request, its variables and its fields' text stay in `provisa/api/http_graphql.py`.
+The Python half of the core is `provisa/api/kept_reads.py` `[code]`. Whether any front's read may be kept is decided there, by the deployment, the org, the plan, its route and its row bound. It decides which records a served request owes: `owed` passes a record on or drops it. It also runs the statements of a source whose Python driver runs them, through the front's `Reader`. GraphQL's request, its variables and its fields' text stay in `provisa/api/http_graphql.py`.
 
 ### What a front gives
 

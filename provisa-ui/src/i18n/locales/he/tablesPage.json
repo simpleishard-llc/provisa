@@ -1,8 +1,6 @@
 {
   "tablesPage": {
     "loading": "טוען טבלאות...",
-    "titleViews": "תצוגות (Views)",
-    "titleTables": "טבלאות",
     "filterPlaceholderViews": "סינון תצוגות…",
     "filterPlaceholderTables": "סינון לפי מקור, דומיין או טבלה…",
     "addTable": "טבלה",

@@ -121,7 +121,6 @@
     "standingChoicesHelp": "O que uma execução faz com cada tipo de diferença, por direção. Reter, ou não ter escolha fixa, deixa a diferença aqui para um responsável.",
     "standingKind": "Tipo de diferença",
     "compare": "Comparar com o catálogo",
-    "title": "Sincronização do contexto",
     "filterPlaceholder": "Filtrar entradas…",
     "importCron": "Agendamento de importação",
     "importCronHelp": "Expressão cron para uma importação sem supervisão. Cada execução assume o valor do catálogo apenas onde a escolha fixa o indica e só o catálogo o alterou; retém qualquer outra diferença para um responsável. Deixe vazio para importar apenas a pedido.",

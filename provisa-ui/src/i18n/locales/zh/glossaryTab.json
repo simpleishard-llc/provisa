@@ -26,6 +26,7 @@
     "created": "术语 {{name}} 已创建。",
     "refsTitle": "锚定的列",
     "noRefs": "未锚定在任何列上",
+    "refNotText": "已关联，非文本",
     "colColumn": "列",
     "colTable": "表",
     "colSource": "来源",

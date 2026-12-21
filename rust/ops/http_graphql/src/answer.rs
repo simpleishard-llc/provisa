@@ -1,5 +1,6 @@
 // A kept read answered: the order of docs/arch/compiled-operations.md, section 7.
 
+use std::mem;
 use std::net::SocketAddr;
 use std::pin::pin;
 use std::sync::Arc;
@@ -9,7 +10,7 @@ use ops_bind::{Inputs, Value};
 use ops_plans::Kept;
 use ops_token::{Moment, Principal, PrincipalKey, Serving};
 
-use crate::core::{bind, pending, record, Client, Limits, Short, Source};
+use crate::core::{bind, pending, record, Client, Limits, Ready, Short, Source};
 use crate::front::{Adapter, CachedTimes, Front, LogLine, Reads, Seen, Served, Tracer};
 use crate::http::{Ask, Headers};
 use crate::json;
@@ -40,6 +41,15 @@ pub enum Outcome {
     Python,
     /// Python raises the failure named by this header line, which the request is given first.
     Failed(String),
+}
+
+/// Adds to `warnings` each of `said` it does not hold yet.
+fn heed(warnings: &mut Vec<Arc<str>>, said: Vec<Arc<str>>) {
+    for warning in said {
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
+        }
+    }
 }
 
 struct Variables<'a, 'b>(&'a json::Body<'b>);
@@ -132,34 +142,59 @@ impl Adapter {
         // Whether a row limit cut the answer is said in its head, once every row is read: one that
         // may be cut is held whole. Python keeps none whose rows may pass a batch.
         let mut source = Source::new(front.batch_rows, fields.iter().any(|field| field.cut_at.is_some()));
-        sending.text.extend_from_slice(b"{\"data\":{");
-        let mut reads = Vec::with_capacity(fields.len());
+        // Python's own path reads every value root (an aggregate's map, a `_by_pk` row) before it
+        // writes anything of the answer, in the document's order, and only then each list
+        // (endpoint._answer_of_parts): a value root's failure is the request's, however many rows
+        // of a list come before it in the document. Its reads are numbered in that order.
+        let mut ready: Vec<Option<Ready>> = statements.into_iter().map(Some).collect();
+        let mut values: Vec<Option<Vec<u8>>> = fields.iter().map(|_| None).collect();
+        let mut reads: Vec<Option<Duration>> = fields.iter().map(|_| None).collect();
         // Handed over once every field has its answer: Python records a request it answers itself.
         let mut owed = Vec::with_capacity(fields.len() + 1);
         let (mut rows, mut errors, mut whole) = (0, Vec::new(), true);
         let mut warnings: Vec<Arc<str>> = Vec::new();
-        for (at, (field, ready)) in fields.iter().zip(statements).enumerate() {
+        let mut number = 0;
+        let holds = source.hold(true);
+        for (at, field) in fields.iter().enumerate().filter(|(_, field)| !field.run.is_list()) {
             let begun = Instant::now();
+            let ready = ready[at].take().expect("each field is read once");
+            let (said, read) = source
+                .statement(&field.run, ready, field.cut_at, limits, sending)
+                .await
+                .map_err(|stopped| stopped.short(number))?;
+            number += 1;
+            rows += said.rows;
+            heed(&mut warnings, said.warnings);
+            values[at] = Some(mem::take(&mut sending.text));
+            let read = pending(&caller, begun, 200, Some(read));
+            reads[at] = Some(read.duration);
+            owed.push((field.recorder.as_deref(), read));
+        }
+        source.hold(holds);
+        sending.text.extend_from_slice(b"{\"data\":{");
+        for (at, field) in fields.iter().enumerate() {
             if at > 0 {
                 sending.text.push(b',');
             }
             sending.text.extend_from_slice(&field.open);
+            if let Some(value) = values[at].take() {
+                sending.text.extend_from_slice(&value);
+                continue;
+            }
+            let begun = Instant::now();
             let from = sending.document();
+            let ready = ready[at].take().expect("each field is read once");
             let answered = source.statement(&field.run, ready, field.cut_at, limits, sending).await;
             let (status, read) = match answered {
                 Ok((said, read)) => {
                     rows += said.rows;
-                    for warning in said.warnings {
-                        if !warnings.contains(&warning) {
-                            warnings.push(warning);
-                        }
-                    }
+                    heed(&mut warnings, said.warnings);
                     (200, Some(read))
                 }
                 // Python's own path fails the request at a failure before the field's first
                 // batch of rows is read whole (`Unanswered`), and answers one after it in the
                 // answer's errors, sent or not.
-                Err(stopped) if !(sending.begun || source.past_first(&stopped)) => return Err(stopped.short(at)),
+                Err(stopped) if !(sending.begun || source.past_first(&stopped)) => return Err(stopped.short(number)),
                 Err(stopped) => {
                     match stopped.said() {
                         Some(said) => {
@@ -175,13 +210,17 @@ impl Adapter {
                     (500, None)
                 }
             };
+            number += 1;
             let read = pending(&caller, begun, status, read);
-            reads.push(read.duration);
+            reads[at] = Some(read.duration);
             owed.push((field.recorder.as_deref(), read));
             if !whole {
                 break;
             }
         }
+        // Each read's time, in the document's order, as Python's statements are named: up to the
+        // first field not read, so each stays beside its own statement.
+        let reads: Vec<Duration> = reads.into_iter().map_while(|read| read).collect();
         source.done();
         owed.push((plan.served.recorder.as_deref(), pending(&caller, started, 200, Some(rows))));
         for (recorder, pending) in owed {

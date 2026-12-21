@@ -545,6 +545,10 @@ mod here {
                 (false, _) => b"null",
             }
         }
+
+        fn is_list(&self) -> bool {
+            self.field.is_list()
+        }
     }
 
     impl Writing for Writer {

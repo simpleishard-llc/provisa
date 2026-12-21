@@ -28,7 +28,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Button, Checkbox, Group, Table, Text } from "@mantine/core";
 import { useSearchParams } from "react-router-dom";
-import { Library, TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "lucide-react";
 import {
   fetchCollections,
   fetchLibrary,
@@ -64,7 +64,6 @@ import { useListSortGroup, type ListColumn } from "../../components/list/useList
 import { CountStrip } from "../../components/list/CountStrip";
 import { statusNarrowing, useStatusFilter } from "../../components/list/statusFilter";
 import { PageLoading } from "../../components/PageLoading";
-import { PageTitle } from "../../components/PageTitle";
 import { useCapability } from "../../hooks/useCapability";
 import { documentMark } from "../../lib/documentMark";
 import { DocumentStatusBadge, IndexBadge, ReaderBadges } from "./LibraryBadges";
@@ -341,7 +340,6 @@ export function LibraryPage() {
   return (
     <div className="page page-sticky-head" data-tour="reference-library">
       <div className="page-header">
-        <PageTitle icon={Library}>{t("referenceLibrary.title")}</PageTitle>
         <FilterInput
           value={search}
           onChange={setSearch}

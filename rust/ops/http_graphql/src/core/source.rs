@@ -80,6 +80,8 @@ pub trait Encoder: Send + Sync {
     /// What ends its place in the document when its rows failed, `written` when some of it is
     /// there: a list ends with the rows it has.
     fn cut_short(&self, written: bool) -> &'static [u8];
+    /// Whether the statement's answer is a list of rows, not one value.
+    fn is_list(&self) -> bool;
 }
 
 /// One statement's answer, written as its rows arrive.
@@ -109,6 +111,15 @@ impl Run {
         match self {
             Self::Pg { connections, .. } => connections.closed(),
             Self::Python { statements, .. } => statements.closed(),
+        }
+    }
+
+    /// Whether the statement's answer is a list of rows, not one value (an aggregate's map, a
+    /// `_by_pk` row).
+    pub fn is_list(&self) -> bool {
+        match self {
+            Self::Pg { encoder, .. } => encoder.is_list(),
+            Self::Python { list, .. } => *list,
         }
     }
 
@@ -183,7 +194,7 @@ pub enum Fault {
 /// Why a kept read gave no answer.
 pub enum Short {
     Python,
-    /// The statement so numbered failed.
+    /// The statement so numbered failed, from 0 in the order its front begins them.
     Failed(usize, Fault),
 }
 
@@ -298,6 +309,11 @@ impl Source {
     /// every row is read.
     pub fn new(batch_rows: u64, holds: bool) -> Self {
         Self { connection: None, batch_rows, read: 0, holds }
+    }
+
+    /// Sets whether nothing is sent before the last row is read, and gives what it was.
+    pub fn hold(&mut self, holds: bool) -> bool {
+        std::mem::replace(&mut self.holds, holds)
     }
 
     /// One statement: run, and its rows written to `out`, with how many the source gave.
