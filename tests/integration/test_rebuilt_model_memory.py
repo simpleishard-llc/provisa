@@ -174,7 +174,7 @@ def _probe(server) -> dict:
 
 
 def _counted(server) -> dict[str, int]:
-    """How many objects of each type the process holds (leak_probe)."""
+    """How many objects of each of the most numerous types the process holds (leak_probe)."""
     answer = httpx.get(
         f"{server.base_url}/debug/leak-probe", params={"objects": "count"}, timeout=600
     )
