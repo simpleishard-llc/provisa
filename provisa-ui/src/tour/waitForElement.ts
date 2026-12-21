@@ -27,7 +27,7 @@ export const ANCHOR_WAIT_MS = 45000;
 export class ElementNotFound extends Error {
   readonly selector: string;
   constructor(selector: string, timeoutMs: number) {
-    super(`element not found within ${timeoutMs}ms: ${selector}`);
+    super(`Tour: element not found within ${timeoutMs}ms: ${selector}`);
     this.selector = selector;
   }
 }

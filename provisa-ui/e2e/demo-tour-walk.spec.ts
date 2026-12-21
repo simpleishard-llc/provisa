@@ -143,7 +143,10 @@ async function cardOf(page: Page, steps: Step[], at: number): Promise<void> {
   });
   if (await stuck.isVisible()) {
     const said = await page.locator(".tour-status-message").innerText();
-    throw new Error(`${key} (${at + 1}/${steps.length}) stopped at ${page.url()}: ${said}`);
+    // The selector the step's wait timed out on, when one did (REQ-2052).
+    const waitedOn = page.getByTestId("tour-status-waited-on");
+    const on = (await waitedOn.count()) ? ` (waited on ${await waitedOn.innerText()})` : "";
+    throw new Error(`${key} (${at + 1}/${steps.length}) stopped at ${page.url()}: ${said}${on}`);
   }
   await expect(card.locator(".driver-popover-title"), key).toHaveText(COPY[key].title);
 }

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Kenneth Stott
+// Canary: e0b7f5b2-6681-414a-8b9b-c8970c88ecb7
 //
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
@@ -148,6 +149,7 @@ describe("a scan step entered as the window the step before closed is still draw
       });
       if (document.querySelector(".driver-popover")) break;
     }
+    expect(screen.queryByTestId("tour-status-waited-on")).toBeNull();
     expect(document.querySelector(".tour-status-message")).toBeNull();
     expect(screen.getByTestId("find-terms-draft-1")).toBeInTheDocument();
     expect(document.querySelector(".driver-popover-title")?.textContent).toBe(

@@ -422,7 +422,7 @@ export type TourStatus =
   | { kind: "waiting"; step: number }
   // `reason`: what the page said of a step whose object does not exist (REQ-2052), or the error
   // of a page read that failed.
-  | { kind: "stuck"; step: number; reason?: string }
+  | { kind: "stuck"; step: number; reason?: string; waitedOn?: string }
   // A launch whose read of what the org has failed: `error` is the read's own message, shown in
   // the stuck card; Retry runs `launch` again with the same arguments.
   | { kind: "startFailed"; error: string; launch: LaunchArgs }
@@ -1120,21 +1120,19 @@ export function TourProvider({ children }: { children: ReactNode }) {
         if (!isLast) warmStep(steps[pos + 1]);
       } catch (failed) {
         settle();
-        // REQ-2052: a wait that timed out names the selector it waited on (a step's clickBefore,
-        // readySelector or anchor), unless the page gave its own reason first.
-        if (absentReason === null && failed instanceof ElementNotFound) {
-          absentReason = failed.message;
-        }
         // The anchor never appeared: the page is still working, or this step's target is gone
         // (layout changed / gated by permission). The two are indistinguishable from here, so
         // hand the choice to the visitor — Retry re-enters the step, Skip moves past it, Exit
         // leaves with the position saved. The tour is not ended and progress is not discarded.
         if (cancelled) return;
-        setStatus(
-          absentReason === null
-            ? { kind: "stuck", step: i }
-            : { kind: "stuck", step: i, reason: absentReason },
-        );
+        // REQ-2052: a wait that timed out names the selector it waited on (a step's clickBefore,
+        // readySelector or anchor), so a stop says which of them never came.
+        setStatus({
+          kind: "stuck",
+          step: i,
+          ...(absentReason === null ? {} : { reason: absentReason }),
+          ...(failed instanceof ElementNotFound ? { waitedOn: failed.selector } : {}),
+        });
       }
     })();
     return () => {

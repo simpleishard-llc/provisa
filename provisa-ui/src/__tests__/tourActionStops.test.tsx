@@ -18,6 +18,7 @@ import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { NamedDemoContext, type NamedDemo } from "../context/NamedDemoContext";
 import { ANCHOR_WAIT_MS } from "../tour/waitForElement";
+import { documentMark } from "../lib/documentMark";
 
 const t = (key: string) => key;
 vi.mock("../hooks/useOrgHas", () => {
@@ -153,12 +154,12 @@ describe("a tour step whose wait times out", () => {
         await vi.advanceTimersByTimeAsync(1000);
       });
     }
-    expect(
-      screen.getByText(/find-terms-scans.*data-find-terms-open/, {
-        selector: ".tour-status-message",
-      }),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("tour.status.stuck")).toBeNull();
+    expect(screen.getByTestId("tour-status-waited-on")).toHaveTextContent(
+      `[data-testid="find-terms-scans"] [data-scan-source="${documentMark(RULE)}"]` +
+        `[data-scan-status="done"] [data-find-terms-open]`,
+    );
+    // The visitor's message stays the page's own: still working, or gone.
+    expect(screen.getByText("tour.status.stuck")).toBeInTheDocument();
     vi.useRealTimers();
   });
 });
