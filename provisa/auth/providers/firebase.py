@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from provisa.auth.models import AuthIdentity, AuthProvider
+from provisa.auth.models import AuthIdentity, AuthProvider, DirectoryUnreachable
 from provisa.auth.token_check import proven_until
 from provisa.core.secrets import resolve_secrets
 
@@ -21,9 +21,11 @@ from provisa.core.secrets import resolve_secrets
 firebase_admin = None
 credentials = None
 firebase_auth = None
+firebase_errors = None
 try:
     import firebase_admin  # pyright: ignore[reportMissingImports]
     from firebase_admin import credentials, auth as firebase_auth  # pyright: ignore[reportMissingImports]
+    from firebase_admin import exceptions as firebase_errors  # pyright: ignore[reportMissingImports]
 
     _HAS_FIREBASE = True
 except ImportError:
@@ -93,6 +95,8 @@ class FirebaseAuthProvider(AuthProvider):  # REQ-120, REQ-121
             record = await asyncio.to_thread(firebase_auth.get_user, identity.user_id)  # type: ignore[union-attr]
         except firebase_auth.UserNotFoundError as e:  # type: ignore[union-attr]
             raise ValueError(str(e)) from e
+        except (firebase_errors.UnavailableError, firebase_errors.DeadlineExceededError) as e:  # type: ignore[union-attr]
+            raise DirectoryUnreachable(f"Firebase could not be reached: {e}") from e
         if record.disabled:
             raise ValueError(f"Firebase user {identity.user_id!r} is disabled")
         # The Admin SDK answers None for a user with no custom claims set: then it has no roles,

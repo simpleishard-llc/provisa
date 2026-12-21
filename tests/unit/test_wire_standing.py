@@ -35,7 +35,7 @@ from sqlalchemy.exc import OperationalError
 
 from provisa.api import model_reload
 from provisa.auth import access_watch, held_assignments, standing
-from provisa.auth.models import AuthIdentity
+from provisa.auth.models import AuthIdentity, AuthProvider
 from provisa.auth.pat import PersonalAccessTokenStore
 from provisa.core import config_stamp, request_deadline
 from provisa.core.connection_loop import connection_loop
@@ -806,7 +806,7 @@ def test_a_password_has_no_end(plane, connect):
 
 
 def test_a_credential_ends_where_there_is_no_control_plane():
-    began = standing.begin(SimpleNamespace(admin_db=None))
+    began = standing.begin(SimpleNamespace(admin_db=None, auth_config={"provider": "basic"}))
     identity = AuthIdentity(
         user_id=WHO, email=None, display_name=None, roles=[], credential_ends=int(time.time()) + 2
     )
@@ -854,3 +854,132 @@ def test_a_multi_tenant_session_is_held_to_the_org_it_opened(plane, monkeypatch)
         None,
         frozenset(),
     )
+
+
+# --- an account an outside directory holds (REQ-2404, REQ-812) ----------------------------------
+
+FIREBASE_TOKEN = "a-firebase-id-token"
+
+
+class _Directory(AuthProvider):
+    """An outside directory, LDAP's or Firebase's, holding the person's account. Nothing written
+    there moves a stamp of the control plane."""
+
+    rereads = True
+
+    def __init__(self, name: str, tokens: PersonalAccessTokenStore) -> None:
+        self.provider_name = name
+        self.pat_store = tokens
+        self.disabled = self.down = False
+        self.asked = 0
+
+    @staticmethod
+    def _account() -> AuthIdentity:
+        return AuthIdentity(
+            user_id=WHO,
+            email=f"{WHO}@wire.test",
+            display_name=None,
+            roles=[],
+            raw_claims={"username": WHO},
+        )
+
+    async def validate_token(self, token: str) -> AuthIdentity:
+        import base64
+
+        password = base64.b64encode(f"{WHO}:{PASSWORD}".encode()).decode()
+        if token != (FIREBASE_TOKEN if self.provider_name == "firebase" else password):
+            raise ValueError("Invalid credentials")
+        return self._account()
+
+    @property
+    def token_validators(self) -> dict:
+        """A password, or a bearer token: a personal access token or the directory's own."""
+        return {"basic": self.validate_credential, "bearer": self.validate_credential}
+
+    async def reread(self, identity: AuthIdentity) -> AuthIdentity:
+        from provisa.auth.models import DirectoryUnreachable
+
+        assert identity.user_id == WHO
+        self.asked += 1
+        if self.down:
+            raise DirectoryUnreachable(self.provider_name)
+        if self.disabled:
+            raise ValueError(f"{WHO} is disabled")
+        return self._account()
+
+
+@pytest.fixture(params=["ldap", "firebase"])
+def directory(request, plane, monkeypatch):
+    directory = _Directory(request.param, PersonalAccessTokenStore(plane.state.admin_db))
+    plane.state.auth_config["provider"] = request.param
+    monkeypatch.setattr("provisa.auth.wiring.build_auth_provider", lambda *_a, **_k: directory)
+    return directory
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The monotonic clock a standing reads, moved by the test."""
+    now = [time.monotonic()]
+    monkeypatch.setattr(standing, "time", SimpleNamespace(time=time.time, monotonic=lambda: now[0]))
+    return now
+
+
+def _signed_in_to(directory: _Directory, connect):
+    return connect(FIREBASE_TOKEN) if directory.provider_name == "firebase" else connect()
+
+
+def test_an_outside_directory_is_asked_again_within_five_seconds(plane, connect, directory, clock):
+    plane.grant("analyst")
+    connection = _signed_in_to(directory, connect)
+    directory.disabled = True
+    clock[0] += 4.9
+    assert connection.asks() == "served"
+    assert directory.asked == 0
+    clock[0] += 0.1
+    assert connection.asks() == "ended"
+    assert directory.asked == 1
+
+
+def test_an_account_the_directory_still_holds_goes_on(plane, connect, directory, clock):
+    plane.grant("analyst", "steward")
+    connection = _signed_in_to(directory, connect)
+    clock[0] += 5
+    assert connection.asks() == "served"
+    assert connection.asks() == "served"
+    assert directory.asked == 1
+    assert connection.acts_as == "analyst+steward"
+    clock[0] += 5
+    assert connection.asks() == "served"
+    assert directory.asked == 2
+
+
+def test_a_directory_that_cannot_be_asked_refuses_and_keeps_the_connection(
+    plane, connect, directory, clock
+):
+    plane.grant("analyst")
+    connection = _signed_in_to(directory, connect)
+    clock[0] += 5
+    directory.down = True
+    assert connection.asks() == "refused"
+    directory.down = False
+    assert connection.asks() == "served"
+
+
+def test_a_token_of_an_outside_directorys_account_is_held_by_its_row(
+    plane, connect, directory, clock
+):
+    """A personal access token is Provisa's own: its row is watched, the directory is not asked."""
+    plane.grant("analyst")
+    connection = connect(plane.token("analyst"))
+    clock[0] += 60
+    assert connection.asks() == "served"
+    assert directory.asked == 0
+
+
+def test_an_outside_directory_is_asked_again_where_there_is_no_control_plane(clock):
+    began = standing.begin(SimpleNamespace(admin_db=None, auth_config={"provider": "ldap"}))
+    began.presented(_Directory._account())
+    clock[0] += 4.9
+    assert began.holds()
+    clock[0] += 0.1
+    assert not began.holds()

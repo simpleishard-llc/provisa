@@ -40,9 +40,10 @@ import ssl
 from dataclasses import dataclass
 
 from ldap3 import SUBTREE, Connection, Server, Tls
+from ldap3.core.exceptions import LDAPCommunicationError
 from ldap3.utils.conv import escape_filter_chars
 
-from provisa.auth.models import AuthIdentity, AuthProvider
+from provisa.auth.models import AuthIdentity, AuthProvider, DirectoryUnreachable
 from provisa.auth.session_token import SessionTokens
 from provisa.auth.token_check import proven_until
 
@@ -292,7 +293,10 @@ class LdapAuthProvider(AuthProvider):  # REQ-1265
 
     async def reread(self, identity: AuthIdentity) -> AuthIdentity:  # REQ-812
         """The directory entry behind ``identity`` and its groups, read again."""
-        now = await asyncio.to_thread(self._lookup_blocking, identity.raw_claims["username"])
+        try:
+            now = await asyncio.to_thread(self._lookup_blocking, identity.raw_claims["username"])
+        except LDAPCommunicationError as down:
+            raise DirectoryUnreachable(f"the LDAP directory could not be reached: {down}") from down
         if now.user_id != identity.user_id:
             raise ValueError("Invalid credentials")  # the login name is another account now
         return now
