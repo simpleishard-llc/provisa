@@ -37,7 +37,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Iterable
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -77,10 +77,16 @@ def governs(glossary_terms: Any) -> Any:
 def text_typed(data_type: Any) -> Any:
     """SQL: whether a ``table_columns.data_type`` is a text type -- ``sql_types.is_text_type``
     over the same :data:`~provisa.compiler.sql_types.TEXT_TYPES`, its length stripped. A column
-    with no recorded type is not known to hold text."""
+    with no recorded type is not known to hold text. Written with LIKE, not split_part, so every
+    control-plane dialect (PostgreSQL and SQLite) reads it: the type itself, or the type followed
+    by its length (``varchar(255)``, ``varchar (255)``)."""
     from provisa.compiler.sql_types import TEXT_TYPES
 
-    return func.lower(func.trim(func.split_part(data_type, "(", 1))).in_(sorted(TEXT_TYPES))
+    spelled = func.lower(func.trim(data_type))
+    return or_(
+        spelled.in_(sorted(TEXT_TYPES)),
+        *(spelled.like(f"{t}{gap}(%") for t in sorted(TEXT_TYPES) for gap in ("", " ")),
+    )
 
 
 def inherited_column_tags(
