@@ -55,7 +55,6 @@ vi.mock("../graphScene", () => ({
 import { GraphExplorer } from "../GraphExplorer";
 import { ONTOLOGY_SCOPE, withoutViews } from "../graphModel";
 import { glossaryGraph, type TermRow } from "../ontologyData";
-import { getStored } from "../../../lib/browserStorage";
 import { DERIVED_SOURCE_ID } from "../../../types/admin";
 
 // Table 10 is a base table; view 20 passes 10's email through; view 21 computes its margin.
@@ -144,7 +143,6 @@ describe("REQ-2174: graphs and views", () => {
     await waitFor(() => expect(drawnOf("table")).toEqual(["t:10", "t:20", "t:21"]));
     expect(drawnOf("column")).toEqual(["c:10:email", "c:20:email", "c:21:margin"]);
     expect(screen.queryByTestId("x-views-hidden")).toBeNull();
-    expect(getStored("graph.includeViews")).toBe("true");
     unmount();
 
     made.scenes.length = 0;

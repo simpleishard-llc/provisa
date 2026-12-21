@@ -13,7 +13,7 @@
 // scene read as they were left. Nothing saved, a graph opens Force, whatever its edges fit.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "../../../test-utils/render";
+import { fireEvent, render, screen, waitFor, within } from "../../../test-utils/render";
 import { getStored, setStored } from "../../../lib/browserStorage";
 import { TourRunningContext } from "../../../tour/tourRunning";
 import { TERM_GRAPH_DEPTH, termPreset } from "../ontologyPresets";
@@ -334,5 +334,117 @@ describe("the term graph's opening", () => {
     expect(JSON.parse(getStored("graph3d.ontology-snippet.term:1") as string)).toEqual({
       flat: false,
     });
+  });
+});
+
+// Maintainer 2026-12-21: the graph's options -- its hops, Include parameterized tables, Include
+// views and 2D/3D -- are kept per browser and per graph surface, and come back when the graph is
+// opened again; an expanded graph opens with its inline graph's options, and a change in either
+// shows in the other.
+describe("the graph's options, per surface", () => {
+  const surface = (
+    testId: string,
+    settingsKey: { kind: string; subject: string | null },
+    optionsKey?: { kind: string; subject: string | null },
+  ) => (
+    <GraphExplorer
+      data={DATA}
+      scope={ONTOLOGY_SCOPE}
+      preset="ontology"
+      depth={TERM_GRAPH_DEPTH}
+      focus="term:1"
+      settingsKey={settingsKey}
+      optionsKey={optionsKey}
+      exportName="term"
+      testId={testId}
+    />
+  );
+  const ontology = { kind: "ontology", subject: null };
+  const hop = (testId: string, name: string) =>
+    within(screen.getByTestId(`${testId}-depth`)).getByRole("radio", { name });
+  const box = (testId: string, what: string) =>
+    screen.getByTestId(`${testId}-include-${what}`) as HTMLInputElement;
+  const dimension = (testId: string, name: string) =>
+    within(screen.getByTestId(`${testId}-dimension`)).getByRole("radio", { name });
+
+  it("keeps the hops chosen, a number and All", async () => {
+    const first = render(surface("x", ontology));
+    await scene();
+    expect(hop("x", "1")).toBeChecked();
+    fireEvent.click(hop("x", "3"));
+    expect(hop("x", "3")).toBeChecked();
+    first.unmount();
+    made.scenes.length = 0;
+    const second = render(surface("x", ontology));
+    await scene();
+    expect(hop("x", "3")).toBeChecked();
+    fireEvent.click(hop("x", "All"));
+    second.unmount();
+    made.scenes.length = 0;
+    render(surface("x", ontology));
+    await scene();
+    expect(hop("x", "All")).toBeChecked();
+  });
+
+  it("keeps Include parameterized tables and Include views", async () => {
+    const view = render(surface("x", ontology));
+    await scene();
+    fireEvent.click(box("x", "parameterized"));
+    fireEvent.click(box("x", "views"));
+    view.unmount();
+    made.scenes.length = 0;
+    render(surface("x", ontology));
+    await scene();
+    expect(box("x", "parameterized").checked).toBe(true);
+    expect(box("x", "views").checked).toBe(true);
+  });
+
+  it("keeps one surface's options apart from another's", async () => {
+    const view = render(surface("x", ontology));
+    await scene();
+    fireEvent.click(hop("x", "3"));
+    fireEvent.click(box("x", "parameterized"));
+    fireEvent.click(box("x", "views"));
+    fireEvent.click(dimension("x", "2D"));
+    view.unmount();
+    made.scenes.length = 0;
+    render(surface("y", { kind: "product-map", subject: null }));
+    await scene();
+    expect(hop("y", "1")).toBeChecked();
+    expect(box("y", "parameterized").checked).toBe(false);
+    expect(box("y", "views").checked).toBe(false);
+    expect(dimension("y", "3D")).toBeChecked();
+  });
+
+  it("shows a change in the inline graph in its expanded graph, and back", async () => {
+    const shared = { kind: "term-graph", subject: null };
+    render(
+      <>
+        {surface("inline", { kind: "ontology-snippet", subject: "term:1" }, shared)}
+        {surface("big", shared)}
+      </>,
+    );
+    // Both are drawn: the inline graph's and the expanded graph's hop controls are there.
+    await screen.findByTestId("inline-depth");
+    await screen.findByTestId("big-depth");
+    fireEvent.click(hop("inline", "2"));
+    fireEvent.click(box("inline", "parameterized"));
+    expect(hop("big", "2")).toBeChecked();
+    expect(box("big", "parameterized").checked).toBe(true);
+    fireEvent.click(box("big", "views"));
+    fireEvent.click(hop("big", "4"));
+    expect(box("inline", "views").checked).toBe(true);
+    expect(hop("inline", "4")).toBeChecked();
+    fireEvent.click(dimension("big", "2D"));
+    await waitFor(() => expect(screen.getAllByTestId("x-lanes")).toHaveLength(2));
+  });
+
+  it("leaves the expanded graph's own settings out of the inline graph", async () => {
+    const shared = { kind: "term-graph", subject: null };
+    setStored("graph3d.term-graph.org", JSON.stringify({ layout: "layered", depth: "3" }));
+    render(surface("inline", { kind: "ontology-snippet", subject: "term:1" }, shared));
+    await scene();
+    expect(hop("inline", "3")).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Force" })).toBeChecked();
   });
 });

@@ -25,13 +25,19 @@ import { NEIGHBOURHOOD } from "../neighbourhood";
 type Handler = { event: string; selector: string; fn: (evt: unknown) => void };
 type Element = { group: string; data: Record<string, unknown> };
 const made = vi.hoisted(() => ({
-  cys: [] as { elements: Element[]; handlers: Handler[]; classes: Map<string, Set<string>> }[],
+  cys: [] as {
+    container: HTMLElement;
+    elements: Element[];
+    handlers: Handler[];
+    classes: Map<string, Set<string>>;
+  }[],
 }));
 vi.mock("cytoscape", () => {
   const cytoscape = (options: unknown) => {
     // cytoscape("layout", name): an extension is registered.
     if (typeof options === "string") return true;
     const record = {
+      container: (options as { container: HTMLElement }).container,
       elements: (options as { elements: Element[] }).elements,
       handlers: [] as Handler[],
       classes: new Map<string, Set<string>>(),
@@ -175,7 +181,13 @@ const DATA_READ = {
 };
 LANES_DATA.data = DATA_READ;
 
-const last = () => made.cys[made.cys.length - 1];
+// The last diagram drawn in the expanded graph when one is open, else the last drawn: an inline
+// graph and its expanded graph share their 2D/3D (maintainer 2026-12-21), so both draw lanes.
+const last = () => {
+  const full = screen.queryByTestId("graph3d");
+  const drawnIn = full ? made.cys.filter((c) => full.contains(c.container)) : made.cys;
+  return drawnIn[drawnIn.length - 1];
+};
 const ids = (kind: string) =>
   last()
     .elements.filter((e) => e.group === "nodes" && e.data.kind === kind)

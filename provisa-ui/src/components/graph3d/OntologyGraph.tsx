@@ -152,6 +152,7 @@ function WholeOntology({
       onRest={setRest}
       selected={selected}
       depth={home?.depth ?? preset.depth}
+      opensFlat={home?.flat}
       layers={layers}
       search={search}
       settingsKey={settingsKey}
@@ -247,11 +248,15 @@ export function OntologySnippet({
   // expanded, the rest of the model included, as they do the Ontology page's.
   const within = useViewDomains();
   const [open, setOpen] = useState(false);
-  // Each snippet remembers its own 2D/3D choice, apart from the whole ontology's settings.
+  // Each snippet remembers its own settings, apart from the whole ontology's; its options (hops,
+  // Include parameterized tables, Include views, 2D/3D) are its expanded graph's, one set per
+  // surface -- a term's graph, a product's -- whichever term or product it is of (maintainer
+  // 2026-12-21).
   const settingsKey = useMemo(
     () => ({ kind: "ontology-snippet", subject: preset.focus }),
     [preset.focus],
   );
+  const expandedKey = preset.products ? PRODUCT_GRAPH_SETTINGS : TERM_GRAPH_SETTINGS;
   return (
     <div ref={ref} data-testid={`${testId}-snippet`}>
       {seen && !read.error && read.all !== null ? (
@@ -267,6 +272,7 @@ export function OntologySnippet({
           snippet
           onExpand={() => setOpen(true)}
           settingsKey={settingsKey}
+          optionsKey={expandedKey}
           exportName={name}
           testId={testId}
         />
@@ -293,14 +299,14 @@ export function OntologySnippet({
               preset: PRODUCT_MAP,
               home: productGraph(preset),
               layers: PRODUCT_GRAPH_LAYERS,
-              settingsKey: PRODUCT_GRAPH_SETTINGS,
+              settingsKey: expandedKey,
             }
           : {
               preset: WHOLE,
               home: termGraph(preset),
               within,
               layers: snippetLayers(preset),
-              settingsKey: TERM_GRAPH_SETTINGS,
+              settingsKey: expandedKey,
             })}
       />
     </div>
