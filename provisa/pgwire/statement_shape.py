@@ -401,9 +401,11 @@ _BOUND_ALIKE: dict[str, frozenset[str]] = {
 #: text (REQ-1877, amended 2026-12-21).
 _CLICKHOUSE_DAYS = (datetime.date(1970, 1, 1), datetime.date(2149, 6, 6))
 #: The days the ClickHouse engine compares a bound ``Date32`` as the text on a date of another
-#: source: it mounts the column as a ``Date32`` (tests/integration/test_statement_shape_on_postgres.py),
-#: and each saturates outside 1900-01-01..2299-12-31 (REQ-1877, amended 2026-12-21).
-_DATE32_DAYS = (datetime.date(1900, 1, 1), datetime.date(2299, 12, 31))
+#: source. It mounts the column as a ``Date32`` (tests/integration/test_statement_shape_on_postgres.py),
+#: which holds 1900-01-01..2299-12-31: a bound day outside saturates, and so does a row's day the
+#: engine compares, read as the first or the last day. A day strictly between them compares with a
+#: saturated row as with its own; an edge day does not (REQ-1877, amended 2026-12-21).
+_DATE32_DAYS = (datetime.date(1900, 1, 2), datetime.date(2299, 12, 30))
 _COMPARES = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
 _HOLDS = (exp.And, exp.Or, exp.Not, exp.Paren)
 

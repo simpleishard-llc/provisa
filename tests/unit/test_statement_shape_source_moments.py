@@ -128,14 +128,15 @@ def test_a_timestamp_the_clickhouse_engine_reads_is_not_lifted(platform, native)
 
 @pytest.mark.parametrize(("platform", "native"), [("postgresql", "date"), ("duckdb", "DATE")])
 def test_a_date_the_clickhouse_engine_reads_is_lifted_on_date32_s_days_alone(platform, native):
-    """It mounts as a ``Date32``; a bound ``Date32`` and the text saturate outside 1900-01-01..
-    2299-12-31 each its own way (REQ-1877, amended 2026-12-21)."""
+    """It mounts as a ``Date32``, which saturates a bound day and a row's day outside 1900-01-01..
+    2299-12-31 to an edge: a day strictly between the edges is bound (REQ-1877, amended
+    2026-12-21)."""
     registered = _registered(native, platform)
     operand = statement_shape._operand_of(registered, platform, _CLICKHOUSE_ENGINE)
     assert operand is not None and operand.kind == "date"
-    for day in ("1900-01-01", "1960-01-01", "2200-01-01", "2299-12-31"):
+    for day in ("1900-01-02", "1960-01-01", "2200-01-01", "2299-12-30"):
         assert operand.bound(day) is not None, day
-    for day in ("0001-01-01", "1899-12-31", "2300-01-01", "9999-12-31"):
+    for day in ("0001-01-01", "1899-12-31", "1900-01-01", "2299-12-31", "2300-01-01"):
         assert operand.bound(day) is None, day
 
 

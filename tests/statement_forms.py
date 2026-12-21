@@ -173,19 +173,21 @@ ASKED_MOMENTS = (
 )
 
 
-#: The days at and beyond the edges of ClickHouse's ``Date`` (1970-01-01..2149-06-06) and
+#: The days at, beside and beyond the edges of ClickHouse's ``Date`` (1970-01-01..2149-06-06) and
 #: ``Date32`` and ``DateTime64`` (1900-01-01..2299-12-31), which saturate a value outside them
 #: (REQ-1877, amended 2026-12-21).
 EDGE_DAYS = (
     "0001-01-01",
     "1899-12-31",
     "1900-01-01",
+    "1900-01-02",
     "1960-01-01",
     "1969-12-31",
     "1970-01-01",
     "2149-06-06",
     "2149-06-07",
     "2200-01-01",
+    "2299-12-30",
     "2299-12-31",
     "2300-01-01",
     "9999-12-31",
