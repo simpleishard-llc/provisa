@@ -29151,3 +29151,43 @@ Maintainer 2026-12-21 (relates to [REQ-2430](#REQ-2430), [REQ-2115](#REQ-2115), 
 **Code:** —
 
 **Tests:** —
+
+### REQ-2433 · Chat UI {#REQ-2433}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** ui
+
+Maintainer 2026-12-21, from a review of KendoReact's Chat, PromptBox, AIPrompt and Inline AI Prompt against Polly's panel (provisa-ui/src/components/ChatPanel.tsx, ChatMessageList.tsx). POLLY ANSWER ACTIONS. Each Polly message keeps Copy and gains actions shown as floating icons on hover or focus (the [REQ-2431](#REQ-2431) pattern, the same component): on the last answer, Retry (asks the same question again) ; on the reader's last question, Edit and resend (puts it back in the input for editing, and sending it replaces that exchange). An answer that contains a query (SQL, GraphQL, Cypher, SPARQL) also offers Open in its editor (a new query tab on that language's page) and, when that editor is on screen, Insert at cursor. Each icon has a tooltip and an aria-label and is reachable by keyboard. Retry and Edit and resend are disabled while Polly is answering.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2434 · Chat UI {#REQ-2434}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** ui
+
+Maintainer 2026-12-21, from a review of KendoReact's Chat, PromptBox, AIPrompt and Inline AI Prompt against Polly's panel (provisa-ui/src/components/ChatPanel.tsx, ChatMessageList.tsx). FOLLOW-UP SUGGESTIONS. Under Polly's last answer, up to three chips offer the obvious next step for that answer, chosen from what the answer produced: a result offers Chart this, Apply to all the data (when the result was a sample or partial) and Save as view where the reader may create one; a query offers Run it and Explain it; an error offers Fix it. Choosing a chip sends its text as the reader's next message. Chips appear only on the last answer, are replaced by the next answer's, are a wrapping row reachable by keyboard, and never offer an action the reader's role cannot take.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2435 · Chat UI {#REQ-2435}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** ui
+
+Maintainer 2026-12-21, from a review of KendoReact's Chat, PromptBox, AIPrompt and Inline AI Prompt against Polly's panel (provisa-ui/src/components/ChatPanel.tsx, ChatMessageList.tsx). STARTER SUGGESTIONS FIT THE PAGE. The suggestions shown when Polly opens with no conversation (today a fixed list, SUGGESTION_KEYS in ChatPanel.tsx) are chosen from what is on screen, read through read_screen ([REQ-2115](#REQ-2115)): with a result grid on screen, Filter or sort these results first; with a query editor holding text, Explain this query; on a list page, a question about that list (for example Which sources need attention); otherwise the current general list. At most six, numbered so typing the number sends one ([REQ-1806](#REQ-1806)). The suggestion a live Polly hint names ([REQ-2432](#REQ-2432)) is listed first, in the same words.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2436 · Chat UI {#REQ-2436}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** ui
+
+Maintainer 2026-12-21, from a review of KendoReact's Chat, PromptBox, AIPrompt and Inline AI Prompt against Polly's panel (provisa-ui/src/components/ChatPanel.tsx, ChatMessageList.tsx). INLINE POLLY. Polly can be asked from the spot the reader is working on, in a small box anchored there instead of the side panel: on a selection in any query editor (Explain, Fix, Optimize, or a typed request), on a result grid column header (for example Filter, Describe this column), and on an error message (Explain, Fix). The box shows Polly's answer streaming with Stop, and for an editor selection offers Replace selection, Insert below and Discard; nothing is applied until the reader chooses. It uses the same conversation service, rights and model as the panel, and the exchange is added to Polly's conversation so it can be continued in the panel (Continue in Polly). Opened from the keyboard (a shortcut shown in its tooltip) as well as the mouse; Escape closes it and returns focus to where it was opened. Not shown when Polly's model is not configured ([REQ-1804](#REQ-1804)).
+
+**Code:** —
+
+**Tests:** —

@@ -101933,3 +101933,47 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   value: 'Readers learn what Polly can do for them at the moment it would help, without a button per feature or an interrupting toast.'
   description: 'Maintainer 2026-12-21 (relates to REQ-2430, REQ-2115, REQ-1804). POLLY HINTS: A SPARKLE, NOT A TOAST. When the reader is doing by hand something Polly could do for them, the Polly button shows a brief sparkle; no toast, banner or dialog is used for this, since toasts carry real events (saves, errors). Hovering or focusing the button while the hint is live shows the hint as its tooltip in one sentence naming what Polly can do here (for example: Polly can filter and sort these results for you), and the same sentence is announced once through a polite live region, so the animation is never the only signal. Choosing the button opens Polly with that request offered as a suggestion, not sent. Triggers are specific moments, each named in one list in the UI code: the reader sets column filters or a sort by hand twice on one result; the reader starts filtering a result that is a sample or partial; the reader asks Ask in plain English for a similar question again. New triggers are added to that list only. Each hint shows at most once per session, never while Polly is open, and never when her model is not configured (REQ-1804). With prefers-reduced-motion the sparkle is a still dot on the button. A user setting, shown in the UI with the user''s other preferences, turns all Polly hints off.'
   scenario: 'Given a reader on the SQL page with Polly configured and closed; When they set the price filter and then the sort by hand on one result; Then the Polly button sparkles once; And focusing it shows and announces Polly can filter and sort these results for you; And doing the same on another result in the session shows no second sparkle; And with reduced motion a still dot shows instead; And with Polly hints turned off nothing shows.'
+- id: REQ-2433
+  status: proposed
+  target: "2027-Q1"
+  group: 10. UI & Admin Surfaces
+  category: Chat UI
+  feature: chat-assistant-actions
+  priority: SHOULD
+  type: ui
+  value: 'Polly''s answers can be retried, edited and put straight into the editor that needs them, without copy and paste.'
+  description: 'Maintainer 2026-12-21, from a review of KendoReact''s Chat, PromptBox, AIPrompt and Inline AI Prompt against Polly''s panel (provisa-ui/src/components/ChatPanel.tsx, ChatMessageList.tsx). POLLY ANSWER ACTIONS. Each Polly message keeps Copy and gains actions shown as floating icons on hover or focus (the REQ-2431 pattern, the same component): on the last answer, Retry (asks the same question again) ; on the reader''s last question, Edit and resend (puts it back in the input for editing, and sending it replaces that exchange). An answer that contains a query (SQL, GraphQL, Cypher, SPARQL) also offers Open in its editor (a new query tab on that language''s page) and, when that editor is on screen, Insert at cursor. Each icon has a tooltip and an aria-label and is reachable by keyboard. Retry and Edit and resend are disabled while Polly is answering.'
+  scenario: 'Given Polly has answered with a SQL statement while the SQL page is open; When the reader focuses the answer; Then Copy, Retry, Open in SQL editor and Insert at cursor are shown; When they choose Insert at cursor; Then the statement is inserted at the editor''s cursor and not run.'
+- id: REQ-2434
+  status: proposed
+  target: "2027-Q1"
+  group: 10. UI & Admin Surfaces
+  category: Chat UI
+  feature: chat-assistant-panel
+  priority: SHOULD
+  type: ui
+  value: 'After each answer the next useful step is one click away.'
+  description: 'Maintainer 2026-12-21, from a review of KendoReact''s Chat, PromptBox, AIPrompt and Inline AI Prompt against Polly''s panel (provisa-ui/src/components/ChatPanel.tsx, ChatMessageList.tsx). FOLLOW-UP SUGGESTIONS. Under Polly''s last answer, up to three chips offer the obvious next step for that answer, chosen from what the answer produced: a result offers Chart this, Apply to all the data (when the result was a sample or partial) and Save as view where the reader may create one; a query offers Run it and Explain it; an error offers Fix it. Choosing a chip sends its text as the reader''s next message. Chips appear only on the last answer, are replaced by the next answer''s, are a wrapping row reachable by keyboard, and never offer an action the reader''s role cannot take.'
+  scenario: 'Given Polly answered with a result of 100 sampled rows; Then chips under the answer offer Chart this and Apply to all the data; When the reader chooses Apply to all the data; Then that text is sent as their next message.'
+- id: REQ-2435
+  status: proposed
+  target: "2027-Q1"
+  group: 10. UI & Admin Surfaces
+  category: Chat UI
+  feature: chat-assistant-panel
+  priority: SHOULD
+  type: ui
+  value: 'Polly''s first suggestions are about what the reader is looking at, so they show what she can do here.'
+  description: 'Maintainer 2026-12-21, from a review of KendoReact''s Chat, PromptBox, AIPrompt and Inline AI Prompt against Polly''s panel (provisa-ui/src/components/ChatPanel.tsx, ChatMessageList.tsx). STARTER SUGGESTIONS FIT THE PAGE. The suggestions shown when Polly opens with no conversation (today a fixed list, SUGGESTION_KEYS in ChatPanel.tsx) are chosen from what is on screen, read through read_screen (REQ-2115): with a result grid on screen, Filter or sort these results first; with a query editor holding text, Explain this query; on a list page, a question about that list (for example Which sources need attention); otherwise the current general list. At most six, numbered so typing the number sends one (REQ-1806). The suggestion a live Polly hint names (REQ-2432) is listed first, in the same words.'
+  scenario: 'Given the SQL page with a result grid on screen and no conversation; When the reader opens Polly; Then the first suggestion is Filter or sort these results; And typing 1 sends it.'
+- id: REQ-2436
+  status: proposed
+  target: "2027-Q1"
+  group: 10. UI & Admin Surfaces
+  category: Chat UI
+  feature: chat-assistant-actions
+  priority: SHOULD
+  type: ui
+  value: 'Help arrives where the work is: explain or fix a query, a column or an error in place, without moving to the side panel.'
+  description: 'Maintainer 2026-12-21, from a review of KendoReact''s Chat, PromptBox, AIPrompt and Inline AI Prompt against Polly''s panel (provisa-ui/src/components/ChatPanel.tsx, ChatMessageList.tsx). INLINE POLLY. Polly can be asked from the spot the reader is working on, in a small box anchored there instead of the side panel: on a selection in any query editor (Explain, Fix, Optimize, or a typed request), on a result grid column header (for example Filter, Describe this column), and on an error message (Explain, Fix). The box shows Polly''s answer streaming with Stop, and for an editor selection offers Replace selection, Insert below and Discard; nothing is applied until the reader chooses. It uses the same conversation service, rights and model as the panel, and the exchange is added to Polly''s conversation so it can be continued in the panel (Continue in Polly). Opened from the keyboard (a shortcut shown in its tooltip) as well as the mouse; Escape closes it and returns focus to where it was opened. Not shown when Polly''s model is not configured (REQ-1804).'
+  scenario: 'Given a SQL statement with a syntax error and the error shown under the editor; When the reader chooses Ask Polly on the error and then Fix; Then a box anchored to the error streams Polly''s corrected statement; When they choose Replace selection; Then the editor holds the corrected statement, not run; And the exchange appears in Polly''s panel.'
