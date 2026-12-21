@@ -651,7 +651,12 @@ async def apply_configuration(
             state.settings_overrides = await read_org_overrides(model_db)
             domain_policy.configure(*own_domain_policy(state.settings_overrides))
         async with bound_to_request_org():
-            register_sources(state.federation_engine, list(config.sources), state.source_catalogs)
+            register_sources(
+                state.federation_engine,
+                list(config.sources),
+                state.source_catalogs,
+                made_at=made_at,
+            )
         await _build_source_pools_and_enums(config, made_at=made_at)
         await _resolve_pk_from_sources()
         await _track_config_foreign_keys(config)  # REQ-2400

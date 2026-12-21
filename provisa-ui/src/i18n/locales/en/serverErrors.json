@@ -748,7 +748,8 @@
       "rows_cut_unchecked": "The answer has {{limit}} rows, the row limit that applies to this read ({{kind}}). Whether more rows match could not be checked: {{reason}}",
       "list_at_ceiling": "A list holds the maximum of {{limit}} entries the row limit allows for this read ({{kind}}); it may have more.",
       "approximate_index": "The most similar rows were found through an approximate vector index: a row slightly more similar than the last one returned may be missing.",
-      "path_cut": "A path with no upper bound was cut at the graph depth limit of {{limit}} hops: paths longer than that are missing from the answer."
+      "path_cut": "A path with no upper bound was cut at the graph depth limit of {{limit}} hops: paths longer than that are missing from the answer.",
+      "old_copy_served": "{{table}} was read from its copy current as of {{current_as_of}}: the refresh of that copy failed, and it is being retried."
     },
     "wikipedia": {
       "no_pages": "Name at least one page to start from",

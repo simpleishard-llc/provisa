@@ -69,7 +69,11 @@ def _state(*, multitenancy: bool = True) -> Any:
         org_id="root" if multitenancy else _ORG,
         multitenancy=multitenancy,
         admin_db=_Memberships(),
-        auth_config={"assignments_source": "provisa", "default_role": "analyst"},
+        auth_config={
+            "provider": "basic",
+            "assignments_source": "provisa",
+            "default_role": "analyst",
+        },
         auth_reconfig_generation=0,
         platform_roles={},
         roles={},

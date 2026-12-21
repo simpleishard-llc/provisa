@@ -50,6 +50,7 @@ from provisa.entities.served import (
 )
 from provisa.gql.label_map import CypherLabelMap
 from provisa.grpc.proto_gen import generate_proto
+from provisa.sparql_query.vocabulary import Grounding, build_vocabulary, edge_iri
 from tests.role_state import RoleState
 
 _ROLE = {"id": "analyst", "capabilities": ["query_development"], "domain_access": ["*"]}
@@ -129,9 +130,19 @@ def model():
         ColumnMetadata(column_name="name", data_type="varchar", is_nullable=True),
     ]
     rels = relationships(
-        [{"name": "pet", "term_id": 1}], _GROUNDED, registered=[], naming_rules=[], ids=_IDS
+        [{"name": "pet", "term_id": 1}],
+        _GROUNDED,
+        registered=[],
+        naming_rules=[],
+        ids=_IDS,
+        tables={7: _PETS},
     )
-    assert {(r["source_table_id"], r["target_table_id"]) for r in rels} == {(102, 101), (7, 101)}
+    # REQ-2281 (amended 2026-12-20, THE HUB REACHES ITS SOURCES): the hub reaches pets back.
+    assert {(r["source_table_id"], r["target_table_id"]) for r in rels} == {
+        (102, 101),
+        (7, 101),
+        (101, 7),
+    }
     si = SchemaInput(
         tables=[*rows, _PETS],
         relationships=rels,
@@ -270,9 +281,18 @@ def jsonapi_client(model, monkeypatch):
     real = json_encoders.jsonapi
 
     def encode(batches, columns, *args, **kwargs):
+        # A relationship the statement builds as one JSON value (REQ-1867) is answered as JSON:
+        # each hub row's one related row.
         batch = pa.record_batch(
             {
-                f"c{i}": pa.array([f"{c.field_name}-{n}" for n in (1, 2)])
+                f"c{i}": pa.array(
+                    [
+                        json.dumps([{"id": f"{c.field_name}-{n}"}])
+                        if c.json
+                        else f"{c.field_name}-{n}"
+                        for n in (1, 2)
+                    ]
+                )
                 for i, c in enumerate(columns)
             }
         )
@@ -312,3 +332,47 @@ async def test_a_jsonapi_document_types_and_links_its_resources_by_the_alias(jso
     assert {r["type"] for r in body["data"]} == {"pet"}
     assert _leaks(served.text) == []
     assert stored.status_code == 404, stored.text
+
+
+def test_the_hub_reaches_its_source_table_on_every_protocol(model):
+    """REQ-2281 (amended 2026-12-20, THE HUB REACHES ITS SOURCES): the pet hub follows a field to
+    the pet store's pets, named for the table, on GraphQL, Cypher, SPARQL and REST."""
+    _, schema, ctx, _, _, state = model
+    hub = next(m for m in ctx.tables.values() if m.table_id == 101)
+    pets = next(m for m in ctx.tables.values() if m.table_id == 7)
+    # GraphQL: a list of the pets rows on the hub's type.
+    field = schema.type_map[hub.type_name].fields["pets"]
+    # Optional, as every relationship is (REQ-2426): a list, itself nullable.
+    assert str(field.type) == f"[{pets.type_name}!]"
+    # Cypher: HAS_PET from the hub to pets, through the link table; IS_PET still runs back.
+    labels = CypherLabelMap.from_schema(ctx, domain_access=["*"])
+    (walk,) = [r for k, r in labels.relationships.items() if k.startswith("HAS_PET::")]
+    assert (walk.source_label, walk.target_label, walk.many) == (
+        hub.type_name,
+        pets.type_name,
+        True,
+    )
+    assert walk.via is not None
+    assert [k for k in labels.relationships if k.startswith("IS_PET::")] == [
+        f"IS_PET::{pets.type_name}→{hub.type_name}"
+    ]
+    # SPARQL: the edge predicate from the hub's class to pets'.
+    vocabulary = build_vocabulary(labels, "http://graph.test", {}, Grounding())
+    [edge] = vocabulary.edges[edge_iri("http://graph.test", "HAS_PET")]
+    assert (edge.source, edge.target) == (hub.type_name, pets.type_name)
+    # REST: the hub's row carries the pets rows as a list.
+    rest = generate_rest_openapi_spec(state, _ROLE["id"])
+    assert rest["components"]["schemas"][hub.type_name]["properties"]["pets"]["type"] == "array"
+
+
+@pytest.mark.anyio
+async def test_a_jsonapi_read_of_the_hub_includes_its_source_rows(jsonapi_client):
+    # REQ-2281 (amended 2026-12-20): ?include=pets follows the hub's relationship to pets.
+    headers = {"X-Provisa-Role": _ROLE["id"]}
+    async with jsonapi_client as client:
+        served = await client.get("/data/jsonapi/entities/pet?include=pets", headers=headers)
+    assert served.status_code == 200, served.text
+    body = served.json()
+    assert {r["type"] for r in body["data"]} == {"pet"}
+    assert all("pets" in r["relationships"] for r in body["data"]), body
+    assert {r["type"] for r in body["included"]} == {"pets"}

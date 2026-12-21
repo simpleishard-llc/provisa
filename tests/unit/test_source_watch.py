@@ -142,7 +142,7 @@ async def test_a_worker_says_it_knows_only_once_its_reads_are_refused(db, monkey
     said: list[int] = []
 
     def _raise(_versions: Any) -> None:
-        with source_watch._on(db) as conn:
+        with source_watch.connected(db) as conn:
             said.append(conn.execute(select(source_watchers.c.confirmed)).scalar_one())
 
     monkeypatch.setattr(model, "raise_source_versions", _raise)
@@ -280,7 +280,7 @@ async def test_a_worker_that_starts_as_a_source_moves_is_waited_for_or_reads_the
     reads = source_version.read_sync
 
     def _read(conn: Any, known: Any) -> dict[str, int]:
-        with source_watch._on(db) as beside:
+        with source_watch.connected(db) as beside:
             rows.append(dict(beside.execute(_ROWS).fetchall()))
         return reads(conn, known)
 

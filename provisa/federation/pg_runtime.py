@@ -832,6 +832,11 @@ def _advisory_lock(cur: Any, key: str) -> Iterator[None]:
             cur.execute("SELECT pg_advisory_unlock(hashtext(%s))", (key,))
 
 
+def _view_turn(schema: str, view: str) -> str:
+    """The advisory lock the processes sharing the engine take turns on a live view by."""
+    return f"provisa.live_view/{schema}.{view}"
+
+
 def _connection_marked(held: str) -> str:
     """The connection's part of a server's mark, without where its server listens."""
     return held.partition("@")[0]
@@ -895,9 +900,10 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         self._materialize_dsn = materialize_dsn
         self._raw_attached: set[str] = set()
         # REQ-1914: what attach_source made, by (source id, catalog): each foreign server with the
-        # mark of its connection, and each live view (release_source).
+        # mark of its connection, and each live view with the mark it was made with
+        # (release_source).
         self._servers: dict[tuple[str, str], dict[str, str]] = {}
-        self._views: dict[tuple[str, str], set[tuple[str, str]]] = {}
+        self._views: dict[tuple[str, str], dict[tuple[str, str], str]] = {}
         # Issue 254: the MotherDuck databases whose pg_duckdb sync this runtime saw settle.
         self._motherduck_settled: set[str] = set()
         # REQ-1867: in-place Databricks views — quoted live view name -> (source, iceberg_scan's
@@ -1154,8 +1160,11 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                     elif there:
                         made_again = True
             if not made_again:
-                for schema, view in sorted(self._views.get(key, ())):
-                    self._drop_view(cur, schema, view)
+                for (schema, view), mark in sorted(self._views.get(key, {}).items()):
+                    # One another process has made again since, of the new connection, stands.
+                    with _advisory_lock(cur, _view_turn(schema, view)):
+                        if self._view_mark(cur, schema, view) == mark:
+                            self._drop_view(cur, schema, view)
         finally:
             con.close()
         self._servers.pop(key, None)
@@ -1175,6 +1184,15 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
     @staticmethod
     def _is(source: Any, key: tuple[str, str]) -> bool:
         return (source.id, source.catalog) == key
+
+    @staticmethod
+    def _view_mark(cur: Any, schema: str, view: str) -> str | None:
+        """The connection mark the view ``schema.view`` carries; None when there is none."""
+        cur.execute(
+            "SELECT obj_description(to_regclass(%s), 'pg_class')", (pg_ident(schema, view),)
+        )
+        row = cur.fetchone()
+        return None if row is None else row[0]
 
     @staticmethod
     def _drop_view(cur: Any, schema: str, view: str) -> None:
@@ -1206,15 +1224,27 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         # schema under its own name, so nothing Provisa writes ever stands here — and the live
         # view is never created in a schema Provisa writes. Anything other than a view at this
         # name is not ours to replace.
+        from provisa.federation.replica_guard import refuse_live_in_write_surface
+
+        refuse_live_in_write_surface(folded_schema, source.table_name)
+        create_schema_on_cursor(cur, folded_schema)
+        # REQ-1914: the view is every process's. Whether this one's connection is the source's
+        # still is asked in the view's own turn, which the statement replacing it is made in, and
+        # a release of another process takes the same turn.
+        with _advisory_lock(cur, _view_turn(folded_schema, source.table_name)):
+            refuse_moved_on(source.id)
+            self._replace_live_view(cur, source, remote, folded_schema)
+
+    def _replace_live_view(
+        self, cur: Any, source: Any, remote: exp.Expr, folded_schema: str
+    ) -> None:
+        """:meth:`_create_live_view` once in the view's turn."""
         from provisa.federation.replica_guard import (
             ReplicaTargetError,
             pg_kind_name,
             pg_relation_kind,
-            refuse_live_in_write_surface,
         )
 
-        refuse_live_in_write_surface(folded_schema, source.table_name)
-        create_schema_on_cursor(cur, folded_schema)
         found = pg_relation_kind(cur, folded_schema, source.table_name)
         if found is not None and found[1] != "v":
             raise ReplicaTargetError(
@@ -1239,9 +1269,9 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             self._drop_view(cur, folded_schema, source.table_name)
             cur.execute(create)
         cur.execute(comment_on_view_ddl(folded_schema, source.table_name, mark))
-        self._views.setdefault((source.id, source.catalog), set()).add(
+        self._views.setdefault((source.id, source.catalog), {})[
             (folded_schema, source.table_name)
-        )
+        ] = mark
 
     def _live_view_name(self, source: Any) -> str:
         """The live view's quoted ``"schema"."table"``, as the engine route's SQL names it."""
