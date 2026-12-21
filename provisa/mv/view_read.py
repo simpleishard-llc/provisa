@@ -415,12 +415,14 @@ def view_names(
     catalog the name is that table, though its ``schema.name`` is a view's -- governance reads a
     catalog-qualified reference by that name first (``naming.table_id_of``). Read from the reader's
     ``table_map`` -- the names governance itself reads the reference by -- so a name is the view's
-    exactly when governance would read it as the view's table. A view's key that names another
-    table (its served name, which wins, REQ-1366) maps to None: under it that table is read, not
-    the view."""
+    exactly when governance would read it as the view's table. A view's key, or its table name
+    bare, that names another table (its served name, which wins, REQ-1366) maps to None: under it
+    that table is read, not the view; and a view's bare served name maps to it."""
     from provisa.compiler.stage2 import view_table_ids  # noqa: PLC0415
+    from provisa.compiler.view_expand import view_table  # noqa: PLC0415
 
     ids = {own: view for view, own in view_table_ids(table_map, view_sql_map).items()}
+    bare = {view_table(view) for view in view_sql_map}
     names: dict[str, str | None] = {}
     for name, table_id in table_map.items():
         if name in view_sql_map:
@@ -428,7 +430,9 @@ def view_names(
                 names[name] = ids.get(table_id)
             continue
         dots = name.count(".")
-        if dots == 1 and table_id in ids:
+        if dots == 0 and (table_id in ids or name in bare):
+            names[name] = ids.get(table_id)
+        elif dots == 1 and table_id in ids:
             names[name] = ids[table_id]
         elif dots == 2:
             names[name] = ids.get(table_id)

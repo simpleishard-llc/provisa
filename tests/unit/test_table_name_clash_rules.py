@@ -260,3 +260,13 @@ async def test_the_served_tables_stored_name_reads_it_under_its_rules(model, rol
 async def test_a_view_over_it_reads_it_under_its_rules(model, role) -> None:
     got = await _sql(model, role, "SELECT id, customer_name FROM sales.top")
     assert got == CLASHED[role]
+
+
+@readers
+@pytest.mark.parametrize(
+    ("relation", "expected"), [("customer", SERVED), ("hr_customer", CLASHED)], ids=["hr", "clash"]
+)
+async def test_a_bare_name_reads_one_registration(model, role, relation, expected) -> None:
+    """``customer`` is the hr table's bare served name, and the other table's stored one."""
+    got = await _sql(model, role, f"SELECT id, customer_name FROM {relation}")
+    assert got == expected[role]
