@@ -815,6 +815,9 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
         self._first: PgRows | list[tuple] | None = None
         # The rows of a batch past the size the last ``fetch`` asked for.
         self._over: list[tuple] = []
+        # How a read ended that leaves the connection to be closed, not lent again
+        # (``request_deadline.spoiled``): a cancel was sent for its statement.
+        self._spoiled: BaseException | None = None
         self.column_names = []
         self.column_types = None
 
@@ -880,8 +883,13 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
     def _next(self) -> PGresult:
         """The statement's next rows, cancelled at the request's deadline (REQ-1905)."""
         assert self._reading is not None and self._stop is not None
-        with request_deadline.cancel_on_deadline(self._stop.cancel):
-            return self._reading.next()
+        try:
+            with request_deadline.cancel_on_deadline(self._stop.cancel):
+                return self._reading.next()
+        except BaseException as exc:
+            if request_deadline.spoiled(exc):
+                self._spoiled = exc
+            raise
 
     def _finish(self) -> None:
         """The end of a statement whose last rows have been read."""
@@ -903,7 +911,7 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
         held, self._held = self._held, None
         self._reading = None
         if held is not None:
-            self._driver._release(held, None)
+            self._driver._release(held, self._spoiled)
 
     def _batch(self, held: _Held, res: PGresult) -> PgRows | list[tuple]:
         """The batch ``res`` holds: libpq's result when the encoders read it whole (REQ-2194),
@@ -976,7 +984,7 @@ class _PgDirectStream(DirectResultStream):  # REQ-1190
                 # A failed end leaves the transaction open or the connection broken: the pool
                 # rolls it back or discards it; the error still propagates.
                 self._reading = None
-                self._driver._release(held, None)
+                self._driver._release(held, self._spoiled)
 
 
 def _builtin_type_names() -> dict[int, str]:
@@ -1177,15 +1185,14 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
 
     def _release(self, held: _Held, failure: BaseException | None) -> None:
         """Give a connection back. A release section (REQ-1905): the request's deadline does not
-        interrupt it. One whose statement was cut short, or lost its server, is closed and the pool
-        opens another; one still in a transaction is rolled back by the pool."""
+        interrupt it. One whose statement was cut short, or a cancel was sent for, or that lost its
+        server, is closed and the pool opens another; one still in a transaction is rolled back by
+        the pool."""
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
             conn, lender = held.conn, held.lender
-            if held.session.discarded or (
-                failure is not None and request_deadline.interrupted(failure)
-            ):
+            if held.session.discarded or request_deadline.spoiled(failure):
                 conn.close()
             idle = held.status() == TransactionStatus.IDLE
             if lender.give_back(held, held.session, idle, conn._expire_at - time.monotonic()):
