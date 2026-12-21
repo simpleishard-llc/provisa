@@ -540,6 +540,49 @@ async def test_a_search_of_deleted_sources_alone_finds_nothing(databases, app):
     assert databases.began == []
 
 
+async def test_sql_leaves_out_a_source_deleted_since_the_model_was_built(databases, state):
+    """search_as, the SQL form of the search, leaves a deleted source out as the stream does, the
+    model that still holds it not rebuilt yet."""
+    from provisa.pgwire.function_call import maybe_invoke_registered_function
+
+    databases.deleted = {"broken"}
+    sql = f"select * from provisa.search_text('{QUESTION}', 3, '', 'quick_notes,broken_notes')"
+    result = await maybe_invoke_registered_function(ClientStatement(sql), "analyst", state)
+    assert result is not None
+    rows = [dict(zip(result.column_names, r)) for r in result.rows]
+    assert [(r["table"], r["row_key"], r["not_searched"]) for r in rows] == [
+        ("quick_notes", "1", None),
+        ("quick_notes", "2", None),
+    ]
+    assert databases.began == ["quick"]
+
+
+async def test_the_mcp_tool_leaves_out_a_source_deleted_since_the_model_was_built(databases, state):
+    from provisa.api.mcp.chat import _dispatch_tool
+
+    databases.deleted = {"broken"}
+    found = await _dispatch_tool(
+        state,
+        "analyst",
+        "search_text",
+        {"question": QUESTION, "tables": ["quick_notes", "broken_notes"]},
+        scope=None,
+    )
+    assert [(h["table"], h["row_key"]) for h in found["hits"]] == [
+        ("quick_notes", "1"),
+        ("quick_notes", "2"),
+    ]
+    assert found["not_searched"] == []
+    assert databases.began == ["quick"]
+
+
+async def test_sql_over_deleted_sources_alone_finds_nothing(databases, state):
+    databases.deleted = set(databases.kinds)
+    found = await text_runtime.search_as(state, "analyst", QUESTION, k=3)
+    assert found == {"hits": [], "not_searched": []}
+    assert databases.began == []
+
+
 # -- a column whose embeddings table does not stand yet ---------------------------------------------
 
 
