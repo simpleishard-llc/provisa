@@ -377,10 +377,11 @@ async def _profiles(
 async def _withheld_definitions(
     request: Request, config: "ProvisaConfig", org_id: str | None
 ) -> frozenset[str]:
-    """The views (by table URI) whose definition the caller is not shown (REQ-2152, ruling Q7):
-    a definition names the columns of every table it reads, so it is shown only to a caller served
-    every column of each -- the rule the audited statement text follows. A definition whose tables
-    cannot be told is withheld."""
+    """The views (by table URI) whose definition the caller is not shown (REQ-2152, ruling Q7;
+    REQ-2426): a view's SQL by the one decision every surface asks
+    (:func:`provisa.api.view_definitions.model_judge`); a metric-composed view's
+    composition only to a caller served every column of each table its metrics read. A definition
+    whose tables cannot be told is withheld."""
     import types
 
     from provisa.api.admin.catalog_scope import catalog_scope
@@ -388,11 +389,12 @@ async def _withheld_definitions(
     from provisa.api.app import state
     from provisa.api.metadata_export.refs import table_uri
     from provisa.compiler.metric_expand import metric_reference_tables
-    from provisa.core.repositories.integrity import names_in_sql
+    from provisa.api.view_definitions import model_judge
 
     caller = catalog_scope(types.SimpleNamespace(context={"request": request}))
     if caller.whole:
         return frozenset()
+    judge = model_judge(state)
     ids: dict[str, list[int]] = {}
     for t in state.tables:
         ids.setdefault(t["table_name"], []).append(t["id"])
@@ -404,24 +406,21 @@ async def _withheld_definitions(
     async with state.model_db.acquire() as conn:
         for table in config.tables:
             if table.view_sql is not None:
-                try:
-                    names = names_in_sql(table.view_sql)[0]
-                except ValueError:
+                if judge.withheld(table.view_sql, lambda i: caller.served.get(i, set())):
                     withheld.add(table_uri(org_id, table))
-                    continue
-            elif table.view_metrics is not None:
-                # A metric the caller is not granted is one whose tables cannot be told.
-                if any(metric not in metrics for metric in table.view_metrics.metrics):
-                    withheld.add(table_uri(org_id, table))
-                    continue
-                names = {
-                    name
-                    for metric in table.view_metrics.metrics
-                    if metric in metrics
-                    for name in metric_reference_tables(metric, metrics[metric].expression)
-                }
-            else:
                 continue
+            if table.view_metrics is None:
+                continue
+            # A metric the caller is not granted is one whose tables cannot be told.
+            if any(metric not in metrics for metric in table.view_metrics.metrics):
+                withheld.add(table_uri(org_id, table))
+                continue
+            names = {
+                name
+                for metric in table.view_metrics.metrics
+                if metric in metrics
+                for name in metric_reference_tables(metric, metrics[metric].expression)
+            }
             bare = [name.split(".")[-1] for name in names]
             readable = all(name in ids for name in bare) and all(
                 [await serves_every_column(conn, caller, i) for name in bare for i in ids[name]]

@@ -627,6 +627,10 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     pagination: PagingType | None = None
     paging_ceiling_rows: int | None = None
     view_sql: str | None = None
+    # REQ-2426: why the view's SQL is not shown to the caller (it reads data outside their
+    # access), null when it is shown or the table is no view. A form leaves view_sql out of its
+    # save when it is set, so the stored definition is kept.
+    view_sql_withheld: str | None = None
     view_metrics: ViewMetricsType | None = None  # REQ-1318: metric-composed view spec
     # REQ-1443: the data-quality contract this table's rows are the scan results of, verbatim.
     dq_contract: str | None = None
