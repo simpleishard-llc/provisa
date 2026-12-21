@@ -505,11 +505,16 @@ export function ClassificationKindsTab({
           { label: t("classificationKinds.maskHeader"), value: maskLabel(k) },
           {
             label: t("classificationKinds.termLabel"),
-            // REQ-2277 rule 6: the kind names its term by name, which a term of each domain may
-            // take (glossary_repo._find_or_create_term), so it links to the Glossary narrowed by it.
+            // REQ-2147 (amended 2026-12-20): the kind's term exists from the moment the kind does,
+            // so the link opens it. REQ-2277 rule 6: where several domains each hold a term of the
+            // name, it opens the Glossary narrowed by the name.
             value: (
               <EntityPageLink
-                href={`/context/glossary?search=${encodeURIComponent(k.term)}`}
+                href={
+                  k.termIds.length === 1
+                    ? `/context/glossary?term=${k.termIds[0]}`
+                    : `/context/glossary?search=${encodeURIComponent(k.term)}`
+                }
                 testId={`classification-kind-read-term-${k.id}`}
               >
                 {k.term}

@@ -1486,25 +1486,33 @@ async def build_catalog_index(state: Any, provider: Any = None) -> int:
     """(Re)build the bound org's catalog search index over its full catalog.
 
     Cached on ``state.mcp_catalog_index``, which resolves to the org's runtime: orgs share a
-    process, never an index. Built on the org's first search after a reload; a cold build is
-    just the full case. ``provider`` is injectable for tests.
+    process, never an index. Kept on the governed model whose catalog it read
+    (``GovernedModel.mcp_catalog_index``), never on one put in force while it was built: a rebuilt
+    model's first search builds its own. A cold build is just the full case. ``provider`` is
+    injectable for tests.
     """
+    from provisa.api.governed_model import on_model_read_now
     from provisa.api.mcp.search import CatalogSearchIndex
 
-    model = await resolve_embedding_model(state)
-    catalog = await _catalog(state, None)
-    index = CatalogSearchIndex(model, provider)
-    await index.build(catalog, _domain_descriptions(state))
-    state.mcp_catalog_index = index
+    with on_model_read_now(state):
+        model = await resolve_embedding_model(state)
+        catalog = await _catalog(state, None)
+        index = CatalogSearchIndex(model, provider)
+        await index.build(catalog, _domain_descriptions(state))
+        state.mcp_catalog_index = index
     return len(catalog)
 
 
 async def _get_index(state: Any) -> Any:
-    """The bound org's catalog index, built lazily on first use."""
-    index = getattr(state, "mcp_catalog_index", None)
-    if index is None or not getattr(index, "built", False):
-        await build_catalog_index(state)
-        index = state.mcp_catalog_index
+    """The bound org's catalog index, built lazily on first use: of the model this search reads,
+    whatever is put in force while it is built (``build_catalog_index``)."""
+    from provisa.api.governed_model import on_model_read_now
+
+    with on_model_read_now(state):
+        index = getattr(state, "mcp_catalog_index", None)
+        if index is None or not getattr(index, "built", False):
+            await build_catalog_index(state)
+            index = state.mcp_catalog_index
     return index
 
 

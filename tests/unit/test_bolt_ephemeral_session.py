@@ -192,7 +192,7 @@ async def test_a_read_over_a_session_holding_ephemeral_objects_is_never_kept():
             for p in _patched(
                 overlay=patch("provisa.ephemeral.seam.label_map", return_value="overlaid"),
                 parse=patch("provisa.cypher.parser.parse_cypher", return_value="ast"),
-                translate=patch("provisa.gql.translator.cypher_to_sql", compiled_over),
+                translate=patch("provisa.gql.translator.translate_cypher", compiled_over),
             ):
                 stack.enter_context(p)
             with pytest.raises(Stop):
