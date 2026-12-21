@@ -63,7 +63,7 @@ from provisa.federation.attach_connection import (
 )
 from provisa.federation.clickhouse_answer_types import (
     asks_types,
-    describe_sql,
+    described,
     may_need,
     retypes,
     typed_stream,
@@ -1135,20 +1135,19 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
 
         schema, batches = self._backend.query_arrow_stream(*driven)
         table = pa.Table.from_batches(batches, schema=schema)
-        typed = typed_table(table, self._retypes(statement, driven, schema))
+        typed = typed_table(table, self._retypes(statement, schema))
         held = table_bytes_where_not_text(typed)
         return stream_rows_from_arrow(held.schema, iter(held.to_batches()), declared=typed.schema)
 
     def _retypes(
-        self, statement: BoundStatement, driven: tuple[str, dict | None], schema: pa.Schema
+        self, statement: BoundStatement, schema: pa.Schema
     ) -> dict[int, tuple[pa.DataType, Any]]:
-        """The columns of the answer of ``statement`` (run as ``driven``, ``schema`` its Arrow)
+        """The columns of the answer of ``statement`` (``schema`` its Arrow)
         that are of a type ClickHouse's Arrow has no form of, read of the statement's own types
         (clickhouse_answer_types)."""
         if not (asks_types(statement) and may_need(schema)):
             return {}
-        sql, params = driven
-        rows, _ = self._backend.query(describe_sql(sql), params)
+        rows, _ = self._backend.query(*self._driven(described(statement)))
         return retypes(schema, [str(row[1]) for row in rows])
 
     async def run(self, statement: BoundStatement) -> QueryResult:
@@ -1170,7 +1169,7 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         with write_held(self._attach_gate, kept_write()):
             driven = self._driven(statement)
             table = self._backend.query_arrow(*driven)
-            return typed_table(table, self._retypes(statement, driven, table.schema))
+            return typed_table(table, self._retypes(statement, table.schema))
 
     def run_arrow_stream(
         self, statement: BoundStatement
@@ -1182,10 +1181,10 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         driven = self._driven(statement)
         if ask is None:
             schema, batches = self._backend.query_arrow_stream(*driven)
-            return typed_stream(schema, batches, self._retypes(statement, driven, schema))
+            return typed_stream(schema, batches, self._retypes(statement, schema))
         with write_held(self._attach_gate, ask):
             table = self._backend.query_arrow(*driven)
-            table = typed_table(table, self._retypes(statement, driven, table.schema))
+            table = typed_table(table, self._retypes(statement, table.schema))
         return table.schema, iter(table.to_batches())
 
     @property

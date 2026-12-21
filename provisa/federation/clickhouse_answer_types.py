@@ -67,9 +67,10 @@ def asks_types(statement: BoundStatement) -> bool:
     return isinstance(statement.lowered, exp.Query)
 
 
-def describe_sql(sql: str) -> str:
-    """The statement that reads the types of the answer of ``sql``, a query of ClickHouse's."""
-    return f"DESCRIBE ({sql})"
+def described(statement: BoundStatement) -> BoundStatement:
+    """The statement that reads the types of the answer of ``statement``, a query: ``DESCRIBE``
+    around its tree, its values bound as before."""
+    return statement.wrapped(lambda tree: exp.Describe(this=exp.Subquery(this=tree)))
 
 
 def _held(name: str) -> str:
