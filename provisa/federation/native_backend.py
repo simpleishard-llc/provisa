@@ -906,9 +906,9 @@ class NativeEngineBackend(EngineBackend):
             # though the table is queryable from its replica (REQ-947/951). Decide from the
             # connector's declared reach, not by catching the failure.
             # A registered source always carries its type; one without fails here, by name.
-            # REQ-1914: a table refused at an earlier walk because its source had moved past the
-            # rows held is not left refused when the engine is never to attach it: its reads go
-            # to its replica or the API cache, as every such table's do.
+            # Not attached by design, so nothing an earlier walk recorded against it holds: a walk
+            # that found the source moved past its rows (refuse_moved_on, above) recorded the
+            # table as failing, and that record refused every read of it until the process ended.
             try:
                 # REQ-1867: the source's own reach (a hinted scan), not only its type's
                 connector = self.engine.connector_for_source(src)
