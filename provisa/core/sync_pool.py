@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import threading
 import time
 import weakref
@@ -235,6 +236,29 @@ def line_waited(*, left_s: float, whole_s: float) -> Iterator[None]:
         _line_wait.reset(token)
 
 
+def waits(wait_s: float) -> tuple[float, float]:
+    """How long a borrower of a pool whose wait is ``wait_s`` waits for a connection, and the wait
+    it is told of when none is returned: no longer than the request's deadline, nor than what is
+    left of a wait that began in its source's line (``line_waited``, REQ-2404)."""
+    budget = request_deadline.remaining()
+    if budget is not None:
+        wait_s = min(wait_s, budget)
+    named_s = wait_s
+    line = _line_wait.get()
+    if line is not None:
+        wait_s = min(wait_s, line.left_s)
+        named_s = line.whole_s
+    return wait_s, named_s
+
+
+def no_connection(name: str, wait_s: float, maxsize: int) -> PoolTimeout:
+    """What a borrower of pool ``name`` of ``maxsize`` connections that waited ``wait_s`` for one
+    is told when none was returned."""
+    return PoolTimeout(
+        f"{name}: no connection returned within {wait_s:.1f}s (all {maxsize} checked out)"
+    )
+
+
 # Every pool still referenced, for ``/debug/leak-probe`` (REQ-2149): a soak reads each one's
 # connections over hours.
 _live: weakref.WeakSet[BlockingPool] = weakref.WeakSet()
@@ -298,15 +322,7 @@ class BlockingPool(Generic[C]):
         return conn
 
     def getconn(self) -> C:
-        wait_s = self._wait_s
-        budget = request_deadline.remaining()
-        if budget is not None:
-            wait_s = min(wait_s, budget)
-        named_s = wait_s
-        line = _line_wait.get()
-        if line is not None:
-            wait_s = min(wait_s, line.left_s)
-            named_s = line.whole_s
+        wait_s, named_s = waits(self._wait_s)
         deadline = time.monotonic() + wait_s
         with self._cond:
             while True:
@@ -334,10 +350,7 @@ class BlockingPool(Generic[C]):
 
     def timed_out(self, wait_s: float) -> PoolTimeout:
         """What a borrower that waited ``wait_s`` for a connection is told when none was returned."""
-        return PoolTimeout(
-            f"{self._name}: no connection returned within {wait_s:.1f}s "
-            f"(all {self._maxsize} checked out)"
-        )
+        return no_connection(self._name, wait_s, self._maxsize)
 
     def putconn(self, conn: C) -> None:
         with self._cond:
@@ -366,7 +379,9 @@ class BlockingPool(Generic[C]):
         interrupt (REQ-1905, ``request_deadline.shielded``): a raise landing after the connection
         left the pool and before this block owned its return would lose the slot for good. So a
         timed-out request never leaves a slot of this pool taken. A connection whose statement
-        the deadline's raise cut short is discarded — its protocol state is unknown."""
+        the deadline's raise cut short is discarded — its protocol state is unknown — and so is
+        one a cancel was sent for, which could stop the next borrower's statement
+        (``request_deadline.spoiled``)."""
         shield = request_deadline.shielded()
         conn: C | None = None
         failure: BaseException | None = None
@@ -384,7 +399,7 @@ class BlockingPool(Generic[C]):
                 if conn is None:
                     pass  # nothing was taken
                 elif failure is not None and (
-                    request_deadline.interrupted(failure) or is_broken(failure)
+                    request_deadline.spoiled(failure) or is_broken(failure)
                 ):
                     self.discard(conn)
                 else:
@@ -419,3 +434,31 @@ class BlockingPool(Generic[C]):
             self._cond.notify_all()
         for conn in idle:
             self._close(conn)
+
+
+_sqlalchemy_watched = threading.Lock()
+_sqlalchemy_watching = False
+
+
+def _close_spoiled(dbapi_connection: object, connection_record: Any) -> None:  # noqa: ANN401
+    """SQLAlchemy's ``checkin``: a connection given back as its work fails with an error that
+    leaves it spoiled (``request_deadline.spoiled``: cut by the deadline's raise, or a cancel was
+    sent for its statement) is closed, and its pool opens another for the next borrower."""
+    if dbapi_connection is not None and request_deadline.spoiled(sys.exception()):
+        connection_record.invalidate()
+
+
+def watch_sqlalchemy_pools() -> None:
+    """Every SQLAlchemy pool takes a connection back as :class:`BlockingPool` does: one whose
+    work ended spoiled is closed rather than lent again (:func:`_close_spoiled`). A SQLAlchemy
+    connection is given back as the block that holds it unwinds, so the error it ends with is the
+    one being handled then. Registered once, on every pool of the process."""
+    global _sqlalchemy_watching
+    with _sqlalchemy_watched:
+        if _sqlalchemy_watching:
+            return
+        from sqlalchemy import event
+        from sqlalchemy.pool import Pool
+
+        event.listen(Pool, "checkin", _close_spoiled)
+        _sqlalchemy_watching = True

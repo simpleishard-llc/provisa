@@ -1,6 +1,5 @@
 {
   "entitiesPage": {
-    "title": "Entities",
     "filterPlaceholder": "Filter entities",
     "loading": "Loading entities...",
     "intro": "An entity says which records across sources are the same thing. Its sources are its term's groundings, each with a role; Provisa builds its hub and links.",

@@ -48,6 +48,9 @@ type Option = { value: string; label: string };
 
 /** One section of the term's page: the application's collapsible, its open or closed state
  * remembered per section as a product's detail cards remember theirs (DetailCard). */
+/** The system tag natural_language, bare or narrowed (natural_language:<name>,...). */
+const NATURAL_LANGUAGE = "natural_language";
+
 function TermSection({
   section,
   title,
@@ -115,6 +118,11 @@ export function TermReadView({
   onEdgesChanged: () => void;
 }) {
   const { t } = useTranslation();
+  // REQ-2145 (amended 2026-12-21): natural_language on the term reaches its text columns only; the
+  // others are listed as linked but not text.
+  const flowsToText = term.tags.some(
+    (tag) => tag.tag_id === NATURAL_LANGUAGE || tag.tag_id.startsWith(`${NATURAL_LANGUAGE}:`),
+  );
   // REQ-2281 rule 2: a steward act on an edge's status, then the term is read again.
   const moved =
     (move: (from: number, to: number, rel: GlossaryRelType) => Promise<void>) =>
@@ -331,9 +339,21 @@ export function TermReadView({
                 {/* REQ-2384: each names its own page -- the column its table's Columns tab
                     marked at it -- as plain text to a viewer who cannot open that page. */}
                 <Table.Td>
-                  <EntityLink kind="column" id={ref.column_name} table={ref.table_id}>
-                    {ref.column_name}
-                  </EntityLink>
+                  <Group gap="xs" wrap="nowrap">
+                    <EntityLink kind="column" id={ref.column_name} table={ref.table_id}>
+                      {ref.column_name}
+                    </EntityLink>
+                    {flowsToText && !ref.text && (
+                      <Badge
+                        size="xs"
+                        variant="light"
+                        color="gray"
+                        data-testid={`glossary-ref-not-text-${ref.table_id}-${ref.column_name}`}
+                      >
+                        {t("glossaryTab.refNotText")}
+                      </Badge>
+                    )}
+                  </Group>
                 </Table.Td>
                 <Table.Td>
                   <EntityLink kind="table" id={ref.table_id}>

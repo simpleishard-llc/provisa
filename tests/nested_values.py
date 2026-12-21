@@ -259,12 +259,13 @@ def _same_number(a: Any, b: Any, *, real: bool) -> bool:  # noqa: ANN401 -- a JS
 def nested_values(
     column: str,
     run: Callable[[Any, str], Any],
-    place: str = "to-many",
+    place: str | None = "to-many",
     exact_decimals: bool = False,
     written_by: str = "postgres",
 ) -> dict:
-    """Each row's nested value of ``column``, by its id."""
-    query, rows_of = PLACES[place]
+    """Each row's nested value of ``column``, by its id; its value at the top level where
+    ``place`` is None."""
+    query, rows_of = (TOP, lambda a: a) if place is None else PLACES[place]
     root, sql = statement(model([column], exact_decimals), query.format(fields=f"id {column}"))
     return {r["id"]: r[column] for r in rows_of(answer(root, run(root, sql), written_by))}
 

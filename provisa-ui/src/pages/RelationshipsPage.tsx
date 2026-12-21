@@ -8,12 +8,11 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { PageTitle } from "../components/PageTitle";
 import { listableRelationships, relName, relationshipNarrowings } from "./relationshipNarrowings";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Code2, Link2 } from "lucide-react";
+import { ArrowLeft, Code2 } from "lucide-react";
 import { ActionIcon, Alert, Button, Table, Text } from "@mantine/core";
 import { ModalLayout } from "../components/modal/ModalLayout";
 import type { ColumnTagChange, TagLossResolution } from "../api/glossary";
@@ -767,7 +766,6 @@ export function RelationshipsPage() {
   return (
     <div className="page page-sticky-head">
       <div className="page-header">
-        <PageTitle icon={Link2}>{t("relationshipsPage.title")}</PageTitle>
         <FilterInput
           value={relSearch}
           onChange={updateSearch}

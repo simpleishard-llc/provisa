@@ -17,8 +17,9 @@ server that served it. Nothing of the product's is replaced but these names, eac
 that counts and calls what it was:
 
 * ``endpoint._handle_query``: the requests Python answered, and which of them compiled;
-* ``endpoint.compile_query``: a compile, with the document it was of and whether this process had
-  compiled that document before (then it is its values that were new);
+* ``endpoint.compile_query``: a compile, with the document it was of and what of it this process
+  had not compiled before (``Seen``): the document, the values written in its text, or only its
+  variables' values;
 * ``sql_gen.compile_query``: the compiles made to find out what a read being kept may bind;
 * the messages of ``provisa.api.http_graphql``'s log that say why a read is not kept.
 """
@@ -69,7 +70,7 @@ class _Counters:
         self._counts: Counter[str] = Counter()
         self._compiled_for: Counter[str] = Counter()
         self._not_kept: Counter[str] = Counter()
-        self._seen: set[int] = set()
+        self._seen = Seen()
         self._served = http_graphql.served
         compiled: ContextVar[list[bool] | None] = ContextVar("bench_compiled", default=None)
         handle, compile_query, keep_compile = (
@@ -122,9 +123,7 @@ class _Counters:
 
         text = print_ast(document)
         with self._lock:
-            known = hash(text) in self._seen
-            self._seen.add(hash(text))
-            why = "new values of a known document" if known else "a document not seen before"
+            why = self._seen.why(document)
             self._compiled_for[f"{why}: {' '.join(text.split())[:400]}"] += 1
 
     def read(self) -> dict:
@@ -135,6 +134,51 @@ class _Counters:
                 "compiled_for": dict(self._compiled_for),
                 "not_kept": dict(self._not_kept),
             }
+
+
+NEW_DOCUMENT = "a document not seen before"
+NEW_VALUES = "new values of a known document"
+NEW_WRITTEN = "new values written in the text of a known document"
+
+
+class Seen:
+    """The documents a process has compiled, as written and with the values written in them
+    blanked: an Int, Float or String (REQ-1877, the values the compiled adapter reads out of a
+    text, rust/ops/http_graphql/src/written.rs). Not thread-safe; the caller holds its lock."""
+
+    def __init__(self) -> None:
+        self._texts: set[int] = set()
+        self._shapes: set[int] = set()
+
+    def why(self, document) -> str:
+        """What of ``document`` was new, and remembers it."""
+        from graphql import print_ast
+
+        text, shape = hash(print_ast(document)), hash(print_ast(_blanked(document)))
+        known_text, known_shape = text in self._texts, shape in self._shapes
+        self._texts.add(text)
+        self._shapes.add(shape)
+        if known_text:
+            return NEW_VALUES
+        return NEW_WRITTEN if known_shape else NEW_DOCUMENT
+
+
+def _blanked(document):
+    """``document`` with every Int, Float and String written in it one value of its kind."""
+    from graphql import Visitor, visit
+    from graphql.language import ast
+
+    class Blank(Visitor):
+        def enter_int_value(self, node, *_):
+            return ast.IntValueNode(value="0")
+
+        def enter_float_value(self, node, *_):
+            return ast.IntValueNode(value="0")
+
+        def enter_string_value(self, node, *_):
+            return node if node.block else ast.StringValueNode(value="")
+
+    return visit(document, Blank())
 
 
 if DIRECTORY:

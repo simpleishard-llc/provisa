@@ -22,6 +22,8 @@ import { Pencil, Trash2 } from "lucide-react";
 import { deletePin, fetchPins, renamePin, type Pin, type PinKind } from "../api/pins";
 import { ModalLayout } from "./modal/ModalLayout";
 import { FormField, FormFooter, FormLayout } from "./form/FormLayout";
+import { useRequiredFields } from "./form/useRequiredFields";
+import { EmptyState } from "./list/EmptyState";
 import { detailHref } from "./list/useDetailParam";
 import { Tip } from "./Tip";
 
@@ -49,7 +51,10 @@ function RenameDialog({
 }) {
   const { t } = useTranslation();
   const [label, setLabel] = useState(pin.label);
+  // REQ-1968: an empty label never disables Save; Save marks the field and refuses.
+  const required = useRequiredFields({ label: label.trim() });
   const save = async () => {
+    if (!required.validate()) return;
     try {
       onRenamed(await renamePin(pin.id, label.trim()));
     } catch (e) {
@@ -61,6 +66,7 @@ function RenameDialog({
       <FormLayout>
         <FormField size="medium">
           <TextInput
+            {...required.field("label")}
             label={t("pins.label")}
             value={label}
             onChange={(e) => setLabel(e.currentTarget.value)}
@@ -71,7 +77,7 @@ function RenameDialog({
         <FormFooter
           onSave={save}
           onCancel={onClose}
-          saveProps={{ "data-testid": "pin-rename-save", disabled: label.trim() === "" }}
+          saveProps={{ "data-testid": "pin-rename-save" }}
         />
       </FormLayout>
     </ModalLayout>
@@ -137,9 +143,13 @@ export function MyPinsModal({ onClose }: { onClose: () => void }) {
             </Text>
           )}
           {pins !== null && pins.length === 0 && (
-            <Text size="sm" c="dimmed" data-testid="my-pins-empty">
-              {t("pins.empty")}
-            </Text>
+            // REQ-2277 rule 16: queries are pinned in SQL Explorer, the one surface listed in
+            // QUERY_SURFACES, so the empty state's button opens it.
+            <EmptyState
+              testId="my-pins-empty"
+              message={t("pins.empty")}
+              action={{ label: t("sqlPage.title"), onClick: () => navigate("/sql") }}
+            />
           )}
           {groups.map((group) => (
             <Stack gap={4} key={group.kind} data-testid={`my-pins-group-${group.kind}`}>

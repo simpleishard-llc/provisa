@@ -21,18 +21,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
-import {
-  Alert,
-  Badge,
-  Group,
-  Loader,
-  Stack,
-  Table,
-  Text,
-  TextInput,
-  Title,
-} from "@mantine/core";
-import { RefreshCw, TriangleAlert } from "lucide-react";
+import { Alert, Badge, Group, Loader, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { TriangleAlert } from "lucide-react";
 import {
   blankEntry,
   checkEntry,
@@ -59,7 +49,6 @@ import { useRememberedDetail } from "../../list/useDetailParam";
 import { detailListOf, filterNarrowing, searchNarrowing, shownBy } from "../../list/leftOut";
 import { useUrlFilter } from "../../list/useUrlFilter";
 import { CollapsibleItem, Collapsibles } from "../../collapsible/Collapsible";
-import { PageTitle } from "../../PageTitle";
 import { FilterInput } from "../FilterInput";
 import { EntryPanel } from "./EntryPanel";
 import { SyncProductFilter } from "./SyncProductFilter";
@@ -158,7 +147,6 @@ export function SyncingTab() {
 
   const header = (
     <div className="page-header">
-      <PageTitle icon={RefreshCw}>{t("syncingTab.title")}</PageTitle>
       <FilterInput
         value={search}
         onChange={setSearch}
