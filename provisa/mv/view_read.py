@@ -967,12 +967,28 @@ def read_views_at(tree: "exp.Expr", state: Any, travel: Any) -> "exp.Expr":  # R
 
 def _stored_views(state: Any) -> dict[str, str]:
     """The stored views -- applying a column transform (REQ-2131) or calling a code command
-    (REQ-2249) -- each with its definition."""
+    (REQ-2249), or keeping its history (REQ-1163; REQ-2131, amended 2026-12-13) -- each with its
+    definition."""
     # REQ-2282: an owned view's rows are read as they are stored, under its own rules alone.
-    stored = _stored_reads(state) - _owned_reads(state)
+    stored = (_stored_reads(state) | set(_bitemporal_reads(state))) - _owned_reads(state)
     if not stored:
         return {}
     return _built_definitions(state.view_sql_map, state).of(stored)
+
+
+def _narrows_history(
+    view: str,
+    definitions: Mapping[str, str],
+    gov: "GovernanceContext",
+    commands: Mapping[str, dict],
+) -> bool:
+    """REQ-2131 (amended 2026-12-13): whether a rule on any input of bitemporal ``view``, at any
+    depth, narrows the reader. Its history was written before any reader's rules on its inputs
+    applied; a reader nothing narrows reads it as it is kept."""
+    from provisa.mv.transform_view_rules import tables_read  # noqa: PLC0415
+
+    inputs = tables_read(definitions[view], gov.table_map, definitions, commands)
+    return any(narrowed(table_id, gov) for table_id in inputs)
 
 
 async def read_stored_view_tree(
@@ -988,7 +1004,13 @@ async def read_stored_view_tree(
     view's own columns only: the input columns its build keeps are offered to none, and a
     statement naming one is refused. Applied to the governed
     statement, as a row rule is: Provisa's own read of the kept columns, which no reader is
-    offered. Whether a reference was read so (the tree changed)."""
+    offered. Whether a reference was read so (the tree changed).
+
+    REQ-2131 (amended 2026-12-13): a bitemporal view is read so too, current or as of a time
+    (optimization answers the reference from its log at that time): its history was written
+    before any reader's rules on its inputs applied. A row rule is read over the output column
+    that holds its input column, and refused by name where none does (``reader_rows``'s
+    ``history``); a reader nothing narrows reads the history as before."""
     views = _stored_views(state)
     if not views:
         return False
@@ -1005,6 +1027,7 @@ async def read_stored_view_tree(
 
     commands = view_commands(state)
     definitions = _definitions(state.view_sql_map, state)
+    histories = _bitemporal_reads(state)
     for column in tree.find_all(exp.Column):
         if column.name.startswith(RULE_INPUT_PREFIX):
             # The input columns a build keeps for row rules are no column of any view.
@@ -1020,8 +1043,16 @@ async def read_stored_view_tree(
             # Governance admitted the reference, so the reader's table map holds the view.
             raise RuntimeError(f"view {view!r} is read but registered for no table")
         definition = views[view]
+        history = view in histories
+        # A view keeping its history that names a region stays under REQ-1921: its region's copy
+        # is read under its own rules.
+        if history and (
+            _home_copy(view, state) is not None
+            or not _narrows_history(view, definitions, gov, commands)
+        ):
+            continue
         held = None
-        if filters_rows(definition, gov):
+        if not history and filters_rows(definition, gov):
             # A stored view is registered with its build (app_rebuild: landed, declared or not).
             mv = build_of(view, state)
             if mv is None:
@@ -1037,6 +1068,7 @@ async def read_stored_view_tree(
             definitions,
             commands,
             held,
+            history=history,
         )
         alias = node.alias_or_name
         node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))

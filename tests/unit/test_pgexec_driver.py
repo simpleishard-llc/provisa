@@ -156,13 +156,17 @@ def test_copy_is_refused_and_its_connection_is_not_lent_again(source):
     assert _ask(source, "SELECT 1").rows == [(1,)]
 
 
-def test_the_deadline_cancels_the_statement_and_keeps_its_connection(source):
+def test_the_deadline_cancels_the_statement_and_closes_its_connection(source):
+    # A cancel names the connection, not the statement: one sent for it could stop the next
+    # borrower's statement, so the pool closes that connection rather than lending it again
+    # (request_deadline.spoiled) and the next statement runs on a new one.
     before = _pid(source)
     started = time.monotonic()
     with request_deadline.within(0.3), pytest.raises(TimeoutError, match="0.3s budget"):
         _ask(source, "SELECT pg_sleep(30)")
     assert time.monotonic() - started < 2.0
-    assert _pid(source) == before
+    assert _pid(source) != before
+    assert _ask(source, "SELECT 1").rows == [(1,)]
 
 
 def test_a_client_that_leaves_ends_its_statement(source, embedded_postgres):
