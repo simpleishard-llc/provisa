@@ -20,6 +20,7 @@
 #   nested-smoke: the smoke of nested-index (every form up to 100 rows, with the child keys' indexes
 #   and without), and the restricted role's table, against every product named that plays it
 #   nested-index-more: the rounds of 2026-12-14 that did not fit its VM, on its bench
+#   nested-index-cpus: the third round of its table by CPUs alone
 set -uo pipefail
 source ~/step.sh
 SRC=~/src
@@ -117,6 +118,8 @@ smoke_scaling() {
 # database without the child keys' indexes is played with.
 LIMITED="--limit-s 30 --window-s 2.5 --warm-s 1.5 --mix-warm-s 5"
 NO_INDEX="--no-child-index --mix-window-s 35"
+# The windows of the rounds 2 and 3 of 2026-12-14, after LIMITED's, so they win
+ROUND="--window-s 1.5 --warm-s 1"
 
 indexed() {
   # indexed NAME ARGS: one step on the database with the indexes
@@ -211,7 +214,6 @@ for stage in $STAGES; do
     # The rounds of 2026-12-14 that did not fit its VM, played by its bench (366348cffa), which
     # takes no --product, with the windows its rounds 2 and 3 had.
     PRODUCTS=""
-    ROUND="--window-s 1.5 --warm-s 1"
     smoke_scaling
     # shellcheck disable=SC2086
     indexed scaling-2 --parts scaling $WIDE $ROUND
@@ -222,6 +224,13 @@ for stage in $STAGES; do
     # The VM ends at 230 minutes; a round without the indexes takes about 45.
     # shellcheck disable=SC2086
     if up_for 180; then no_index no-index-3 --parts lean --gate-draws 1 $ROUND; fi;;
+  nested-index-cpus)
+    # The third round of the table by CPUs of nested-index-more, whole, on a VM of its own: in the
+    # bench of 366348cffa a server's workers may fork before it joins its cgroup (96c44407b3), and
+    # the round stops.
+    PRODUCTS=""
+    # shellcheck disable=SC2086
+    indexed scaling-3 --parts scaling $WIDE $ROUND;;
   engines)
     step smoke-engines engine smoke-engines --scale 0.1 --rounds 1 --clients 1 2 --timeout-s 60
     # The VM ends at HOURS less 10 minutes (spot-bench.sh's guest shutdown): the timed rounds stop

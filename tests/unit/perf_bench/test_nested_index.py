@@ -434,9 +434,11 @@ def test_a_round_without_its_cores_stops_the_report(tmp_path: Path) -> None:
         nr.report({"indexed": [held], "no index": [other]})
 
 
-def _more_rounds(tmp_path: Path, *products: str) -> subprocess.CompletedProcess[str]:
+def _more_rounds(
+    tmp_path: Path, *products: str, stage: str = "nested-index-more"
+) -> subprocess.CompletedProcess[str]:
     env = os.environ | {"SPOT_BENCH": "true", "OUT": str(tmp_path / "out")}
-    asked = ["--ref", "366348cffa", "--stages", "nested-index-more"]
+    asked = ["--ref", "366348cffa", "--stages", stage]
     asked += [a for p in products for a in ("--product", p)]
     command = ["bash", str(BENCH / "timing.sh"), *asked]
     return subprocess.run(command, capture_output=True, text=True, env=env, check=False)
@@ -474,7 +476,25 @@ def test_the_more_rounds_of_2026_12_14_play_its_bench_with_its_windows(tmp_path:
     assert "--no-child-index --mix-window-s 35" in no_index
 
 
-def test_the_more_rounds_are_of_hasura_alone(tmp_path: Path) -> None:
-    assert _more_rounds(tmp_path).returncode == 2
-    refused = _more_rounds(tmp_path, "postgraphile")
+def test_the_third_round_of_the_table_by_cpus_is_a_stage_of_its_own(tmp_path: Path) -> None:
+    """``timing.sh --stages nested-index-cpus``: the third round of the table by CPUs, whole, on a
+    VM of its own, as nested-index-more plays it."""
+    home = tmp_path / "home"
+    home.mkdir()
+    assert _more_rounds(tmp_path, "hasura", stage="nested-index-cpus").returncode == 0
+    (home / "step.sh").write_text('step() { echo "$* |$PRODUCTS" >> ~/steps; }; finish() { :; }\n')
+    job = ["bash", str(tmp_path / "out" / "timing-job.sh")]
+    subprocess.run(job, check=True, env=os.environ | {"HOME": str(home), "REF": "abc"})
+    steps = [s.split(" |") for s in (home / "steps").read_text().splitlines()]
+    assert [s[0].split()[0] for s in steps] == ["setup", "scaling-3"]
+    step, products = steps[1]
+    assert products == ""
+    assert "--parts scaling --postgresql-cores 7 --product-cores 4 --harness-cores 4" in step
+    assert step.index("--window-s 2.5") < step.index("--window-s 1.5 --warm-s 1")
+
+
+@pytest.mark.parametrize("stage", ["nested-index-more", "nested-index-cpus"])
+def test_the_more_rounds_are_of_hasura_alone(tmp_path: Path, stage: str) -> None:
+    assert _more_rounds(tmp_path, stage=stage).returncode == 2
+    refused = _more_rounds(tmp_path, "postgraphile", stage=stage)
     assert refused.returncode == 2 and "of Hasura alone" in refused.stdout
