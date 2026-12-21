@@ -478,6 +478,28 @@ def is_integer_type(data_type: str | None) -> bool:
     return data_type is not None and data_type.strip().lower() in _INTEGER_TYPES
 
 
+#: REQ-2282 (amended 2026-12-21): the text types -- varchar, char, text, string and clob, as a
+#: registration or an engine spells them -- the only columns natural_language reaches from a term.
+TEXT_TYPES = frozenset(
+    {
+        "varchar", "character varying", "nvarchar", "char", "character", "nchar", "bpchar",
+        "text", "string", "clob",
+    }
+)  # fmt: skip
+
+
+def _text_base(data_type: str) -> str:
+    """``data_type`` without its length or precision, lower-cased: ``VARCHAR(255)`` is ``varchar``."""
+    return data_type.split("(", 1)[0].strip().lower()
+
+
+@functools.lru_cache(maxsize=1024)
+def is_text_type(data_type: str | None) -> bool:
+    """REQ-2282 (amended 2026-12-21): a column type whose values are text (:data:`TEXT_TYPES`).
+    A column with no recorded type is not known to hold text."""
+    return data_type is not None and _text_base(data_type) in TEXT_TYPES
+
+
 # REQ-2281 (amended 2026-12-05): value-kind types -- date, time, timestamp, interval, numeric,
 # decimal, float, double, real and money -- are never name or alias groundings.
 _VALUE_KIND_TYPES = frozenset(

@@ -26,6 +26,7 @@
     "created": "詞彙 {{name}} 已建立。",
     "refsTitle": "錨定的欄",
     "noRefs": "未錨定在任何欄上",
+    "refNotText": "已關聯，非文字",
     "colColumn": "欄位",
     "colTable": "資料表",
     "colSource": "來源",

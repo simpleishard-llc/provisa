@@ -26,6 +26,7 @@
     "created": "Term {{name}} created.",
     "refsTitle": "Grounded in columns",
     "noRefs": "Grounded in no column",
+    "refNotText": "Linked, not text",
     "colColumn": "Column",
     "colTable": "Table",
     "colSource": "Source",
