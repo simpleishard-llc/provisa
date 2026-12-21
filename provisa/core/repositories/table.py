@@ -171,7 +171,10 @@ def _kept_attributes(
 ) -> dict[str, Any]:
     """The hidden attributes of ``col`` before its size is declared: the ones this registration
     recorded from the source, else the ones already stored while the column's type is the one
-    they were recorded with, else none."""
+    they were recorded with, else none. A numeric given another size keeps a record of its
+    source's numeric: the declared size (``ir_types.declared_numeric_native``)."""
+    from provisa.core.ir_types import declared_numeric_native
+
     native = getattr(col, "native_type", None)
     if native:
         return {
@@ -185,6 +188,13 @@ def _kept_attributes(
             "array_depth": existing[1],
             "element_type": existing[2],
             "native_type": existing[3],
+            "native_platform": existing[4],
+        }
+    if existing is not None and (declared := declared_numeric_native(data_type, existing[3])):
+        return {
+            "array_depth": 0,
+            "element_type": None,
+            "native_type": declared,
             "native_platform": existing[4],
         }
     return {"array_depth": 0, "element_type": None, "native_type": None, "native_platform": None}
