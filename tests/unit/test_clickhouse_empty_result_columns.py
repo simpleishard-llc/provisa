@@ -12,8 +12,8 @@
 (clickhouse-connect returns QueryResult([]) for it). A SELECT with no rows is still a result with
 columns, and pgwire otherwise answered it as a command (the client's "didn't produce records").
 
-The DIRECT driver reads Arrow (REQ-2194), whose schema names the columns with no row; the engine
-runtime, which reads rows, names them from ClickHouse's own DESCRIBE of the query."""
+The DIRECT driver reads Arrow (REQ-2194), whose schema names the columns with no row; so does the
+engine runtime's rows read (``read_rows``)."""
 
 from __future__ import annotations
 
@@ -24,12 +24,6 @@ import pyarrow as pa
 
 from provisa.executor.drivers.clickhouse import ClickHouseDriver, _ArrowStreamCursor
 from tests.bound_statements import authored
-
-
-class _Result:
-    def __init__(self, rows, cols):
-        self.result_rows = rows
-        self.column_names = tuple(cols)
 
 
 class _ArrowStream:
@@ -68,10 +62,8 @@ class _Client:
         return pa.schema([(n, pa.string()) for n, _t in self.described])
 
     def query(self, sql, parameters=None, settings=None):
-        self.queries.append((sql, parameters))
-        if sql.startswith("DESCRIBE ("):
-            return _Result([(n, t, "", "", "", "", "") for n, t in self.described], [])
-        return _Result([], [])
+        # clickhouse-connect's row read takes any text holding "INSERT INTO" for an INSERT.
+        raise AssertionError(f"clickhouse-connect's row read asked: {sql}")
 
     def query_arrow(self, sql, parameters=None, settings=None, use_strings=None):
         self.queries.append((sql, parameters))
@@ -136,7 +128,8 @@ def test_the_engine_runtimes_query_with_no_block_names_the_statements_columns(mo
     )
     assert rows == []
     assert names == ["event_type"]
+    # Read as Arrow, whose schema names the columns: no DESCRIBE.
     assert client.queries[-1] == (
-        "DESCRIBE (SELECT event_type FROM t WHERE customer_id = {p1:Int64})",
+        "SELECT event_type FROM t WHERE customer_id = {p1:Int64}",
         {"p1": 44},
     )
