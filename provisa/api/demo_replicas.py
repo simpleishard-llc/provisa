@@ -121,6 +121,18 @@ def _views_schema(org_id: str) -> str:
     return org_schema(org_id, None, MVS_SUFFIX)
 
 
+def _template_data(template_org: str) -> list[str]:
+    """The tables of the template's replicas schema but those an entity build stages its work in
+    (demo_region_seed.entity_build_tables): the build's, not the template's data. A copy or an
+    export names these, so a stage table a build makes or drops meanwhile is never among them."""
+    from provisa.api.demo_region_seed import entity_build_tables
+    from provisa.federation.materialize_broker import get_broker
+
+    building = entity_build_tables(template_org)
+    held = get_broker(_store_path(template_org)).tables(_replicas_schema(template_org))
+    return sorted(name for name in held if name not in building)
+
+
 def bitemporal_view_tables(config: Any) -> list[str]:
     """The stored tables of a configuration's bitemporal materialized views (REQ-1162): each one's
     append log, by name."""
@@ -382,6 +394,7 @@ async def copy_to_sandbox(template_org: str, org_id: str) -> None:
         _replicas_schema(template_org),
         _store_path(org_id),
         _replicas_schema(org_id),
+        await asyncio.to_thread(_template_data, template_org),
     )
     async with _state_db(template_org).acquire() as conn:
         rows = await replica_state.completed_rows(conn)
@@ -409,14 +422,15 @@ async def copy_entities_to_sandbox(template_org: str, org_id: str) -> None:
     """The entity tables the template built (REQ-2281: hubs, values, links, edges and what they are
     resolved from), into a sandbox's own store: for a demo that reads nothing from a replica,
     whose other tables there are no copy a sandbox is given. They are the replicas schema's tables
-    of the derived source (entities.served), and no record is kept of them."""
+    of the derived source (entities.served) but an entity build's stage tables
+    (:func:`_template_data`), and no record is kept of them."""
     from provisa.core.models import DERIVED_SOURCE_ID
-    from provisa.federation.materialize_broker import copy_schema, get_broker
+    from provisa.federation.materialize_broker import copy_schema
 
     schema = _replicas_schema(template_org)
     store = _store_path(template_org)
-    held = await asyncio.to_thread(get_broker(store).row_counts, schema)
-    tables = sorted(name for name in held if name.startswith(f"{DERIVED_SOURCE_ID}__"))
+    held = await asyncio.to_thread(_template_data, template_org)
+    tables = [name for name in held if name.startswith(f"{DERIVED_SOURCE_ID}__")]
     if not tables:
         raise RuntimeError(f"{template_org} holds none of its demo's entities")
     await asyncio.to_thread(
@@ -813,6 +827,7 @@ async def export_seed(template_org: str, demo_directory: Path) -> None:
         _replicas_schema(template_org),
         str(store),
         _replicas_schema(template_org),
+        await asyncio.to_thread(_template_data, template_org),
     )
     async with _state_db(template_org).acquire() as conn:
         rows = await replica_state.completed_rows(conn)

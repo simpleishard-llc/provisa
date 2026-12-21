@@ -201,6 +201,7 @@ def test_the_commerce_arm_replaces_recreates_then_checks_the_running_container()
         "push_commerce_replace",
         "commerce_recreate",
         "verify_api",
+        "verify_engine",
         "stage_commerce_compose running",
         "preflight_commerce",
         "verify_commerce",

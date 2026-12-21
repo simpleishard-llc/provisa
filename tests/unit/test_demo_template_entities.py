@@ -95,11 +95,23 @@ def _store(org_id: str) -> Path:
     return Path(demo_replicas._store_path(org_id))
 
 
+def _seeded(monkeypatch, config) -> None:
+    """The template's seed is ``config``: a copy reads it for the entity build stage tables it
+    leaves out (demo_region_seed.entity_build_tables), and no demo is published here."""
+
+    def template_seed(org_id: str):
+        assert org_id == _TEMPLATE
+        return config
+
+    monkeypatch.setattr(demo_templates, "template_seed", template_seed)
+
+
 async def test_a_sandbox_of_a_demo_with_no_replica_is_given_its_templates_entities(
     monkeypatch, tmp_path
 ):
     """The realcustomers demo reads every source live, so its template's store was not copied."""
     monkeypatch.setenv("PROVISA_DATA_DIR", str(tmp_path))
+    _seeded(monkeypatch, _config("customer"))
     monkeypatch.setattr("provisa.api.demo_region_seed.regional", lambda: False)
     schema = demo_replicas._replicas_schema(_TEMPLATE)
     hub, other = "__derived____entities__customer", "ops__main__unrecorded"
@@ -135,6 +147,7 @@ async def test_a_demo_declaring_no_entity_carries_no_entity_build(monkeypatch):
 
 async def test_a_template_holding_none_of_its_entities_opens_no_sandbox(monkeypatch, tmp_path):
     monkeypatch.setenv("PROVISA_DATA_DIR", str(tmp_path))
+    _seeded(monkeypatch, _config("customer"))
     monkeypatch.setattr("provisa.api.demo_region_seed.regional", lambda: False)
     with duckdb.connect(str(_store(_TEMPLATE))):
         pass
