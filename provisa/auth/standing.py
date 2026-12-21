@@ -60,9 +60,6 @@ if TYPE_CHECKING:
     from provisa.auth.held_assignments import SignIn
     from provisa.auth.models import AuthIdentity
 
-#: The providers whose accounts are Provisa's own: a write here ends one.
-_OWN_ACCOUNTS = frozenset({"basic", "simple"})
-
 #: The providers whose accounts an outside directory holds and answers for again (REQ-812): a
 #: change there moves no stamp here, so it is asked again on a clock.
 _OUTSIDE_ACCOUNTS = frozenset({"ldap", "firebase"})
@@ -363,5 +360,13 @@ async def _identity_now(state: Any, identity: AuthIdentity) -> AuthIdentity:
     except ValueError as gone:
         # A provider raises ValueError for an account that no longer signs in, as sign-in does.
         raise SignInEnded from gone
-    # The account is read again, not the credential: that ends when it did.
-    return replace(now, credential_ends=identity.credential_ends)
+    # The account is read again, not the credential: what the credential decided (its kind, its
+    # end, the org and environment it names) stands as it was checked.
+    return replace(
+        now,
+        credential=identity.credential,
+        credential_id=identity.credential_id,
+        credential_ends=identity.credential_ends,
+        active_org_id=identity.active_org_id,
+        credential_env=identity.credential_env,
+    )

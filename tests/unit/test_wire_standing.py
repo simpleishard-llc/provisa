@@ -909,9 +909,14 @@ class _Directory(AuthProvider):
 
 
 @pytest.fixture(params=["ldap", "firebase"])
-def directory(request, plane, monkeypatch):
-    directory = _Directory(request.param, PersonalAccessTokenStore(plane.state.admin_db))
-    plane.state.auth_config["provider"] = request.param
+def provider(request) -> str:
+    return request.param
+
+
+@pytest.fixture
+def directory(provider, plane, monkeypatch):
+    directory = _Directory(provider, PersonalAccessTokenStore(plane.state.admin_db))
+    plane.state.auth_config["provider"] = provider
     monkeypatch.setattr("provisa.auth.wiring.build_auth_provider", lambda *_a, **_k: directory)
     return directory
 
@@ -963,6 +968,25 @@ def test_a_directory_that_cannot_be_asked_refuses_and_keeps_the_connection(
     assert connection.asks() == "refused"
     directory.down = False
     assert connection.asks() == "served"
+
+
+@pytest.mark.parametrize("provider", ["firebase"])
+def test_what_the_credential_said_outlasts_the_directorys_answer(
+    plane, connect, provider, directory, clock
+):
+    """Asking the directory again reads the account, not the credential: a token an issuer signed
+    is still one, and its access to the org can still be suspended."""
+    plane.grant("analyst")
+    connection = _signed_in_to(directory, connect)
+    clock[0] += 5
+    assert connection.asks() == "served"
+    assert directory.asked == 1
+    plane.write(
+        "UPDATE public.user_org_memberships SET token_access_suspended_at = now() "
+        f"WHERE user_id = '{WHO}'"
+    )
+    plane.watched()
+    assert connection.asks() == "ended"
 
 
 def test_a_token_of_an_outside_directorys_account_is_held_by_its_row(

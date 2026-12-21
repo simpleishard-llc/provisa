@@ -54,6 +54,11 @@ _CONNECT_TIMEOUT = 10
 _RECEIVE_TIMEOUT = 10
 
 
+class _Unreachable(DirectoryUnreachable, RuntimeError):  # REQ-812
+    """The directory could not be bound or secured, so it could not be asked: a RuntimeError, as
+    a deployment fault is at sign-in."""
+
+
 @dataclass(frozen=True)
 class LdapSettings:  # REQ-1265
     """The ``auth.ldap`` block.
@@ -155,14 +160,14 @@ class LdapAuthProvider(AuthProvider):  # REQ-1265
         if self._settings.start_tls:
             conn.open()
             if not conn.start_tls():
-                raise RuntimeError(f"LDAP StartTLS failed: {conn.result}")
+                raise _Unreachable(f"LDAP StartTLS failed: {conn.result}")
         conn.bind()
         return conn
 
     def _service_connection(self) -> Connection:
         conn = self._connect(self._settings.bind_dn, self._settings.bind_password)
         if not conn.bound:
-            raise RuntimeError(
+            raise _Unreachable(
                 f"LDAP service account {self._settings.bind_dn!r} could not bind: "
                 f"{conn.result.get('description')}"
             )

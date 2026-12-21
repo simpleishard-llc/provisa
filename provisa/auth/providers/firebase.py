@@ -22,10 +22,12 @@ firebase_admin = None
 credentials = None
 firebase_auth = None
 firebase_errors = None
+google_auth_errors = None
 try:
     import firebase_admin  # pyright: ignore[reportMissingImports]
     from firebase_admin import credentials, auth as firebase_auth  # pyright: ignore[reportMissingImports]
     from firebase_admin import exceptions as firebase_errors  # pyright: ignore[reportMissingImports]
+    from google.auth import exceptions as google_auth_errors  # pyright: ignore[reportMissingImports]
 
     _HAS_FIREBASE = True
 except ImportError:
@@ -95,8 +97,10 @@ class FirebaseAuthProvider(AuthProvider):  # REQ-120, REQ-121
             record = await asyncio.to_thread(firebase_auth.get_user, identity.user_id)  # type: ignore[union-attr]
         except firebase_auth.UserNotFoundError as e:  # type: ignore[union-attr]
             raise ValueError(str(e)) from e
-        except (firebase_errors.UnavailableError, firebase_errors.DeadlineExceededError) as e:  # type: ignore[union-attr]
-            raise DirectoryUnreachable(f"Firebase could not be reached: {e}") from e
+        except (firebase_errors.FirebaseError, google_auth_errors.GoogleAuthError) as e:  # type: ignore[union-attr]
+            # Any other answer than the account's is no answer about it: an outage, a quota, the
+            # service account's own credentials.
+            raise DirectoryUnreachable(f"Firebase could not be asked: {e}") from e
         if record.disabled:
             raise ValueError(f"Firebase user {identity.user_id!r} is disabled")
         # The Admin SDK answers None for a user with no custom claims set: then it has no roles,

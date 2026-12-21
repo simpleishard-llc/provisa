@@ -715,23 +715,82 @@ async def test_an_ldap_directory_that_cannot_be_reached_is_unreachable_not_a_ref
         await provider.reread(identity)
 
 
-async def test_a_firebase_project_that_cannot_be_reached_is_unreachable_not_a_refusal(monkeypatch):
+def _firebase_outages() -> dict:
+    """What the Admin SDK raises when it cannot answer for an account, by kind."""
+    firebase_errors = pytest.importorskip("firebase_admin.exceptions")
+    from google.auth import exceptions as google_auth
+
+    return {
+        "unavailable": firebase_errors.UnavailableError("the service is unavailable"),
+        "deadline": firebase_errors.DeadlineExceededError("the call timed out"),
+        "quota": firebase_errors.ResourceExhaustedError("quota exceeded"),
+        "internal": firebase_errors.InternalError("internal error"),
+        "transport": google_auth.TransportError("connection reset"),
+        "credentials": google_auth.RefreshError("the service account token could not refresh"),
+    }
+
+
+@pytest.mark.parametrize(
+    "outage", ["unavailable", "deadline", "quota", "internal", "transport", "credentials"]
+)
+async def test_a_firebase_project_that_cannot_be_reached_is_unreachable_not_a_refusal(
+    monkeypatch, outage
+):
     firebase_auth = pytest.importorskip("firebase_admin.auth")
-    from firebase_admin import exceptions as firebase_errors
 
     from provisa.auth.models import DirectoryUnreachable
     from provisa.auth.providers import firebase as fb_mod
     from provisa.auth.providers.firebase import FirebaseAuthProvider
 
+    raised = _firebase_outages()[outage]
+
     class _Auth:
         UserNotFoundError = firebase_auth.UserNotFoundError
 
         def get_user(self, _uid):
-            raise firebase_errors.UnavailableError("the service is unavailable")
+            raise raised
 
     provider = FirebaseAuthProvider.__new__(FirebaseAuthProvider)
     provider._entitlements_claim = None
     monkeypatch.setattr(fb_mod, "firebase_auth", _Auth())
     identity = AuthIdentity(user_id="ada", email=None, display_name=None, roles=[])
     with pytest.raises(DirectoryUnreachable):
+        await provider.reread(identity)
+
+
+async def test_a_firebase_account_that_is_gone_is_still_a_refusal(monkeypatch):
+    firebase_auth = pytest.importorskip("firebase_admin.auth")
+
+    from provisa.auth.providers import firebase as fb_mod
+    from provisa.auth.providers.firebase import FirebaseAuthProvider
+
+    class _Auth:
+        UserNotFoundError = firebase_auth.UserNotFoundError
+
+        def get_user(self, uid):
+            raise firebase_auth.UserNotFoundError(f"no user {uid}")
+
+    provider = FirebaseAuthProvider.__new__(FirebaseAuthProvider)
+    provider._entitlements_claim = None
+    monkeypatch.setattr(fb_mod, "firebase_auth", _Auth())
+    identity = AuthIdentity(user_id="ada", email=None, display_name=None, roles=[])
+    with pytest.raises(ValueError):
+        await provider.reread(identity)
+
+
+async def test_an_ldap_service_account_that_cannot_bind_is_unreachable_not_a_refusal():
+    from types import SimpleNamespace
+
+    from provisa.auth.models import DirectoryUnreachable
+    from provisa.auth.providers.ldap import LdapAuthProvider
+
+    provider = object.__new__(LdapAuthProvider)
+    provider._settings = SimpleNamespace(bind_dn="cn=svc,dc=test", bind_password="x")
+    provider._connect = lambda _dn, _password: SimpleNamespace(  # type: ignore[method-assign]
+        bound=False, result={"description": "invalidCredentials"}
+    )
+    identity = AuthIdentity(
+        user_id="ada", email=None, display_name=None, roles=[], raw_claims={"username": "ada"}
+    )
+    with pytest.raises(DirectoryUnreachable, match="could not bind"):
         await provider.reread(identity)
