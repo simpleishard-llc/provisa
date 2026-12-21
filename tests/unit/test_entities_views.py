@@ -335,6 +335,42 @@ def test_the_event_loop_builds_an_entity_view_by_its_entity_build_and_no_other_v
     ]
 
 
+@pytest.mark.asyncio
+async def test_the_view_processor_builds_an_entity_view_it_tells_to_build_whole(monkeypatch):
+    """The event loop's view processor tells every view it starts whether to build whole
+    (``on_started``) and passes the answer to the view's generate as ``whole``. An entity view's
+    generate takes it: run 50559335304 failed every entity view build with TypeError there."""
+    from provisa.events.processor import MVTableProcessor
+
+    built: list[tuple[str, str]] = []
+
+    async def build(state, kind, key):
+        built.append((kind, key))
+
+    async def landed_rows(state, view):
+        return 3
+
+    monkeypatch.setattr(views, "build", build)
+    monkeypatch.setattr(views, "landed_rows", landed_rows)
+
+    async def started() -> bool:
+        return True
+
+    mv = _entity_mv(entity_view=(served.HUB, "party"))
+    proc = MVTableProcessor(
+        "mv.entity_hub",
+        change_signal="ttl",
+        watermark_column=None,
+        dependents_of=lambda n: [],
+        db=None,
+        name="box-1",
+        generate=views.generate(SimpleNamespace(), mv),
+        on_started=started,
+    )
+    assert await proc.handle([], prior_hash=None) == ("replace", {"rows": 3}, None)
+    assert built == [(served.HUB, "party")]
+
+
 def test_an_entity_views_build_is_not_lowered_and_its_store_table_is_its_builds():
     """Its definition names only its inputs and is never run: the rebuild leaves it as defined,
     and the event loop's store reconcile leaves its stored table to its build."""
