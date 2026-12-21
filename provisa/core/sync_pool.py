@@ -81,14 +81,18 @@ def _swept(pool: _ClosesIdle) -> None:
 def _sweep() -> None:
     while True:
         time.sleep(_SWEEP_S)
-        now = time.monotonic()
-        with _closing_lock:
-            pools = list(_closing)
-        for pool in pools:
-            try:
-                pool.close_idle(now)
-            except Exception:  # one pool's failed close must not end every pool's sweep
-                _log.exception("closing the idle connections of %r failed", pool)
+        sweep_once(time.monotonic())
+
+
+def sweep_once(now: float) -> None:
+    """One look at every pool: each closes what was unused since ``now`` less its idle bound."""
+    with _closing_lock:
+        pools = list(_closing)
+    for pool in pools:
+        try:
+            pool.close_idle(now)
+        except Exception:  # one pool's failed close must not end every pool's sweep
+            _log.exception("closing the idle connections of %r failed", pool)
 
 
 class KeptQueuePool(QueuePool):
@@ -116,11 +120,16 @@ class KeptQueuePool(QueuePool):
         """The pool's queue: QueuePool builds it from ``_queue_class``, ``Queue``."""
         return cast("Queue[Any]", self._pool)
 
+    def checkedin(self) -> int:
+        """Idle connections open now. A record whose connection was closed stays queued, empty,
+        and is no connection (``QueuePool.checkedin`` counts every queued record)."""
+        with self._queue.mutex:
+            return sum(1 for rec in self._queue.queue if rec.dbapi_connection is not None)
+
     def opened(self) -> int:
         """Connections open now, checked out or idle."""
         with self._queue.mutex:
-            idle = sum(1 for rec in self._queue.queue if rec.dbapi_connection is not None)
-            return self.checkedout() + idle
+            return self.checkedout() + self.checkedin()
 
     def _do_return_conn(self, record: Any) -> None:
         with self._queue.mutex:

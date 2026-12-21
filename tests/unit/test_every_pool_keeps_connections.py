@@ -75,13 +75,14 @@ def _sqlite(tmp_path, name: str) -> str:
 
 
 def _keeps_and_closes(
-    engine: Engine, least: int, *, threads: int = _THREADS, held: int = 0
+    engine: Engine, least: int, *, threads: int = _THREADS, held: int = 0, measured: bool = False
 ) -> None:
     """``threads`` users at once, 4 rounds over, open ``threads`` connections, all kept; once
     unused for ``POOL_IDLE_S`` the pool closes them down to ``least``. ``held`` are checked out
     throughout."""
     try:
-        assert _opened_by_rounds(engine, threads) == threads
+        if not measured:
+            assert _opened_by_rounds(engine, threads) == threads
         from provisa.core.sync_pool import POOL_IDLE_S
 
         assert _after_idle(engine, POOL_IDLE_S - 1) == threads + held
@@ -100,6 +101,27 @@ def test_the_control_plane_pool_keeps_its_connections(tmp_path):
 
     engine = create_engine_from_url(_sqlite(tmp_path, "cp.db"), pool_size=2, max_overflow=8)
     _keeps_and_closes(engine, 2)
+
+
+def test_the_control_plane_pool_on_postgresql_keeps_its_connections(control_plane):
+    """The same pool on the PostgreSQL control plane it runs on in production (pg_engine), its
+    sessions counted on the server."""
+    from sqlalchemy import text
+
+    engine = control_plane.engine(pool_size=2, max_overflow=8)
+    watcher = control_plane.engine(pool_size=1, max_overflow=0)
+    sessions = text("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()")
+
+    def _sessions() -> int:
+        # Each count in a transaction of its own: pg_stat_activity is read once per transaction.
+        with watcher.connect() as conn:
+            return conn.execute(sessions).scalar_one()
+
+    before = _sessions()
+    assert _opened_by_rounds(engine, _THREADS) == _THREADS
+    after = _sessions()
+    assert after - before == _THREADS
+    _keeps_and_closes(engine, 2, held=0, measured=True)
 
 
 def test_a_disposed_control_plane_pool_keeps_the_rule(tmp_path):
@@ -282,6 +304,24 @@ def test_a_blocking_pool_closes_only_what_was_unused_too_long():
     assert closed == [first, second]
     assert pool.counts()["open"] == 1
     pool.closeall()
+
+
+def test_the_sweep_closes_what_a_pool_nobody_uses_left_open(tmp_path):
+    """The sweeper's one look closes the old connections of pools that had no traffic since."""
+    from provisa.core import sync_pool
+    from provisa.core.database import create_engine_from_url
+
+    blocking, _opened, closed = _blocking_pool(1, 10)
+    _rounds(blocking.getconn, blocking.putconn)
+    engine = create_engine_from_url(_sqlite(tmp_path, "cp.db"), pool_size=2, max_overflow=8)
+    try:
+        assert _opened_by_rounds(engine, _THREADS) == _THREADS
+        sync_pool.sweep_once(time.monotonic() + sync_pool.POOL_IDLE_S + 1)
+        assert (len(closed), blocking.counts()["open"]) == (_THREADS - 1, 1)
+        assert (_open(engine), engine.pool.checkedin()) == (2, 2)
+    finally:
+        blocking.closeall()
+        engine.dispose()
 
 
 def test_every_pool_is_swept_by_one_thread():

@@ -180,13 +180,14 @@ def test_an_idle_childs_handle_holds_only_its_steady_connections(tmp_path, monke
     monkeypatch.setenv("PROVISA_SANDBOX_ORG", "sbxtplweblogs")
     monkeypatch.setenv(CHILD_POOL_ENV, str(CHILD_POOL_FLOOR))
     cp = load_control_plane(str(config))
-    engine = create_engine(
+    # Built as startup_seed._plane_engine builds a plane's engine.
+    engine = create_engine_from_url(
         f"sqlite:///{tmp_path / 'cp.db'}",
-        poolclass=QueuePool,
         pool_size=cp.pool_min,
         max_overflow=cp.max_overflow,
-        pool_timeout=0.5,
+        idle_s=plane_idle_s(),
     )
+    engine.pool._timeout = 0.5
     try:
         held = [engine.connect() for _ in range(CHILD_POOL_FLOOR)]
         assert engine.pool.checkedout() == CHILD_POOL_FLOOR
