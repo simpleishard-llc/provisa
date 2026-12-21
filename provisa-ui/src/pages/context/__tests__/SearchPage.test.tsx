@@ -97,6 +97,8 @@ const hit = (over: Record<string, unknown>) => ({
   ranked_by: "meaning+keyword",
   mentions: "[]",
   not_searched: null,
+  typed: null,
+  searched_as: null,
   ...over,
 });
 const ROWS = [
@@ -155,16 +157,32 @@ let searches: Search[];
 let streamed: (search: Search) => void;
 let refusal: { status: number; body: Record<string, unknown> } | null;
 const lastSearch = () => searches.at(-1)!;
+/** A row saying a word was corrected to a name (REQ-2282, KEYWORD SEARCH). */
+const corrected = (typed: string, name: string) =>
+  hit({
+    domain: null,
+    table: null,
+    column: null,
+    row_key: null,
+    snippet: null,
+    score: null,
+    ranked_by: null,
+    mentions: null,
+    typed,
+    searched_as: name,
+  });
+const isHit = (r: Record<string, unknown>) => r.not_searched === null && r.typed === null;
 const ATONCE = (search: Search) => {
+  // What is not a hit is told at the start: the columns not searched, the words corrected.
   search.send({
     type: "start",
     sources: ["pg1"],
-    rows: answers.filter((r) => r.not_searched !== null),
+    rows: answers.filter((r) => !isHit(r)),
   });
   search.send({
     type: "source",
     source: "pg1",
-    rows: answers.filter((r) => r.not_searched === null),
+    rows: answers.filter(isHit),
     remaining: [],
   });
   search.send({ type: "done" });
@@ -514,6 +532,37 @@ describe("the Search page (REQ-2282)", () => {
     expect(await screen.findByTestId("search-no-model")).toBeInTheDocument();
     expect(screen.getByTestId("search-open-models")).toHaveAttribute("href", "/admin/ai-models");
     expect(await screen.findAllByTestId("search-hit")).toHaveLength(3);
+  });
+
+  it("says which words it also searched for as a name, and marks the name", async () => {
+    answers = [
+      hit({ snippet: "Renewed the Microsoft licence", ranked_by: "keyword" }),
+      corrected("mircosoft", "microsoft"),
+      corrected("licnse", "license"),
+      corrected("licnse", "licence"),
+    ];
+    open("/context/search?q=mircosoft%20licnse");
+    const [first] = await screen.findAllByTestId("search-hit");
+    expect(screen.getAllByTestId("search-corrected").map((l) => l.textContent)).toEqual([
+      "Also searched for microsoft, the closest known name to “mircosoft”.",
+      "Also searched for license, licence, the closest known name to “licnse”.",
+    ]);
+    // The names are marked in the text as the words they stand for.
+    expect([...first.querySelectorAll("mark")].map((m) => m.textContent)).toEqual([
+      "Microsoft",
+      "licence",
+    ]);
+    expect(within(first).getAllByTestId("search-found-by").map((b) => b.textContent)).toEqual([
+      "Keyword",
+    ]);
+    // A row saying so is no result.
+    expect(screen.getAllByTestId("search-hit")).toHaveLength(1);
+  });
+
+  it("says nothing of corrections where no word was corrected", async () => {
+    open("/context/search?q=late");
+    await screen.findAllByTestId("search-hit");
+    expect(screen.queryByTestId("search-corrected")).toBeNull();
   });
 
   it("shows the server's refusal of a search", async () => {

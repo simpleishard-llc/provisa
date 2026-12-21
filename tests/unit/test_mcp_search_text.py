@@ -30,7 +30,10 @@ from types import SimpleNamespace
 import duckdb
 import pytest
 
+from provisa.entities.text import patterns as pl
 from provisa.transpiler.transpile import transpile
+from provisa.vector import name_vocabulary
+from provisa.vector.name_vocabulary import HeldNames
 from sqlglot import exp
 from provisa.vector.text_embedding import Companion, declare
 from provisa.vector.text_search import KEYWORD_WEIGHT, LinkRef, NotSearched, SearchColumn, search
@@ -161,6 +164,7 @@ async def _search(read, columns, k=3, skipped=()):
         model_id="m",
         question_vector=QUESTION_VECTOR,
         read=read,
+        corrected={},
     )
 
 
@@ -202,6 +206,7 @@ class TestGovernedSearch:
             model_id="m",
             question_vector=QUESTION_VECTOR,
             read=read,
+            corrected={},
         )
         # The question's vector is far from note 2; its words find it all the same.
         by_key = {h["row_key"]: h for h in found["hits"]}
@@ -226,6 +231,7 @@ class TestGovernedSearch:
             model_id="m",
             question_vector=QUESTION_VECTOR,
             read=read,
+            corrected={},
         )
         assert [h["ranked_by"] for h in found["hits"]] == [["keyword"], ["keyword"]]
         assert found["hits"][0]["row_key"] == "3"
@@ -239,6 +245,7 @@ class TestGovernedSearch:
             "not_searched": [
                 {"domain": "hr", "table": "reviews", "column": "comment", "reason": "no key"}
             ],
+            "corrected": [],
         }
 
 
@@ -278,6 +285,24 @@ def _target(table_id, table_name, column="body"):
         schema_name="public",
         sections=False,
     )
+
+
+#: The product entity's hub, as the build registered it.
+HUB_ID = 60
+
+
+def _hub_row(entity, table_id):
+    from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.entities.served import HUB, VIEW_SCHEMA, hub_table, stored_name
+
+    return {
+        "id": table_id,
+        "source_id": DERIVED_SOURCE_ID,
+        "schema_name": VIEW_SCHEMA,
+        "table_name": stored_name(HUB, entity),
+        "alias": hub_table(entity).alias,
+        "domain_id": "entities",
+    }
 
 
 def _meta(table_id, name):
@@ -337,7 +362,29 @@ def runtime(monkeypatch):
         return {source: ("postgresql", {}) for source in ids}
 
     monkeypatch.setattr(text_runtime, "source_kinds", source_kinds)
-    monkeypatch.setattr(catalog_commands, "_role_governance", lambda state, role: None)
+    # Each role's governance: its row rules by table (REQ-2282 KEYWORD SEARCH: a reader under a row
+    # rule on an entity's hub is told none of its names).
+    rules: dict[str, dict] = {}
+    monkeypatch.setattr(
+        catalog_commands,
+        "_role_governance",
+        lambda state, role: SimpleNamespace(rls_rules=rules.get(role, {})),
+    )
+    # The names Provisa holds, as one model build read them: the product entity's (its hub row
+    # Widget Pro) and the glossary term Shipment, scoped to sales.
+    names = HeldNames.of(
+        pl.build(
+            [pl.EntityValues(name="product", rows=(("p-7", "widget pro", "Widget Pro"),))],
+            [pl.GlossaryTerm(3, "Shipment")],
+            [],
+        ),
+        {3: {"sales"}},
+    )
+
+    async def held(_state):
+        return names
+
+    monkeypatch.setattr(name_vocabulary, "held", held)
 
     async def model(_state):
         return SimpleNamespace(id="m", provider="stub", dimensions=3)
@@ -372,9 +419,21 @@ def runtime(monkeypatch):
             (9, "id"): "id",
         },
     )
-    # The build's registered tables (``state.tables``): no entity view is registered here, so no
-    # searched column carries a link table (REQ-2281, amended 2026-12-01).
-    state = SimpleNamespace(model_db=_Pool(), contexts={"analyst": ctx}, tables=[])
+    # The build's registered tables (``state.tables``): the product entity's hub and no domain's
+    # link table, so no searched column carries a link table (REQ-2281, amended 2026-12-01).
+    state = SimpleNamespace(
+        model_db=_Pool(),
+        contexts={"analyst": ctx},
+        tables=[_hub_row("product", HUB_ID)],
+        roles={
+            "analyst": {
+                "id": "analyst",
+                "capabilities": ["catalog_read", "glossary_read"],
+                "domain_access": ["sales", "meta"],
+            }
+        },
+        rules=rules,
+    )
     return state, store_holder, sent
 
 
@@ -511,7 +570,11 @@ def page(runtime, monkeypatch):
     state.tracked_webhooks = {}
     state.contexts["restricted"] = state.contexts["analyst"]
     state.roles = {
-        r: {"id": r, "capabilities": ["catalog_read"], "domain_access": ["sales", "meta"]}
+        r: {
+            "id": r,
+            "capabilities": ["catalog_read", "glossary_read"],
+            "domain_access": ["sales", "meta"],
+        }
         for r in readers
     }
     return state, holder
@@ -654,6 +717,96 @@ class TestSearchPage:
             assert f'"{reason}"' in words
 
 
+# -- a misspelled name (REQ-2282, KEYWORD SEARCH) -------------------------------------------------
+
+
+def _said(rows: list[dict]) -> list[tuple[str, str]]:
+    """The words the page's rows say were corrected, with the names searched for."""
+    return [(r["typed"], r["searched_as"]) for r in rows if r["typed"] is not None]
+
+
+def _found(rows: list[dict]) -> list[str]:
+    return [r["row_key"] for r in rows if r["typed"] is None and r["not_searched"] is None]
+
+
+class TestNameCorrection:
+    """A word close to a name the reader sees is searched for as that name too, and the answer
+    says so: through the page's statement and the MCP tool. Keyword search alone (no vector model),
+    so a hit is found by its words."""
+
+    async def test_a_misspelled_entity_name_finds_its_rows_and_says_so(self, page, monkeypatch):
+        state, holder = page
+        holder["store"] = await _store()
+        _no_vector_model(monkeypatch)
+        rows = await _page_rows(state, "analyst", "widgett")
+        assert _found(rows) == ["2"]
+        assert _said(rows) == [("widgett", "widget")]
+        (hit,) = [r for r in rows if r["row_key"] == "2"]
+        assert hit["score"] == 1.0  # the name is the word, not a second one
+
+    async def test_a_misspelled_glossary_term_finds_its_rows(self, page, monkeypatch):
+        state, holder = page
+        holder["store"] = await _store()
+        _no_vector_model(monkeypatch)
+        rows = await _page_rows(state, "analyst", "shipmnet")
+        assert _found(rows) == ["1"]
+        assert _said(rows) == [("shipmnet", "shipment")]
+
+    async def test_a_word_spelled_right_is_not_corrected(self, page, monkeypatch):
+        state, holder = page
+        holder["store"] = await _store()
+        _no_vector_model(monkeypatch)
+        rows = await _page_rows(state, "analyst", "widget")
+        assert _found(rows) == ["2"]
+        assert _said(rows) == []
+
+    async def test_an_entity_name_under_a_row_rule_is_never_a_correction(self, page, monkeypatch):
+        # The restricted role reads note 2, but its row rule on the product hub may hide Widget
+        # Pro's row: correcting to it would tell the name.
+        state, holder = page
+        holder["store"] = await _store()
+        _no_vector_model(monkeypatch)
+        state.rules["restricted"] = {HUB_ID: object()}
+        rows = await _page_rows(state, "restricted", "widgett")
+        assert _said(rows) == [] and _found(rows) == []
+        assert "widget" not in json.dumps(rows).replace("widgett", "")
+        # The analyst, with no rule on the hub, is corrected as before.
+        assert _said(await _page_rows(state, "analyst", "widgett")) == [("widgett", "widget")]
+
+    async def test_a_term_the_reader_may_not_read_is_never_a_correction(self, page, monkeypatch):
+        state, holder = page
+        holder["store"] = await _store()
+        _no_vector_model(monkeypatch)
+        state.roles["restricted"]["capabilities"] = ["catalog_read"]  # no glossary_read
+        rows = await _page_rows(state, "restricted", "shipmnet")
+        assert _said(rows) == [] and _found(rows) == []
+
+    async def test_the_mcp_tool_says_so(self, page, monkeypatch):
+        from provisa.api.mcp.chat import _dispatch_tool
+
+        state, holder = page
+        holder["store"] = await _store()
+        _no_vector_model(monkeypatch)
+        found = await _dispatch_tool(
+            state,
+            "analyst",
+            "search_text",
+            {"question": "widgett", "domains": ["sales"]},
+            scope=None,
+        )
+        assert [h["row_key"] for h in found["hits"]] == ["2"]
+        assert found["corrected"] == [{"typed": "widgett", "name": "widget"}]
+        state.rules["restricted"] = {HUB_ID: object()}
+        hidden = await _dispatch_tool(
+            state,
+            "restricted",
+            "search_text",
+            {"question": "widgett", "domains": ["sales"]},
+            scope=None,
+        )
+        assert hidden["corrected"] == [] and hidden["hits"] == []
+
+
 # -- the built-in table function, in SQL and through the MCP tool ---------------------------------
 
 
@@ -684,6 +837,7 @@ def command_state(monkeypatch):
             "not_searched": [
                 {"domain": "sales", "table": "reviews", "column": "comment", "reason": "no key"}
             ],
+            "corrected": [{"typed": "deliveris", "name": "deliveries"}],
         }
 
     monkeypatch.setattr(text_runtime, "search_as", search_as)
@@ -739,11 +893,15 @@ class TestTableFunction:
             "ranked_by",
             "mentions",
             "not_searched",
+            "typed",
+            "searched_as",
         ]
-        hit, skipped = result.rows
+        hit, skipped, corrected = result.rows
         assert hit[3] == "1" and hit[6] == "meaning+keyword" and hit[8] is None
         assert json.loads(hit[7])[0]["key"] == "t-3"
         assert skipped[:3] == ("sales", "reviews", "comment") and skipped[8] == "no key"
+        # REQ-2282 KEYWORD SEARCH: a word corrected is a row of its own, saying so.
+        assert corrected == (None,) * 9 + ("deliveris", "deliveries")
 
     async def test_its_trailing_arguments_take_their_defaults(self, command_state):
         from provisa.pgwire.function_call import maybe_invoke_registered_function
@@ -796,6 +954,7 @@ class TestTableFunction:
         assert found["not_searched"] == [
             {"domain": "sales", "table": "reviews", "column": "comment", "reason": "no key"}
         ]
+        assert found["corrected"] == [{"typed": "deliveris", "name": "deliveries"}]
 
 
 class TestToolSurfaces:

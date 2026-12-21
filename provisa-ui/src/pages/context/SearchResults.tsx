@@ -18,6 +18,7 @@ import { Badge, Button, Group, Highlight, Loader, Table, Text } from "@mantine/c
 import {
   NOT_SEARCHED_REASONS,
   keywordsOf,
+  type Correction,
   type HitDocument,
   type NotSearched,
   type SearchColumn,
@@ -46,6 +47,7 @@ export function SearchProgress({ search }: { search: StreamedSearch }) {
   const name = useSourceName();
   return (
     <>
+      <Corrections corrected={search.corrected} />
       {search.state === "searching" && (
         <Group gap="xs" mb="xs" data-testid="search-running">
           <Loader size="xs" />
@@ -73,6 +75,23 @@ export function SearchProgress({ search }: { search: StreamedSearch }) {
           {t("searchPage.newResults", { count: search.waiting })}
         </Button>
       )}
+    </>
+  );
+}
+
+/** Each word of the question that was searched for as a name close to it as well (REQ-2282,
+ *  KEYWORD SEARCH), with those names. */
+function Corrections({ corrected }: { corrected: readonly Correction[] }) {
+  const { t } = useTranslation();
+  const byWord = new Map<string, string[]>();
+  for (const c of corrected) byWord.set(c.typed, [...(byWord.get(c.typed) ?? []), c.name]);
+  return (
+    <>
+      {[...byWord].map(([typed, names]) => (
+        <Text key={typed} size="sm" c="dimmed" mb="xs" data-testid="search-corrected">
+          {t("searchPage.corrected", { typed, names: names.join(", ") })}
+        </Text>
+      ))}
     </>
   );
 }
@@ -161,18 +180,21 @@ function HitMentions({ mentions }: { mentions: readonly SearchMention[] }) {
 export function SearchResults({
   hits,
   question,
+  corrected,
   columnOf,
   openId,
   onOpen,
 }: {
   hits: SearchHit[];
   question: string;
+  /** The names words of the question were corrected to, looked for as those words. */
+  corrected: readonly Correction[];
   columnOf: (place: { domain: string; table: string; column: string }) => SearchColumn | undefined;
   openId: string | null;
   onOpen: (hit: SearchHit) => void;
 }) {
   const { t } = useTranslation();
-  const words = keywordsOf(question);
+  const words = keywordsOf(question, corrected);
   const byKeyword = (hit: SearchHit) => {
     // With no meaning to it, a result was found by its words; one found by meaning was found by
     // keyword too where its text holds one of them (the snippet is cut around the first).
