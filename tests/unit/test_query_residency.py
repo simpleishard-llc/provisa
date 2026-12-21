@@ -673,24 +673,36 @@ async def _failed_rebuild(plane, table) -> None:
         await replica_state.record_failed(conn, _key(table), error="adapter down", now=now)
 
 
+# --- REQ-860 (amended 2026-12-14): a failed refresh serves the old copy with a warning ---------
+
+
 @pytest.mark.asyncio
-async def test_a_gate_off_read_after_a_failed_refresh_still_fails_with_its_cause(wiring, plane):
-    """REQ-1661 is unchanged by REQ-860's amendment: the query never reads what a failed build
-    left, with or without the guarantee."""
+async def test_a_gate_off_read_after_a_failed_refresh_is_answered_from_the_old_copy(wiring, plane):
+    """Without the freshness guarantee a refresh that fails leaves the table answered from its
+    last completed copy, in the retry wait, at once: the answer says the copy is past its
+    freshness and as of when it is current, never the build's own error."""
     pets = _table("pets-db", "pets", cache_ttl=60)
     state = _state([_source("pets-db")], [pets], _Backend(), plane)
-    await _built(plane, pets, at=datetime.now(UTC) - timedelta(seconds=600))
+    at = datetime.now(UTC) - timedelta(seconds=600)
+    await _built(plane, pets, at=at)
     await _failed_rebuild(plane, pets)
-    with pytest.raises(ReplicaBuildFailed, match="pets-db.pet_store.pets.*adapter down"):
-        await _residency(state, {"pets-db"})
+    residency = await _residency(state, {"pets-db"})
+    assert residency.built == []
+    assert abs((residency.replicas_read[_key(pets)] - at).total_seconds()) <= 1e-3
+    assert residency.past_freshness == {_key(pets): residency.replicas_read[_key(pets)]}
+    assert residency.aged is False  # REQ-2404: such a read is kept for no compiled adapter
+    # Still failed and waiting out its retry: the read asked for nothing.
+    record = await _record(plane, pets)
+    assert record.build_state == "failed" and wiring.built == []
 
 
 @pytest.mark.asyncio
-async def test_a_gate_off_read_waits_on_the_retry_of_a_failed_refresh(
+async def test_a_gate_off_read_does_not_wait_on_the_retry_of_a_failed_refresh(
     wiring, plane, deadline_clock, monkeypatch
 ):
-    """The retry a read asks for after a failed build is still the last build's outcome pending:
-    the copy is what the failed build left, so the read waits for the retry rather than read it."""
+    """The retry wait has passed: the read asks for the build again and is answered from the
+    copy it holds while the retry runs. The runner never finishes here: a read that waited would
+    run into its deadline."""
     from sqlalchemy import update
 
     from provisa.core import request_deadline
@@ -709,9 +721,209 @@ async def test_a_gate_off_read_waits_on_the_retry_of_a_failed_refresh(
             update(replica_state_table).values(failed_at=datetime.now(UTC) - timedelta(seconds=5))
         )
     with request_deadline.within(1.0):
-        with pytest.raises(ReplicaBuilding, match="pets-db.pet_store.pets"):
-            await _residency(state, {"pets-db"})
-    assert (await _record(plane, pets)).build_state == "requested"
+        residency = await _residency(state, {"pets-db"})
+    assert set(residency.past_freshness) == {_key(pets)}
+    assert (await _record(plane, pets)).build_state == "requested"  # the retry goes on
+    assert wiring.kicks >= 1
+
+
+@pytest.mark.asyncio
+async def test_a_gate_on_read_after_a_failed_refresh_still_fails_with_its_cause(
+    wiring, plane, monkeypatch
+):
+    """With the freshness guarantee an old copy is never read: the read is refused by name."""
+    monkeypatch.setattr(
+        "provisa.freshness.source_gate.gate_source",
+        lambda source, subject, now: SimpleNamespace(is_fresh=False),
+    )
+    pets = _table("pets-db", "pets", cache_ttl=60)
+    state = _state([_source("pets-db", freshness_gate=True)], [pets], _Backend(), plane)
+    await _built(plane, pets, at=datetime.now(UTC) - timedelta(seconds=600))
+    await _failed_rebuild(plane, pets)
+    with pytest.raises(ReplicaBuildFailed, match="pets-db.pet_store.pets.*adapter down"):
+        await _residency(state, {"pets-db"})
+
+
+@pytest.mark.asyncio
+async def test_a_copy_that_no_longer_fits_the_model_is_refused_after_a_failed_refresh(
+    wiring, plane
+):
+    """Convergence found the standing copy cannot answer the model: it is one never built."""
+    from provisa.federation.replica_state_view import view_for
+
+    pets = _table("pets-db", "pets", cache_ttl=60)
+    state = _state([_source("pets-db")], [pets], _Backend(), plane)
+    await _built(plane, pets, at=datetime.now(UTC) - timedelta(seconds=600))
+    await _failed_rebuild(plane, pets)
+    view_for(state).await_definition(None, _key(pets), "the-model's-new-definition")
+    with pytest.raises(ReplicaBuildFailed, match="adapter down"):
+        await _residency(state, {"pets-db"})
+
+
+@pytest.mark.asyncio
+async def test_a_copy_in_another_store_is_refused_after_a_failed_refresh(wiring, plane):
+    """A copy built in another engine's store is not one this engine can read."""
+    pets = _table("pets-db", "pets", cache_ttl=60)
+    state = _state([_source("pets-db")], [pets], _Backend(), plane)
+    await _built(plane, pets, at=datetime.now(UTC) - timedelta(seconds=600), store="store-b")
+    await _failed_rebuild(plane, pets)
+    with pytest.raises(ReplicaBuildFailed, match="adapter down"):
+        await _residency(state, {"pets-db"})
+
+
+async def _parts_written_then_failed(plane, table, *, first: bool, wrote: bool) -> None:
+    """A pass that keeps ``table``'s replica in place (mail_units) ran and failed: ``first``, it
+    was the table's first build and its first part landed; ``wrote``, it wrote to the replica
+    before it failed."""
+    now = datetime.now(UTC)
+    async with plane.acquire() as conn:
+        await replica_state.request_build(conn, _key(table), "refresh", now=now)
+        await replica_state.claim(
+            conn, _key(table), holder="test:1", retry=RetryPolicy(60, 3600), now=now
+        )
+        if first:
+            await replica_state.record_partial(
+                conn,
+                _key(table),
+                store=STORE,
+                now=now,
+                definition_hash=None,
+                built_columns=None,
+                kept_for_good=False,
+            )
+        await replica_state.record_parts(
+            conn, _key(table), done=0, total=40, unit="mailboxes", first=first, wrote=wrote
+        )
+        await replica_state.record_failed(conn, _key(table), error="mailbox server down", now=now)
+
+
+@pytest.mark.asyncio
+async def test_a_first_build_that_failed_part_way_is_refused(wiring, plane):
+    """Its parts landed are readable while it runs; once it has failed they are no copy."""
+    mail = _table("mail", "messages")
+    state = _state([_source("mail")], [mail], _Backend(), plane)
+    await _parts_written_then_failed(plane, mail, first=True, wrote=True)
+    with pytest.raises(ReplicaBuildFailed, match="mail.pet_store.messages.*mailbox server down"):
+        await _residency(state, {"mail"})
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_that_wrote_parts_in_place_and_failed_is_refused(wiring, plane):
+    """A copy a pass wrote parts of before it failed may hold two builds: it is not the old
+    copy, and is not served as one."""
+    mail = _table("mail", "messages", cache_ttl=60)
+    state = _state([_source("mail")], [mail], _Backend(), plane)
+    await _built(plane, mail, at=datetime.now(UTC) - timedelta(seconds=600))
+    await _parts_written_then_failed(plane, mail, first=False, wrote=True)
+    with pytest.raises(ReplicaBuildFailed, match="mailbox server down"):
+        await _residency(state, {"mail"})
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_kept_in_place_that_failed_before_writing_serves_the_old_copy(
+    wiring, plane
+):
+    """A pass that failed before it wrote anything left the copy as the last build made it."""
+    mail = _table("mail", "messages", cache_ttl=60)
+    state = _state([_source("mail")], [mail], _Backend(), plane)
+    await _built(plane, mail, at=datetime.now(UTC) - timedelta(seconds=600))
+    await _parts_written_then_failed(plane, mail, first=False, wrote=False)
+    assert set((await _residency(state, {"mail"})).past_freshness) == {_key(mail)}
+
+
+@pytest.mark.asyncio
+async def test_a_copy_written_in_place_stays_refused_until_a_build_completes(wiring, plane):
+    """A later attempt that copies aside and fails does not make the mixed copy whole again;
+    the next completed build does."""
+    mail = _table("mail", "messages", cache_ttl=60)
+    state = _state([_source("mail")], [mail], _Backend(), plane)
+    await _built(plane, mail, at=datetime.now(UTC) - timedelta(seconds=600))
+    await _parts_written_then_failed(plane, mail, first=False, wrote=True)
+    await _failed_rebuild(plane, mail)
+    with pytest.raises(ReplicaBuildFailed):
+        await _residency(state, {"mail"})
+    await _built(plane, mail)
+    residency = await _residency(state, {"mail"})
+    assert residency.past_freshness == {} and set(residency.replicas_read) == {_key(mail)}
+
+
+@pytest.mark.asyncio
+async def test_a_landed_table_that_never_expires_is_read_from_its_copy_after_a_failed_build(
+    wiring, plane
+):
+    """REQ-2031: a table kept for good that has landed is read from its copy, with the warning,
+    when a later build of it fails; the read asks its source for nothing."""
+    pets = _table("pets-db", "pets", cache_ttl=-1)
+    state = _state([_source("pets-db")], [pets], _Backend(), plane)
+    await _built(plane, pets, at=datetime.now(UTC) - timedelta(days=30))
+    await _failed_rebuild(plane, pets)
+    assert set((await _residency(state, {"pets-db"})).past_freshness) == {_key(pets)}
+    assert wiring.kicks <= 1 and wiring.built == []
+
+
+def test_the_warning_names_the_table_and_the_time_and_never_the_builds_error():
+    from provisa.federation.query_residency import OLD_COPY_CODE, old_copy_warning
+
+    at = datetime(2026, 12, 14, 9, 30, tzinfo=UTC)
+    warning = old_copy_warning(("pets-db", "pet_store", "pets"), at)
+    assert warning.code == OLD_COPY_CODE == "statement.old_copy_served"
+    assert warning.params == {
+        "table": "pets-db.pet_store.pets",
+        "current_as_of": "2026-12-14T09:30:00+00:00",
+    }
+    assert "pets-db.pet_store.pets" in warning.message and "2026-12-14T09:30" in warning.message
+
+
+def test_every_locale_says_the_old_copy_warning_with_its_params():
+    """REQ-1350: the warning is translated in every UI locale, with the table and the time."""
+    import json
+    from pathlib import Path
+
+    locales = Path(__file__).resolve().parents[2] / "provisa-ui" / "src" / "i18n" / "locales"
+    catalogs = sorted(locales.glob("*/serverErrors.json"))
+    assert len(catalogs) == 13
+    for catalog in catalogs:
+        said = json.loads(catalog.read_text())["serverErrors"]["statement"]["old_copy_served"]
+        assert "{{table}}" in said and "{{current_as_of}}" in said, catalog
+
+
+@pytest.mark.asyncio
+async def test_the_old_copy_is_said_on_the_plan_and_its_audit_and_never_kept_in_the_cache(
+    monkeypatch,
+):
+    """The plan carries the warning (every surface answering from the plan says it), its audit
+    record marks the replica past its freshness, and the warned answer is not kept by the
+    response cache, so none outlives the recovery."""
+    from provisa.audit.provenance import read_from
+    from provisa.core.statement_warnings import collecting
+    from provisa.federation import query_residency
+    from provisa.federation.query_residency import Residency, make_resident
+    from provisa.pgwire._pipeline import _cache_tee, graphql_part_keep
+
+    key = ("pets-db", "pet_store", "pets")
+    at = datetime(2026, 12, 14, 9, 30, tzinfo=UTC)
+
+    async def resident(*args, **kwargs):
+        return Residency(replicas_read={key: at}, past_freshness={key: at}, aged=False)
+
+    monkeypatch.setattr(query_residency, "ensure_resident", resident)
+    plan = stand_in_plan(role_id="r", sources={"pets-db"}, table_ids=(1,))
+    with collecting() as request_warnings:
+        await make_resident(SimpleNamespace(), plan)
+    assert [w.code for w in plan.warnings] == ["statement.old_copy_served"]
+    assert request_warnings == plan.warnings  # the HTTP surfaces, Bolt and MCP say it too
+    assert plan.replicas_past_freshness == {key: at}
+    assert read_from(plan)["replicas"] == [
+        {
+            "source": "pets-db",
+            "schema": "pet_store",
+            "table": "pets",
+            "built_at": at.isoformat(),
+            "past_freshness": True,
+        }
+    ]
+    assert _cache_tee(plan, SimpleNamespace(), None, None) is None
+    assert graphql_part_keep(plan, SimpleNamespace()) is None
 
 
 @pytest.mark.asyncio
@@ -1201,7 +1413,7 @@ async def _first_part_landed(plane, table) -> None:
             kept_for_good=False,
         )
         await replica_state.record_parts(
-            conn, _key(table), done=1, total=40, unit="mailboxes", first=True
+            conn, _key(table), done=1, total=40, unit="mailboxes", first=True, wrote=True
         )
 
 
