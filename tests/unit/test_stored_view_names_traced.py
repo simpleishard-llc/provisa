@@ -340,3 +340,229 @@ async def test_a_mask_holds_on_a_stored_view_on_each_path(
         await _PATHS[path](p, "SELECT id FROM sales.v")
     # note's constant mask, typed as the view's integer column (REQ-2131): never the stored id.
     assert 'CAST(NULL AS INT) AS "id" FROM sales.v' in str(read_as.value), read_as.value
+
+
+# --- set-returning functions ------------------------------------------------------------------------
+
+#: Each form of ``clean_suppliers`` whose addresses are read from a set-returning function over
+#: ``raw_address``, by a name ``fx.suppliers`` also has a column of: PostgreSQL binds it to the
+#: function's column, nearest first.
+_FUNCTION_FORMS = {
+    "json_each_text's value": (
+        "SELECT s.id, clean_address((SELECT value FROM json_each_text(s.raw_address::json) "
+        "LIMIT 1)) FROM fx.suppliers AS s"
+    ),
+    "a column list shorter than its columns": (
+        "SELECT s.id, clean_address((SELECT value FROM json_each_text(s.raw_address::json) "
+        "AS j(k) LIMIT 1)) FROM fx.suppliers AS s"
+    ),
+    "json_each_text's key": (
+        "SELECT s.id, clean_address((SELECT key FROM json_each_text(s.raw_address::json) "
+        "LIMIT 1)) FROM fx.suppliers AS s"
+    ),
+    "an unaliased unnest": (
+        "SELECT s.id, clean_address((SELECT unnest FROM unnest(string_to_array(s.raw_address, "
+        "',')) LIMIT 1)) FROM fx.suppliers AS s"
+    ),
+    "an unaliased generate_series": (
+        "SELECT s.id, clean_address((SELECT generate_series::text FROM "
+        "generate_series(1, length(s.raw_address)) LIMIT 1)) FROM fx.suppliers AS s"
+    ),
+    "a LATERAL derived table": (
+        "SELECT s.id, clean_address(x.v) FROM fx.suppliers AS s "
+        "CROSS JOIN LATERAL (SELECT value AS v FROM json_each_text(s.raw_address::json)) AS x"
+    ),
+    "a column definition list": (
+        "SELECT s.id, clean_address((SELECT value FROM "
+        "json_to_record(s.raw_address::json) AS r(value text))) FROM fx.suppliers AS s"
+    ),
+    "a VALUES column past its column list": (
+        "SELECT s.id, clean_address((SELECT column2 FROM (VALUES (1, s.raw_address)) AS v(a))) "
+        "FROM fx.suppliers AS s"
+    ),
+}
+
+
+def _with_outer_names(gov):
+    """``fx.suppliers`` with a column of each name a set-returning function gives its column."""
+    names = ("value", "key", "unnest", "generate_series", "column2")
+    gov.all_columns[1] = [*gov.all_columns[1], *((n, "varchar") for n in names)]
+    return gov
+
+
+@pytest.mark.parametrize("form", list(_FUNCTION_FORMS))
+def test_a_set_returning_functions_column_is_read_before_an_outer_one(form):
+    gov = _with_outer_names(_reader(masked=("raw_address",)))
+    state = _state(MVStatus.FRESH, definition=_FUNCTION_FORMS[form])
+    items = _items(_answered(_STATEMENT, state, gov))
+    assert {items[c] for c in ("street", "city", "country")} == {_MASKED}
+    assert items["id"] == _STORED_ID
+
+
+@pytest.mark.parametrize(
+    "relation, named",
+    [
+        ("my_rows(s.raw_address)", "my_rows"),
+        ("unnest(string_to_array(s.raw_address, ','), ARRAY[1])", "unnest"),
+        ("ROWS FROM (unnest(string_to_array(s.raw_address, ','))) AS r(value)", "ROWS FROM"),
+        ("unnest(string_to_array(s.raw_address, ',')) WITH ORDINALITY AS u(value, n)", "unnest"),
+        ("generate_series(1, 2) WITH ORDINALITY AS g(value, n)", "generate_series"),
+    ],
+)
+def test_a_function_whose_columns_are_unknown_is_refused_by_name(relation, named):
+    gov = _with_outer_names(_reader(masked=("raw_address",)))
+    definition = (
+        f"SELECT s.id, clean_address((SELECT value FROM {relation} LIMIT 1)) FROM fx.suppliers AS s"
+    )
+    state = _state(MVStatus.FRESH, definition=definition)
+    with pytest.raises(PermissionError, match=f"V003.*{named}"):
+        _answered(_STATEMENT, state, gov)
+
+
+def test_a_lateral_function_with_ordinality_is_refused_by_name():
+    definition = (
+        "SELECT s.id, clean_address(u.value) FROM fx.suppliers AS s CROSS JOIN LATERAL "
+        "unnest(string_to_array(s.raw_address, ',')) WITH ORDINALITY AS u(value, n)"
+    )
+    with pytest.raises(PermissionError, match="V003.*unnest.*ORDINALITY"):
+        _answered(_STATEMENT, _state(MVStatus.FRESH, definition=definition), _reader())
+
+
+# --- values a predicate carries ---------------------------------------------------------------------
+
+#: Each form whose addresses are a value a predicate holds equal to, or chooses by,
+#: ``raw_address``.
+_PREDICATE_FORMS = {
+    "a join on the masked column": (
+        "SELECT s.id, clean_address(d.value) FROM fx.suppliers AS s "
+        "JOIN fx.suppliers AS d ON d.value = s.raw_address"
+    ),
+    "a correlated subquery's filter": (
+        "SELECT s.id, clean_address((SELECT d.value FROM fx.suppliers AS d "
+        "WHERE d.value = s.raw_address LIMIT 1)) FROM fx.suppliers AS s"
+    ),
+    "a join USING a column equal to it": (
+        "SELECT s.id, clean_address(s.value) FROM fx.suppliers AS s "
+        "JOIN (SELECT raw_address AS value FROM fx.suppliers) AS d USING (value)"
+    ),
+    "a chain of equalities": (
+        "SELECT s.id, clean_address(e.value) FROM fx.suppliers AS s "
+        "JOIN fx.suppliers AS d ON d.key = s.raw_address JOIN fx.suppliers AS e ON e.value = d.key"
+    ),
+    "an IN list": (
+        "SELECT s.id, clean_address(d.value) FROM fx.suppliers AS s "
+        "JOIN fx.suppliers AS d ON d.value IN (s.raw_address)"
+    ),
+}
+
+
+@pytest.mark.parametrize("form", list(_PREDICATE_FORMS))
+def test_an_output_a_predicate_holds_equal_to_a_masked_column_is_masked(form):
+    gov = _with_outer_names(_reader(masked=("raw_address",)))
+    state = _state(MVStatus.FRESH, definition=_PREDICATE_FORMS[form])
+    items = _items(_answered(_STATEMENT, state, gov))
+    assert {items[c] for c in ("street", "city", "country")} == {_MASKED}
+    assert items["id"] == _STORED_ID
+
+
+def _lineage(definition, gov):
+    from provisa.mv.transform_view_rules import output_lineage
+    from tests.unit.test_transform_view_read import CLEAN_ADDRESS
+
+    return dict(
+        output_lineage("clean_suppliers", definition, gov, {}, {"clean_address": CLEAN_ADDRESS}, {})
+    )
+
+
+def test_an_exists_is_computed_from_the_columns_its_filter_reads():
+    gov = _reader()
+    found = _lineage(
+        "SELECT EXISTS(SELECT 1 FROM fx.suppliers AS x WHERE x.raw_address = 'a') AS e", gov
+    )
+    assert found == {"e": frozenset({(1, "raw_address")})}
+
+
+def test_a_join_equality_leaves_the_other_reads_of_the_table_as_they_are():
+    gov = _with_outer_names(_reader())
+    found = _lineage(
+        "SELECT s.value AS sv, d.value AS dv FROM fx.suppliers AS s "
+        "JOIN fx.suppliers AS d ON d.value = s.raw_address",
+        gov,
+    )
+    assert found["sv"] == {(1, "value")}
+    assert found["dv"] == {(1, "value"), (1, "raw_address")}
+
+
+def test_a_row_rule_on_a_table_read_again_in_a_subquery_is_refused():
+    """The subquery's row is any row of the table, not the stored row's: the rule cannot hold."""
+    definition = (
+        "SELECT s.id, clean_address((SELECT d.raw_address FROM fx.suppliers AS d "
+        "WHERE d.id = s.id + 1)) FROM fx.suppliers AS s"
+    )
+    state = _state(MVStatus.FRESH, {1: _east()}, definition=definition)
+    with pytest.raises(PermissionError, match="cannot filter view 'clean_suppliers'"):
+        _answered(_STATEMENT, state, _reader(row_rule=True))
+
+
+def test_a_row_rule_holds_on_each_read_of_a_joined_table():
+    definition = _PREDICATE_FORMS["a join on the masked column"]
+    state = _state(MVStatus.FRESH, {1: _east()}, definition=definition)
+    answered = _answered(_STATEMENT, state, _with_outer_names(_reader(row_rule=True)))
+    assert '"clean_suppliers"."__rule_input_s__region" = \'east\'' in answered
+    assert '"clean_suppliers"."__rule_input_d__region" = \'east\'' in answered
+
+
+# --- output names and unsupported relations ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "item, name",
+    [
+        ("upper(s.region)", "upper"),
+        ("coalesce(s.region, '')", "coalesce"),
+        ("CASE WHEN s.id > 0 THEN s.region END", "case"),
+        ("s.raw_address::json ->> 'a'", "?column?"),
+        ("s.region::text", "region"),
+        ("'a'::text", "text"),
+        ("EXISTS(SELECT 1 FROM fx.suppliers AS x WHERE x.id = s.id)", "exists"),
+        ("(SELECT x.region FROM fx.suppliers AS x LIMIT 1)", "region"),
+        ("greatest(s.id, 1)", "greatest"),
+        ("my_function(s.region)", "my_function"),
+        ("s.id + 1", "?column?"),
+    ],
+)
+def test_a_computed_output_is_named_as_postgresql_names_it(item, name):
+    found = _lineage(f"SELECT {item} FROM fx.suppliers AS s", _reader())
+    assert list(found) == [name]
+
+
+def test_a_computed_output_is_read_under_its_name():
+    gov = _reader(masked=("region",))
+    gov.all_columns[2] = [*gov.all_columns[2], ("upper", "text")]
+    definition = "SELECT id, clean_address(raw_address), upper(region) FROM fx.suppliers"
+    items = _items(_answered(_STATEMENT, _state(MVStatus.FRESH, definition=definition), gov))
+    assert items["upper"] == _MASKED and items["city"] == '"clean_suppliers"."city"'
+
+
+@pytest.mark.parametrize(
+    "definition, named",
+    [
+        (
+            "SELECT s.a AS id, clean_address(s.b) FROM fx.suppliers AS s(a, b, c, d)",
+            "s",
+        ),
+        (
+            "SELECT j.id, clean_address(j.raw_address) FROM "
+            "(fx.suppliers AS a JOIN fx.suppliers AS b USING (id)) AS j",
+            "a parenthesized join",
+        ),
+        (
+            "SELECT a.id, clean_address(b.raw_address) FROM (fx.suppliers AS a CROSS JOIN "
+            "fx.suppliers AS b)",
+            "a parenthesized join",
+        ),
+    ],
+)
+def test_an_unsupported_relation_is_refused_by_name(definition, named):
+    with pytest.raises(PermissionError, match=f"V003.*{named}"):
+        _answered(_STATEMENT, _state(MVStatus.FRESH, definition=definition), _reader())
