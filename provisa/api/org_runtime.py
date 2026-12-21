@@ -1070,15 +1070,6 @@ def attaching_of(state: Any) -> "Attaching | None":
     def _refuse(source_id: str) -> None:
         unsure = watch is not None and not watch.in_force()
         if unsure or runtime.source_versions_now.get(source_id, 0) > read_at:
-            log.warning(  # DIAG r520-333286-4: removed before the fix lands
-                "DIAG moved-on %s: unsure=%s now=%s read_at=%s rows=%s versions=%s",
-                source_id,
-                unsure,
-                runtime.source_versions_now.get(source_id),
-                read_at,
-                sorted(runtime.runtime_sources),
-                dict(runtime.source_versions_now),
-            )
             raise MovedOn(source_id)
 
     # None watched: no source has been read, and none of another worker's is moved.
