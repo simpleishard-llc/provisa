@@ -244,6 +244,12 @@ beforeEach(() => {
 });
 
 describe("the Search page (REQ-2282)", () => {
+  it("draws no page title: its help is at the foot of the section's list", () => {
+    open("/context/search");
+    expect(screen.queryByTestId("page-title")).toBeNull();
+    expect(screen.getByTestId("search-form")).toBeInTheDocument();
+  });
+
   it("asks the question through provisa.search_text and keeps its rows' order", async () => {
     const user = userEvent.setup();
     open("/context/search");

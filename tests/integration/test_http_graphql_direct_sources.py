@@ -742,3 +742,65 @@ def test_a_kept_read_whose_deadline_passes_after_its_first_batch_is_answered_as_
         kept = _ask(server, query, None, role="brief")
         assert time.monotonic() - start < 20, kept
         assert kept == pythons, (kept, pythons)
+
+
+# -- a value root after a list already sent (REQ-2404) --------------------------------------------
+
+
+def _sqlserver_doubled(rows: int) -> Source:
+    """A SQL Server view of ``rows`` rows, keys from 1, that holds key 1 twice while
+    ``kept_doubled_flag`` holds a row: the read is kept first, then its key made to match two rows.
+    Its columns are the model's (``_COLUMNS``). SQL Server's, whose statements its Python driver
+    runs for the adapter (``http_graphql._run_by_python``)."""
+    sqlserver = _sqlserver()
+    view = "kept_doubled_parcels"
+    digits = ", ".join(f"({d})" for d in range(10))
+    drop = (
+        "DROP VIEW IF EXISTS kept_doubled_parcels",
+        "DROP TABLE IF EXISTS kept_doubled_many",
+        "DROP TABLE IF EXISTS kept_doubled_digits",
+        "DROP TABLE IF EXISTS kept_doubled_flag",
+    )
+    columns = (
+        "CAST(NULL AS NVARCHAR(40)) AS label, CAST(NULL AS DECIMAL(10,2)) AS weight, "
+        "CAST(NULL AS FLOAT) AS ratio, CAST(NULL AS DATETIME2(3)) AS sent, "
+        "CAST(NULL AS DATE) AS seen"
+    )
+    seed = [
+        *drop,
+        "CREATE TABLE kept_doubled_flag (on_ INT)",
+        "CREATE TABLE kept_doubled_digits (d INT)",
+        f"INSERT INTO kept_doubled_digits VALUES {digits}",
+        "CREATE TABLE kept_doubled_many (id INT PRIMARY KEY)",
+        "INSERT INTO kept_doubled_many SELECT a.d + 10 * b.d + 100 * c.d + 1000 * e.d "
+        "+ 10000 * f.d + 1 FROM kept_doubled_digits a, kept_doubled_digits b, "
+        "kept_doubled_digits c, kept_doubled_digits e, kept_doubled_digits f "
+        f"WHERE a.d + 10 * b.d + 100 * c.d + 1000 * e.d + 10000 * f.d < {rows}",
+        f"CREATE VIEW {view} AS SELECT id, {columns} FROM kept_doubled_many "
+        f"UNION ALL SELECT 1 AS id, {columns} FROM kept_doubled_flag",
+    ]
+    return sqlserver._replace(table=view, seed=seed, drop=drop[0])
+
+
+@pytest.mark.requires_sqlserver
+def test_a_value_root_after_a_list_already_sent_fails_the_request_as_pythons_does(postgres):
+    """A list root past a batch of rows, then a ``_by_pk`` root whose key matched two rows. Python's
+    own path reads every value root before it writes anything of the answer
+    (``endpoint._answer_of_parts``), so the ``_by_pk`` root's failure fails the request (a 500),
+    however many rows of the list come before it in the document. A kept read is answered the same,
+    never with the failure as an error beside the list's rows already sent (a 200)."""
+    from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
+
+    source = _sqlserver_doubled(_STREAM_BATCH_ROWS + 4_000)
+    query = "{ parcels { id } parcels_by_pk(id: 1) { id } }"
+    with _launched(postgres, source, "provisa_kept_value_late", (_WHOLE,)) as server:
+        _kept(server, query, None, role="whole")
+        source.run(["INSERT INTO kept_doubled_flag VALUES (1)"])
+
+        pythons = _ask(server, query, None, role="whole", **_PYTHONS)
+        assert pythons.status == 500, pythons
+
+        served = _state(server)["served"]
+        kept = _ask(server, query, None, role="whole")
+        assert _state(server)["served"] == served
+        assert kept == pythons, (kept.status, kept.body[:300], pythons)

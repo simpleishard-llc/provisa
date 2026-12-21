@@ -1207,10 +1207,8 @@ def _kept_field(
 
         # REQ-2404: as the engine's read pool runs it (PgFederationRuntime.lent_read).
         written = Lowered(plan.physical_tree, "postgres").numbered(len(values)).compiled
-        lender = state.federation_engine.lent_pool().lender
     else:
         written = plan.direct.numbered(len(values)).compiled
-        lender = plan.handles(state).get(plan.source_id).lender  # REQ-1914
     slots: list[tuple[Any, ...]] = [
         ("variable", variables[at], [], binding.types[variables[at]])
         if at in variables
@@ -1253,6 +1251,9 @@ def _kept_field(
             cut_at=cut_at,
             record=_owed(record),
         )
+    # A PostgreSQL connection the adapter drives itself: lent by the engine's read pool, or by the
+    # source's own pool (REQ-1914). A source whose Python driver runs the statement lends none.
+    lender = state.federation_engine.lent_pool().lender if driver is None else driver.lender
     return http_graphql.Field(
         dumps(compiled.root_field) + b":",
         template,
@@ -1306,12 +1307,14 @@ def _run_by_python(driver: Any) -> bool:
     """Whether a kept read of ``driver``'s source has its statement run by the driver itself, for
     the adapter. REQ-2404 (amended 2026-12-14): a direct source that is not PostgreSQL, where its
     driver's call leaves room under the budget of a request; measured for MySQL, Oracle and SQL
-    Server, the drivers named here. Any other is Python's, request and all."""
+    Server, the drivers named here. Any other is Python's, request and all. The MySQL family's is
+    the Rust driver (REQ-2415), whose statements Python calls as it called PyMySQL's."""
     from provisa.executor.drivers.mysql import MySQLDriver
+    from provisa.executor.drivers.mysql_rust import MySQLRustDriver
     from provisa.executor.drivers.oracle import OracleDriver
     from provisa.executor.drivers.sqlserver import SQLServerDriver
 
-    return type(driver) in (MySQLDriver, OracleDriver, SQLServerDriver)
+    return type(driver) in (MySQLDriver, MySQLRustDriver, OracleDriver, SQLServerDriver)
 
 
 @dataclass(frozen=True)
