@@ -108,8 +108,10 @@ def _field(boot: Any, view: str) -> str:
     """The root field a list of ``view``'s rows is read by."""
     asked = _ask(boot, "{ __schema { queryType { fields { name } } } }")
     names = [f["name"] for f in json.loads(asked.body)["data"]["__schema"]["queryType"]["fields"]]
-    (field,) = [n for n in names if n.endswith(f"view_{view}")]
-    return field
+    wanted = f"view{view}".replace("_", "")
+    found = [n for n in names if n.replace("_", "").lower().endswith(wanted)]
+    assert len(found) == 1, names
+    return found[0]
 
 
 def _cached(query: str) -> str:
@@ -168,7 +170,8 @@ def test_the_processors_time_a_read_takes(server, path, capsys):
     """Requests a second and CPU a request of one small read, before (every request Python's, as
     an org with a windowed view was) and after (kept)."""
     variables = {"n": 1}
-    _stays_kept(server, _TRIPS, variables)
+    if path == "kept":
+        _stays_kept(server, _TRIPS, variables)
     body = json.dumps({"query": _TRIPS, "variables": variables}).encode()
     sent = {"X-Provisa-Role": "analyst", **(_PYTHONS if path == "Python's" else {})}
     worker = psutil.Process(server.worker_pids()[0])
