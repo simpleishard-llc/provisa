@@ -387,11 +387,30 @@ def test_an_interval_of_clickhouse_is_its_duration(clickhouse, value):
     assert nested_values("iv", run, written_by="clickhouse") == {1: _CH_DURATIONS[value]}
 
 
+#: An interval of a unit of a minute or longer, and its duration: the months, days or microseconds
+#: PostgreSQL's ``interval 'N unit'`` holds, none carried into another.
+_CH_LONGER = {
+    "toIntervalMinute(3)": "PT3M",
+    "toIntervalMinute(-90)": "-PT1H30M",
+    "toIntervalHour(25)": "PT25H",
+    "toIntervalDay(40)": "P40D",
+    "toIntervalDay(-3)": "-P3D",
+    "toIntervalWeek(1)": "P7D",
+    "toIntervalMonth(14)": "P1Y2M",
+    "toIntervalMonth(-1)": "-P1M",
+    "toIntervalQuarter(3)": "P9M",
+    "toIntervalYear(3)": "P3Y",
+    "toIntervalHour(0)": "PT0S",
+}
+
+
+@pytest.mark.parametrize("place", [None, *PLACES])
 @pytest.mark.parametrize("unit", ["Minute", "Hour", "Day", "Week", "Month", "Quarter", "Year"])
-def test_an_interval_of_clickhouses_longer_units(clickhouse, unit):
-    run = _ch_over(clickhouse, "iv", [f"toInterval{unit}(3)", "NULL"])
-    said = differences(["iv"], run, written_by="clickhouse")
-    assert not said, "\n".join(said)
+def test_an_interval_of_clickhouses_longer_units(clickhouse, unit, place):
+    values = [v for v in _CH_LONGER if v.startswith(f"toInterval{unit}(")]
+    run = _ch_over(clickhouse, "iv", [*values, "NULL"])
+    read = nested_values("iv", run, place, written_by="clickhouse")
+    assert read == {**{i: _CH_LONGER[v] for i, v in enumerate(values, 1)}, len(values) + 1: None}
 
 
 def test_a_time_of_clickhouse(clickhouse):
@@ -400,19 +419,20 @@ def test_a_time_of_clickhouse(clickhouse):
     assert not said, "\n".join(said)
 
 
-@pytest.mark.parametrize("place", list(PLACES))
+@pytest.mark.parametrize("place", [None, *PLACES])
 def test_a_time64_of_clickhouse(clickhouse, place):
-    """As PostgreSQL's JSON writes a time. The top level has ClickHouse's Arrow of one, whose bytes
-    it writes."""
+    """As PostgreSQL's JSON writes a time, at the top level and nested alike."""
     values = {
         "03:04:05.5": "03:04:05.5",
         "00:00:00": "00:00:00",
         "23:59:59.000001": "23:59:59.000001",
         "10:20:30.120": "10:20:30.12",
     }
-    run = _ch_over(clickhouse, "t", [f"CAST('{v}' AS Nullable(Time64(6)))" for v in values])
+    run = _ch_over(
+        clickhouse, "t", [*(f"CAST('{v}' AS Nullable(Time64(6)))" for v in values), "NULL"]
+    )
     read = nested_values("t", run, place, written_by="clickhouse")
-    assert read == dict(enumerate(values.values(), 1))
+    assert read == {**dict(enumerate(values.values(), 1)), len(values) + 1: None}
 
 
 @pytest.mark.parametrize("engine", ["postgres", "duck", "clickhouse"])
