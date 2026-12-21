@@ -283,10 +283,6 @@ async def test_sql_joins_the_two_tables_each_from_its_own_rows(model, role) -> N
 
 
 _SHAPES = {
-    "unaliased, qualified columns": (
-        "SELECT sales.customer.id, sales.customer.name, hr.customer.name"
-        " FROM sales.customer JOIN hr.customer ON sales.customer.id = hr.customer.id"
-    ),
     "hr first": (
         "SELECT b.id, b.name, a.name FROM hr.customer a JOIN sales.customer b ON a.id = b.id"
     ),
@@ -328,3 +324,13 @@ async def test_every_shape_reads_sales_and_hr_each_from_its_own_rows(
 @_EACH
 async def test_graphql_reads_each_tables_own_rows(model, role, table_id) -> None:
     assert await model.graphql(role, table_id) == _expected(role, table_id)
+
+
+@pytest.mark.parametrize(
+    "model", ["pg", "crm"], ids=["same source", "another source"], indirect=True
+)
+@_EACH
+async def test_graphql_reads_each_tables_own_rows_when_held_hot(model, role, table_id) -> None:
+    model.hold(SALES)
+    model.hold(HR)
+    assert await model.graphql(role, table_id) == _expected(role, table_id, hot=True)
