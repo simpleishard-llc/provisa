@@ -312,6 +312,8 @@ def built(request, tmp_path_factory):
     runtime = Runtime(engine)
     state = SimpleNamespace(
         model_db=_Pool(),
+        # The build's registered tables: no entity link view among them (REQ-2281).
+        tables=[],
         federation_engine=runtime,
         contexts={role: _context() for role in ("analyst", "restricted")},
     )
@@ -322,6 +324,15 @@ def built(request, tmp_path_factory):
 
     async def declared_keys(_conn, _ids):
         return {TABLE_ID: ["id"]}
+
+    # The domains' library tables registered (REQ-2282, amended 2026-12-17): none here, so only the
+    # tagged columns are searched.
+    async def no_library(_conn):
+        return {}
+
+    # The table's source, in service (REQ-2248: a search leaves a deleted source out).
+    async def kinds(_conn, ids):
+        return {source: ("postgresql", {}) for source in ids}
 
     async def reads(_state, _conn, _targets):
         return {TABLE_ID: TABLE_READ}
@@ -371,6 +382,8 @@ def built(request, tmp_path_factory):
         mp.setattr(text_runs, name, unrecorded)
     mp.setattr(scope, "load_targets", load_targets)
     mp.setattr(text_runtime, "declared_keys", declared_keys)
+    mp.setattr(text_runtime, "library_tables", no_library)
+    mp.setattr(text_runtime, "source_kinds", kinds)
     mp.setattr(text_runtime, "_reads", reads)
     mp.setattr(column_state_mod, "column_state", state_of)
     mp.setattr(catalog_commands, "_role_governance", lambda _state, role: role)
