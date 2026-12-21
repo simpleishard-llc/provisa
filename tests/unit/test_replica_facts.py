@@ -49,6 +49,7 @@ from tests.unit.test_query_residency import (
     STORE,
     _Backend,
     _built,
+    _failed_rebuild,
     _key,
     _record,
     _residency,
@@ -601,6 +602,51 @@ def test_a_read_grants_only_onto_the_record_it_judged():
     # Onto the record it judged, it is granted, with the build state it was given on.
     view.grant_old_on(ORG, key, retried, warn=True, now=NOW)
     assert view._table(ORG).old(key)[1:] == (True, replica_state.REQUESTED)
+
+
+@pytest.mark.asyncio
+async def test_a_warned_grant_racing_the_retry_another_read_published_gives_no_permission(
+    wiring, plane, monkeypatch
+):
+    """N1. Read A finds the refresh FAILED and answers from the old copy with its warning; before
+    its grant lands, after the replica's lock, another read publishes the record with the retry
+    requested. A's grant does not land on that record, so the reader has nothing to extend, and
+    a busy table read live while it builds is read live, as Python reads it."""
+    monkeypatch.setattr(
+        "provisa.federation.replica_routing.live_while_building", lambda source, table, engine: True
+    )
+    wiring.hold = True  # the retry stays requested
+    pets = _table("pets-db", "pets", cache_ttl=60)
+    state = _state([_source("pets-db")], [pets], _Backend(), plane)
+    await _expired(plane, pets)
+    await _failed_rebuild(plane, pets)
+    view = view_for(state)
+    real_grant = view.grant_old_on
+
+    def racing(org_id, key, record, *, warn, now):
+        _known, held = view.known(org_id, key)
+        if held is not None and held.build_state == replica_state.FAILED:
+            # Read B publishes the retry, last_error kept until a build completes.
+            retried = dataclasses.replace(held, build_state=replica_state.REQUESTED)
+            view.read(org_id, key, retried, by_read=False)
+        real_grant(org_id, key, record, warn=warn, now=now)
+
+    view.grant_old_on = racing  # type: ignore[method-assign]
+    first = await _residency(state, {"pets-db"})
+    view.grant_old_on = real_grant  # type: ignore[method-assign]
+    assert first.past_freshness  # FAILED: the old copy with its warning
+    assert view._table(current_org.get(None)).old(_key(pets)) is None
+    async with plane.acquire() as conn:
+        assert await replica_state.request_build(conn, _key(pets), replica_state.REASON_OPERATOR)
+    for _ in range(3):
+        await asyncio.sleep(0.15)
+        await view.reread(state, everything=False)
+    from_facts = await _residency(state, {"pets-db"})
+    view.forget(current_org.get(None))  # Python decides
+    by_python = await _residency(state, {"pets-db"})
+    assert _key(pets) not in by_python.replicas_read  # read live while the retry runs
+    assert from_facts.replicas_read.keys() == by_python.replicas_read.keys()
+    assert from_facts.past_freshness == by_python.past_freshness
 
 
 def test_a_grant_the_record_does_not_allow_is_refused():
