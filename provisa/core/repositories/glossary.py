@@ -77,7 +77,7 @@ from provisa.core.glossary import (
 from provisa.compiler.sql_types import key_list
 from provisa.core.models import Cardinality
 from provisa.core.repositories import identity
-from provisa.core.repositories.consequences import admit_delete
+from provisa.core.repositories.consequences import Change, admit_delete, assess
 from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
 from provisa.reference_library.domain_tables import owned_kind
 from provisa.core.schema_org import (
@@ -1482,7 +1482,14 @@ async def keep_in_service(conn: "Connection", term_id: int) -> bool:
     """Revive a term the model deprecated when it lost its last column (:func:`_settle_terms`):
     something names it again -- a column ref deriving it, a classification kind (REQ-2147). A
     curator's deprecation (``deprecation_asserted``) is not this flag and is left alone. True when
-    the term was deprecated so."""
+    the term was deprecated so. The save passes the consequences gate (REQ-1969) as every save of
+    a term does; it neither deletes the term nor takes anything out of it."""
+    assessment = await assess(conn, Change(ObjectRef("glossary_term", term_id)))
+    if not assessment.passes(None):
+        raise RuntimeError(
+            f"glossary term {term_id}: the consequences gate did not pass keeping it in service "
+            f"({assessment.verdict.value})"
+        )
     result = await conn.execute_core(
         update(glossary_terms)
         .where(glossary_terms.c.id == term_id, glossary_terms.c.deprecated.is_(True))
