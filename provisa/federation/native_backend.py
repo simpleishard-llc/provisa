@@ -866,6 +866,7 @@ class NativeEngineBackend(EngineBackend):
                     )
                     self._attached.discard(key)
                     self._detached.add(key)
+                self._failed.pop(key, None)  # REQ-1914: read from its replica, never attached
                 return
             fields = (
                 mongo_fields.get((src.id, schema_name, table_name), [])
