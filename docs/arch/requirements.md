@@ -29089,3 +29089,15 @@ Maintainer 2026-12-20 (relates to [REQ-2281](#REQ-2281)). OPTIONAL RELATIONSHIPS
 **Code:** —
 
 **Tests:** —
+
+## 10. UI & Admin Surfaces
+
+### REQ-2427 · UI Explorer Pages {#REQ-2427}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** ui
+
+Maintainer 2026-12-21, from the design canvas https://claude.ai/artifact/GErcmk6u8DZZbHkbMLuATF (artboard NL page: answer first). ASK YOUR DATA, ANSWER FIRST. The Explore NL page (provisa-ui/src/pages/NlPage.tsx) is titled Ask your data and shows the answer before the generated queries. (1) One question box: the text area grows with the question; the send button sits inside the box at the bottom right, and Cmd/Ctrl+Enter sends; the domain scope and the role sit inside the box as chips that open their pickers, and the page's other controls (the Strict switch and its held-on rule) sit beside them. (2) The guidance on writing a good question is one link under the title that opens it on demand, never a panel that is always open. (3) The example questions are chips under the box; choosing one fills the box and sends it. (4) The answer comes first, in one card: a title from the question, the row count, the time and the route, and a Chart | Table switch. Chart is the default when the result has one category column and one numeric column; otherwise Table. (5) Beside the answer, How this was answered lists the tables used, the joins followed, what was sent to the model as the NL job records it, and the row security applied for the reader's role. (6) The generated queries follow in one card with a tab per language (SQL, GraphQL, Cypher, gRPC, JSON:API, OpenAPI). Each tab has Copy and Open in its editor (the existing deep links) and shows its own result or error, as each panel does today. This card replaces the grid of always-open panels. Built from the Mantine components the UI already uses; no new UI library.
+
+**Code:** —
+
+**Tests:** —
