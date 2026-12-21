@@ -138,6 +138,12 @@ def connection_mark(source: Any) -> str:
     return _digest(json.dumps(fields, sort_keys=True, default=str), source.catalog)
 
 
+def catalog_mark(statement: str, catalog: str) -> str:
+    """What is recorded of the statement that made the engine catalog ``catalog``, which holds its
+    connection's credential: a slow digest salted with the catalog name (``attach_record``)."""
+    return _digest(statement, catalog)
+
+
 @functools.lru_cache(maxsize=1024)
 def _digest(connection: str, catalog: str) -> str:
     made = hashlib.pbkdf2_hmac("sha256", connection.encode(), catalog.encode(), _MARK_ROUNDS)

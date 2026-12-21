@@ -59,12 +59,14 @@ def test_bound_but_unconnected_terminal_still_issues_catalog_ddl(backend, monkey
     seen: dict = {}
     monkeypatch.setattr(
         "provisa.core.catalog.create_catalog",
-        lambda conn, source, pw, catalog_name=None: seen.update(
+        lambda conn, source, pw, catalog_name=None, standing=None: seen.update(
             conn=conn, source=source.id, catalog_name=catalog_name
         ),
     )
 
-    backend.register_source(state, _source(), "pw", catalog_name="org_kstott__pet_store_sqlite")
+    backend.register_source(
+        state, _source(), "pw", catalog_name="org_kstott__pet_store_sqlite", made_at=1
+    )
 
     assert seen["conn"] is opened
     assert seen["catalog_name"] == "org_kstott__pet_store_sqlite"
@@ -83,10 +85,10 @@ def test_live_terminal_reuses_its_connection_and_keeps_it_open(backend, monkeypa
     seen: dict = {}
     monkeypatch.setattr(
         "provisa.core.catalog.create_catalog",
-        lambda conn, source, pw, catalog_name=None: seen.update(conn=conn),
+        lambda conn, source, pw, catalog_name=None, standing=None: seen.update(conn=conn),
     )
 
-    backend.register_source(state, _source(), "pw")
+    backend.register_source(state, _source(), "pw", made_at=1)
 
     assert seen["conn"] is live
     assert not live.closed
@@ -99,7 +101,7 @@ def test_terminal_with_neither_connection_nor_kwargs_provisions_nothing(backend,
         lambda *a, **k: pytest.fail("no terminal to provision against"),
     )
 
-    backend.register_source(state, _source(), "pw")
+    backend.register_source(state, _source(), "pw", made_at=1)
 
 
 def test_drop_and_analyze_follow_the_same_wake_contract(backend, monkeypatch):

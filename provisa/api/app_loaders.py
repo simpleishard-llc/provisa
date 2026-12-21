@@ -443,6 +443,69 @@ def takes_pool(source: Source) -> bool:
     )
 
 
+def pool_address(src: Source) -> str:
+    """Where ``src``'s pool dials, for a message: its file, or its host and port."""
+    from provisa.compiler.sql_rewrite import FLAT_NAMESPACE_SOURCES
+
+    if src.type.value in FLAT_NAMESPACE_SOURCES:
+        return str(src.path or src.database)
+    return f"{resolve_secrets(src.host) if src.host else 'localhost'}:{src.port}"
+
+
+async def open_source_pool(state: Any, src: Source, *, made_at: int) -> None:  # REQ-053, REQ-1882
+    """Open ``src``'s direct pool from the source as stored, and record its colocation key.
+
+    The one call a boot, a reload and an edit (update_source) make, so every connection field of
+    the Source reaches the pool: an edit that passed its own list of arguments left out
+    use_pgbouncer and pgbouncer_port, and an edited PgBouncer source dialled PostgreSQL directly.
+    Secret references resolve in the organisation the caller has bound. ``made_at`` as
+    :meth:`SourcePool.add` takes it.
+    """
+    from provisa.compiler.sql_rewrite import FLAT_NAMESPACE_SOURCES
+    from provisa.transpiler.router import CODE_SOURCES
+
+    _is_flat_file = src.type.value in FLAT_NAMESPACE_SOURCES
+    resolved_pw = resolve_secrets(src.password, credential=True)
+    resolved_host = (
+        "" if _is_flat_file else (resolve_secrets(src.host) if src.host else "localhost")
+    )
+    resolved_database = (src.path or src.database) if _is_flat_file else src.database
+    state.source_dsns[src.id] = (
+        resolved_database
+        if _is_flat_file
+        # REQ-2100: a code source is no database another source can share.
+        else f"code:{src.id}"
+        if src.type.value in CODE_SOURCES
+        # REQ-863: one database under one login, never two logins' grants as one.
+        else colocation_key(
+            resolved_host,
+            src.port,
+            src.database,
+            src.username,
+            resolved_pw,
+            resolve_secret_fields(src.federation_hints),
+        )
+    )
+    await state.source_pools.add(
+        source_id=src.id,
+        source_type=src.type.value,
+        host=resolved_host,
+        port=src.port,
+        database=resolved_database,
+        user=src.username,
+        password=resolved_pw,
+        min_size=src.pool_min,
+        max_size=src.pool_max,
+        use_pgbouncer=src.use_pgbouncer,
+        pgbouncer_port=src.pgbouncer_port,
+        # Warehouse connection extras (Databricks http_path, Snowflake account/warehouse,
+        # ClickHouse scheme, an Exasol certificate pin) the standard args can't carry
+        # (REQ-986/987/988, REQ-1731).
+        extra=resolve_secret_fields(src.federation_hints),
+        made_at=made_at,
+    )
+
+
 async def _build_source_pools_and_enums(
     config: ProvisaConfig, extra_sources: list[Source] | None = None, *, made_at: int
 ) -> None:  # REQ-012, REQ-221, REQ-1730
@@ -462,8 +525,6 @@ async def _build_source_pools_and_enums(
     """
     from provisa.api.app import state
     from provisa.api.data.pgwire_write import start_write_server
-    from provisa.transpiler.router import CODE_SOURCES
-    from provisa.compiler.sql_rewrite import FLAT_NAMESPACE_SOURCES
     from provisa.core.secrets_store import bound_to_request_org
 
     # Catalog names + source types must exist before pools/domains read them (idempotent — also
@@ -490,53 +551,11 @@ async def _build_source_pools_and_enums(
             # REQ-1946: a SharePoint or Salesforce source's pgwire server takes its writes on
             # every engine; started now (in the background) so it is listening before a write.
             start_write_server(src)
-            _is_flat_file = src.type.value in FLAT_NAMESPACE_SOURCES
             if takes_pool(src):
-                resolved_pw = resolve_secrets(src.password, credential=True)
-                resolved_host = (
-                    ""
-                    if _is_flat_file
-                    else (resolve_secrets(src.host) if src.host else "localhost")
-                )
-                resolved_database = (src.path or src.database) if _is_flat_file else src.database
-                state.source_dsns[src.id] = (
-                    resolved_database
-                    if _is_flat_file
-                    # REQ-2100: a code source is no database another source can share.
-                    else f"code:{src.id}"
-                    if src.type.value in CODE_SOURCES
-                    # REQ-863: one database under one login, never two logins' grants as one.
-                    else colocation_key(
-                        resolved_host,
-                        src.port,
-                        src.database,
-                        src.username,
-                        resolved_pw,
-                        resolve_secret_fields(src.federation_hints),
-                    )
-                )
                 # Best-effort: an unreachable/misconfigured source must not abort startup —
                 # the engine-routed path still works. See startup_resilience.
-                with tolerate_startup_failure(
-                    f"direct pool for {src.id!r} ({resolved_database if _is_flat_file else f'{resolved_host}:{src.port}'})"
-                ):
-                    await state.source_pools.add(
-                        source_id=src.id,
-                        source_type=src.type.value,
-                        host=resolved_host,
-                        port=src.port,
-                        database=resolved_database,
-                        user=src.username,
-                        password=resolved_pw,
-                        min_size=src.pool_min,
-                        max_size=src.pool_max,
-                        use_pgbouncer=src.use_pgbouncer,
-                        pgbouncer_port=src.pgbouncer_port,
-                        # Warehouse connection extras (Databricks http_path, Snowflake account/
-                        # warehouse, ClickHouse scheme) the standard args can't carry (REQ-986/987/988).
-                        extra=resolve_secret_fields(src.federation_hints),
-                        made_at=made_at,
-                    )
+                with tolerate_startup_failure(f"direct pool for {src.id!r} ({pool_address(src)})"):
+                    await open_source_pool(state, src, made_at=made_at)
 
     # WebSocket + RSS sources — register for SSE subscription dispatch
     for _src in (*config.sources, *(extra_sources or ())):
@@ -632,7 +651,12 @@ async def apply_configuration(
             state.settings_overrides = await read_org_overrides(model_db)
             domain_policy.configure(*own_domain_policy(state.settings_overrides))
         async with bound_to_request_org():
-            register_sources(state.federation_engine, list(config.sources), state.source_catalogs)
+            register_sources(
+                state.federation_engine,
+                list(config.sources),
+                state.source_catalogs,
+                made_at=made_at,
+            )
         await _build_source_pools_and_enums(config, made_at=made_at)
         await _resolve_pk_from_sources()
         await _track_config_foreign_keys(config)  # REQ-2400

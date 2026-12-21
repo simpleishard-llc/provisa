@@ -90,7 +90,14 @@ def label_map(request, monkeypatch):
         view_row(v, _IDS[(v.kind, v.key)], [_ROLE])
         for v in (hub_table("customer"), values_table("customer"), link_table("sales"))
     ]
-    entity_rels = relationships(_ENTITIES, _DECLARED, registered=tables, naming_rules=[], ids=_IDS)
+    entity_rels = relationships(
+        _ENTITIES,
+        _DECLARED,
+        registered=tables,
+        naming_rules=[],
+        ids=_IDS,
+        tables={t["id"]: t for t in tables},
+    )
     classes, refused = class_tables(tables, _GROUNDINGS, _TERMS, _REFS)
     assert refused == {}
     tables = [*tables, *entity_tables, *classes]

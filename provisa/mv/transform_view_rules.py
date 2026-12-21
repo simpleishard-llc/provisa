@@ -258,7 +258,9 @@ class _Lineage:
         computes it from, and the column of the view's registered table it is, whose mask and
         visibility for the reader hold on it as an input's do."""
         outputs = self.of_query(parsed_view(self.views[view]), {})
-        table_id = self.table_map.get(view)
+        from provisa.compiler.stage2 import view_table_id  # noqa: PLC0415
+
+        table_id = view_table_id(view, self.table_map)
         if table_id is None:
             return outputs
         return {name: lineage | {(table_id, name)} for name, lineage in outputs.items()}
@@ -391,6 +393,7 @@ def tables_read(
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
     from provisa.compiler.sql_validator import command_table_arguments  # noqa: PLC0415
 
+    from provisa.compiler.stage2 import view_table_id  # noqa: PLC0415
     from provisa.mv.view_read import view_names  # noqa: PLC0415
 
     lowered = {name.lower(): command for name, command in commands.items()}
@@ -408,7 +411,7 @@ def tables_read(
                     seen.add(view)
                     if view not in owned:
                         pending.append(views[view])
-                    if (own := table_map.get(view)) is not None:
+                    if (own := view_table_id(view, table_map)) is not None:
                         found.add(own)
             elif (table_id := table_id_of(table, table_map)) is not None:
                 found.add(table_id)
@@ -607,7 +610,7 @@ def reader_rows(
     to a code command with no relationship to the view, or read by a view whose rows fold its
     inputs together -- is refused naming the table: those rows cannot be filtered by it."""
     from provisa.compiler.naming import apply_sql_name  # noqa: PLC0415
-    from provisa.compiler.stage2 import registered_name  # noqa: PLC0415
+    from provisa.compiler.stage2 import registered_name, view_table_ids  # noqa: PLC0415
     from provisa.security.masking import MaskType, mask_expression  # noqa: PLC0415
 
     held = reference.alias_or_name
@@ -664,7 +667,7 @@ def reader_rows(
         # An output that is a given table's relationship key derives from that key column only.
         if (table_id, input_column) in lineage.get(view_column, frozenset()):
             lineage[view_column] = frozenset({(table_id, input_column)})
-    read_views = {gov.table_map[v] for v in views if v in gov.table_map}
+    read_views = set(view_table_ids(gov.table_map, views).values())
 
     def hidden(table_id: int, column: str) -> bool:
         """Whether a view the definition reads hides ``column`` from the reader. A base table's
