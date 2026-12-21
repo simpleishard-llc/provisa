@@ -49,6 +49,7 @@ from tests.unit.test_entities_router import (  # noqa: F401
     _veto,
     ground_name,
     plane,
+    refused_rows,
     serve_as,
 )
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
@@ -583,3 +584,68 @@ async def test_a_veto_names_no_node_matched_through_an_alias_list_the_steward_do
     monkeypatch.setattr(_entity_admission, "kept_reads", with_a_list)
     shown = (await _vetoes())["vetoes"]
     assert [p["joined_by"] for p in shown] == [None] and shown[0]["rows"]
+
+
+# --- REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): refused cross-reference rows
+
+
+def _hook_on(monkeypatch, table_id: int, hook: _Hook) -> _Hook:
+    for name in (
+        "approval_hook",
+        "approval_hook_config",
+        "table_approval_hooks",
+        "source_approval_hooks",
+    ):
+        monkeypatch.setattr(appmod.state, name, None, raising=False)
+    installed = _install(appmod.state, hook, (table_id,))
+    assert installed is not None
+    return installed
+
+
+async def test_a_steward_shown_refused_crosswalk_rows_is_asked_for_their_table(
+    refused_rows,  # noqa: F811
+    monkeypatch,
+):
+    xref = refused_rows.ids["party_xref"]
+    serve_as(monkeypatch, refused_rows.ids)
+    hook = _hook_on(monkeypatch, xref, _Hook())
+    out = await entities_router.crosswalk_refusals(_request("entity_steward"))
+    assert [r["key_text"] for r in out["refusals"]] == ["99"]
+    [asked] = hook.asked
+    assert str(xref) in asked.tables
+    assert (asked.user, asked.roles, asked.operation) == (PERSON, ["entity_steward"], "query")
+
+
+@pytest.mark.parametrize("answer", [{"approved": False}, {"additional_filter": "id = 1"}])
+async def test_a_denial_or_a_filter_refuses_refused_crosswalk_rows(
+    refused_rows,  # noqa: F811
+    monkeypatch,
+    answer,
+):
+    xref = refused_rows.ids["party_xref"]
+    serve_as(monkeypatch, refused_rows.ids)
+    recorded = AsyncMock(return_value=None)
+    monkeypatch.setattr("provisa.audit.pipeline.write_denial", recorded)
+    _hook_on(monkeypatch, xref, _Hook(**answer))
+    with pytest.raises(ApprovalDenied):
+        await entities_router.crosswalk_refusals(_request("entity_steward"))
+    assert recorded.await_count == 1  # REQ-1386
+
+
+@pytest.mark.parametrize("case", list(_HELD_BACK))
+async def test_refused_crosswalk_rows_a_steward_does_not_read_as_they_are_are_counted(
+    refused_rows,  # noqa: F811
+    monkeypatch,
+    case,
+):
+    xref = refused_rows.ids["party_xref"]
+    rules = _HELD_BACK[case](xref)
+    if case == "a mask":
+        rules = {"masking_rules": {(xref, "pkey_src_object"): ("rule", "varchar")}}
+    if case == "a column it is not served":
+        rules = {"visible_columns": {xref: frozenset({"rowid_object"})}}
+    serve_as(monkeypatch, refused_rows.ids, **rules)
+    hook = _hook_on(monkeypatch, xref, _Hook())
+    out = await entities_router.crosswalk_refusals(_request("entity_steward"))
+    assert out == {"refusals": [], "hidden_count": 1}
+    assert hook.asked == []

@@ -145,6 +145,7 @@ const PARTY: EntityDetail = {
   kinds: [{ id: "email_address", label: "Email address", numeric: false }],
   aliases: [],
   alias_lists: [],
+  crosswalks: [],
   exclusions: [],
 };
 
@@ -253,6 +254,70 @@ describe("EntityPanel Aliases section", () => {
     expect(api.removeEntityAlias.mock.calls).toEqual([["party", "IBM"]]);
     expect(api.addEntityAlias.mock.calls).toEqual([
       ["party", { alias: "Big Blue", canonical: "International Business Machines" }],
+    ]);
+  });
+});
+
+// REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the panel lists the entity's
+// cross-reference tables, read only; the edit form holds them and sends them back on save.
+const XREF = {
+  table_id: 3,
+  golden_column: "rowid_object",
+  system_column: "rowid_system",
+  source_table_column: null,
+  key_column: "pkey_src_object",
+  hidden: false as const,
+  table: "mdm.c_party_xref",
+  mappings: [
+    {
+      system: "CRM",
+      source_table: null,
+      table_id: 1,
+      separator: null,
+      columns: ["id"],
+      table: "crm.customers",
+    },
+  ],
+};
+
+describe("EntityPanel Cross-reference tables section", () => {
+  it("lists each cross-reference table with its columns and mappings, read only", async () => {
+    const panel = await matchingTab({ ...PARTY, crosswalks: [XREF] });
+    const section = within(panel).getByTestId("entity-crosswalks-section");
+    const item = within(section).getByTestId("entity-crosswalk-0");
+    expect(item.textContent).toBe(
+      "mdm.c_party_xref golden id rowid_object, system rowid_system, key pkey_src_object: CRM to crm.customers",
+    );
+    expect(within(section).queryByRole("button")).toBeNull();
+  });
+
+  it("says there are none when the entity has none", async () => {
+    const panel = await matchingTab(PARTY);
+    const section = within(panel).getByTestId("entity-crosswalks-section");
+    expect(section.textContent).toContain("No cross-reference tables.");
+  });
+
+  it("sends a held cross-reference table back as stored", async () => {
+    api.updateEntity.mockResolvedValue({});
+    await matchingTab({ ...PARTY, crosswalks: [XREF], can_edit: true }, true);
+    await userEvent.click(screen.getByTestId("entity-edit-party"));
+    const form = await screen.findByTestId("entity-edit-form");
+    expect(within(form).getByTestId("entity-edit-crosswalk-0").textContent).toContain(
+      "mdm.c_party_xref",
+    );
+    await userEvent.click(screen.getByTestId("entity-edit-submit"));
+    await vi.waitFor(() => expect(api.updateEntity).toHaveBeenCalled());
+    expect(api.updateEntity.mock.calls.at(-1)?.[1].crosswalks).toEqual([
+      {
+        table_id: 3,
+        golden_column: "rowid_object",
+        system_column: "rowid_system",
+        source_table_column: null,
+        key_column: "pkey_src_object",
+        mappings: [
+          { system: "CRM", source_table: null, table_id: 1, separator: null, columns: ["id"] },
+        ],
+      },
     ]);
   });
 });
