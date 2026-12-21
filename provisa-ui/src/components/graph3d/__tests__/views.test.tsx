@@ -442,7 +442,8 @@ describe("a term's page snippet", () => {
       ],
       edges: [{ id: "e", a: "term:3", b: "term:2", kind: "term_edge", label: "PART_OF" }],
     };
-    setStored("graph3d.ontology-snippet.term:3", JSON.stringify({ flat: false }));
+    // A reader who chose 3D for a term's graph (its options are the surface's, maintainer 2026-12-21).
+    setStored("graph3d.term-graph.org", JSON.stringify({ flat: false }));
     snippet(termPreset(3), "test3");
     await waitFor(() => expect(made.scenes).toHaveLength(1));
     fireEvent.click(within(screen.getByTestId("snip-depth")).getByRole("radio", { name: "3" }));
@@ -472,8 +473,9 @@ describe("a term's graph, expanded from its page", () => {
   };
   const open = async () => {
     reads.dataOf = (s) => (s.focus === "term:customer" ? reach : whole);
-    // A reader who chose 3D here: what matters is the expanded view.
-    setStored("graph3d.ontology-snippet.term:customer", JSON.stringify({ flat: false }));
+    // A reader who chose 3D for a term's graph, inline and expanded alike (its options are the
+    // surface's, maintainer 2026-12-21): what matters is the expanded view.
+    setStored("graph3d.term-graph.org", JSON.stringify({ flat: false }));
     snippet({ ...termPreset(0), focus: "term:customer" }, "Customer");
     await waitFor(() => expect(made.scenes).toHaveLength(1));
     reads.scopes.length = 0;

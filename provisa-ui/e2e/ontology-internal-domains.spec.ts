@@ -109,6 +109,9 @@ test.describe("the Ontology View draws no internal domain", () => {
     // The checkbox's input is drawn by its label: the label is what the reader clicks.
     await page.getByText("Show the rest of the model", { exact: true }).click({ timeout: 60_000 });
     await expect(page.getByTestId("graph3d-rest")).toBeChecked();
+    // A term's graph opens in 2D, as its inline graph does (maintainer 2026-12-21), and the Layers
+    // control is 3D's: the reader turns it to 3D to turn every layer on.
+    await page.getByTestId("graph3d-dimension").getByText("3D", { exact: true }).click();
     await everyLayer(page, "graph3d");
     await expect.poll(() => seen.reads).toBeGreaterThan(1);
     for (const width of [1280, 1900]) await drawAt(page, width, "term-graph-rest", "graph3d");
