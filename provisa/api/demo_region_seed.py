@@ -182,12 +182,18 @@ def _attach(con: Any, alias: str, dsn: str, *, read_only: bool) -> None:
 
 
 def copy_tables(
-    src: str, src_schema: str, dst: str, dst_schema: str, tables: list[str] | None = None
+    src: str,
+    src_schema: str,
+    dst: str,
+    dst_schema: str,
+    tables: list[str] | None = None,
+    *,
+    leave_out: frozenset[str] = frozenset(),
 ) -> list[str]:
-    """Copy every table of ``src_schema`` in the store ``src`` -- or those of ``tables`` it holds
-    -- into ``dst_schema`` of the store ``dst``, rows and all, each replacing a table of its name
-    there; the tables copied. Either store is a DuckDB file (a seed) or a PostgreSQL store (a
-    region's); one store may be both, a schema copied within it."""
+    """Copy every table of ``src_schema`` in the store ``src`` but those of ``leave_out`` -- or
+    those of ``tables`` it holds -- into ``dst_schema`` of the store ``dst``, rows and all, each
+    replacing a table of its name there; the tables copied. Either store is a DuckDB file (a seed)
+    or a PostgreSQL store (a region's); one store may be both, a schema copied within it."""
     con = _connect()
     try:
         same = src == dst
@@ -202,7 +208,7 @@ def copy_tables(
                 "AND schema_name = ? ORDER BY table_name",
                 [src_schema],
             ).fetchall()
-            if tables is None or r[0] in tables
+            if (r[0] not in leave_out if tables is None else r[0] in tables)
         ]
         con.execute(f'CREATE SCHEMA IF NOT EXISTS {target}."{dst_schema}"')
         for name in names:
@@ -214,6 +220,29 @@ def copy_tables(
         return names
     finally:
         con.close()
+
+
+def entity_build_tables(template_org: str) -> frozenset[str]:
+    """The tables a build of each entity of ``template_org``'s demo stages its work in, in its
+    replicas schema (entities.build.Resolution, named by entities.runner): the build's, not the
+    template's data. A build dropping one while that schema is copied failed the copy with
+    "relation ... does not exist" (UI e2e run 50559335304, retail), so a copy leaves them out."""
+    from provisa.api.demo_templates import demo_entities, template_seed
+    from provisa.compiler.naming import entity_stage_name
+    from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.entities.build import Resolution
+    from provisa.entities.served import ENTITY_SCHEMA
+    from provisa.federation.replica_address import replica_table_name
+
+    parts = (*Resolution.STAGES, Resolution.SUGGESTED_STAGE)
+    return frozenset(
+        # The stage table's name as entities.runner's stage_table gives it.
+        replica_table_name(
+            DERIVED_SOURCE_ID, ENTITY_SCHEMA, f"{entity_stage_name(entity, part)}__stage"
+        )
+        for entity in demo_entities(template_seed(template_org))
+        for part in parts
+    )
 
 
 def held_rows(dsn: str, schema: str, tables: list[str]) -> dict[str, int]:
@@ -430,7 +459,12 @@ async def export_seed(template_org: str, demo_directory: Path) -> None:
     seed.unlink(missing_ok=True)
     dsn = f"duckdb:///{seed}"
     replicas = await asyncio.to_thread(
-        copy_tables, store.replicas_url, replicas_schema(template_org, store.region), dsn, _REPLICAS
+        copy_tables,
+        store.replicas_url,
+        replicas_schema(template_org, store.region),
+        dsn,
+        _REPLICAS,
+        leave_out=entity_build_tables(template_org),
     )
     views = await asyncio.to_thread(
         copy_tables, store.views_url, views_schema(template_org, store.region), dsn, _VIEWS
@@ -622,6 +656,7 @@ async def copy_to_sandbox(template_org: str, org_id: str) -> None:
     """The template's replicas and views, region by region, into the sandbox's schemas in each
     region's stores, with their record: this node's region's as built for the sandbox's own
     store, another's as that region wrote it."""
+    building = entity_build_tables(template_org)
     for store in await org_region_stores(template_org):
         region = store.region
         await asyncio.to_thread(
@@ -630,6 +665,7 @@ async def copy_to_sandbox(template_org: str, org_id: str) -> None:
             replicas_schema(template_org, region),
             store.replicas_url,
             replicas_schema(org_id, region),
+            leave_out=building,
         )
         await asyncio.to_thread(
             copy_tables,
