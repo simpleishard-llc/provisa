@@ -744,6 +744,16 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
         alias_q = alias if alias else name
         quoted_aliases.add(alias_q)
         quoted_aliases.add(read_name(node))  # and the governed relation's it stands in
+        lost = [part for part in ("joins", "laterals", "pivots") if node.args.get(part)]
+        if lost:
+            # REQ-039: the table is rebuilt below from its name, alias and sample alone. A join
+            # written on it (`a JOIN b JOIN c ON .. ON ..`, or inside parentheses), or a PIVOT,
+            # would be dropped and the statement read rows it never joined: refused by name.
+            raise PermissionError(
+                f"[V006] Relation {node.sql(dialect='postgres')!r} carries "
+                f"{' and '.join(lost)} of its own, which is not supported: write its relations "
+                "without parentheses, each join after the one before it with its own ON"
+            )
         # REQ-1942: a TRUNCATE's target takes no alias -- its grammar has no place for one, and
         # it has no column qualifiers to keep bound. Nor does an INSERT's (REQ-670): its column
         # list follows the target, and read back `INSERT INTO t AS t (a, b)` is an alias that

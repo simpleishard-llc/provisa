@@ -203,6 +203,49 @@ def reshaped(rule: Rule) -> list[str]:  # REQ-1366
     ]
 
 
+#: How a rule refused by :func:`nested_joins` is written instead.
+_FLAT_JOINS = (
+    "write its relations without parentheses, each join after the one before it with its own "
+    "ON (FROM a JOIN b ON .. JOIN c ON ..)"
+)
+
+
+def _item_written(node: exp.Expr) -> str:  # pyright: ignore[reportPrivateImportUsage]
+    """The FROM item ``node`` written out with the joins it holds: a LATERAL is written without
+    them, so they are written after it here."""
+    bare = node.copy()
+    bare.set("joins", None)
+    return " ".join(
+        [bare.sql(dialect="postgres")]
+        + [join.sql(dialect="postgres") for join in node.args.get("joins") or ()]
+    )
+
+
+def nested_joins(rule: Rule) -> list[str]:  # REQ-039, REQ-1366
+    """Each FROM item of ``rule`` that is a parenthesised group, ``(a JOIN b ON ..)`` or ``(a)
+    x``, or that holds a join of its own, ``a JOIN b JOIN c ON .. ON ..`` (on a table, a derived
+    table, a VALUES list or a LATERAL), written out as a problem. Put into a statement such a join
+    is lost -- the table is rebuilt without it (sql_rewrite.normalized_tables), a LATERAL is
+    written out without it -- so the rule would read rows it never joined; and an engine may
+    resolve a name inside a group to the governed row outside it. Refused by name, never
+    dropped, as a client's statement of that form is (stage2.parenthesised_join_tables)."""
+    problems: list[str] = []
+    for node in rule.walk():
+        if isinstance(node, exp.Select):
+            continue
+        if node.args.get("joins") or node.args.get("laterals"):
+            problems.append(
+                f"reads {_item_written(node)!r}, a join written on a joined item or inside "
+                f"parentheses, which a rule cannot read: {_FLAT_JOINS}"
+            )
+        elif isinstance(node, exp.Subquery) and not isinstance(node.this, exp.Query):
+            problems.append(
+                f"reads {node.sql(dialect='postgres')!r}, a parenthesised FROM item, which a "
+                f"rule cannot read: {_FLAT_JOINS}"
+            )
+    return problems
+
+
 def registered_under(
     said: str, table_map: Mapping[str, int], domain_names: AbstractSet[str]
 ) -> set[int]:
@@ -301,11 +344,15 @@ def name_tables_as_registered(
     # Which are the rule's own CTEs is read before any name changes.
     tables = [table for table in rule.find_all(exp.Table) if not names_a_cte_in_scope(table)]
     # A LATERAL function or an unnest is no table; a function held as one is refused below.
-    problems = [
-        _function_problem(said)
-        for node in rule.find_all(exp.Lateral, exp.Unnest)
-        if (said := _rows_function(node)) is not None
-    ] + reshaped(rule)
+    problems = (
+        [
+            _function_problem(said)
+            for node in rule.find_all(exp.Lateral, exp.Unnest)
+            if (said := _rows_function(node)) is not None
+        ]
+        + reshaped(rule)
+        + nested_joins(rule)
+    )
     for table in tables:
         table.meta.pop(AS_WRITTEN, None)
         if isinstance(table.this, exp.Values):
@@ -356,6 +403,11 @@ def refuse_unresolved_tables(rule: Rule) -> None:  # REQ-039, REQ-1366
     pivots = reshaped(rule)
     if pivots:
         raise RuleTableUnresolved(f"Row rule {pivots[0]}")
+    grouped = nested_joins(rule)
+    if grouped:
+        # A stored rule saved before this check, too: it serves nothing rather than rows it
+        # never joined.
+        raise RuleTableUnresolved(f"Row rule {grouped[0]}")
     for table in rule.find_all(exp.Table):
         problem = table.meta.get(UNRESOLVED)
         if problem is not None:

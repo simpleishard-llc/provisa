@@ -55,6 +55,7 @@ from provisa.compiler.rls import (
     RuleNameUnanswered,
     answering_names,
     model_only_names,
+    nested_joins,
     qualified_filter,
     reshaped,
     row_names,
@@ -478,6 +479,9 @@ def validate_rls_predicate(  # REQ-1676
     pivots = reshaped(tree)
     if pivots:
         return f"RLS predicate {pivots[0]}"  # REQ-1366: refused, never dropped
+    grouped = nested_joins(tree)
+    if grouped:
+        return f"RLS predicate {grouped[0]}"  # REQ-039: refused, never dropped
 
     target_tables = [_table_from_row(r) for r in targets]
     registry_tables = _Registry.of(registry, source_catalogs, naming)

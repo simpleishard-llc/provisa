@@ -9,10 +9,11 @@
 # permission from the copyright holder.
 
 """A row rule's qualified column is the row's only where no relation the rule's subquery reads
-goes by that name, in every form FROM takes (REQ-039, REQ-1676): a parenthesised group at any
-depth, with an alias and without, a JOIN written on an item, LATERAL, VALUES. Each form is run on
-DuckDB, and those of no group on ClickHouse (chdb) too. A function that returns rows reads no
-registered table and is refused by name in every form (REQ-1366, amended 2026-12-15)."""
+goes by that name, in every form FROM takes (REQ-039, REQ-1676): derived tables, LATERAL, VALUES,
+CTEs. Each form is run on DuckDB and on ClickHouse (chdb). A parenthesised group, at any depth,
+with an alias and without, and a JOIN written on a joined item are refused by name, wherever the
+rule is applied (REQ-039). A function that returns rows reads no registered table and is refused
+by name in every form (REQ-1366, amended 2026-12-15)."""
 
 # Requirements: REQ-039, REQ-041, REQ-1676
 
@@ -24,7 +25,12 @@ import sqlglot.expressions as exp
 from chdb import ChdbError
 from chdb.session import Session
 
-from provisa.compiler.rls import RuleReadsRowsFunction, qualified_filter, read_rule
+from provisa.compiler.rls import (
+    RuleReadsRowsFunction,
+    RuleTableUnresolved,
+    qualified_filter,
+    read_rule,
+)
 from tests.unit.test_governed_relation_source_name import _physical, _written
 
 _TABLES = [
@@ -219,22 +225,39 @@ def _on_duckdb(text: str) -> list[int]:
         return [row[0] for row in con.execute(text).fetchall()]
 
 
-@pytest.mark.parametrize(("rule", "kept"), _RULES)
+def _nested(rule: str) -> bool:
+    """Whether ``rule`` reads a parenthesised group (parentheses round no query) or a JOIN written
+    on a joined item (an item other than a SELECT that holds joins of its own)."""
+    tree = read_rule(rule)
+    return any(
+        isinstance(node, exp.Subquery) and not isinstance(node.this, exp.Query)
+        for node in tree.find_all(exp.Subquery)
+    ) or any(node.args.get("joins") for node in tree.walk() if not isinstance(node, exp.Select))
+
+
+_FLAT = [(rule, kept) for rule, kept in _RULES if not _nested(rule)]
+_GROUPED = [rule for rule, _kept in _RULES if _nested(rule)]
+
+
+@pytest.mark.parametrize(("rule", "kept"), _FLAT)
 def test_a_rules_qualified_column_is_read_of_the_relation_it_names(rule, kept):
     assert _on_duckdb(_ruled(rule).sql(dialect="duckdb")) == kept
+
+
+@pytest.mark.parametrize("rule", _GROUPED)
+def test_a_rule_over_a_group_or_a_join_on_a_joined_item_is_refused_by_name(rule):
+    with pytest.raises(RuleTableUnresolved, match="which a rule cannot read: write its relations"):
+        _ruled(rule)
+
+
+def test_the_forms_are_split_between_read_and_refused():
+    assert len(_FLAT) >= 20 and len(_GROUPED) >= 40
 
 
 @pytest.mark.parametrize("item", _FUNCTION_FORMS)
 def test_rows_a_function_gives_are_refused_by_name(item):
     with pytest.raises(RuleReadsRowsFunction, match="a function that returns rows"):
         _ruled(f"EXISTS (SELECT 1 FROM {item} WHERE 1 = 1)")
-
-
-def _of_a_group(rule: str) -> bool:
-    return any(
-        not isinstance(item.this, (exp.Select, exp.SetOperation))
-        for item in read_rule(rule).find_all(exp.Subquery)
-    )
 
 
 @pytest.fixture
@@ -261,7 +284,7 @@ def _on_clickhouse(engine: Session, text: str) -> list[int] | None:
 def test_clickhouse_reads_it_of_the_same_relation_or_refuses_the_form(clickhouse):
     """ClickHouse has no LATERAL, and no JOIN whose condition reads the row: a rule it cannot
     read serves nothing."""
-    ungrouped = {rule: kept for rule, kept in _RULES if not _of_a_group(rule)}
+    ungrouped = dict(_FLAT)
     read = {
         rule: _on_clickhouse(clickhouse, _written(_ruled(rule), "clickhouse")) for rule in ungrouped
     }
@@ -270,29 +293,34 @@ def test_clickhouse_reads_it_of_the_same_relation_or_refuses_the_form(clickhouse
     assert len(answered) >= 8
 
 
-# A rule whose subquery reads a group -> the rows it keeps.
-_OVER_A_GROUP = {
-    "NOT EXISTS (SELECT 1 FROM (s.trips JOIN s.zones z ON z.id = 1) WHERE trips.fare > 15)": [],
-    "NOT EXISTS (SELECT 1 FROM ((s.trips JOIN s.zones z ON true)) WHERE trips.fare > 15)": [],
-    "NOT EXISTS (SELECT 1 FROM (s.trips JOIN s.zones z ON true) AS g WHERE g.fare > 15)": [],
-    "fare >= (SELECT max(trips.fare) FROM (s.trips JOIN s.zones z ON z.id = 1))": ROW,
-}
+# A rule whose subquery reads a group, or a join written on a joined item, as a stored rule
+# reaches the statement (one saved before the save refused its form).
+_OVER_A_GROUP = [
+    "NOT EXISTS (SELECT 1 FROM (s.trips JOIN s.zones z ON z.id = 1) WHERE trips.fare > 15)",
+    "NOT EXISTS (SELECT 1 FROM ((s.trips JOIN s.zones z ON true)) WHERE trips.fare > 15)",
+    "NOT EXISTS (SELECT 1 FROM (s.trips JOIN s.zones z ON true) AS g WHERE g.fare > 15)",
+    "fare >= (SELECT max(trips.fare) FROM (s.trips JOIN s.zones z ON z.id = 1))",
+    "EXISTS (SELECT 1 FROM s.zones a JOIN s.zones z JOIN s.zones y ON trips.fare > 15 ON true)",
+    "EXISTS (SELECT 1 FROM s.zones a JOIN LATERAL (SELECT 1 AS k) l"
+    " JOIN s.zones y ON trips.fare > 15 ON true)",
+    "EXISTS (SELECT 1 FROM (s.zones z) x WHERE trips.fare > 15)",
+]
 _STATEMENTS = ["SELECT id FROM s.trips ORDER BY 1", "SELECT t.id FROM s.trips t ORDER BY 1"]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("sql", _STATEMENTS)
-async def test_a_governed_statement_keeps_the_rows_a_rule_over_a_group_keeps(monkeypatch, sql):
-    kept = {}
+async def test_a_governed_statement_under_a_rule_over_a_group_is_refused(monkeypatch, sql):
     for rule in _OVER_A_GROUP:
-        physical = await _physical(monkeypatch, sql, rule)
-        kept[rule] = _on_duckdb(_written(physical, "duckdb"))
-    assert kept == _OVER_A_GROUP
+        with pytest.raises(RuleTableUnresolved, match="which a rule cannot read"):
+            await _physical(monkeypatch, sql, rule)
 
 
 @pytest.mark.asyncio
-async def test_clickhouse_serves_nothing_under_a_rule_over_a_group(monkeypatch, clickhouse):
+async def test_clickhouse_is_sent_nothing_under_a_rule_over_a_group(monkeypatch):
+    """Refused before any engine's text is written: ClickHouse never reads a name inside a group
+    of a rule."""
     for sql in _STATEMENTS:
         for rule in _OVER_A_GROUP:
-            text = _written(await _physical(monkeypatch, sql, rule), "clickhouse")
-            assert _on_clickhouse(clickhouse, text) is None, (sql, rule)
+            with pytest.raises(RuleTableUnresolved):
+                _written(await _physical(monkeypatch, sql, rule), "clickhouse")
