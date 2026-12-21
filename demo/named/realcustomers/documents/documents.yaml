@@ -1,0 +1,12 @@
+# The realcustomers demo's reference library (REQ-1858): its documents, loaded when the demo starts
+# and when its template is prepared (provisa/api/demo_context.py). `terms` are the glossary terms
+# that cite each, with the section cited.
+documents:
+- file: customer-records-policy.md
+  domains: [crm, billing, support]
+  terms:
+    customer: Customers
+    customer lei: Customers
+    invoice: Invoices
+    invoiced amount: Invoices
+    document: Support Tickets

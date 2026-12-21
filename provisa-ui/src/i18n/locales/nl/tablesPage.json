@@ -93,6 +93,7 @@
       "badge": "historie",
       "title": "Bewaart historie: bevraag het per een datum of zoals vastgelegd (Tijdreizen)"
     },
+    "active": "Actief",
     "withdrawn": "Teruggetrokken",
     "withdrawnTitle": "Buiten productie: geen rol leest haar totdat ze wordt teruggezet",
     "sourceWithdrawnTitle": "Haar bron {{source}} is teruggetrokken: geen rol leest haar totdat de bron wordt teruggezet",

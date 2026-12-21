@@ -367,8 +367,8 @@ def test_a_withheld_view_is_listed_with_a_blank_definition():
 
 
 async def test_a_view_reading_a_table_its_caller_is_not_served_all_of_is_withheld(monkeypatch):
-    """REQ-2152 (Q7): the rule the audited text follows -- a definition is shown only to a
-    caller served every column of each table it reads."""
+    """REQ-2152 (Q7), REQ-2426: a view's SQL is shown only to a caller who reads every table it
+    references and every column of them it names (compiler.view_definition)."""
     import types
 
     import provisa.api.app as appmod
@@ -380,15 +380,32 @@ async def test_a_view_reading_a_table_its_caller_is_not_served_all_of_is_withhel
     held_view = _table("pay_totals", view_sql="SELECT SUM(salary) FROM payroll")
     config = ProvisaConfig(sources=[], domains=[], tables=[open_view, held_view], roles=[])
     scope = CatalogScope(
-        whole=False, reach=None, served={}, governance=False, role="r", compiled=frozenset()
+        whole=False,
+        reach=None,
+        served={1: {"id"}, 2: {"name"}},
+        governance=False,
+        role="r",
+        compiled=frozenset({1, 2}),
     )
     monkeypatch.setattr("provisa.api.admin.catalog_scope.catalog_scope", lambda info: scope)
+
+    def _row(table_id: int, name: str, columns: list[str]) -> dict:
+        return {
+            "id": table_id,
+            "table_name": name,
+            "schema_name": "public",
+            "source_id": "pg",
+            "domain_id": "sales",
+            "columns": [{"column_name": c} for c in columns],
+        }
+
     monkeypatch.setattr(
         appmod.state,
         "tables",
-        [{"id": 1, "table_name": "orders"}, {"id": 2, "table_name": "payroll"}],
+        [_row(1, "orders", ["id"]), _row(2, "payroll", ["name", "salary"])],
         raising=False,
     )
+    monkeypatch.setattr(appmod.state, "view_context", None, raising=False)
 
     class _Conn:
         async def __aenter__(self):
@@ -401,10 +418,6 @@ async def test_a_view_reading_a_table_its_caller_is_not_served_all_of_is_withhel
         appmod.state, "model_db", types.SimpleNamespace(acquire=lambda: _Conn()), raising=False
     )
 
-    async def _all_of_orders(conn, scope, table_id):
-        return table_id == 1
-
-    monkeypatch.setattr("provisa.api.admin.read_rights.serves_every_column", _all_of_orders)
     withheld = await report_router._withheld_definitions(
         types.SimpleNamespace(state=types.SimpleNamespace()), config, ORG
     )

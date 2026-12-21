@@ -61,11 +61,13 @@ import { useDomainFilter } from "../../context/DomainFilterContext";
 import { useViewDomains } from "../../lib/viewDomains";
 import { useUrlFilter } from "../../components/list/useUrlFilter";
 import { useListSortGroup, type ListColumn } from "../../components/list/useListSortGroup";
+import { CountStrip } from "../../components/list/CountStrip";
+import { statusNarrowing, useStatusFilter } from "../../components/list/statusFilter";
 import { PageLoading } from "../../components/PageLoading";
 import { PageTitle } from "../../components/PageTitle";
 import { useCapability } from "../../hooks/useCapability";
 import { documentMark } from "../../lib/documentMark";
-import { IndexBadge, ReaderBadges, StatusBadge } from "./LibraryBadges";
+import { DocumentStatusBadge, IndexBadge, ReaderBadges } from "./LibraryBadges";
 import { LibraryAddForm } from "./LibraryAddForm";
 import { LibraryCollectionList, LibraryCollectionPanel } from "./LibraryCollections";
 import { LibraryDetail } from "./LibraryDetail";
@@ -83,6 +85,8 @@ import { CreateButton } from "../../components/CreateButton";
 
 /** How often the list is read again while a document is indexing, in milliseconds. */
 const POLL_MS = 3000;
+
+const documentStatusOf = (d: LibraryDocument) => d.status;
 
 export function LibraryPage() {
   const { t, i18n } = useTranslation();
@@ -136,6 +140,11 @@ export function LibraryPage() {
       (d) => libraryRowTexts(d, t, i18n.language),
     ),
   ];
+  // REQ-2277 (amended 2026-12-20): the count strip's status chip narrows the list, named in the URL.
+  const [documentStatus, setDocumentStatus] = useStatusFilter();
+  const statusNarrowed = statusNarrowing<LibraryDocument>(t, documentStatus, documentStatusOf, () =>
+    setDocumentStatus(""),
+  );
   const listLoading = documents === null || (reviewsDueOnly && due === null);
   const detail = useRememberedDetail(
     "library",
@@ -144,7 +153,7 @@ export function LibraryPage() {
       listLoading ? null : documents,
       (d) => String(d.id),
       (d) => d.title,
-      listNarrowings,
+      [...listNarrowings, statusNarrowed],
     ),
   );
   const selected = detail.id === null ? null : Number(detail.id);
@@ -208,7 +217,9 @@ export function LibraryPage() {
     return () => window.clearInterval(timer);
   }, [indexing, readCollections]);
 
-  const filtered = shownBy(documents ?? [], listNarrowings);
+  // The documents the count strip counts: every narrowing but its own status chip.
+  const counted = shownBy(documents ?? [], listNarrowings);
+  const filtered = shownBy(counted, [statusNarrowed]);
 
   const columns: ListColumn<LibraryDocument>[] = useMemo(
     () => [
@@ -446,6 +457,23 @@ export function LibraryPage() {
                 })
               }
             />
+            <CountStrip
+              items={counted}
+              status={{
+                of: documentStatusOf,
+                values: [
+                  { value: "kept", label: t("referenceLibrary.statusKept"), color: "green" },
+                  {
+                    value: "proposed",
+                    label: t("referenceLibrary.statusProposed"),
+                    color: "yellow",
+                  },
+                ],
+                active: documentStatus,
+                onSelect: setDocumentStatus,
+              }}
+              testId="reflib-counts"
+            />
             <ListTable testId="reflib-table">
               <ListHead
                 sortGroup={sortGroup}
@@ -489,7 +517,7 @@ export function LibraryPage() {
                             <Text size="sm" fw={600}>
                               {d.title}
                             </Text>
-                            {d.status === "proposed" && <StatusBadge status={d.status} />}
+                            {d.status === "proposed" && <DocumentStatusBadge status={d.status} />}
                           </Group>
                         </Table.Td>
                         <Table.Td>

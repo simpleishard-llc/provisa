@@ -171,7 +171,10 @@ def _kept_attributes(
 ) -> dict[str, Any]:
     """The hidden attributes of ``col`` before its size is declared: the ones this registration
     recorded from the source, else the ones already stored while the column's type is the one
-    they were recorded with, else none."""
+    they were recorded with, else none. A numeric given another size keeps a record of its
+    source's numeric: the declared size (``ir_types.declared_numeric_native``)."""
+    from provisa.core.ir_types import declared_numeric_native
+
     native = getattr(col, "native_type", None)
     if native:
         return {
@@ -185,6 +188,13 @@ def _kept_attributes(
             "array_depth": existing[1],
             "element_type": existing[2],
             "native_type": existing[3],
+            "native_platform": existing[4],
+        }
+    if existing is not None and (declared := declared_numeric_native(data_type, existing[3])):
+        return {
+            "array_depth": 0,
+            "element_type": None,
+            "native_type": declared,
             "native_platform": existing[4],
         }
     return {"array_depth": 0, "element_type": None, "native_type": None, "native_platform": None}
@@ -1729,6 +1739,25 @@ async def set_clusters(  # REQ-1919, REQ-2308
                 clusters_computed_at=_sa_func.now(),
             )
         )
+
+
+async def record_granted_roles(  # REQ-2281
+    conn: "Connection", table_id: int, role_ids: list[str]
+) -> None:
+    """Record ``role_ids`` as the roles entity view ``table_id`` was granted at this sync: derived
+    by the sync, not authored, so no change is named for it. The save passes the consequences gate
+    (REQ-1969) as every save of a table does; it neither deletes the view nor drops a column."""
+    assessment = await assess(conn, Change(ObjectRef("table", table_id)))
+    if not assessment.passes(None):
+        raise RuntimeError(
+            f"entity view {table_id}: the consequences gate did not pass recording its granted "
+            f"roles ({assessment.verdict.value})"
+        )
+    await conn.execute_core(
+        update(registered_tables)
+        .where(registered_tables.c.id == table_id)
+        .values(granted_roles=sorted(role_ids))
+    )
 
 
 async def save_table_row(  # REQ-1919, REQ-2308

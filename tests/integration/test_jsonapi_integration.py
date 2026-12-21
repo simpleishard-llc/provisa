@@ -172,6 +172,7 @@ def _make_app_state(schema=None):
             "orders": {
                 "domain_id": "default",
                 "table_name": "orders",
+                "path_name": "orders",
                 "schema_name": "public",
             }
         }

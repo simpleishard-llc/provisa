@@ -139,11 +139,17 @@ import {
   shownBy,
 } from "../components/list/leftOut";
 import { useListSelection } from "../components/list/listSelection";
+import { CountStrip } from "../components/list/CountStrip";
+import { statusNarrowing, useStatusFilter } from "../components/list/statusFilter";
 import { ListBulkBar } from "../components/list/ListBulkBar";
 import { assignableDomainIds } from "../lib/internalDomains";
 import { PageActions } from "../components/PageActions";
 import { PageCommand } from "../components/PageCommand";
 import { CreateButton } from "../components/CreateButton";
+
+/** REQ-1921: a table is withdrawn by itself or through its source, as its row's badge says. */
+const tableStatusOf = (t: RegisteredTable) =>
+  t.withdrawn || t.sourceWithdrawn ? "withdrawn" : "active";
 
 const columnTypes = (cols: { name: string; dataType: string }[]): Record<string, string> =>
   Object.fromEntries(cols.map((c) => [c.name, c.dataType]));
@@ -259,6 +265,14 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       tableRowTexts,
     ),
   ];
+  // REQ-2277 (amended 2026-12-20): the count strip's status chip narrows the list, named in the URL.
+  const [tableStatus, setTableStatus] = useStatusFilter();
+  const statusNarrowed = statusNarrowing<RegisteredTable>(
+    translate,
+    tableStatus,
+    tableStatusOf,
+    () => setTableStatus(""),
+  );
   const detail = useRememberedDetail(
     viewsOnly ? "views" : "tables",
     detailListOf(
@@ -266,7 +280,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       tablesLoading ? null : listableTables,
       (t) => String(t.id),
       (t) => `${t.sourceId}.${t.tableName}`,
-      erd.on ? [] : tableNarrowings,
+      erd.on ? [] : [...tableNarrowings, statusNarrowed],
     ),
   );
   const section: TableSection =
@@ -377,9 +391,11 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
     [translate],
   );
   const nameSearchActive = tableSearch.trim().length > 0;
-  const { visible: regionTables, hidden: regionHidden } = nameSearchActive
+  // The tables the count strip counts: every narrowing but its own status chip.
+  const { visible: countedTables, hidden: regionHidden } = nameSearchActive
     ? { visible: filteredTables, hidden: 0 }
     : filterByRegion(filteredTables, regionSel, connected, (t) => t.region ?? null);
+  const regionTables = shownBy(countedTables, [statusNarrowed]);
   const sortGroup = useListSortGroup(regionTables, listColumns, "tables");
   // REQ-2240: tables selected and deleted together; the header's box takes every table shown.
   const shownTableIds = useMemo(() => regionTables.map((tbl) => tbl.id), [regionTables]);
@@ -1448,6 +1464,19 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
             />
           ) : (
             <>
+              <CountStrip
+                items={countedTables}
+                status={{
+                  of: tableStatusOf,
+                  values: [
+                    { value: "active", label: translate("tablesPage.active") },
+                    { value: "withdrawn", label: translate("tablesPage.withdrawn"), color: "gray" },
+                  ],
+                  active: tableStatus,
+                  onSelect: setTableStatus,
+                }}
+                testId="tables-counts"
+              />
               {/* REQ-1327: the bulk bar and the row checkboxes are for the page's editor. */}
               {tableEditor && (
                 <ListBulkBar

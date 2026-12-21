@@ -77,6 +77,7 @@
     "definition": "定义",
     "save": "保存",
     "addAlignment": "添加对齐",
+    "alignment": "对齐",
     "addAlignmentTitle": "对齐 {{name}}",
     "withTerm": "与词汇表术语",
     "withItem": "与另一个条目",

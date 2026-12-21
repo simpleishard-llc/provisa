@@ -82,7 +82,8 @@ def _wait(
             "ssh_node() {",
             '  echo "ssh $NODE: $1" >> "$LOG"',
             '  case "$1" in',
-            '    *"Job for provisa.service failed"*) [ "$AT_STACK" = 1 ] ;;',
+            '    *"-n 60"*) echo journal ;;',
+            '    *compose-control-plane.yml*journalctl*) [ "$AT_STACK" = 1 ] && echo "$FAILED" || echo started ;;',
             "    *journalctl*) echo journal ;;",
             '    *ActiveState*) printf "$POLL" ;;',
             "    *) return 9 ;;",
@@ -106,6 +107,7 @@ def _wait(
             "LOG": str(log),
             "POLL": poll,
             "AT_STACK": "1" if at_stack else "0",
+            "FAILED": "Job for provisa.service failed because the control process exited",
         },
     )
     return done, log.read_text().splitlines()
@@ -116,8 +118,8 @@ def test_a_coordinator_whose_startup_stopped_at_the_stack_start_goes_on(tmp_path
     assert done.returncode == 0, done.stderr
     assert "at-stack= node-1" in done.stdout
     # Where it stopped is read from the node: the compose first-launch wrote, and the start that failed.
-    check = [line for line in log if "Job for provisa.service failed" in line]
-    assert check and "/root/.provisa/compose-control-plane.yml" in check[0]
+    check = [line for line in log if "compose-control-plane.yml" in line]
+    assert check and "journalctl -u google-startup-scripts.service -b" in check[0]
 
 
 def test_a_startup_that_stopped_anywhere_else_still_ends_the_release_with_its_journal(tmp_path):
@@ -131,7 +133,7 @@ def test_without_the_stack_mode_an_unrecorded_end_is_refused_as_before(tmp_path)
     # The sandbox VM's wait, and any wait that does not push the compose after it.
     done, log = _wait(tmp_path, _ENDED_UNRECORDED, at_stack=True, mode="")
     assert done.returncode == 1
-    assert not any("Job for provisa.service failed" in line for line in log)
+    assert not any("compose-control-plane.yml" in line for line in log)
 
 
 def test_a_recorded_run_is_complete_and_needs_no_repair(tmp_path):
@@ -162,7 +164,7 @@ _STAND_INS = [
     "preflight_engine",
     "stage_commerce_compose",
     "preflight_commerce",
-    "push_plugins",
+    "push_plugin_mount",
     "record_startup_run",
 ]
 
@@ -240,6 +242,17 @@ def test_the_checkout_compose_is_pushed_after_the_startup_and_before_the_stack_r
     assert not any(line.startswith("record_startup_run") for line in log)
     assert not any(line.startswith("ssh_node sandbox") for line in log)
     assert "PHASE=configured" in (tmp_path / "state").read_text()
+
+
+def test_the_plugin_is_mounted_before_the_stack_is_recreated_and_never_copied_in(tmp_path):
+    # 519: the plugin copied into the containers after the recreate (push_plugins, then a docker
+    # restart) was gone at release_site_env's recreate, and verify_commerce stopped the release.
+    done, log = _configure(tmp_path, at_stack="")
+    assert done.returncode == 0, done.stderr
+    restart = _at(log, "ssh_node coord sudo systemctl restart provisa")
+    assert _at(log, "preflight_plugin") < _at(log, "push_plugin_mount") < restart
+    assert not any(line.startswith("push_plugins") for line in log), log
+    assert not any("docker restart" in line for line in log), log
 
 
 def test_a_startup_stopped_at_the_stack_is_recorded_once_the_stack_answers(tmp_path):

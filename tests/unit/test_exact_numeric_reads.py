@@ -25,7 +25,17 @@ from provisa.federation.exact_numeric import (
     wide_numeric_tables,
 )
 
-_WIDE = {("src", "public", "t"): WideTable(("id", "amount", "name"), {"amount": "numeric(38,6)"})}
+_WIDE = {
+    ("src", "public", "t"): WideTable(
+        ("id", "amount", "name"), {"amount": "numeric(38,6)"}, "pg.remote.t"
+    )
+}
+# What PostgreSQL is sent for amount: cast only where numeric(38,6) holds it, beside the flag.
+_NOT_HELD = (
+    '"amount" <> ROUND("amount", 6) OR ABS(ROUND("amount", 6)) >= 100000000000000000000000000000000'
+)
+_CAST = f'CAST(CASE WHEN {_NOT_HELD} THEN NULL ELSE "amount" END AS DECIMAL(38, 6))'
+
 # The view src.public.t stands for remote.t on the raw attach "src_raw".
 _REMOTE = {("src", "public", "t"): ("src_raw", "remote", "t")}.get
 
@@ -41,13 +51,12 @@ def test_only_the_columns_read_are_read_and_the_wide_one_is_cast_at_its_source()
     sql = 'SELECT "t"."amount" FROM "src"."public"."t" AS "t" WHERE "t"."id" = 1'
     assert _read(sql) == (
         'SELECT "t"."amount" FROM (SELECT "id", CASE WHEN "provisa_rounds_1" THEN '
-        "ERROR('postgresql-error 22003: column ''amount'' of src.public.t holds a value with more "
-        "than 6 decimals, which its registered type numeric(38,6) would round: register the "
-        "column as numeric(38,s), s the most decimals a value of it can have"
+        "ERROR('postgresql-error 22003: column ''amount'' of pg.remote.t holds a value its "
+        "registered type numeric(38,6) does not hold: register the column as numeric(p,s), s "
+        "the most decimals and p - s the most digits before the point a value of it can have"
         '<end of postgresql-error>\') ELSE "amount" END AS "amount" '
         "FROM (SELECT * FROM POSTGRES_QUERY('src_raw', 'SELECT \"id\", "
-        'CAST("amount" AS DECIMAL(38, 6)) AS "amount", '
-        '"amount" <> CAST("amount" AS DECIMAL(38, 6)) AS "provisa_rounds_1" '
+        f'{_CAST} AS "amount", {_NOT_HELD} AS "provisa_rounds_1" '
         'FROM "remote"."t"\')) AS sent) AS "t" WHERE "t"."id" = 1'
     )
 
@@ -62,13 +71,13 @@ def test_the_columns_of_another_governed_relation_are_not_read_of_the_wide_one()
     )
     # The column and the flag of a value its cast changed: nothing of the other relation's.
     assert (
-        '\'SELECT CAST("amount" AS DECIMAL(38, 6)) AS "amount", '
-        '"amount" <> CAST("amount" AS DECIMAL(38, 6)) AS "provisa_rounds_1" FROM "remote"."t"\''
-    ) in out
+        f'\'SELECT {_CAST} AS "amount", {_NOT_HELD} AS "provisa_rounds_1" FROM "remote"."t"\''
+        in out
+    )
 
 
 def test_the_flag_of_a_changed_value_never_takes_a_registered_columns_name():
-    held = WideTable(("provisa_rounds_1", "amount"), {"amount": "numeric(38,6)"})
+    held = WideTable(("provisa_rounds_1", "amount"), {"amount": "numeric(38,6)"}, "pg.remote.t")
     tree = sqlglot.parse_one('SELECT * FROM "src"."public"."t"', read="duckdb")
     out = exact_numeric_reads(tree, {("src", "public", "t"): held}, _REMOTE).sql(dialect="duckdb")
     assert 'SELECT "provisa_rounds_1", CASE WHEN "provisa_rounds_1_" THEN' in out
@@ -78,7 +87,7 @@ def test_the_flag_of_a_changed_value_never_takes_a_registered_columns_name():
 def test_a_star_reads_every_registered_column():
     out = _read('SELECT * FROM "src"."public"."t"')
     assert 'AS "amount", "name" FROM (SELECT * FROM POSTGRES_QUERY(' in out
-    assert '\'SELECT "id", CAST("amount" AS DECIMAL(38, 6)) AS "amount", ' in out
+    assert f'\'SELECT "id", {_CAST} AS "amount", ' in out
     assert 'AS "provisa_rounds_1", "name" FROM "remote"."t"' in out
 
 
@@ -131,5 +140,23 @@ def test_the_wide_tables_are_the_postgres_tables_registration_sized_to_38():
         },
     )
     assert wide_numeric_tables(state) == {
-        ("cat_pg", "public", "t"): WideTable(("id", "amount"), {"amount": "numeric(38,6)"})
+        ("cat_pg", "public", "t"): WideTable(
+            ("id", "amount"), {"amount": "numeric(38,6)"}, "pg.public.t"
+        )
     }
+
+
+def test_a_declared_size_is_held_by_its_digits_before_the_point_too():
+    """REQ-826, REQ-1961: numeric(20,5) holds 15 digits before the point. A value with more is
+    flagged and never cast, so PostgreSQL does not refuse it by its own error; the refusal names
+    the column and the registered table, and advises any size, not only numeric(38,s)."""
+    held = WideTable(("id", "amount"), {"amount": "numeric(20,5)"}, "pg.ledger.declared")
+    tree = sqlglot.parse_one('SELECT "t"."amount" FROM "src"."public"."t" AS "t"', read="duckdb")
+    out = exact_numeric_reads(tree, {("src", "public", "t"): held}, _REMOTE).sql(dialect="duckdb")
+    flag = '"amount" <> ROUND("amount", 5) OR ABS(ROUND("amount", 5)) >= 1000000000000000'
+    assert (
+        f'CAST(CASE WHEN {flag} THEN NULL ELSE "amount" END AS DECIMAL(20, 5)) AS "amount", '
+        f'{flag} AS "provisa_rounds_1"'
+    ) in out
+    assert "column ''amount'' of pg.ledger.declared holds a value its registered type" in out
+    assert "numeric(38" not in out

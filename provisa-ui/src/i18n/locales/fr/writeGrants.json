@@ -27,7 +27,7 @@
     "presetLiteral": "{{column}} à {{value}}",
     "addPreset": "Fixer une colonne",
     "removePreset": "Retirer cette colonne",
-    "addGrant": "Ajouter une écriture",
+    "addGrant": "Écriture",
     "removeGrant": "Retirer cette écriture",
     "save": "Enregistrer les écritures",
     "saved": "Écritures enregistrées.",

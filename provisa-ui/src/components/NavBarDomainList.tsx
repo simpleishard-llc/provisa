@@ -10,6 +10,8 @@
 
 // REQ-2277 (amended 2026-11-27): the navbar Domains picker lists the business domains first,
 // alphabetically, then a divider and a System label over Provisa's internal domains.
+// REQ-2281 (amended 2026-12-20, ENTITIES IS A DOMAIN YOU CAN VIEW): Entities is among them,
+// listed when the server lists it (only for a role holding rights in it).
 
 import { Checkbox, Menu, Stack } from "@mantine/core";
 import { useTranslation } from "react-i18next";

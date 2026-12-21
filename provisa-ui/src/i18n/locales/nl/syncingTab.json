@@ -9,7 +9,7 @@
     "none_ontology": "Nog geen ontologieën.",
     "none_custom": "Nog geen aangepaste systemen.",
     "noMatch": "Geen items komen overeen met het filter.",
-    "addEntry": "Toevoegen",
+    "addSystem": "Systeem",
     "newEntry": "Nieuw",
     "duplicateCredentialsNote": "De credentials van {{id}} worden niet gekopieerd: voer ze hier in.",
     "name": "Naam",

@@ -370,6 +370,8 @@ class UnservedNode:  # REQ-442
     #: The table's id, and that of the served table the relationship joins it to.
     table_id: int
     served_id: int
+    #: REQ-2426: the relationship, which a hop along it is left out by (gql.left_out).
+    relationship_id: str
 
     @property
     def label(self) -> str:
@@ -1201,6 +1203,7 @@ def _unserved_nodes(ctx_typed: "CompilationContext") -> list[UnservedNode]:
                     if table["id"] == rel["target_table_id"]
                     else "target_table_id"
                 ],
+                relationship_id=rel["id"],
             )
         )
     return found
