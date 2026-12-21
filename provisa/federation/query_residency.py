@@ -53,6 +53,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from provisa.core.models import SourceType
 from provisa.federation.execution_auth import system_auth
 from provisa.federation.model_answers import answers_in_force, model_answers, served_from_replica
 
@@ -231,6 +232,11 @@ class Residency:
 
 #: The statement warning of a read answered from a copy whose refresh failed (REQ-860, REQ-1350).
 OLD_COPY_CODE = "statement.old_copy_served"
+
+#: REQ-860 (amended 2026-12-14): "Row-by-row keyed fetches, live API and RSS fetches and a union
+#: with an unreachable remote keep refusing (REQ-1661)". The source types among those whose
+#: whole copy a read lands: a feed that fails is never answered from what it gave before.
+_FETCH_FAILURE_REFUSES = frozenset({SourceType.rss.value})
 
 
 def old_copy_warning(key: ReplicaKey, current_as_of: datetime) -> Any:
@@ -1019,12 +1025,14 @@ async def ensure_resident(
         """REQ-860 (amended 2026-12-14): whether a read of a replica whose last build failed is
         answered from the last completed copy, with a warning, while the build is retried
         (``replica_state.RetryPolicy``) and without waiting for it. Only without the freshness
-        guarantee, and only for a whole copy this engine can read and the model can use: in this
+        guarantee, never for an RSS feed (its fetches keep refusing, REQ-1661), and only for a
+        whole copy this engine can read and the model can use: in this
         engine's store, of the model's definition, and never written to in place by a pass that
         did not end (``ReplicaRecord.written_in_place``: a first build that failed part way, or
         a refresh that kept parts in place, may have left a copy of two builds)."""
         return (
             not source.freshness_gate
+            and source.type.value not in _FETCH_FAILURE_REFUSES
             and record is not None
             and record.last_error is not None
             and record.exists_in(_store())

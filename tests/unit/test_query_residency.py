@@ -764,6 +764,20 @@ async def test_a_copy_that_no_longer_fits_the_model_is_refused_after_a_failed_re
 
 
 @pytest.mark.asyncio
+async def test_an_rss_feed_whose_refresh_failed_still_fails_with_its_cause(wiring, plane):
+    """REQ-860 (amended 2026-12-14): RSS fetches keep refusing (REQ-1661): a feed that fails is
+    never answered from what it gave before."""
+    feed = _table("feed-rss", "feed_items", cache_ttl=60)
+    state = _state(
+        [_source("feed-rss", type=SimpleNamespace(value="rss"))], [feed], _Backend(), plane
+    )
+    await _built(plane, feed, at=datetime.now(UTC) - timedelta(seconds=600))
+    await _failed_rebuild(plane, feed)
+    with pytest.raises(ReplicaBuildFailed, match="feed-rss.pet_store.feed_items.*adapter down"):
+        await _residency(state, {"feed-rss"})
+
+
+@pytest.mark.asyncio
 async def test_a_copy_in_another_store_is_refused_after_a_failed_refresh(wiring, plane):
     """A copy built in another engine's store is not one this engine can read."""
     pets = _table("pets-db", "pets", cache_ttl=60)
