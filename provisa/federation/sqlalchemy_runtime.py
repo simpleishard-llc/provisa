@@ -28,6 +28,7 @@ from decimal import Decimal
 from typing import Any
 
 from provisa.core import request_deadline
+from provisa.core.sync_pool import kept_pool
 from provisa.executor.result import QueryResult, ResultStream, StreamingQueryResult
 from provisa.executor.statement_cancel import dbapi_cancel, driver_of
 from provisa.federation.runtime_support import (
@@ -165,7 +166,12 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
         # REQ-990: a SingleStore store's bulk write streams through LOAD DATA LOCAL INFILE, which
         # the client only honours when local_infile is enabled on the connection.
         local_infile = make_url(url).get_backend_name() == "singlestoredb"
-        self._sa = create_engine(url, connect_args={"local_infile": True} if local_infile else {})
+        # REQ-1895: up to 15 kept, closed down to 5 once unused for POOL_IDLE_S.
+        self._sa = create_engine(
+            url,
+            connect_args={"local_infile": True} if local_infile else {},
+            **kept_pool(url, least=5, most=15),
+        )
         if self._sa.dialect.driver == "psycopg2":
             event.listen(self._sa, "connect", _psycopg2_connected(self._sa.dialect.name))
         self._con = self._sa.raw_connection()  # a DBAPI connection (cursor) — cache terminal + run

@@ -43,6 +43,7 @@ from provisa.core import request_deadline
 from provisa.core.pg_range import RANGE_TYPES
 from provisa.core.schema_create import create_schema_on_cursor
 from provisa.core.session_time_zone import carrying_zone, current_zone, told_as
+from provisa.core.sync_pool import POOL_IDLE_S
 from provisa.federation.attach_connection import (
     AttachedElsewhere,
     connection_mark,
@@ -113,7 +114,7 @@ _log = logging.getLogger(__name__)
 # psycopg_pool's max_idle).
 _POOL_MINCONN = 1
 _POOL_MAXCONN = 10
-_POOL_IDLE_S = 600.0
+_POOL_IDLE_S = POOL_IDLE_S  # the one bound every pool closes an unused connection at
 # REQ-1882 (amended 2026-09-29): with every request on its own thread, more than _POOL_MAXCONN
 # requests in one worker can want an engine connection at once. The maintainer's rule: the extra
 # request WAITS for a free connection, it never fails with "pool exhausted". The wait is bounded by
