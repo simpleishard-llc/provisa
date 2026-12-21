@@ -748,7 +748,8 @@
       "rows_cut_unchecked": "La risposta ha {{limit}} righe, il limite di righe che si applica a questa lettura ({{kind}}). Non è stato possibile verificare se corrispondono altre righe: {{reason}}",
       "list_at_ceiling": "Un elenco contiene il massimo di {{limit}} voci consentito dal limite di righe per questa lettura ({{kind}}); potrebbe averne di più.",
       "approximate_index": "Le righe più simili sono state trovate tramite un indice vettoriale approssimato: potrebbe mancare una riga leggermente più simile dell'ultima restituita.",
-      "path_cut": "Un percorso senza limite superiore è stato troncato al limite di profondità del grafo di {{limit}} salti: i percorsi più lunghi mancano dalla risposta."
+      "path_cut": "Un percorso senza limite superiore è stato troncato al limite di profondità del grafo di {{limit}} salti: i percorsi più lunghi mancano dalla risposta.",
+      "old_copy_served": "{{table}} è stata letta dalla sua copia aggiornata al {{current_as_of}}: l'aggiornamento di quella copia non è riuscito e viene ritentato."
     },
     "wikipedia": {
       "no_pages": "Indicare almeno una pagina di partenza",
@@ -1148,6 +1149,14 @@
       "scan_running": "{{title}} è in fase di scansione; ripeti la scansione al termine di quella in corso",
       "read_only": "Questo documento non si modifica qui: {{reason}}",
       "source_changed": "{{address}} è cambiato alla fonte da quando è stato aperto per la modifica; non è stato sovrascritto: riaprilo per modificare ciò che contiene ora"
+    },
+    "pin": {
+      "database_unavailable": "L'archivio dei pin non è disponibile",
+      "label_required": "Un pin richiede un'etichetta",
+      "not_found": "Non hai questo pin",
+      "sign_in_required": "Accedi per conservare i pin",
+      "target_invalid": "Un pin di query conserva un linguaggio e il suo testo; un pin di vista, metrica o report indica ciò che conserva",
+      "target_not_found": "Non esiste un oggetto ({{kind}}) di questo tipo che puoi leggere"
     }
   }
 }

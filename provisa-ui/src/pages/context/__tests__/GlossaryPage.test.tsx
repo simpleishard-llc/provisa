@@ -246,6 +246,25 @@ describe("GlossaryPage", () => {
     expect(screen.getByTestId("glossary-name-4")).toHaveTextContent("client");
   });
 
+  // Maintainer 2026-12-21: scrolled to any letter, the page head stays on screen. The Glossary uses
+  // the list pages' layout (App.css .page-sticky-head): the head, letter bar and pager hold their
+  // place and only the term list, the page's one scrollport (.table-scroll), scrolls. jsdom computes
+  // no layout, so the arrangement is what is checked here; the render proves the pinning.
+  it("keeps its head out of the scrolling term list", async () => {
+    const root = await page();
+    expect(root).toHaveClass("page", "page-sticky-head");
+    const scroll = screen.getByTestId("glossary-scroll");
+    expect(scroll).toHaveClass("table-scroll");
+    expect(scroll.parentElement).toBe(root);
+    const head = root.querySelector(":scope > .page-header");
+    expect(head).not.toBeNull();
+    expect(scroll.contains(head)).toBe(false);
+    expect(scroll.contains(screen.getByTestId("glossary-search"))).toBe(false);
+    expect(scroll.contains(screen.getByTestId("glossary-letters"))).toBe(false);
+    expect(scroll).toContainElement(screen.getByTestId("glossary-section-Z"));
+    expect(scroll).toContainElement(screen.getByTestId("glossary-entry-zone"));
+  });
+
   it("clears the filters to reach a related term they hide", async () => {
     await page();
     fireEvent.change(screen.getByTestId("glossary-search"), { target: { value: "interest" } });

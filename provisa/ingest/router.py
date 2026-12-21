@@ -174,7 +174,8 @@ async def _insert_rows(engine: Engine, table: str, rows: list[dict[str, Any]]) -
     or none is. A batch is one statement sent with every row's values (``executemany``, which
     psycopg runs as a pipeline), so each value is converted to its column's type as it is in an
     INSERT of one row. PostgreSQL's COPY would not: it refuses 1.0 for an integer column, and
-    stores true in a text column as ``t``."""
+    stores true in a text column as ``t``. Posts to one table commit in the order their rows are
+    numbered (:func:`provisa.ingest.ddl.commit_order`)."""
     if not rows or not rows[0]:
         return
     names = list(rows[0])
@@ -188,7 +189,12 @@ async def _insert_rows(engine: Engine, table: str, rows: list[dict[str, Any]]) -
         f"VALUES ({placeholders}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
     )
     from provisa.core.database import bounded_connection, deadline_execute
+    from provisa.ingest.ddl import commit_order
 
+    # REQ-336: the rows draw the numbers a subscription follows in the order the posts commit.
+    _, ordered = commit_order(engine.dialect.name)
     with bounded_connection(engine, begin=True) as conn:
+        if ordered is not None:
+            deadline_execute(conn, text(ordered.format(table=table)))
         for start in range(0, len(rows), _BATCH_ROWS):
             deadline_execute(conn, stmt, rows[start : start + _BATCH_ROWS])

@@ -28,8 +28,13 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 from provisa.core import request_deadline
+from provisa.core.sync_pool import watch_sqlalchemy_pools
 
 log = logging.getLogger(__name__)
+
+# A connection a cancel was sent for is closed, not lent again, by every SQLAlchemy pool this
+# module's cancels run on, as by BlockingPool (request_deadline.spoiled).
+watch_sqlalchemy_pools()
 
 #: The drivers with no way to stop a running statement: the source or engine, as the product names
 #: it, and what ends its statement. docs/engines.md carries this table and

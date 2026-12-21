@@ -312,7 +312,13 @@ async def reprovision_source_after_registration(pool, state, source_id: str) -> 
     from provisa.federation.pgwire_replica import use_catalog_of
     from provisa.federation.registry_view import registered_sources
 
-    model = next((s for s in await registered_sources(state) if s.id == source_id), None)
+    from provisa.core import config_stamp
+
+    async with pool.acquire() as conn:
+        # REQ-1914: the stamp before the row the catalog is made from.
+        made_at = (await config_stamp.read_on(conn))[config_stamp.MODEL]
+        stored = await registered_sources(state, conn)
+    model = next((s for s in stored if s.id == source_id), None)
     if model is None:
         return
     # REQ-1914: the stored source, which this worker's model may not have been read with.
@@ -325,6 +331,7 @@ async def reprovision_source_after_registration(pool, state, source_id: str) -> 
             model,
             resolve_secrets(model.password, credential=True) if model.password else "",
             catalog_name=state.source_catalogs[source_id],
+            made_at=made_at,
         )
 
 

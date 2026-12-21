@@ -517,11 +517,16 @@ def _register_on_engine(state: Any, source_ids: list[str]) -> list[str]:
     from provisa.core.repositories.source import source_from_row
 
     rows = state.runtime_sources
+    # REQ-1914: the stamp the rows were read after.
+    made_at = state._active_runtime().runtime_sources_at
     failed: list[str] = []
     for sid in source_ids:
         try:
             state.federation_engine.register_source(
-                source_from_row(rows[sid]), "", catalog_name=state.source_catalogs[sid]
+                source_from_row(rows[sid]),
+                "",
+                catalog_name=state.source_catalogs[sid],
+                made_at=made_at,
             )
         except Exception:  # noqa: BLE001 -- reported by name and returned, never swallowed
             log.exception(

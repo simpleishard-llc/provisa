@@ -748,7 +748,8 @@
       "rows_cut_unchecked": "La respuesta tiene {{limit}} filas, el límite de filas que se aplica a esta lectura ({{kind}}). No se pudo comprobar si coinciden más filas: {{reason}}",
       "list_at_ceiling": "Una lista contiene el máximo de {{limit}} entradas que permite el límite de filas para esta lectura ({{kind}}); puede tener más.",
       "approximate_index": "Las filas más similares se encontraron mediante un índice vectorial aproximado: puede faltar una fila algo más similar que la última devuelta.",
-      "path_cut": "Una ruta sin límite superior se cortó en el límite de profundidad del grafo de {{limit}} saltos: faltan en la respuesta las rutas más largas."
+      "path_cut": "Una ruta sin límite superior se cortó en el límite de profundidad del grafo de {{limit}} saltos: faltan en la respuesta las rutas más largas.",
+      "old_copy_served": "{{table}} se leyó de su copia vigente a {{current_as_of}}: la actualización de esa copia falló y se está reintentando."
     },
     "wikipedia": {
       "no_pages": "Indique al menos una página de inicio",
@@ -1148,6 +1149,14 @@
       "scan_running": "{{title}} se está escaneando ahora; vuelva a escanearlo cuando termine ese escaneo",
       "read_only": "Este documento no se edita aquí: {{reason}}",
       "source_changed": "{{address}} cambió en su origen desde que se abrió para editarlo; no se sobrescribió: ábralo de nuevo para editar lo que contiene ahora"
+    },
+    "pin": {
+      "database_unavailable": "El almacén de fijados no está disponible",
+      "label_required": "Un fijado necesita una etiqueta",
+      "not_found": "No tiene ese fijado",
+      "sign_in_required": "Inicie sesión para guardar fijados",
+      "target_invalid": "Un fijado de consulta guarda un lenguaje y su texto; uno de vista, métrica o informe nombra lo que guarda",
+      "target_not_found": "No existe ningún objeto ({{kind}}) así que pueda leer"
     }
   }
 }

@@ -748,7 +748,8 @@
       "rows_cut_unchecked": "La réponse compte {{limit}} lignes, la limite de lignes qui s'applique à cette lecture ({{kind}}). Impossible de vérifier si d'autres lignes correspondent : {{reason}}",
       "list_at_ceiling": "Une liste contient le maximum de {{limit}} entrées que la limite de lignes autorise pour cette lecture ({{kind}}) ; elle peut en avoir davantage.",
       "approximate_index": "Les lignes les plus similaires ont été trouvées au moyen d'un index vectoriel approximatif : une ligne légèrement plus similaire que la dernière renvoyée peut manquer.",
-      "path_cut": "Un chemin sans borne supérieure a été coupé à la limite de profondeur du graphe de {{limit}} sauts : les chemins plus longs manquent dans la réponse."
+      "path_cut": "Un chemin sans borne supérieure a été coupé à la limite de profondeur du graphe de {{limit}} sauts : les chemins plus longs manquent dans la réponse.",
+      "old_copy_served": "{{table}} a été lue depuis sa copie à jour au {{current_as_of}} : l'actualisation de cette copie a échoué ; une nouvelle tentative est en cours."
     },
     "wikipedia": {
       "no_pages": "Indiquez au moins une page de départ",
@@ -1148,6 +1149,14 @@
       "scan_running": "{{title}} est en cours d'analyse ; relancez l'analyse une fois celle-ci terminée",
       "read_only": "Ce document n'est pas modifié ici : {{reason}}",
       "source_changed": "{{address}} a changé à sa source depuis son ouverture pour modification ; il n'a pas été écrasé : rouvrez-le pour modifier ce qu'il contient maintenant"
+    },
+    "pin": {
+      "database_unavailable": "Le stockage des épingles est indisponible",
+      "label_required": "Une épingle doit avoir un libellé",
+      "not_found": "Vous n'avez pas cette épingle",
+      "sign_in_required": "Connectez-vous pour garder des épingles",
+      "target_invalid": "Une épingle de requête garde un langage et son texte ; une épingle de vue, de métrique ou de rapport nomme ce qu'elle garde",
+      "target_not_found": "Aucun objet ({{kind}}) de ce nom que vous puissiez lire"
     }
   }
 }

@@ -122,11 +122,11 @@ async def entity_relationships(
     conn: "Connection",
     relationships: list[dict],
     naming_rules: list[dict],
-    ids: dict[tuple[str, str], int],
+    tables: list[dict],
 ) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
     """The relationships the entities' groundings and edge declarations generate between the
-    build's tables and the registered entity views ``ids`` (``served.served_ids``), as ``conn``
-    reads the model; with the entities, groundings and declarations they came from. Publishes
+    build's ``tables`` and the registered entity views among them (``served.served_ids``), as
+    ``conn`` reads the model; with the entities, groundings and declarations they came from. Publishes
     nothing: the schema build's step (:func:`register_entity_tables`) and its dry run
     (``apply_dry_run.check_model_build``) read the same rows."""
     from provisa.entities import served, store
@@ -135,6 +135,7 @@ async def entity_relationships(
     from provisa.entities.reading import one_reading
     from provisa.entities.text.builtin import served_rows
 
+    ids = served.served_ids(tables)
     with one_reading(conn):
         entities = await store.list_entities(conn)
         # REQ-2282 (amended 2026-12-02): each built-in text entity's hub and values views are
@@ -151,6 +152,7 @@ async def entity_relationships(
         registered=relationships,
         naming_rules=naming_rules,
         ids=ids,
+        tables={t["id"]: t for t in tables},
     )
     # REQ-2281 (amended 2026-11-30): the relationships between hubs each edge view's stating
     # relationships yield (amended 2026-12-01: edges follow from the kind), and (rule 13) from
@@ -182,7 +184,7 @@ async def register_entity_tables(
     # What feeds the entities, which this build reads once.
     with one_reading(conn):
         rels, entities, declared, declarations = await entity_relationships(
-            conn, relationships, naming_rules, ids
+            conn, relationships, naming_rules, tables
         )
         targets = await load_targets(conn)
     relationships.extend(rels)
@@ -260,6 +262,12 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
             changed = await views.sync(conn)
     if changed:
         await _rebuild_schemas()
+    # Each view's build record seeded before any is built, then this worker brought to the model
+    # as stored: a build replaces another definition's rows only on a worker holding it
+    # (``mv.refresh``: model_current), and the seeds, a registration another refresh made, or
+    # another worker's change may each have moved it past the model this worker built.
+    await views.seed_builds(state)
+    await _rebuild_schemas(announce=False, if_stale=True)
     with_edges = names is None if edges is None else edges
     golden = await views.refresh(state, names, edges=with_edges)
     if changed:

@@ -617,6 +617,15 @@ def answer_columns(columns: list[ColumnRef]) -> list[ColumnRef]:
     return [c for c in columns if c.row_id is None]
 
 
+def answer_names(columns: list[ColumnRef]) -> list[str]:
+    """The names a client is answered the statement's first columns under, in order: each
+    column's field, a relationship's as ``rel.field`` (REST's file answers, a saved result)."""
+    return [
+        c.field_name if c.nested_in is None else f"{c.nested_in}.{c.field_name}"
+        for c in answer_columns(columns)
+    ]
+
+
 class StatementSources(set[str]):
     """The source ids a compiled statement reads — what routing takes — together with the
     registered tables it reads them through (REQ-826). The compiler adds a table where it emits

@@ -748,7 +748,8 @@
       "rows_cut_unchecked": "結果有 {{limit}} 行，即適用於此次讀取的行數限制（{{kind}}）。無法檢查是否還有更多符合的行：{{reason}}",
       "list_at_ceiling": "清單包含列數上限允許此次讀取（{{kind}}）的最多 {{limit}} 個項目；可能還有更多。",
       "approximate_index": "最相似的行是透過近似向量索引找到的：可能缺少一行比最後傳回的行稍微更相似的行。",
-      "path_cut": "一條沒有上限的路徑在圖深度上限 {{limit}} 跳處被截斷：更長的路徑未包含在結果中。"
+      "path_cut": "一條沒有上限的路徑在圖深度上限 {{limit}} 跳處被截斷：更長的路徑未包含在結果中。",
+      "old_copy_served": "{{table}} 讀取自截至 {{current_as_of}} 的複本：該複本的重新整理失敗，正在重試。"
     },
     "wikipedia": {
       "no_pages": "至少指定一個起始頁面",
@@ -1148,6 +1149,14 @@
       "scan_running": "{{title}} 正在掃描；請在該掃描結束後重新掃描",
       "read_only": "此文件不在此處編輯：{{reason}}",
       "source_changed": "{{address}} 自開啟編輯以來已在來源被更改；未被覆寫：請重新開啟以編輯其目前內容"
+    },
+    "pin": {
+      "database_unavailable": "釘選儲存區無法使用",
+      "label_required": "釘選需要標籤",
+      "not_found": "您沒有這個釘選",
+      "sign_in_required": "請登入以保存釘選",
+      "target_invalid": "查詢釘選保存語言及其文字；檢視、指標或報告釘選指明所保存的對象",
+      "target_not_found": "沒有您可讀取的此類 {{kind}}"
     }
   }
 }

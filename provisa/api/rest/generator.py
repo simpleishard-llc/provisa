@@ -49,7 +49,7 @@ from provisa.api._query_helpers import (
 from provisa.api.generated_plan import compile_generated_graphql
 from provisa.compiler.naming import apply_gql_name
 from provisa.compiler.parser import GraphQLValidationError
-from provisa.compiler.sql_types import answer_columns
+from provisa.compiler.sql_types import answer_names
 from provisa.compiler.sql_validator import GovernanceRefused
 from provisa.compiler.complexity import ComplexityLimitExceeded
 from provisa.security.rights import META_DOMAIN_ID
@@ -547,10 +547,7 @@ def _arrow_file(
     import pyarrow.parquet as pq
     from fastapi.responses import Response
 
-    names = [
-        c.field_name if c.nested_in is None else f"{c.nested_in}.{c.field_name}"
-        for c in answer_columns(columns)
-    ]
+    names = answer_names(columns)
     if batches:
         # The fields are the statement's first columns, by position.
         table = pa.Table.from_batches(batches).select(range(len(names))).rename_columns(names)
@@ -918,6 +915,7 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
 
         from provisa.api.redirect_headers import delivery_from_headers
         from provisa.compiler.directives import NO_CACHE_HINT, request_cache_hint
+        from provisa.executor.redirect import name_deliveries
         from provisa.pgwire._pipeline import _govern_and_route_compiled, _execute_plan
 
         # REQ-1194: a redirect the request forces (X-Provisa-Redirect*), as on every HTTP surface.
@@ -943,6 +941,10 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
                 serve_cached=True,  # REQ-1897: _execute_plan serves the pre-route HIT
                 sdl_joins=True,
             )
+            if not (is_group_by or is_aggregate):
+                # REQ-1224 (amended 2026-12-14): a result saved to a file names its columns as
+                # this answer does, by their fields.
+                name_deliveries(plan, answer_names(compiled.columns))
             result = await _execute_plan(plan, state)
 
         except ComplexityLimitExceeded:

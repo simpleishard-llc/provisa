@@ -402,29 +402,22 @@ def test_a_box_resumed_elsewhere_is_not_suspended_again_at_once(proxy, monkeypat
     assert proxy.idle_stop_due() == pytest.approx(proxy.IDLE_STOP_SECONDS + 60, abs=5)
 
 
-def test_a_raw_client_held_through_a_suspend_still_wakes_the_coordinator(proxy, monkeypatch):
-    """A hit that found the coordinator SUSPENDING could not resume it. The held client asks
-    again (debounced) while it waits, so the coordinator is resumed once it is down."""
-    statuses = iter(["SUSPENDING", "SUSPENDED", "RUNNING"])
+def test_a_raw_client_is_held_while_a_page_wakes_the_coordinator(proxy, monkeypatch):
+    """A protocol client that arrives while a visitor's page is waking the coordinator is held
+    until it accepts, then spliced: it waits on the wake, it does not make one."""
     accepted = iter([None, None, object()])
-    woke: list[str] = []
-
-    def _trigger():
-        status = next(statuses)
-        woke.append(status)
-        if proxy.wake_verb(status) is not None:
-            proxy.calls.append(("POST", f"instances/coordinator/{proxy.wake_verb(status)}"))
-
+    woke: list[bool] = []
     spliced: list[object] = []
-    monkeypatch.setattr(proxy, "trigger_wake", _trigger)
+    monkeypatch.setattr(proxy, "trigger_wake", lambda: woke.append(True))
+    monkeypatch.setattr(proxy, "waking_from_idle", lambda: True)
     monkeypatch.setattr(proxy, "_backend_connect", lambda p, timeout=None: next(accepted))
     monkeypatch.setattr(proxy, "_splice", lambda c, b, a: spliced.append(b))
     monkeypatch.setattr(proxy.time, "sleep", lambda s: None)
+    proxy.set_status("SUSPENDED")
 
     proxy._handle(_FakeClient(), 5432, "10.9.0.4")
 
-    assert woke == ["SUSPENDING", "SUSPENDED", "RUNNING"]
-    assert ("POST", "instances/coordinator/resume") in proxy.calls
+    assert woke == []
     assert len(spliced) == 1
 
 
@@ -596,19 +589,16 @@ def test_an_unadmitted_client_cannot_start_a_stopped_coordinator(proxy, monkeypa
     assert client.closed is True
 
 
-@pytest.mark.parametrize("port", [443, 5432])
-def test_an_admitted_client_still_wakes_a_stopped_coordinator(proxy, monkeypatch, port):
-    """The scoping must not become a latch that leaves the operator unable to wake the box."""
-    woke: list[bool] = []
-    monkeypatch.setattr(proxy, "trigger_wake", lambda: woke.append(True))
+def test_an_admitted_client_gets_the_waking_page_that_may_wake_the_coordinator(proxy, monkeypatch):
+    """The scoping must not become a latch that leaves the operator unable to wake the box: an
+    admitted browser is answered with the page, whose wake POST is honoured."""
+    answered: list[int] = []
     monkeypatch.setattr(proxy, "_https_ready", lambda p: False)
-    monkeypatch.setattr(proxy, "_backend_connect", lambda p, timeout=None: None)
-    monkeypatch.setattr(proxy, "_serve_wake_response", lambda c, p: None)
-    monkeypatch.setattr(proxy, "WAKE_HOLD_SECONDS", 0)
+    monkeypatch.setattr(proxy, "_serve_wake_response", lambda c, p: answered.append(p))
 
-    proxy._handle(_FakeClient(), port, "10.9.0.4")
+    proxy._handle(_FakeClient(), 443, "10.9.0.4")
 
-    assert woke == [True]
+    assert answered == [443]
 
 
 # --- readiness (REQ-1333) ---------------------------------------------------------------------
@@ -901,7 +891,11 @@ def test_an_api_call_is_not_mistaken_for_a_navigation(proxy, request_bytes):
 
 
 def _wake_answer(
-    proxy, tmp_path, monkeypatch, request_bytes: bytes, trailer: bytes = b""
+    proxy,
+    tmp_path,
+    monkeypatch,
+    request_bytes: bytes,
+    trailer: bytes = b"",
 ) -> tuple[str, bytes]:
     """Serve one real wake response over TLS and return ``(headers, body)`` as the client sees it."""
     import socket as _socket
@@ -1068,7 +1062,8 @@ def _routing(proxy, monkeypatch, ready: bool):
 
 
 def test_an_unready_backend_gets_the_waking_page_not_the_broken_site(proxy, monkeypatch):
-    assert _routing(proxy, monkeypatch, ready=False) == ["wake_call", "wake_page"]
+    # The page, and no wake: only the page's own script asks for one (_serve_wake_response).
+    assert _routing(proxy, monkeypatch, ready=False) == ["wake_page"]
 
 
 def test_a_ready_backend_is_spliced_straight_through(proxy, monkeypatch):
@@ -1179,22 +1174,21 @@ def public_proxy(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("peer", ["45.33.32.156", "203.0.113.9", "10.9.0.4"])
-@pytest.mark.parametrize("port", [443, 5432])
-def test_any_visitor_wakes_the_public_coordinator_and_waits(public_proxy, monkeypatch, port, peer):
+def test_any_visitor_gets_the_page_that_wakes_the_public_coordinator(
+    public_proxy, monkeypatch, peer
+):
+    """Any address may wake the public coordinator, from the waking page (2026-12-21: a hit by
+    itself no longer does, see the human-wake section)."""
     woke: list[bool] = []
     answered: list[int] = []
     monkeypatch.setattr(public_proxy, "trigger_wake", lambda: woke.append(True))
     monkeypatch.setattr(public_proxy, "_https_ready", lambda p: False)
-    monkeypatch.setattr(public_proxy, "_backend_connect", lambda p, timeout=None: None)
     monkeypatch.setattr(public_proxy, "_serve_wake_response", lambda c, p: answered.append(p))
-    monkeypatch.setattr(public_proxy, "WAKE_HOLD_SECONDS", 0)
-    client = _FakeClient()
 
-    public_proxy._handle(client, port, peer)
+    public_proxy._handle(_FakeClient(), 443, peer)
 
-    assert woke == [True]
-    # The browser port answers the waking page; a raw port holds the client (WAKE_HOLD_SECONDS).
-    assert answered == ([443] if port == 443 else [])
+    assert woke == []
+    assert answered == [443]
     assert public_proxy.counts_as_activity(peer) is True
 
 
@@ -1205,3 +1199,216 @@ def test_a_burst_of_public_visitors_still_makes_one_start_call(public_proxy, mon
     for _ in range(20):
         public_proxy.trigger_wake()
     assert public_proxy.calls.count(("POST", "instances/coordinator/resume")) == 1
+
+
+# --- only a visitor's page wakes it (2026-12-21) ----------------------------------------------
+#
+# Internet scanners probing :443 and :8000 woke the public coordinator 69 times in a day and used
+# up the cost guard's daily hours, after which every real wake was suspended within minutes. A hit
+# on a sleeping coordinator now gets the waking page and wakes nothing; the page's own script asks
+# for the wake, a same-origin POST to WAKE_PATH, so a client that does not run the page wakes
+# nothing. Protocol ports that cannot show a page refuse, and say how to wake it.
+
+HOST = "cloud.provisa.test"
+
+
+def _wake_post(origin: str | None, path: str = "/") -> bytes:
+    from urllib.parse import quote
+
+    lines = [
+        f"POST /__front-door/wake?for={quote(path, safe='')} HTTP/1.1",
+        f"Host: {HOST}",
+        "Content-Length: 0",
+    ]
+    if origin is not None:
+        lines.append(f"Origin: {origin}")
+    return ("\r\n".join(lines) + "\r\n\r\n").encode()
+
+
+@pytest.fixture
+def woken(proxy, monkeypatch):
+    """The wakes asked for, coordinator and sandbox, with the coordinator asleep."""
+    calls: list[str] = []
+    monkeypatch.setattr(proxy, "trigger_wake", lambda: calls.append("coordinator"))
+    monkeypatch.setattr(proxy, "wake_sandbox", lambda wait=False: calls.append("sandbox"))
+    proxy.set_status("SUSPENDED")
+    return calls
+
+
+def test_a_probe_on_the_browser_port_wakes_nothing(proxy, tmp_path, monkeypatch, woken):
+    head, body = _wake_answer(
+        proxy,
+        tmp_path,
+        monkeypatch,
+        f"GET / HTTP/1.1\r\nHost: {HOST}\r\nAccept: text/html\r\n\r\n".encode(),
+    )
+
+    assert head.startswith("HTTP/1.1 503 Service Unavailable")
+    assert woken == []
+    # The page a person sees says it is waking, and carries the script that asks for the wake.
+    assert b"Waking your instance" in body
+    assert proxy.WAKE_PATH.encode() in body
+
+
+def test_a_probe_of_a_demo_path_starts_no_sandbox_vm(proxy, tmp_path, monkeypatch, woken):
+    _wake_answer(proxy, tmp_path, monkeypatch, _request("/demos/retail"))
+
+    assert woken == []
+
+
+def test_an_api_probe_wakes_nothing(proxy, tmp_path, monkeypatch, woken):
+    head, body = _wake_answer(
+        proxy,
+        tmp_path,
+        monkeypatch,
+        f"GET /health HTTP/1.1\r\nHost: {HOST}:8000\r\nAccept: */*\r\n\r\n".encode(),
+    )
+
+    assert head.startswith("HTTP/1.1 503 Service Unavailable")
+    assert json.loads(body)["code"] == "front_door.coordinator_waking"
+    assert woken == []
+
+
+def test_the_pages_wake_post_wakes_the_coordinator(proxy, tmp_path, monkeypatch, woken):
+    head, body = _wake_answer(proxy, tmp_path, monkeypatch, _wake_post(f"https://{HOST}"))
+
+    assert head.startswith("HTTP/1.1 202 Accepted")
+    assert woken == ["coordinator"]
+
+
+def test_the_wake_post_from_a_demo_page_starts_the_sandbox_vm_too(
+    proxy, tmp_path, monkeypatch, woken
+):
+    _wake_answer(proxy, tmp_path, monkeypatch, _wake_post(f"https://{HOST}", "/demos/retail"))
+
+    assert sorted(woken) == ["coordinator", "sandbox"]
+
+
+@pytest.mark.parametrize(
+    "origin", ["https://evil.example", f"http://{HOST}", f"https://{HOST}.evil.example", None]
+)
+def test_a_wake_post_from_another_origin_wakes_nothing(proxy, tmp_path, monkeypatch, woken, origin):
+    head, _body = _wake_answer(proxy, tmp_path, monkeypatch, _wake_post(origin))
+
+    assert head.startswith("HTTP/1.1 403 Forbidden")
+    assert woken == []
+
+
+def test_the_wake_post_is_refused_on_the_api_port(proxy, tmp_path, monkeypatch, woken):
+    """Only the browser port serves the page whose script asks for the wake."""
+    monkeypatch.setitem(proxy.PORTS, 443, {"wake_style": "json"})
+
+    _wake_answer(proxy, tmp_path, monkeypatch, _wake_post(f"https://{HOST}"))
+
+    assert woken == []
+
+
+@pytest.mark.parametrize("port", [443, 5432])
+def test_a_probe_on_any_port_of_a_sleeping_coordinator_wakes_nothing(
+    proxy, monkeypatch, woken, port
+):
+    monkeypatch.setattr(proxy, "_https_ready", lambda p: False)
+    monkeypatch.setattr(proxy, "_backend_connect", lambda p, timeout=None: None)
+    monkeypatch.setattr(proxy, "_serve_wake_response", lambda c, p: None)
+    monkeypatch.setattr(proxy, "_refuse_raw", lambda c, p: None)
+    monkeypatch.setattr(proxy.time, "sleep", lambda s: None)
+
+    proxy._handle(_FakeClient(), port, "10.9.0.4")
+
+    assert woken == []
+
+
+def _pgwire_refusal(proxy, monkeypatch, first: bytes) -> bytes:
+    """Drive a pgwire client into the raw port of a sleeping coordinator; return what it got."""
+    import socket as _socket
+    import struct
+    import threading as _threading
+
+    monkeypatch.setattr(proxy, "_backend_connect", lambda p, timeout=None: None)
+    ours, theirs = _socket.socketpair()
+    handler = _threading.Thread(target=proxy._handle, args=(theirs, 5432, "10.9.0.4"))
+    handler.start()
+    ours.settimeout(5)
+    got = b""
+    ours.sendall(first)
+    if first == struct.pack("!ii", 8, 80877103):  # SSLRequest: refused, then the startup
+        got += ours.recv(1)
+        params = b"user\x00alice\x00\x00"
+        ours.sendall(struct.pack("!ii", 8 + len(params), 196608) + params)
+    while True:
+        chunk = ours.recv(65536)
+        if not chunk:
+            break
+        got += chunk
+    handler.join(5)
+    ours.close()
+    return got
+
+
+@pytest.mark.parametrize("ssl_first", [True, False])
+def test_a_pgwire_client_is_told_how_to_wake_a_sleeping_coordinator(
+    proxy, monkeypatch, woken, ssl_first
+):
+    import struct
+
+    params = b"user\x00alice\x00\x00"
+    first = (
+        struct.pack("!ii", 8, 80877103)
+        if ssl_first
+        else struct.pack("!ii", 8 + len(params), 196608) + params
+    )
+
+    got = _pgwire_refusal(proxy, monkeypatch, first)
+
+    if ssl_first:
+        assert got[:1] == b"N"
+        got = got[1:]
+    assert got[:1] == b"E"
+    assert b"57P03" in got
+    assert b"browser" in got
+    assert woken == []
+
+
+def test_a_protocol_the_front_door_cannot_speak_is_closed_and_logged(
+    proxy, monkeypatch, woken, caplog
+):
+    """Bolt, Flight and gRPC cannot carry a message without their own framing: the client is
+    closed, and the journal says why."""
+    import socket as _socket
+    import threading as _threading
+
+    monkeypatch.setattr(proxy, "_backend_connect", lambda p, timeout=None: None)
+    ours, theirs = _socket.socketpair()
+    with caplog.at_level("INFO", logger="front-door"):
+        handler = _threading.Thread(target=proxy._handle, args=(theirs, 5432, "10.9.0.4"))
+        handler.start()
+        ours.sendall(b"\x60\x60\xb0\x17" + b"\x00" * 16)  # Bolt's handshake
+        ours.settimeout(5)
+        assert ours.recv(65536) == b""
+        handler.join(5)
+    ours.close()
+
+    assert woken == []
+    assert any("asleep" in m and ":5432" in m for m in caplog.messages)
+
+
+def test_a_sleeping_coordinators_page_says_it_is_waking_before_the_wake(proxy, monkeypatch):
+    """Before the page's POST lands nothing has woken it, yet it is not being updated either."""
+    proxy.set_status("SUSPENDED")
+    assert proxy.waking_from_idle() is False
+
+    assert proxy.wake_text_applies() is True
+
+
+def test_a_running_coordinator_that_is_not_serving_is_being_updated(proxy):
+    proxy.set_status("RUNNING")
+
+    assert proxy.wake_text_applies() is False
+
+
+def test_the_waking_page_posts_the_wake_from_its_own_origin(proxy):
+    html = proxy.waking_page(proxy.WAKING_TEXT)
+    assert f'fetch("{proxy.WAKE_PATH}?for="' in html
+    assert 'method:"POST"' in html
+    # Relative, so the browser sends its own Origin: the front door checks it against the Host.
+    assert "http://" not in html and "https://" not in html

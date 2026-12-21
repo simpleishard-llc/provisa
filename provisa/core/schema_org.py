@@ -2579,6 +2579,19 @@ source_watchers = Table(
     Column("checked_at", DateTime(timezone=True), nullable=False),
 )
 
+# REQ-1914: each engine catalog of this model's sources that the engine can say nothing of (a Trino
+# catalog's properties cannot be read back): the ``model`` stamp the source rows it was made from
+# are no older than, and the mark of the connection it was made of
+# (provisa/federation/attach_record.py).
+engine_attaches = Table(
+    "engine_attaches",
+    metadata,
+    Column("catalog", Text, primary_key=True),
+    Column("source_id", Text, nullable=False),
+    Column("made_at", BigInteger, nullable=False),
+    Column("mark", Text, nullable=False),
+)
+
 # REQ-1395: per-org secrets (e.g. Anthropic API key), encrypted at rest via
 # provisa.encryption.runtime.encryption_service() — same pattern as api_sources.auth.
 # Kept out of org_settings because that table's `value` column is unencrypted JSON.
@@ -3787,6 +3800,21 @@ access_review_rows = Table(
         "source IN ('provisa', 'identity_provider')", name="access_review_rows_source_check"
     ),
     UniqueConstraint("review_id", "user_id", "role_id", "domain_id"),
+)
+
+# REQ-2425: pins, each person's favorites. See the matching block in schema.sql.
+pins = Table(
+    "pins",
+    metadata,
+    Column("id", BigInteger(), primary_key=True, autoincrement=True),
+    Column("user_id", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("label", Text, nullable=False),
+    Column("language", Text),
+    Column("text", Text),
+    Column("object_id", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Index("pins_user", "user_id"),
 )
 
 # REQ-2411: shared channels, their members, invitations and posts. See the matching block in

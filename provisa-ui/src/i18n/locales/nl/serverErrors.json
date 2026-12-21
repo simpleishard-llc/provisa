@@ -748,7 +748,8 @@
       "rows_cut_unchecked": "Het antwoord heeft {{limit}} rijen, de rijlimiet die voor deze leesactie geldt ({{kind}}). Of er meer rijen overeenkomen, kon niet worden gecontroleerd: {{reason}}",
       "list_at_ceiling": "Een lijst bevat het maximum van {{limit}} items dat de rijlimiet voor deze leesbewerking toestaat ({{kind}}); er kunnen er meer zijn.",
       "approximate_index": "De meest gelijkende rijen zijn gevonden via een benaderende vectorindex: een rij die iets meer lijkt dan de laatst teruggegeven rij kan ontbreken.",
-      "path_cut": "Een pad zonder bovengrens is afgekapt op de dieptegrens van de graaf van {{limit}} hops: langere paden ontbreken in het antwoord."
+      "path_cut": "Een pad zonder bovengrens is afgekapt op de dieptegrens van de graaf van {{limit}} hops: langere paden ontbreken in het antwoord.",
+      "old_copy_served": "{{table}} is gelezen uit de kopie met stand {{current_as_of}}: het vernieuwen van die kopie is mislukt en wordt opnieuw geprobeerd."
     },
     "wikipedia": {
       "no_pages": "Geef minstens één startpagina op",
@@ -1148,6 +1149,14 @@
       "scan_running": "{{title}} wordt nu gescand; scan het opnieuw zodra die scan is afgelopen",
       "read_only": "Dit document wordt hier niet bewerkt: {{reason}}",
       "source_changed": "{{address}} is bij de bron gewijzigd sinds het voor bewerking werd geopend; het is niet overschreven: open het opnieuw om te bewerken wat het nu bevat"
+    },
+    "pin": {
+      "database_unavailable": "De pinopslag is niet beschikbaar",
+      "label_required": "Een pin heeft een label nodig",
+      "not_found": "U hebt zo'n pin niet",
+      "sign_in_required": "Meld u aan om pins te bewaren",
+      "target_invalid": "Een querypin bewaart een taal en de tekst; een pin van een view, metriek of rapport noemt wat hij bewaart",
+      "target_not_found": "Er is geen zodanig object ({{kind}}) dat u kunt lezen"
     }
   }
 }
