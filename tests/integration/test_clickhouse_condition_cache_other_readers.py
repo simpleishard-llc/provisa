@@ -39,10 +39,7 @@ pytestmark = [pytest.mark.integration]
 
 _HOST = os.environ.get("CLICKHOUSE_HOST", "localhost")
 _USER = os.environ.get("CLICKHOUSE_USER", "default")
-_PREFIX = "cache_readers_"
-_TABLE = f"{_PREFIX}t"
 _FUNCTIONS = ("gcd", "lcm")
-_VIEWS = tuple(f"{_PREFIX}{function}" for function in _FUNCTIONS)
 #: Of ``t``, gcd(n + id, id) > 5 keeps no row and lcm(n + id, id) > 5 two.
 _RIGHT = [[], [(3,), (4,)]]
 
@@ -55,28 +52,61 @@ def _filter(function: str) -> str:
     return f"{function}(n + id, id) > 5"
 
 
-def _view_body(function: str) -> str:
+class _Named:
+    """The names one test's table and views are made under, so tests run at once on one server
+    neither drop each other's nor read each other's lines of the query log."""
+
+    def __init__(self, prefix: str) -> None:
+        self.prefix = prefix
+        self.table = f"{prefix}t"
+        self.views = tuple(f"{prefix}{function}" for function in _FUNCTIONS)
+
+
+_TRINO = _Named("cache_trino_")
+_PG_VIEWS = _Named("cache_pgview_")
+_PG_PUSHED = _Named("cache_pgpush_")
+
+
+def _view_body(named: _Named, function: str) -> str:
     """The view of ``function``: its filter as Provisa writes it for ClickHouse, with a lambda."""
     return bound(
-        f"SELECT id FROM {_TABLE} WHERE {_filter(function)}",
+        f"SELECT id FROM {named.table} WHERE {_filter(function)}",
         style=TYPED_PARAMETERS,
         dialect="clickhouse",
     ).args(TYPED_PARAMETERS)[0]
 
 
-def _seed(port: int) -> None:
+def _seed(port: int, named: _Named) -> None:
     """A fresh table, so no cache entry is held for it, and the two views of it."""
     client = clickhouse_connect.get_client(
         host=_HOST, port=port, username=_USER, password=_password()
     )
     with closing(client):
-        for view in _VIEWS:
+        for view in named.views:
             client.command(f"DROP VIEW IF EXISTS {view}")
-        client.command(f"DROP TABLE IF EXISTS {_TABLE}")
-        for statement in clickhouse_ddl(_PREFIX):
+        client.command(f"DROP TABLE IF EXISTS {named.table}")
+        for statement in clickhouse_ddl(named.prefix):
             client.command(statement)
-        for function, view in zip(_FUNCTIONS, _VIEWS, strict=True):
-            client.command(f"CREATE VIEW {view} AS {_view_body(function)}")
+        for function, view in zip(_FUNCTIONS, named.views, strict=True):
+            client.command(f"CREATE VIEW {view} AS {_view_body(named, function)}")
+
+
+def _cache_setting_sent(port: int, named: _Named) -> set[str]:
+    """The ``use_query_condition_cache`` each read of the two views on the server at ``port`` ran
+    under ('' where it was not sent), from the server's own query log."""
+    client = clickhouse_connect.get_client(
+        host=_HOST, port=port, username=_USER, password=_password()
+    )
+    with closing(client):
+        client.command("SYSTEM FLUSH LOGS")
+        rows = client.query(
+            "SELECT Settings['use_query_condition_cache'] FROM system.query_log "
+            "WHERE type = 'QueryFinish' AND query_kind = 'Select' "
+            "AND (position(query, {gcd:String}) > 0 OR position(query, {lcm:String}) > 0) "
+            "AND position(query, 'query_log') = 0",
+            parameters={"gcd": named.views[0], "lcm": named.views[1]},
+        ).result_rows
+    return {value for (value,) in rows}
 
 
 def _rows(rows) -> list[tuple]:
@@ -106,7 +136,7 @@ def _trino():
             time.sleep(2)
 
 
-def _trino_answers(service: str) -> list[list[tuple]]:
+def _trino_answers(service: str, named: _Named) -> list[list[tuple]]:
     """What a Trino catalog of the ClickHouse server ``service`` (its compose name, as Trino reaches
     it) answers the gcd view, then the lcm view."""
     from provisa.core.catalog import create_catalog
@@ -131,7 +161,7 @@ def _trino_answers(service: str) -> list[list[tuple]]:
         )
         cur = conn.cursor()
         answers = []
-        for view in _VIEWS:
+        for view in named.views:
             cur.execute(f"SELECT id FROM {catalog}.default.{view} ORDER BY id")
             answers.append(_rows(cur.fetchall()))
         return answers
@@ -145,15 +175,17 @@ def _trino_answers(service: str) -> list[list[tuple]]:
 @pytest.mark.requires_trino
 @pytest.mark.requires_clickhouse_26
 def test_trino_reads_views_whose_filters_have_lambdas():
-    _seed(int(os.environ["CLICKHOUSE_26_PORT"]))
-    assert _trino_answers("clickhouse-26") == _RIGHT
+    port = int(os.environ["CLICKHOUSE_26_PORT"])
+    _seed(port, _TRINO)
+    assert _trino_answers("clickhouse-26", _TRINO) == _RIGHT
+    assert _cache_setting_sent(port, _TRINO) == {"0"}
 
 
 @pytest.mark.requires_trino
 @pytest.mark.requires_clickhouse_24
 def test_trino_reads_a_server_without_the_setting():
-    _seed(int(os.environ["CLICKHOUSE_24_PORT"]))
-    assert _trino_answers("clickhouse-24") == _RIGHT
+    _seed(int(os.environ["CLICKHOUSE_24_PORT"]), _TRINO)
+    assert _trino_answers("clickhouse-24", _TRINO) == _RIGHT
 
 
 # --- PostgreSQL with pg_clickhouse ---------------------------------------------------------------
@@ -215,16 +247,20 @@ def _pg_answers(port: int, relations: list[tuple[str, str]]) -> tuple[list[list[
         pg.stop()
 
 
-_VIEW_READS = [(view, "") for view in _VIEWS]
+def _view_reads(named: _Named) -> list[tuple[str, str]]:
+    return [(view, "") for view in named.views]
+
+
 #: The filters pushed to ClickHouse by pg_clickhouse, which it writes with no lambda.
-_PUSHED_READS = [(_TABLE, _filter(function)) for function in _FUNCTIONS]
+_PUSHED_READS = [(_PG_PUSHED.table, _filter(function)) for function in _FUNCTIONS]
 
 
 @pytest.mark.requires_clickhouse_26
 def test_pg_clickhouse_reads_views_whose_filters_have_lambdas():
     port = int(os.environ["CLICKHOUSE_26_PORT"])
-    _seed(port)
-    assert _pg_answers(port, _VIEW_READS)[0] == _RIGHT
+    _seed(port, _PG_VIEWS)
+    assert _pg_answers(port, _view_reads(_PG_VIEWS))[0] == _RIGHT
+    assert _cache_setting_sent(port, _PG_VIEWS) == {"0"}
 
 
 @pytest.mark.requires_clickhouse_26
@@ -233,7 +269,7 @@ def test_pg_clickhouse_pushes_no_lambda():
     ClickHouse's to push, and keeps such a filter in PostgreSQL), so no filter of its writing is
     taken for another's."""
     port = int(os.environ["CLICKHOUSE_26_PORT"])
-    _seed(port)
+    _seed(port, _PG_PUSHED)
     answers, sent = _pg_answers(port, _PUSHED_READS)
     assert answers == _RIGHT
     assert len(sent) == 2
@@ -243,5 +279,5 @@ def test_pg_clickhouse_pushes_no_lambda():
 @pytest.mark.requires_clickhouse_24
 def test_pg_clickhouse_reads_a_server_without_the_setting():
     port = int(os.environ["CLICKHOUSE_24_PORT"])
-    _seed(port)
-    assert _pg_answers(port, _VIEW_READS)[0] == _RIGHT
+    _seed(port, _PG_VIEWS)
+    assert _pg_answers(port, _view_reads(_PG_VIEWS))[0] == _RIGHT
