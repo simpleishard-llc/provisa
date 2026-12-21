@@ -32,37 +32,40 @@ export interface PageHelpEntry {
 const p = (id: string) => `pageHelp.purpose.${id}`;
 
 export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
+  // Data and Context management pages (maintainer 2026-12-15): laid out as Explore, with no page
+  // title; their (?) is at the foot of the section's list. Their work surfaces (Lineage, Context
+  // Health, Ontology) keep the one page head of REQ-2277 rule 15.
   "/sources": {
     purpose: p("sources"),
     more: ["sourcesPage.purposeBody", "sourcesPage.purposeAdd"],
     docs: "sources/",
-    placement: "title",
+    placement: "list",
   },
   "/tables": {
     purpose: p("tables"),
     more: ["tablesPage.purposeBody", "tablesPage.purposeAdd", "tablesPage.purposeModel"],
     docs: "configuration/#tables",
-    placement: "title",
+    placement: "list",
   },
   "/views": {
     purpose: p("views"),
     more: ["tablesPage.purposeAdd"],
     docs: "configuration/#views-governed-computed-datasets",
-    placement: "title",
+    placement: "list",
   },
   "/relationships": {
     purpose: p("relationships"),
     more: ["relationshipsPage.purposeBody", "relationshipsPage.purposeAdd"],
     docs: "configuration/#relationships",
-    placement: "title",
+    placement: "list",
   },
   "/metrics": {
     purpose: p("metrics"),
     more: ["metricsPage.purposeBody", "metricsPage.purposeAdd"],
     docs: "modeling/#metrics",
-    placement: "title",
+    placement: "list",
   },
-  "/commands": { purpose: p("commands"), docs: "commands/", placement: "title" },
+  "/commands": { purpose: p("commands"), docs: "commands/", placement: "list" },
   "/lineage": { purpose: p("lineage"), docs: "lineage/", placement: "title" },
   "/data-products": {
     purpose: p("dataProducts"),
@@ -130,7 +133,7 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
   "/context/glossary": {
     purpose: p("glossary"),
     docs: "ontology/#building-a-glossary-that-grounds",
-    placement: "title",
+    placement: "list",
   },
   "/context/ontology": {
     purpose: p("ontology"),
@@ -141,30 +144,30 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
   "/context/metrics": {
     purpose: p("contextMetrics"),
     docs: "modeling/#metrics",
-    placement: "title",
+    placement: "list",
   },
   "/context/tags": {
     purpose: p("contextTags"),
     docs: "admin/#tags-library-sections-and-objects",
-    placement: "title",
+    placement: "list",
   },
   "/context/classification": {
     purpose: p("contextClassification"),
     docs: "test-data/#profile-a-table",
-    placement: "title",
+    placement: "list",
   },
   "/context/search": {
     purpose: p("contextSearch"),
     more: ["searchPage.helpFound", "searchPage.helpTag"],
     docs: "ontology/#text-scanning",
-    placement: "title",
+    placement: "list",
   },
   "/context/entities": {
     purpose: p("contextEntities"),
     // Maintainer 2026-12-09 (REQ-2281): the page's lead line is help, not prose on the page.
     more: ["entitiesPage.intro"],
     docs: "ontology/",
-    placement: "title",
+    placement: "list",
   },
   "/context/documents": {
     purpose: "referenceLibrary.intro",
@@ -175,9 +178,9 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
       "referenceLibrary.helpEmbedding",
     ],
     docs: "ontology/#finding-terms-in-documents-and-tables",
-    placement: "title",
+    placement: "list",
   },
-  "/context/sync": { purpose: p("contextSync"), docs: "metadata-export/", placement: "title" },
+  "/context/sync": { purpose: p("contextSync"), docs: "metadata-export/", placement: "list" },
 
   // Pages outside the navigation groups.
   "/admin/requests": {

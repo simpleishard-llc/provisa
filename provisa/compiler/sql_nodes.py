@@ -152,11 +152,13 @@ def distinct_on(columns: Sequence[exp.Expr]) -> exp.Distinct:
 
 
 def table_node(meta: TableMeta, use_catalog: bool, alias: str | None = None) -> exp.Table:
-    """The table ``meta`` names (``sql_rewrite._table_ref``), under ``alias``."""
+    """The table ``meta`` names (``sql_rewrite._table_ref``), under ``alias``. A table whose
+    ``schema.table`` names another table (``TableMeta.named_by_catalog``) is named with its
+    catalog whatever ``use_catalog`` says (REQ-039, REQ-1366)."""
     node = exp.Table(
         this=ident(meta.table_name),
         db=ident(meta.schema_name),
-        catalog=ident(meta.catalog_name) if use_catalog else None,
+        catalog=ident(meta.catalog_name) if use_catalog or meta.named_by_catalog else None,
     )
     if alias is not None:
         node.set("alias", table_alias(alias))

@@ -151,7 +151,7 @@ beforeEach(() => {
 
 describe("Context Tags (read-only TagsTab)", () => {
   it("withholds every control that writes", async () => {
-    render(<TagsTab readOnly title="Tags" />);
+    render(<TagsTab readOnly />);
     await screen.findByTestId("tags-where-summary-finance");
     expect(screen.queryByTestId("tags-create-button")).toBeNull();
     expect(screen.queryByTestId("tags-delete-finance")).toBeNull();
@@ -165,7 +165,7 @@ describe("Context Tags (read-only TagsTab)", () => {
   });
 
   it("names the places the viewer reads and only counts the rest", async () => {
-    render(<TagsTab readOnly title="Tags" />);
+    render(<TagsTab readOnly />);
     // REQ-2208: the list holds counts; the panel names the places.
     expect(await screen.findByTestId("tags-where-summary-pii")).toHaveTextContent(
       "1 object in 1 source · 3 more you cannot read",
@@ -181,7 +181,7 @@ describe("Context Tags (read-only TagsTab)", () => {
   });
 
   it("shows the row rules and the classification that depend on a tag", async () => {
-    render(<TagsTab readOnly title="Tags" />);
+    render(<TagsTab readOnly />);
     expect(await screen.findByTestId("tags-dependents-summary-finance")).toHaveTextContent(
       "2 row rules",
     );
@@ -200,7 +200,7 @@ describe("Context Tags (read-only TagsTab)", () => {
   });
 
   it("draws links only when the viewer holds the target page's right", async () => {
-    render(<TagsTab readOnly title="Tags" />);
+    render(<TagsTab readOnly />);
     await screen.findByTestId("tags-where-summary-finance");
     // The tag's name in its panel links to its editor.
     fireEvent.click(screen.getByTestId("tags-row-finance"));
@@ -217,7 +217,7 @@ describe("Context Tags (read-only TagsTab)", () => {
 
   it("links the tag and its tables to their editors for a viewer who edits them", async () => {
     auth.capabilities = ["glossary_read", "table_registration"];
-    render(<TagsTab readOnly title="Tags" />);
+    render(<TagsTab readOnly />);
     await screen.findByTestId("tags-where-summary-finance");
     fireEvent.click(screen.getByTestId("tags-row-finance"));
     expect(screen.getByTestId("tags-link-finance")).toHaveAttribute(
@@ -230,17 +230,24 @@ describe("Context Tags (read-only TagsTab)", () => {
     );
   });
 
+  it("draws no page title in Context: its help is at the foot of the section's list", async () => {
+    render(<TagsTab readOnly />);
+    await screen.findByTestId("tags-where-summary-finance");
+    expect(screen.queryByTestId("page-title")).toBeNull();
+  });
+
   it("the Admin page still edits", () => {
     auth.capabilities = ["table_registration"];
     render(<TagsTab title="Tags" />);
     expect(screen.getByTestId("tags-create-button")).toBeInTheDocument();
+    expect(screen.getByTestId("page-title")).toHaveTextContent("Tags");
     expect(contextApi.fetchContextTags).not.toHaveBeenCalled();
   });
 });
 
 describe("Context Classification (ClassificationKindsTab with detections)", () => {
   it("lists the kinds and where each was detected; without sensitive_data, no change", async () => {
-    render(<ClassificationKindsTab detections title="Classification" />);
+    render(<ClassificationKindsTab detections />);
     const row = await screen.findByTestId("classification-kind-us_ssn");
     expect(screen.queryByRole("switch")).toBeNull();
     expect(screen.queryByTestId("classification-kinds-create")).toBeNull();
@@ -257,8 +264,19 @@ describe("Context Classification (ClassificationKindsTab with detections)", () =
     expect(profilerApi.fetchClassificationKinds).not.toHaveBeenCalled();
   });
 
+  it("draws no page title in Context, and its title in Admin", async () => {
+    const { unmount } = render(<ClassificationKindsTab detections />);
+    await screen.findByTestId("classification-kind-us_ssn");
+    expect(screen.queryByTestId("page-title")).toBeNull();
+    unmount();
+    profilerApi.fetchClassificationKinds.mockResolvedValue(KINDS);
+    render(<ClassificationKindsTab title="Classification" />);
+    await screen.findByTestId("classification-kind-us_ssn");
+    expect(screen.getByTestId("page-title")).toHaveTextContent("Classification");
+  });
+
   it("links a detection to its column only with the table page's right", async () => {
-    render(<ClassificationKindsTab detections title="Classification" />);
+    render(<ClassificationKindsTab detections />);
     const place = await screen.findByTestId("classification-kind-detected-us_ssn-place");
     expect(place).not.toHaveAttribute("href");
   });
@@ -276,6 +294,12 @@ describe("Context Metrics (read-only MetricsPage)", () => {
     expect(screen.queryByTestId("metric-detail-delete-revenue")).toBeNull();
     expect(screen.queryByTestId("metric-detail-duplicate-revenue")).toBeNull();
     expect(listGlossaryTerms).not.toHaveBeenCalled();
+  });
+
+  it("draws no page title: its help is at the foot of the section's list", () => {
+    render(<MetricsPage readOnly />);
+    expect(screen.getByTestId("metrics-row-revenue")).toBeInTheDocument();
+    expect(screen.queryByTestId("page-title")).toBeNull();
   });
 
   it("links the metric to its editor only with the editor's right", async () => {

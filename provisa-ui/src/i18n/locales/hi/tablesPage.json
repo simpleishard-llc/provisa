@@ -1,8 +1,6 @@
 {
   "tablesPage": {
     "loading": "टेबलें लोड हो रही हैं...",
-    "titleViews": "व्यू",
-    "titleTables": "तालिकाएँ",
     "filterPlaceholderViews": "व्यू फ़िल्टर करें…",
     "filterPlaceholderTables": "स्रोत, डोमेन या टेबल से फ़िल्टर करें…",
     "addTable": "टेबल",
