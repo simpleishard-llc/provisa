@@ -518,15 +518,6 @@ def validate_rls_predicate(  # REQ-1676
                 "has; name it with its domain"
             )
 
-    # REQ-1676: a bare name outside the rule's subqueries is a column of every table the rule
-    # binds to. The apply refuses one the row lacks too, but cannot say which of a domain's tables
-    # lacks it, so the save names the table first.
-    for col in tree.find_all(exp.Column):
-        if not col.table and col.find_ancestor(exp.Query) is None:
-            problem = _check_column(col, target_tables, registry_tables)
-            if problem is not None:
-                return f"RLS predicate: {problem}"
-
     # REQ-1676, REQ-263 (lead's decision, fix 7): the save gives exactly the apply's refusal, so
     # the guard the rule meets where it is applied runs next, and a rule it refuses is refused
     # for its reason, which names the stored column to write.

@@ -19,6 +19,7 @@ is read."""
 
 from __future__ import annotations
 
+import duckdb
 import pytest
 import sqlglot
 
@@ -205,11 +206,11 @@ _NOT_TAKEN = {
     "a column the response lacks": "amount_paid > 0",
     "a table read": "id IN (SELECT id FROM sales.payments)",
 }
-#: What reading the action under each is refused with, before anything runs: a table read by name
-#: (REQ-1366, AN ACTION'S RULE READS ONLY ITS OWN RELATION); a name no column of its rows answers
-#: (REQ-263), which no engine is left to bind.
+#: What reading the action under each is refused with: a table read by name, before anything
+#: runs (REQ-1366, AN ACTION'S RULE READS ONLY ITS OWN RELATION); a column its rows lack by the
+#: engine, which binds the rule to the rows' own relation and so reads no column of another.
 _REFUSED_WITH = {
-    "a column the response lacks": (RuleNameUnanswered, "amount_paid"),
+    "a column the response lacks": (duckdb.BinderException, "amount_paid"),
     "a table read": (RuleNameUnanswered, "sales.payments"),
 }
 

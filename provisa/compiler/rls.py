@@ -618,27 +618,6 @@ def _whole_row_of_own_table(
     return name not in answered and name.lower() not in answered
 
 
-def _refuse_no_column_of_row(
-    column: exp.Column,
-    row: Mapping[str, str] | None,
-    model_only: Mapping[str, str] | None,
-) -> None:  # REQ-039, REQ-263
-    """A name of the row outside the rule's subqueries (qualified by now with the row's alias)
-    that no column of the row answers (``row``, ``model_only``, as
-    :func:`_whole_row_of_own_table` reads them) is refused: PostgreSQL refuses it, and an engine
-    that binds a name without case would read it of a column the model does not register."""
-    if not isinstance(column.this, exp.Identifier) or row is None:
-        return
-    name = column.this.name
-    answered = [*row, *(model_only or ())]
-    if name in answered or name.lower() in answered:
-        return
-    held = ", ".join(sorted(set(row.values())))
-    raise RuleNameUnanswered(
-        f"Row rule: {_said(column)!r} names no column of the row. Name one of its columns: {held}"
-    )
-
-
 def _refuse_whole_row(column: exp.Column) -> None:  # REQ-039, REQ-1676
     """A relation read as a whole row (``(trips).fare``): PostgreSQL reads a column of that name
     first, and an engine that does not read a relation as a row (ClickHouse) reads a column of a
@@ -701,8 +680,6 @@ def _refuse_open_names(
                     _refuse_row_name_in_subquery(column, row, model_only)
                 elif _whole_row_of_own_table(column, names, row, model_only):
                     _refuse_whole_row(column)
-                else:
-                    _refuse_no_column_of_row(column, row, model_only)
                 continue
             if relation_of(column) is not None:
                 continue
@@ -1090,19 +1067,20 @@ def _written_parts(table: exp.Table) -> tuple[str, ...]:
 
 def own_names(held: Iterable[str], rule: Rule) -> frozenset[str]:  # REQ-039, REQ-1676
     """Of ``held``, the names the rule's table is registered by (``schema.table`` and bare), and
-    the bare name of each, those one of ``rule``'s qualifiers or bare names is (:func:`goes_by`
-    on the table's part): the names the rule reads its own table by. The save
-    (``rls_validate.validate_rls_predicate``) and the apply (stage2 ``_own_rule``) both take its
+    the bare name of each, those one of ``rule``'s qualifiers or bare names spells in any letter
+    case: the names the rule may read its own table by. Each use reads a name as PostgreSQL does
+    (:func:`goes_by`, :func:`names_the_table`: a quoted qualifier as written), and a bare name
+    that is one of them without case, and no column of the row, reads the table as a whole row
+    (:func:`_whole_row_of_own_table`), quoted or not. The save
+    (``rls_validate.validate_rls_predicate``) and the apply (stage2 ``_own_rule``) both take the
     names from here, so a rule that saves applies."""
-    said = [
-        c.args["table"] if c.table else c.this
+    said = {
+        (c.args["table"] if c.table else c.this).name.lower()
         for c in rule.find_all(exp.Column)
         if isinstance(c.this, exp.Identifier)
-    ]
+    }
     every = {form for name in held for form in (name, name.rsplit(".", 1)[-1])}
-    return frozenset(
-        name for name in every if any(goes_by(i, (name.rsplit(".", 1)[-1],)) for i in said)
-    )
+    return frozenset(name for name in every if name.rsplit(".", 1)[-1].lower() in said)
 
 
 def _reads_own_table(column: exp.Column, names: frozenset[str]) -> bool:

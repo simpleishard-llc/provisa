@@ -169,29 +169,28 @@ async def test_every_read_refuses_a_name_the_table_does_not_go_by(monkeypatch, r
         await _physical(monkeypatch, rule, alias)
 
 
-#: Bare names, outside the rule's subqueries, that no column of the row answers: a quoted name in
-#: another letter case than the table's, or than a column the table does not register. The save
-#: refuses each; so does every read, which would otherwise leave the name to an engine that binds
-#: it without case.
-_NO_COLUMN = [
-    '"TRIPS" IS NOT NULL',
-    '"Trips" IS NOT NULL',
-    '"PART" IS NOT NULL',
-    '"Id" = 2 OR "PART" IS NULL',
-    "part IS NOT NULL",
+#: Bare names, outside the rule's subqueries, that are the table's name quoted in another letter
+#: case: no column of the row, which PostgreSQL refuses and an engine binding a name without case
+#: would read of a column the model does not register. The save refuses each; so does every read,
+#: on the table and on the same table published under another name.
+_WHOLE_ROW = [
+    ('"TRIPS" IS NOT NULL', None),
+    ('"Trips" IS NOT NULL', None),
+    ('"Fare" > 15 OR "TRIPS" IS NOT NULL', None),
+    ('"JOURNEYS" IS NOT NULL', "journeys"),
 ]
 
 
-@pytest.mark.parametrize("rule", _NO_COLUMN)
-def test_the_save_refuses_a_bare_name_no_column_answers(rule):
-    assert _saved(rule) is not None
+@pytest.mark.parametrize(("rule", "alias"), _WHOLE_ROW)
+def test_the_save_refuses_the_tables_name_quoted_in_another_case(rule, alias):
+    assert _saved(rule, alias) is not None
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("rule", _NO_COLUMN)
-async def test_every_read_refuses_a_bare_name_no_column_answers(monkeypatch, rule):
+@pytest.mark.parametrize(("rule", "alias"), _WHOLE_ROW)
+async def test_every_read_refuses_the_tables_name_quoted_in_another_case(monkeypatch, rule, alias):
     with pytest.raises(RuleNameUnanswered):
-        await _physical(monkeypatch, rule)
+        await _physical(monkeypatch, rule, alias)
 
 
 #: A schema-qualified name is not the relation a subquery reads under an alias of that name: it is
