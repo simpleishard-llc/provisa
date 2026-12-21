@@ -98,19 +98,20 @@ def check_org(state: Any, org_id: str, role: dict[str, Any], role_id: str) -> No
         raise Pythons("a debug-trace window is open, or they were not read lately")
 
 
-def check_windows(state: Any, table_ids: Collection[int]) -> None:
+def check_windows(state: Any, named: Collection[int], read: Collection[int]) -> None:
     """Whether the field reads no view that declares a load management window (REQ-2066), directly
     or through another view or a Class (``mv.load_window.windowed_reach``). Python judges such a
     read on every request: a window opens and closes with the hour, which moves no epoch.
-    ``table_ids``: every registered table the field's statement names, its views unexpanded."""
+    ``named``: the registered tables the field's statement names, its views unexpanded (a view or a
+    Class among them); ``read``: those its governed statement reads."""
     from provisa.mv.load_window import windowed_reach
 
     reached = windowed_reach(state)
     if not reached:
         return
-    if not table_ids:
-        raise Pythons("which tables it reads is not known, and a view is read only in its window")
-    if not reached.isdisjoint(table_ids):
+    if not named:
+        raise Pythons("which tables it names is not known, and a view is read only in its window")
+    if not (reached.isdisjoint(named) and reached.isdisjoint(read)):
         raise Pythons("it reads a view that is read only within its window")
 
 

@@ -574,7 +574,7 @@ class Observed:
         for answered in self.fields:
             kept_reads.check_answer(answered.plan, cached=self.hit is not None)
             # REQ-2066: judged per field; a field of a windowed view stays Python's, cached or not.
-            kept_reads.check_windows(state, _named_tables(answered))
+            kept_reads.check_windows(state, answered.compiled.table_ids, answered.plan.table_ids)
         if self.hit is None:
             for answered in self.fields:
                 _check_plan(answered, state)
@@ -770,12 +770,6 @@ def _check_request(directives: Any, *, cached: bool) -> None:
         directives = replace(directives, cache_opt_in=False, cache_ttl=None)
     if directives != QueryDirectives():
         raise kept_reads.Pythons("it says how it is to be answered")
-
-
-def _named_tables(answered: Any) -> frozenset[int]:
-    """Every registered table the field names: its compiled statement's (a view or a Class among
-    them, before its expansion), and its governed statement's."""
-    return frozenset((*answered.compiled.table_ids, *answered.plan.table_ids))
 
 
 def _check_plan(answered: Any, state: Any) -> None:

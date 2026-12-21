@@ -77,15 +77,20 @@ def test_a_read_of_what_reaches_it_is_pythons_and_of_anything_else_is_kept(store
     state = _state(stored=stored)
     for read in ({_NEAR}, {_TRIPS, _NEARER}, {_NEAREST}, {_CLASS}):
         with pytest.raises(kept_reads.Pythons):
-            kept_reads.check_windows(state, read)
+            kept_reads.check_windows(state, read, ())
     for read in ({_TRIPS}, {_OTHER, _TRIPS}, {_UNBOUND}):
-        kept_reads.check_windows(state, read)
+        kept_reads.check_windows(state, read, ())
 
 
 def test_a_read_whose_tables_are_not_known_is_pythons_where_a_view_has_a_window():
     with pytest.raises(kept_reads.Pythons):
-        kept_reads.check_windows(_state(), set())
-    kept_reads.check_windows(_state(window=None), set())
+        kept_reads.check_windows(_state(), set(), {_TRIPS})
+    kept_reads.check_windows(_state(window=None), set(), {_TRIPS})
+
+
+def test_a_read_whose_governed_statement_reads_a_windowed_view_is_pythons():
+    with pytest.raises(kept_reads.Pythons):
+        kept_reads.check_windows(_state(), {_OTHER}, {_TRIPS, _NEAR})
 
 
 def test_a_view_that_gains_or_loses_its_window_is_judged_by_the_new_model():
