@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 8e26b18b-e01e-4b17-9058-a37729fb7453
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -26,6 +27,7 @@ from contextlib import closing
 from types import SimpleNamespace
 
 import clickhouse_connect
+import psycopg2
 import pytest
 import trino.dbapi
 
@@ -157,9 +159,10 @@ def test_trino_reads_a_server_without_the_setting():
 # --- PostgreSQL with pg_clickhouse ---------------------------------------------------------------
 
 
-def _pg_answers(port: int, relations: list[tuple[str, str]]) -> list[list[tuple]]:
+def _pg_answers(port: int, relations: list[tuple[str, str]]) -> tuple[list[list[tuple]], list[str]]:
     """What the pg engine, pg_clickhouse attached to the server on ``port``, answers ``SELECT id
-    FROM <relation> [WHERE <filter>] ORDER BY id`` for each (relation, filter)."""
+    FROM <relation> [WHERE <filter>] ORDER BY id`` for each (relation, filter), and the SQL
+    pg_clickhouse sends ClickHouse for each (EXPLAIN VERBOSE's Remote SQL)."""
     from provisa.compiler.naming import live_view_schema
     from provisa.federation.pg_backend import PgBackend
     from provisa.federation.pg_runtime import PgFederationRuntime
@@ -168,36 +171,45 @@ def _pg_answers(port: int, relations: list[tuple[str, str]]) -> list[list[tuple]
     from tests.embedded_pg import start_local_postgres
 
     catalog = f"ch_cache_readers_{port}"
+    attached = live_view_schema(catalog, "default").lower()
+    backend = PgBackend(SimpleNamespace(native_store="postgres", name="postgres"))
     pg = start_local_postgres(fdws=True)
     runtime = PgFederationRuntime(engine_dsn=pg.dsn())
     try:
-        runtime.attach_source(
-            SimpleNamespace(
-                id=f"ch-cache-readers-{port}",
-                catalog=catalog,
-                type=SimpleNamespace(value="clickhouse"),
-                host=_HOST,
-                port=port,
-                username=_USER,
-                password=_password(),
-                database="default",
-                federation_hints={},
-                schema_name="default",
-                table_name=_TABLE,
-            )
-        )
-        attached = live_view_schema(catalog, "default").lower()
-        backend = PgBackend(SimpleNamespace(native_store="postgres", name="postgres"))
-        answers = []
+        statements = []
         for relation, where in relations:
+            # The live view of each relation is made by its own attach, as each table of a source.
+            runtime.attach_source(
+                SimpleNamespace(
+                    id=f"ch-cache-readers-{port}",
+                    catalog=catalog,
+                    type=SimpleNamespace(value="clickhouse"),
+                    host=_HOST,
+                    port=port,
+                    username=_USER,
+                    password=_password(),
+                    database="default",
+                    federation_hints={},
+                    schema_name="default",
+                    table_name=relation,
+                )
+            )
             sql = f"SELECT id FROM {attached}.{relation}"
             if where:
                 sql += f" WHERE {where}"
             tree = backend.lower_physical(f"{sql} ORDER BY id", generated=False)
-            answers.append(
-                _rows(runtime.run_sync(Lowered(tree, "postgres").bound(DIALECT, [])).rows)
-            )
-        return answers
+            statements.append(Lowered(tree, "postgres").bound(DIALECT, []))
+        answers = [_rows(runtime.run_sync(statement).rows) for statement in statements]
+        sent = []
+        with closing(psycopg2.connect(pg.dsn())) as con, con.cursor() as cur:
+            for statement in statements:
+                cur.execute(f"EXPLAIN VERBOSE {statement.text}")
+                sent.extend(
+                    line.split("Remote SQL:", 1)[1].strip()
+                    for (line,) in cur.fetchall()
+                    if "Remote SQL:" in line
+                )
+        return answers, sent
     finally:
         runtime.close()
         pg.stop()
@@ -212,18 +224,24 @@ _PUSHED_READS = [(_TABLE, _filter(function)) for function in _FUNCTIONS]
 def test_pg_clickhouse_reads_views_whose_filters_have_lambdas():
     port = int(os.environ["CLICKHOUSE_26_PORT"])
     _seed(port)
-    assert _pg_answers(port, _VIEW_READS) == _RIGHT
+    assert _pg_answers(port, _VIEW_READS)[0] == _RIGHT
 
 
 @pytest.mark.requires_clickhouse_26
 def test_pg_clickhouse_pushes_no_lambda():
+    """What pg_clickhouse sends ClickHouse for a filter holds no lambda (it has no gcd or lcm of
+    ClickHouse's to push, and keeps such a filter in PostgreSQL), so no filter of its writing is
+    taken for another's."""
     port = int(os.environ["CLICKHOUSE_26_PORT"])
     _seed(port)
-    assert _pg_answers(port, _PUSHED_READS) == _RIGHT
+    answers, sent = _pg_answers(port, _PUSHED_READS)
+    assert answers == _RIGHT
+    assert len(sent) == 2
+    assert not [remote for remote in sent if "->" in remote]
 
 
 @pytest.mark.requires_clickhouse_24
 def test_pg_clickhouse_reads_a_server_without_the_setting():
     port = int(os.environ["CLICKHOUSE_24_PORT"])
     _seed(port)
-    assert _pg_answers(port, _VIEW_READS) == _RIGHT
+    assert _pg_answers(port, _VIEW_READS)[0] == _RIGHT
