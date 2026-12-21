@@ -37,7 +37,7 @@ from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.schema_org import glossary_terms, tag_assignments
 from provisa.core.term_tags import TermTagRefused, effective_column_tags, refuse_term_tag
 from provisa.profiler import classifications, kind_terms
-from provisa.profiler.classify import catalogue
+from provisa.profiler.classify import Kind, catalogue
 from tests.unit.test_glossary_class_grounding import _surface
 
 EMPLOYEE_ID = {
@@ -129,10 +129,13 @@ async def _misplaced(db) -> list[dict]:
         return await glossary_repo.misplaced_tags(conn)
 
 
-async def _kind_term_as_the_2026_12_20_sync_left_it(db, name: str, *, definition: str) -> int:
+async def _kind_term_as_the_2026_12_20_sync_left_it(
+    db, name: str, *, definition: str, kinds: tuple[Kind, ...] | None = None
+) -> int:
     """A kind's term the superseded rule created with no column: approved, adopted for its kinds,
     and, for a sensitive kind, marked pii while still a Concept."""
-    kinds = kind_terms.by_term(catalogue())[name]
+    if kinds is None:
+        kinds = kind_terms.by_term(catalogue())[name]
     async with db.acquire() as conn:
         term_id = await glossary_repo.create_abstract_term(conn, name, domains=set())
         await glossary_repo.set_definition(conn, term_id, definition)
@@ -360,18 +363,19 @@ async def test_disabling_a_kind_keeps_its_term(org):
 async def test_deleting_an_added_kind_deprecates_its_term_and_its_next_column_restores_it(org):
     db, ids = org
     created = await _create()
-    await _confirm(db, ids["notes"], created["id"])
-    held = await _term(db, "employee id")
-    async with db.acquire() as conn:  # the column moves to another meaning
-        await glossary_repo.move_ref(conn, ids["notes"], "note", ids["party"])
+    async with db.acquire() as conn:
+        kind = (await classifications.org_kinds_on(conn))[created["id"]]
+    term_id = await _kind_term_as_the_2026_12_20_sync_left_it(
+        db, "employee id", definition="A staff badge number.", kinds=(kind,)
+    )
     await router_mod.delete_kind(_request(), created["id"])
     gone = await _term(db, "employee id")
-    assert gone["id"] == held["id"]
+    assert gone["id"] == term_id
     assert term_status(gone) == "deprecated" and gone["status_reason"] == kind_terms.UNNAMED_REASON
     again = await _create()
-    await _confirm(db, ids["customers"], again["id"])
+    await _confirm(db, ids["notes"], again["id"])
     (back,) = await _terms(db, "employee id")
-    assert back["id"] == gone["id"] and term_status(back) == "approved"
+    assert back["id"] == term_id and term_status(back) == "approved"
 
 
 @pytest.mark.asyncio
