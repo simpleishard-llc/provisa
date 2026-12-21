@@ -366,7 +366,9 @@ def _vocabulary(boot, user: str, role: str) -> dict:
 def _sparql(boot, user: str, role: str) -> tuple[int, str]:
     vocabulary = _vocabulary(boot, "ana", "gleif_analyst")
     [edge] = [e["iri"] for e in vocabulary["edges"] if e["type"] == "CHILD_OF"]
-    [value] = [p["iri"] for p in vocabulary["predicates"] if p["iri"].endswith("/lei#display_name")]
+    values = [p for p in vocabulary["predicates"] if p["iri"].endswith("/lei#display_name")]
+    assert len(values) == 1, values
+    [value] = [p["iri"] for p in values]
     query = (
         f'SELECT ?ancestor WHERE {{ ?c <{value}> "Alpha Ltd" . ?c <{edge}>+ ?a . '
         f"?a <{value}> ?ancestor }} ORDER BY ?ancestor"
