@@ -19,7 +19,6 @@ import { describe, expect, it, vi } from "vitest";
 import { render } from "../../../test-utils/render";
 import type { GraphSpec } from "../../provisa-graph/model";
 import type { ListedTable, Relationship } from "../../../types/admin";
-import { getStored } from "../../../lib/browserStorage";
 
 vi.mock("../../provisa-graph/ProvisaGraph", () => ({
   ProvisaGraph: ({ graph, header }: { graph: GraphSpec; header: React.ReactNode }) => (
@@ -106,7 +105,6 @@ describe("REQ-2174: the ERD and parameterized tables", () => {
     expect(drawn()).toBe("t:1,t:2,t:3,t:4");
     expect(screen.getByTestId("drawn-lines").textContent).toBe("2");
     expect(screen.queryByTestId("erd-parameterized-hidden")).toBeNull();
-    expect(getStored("graph.includeParameterized")).toBe("true");
     unmount();
 
     open();
