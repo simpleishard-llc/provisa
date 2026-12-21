@@ -699,7 +699,7 @@ async def _prepare(
         await clone_model(
             _pool(), org_schema(demo.template_org), org_schema(org_id), landing=COPIED
         )
-    async with _stage(org_id, demo.name, "its uploads, secrets and files"):
+    async with _stage(org_id, demo.name, "its uploads, vault entries and files"):
         # Uploads are the organisation's, outside its schema: its code sources name the template's.
         await uploads.copy(_admin_pool(), demo.template_org, org_id)
         # REQ-2095: the secrets its cloned model names, in its own vault before its runtime is built.
@@ -887,7 +887,7 @@ async def _environments(
     # lookup of its prod runtime: before any environment is created, as the first creation's
     # lookup loaded them when the environments were created one after another. Loaded inside the
     # fan-out below, the second creation's lookup found the load under way and went on without it.
-    async with _stage(org_id, demo.name, "its redaction rules and secrets"):
+    async with _stage(org_id, demo.name, "its redaction rules and vault entries"):
         await ensure_org_runtime(org_id)
     synthetic = set(demo_synthetic.synthetic_envs(wanted))
     # The environments are made side by side, each its own line: created from prod, given its

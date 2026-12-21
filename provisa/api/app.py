@@ -2443,7 +2443,7 @@ async def ensure_org_runtime(
             lambda _key: build_on_its_lane(org_id, env, model_cloned=model_cloned),
         )
     # REQ-2087: the org's redaction rules and the secrets its model reaches, loaded once.
-    with step_clock.step(f"{stepped}: its redaction rules and secrets"):
+    with step_clock.step(f"{stepped}: its redaction rules and vault entries"):
         await ensure_loaded(org_id)
     return runtime
 
