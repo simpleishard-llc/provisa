@@ -190,11 +190,11 @@ def test_the_facts_give_the_old_rules_verdict_over_every_combination(signal):
         view = ReplicaStateView()
         if where == "unfitting":
             view.await_definition(ORG, key, "d2")  # the model wants a definition not built yet
-        view.read(ORG, key, record, store=STORE)
+        view.read(ORG, key, record)
         # "sibling": the source's read is load-protected by another table the statement reads.
         protected = protection != "none"
         rule = replica_rule(source, table, role)
-        verdict, held = view.judge(ORG, key, rule, protected=protected, now=NOW)
+        verdict, held = view.judge(ORG, key, rule, protected=protected, store=STORE, now=NOW)
         assert held is record
         old = _old_rule(
             source,
@@ -220,23 +220,32 @@ def test_an_unknown_replica_and_a_lapsed_permission_are_pythons():
     view = ReplicaStateView()
     key = ("src", "public", "t")
     rule = freshness.Rule.timed(60.0)
-    assert view.judge(ORG, key, rule, protected=False, now=NOW)[0] == freshness.PYTHON
-    view.read(ORG, key, _landed(key, age=600.0, state=replica_state.REQUESTED), store=STORE)
+    assert view.judge(ORG, key, rule, protected=False, store=STORE, now=NOW)[0] == freshness.PYTHON
+    view.read(ORG, key, _landed(key, age=600.0, state=replica_state.REQUESTED))
     view.grant_old(ORG, key, warn=False, now=NOW)
-    assert view.judge(ORG, key, rule, protected=False, now=NOW + 0.1)[0] == freshness.OLD
+    assert (
+        view.judge(ORG, key, rule, protected=False, store=STORE, now=NOW + 0.1)[0] == freshness.OLD
+    )
     after = NOW + replica_state_view.OLD_S
-    assert view.judge(ORG, key, rule, protected=False, now=after)[0] == freshness.PYTHON
+    assert (
+        view.judge(ORG, key, rule, protected=False, store=STORE, now=after)[0] == freshness.PYTHON
+    )
     view.grant_old(ORG, key, warn=True, now=NOW)
-    assert view.judge(ORG, key, rule, protected=False, now=NOW)[0] == freshness.OLD_WARNED
+    assert (
+        view.judge(ORG, key, rule, protected=False, store=STORE, now=NOW)[0] == freshness.OLD_WARNED
+    )
+    # An engine moved to another store since reads nothing of this one's copies.
+    moved = view.judge(ORG, key, rule, protected=True, store="another-store", now=NOW)
+    assert moved[0] == freshness.PYTHON
     # A record read again ends the permission: Python gives the next one.
-    view.read(ORG, key, _landed(key, age=600.0, state=replica_state.REQUESTED), store=STORE)
-    assert view.judge(ORG, key, rule, protected=False, now=NOW)[0] == freshness.PYTHON
+    view.read(ORG, key, _landed(key, age=600.0, state=replica_state.REQUESTED))
+    assert view.judge(ORG, key, rule, protected=False, store=STORE, now=NOW)[0] == freshness.PYTHON
 
 
 def test_each_org_environment_has_its_own_table():
     view = ReplicaStateView()
     key = ("src", "public", "t")
-    view.read(ORG, key, _landed(key, age=1.0), store=STORE)
+    view.read(ORG, key, _landed(key, age=1.0))
     token = set_current_env("staging")
     try:
         assert view.known(ORG, key) == (False, None)
@@ -251,8 +260,10 @@ def test_each_org_environment_has_its_own_table():
 def test_a_definition_change_on_a_worker_that_only_answers_queries():
     """Convergence runs only in processes that do background work; there the standing copy that
     cannot answer the model is not read until its rebuild. A worker that only answers queries
-    never hears of the definition it waits for: there the copy stands, as it did before. In both
-    the facts give the verdict the old rule gave."""
+    never hears of the definition it waits for: there the copy is served, as the old rule served
+    it. In both the facts give the old rule's verdict; this pins that verdict, gap included (a
+    query-only worker serves a copy that lacks a column added to the model until the rebuild
+    lands), for the change that judges fit against the model on every worker."""
     key = ("src", "public", "t")
     source = _source("src")
     table = _table("src", "t", cache_ttl=60)
@@ -260,14 +271,14 @@ def test_a_definition_change_on_a_worker_that_only_answers_queries():
     record = _landed(key, age=1.0, definition="d1")
     background, answering = ReplicaStateView(), ReplicaStateView()
     for view in (background, answering):
-        view.read(ORG, key, record, store=STORE)
+        view.read(ORG, key, record)
     at = model_epochs.current()
     background.await_definition(ORG, key, "d2")
     assert model_epochs.current() != at
     for view, fresh in ((background, False), (answering, True)):
         if not view.known(ORG, key)[0]:
-            view.read(ORG, key, record, store=STORE)  # the read re-reads the record
-        verdict, _held = view.judge(ORG, key, rule, protected=False, now=NOW)
+            view.read(ORG, key, record)  # the read re-reads the record
+        verdict, _held = view.judge(ORG, key, rule, protected=False, store=STORE, now=NOW)
         old = _old_rule(
             source,
             table,
@@ -282,8 +293,10 @@ def test_a_definition_change_on_a_worker_that_only_answers_queries():
     # The rebuild of the definition lands: both serve it.
     rebuilt = dataclasses.replace(record, definition_hash="d2")
     for view in (background, answering):
-        view.read(ORG, key, rebuilt, store=STORE)
-        assert view.judge(ORG, key, rule, protected=False, now=NOW)[0] == freshness.FRESH
+        view.read(ORG, key, rebuilt)
+        assert (
+            view.judge(ORG, key, rule, protected=False, store=STORE, now=NOW)[0] == freshness.FRESH
+        )
 
 
 # --- what Python's read backstop does with them -------------------------------------------------
@@ -326,6 +339,8 @@ async def test_a_burst_at_expiry_asks_once_and_the_rest_are_answered_from_the_fa
     answers it from the old copy and lets the reads of the next moment do the same, so they are
     answered from the facts, never by Python."""
     wiring.hold = True  # the refresh is still running throughout
+    # Long enough that the 15 hand-offs of the lock fall inside it on any host.
+    monkeypatch.setattr(replica_state_view, "OLD_S", 5.0)
     requests: list[bool] = []
     real_request = replica_state.request_build
 
@@ -363,7 +378,11 @@ async def test_a_burst_at_expiry_asks_once_and_the_rest_are_answered_from_the_fa
 
 
 @pytest.mark.asyncio
-async def test_a_failed_refresh_is_answered_from_the_facts_with_its_warning(wiring, plane):
+async def test_a_failed_refresh_is_answered_from_the_facts_with_its_warning(
+    wiring, plane, monkeypatch
+):
+    # Long enough that no host is too slow for the reads below to fall inside it.
+    monkeypatch.setattr(replica_state_view, "OLD_S", 5.0)
     from tests.unit.test_query_residency import _failed_rebuild
 
     pets = _table("pets-db", "pets", cache_ttl=60)
@@ -382,6 +401,7 @@ async def test_a_failed_refresh_is_answered_from_the_facts_with_its_warning(wiri
             _key(pets),
             replica_rule(state.config.sources[0], pets, None),
             protected=False,
+            store=STORE,
             now=time.time(),
         )[0]
         == freshness.OLD_WARNED
@@ -398,6 +418,8 @@ async def test_while_the_refresh_runs_the_reader_keeps_the_old_copy_served_and_s
 ):
     monkeypatch.setattr(replica_state_view, "TICK_S", 0.02)
     monkeypatch.setattr(replica_state_view, "EVERY_TICKS", 5)
+    # A permission of a second: a slow tick of the reader on a loaded host still extends it.
+    monkeypatch.setattr(replica_state_view, "OLD_S", 1.0)
     wiring.hold = True
     pets = _table("pets-db", "pets", cache_ttl=60)
     source = _source("pets-db")
@@ -409,17 +431,17 @@ async def test_while_the_refresh_runs_the_reader_keeps_the_old_copy_served_and_s
 
     def verdict() -> int:
         return view.judge(
-            current_org.get(None), _key(pets), rule, protected=False, now=time.time()
+            current_org.get(None), _key(pets), rule, protected=False, store=STORE, now=time.time()
         )[0]
 
     reader = await _run_reader(state)
     try:
-        for _ in range(8):  # 0.8 s: four times the permission's own length
+        for _ in range(30):  # 3 s: three times the permission's own length
             await asyncio.sleep(0.1)
             assert verdict() == freshness.OLD
     finally:
         reader.cancel()
-    await asyncio.sleep(replica_state_view.OLD_S + 0.05)
+    await asyncio.sleep(replica_state_view.OLD_S + 0.1)
     assert verdict() == freshness.PYTHON  # stopped, the permission lapsed
 
 
@@ -439,9 +461,9 @@ async def test_the_reader_follows_a_completed_refresh_and_ends_the_permission(
     await view.reread(state, everything=False)
     assert view.known(current_org.get(None), _key(pets))[1].completed_at == landed
     rule = replica_rule(source, pets, None)
-    assert view.judge(current_org.get(None), _key(pets), rule, protected=False, now=time.time())[
-        0
-    ] == (freshness.FRESH)
+    assert view.judge(
+        current_org.get(None), _key(pets), rule, protected=False, store=STORE, now=time.time()
+    )[0] == (freshness.FRESH)
     assert view._table(current_org.get(None)).old(_key(pets)) is None
 
 
@@ -495,6 +517,7 @@ async def test_with_the_control_plane_down_standing_copies_answer_and_timed_ones
             _key(pushed),
             replica_rule(feed, pushed, None),
             protected=False,
+            store=STORE,
             now=later,
         )[0]
         == freshness.FRESH
@@ -505,6 +528,7 @@ async def test_with_the_control_plane_down_standing_copies_answer_and_timed_ones
             _key(timed),
             replica_rule(pets_source, timed, None),
             protected=False,
+            store=STORE,
             now=later,
         )[0]
         == freshness.PYTHON
@@ -540,7 +564,7 @@ def test_the_reader_binds_each_org_environment_it_reads():
     for org, env in (("org-a", None), ("org-b", "staging")):
         tokens = set_current_org(org), set_current_env(env)
         try:
-            view.read(org, key, _landed(key, age=1.0), store=STORE)
+            view.read(org, key, _landed(key, age=1.0))
         finally:
             reset_current_env(tokens[1])
             reset_current_org(tokens[0])

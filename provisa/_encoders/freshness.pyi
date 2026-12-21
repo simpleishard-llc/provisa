@@ -46,7 +46,8 @@ class Table:
         *,
         completed_at: float | None,
         current_at: float | None,
-        resident: bool,
+        built_store: str | None,
+        fits: bool,
         failed: bool,
         read_at: float,
         judged_at: float | None,
@@ -56,9 +57,10 @@ class Table:
         """Replace ``key``'s entry, permission included; the record replaced and when it was
         read, or None when there was none."""
     def judge(
-        self, key: tuple[str, ...], rule: Rule, *, protected: bool, now: float
+        self, key: tuple[str, ...], rule: Rule, *, protected: bool, store: str, now: float
     ) -> tuple[int, Any]:
-        """The verdict on a read of ``key`` at ``now`` and the record it was judged on."""
+        """The verdict on a read of ``key`` at ``now`` by an engine reading the store ``store``,
+        and the record it was judged on."""
     def known(self, key: tuple[str, ...]) -> tuple[Any, float] | None:
         """The record held for ``key`` and when it was read."""
     def grant_old(self, key: tuple[str, ...], *, until: float, warn: bool) -> bool:
@@ -71,6 +73,7 @@ class Table:
         """Drop every entry."""
     def recent(self, since: float) -> list[list[str]]:
         """The keys a read asked about at or after ``since``."""
-    def served_old(self, since: float) -> list[list[str]]:
-        """Of those, the ones holding a permission to serve the old copy."""
+    def served_old(self, since: float, now: float) -> list[list[str]]:
+        """Of those, the ones holding a permission to serve the old copy that has not lapsed at
+        ``now``."""
     def __len__(self) -> int: ...

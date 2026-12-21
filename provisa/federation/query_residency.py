@@ -1110,12 +1110,8 @@ async def ensure_resident(
         (:func:`replica_rule`), on the record the facts hold. Otherwise Python's path decides."""
         nonlocal refreshing
         verdict, record = view.judge(
-            org_id, key, rule, protected=protected_of[source.id], now=time.time()
+            org_id, key, rule, protected=protected_of[source.id], store=_store(), now=time.time()
         )
-        if verdict != freshness.PYTHON and (record is None or not record.exists_in(_store())):
-            # The facts were published for the store this engine read then; an engine moved to
-            # another store since reads none of it (``_freshness_state``).
-            verdict = freshness.PYTHON
         if verdict == freshness.FRESH:
             _read_from(key, record)
             return True
@@ -1189,7 +1185,7 @@ async def ensure_resident(
                                 record = await replica_state.read(conn, key)
                             else:
                                 record = await _request_if_stale(conn, source, t, key, record)
-                    view.read(org_id, key, record, store=_store())
+                    view.read(org_id, key, record)
                     if _verified_since(source, key, record):
                         _read_from(key, record)
                         continue
@@ -1313,7 +1309,7 @@ async def ensure_resident(
             async with db.acquire() as conn:
                 for source, t, key in waiting:
                     record = await replica_state.read(conn, key)
-                    view.read(org_id, key, record, store=_store())
+                    view.read(org_id, key, record)
                     if record is not None and record.build_state == replica_state.FAILED:
                         raise replica_state.ReplicaBuildFailed(".".join(key), record.last_error)
                     if _stale(source, t, record) and not _landed_since(record, asked_at):

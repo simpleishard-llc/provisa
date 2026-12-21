@@ -42,6 +42,8 @@ import threading
 import time
 from typing import Any
 
+from sqlalchemy.exc import InterfaceError, OperationalError
+
 from provisa._encoders import freshness as _facts
 from provisa.core import model_epochs
 from provisa.core.connection_loop import CrossLoopLock
@@ -112,11 +114,19 @@ class ReplicaStateView:
         return None if held is None else time.monotonic() - held[1]
 
     def judge(
-        self, org_id: str | None, key: ReplicaKey, rule: Any, *, protected: bool, now: float
+        self,
+        org_id: str | None,
+        key: ReplicaKey,
+        rule: Any,
+        *,
+        protected: bool,
+        store: str,
+        now: float,
     ) -> tuple[int, ReplicaRecord | None]:
-        """The table's verdict on a read of ``key`` at ``now`` (``freshness.FRESH``, ``OLD``,
-        ``OLD_WARNED`` or ``PYTHON``) and the record it was judged on."""
-        return self._table(org_id).judge(key, rule, protected=protected, now=now)
+        """The table's verdict on a read of ``key`` at ``now`` by an engine reading the store
+        ``store`` (``freshness.FRESH``, ``OLD``, ``OLD_WARNED`` or ``PYTHON``), and the record it
+        was judged on."""
+        return self._table(org_id).judge(key, rule, protected=protected, store=store, now=now)
 
     def read(
         self,
@@ -124,12 +134,11 @@ class ReplicaStateView:
         key: ReplicaKey,
         record: ReplicaRecord | None,
         *,
-        store: str,
         by_read: bool = True,
         old: tuple[float, bool] | None = None,
     ) -> None:
-        """What the control plane just returned for this replica, published whole with its facts
-        for a read of the engine's store ``store``. ``by_read``: a read asked for it (False: the
+        """What the control plane just returned for this replica, published whole with its facts.
+        ``by_read``: a read asked for it (False: the
         background reader, which does not make the replica one read recently). ``old``: the
         permission (until, warn) published with it; none ends any held.
 
@@ -141,9 +150,8 @@ class ReplicaStateView:
             record,
             completed_at=_at(record.completed_at) if record is not None else None,
             current_at=_at(record.current_at) if record is not None else None,
-            resident=(
-                record is not None and record.exists_in(store) and self.serves(org_id, key, record)
-            ),
+            built_store=record.built_store if record is not None else None,
+            fits=self.serves(org_id, key, record),
             failed=record is not None and record.build_state == FAILED,
             read_at=time.monotonic(),
             judged_at=time.time() if by_read else None,
@@ -209,7 +217,8 @@ class ReplicaStateView:
             now = time.time()
             since = now - RECENT_S
             keys = [
-                tuple(k) for k in (table.recent(since) if everything else table.served_old(since))
+                tuple(k)
+                for k in (table.recent(since) if everything else table.served_old(since, now))
             ]
             if not keys:
                 continue
@@ -217,10 +226,16 @@ class ReplicaStateView:
             tokens = current_org.set(org_id), current_env.set(env)
             try:
                 await self._reread(state, org_id, table, keys)
-            except Exception:  # noqa: BLE001 -- design section 4 (REQ-2404): with the control
-                # plane down the entries keep their last facts; timed ones expire to Python, which
-                # fails as it does without the reader, and permissions lapse. Logged; next pass.
-                log.exception("re-reading replica records of org %s (%s) failed", org_id, env)
+            except (OSError, TimeoutError, OperationalError, InterfaceError) as e:
+                # Design section 4 (REQ-2404): with the control plane unreachable the entries keep
+                # their last facts; timed ones expire to Python, which fails as it does without
+                # the reader, and permissions lapse. Said, and tried again on the next pass.
+                log.warning(
+                    "re-reading replica records of org %s (%s): control plane unreachable: %s",
+                    org_id,
+                    env,
+                    e,
+                )
             finally:
                 current_env.reset(tokens[1])
                 current_org.reset(tokens[0])
@@ -248,7 +263,6 @@ class ReplicaStateView:
                 org_id,
                 key,
                 record,
-                store=store,
                 by_read=False,
                 old=(now + OLD_S, old[1]) if kept and old is not None else None,
             )

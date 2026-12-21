@@ -169,8 +169,8 @@ async def test_a_replica_stamp_change_drops_this_processs_record_copies_and_conv
 
     state = SimpleNamespace()
     view = replica_state_view.view_for(state)
-    view.read("default", ORDERS, None, store="s")
-    view.read("other-org", ORDERS, None, store="s")
+    view.read("default", ORDERS, None)
+    view.read("other-org", ORDERS, None)
     converged: list[object] = []
 
     async def _converge(st):

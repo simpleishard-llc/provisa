@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use pyo3::prelude::*;
 
-use crate::{Entry, Facts, Key, Old, Rule, Table, Verdict};
+use crate::{Ask, Entry, Facts, Key, Old, Rule, Table, Verdict};
 
 /// The verdicts, as `Table.judge` gives them.
 const FRESH: u8 = 0;
@@ -65,7 +65,7 @@ impl PyTable {
     /// Put `record` and its facts in place of what `key` held, with the permission
     /// `old_until`/`old_warn` (none when `old_until` is None). Returns the record replaced and
     /// when it was read, or None when there was none.
-    #[pyo3(signature = (key, record, *, completed_at, current_at, resident, failed, read_at, judged_at, old_until, old_warn))]
+    #[pyo3(signature = (key, record, *, completed_at, current_at, built_store, fits, failed, read_at, judged_at, old_until, old_warn))]
     #[allow(clippy::too_many_arguments)]
     fn publish(
         &self,
@@ -74,7 +74,8 @@ impl PyTable {
         record: PyObject,
         completed_at: Option<f64>,
         current_at: Option<f64>,
-        resident: bool,
+        built_store: Option<String>,
+        fits: bool,
         failed: bool,
         read_at: f64,
         judged_at: Option<f64>,
@@ -84,7 +85,8 @@ impl PyTable {
         let facts = Facts {
             completed_at,
             current_at,
-            resident,
+            built_store,
+            fits,
             failed,
         };
         let old = old_until.map(|until| Old { until, warn: old_warn });
@@ -93,11 +95,26 @@ impl PyTable {
             .map(|before| held(py, &before))
     }
 
-    /// The verdict on a read of `key` at `now` (FRESH, OLD, OLD_WARNED or PYTHON), and the record
-    /// it was judged on (None when no entry is held).
-    #[pyo3(signature = (key, rule, *, protected, now))]
-    fn judge(&self, py: Python<'_>, key: Key, rule: &PyRule, protected: bool, now: f64) -> (u8, Option<PyObject>) {
-        let (verdict, entry) = self.0.judge(&key, rule.0, protected, now);
+    /// The verdict on a read of `key` at `now`, under `rule`, by an engine reading the store
+    /// `store` (FRESH, OLD, OLD_WARNED or PYTHON), and the record it was judged on (None when no
+    /// entry is held).
+    #[pyo3(signature = (key, rule, *, protected, store, now))]
+    fn judge(
+        &self,
+        py: Python<'_>,
+        key: Key,
+        rule: &PyRule,
+        protected: bool,
+        store: &str,
+        now: f64,
+    ) -> (u8, Option<PyObject>) {
+        let ask = Ask {
+            rule: rule.0,
+            protected,
+            store,
+            now,
+        };
+        let (verdict, entry) = self.0.judge(&key, ask);
         let code = match verdict {
             Verdict::Fresh => FRESH,
             Verdict::Old { warn: false } => OLD,
@@ -139,9 +156,9 @@ impl PyTable {
         self.0.recent(since)
     }
 
-    /// Of those, the ones holding a permission to serve the old copy.
-    fn served_old(&self, since: f64) -> Vec<Key> {
-        self.0.served_old(since)
+    /// Of those, the ones holding a permission to serve the old copy that has not lapsed at `now`.
+    fn served_old(&self, since: f64, now: f64) -> Vec<Key> {
+        self.0.served_old(since, now)
     }
 
     fn __len__(&self) -> usize {
