@@ -304,6 +304,12 @@ async def test_a_date_is_bound_as_its_column_s_type(pipe, send, where, values, b
             ["2024-01-01 10:00:00+05", "2024-01-01T01:00:00Z", "2024-01-01 02:00:00+00:00"],
         ),
         ("o.ref = '{}'", [_ID.format(1), _ID.format(2), _ID.format(3)]),
+        # A date and time with no offset: the translator writes it as a TIMESTAMP cast (REQ-409)
+        # and a parameter as none, so its proof keeps it per text.
+        (
+            "o.stamp > '{}'",
+            ["2024-01-01 10:00:00", "2024-01-02 10:00:00", "2024-01-03 10:00:00"],
+        ),
     ],
 )
 async def test_an_instant_or_a_uuid_stays_in_the_text(pipe, send, where, values):
