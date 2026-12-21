@@ -17,6 +17,7 @@ from __future__ import annotations
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.view_builds import view_build_id
 from provisa.entities.served import (
+    EDGE_TABLE,
     EDGES,
     HUB,
     LINK_TABLE,
@@ -25,6 +26,7 @@ from provisa.entities.served import (
     VIEW_SCHEMA,
     edge_table,
     hub_table,
+    junction_name,
     link_table,
     registered_type,
     relationships,
@@ -315,3 +317,17 @@ def test_stored_names_table_holds_every_served_table_id():
     from provisa.core.schema_org import model_names
 
     assert isinstance(model_names.c.table_id.type, BigInteger)
+
+
+def test_a_junction_of_an_entity_view_is_known_by_its_kinds_name_never_its_stored_name():
+    # REQ-1586, REQ-2281: graph-schema names a domain's link and edge views as entity_links and
+    # entity_edges, the name the Entities page tells an entity edge by, for every domain.
+    for domain in ("gleif", "crm"):
+        edges, links = edge_table(domain), link_table(domain)
+        assert junction_name(VIEW_SCHEMA, edges.table_name) == EDGE_TABLE == "entity_edges"
+        assert junction_name(VIEW_SCHEMA, links.table_name) == LINK_TABLE == "entity_links"
+        assert domain not in junction_name(VIEW_SCHEMA, edges.table_name)
+    # A hub is no junction, and any other junction keeps its registered name.
+    assert junction_name(VIEW_SCHEMA, hub_table("lei").table_name) == hub_table("lei").table_name
+    assert junction_name("public", "entity_edges__mine") == "entity_edges__mine"
+    assert junction_name("ontology", "_term_edges") == "_term_edges"
