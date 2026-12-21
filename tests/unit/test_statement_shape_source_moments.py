@@ -25,7 +25,7 @@ from provisa.core.ir_types import column_typing
 from provisa.pgwire import statement_shape
 from tests.statement_forms import ASKED_MOMENTS, MOMENT_FORMS, on_its_own_text
 from tests.unit.test_governed_plan_stages import pipeline  # noqa: F401
-from tests.unit.test_statement_shape import _built, _columns, _sql
+from tests.unit.test_statement_shape import ENGINE, _built, _columns, _Engine, _sql
 
 
 def _registered(native: str, platform: str):
@@ -53,7 +53,7 @@ def _registered(native: str, platform: str):
     ],
 )
 def test_a_moment_its_source_reads_otherwise_when_bound_is_not_lifted(platform, native):
-    assert statement_shape._operand_of(_registered(native, platform), platform) is None
+    assert statement_shape._operand_of(_registered(native, platform), platform, ENGINE) is None
 
 
 @pytest.mark.parametrize(
@@ -67,7 +67,7 @@ def test_a_moment_its_source_reads_otherwise_when_bound_is_not_lifted(platform, 
     ],
 )
 def test_a_moment_its_source_reads_alike_when_bound_is_lifted(platform, native, kind):
-    operand = statement_shape._operand_of(_registered(native, platform), platform)
+    operand = statement_shape._operand_of(_registered(native, platform), platform, ENGINE)
     assert operand == statement_shape.Operand(kind)
 
 
@@ -75,7 +75,9 @@ def test_a_moment_its_source_reads_alike_when_bound_is_lifted(platform, native, 
 def test_a_clickhouse_date_is_lifted_on_date_s_days_alone(native):
     """The engine reads the text as the column's own type and binds a ``Date32``; each saturates
     a day outside its range, and ``Date``'s is the narrower (REQ-1877, amended 2026-12-21)."""
-    operand = statement_shape._operand_of(_registered(native, "clickhouse"), "clickhouse")
+    operand = statement_shape._operand_of(
+        _registered(native, "clickhouse"), "clickhouse", _CLICKHOUSE_ENGINE
+    )
     assert operand is not None and operand.kind == "date"
     for day in ("1970-01-01", "2024-01-01", "2149-06-06"):
         assert operand.bound(day) is not None, day
@@ -85,9 +87,69 @@ def test_a_clickhouse_date_is_lifted_on_date_s_days_alone(native):
         assert operand.bound(day) is None, day
 
 
+def test_a_moment_of_a_source_of_no_known_kind_is_not_lifted():
+    assert statement_shape._operand_of(registered_type("date", None), None, ENGINE) is None
+    assert statement_shape._operand_of(registered_type("timestamp", None), None, ENGINE) is None
+
+
+def test_a_source_kind_decides_moments_alone():
+    """Every other operand is as it was on every source and every engine."""
+    for platform in ("sqlserver", "oracle", "clickhouse", None):
+        for engine in (ENGINE, _CLICKHOUSE_ENGINE, None):
+            assert statement_shape._operand_of(
+                registered_type("integer", None), platform, engine
+            ) == (statement_shape.Operand("integer", -(2**31), 2**31 - 1))
+            assert statement_shape._operand_of(registered_type("text", None), platform, engine) == (
+                statement_shape.Operand("text")
+            )
+
+
+def test_a_moment_read_by_no_engine_is_not_lifted():
+    """No binder is known to compare it as its text (REQ-1877, amended 2026-12-21)."""
+    for native, platform in (
+        ("date", "postgresql"),
+        ("timestamp", "postgresql"),
+        ("Date", "clickhouse"),
+    ):
+        assert statement_shape._operand_of(_registered(native, platform), platform, None) is None
+
+
+@pytest.mark.parametrize(
+    ("platform", "native"),
+    [("postgresql", "timestamp"), ("postgresql", "timestamp(3)"), ("duckdb", "TIMESTAMP")],
+)
+def test_a_timestamp_the_clickhouse_engine_reads_is_not_lifted(platform, native):
+    """The engine binds it as a ``DateTime64(6)`` in the session's zone, which compares otherwise
+    than its text (tests/integration/test_statement_shape_on_postgres.py)."""
+    registered = _registered(native, platform)
+    assert statement_shape._operand_of(registered, platform, ENGINE) is not None
+    assert statement_shape._operand_of(registered, platform, _CLICKHOUSE_ENGINE) is None
+
+
+@pytest.mark.parametrize(("platform", "native"), [("postgresql", "date"), ("duckdb", "DATE")])
+def test_a_date_the_clickhouse_engine_reads_is_lifted_on_date32_s_days_alone(platform, native):
+    """It mounts as a ``Date32``; a bound ``Date32`` and the text saturate outside 1900-01-01..
+    2299-12-31 each its own way (REQ-1877, amended 2026-12-21)."""
+    registered = _registered(native, platform)
+    operand = statement_shape._operand_of(registered, platform, _CLICKHOUSE_ENGINE)
+    assert operand is not None and operand.kind == "date"
+    for day in ("1900-01-01", "1960-01-01", "2200-01-01", "2299-12-31"):
+        assert operand.bound(day) is not None, day
+    for day in ("0001-01-01", "1899-12-31", "2300-01-01", "9999-12-31"):
+        assert operand.bound(day) is None, day
+
+
+#: The ClickHouse engine, as the statement's engine.
+_CLICKHOUSE_ENGINE = _Engine("clickhouse")
+
+
 def _on(p, platform: str):
+    """``p`` reading its table from a source of kind ``platform``, on the ClickHouse engine where
+    that is the kind."""
     _columns(p=p)
     p.state.source_types["pg"] = platform
+    if platform == "clickhouse":
+        p.state.federation_engine = _CLICKHOUSE_ENGINE
     return p
 
 

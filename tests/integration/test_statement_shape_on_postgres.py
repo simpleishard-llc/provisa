@@ -40,7 +40,7 @@ from tests.statement_forms import (
     on_its_own_text,
 )
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
-from tests.unit.test_statement_shape import _built, _sql, orders  # noqa: F401
+from tests.unit.test_statement_shape import _built, _Engine, _sql, orders  # noqa: F401
 
 pytestmark = [pytest.mark.integration]
 
@@ -230,10 +230,13 @@ async def test_a_kept_moment_answers_as_its_text_does_on_the_clickhouse_engine(
     ask,
     form,
 ):
-    """A PostgreSQL source read by the ClickHouse engine: a date or a timestamp bound by the
-    engine's binder (``Date32``, ``DateTime64(6)`` in the session zone) gives the rows, or the
-    refusal, of each value's own text, on and beyond each edge of ClickHouse's date types
-    (REQ-1877, amended 2026-12-21)."""
+    """A PostgreSQL source read by the ClickHouse engine, which mounts its date as a ``Date32``
+    and its timestamp as a ``DateTime64(6)``: the rows, or the refusal, of each value's own text,
+    on and beyond each edge of ClickHouse's date types (REQ-1877, amended 2026-12-21). Bound by
+    the engine's binder, a timestamp (``DateTime64(6)`` in the session zone) answered otherwise
+    than its text even on 2024-01-01 (run 50917089024), and so did a date outside ``Date32``'s
+    days: those stay in the text."""
+    orders.state.federation_engine = _Engine("clickhouse")
 
     async def answered(plan):
         try:

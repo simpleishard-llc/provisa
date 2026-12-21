@@ -124,7 +124,25 @@ _COLUMNS = [
 ]
 
 
+class _Engine:
+    """The engine a statement of the pipeline runs on, of ``dialect``: what governance and
+    ``statement_shape._operand_of`` read of it."""
+
+    def __init__(self, dialect: str) -> None:
+        self.dialect = dialect
+
+    def connector_pushdown(self, source):
+        from provisa.federation.connector_base import Capability
+
+        return Capability()
+
+
+#: An engine that compares a bound moment as its source does.
+ENGINE = _Engine("postgres")
+
+
 def _columns(*, masks=None, rls=None, p) -> None:
+    p.state.federation_engine = ENGINE
     p.state.tables[0]["columns"] = [
         {"column_name": name, "data_type": kind, "visible_to": ["analyst", "clerk"]}
         for name, kind, _native in _COLUMNS
@@ -1151,7 +1169,7 @@ def test_a_moment_of_a_column_another_source_type_holds_is_not_bound():
     from provisa.compiler.result_shape import registered_type
 
     def of(registered):
-        return statement_shape._operand_of(registered, "postgresql")
+        return statement_shape._operand_of(registered, "postgresql", ENGINE)
 
     assert of(registered_type("date", None)) == statement_shape.Operand("date")
     assert of(registered_type("timestamp", "timestamp(3) without time zone")) is not None

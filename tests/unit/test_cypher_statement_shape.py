@@ -59,7 +59,8 @@ def _state():
 def pipe(monkeypatch):
     real = sql_rewrite.make_semantic_sql
     state = _state()
-    state.federation_engine = SimpleNamespace()
+    # An engine that compares a bound moment as its source does (REQ-1877).
+    state.federation_engine = SimpleNamespace(dialect="postgres")
     made = kept._Pipeline(monkeypatch, state)
     monkeypatch.setattr(sql_rewrite, "make_semantic_sql", real)
     monkeypatch.setattr("provisa.compiler.sql_validator.validate_sql", MagicMock(return_value=[]))

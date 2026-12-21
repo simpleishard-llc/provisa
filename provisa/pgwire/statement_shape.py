@@ -400,17 +400,23 @@ _BOUND_ALIKE: dict[str, frozenset[str]] = {
 #: (``column_typing``), so the narrower, ``Date``'s, holds for both; a day outside it stays in the
 #: text (REQ-1877, amended 2026-12-21).
 _CLICKHOUSE_DAYS = (datetime.date(1970, 1, 1), datetime.date(2149, 6, 6))
+#: The days the ClickHouse engine compares a bound ``Date32`` as the text on a date of another
+#: source: it mounts the column as a ``Date32`` (tests/integration/test_statement_shape_on_postgres.py),
+#: and each saturates outside 1900-01-01..2299-12-31 (REQ-1877, amended 2026-12-21).
+_DATE32_DAYS = (datetime.date(1900, 1, 1), datetime.date(2299, 12, 31))
 _COMPARES = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
 _HOLDS = (exp.And, exp.Or, exp.Not, exp.Paren)
 
 
-def _operand_of(registered: Any, platform: str | None) -> Operand | None:
+def _operand_of(registered: Any, platform: str | None, engine: Any) -> Operand | None:
     """The operand a column registered as ``registered`` (``result_shape.RegisteredType``) on a
-    source of kind ``platform`` takes, or None for a type a value's own form does not say (json,
-    char(n)), or one not every engine's driver binds yet (a uuid, a timestamptz). A date or a
-    timestamp is one only on a source that compares it bound as it compares its text
-    (:data:`_BOUND_ALIKE`), and where the source's own type, when recorded, is that type too as
-    registration maps it."""
+    source of kind ``platform`` takes, read by ``engine`` (``state.federation_engine``), or None
+    for a type a value's own form does not say (json, char(n)), or one not every engine's driver
+    binds yet (a uuid, a timestamptz). A date or a timestamp is one only on a source that compares
+    it bound as it compares its text (:data:`_BOUND_ALIKE`), where the source's own type, when
+    recorded, is that type too as registration maps it, and where the engine compares it so too:
+    the ClickHouse engine binds a timestamp of another source as a ``DateTime64(6)`` in the
+    session's zone, which compares otherwise than the text, and a date as a ``Date32``."""
     native = registered.native
     name = str(registered).strip().lower()
     held = name.split("(", 1)[0].strip()
@@ -422,12 +428,15 @@ def _operand_of(registered: Any, platform: str | None) -> Operand | None:
             return None
         if native is not None and to_ir(native, platform) != held:
             return None
+        # REQ-1877: with no engine bound, no binder is known that compares a moment as its text.
+        if engine is None:
+            return None
         moment = _MOMENTS[held]
-        return (
-            dataclasses.replace(moment, days=_CLICKHOUSE_DAYS)
-            if platform == "clickhouse"
-            else moment
-        )
+        if platform == "clickhouse":
+            return dataclasses.replace(moment, days=_CLICKHOUSE_DAYS)
+        if engine.dialect != "clickhouse":
+            return moment
+        return dataclasses.replace(moment, days=_DATE32_DAYS) if held == "date" else None
     if native is not None and native.strip().lower().split("(", 1)[0].strip() not in _VARYING:
         return None
     if held in _VARYING:
@@ -454,6 +463,9 @@ class Registered:
     live_only: frozenset[int]
     #: Each table's source kind (``SourceType``), which says how its source reads a moment.
     platforms: Mapping[int, str]
+    #: The engine the statement runs on (``state.federation_engine``), whose binder a moment is
+    #: compared through too; None where none is bound.
+    engine: Any
 
     @classmethod
     def of(cls, view: "ModelView") -> "Registered":
@@ -475,6 +487,7 @@ class Registered:
                 for table in state.tables
                 if table["source_id"] in state.source_types
             },
+            state.federation_engine,
         )
 
 
@@ -487,6 +500,7 @@ class _Columns:
         self._types = registered.types
         self._live_only = registered.live_only
         self._platforms = registered.platforms
+        self._engine = registered.engine
         self._ctes = {cte.alias.lower() for cte in tree.find_all(exp.CTE)}
         self._read: dict[int, dict[str, Operand]] = {}
         self._decides = set(_deciding_columns(ctx))
@@ -548,7 +562,7 @@ class _Columns:
         }
         out: dict[str, Operand] = {}
         for name, registered in table_columns(table_id, ctx, self._types).items():
-            operand = _operand_of(registered, self._platforms.get(table_id))
+            operand = _operand_of(registered, self._platforms.get(table_id), self._engine)
             lowered = name.lower()
             if operand is None or name in computed or (table_id, lowered) in self._decides:
                 continue
