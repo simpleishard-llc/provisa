@@ -232,11 +232,11 @@ def nested_joins(rule: Rule) -> list[str]:  # REQ-039, REQ-1366
     resolve a name inside a group to the governed row outside it. Refused by name, never
     dropped, as a client's statement of that form is (stage2.parenthesised_join_tables)."""
     return [
-        f"reads {group.sql(dialect='postgres')!r}, a parenthesised FROM item, which a rule "
+        f"reads {group.sql(dialect='postgres')!r}, a parenthesised FROM item, which rules "
         f"cannot read: {_FLAT_JOINS}"
         for group in parenthesised_items(rule)
     ] + [
-        f"reads {_item_written(item)!r}, a join written on a joined item, which a rule cannot "
+        f"reads {_item_written(item)!r}, a join written on a joined item, which rules cannot "
         f"read: {_FLAT_JOINS}"
         for item in joins_on_an_item(rule)
     ]

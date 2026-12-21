@@ -246,7 +246,7 @@ def test_a_rules_qualified_column_is_read_of_the_relation_it_names(rule, kept):
 
 @pytest.mark.parametrize("rule", _GROUPED)
 def test_a_rule_over_a_group_or_a_join_on_a_joined_item_is_refused_by_name(rule):
-    with pytest.raises(RuleTableUnresolved, match="which a rule cannot read: write its relations"):
+    with pytest.raises(RuleTableUnresolved, match="which rules cannot read: write its relations"):
         _ruled(rule)
 
 
@@ -312,7 +312,7 @@ _STATEMENTS = ["SELECT id FROM s.trips ORDER BY 1", "SELECT t.id FROM s.trips t 
 @pytest.mark.parametrize("sql", _STATEMENTS)
 async def test_a_governed_statement_under_a_rule_over_a_group_is_refused(monkeypatch, sql):
     for rule in _OVER_A_GROUP:
-        with pytest.raises(RuleTableUnresolved, match="which a rule cannot read"):
+        with pytest.raises(RuleTableUnresolved, match="which rules cannot read"):
             await _physical(monkeypatch, sql, rule)
 
 

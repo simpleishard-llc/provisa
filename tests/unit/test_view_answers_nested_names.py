@@ -217,9 +217,10 @@ def test_a_view_is_left_where_a_nested_query_reads_its_own_relation_by_the_views
     assert _rows(con, hit.sql) == _rows(con, governed) == _rows(con, sql)
 
 
-def test_a_join_written_on_a_joined_table_is_kept(con):  # noqa: F811
-    """``a JOIN b JOIN c ON .. ON ..`` joins ``c`` to ``b``: the view, which holds ``a`` and ``b``
-    alone, does not answer it."""
+def test_a_join_written_on_a_joined_table_is_refused_and_never_answered_by_the_view(con):  # noqa: F811
+    """``a JOIN b JOIN c ON .. ON ..`` joins ``c`` to ``b``: governance refuses it by name, since
+    ``c`` would stand behind ``b``'s governed relation unseen (REQ-039); and the view, which holds
+    ``a`` and ``b`` alone, does not answer it."""
     sql = (
         f'SELECT "o"."id" FROM {_ORDERS} AS "o" LEFT JOIN {_CUSTOMERS} AS "c" '
         f'JOIN {_ORDERS} AS "x" ON "x"."customer_id" = "c"."id" '
@@ -227,7 +228,7 @@ def test_a_join_written_on_a_joined_table_is_kept(con):  # noqa: F811
     )
     rows = _rows(con, sql)
     assert len(rows) > 7  # each order beside every order of its customer
-    governed = _governed(sql)
-    assert _rows(con, governed) == rows
-    hit = reinject(governed, [_join_view()], _ctx())
+    with pytest.raises(PermissionError, match=r"\[V006\] .*written on it, which is not supported"):
+        _governed(sql)
+    hit = reinject(sql, [_join_view()], _ctx())
     assert hit is None or _rows(con, hit.sql) == rows
