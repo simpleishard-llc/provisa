@@ -90,7 +90,11 @@ def _state(memberships: _Memberships) -> Any:
         org_id="root",
         multitenancy=True,
         admin_db=memberships,
-        auth_config={"assignments_source": "provisa", "default_role": "analyst"},
+        auth_config={
+            "provider": "basic",
+            "assignments_source": "provisa",
+            "default_role": "analyst",
+        },
         auth_reconfig_generation=0,
         platform_roles={},
         roles={},
