@@ -133,6 +133,22 @@ def test_a_disposed_control_plane_pool_keeps_the_rule(tmp_path):
     _keeps_and_closes(engine, 2)
 
 
+def test_a_kept_pool_logs_under_sqlalchemy_not_provisa(tmp_path, caplog):
+    """The pool's per-checkout DEBUG records follow the ``sqlalchemy`` logger's level like every
+    other pool's, not ``provisa``'s: under ``provisa`` they filled other tests' captured logs."""
+    import logging
+
+    from provisa.core.database import create_engine_from_url
+
+    engine = create_engine_from_url(_sqlite(tmp_path, "cp.db"), pool_size=2, max_overflow=8)
+    assert engine.pool.logger.name.startswith("sqlalchemy.pool.")
+    with caplog.at_level(logging.DEBUG, logger="provisa"):
+        with engine.connect():
+            pass
+        engine.dispose()
+    assert [r.name for r in caplog.records if r.name.startswith("provisa")] == []
+
+
 def test_a_region_store_pool_keeps_its_connections(tmp_path):
     from provisa.core import region_stores
 

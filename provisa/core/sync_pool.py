@@ -105,6 +105,11 @@ class KeptQueuePool(QueuePool):
     again when it is next checked out, so no slot is ever lost to the close. With ``pool_idle_s``
     0 a returned connection past ``pool_least`` is closed at once (a sandbox child, REQ-2006)."""
 
+    # SQLAlchemy names a pool's logger after its class's module; under ``provisa`` its per-checkout
+    # DEBUG records would follow the provisa logger's level. Under ``sqlalchemy.pool`` it logs like
+    # every other pool: the ``sqlalchemy`` logger's level (WARNING unless set) and ``echo_pool``.
+    _sqla_logger_namespace = "sqlalchemy.pool.impl.KeptQueuePool"
+
     # Not keyword-only: create_engine passes a poolclass only the arguments its signature names
     # positionally (sqlalchemy.util.get_cls_kwargs).
     def __init__(self, creator: Any, pool_least: int, pool_idle_s: float, **kw: Any) -> None:
