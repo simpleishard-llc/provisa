@@ -51,6 +51,7 @@ from provisa.compiler.naming import (
     custom_root_field,
     HasuraTableNames,
     hasura_served_names,
+    model_table_name,
     postgraphile_served,
     root_field_variant,
     apply_gql_name,
@@ -290,7 +291,13 @@ def _build_visible_tables(  # REQ-008, REQ-039, REQ-363
                 },
                 modeling_role=table.get("modeling_role"),  # REQ-1320
                 modeling_history=table.get("modeling_history"),  # REQ-1320
-                metrics=metrics_by_table.get(table["table_name"], []),  # REQ-1319
+                # REQ-1319: a metric reads its semantic table. A Class table (REQ-2163) takes its
+                # term's name, often the name of the table it is bound to, and carries no metric.
+                metrics=(
+                    []
+                    if class_served is not None
+                    else metrics_by_table.get(table["table_name"], [])
+                ),
                 deprecation_reason=table.get("deprecation_reason"),  # REQ-1375
                 tags=list(table.get("tags") or ()),  # REQ-1415
             )
@@ -1468,8 +1475,10 @@ def _build_provisa_mutation_fields(
 
 
 def build_table_path_map(si: SchemaInput, *, found: RoleTables | None = None) -> dict[str, dict]:
-    """Return {gql_field_name: {table_id, schema_name, table_name, domain_id, table_description,
-    domain_description}} for REST path routing and the root-field lookup (REQ-2128). ``found``:
+    """Return {gql_field_name: {table_id, schema_name, table_name, path_name, domain_id,
+    table_description, domain_description}} for REST path routing and the root-field lookup
+    (REQ-2128). ``table_name`` is the registered name; ``path_name`` the name REST and JSON:API
+    address the table by (:func:`naming.model_table_name`, REQ-2281). ``found``:
     ``si``'s tables already found and named for the role's other parts (:func:`role_tables`)."""
     if found is not None:
         tables = found.served()
@@ -1489,6 +1498,7 @@ def build_table_path_map(si: SchemaInput, *, found: RoleTables | None = None) ->
             "table_id": t.table_id,
             "schema_name": t.schema_name,
             "table_name": t.table_name,
+            "path_name": model_table_name(t.table_name, t.alias),
             "domain_id": t.domain_id,
             "table_description": t.description,
             "domain_description": domain_descs.get(t.domain_id),

@@ -27,11 +27,13 @@ import pytest
 from provisa.nl import executor
 from provisa.nl.runner import AggregationPlan, _generate_jsonapi_query
 
-_META = SimpleNamespace(domain_id="pet_store", table_name="pets")
+_META = SimpleNamespace(domain_id="pet_store", table_name="pets", path_name="pets")
 
 
 def test_a_table_request_asks_for_the_page_total():
-    node = SimpleNamespace(type_name="DimPet", domain_id="pet_store", table_name="dim_pet")
+    node = SimpleNamespace(
+        type_name="DimPet", domain_id="pet_store", table_name="dim_pet", alias=""
+    )
     query, error = _generate_jsonapi_query(None, {"DimPet"}, {"DimPet": node})
     assert error is None
     assert query == "/data/jsonapi/pet_store/dim_pet?page[size]=20&page[total]=true"

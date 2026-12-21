@@ -22,7 +22,8 @@
     "ai_models": {
       "vector_model_fields_required": "每個 vector_models 項目都需要 id、provider 及 dimensions",
       "embedding_library_missing": "嵌入模型 {{model}} 使用 {{provider}} 提供者，需要 {{extra}} 擴充套件（模組 {{module}} 未安裝）：pip install 'provisa[{{extra}}]'。",
-      "vector_model_batch_invalid": "向量模型 {{model}}：{{field}} 必須是大於零的整數"
+      "vector_model_batch_invalid": "向量模型 {{model}}：{{field}} 必須是大於零的整數",
+      "library_setting_invalid": "library.pdf_structure_by_model 為 true 或 false"
     },
     "ai": {
       "key_required": "{{vendor}} 沒有金鑰。請在 管理 > AI 模型 中設定。",
@@ -747,7 +748,8 @@
       "rows_cut_unchecked": "結果有 {{limit}} 行，即適用於此次讀取的行數限制（{{kind}}）。無法檢查是否還有更多符合的行：{{reason}}",
       "list_at_ceiling": "清單包含列數上限允許此次讀取（{{kind}}）的最多 {{limit}} 個項目；可能還有更多。",
       "approximate_index": "最相似的行是透過近似向量索引找到的：可能缺少一行比最後傳回的行稍微更相似的行。",
-      "path_cut": "一條沒有上限的路徑在圖深度上限 {{limit}} 跳處被截斷：更長的路徑未包含在結果中。"
+      "path_cut": "一條沒有上限的路徑在圖深度上限 {{limit}} 跳處被截斷：更長的路徑未包含在結果中。",
+      "old_copy_served": "{{table}} 讀取自截至 {{current_as_of}} 的複本：該複本的重新整理失敗，正在重試。"
     },
     "wikipedia": {
       "no_pages": "至少指定一個起始頁面",
@@ -943,7 +945,10 @@
       },
       "owner_not_eligible": "{{owner}} 沒有具備 data_product_owner 能力的角色，因此不能被指定為數據產品 {{data_product}} 的擁有者。請先授予其此類角色。",
       "owner_role_not_eligible": "角色 {{role}} 不具備 data_product_owner 能力，因此不能被指定為數據產品 {{data_product}} 的擁有者。請先為該角色授予此能力。",
-      "owners_change_refused": "只有組織管理員或數據產品 {{data_product}} 的現任擁有者可以更改其擁有者。"
+      "owners_change_refused": "只有組織管理員或數據產品 {{data_product}} 的現任擁有者可以更改其擁有者。",
+      "offer": {
+        "product_not_live": "只有已上線的數據產品可以新增方案；{{data_product}} 為 {{status}}。"
+      }
     },
     "erd": {
       "database_unavailable": "無法讀取 ERD 版面:資料庫無法使用",

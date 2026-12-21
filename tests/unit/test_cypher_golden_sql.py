@@ -214,10 +214,13 @@ def _with_field_names(value, renames):
 
 # REQ-2141 (07a8662a16, 2026-12-08): a class term needs a key, so the graphql-demo employees table
 # declares id its primary key in the e2e and perf models, where the split's model declared none.
+# REQ-2281 (2eaacc3de6, 2026-12-18): the worldcup model keys world_cups on year, the key its
+# entity's groundings locate a row by, where the split's model declared none.
 # These are the primary keys each model declared so; the comparison expects them.
 _KEYS_DECLARED_AFTER_THE_SPLIT = {
     "bench:perf": {"S__Employees": ["id"]},
     "e2e": {"S__Employees": ["id"]},
+    "tour:worldcup": {"W__WorldCups": ["year"]},
 }
 
 

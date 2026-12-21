@@ -27,7 +27,7 @@
     "presetLiteral": "{{column}} को {{value}}",
     "addPreset": "एक कॉलम तय करें",
     "removePreset": "यह कॉलम हटाएँ",
-    "addGrant": "एक लेखन जोड़ें",
+    "addGrant": "लेखन",
     "removeGrant": "यह लेखन हटाएँ",
     "save": "लेखन सहेजें",
     "saved": "लेखन सहेजे गए।",

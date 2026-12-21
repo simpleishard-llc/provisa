@@ -175,9 +175,7 @@ describe("list pages leave a cell's width, wrapping and truncation to the shared
   const OWN_RULE =
     /<Table\.Td\b[^>]*?(?:whiteSpace|textOverflow|WebkitLineClamp|lineClamp|wordBreak|maxWidth|\bmaw=|\bmiw=|\bw=|\bwidth:|overflow:)[^>]*>/g;
   /** Cells that still set their own, by page: each is to be moved to the shared rule, then leaves. */
-  const STILL_OWN: Record<string, number> = {
-    "pages/RequestsPage.tsx": 1,
-  };
+  const STILL_OWN: Record<string, number> = {};
 
   it.each(LIST_PAGES)("%s", (page) => {
     const found = src(page).match(OWN_RULE) ?? [];

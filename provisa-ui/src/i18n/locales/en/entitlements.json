@@ -95,6 +95,7 @@
       "editList": "Edit the {{kind}} list",
       "endList": "End the {{kind}} list",
       "addList": "Add list",
+      "list": "List",
       "endPrompt": "End the {{kind}} list. The role's default applies again.",
       "endButton": "End list",
       "noRoles": "This person holds no role you administer.",

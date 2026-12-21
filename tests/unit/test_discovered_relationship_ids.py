@@ -59,6 +59,9 @@ _TABLES = (
     "rls_rules",
     "roles",
     "data_products",
+    # REQ-1387 (amended 2026-12-19, A METRIC GROUNDS ITS TERM): grounding reads the metrics
+    # naming a term.
+    "metrics",
 )
 
 _COMPLAINTS, _BUDGET = 1, 2

@@ -48,12 +48,13 @@ def graded(files: dict[str, str]) -> dict[str, str]:
     (:func:`provisa.core.term_history.term_graph`) handed to the same ``term_grounding`` the live
     model is graded with."""
     from provisa.core import env_files
-    from provisa.core.term_history import term_graph
+    from provisa.core.term_history import metric_rooted, term_graph
 
     tree = env_files.load(files)
     ids, edges, rooted = term_graph(tree)
     terms = [{**tree[path], "id": tid} for path, tid in ids.items()]
-    grounding = term_grounding(terms, edges, rooted)
+    # REQ-1387 (amended 2026-12-19): a term a metric grounds drifts as one holding a column.
+    grounding = term_grounding(terms, edges, rooted | metric_rooted(tree, ids))
     return {t["name"]: grounding[t["id"]] for t in terms}
 
 

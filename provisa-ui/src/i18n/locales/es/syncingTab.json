@@ -9,7 +9,7 @@
     "none_ontology": "Aún no hay ontologías.",
     "none_custom": "Aún no hay sistemas personalizados.",
     "noMatch": "Ninguna entrada coincide con el filtro.",
-    "addEntry": "Añadir",
+    "addSystem": "Sistema",
     "newEntry": "Nuevo",
     "duplicateCredentialsNote": "Las credenciales de {{id}} no se copian: introdúzcalas aquí.",
     "name": "Nombre",

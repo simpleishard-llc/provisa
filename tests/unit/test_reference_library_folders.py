@@ -319,9 +319,11 @@ async def test_a_file_of_a_folder_is_read_again_by_a_rescan_not_by_itself(db, tm
     member = (await _members(db, cid))["a.md"]
     async with db.acquire() as conn:
         with pytest.raises(library.LibraryRefused, match="rescan it"):
-            await library.refresh(conn, member.id, None)
+            await library.refresh(conn, member.id, None, model_db=db)
         with pytest.raises(library.LibraryRefused, match="rescan it"):
-            await library.new_version(conn, member.id, library.file_content("a.md", b"# B"))
+            await library.new_version(
+                conn, member.id, library.file_content("a.md", b"# B"), model_db=db
+            )
 
 
 async def test_removing_a_folder_removes_its_documents(db, tmp_path):

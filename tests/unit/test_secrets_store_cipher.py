@@ -262,3 +262,80 @@ def test_two_workers_minting_together_end_with_one_key(tmp_path):
             fcntl.flock(lock, fcntl.LOCK_UN)
     assert other.wait(timeout=60) == 0
     assert keystore.read_text() == mine
+
+
+# --- REQ-918 (amended 2026-12-20): a process without the deployment's key refuses at start ----------
+
+
+def _start(plane) -> None:
+    from provisa.core.secrets_store import require_the_deployments_key_at_start
+
+    asyncio.run(require_the_deployments_key_at_start(plane))
+
+
+def test_a_process_with_no_key_refuses_at_start_once_a_key_is_recorded(plane):
+    _put(plane)
+    recorded = master_key_fingerprint()
+    _file_keystore_path(None).unlink()  # a fresh VM: the copied control plane, no key
+    with pytest.raises(VaultKeyError) as raised:
+        _start(plane)
+    message = str(raised.value)
+    assert "holds no encryption master key" in message
+    assert f"fingerprint {recorded[:8]}" in message
+    assert "PROVISA_ENCRYPTION_KEY" in message
+    assert not master_key_present()  # the start check never mints
+
+
+def test_a_process_with_another_key_refuses_at_start_naming_both_fingerprints(plane):
+    _put(plane)
+    theirs = master_key_fingerprint()
+    store_master_key(generate_master_key_b64())  # a fresh VM's own keystore
+    mine = master_key_fingerprint()
+    with pytest.raises(VaultKeyError) as raised:
+        _start(plane)
+    message = str(raised.value)
+    assert f"fingerprint {mine[:8]}" in message and f"fingerprint {theirs[:8]}" in message
+
+
+def test_a_process_given_the_recorded_key_starts(plane, monkeypatch):
+    _put(plane)
+    deployment_key = _file_keystore_path(None).read_text()
+    _file_keystore_path(None).unlink()
+    monkeypatch.setenv("PROVISA_ENCRYPTION_KEY", deployment_key)  # the slot VM's secret
+    _start(plane)
+    assert _read(plane) == {"PG_PASSWORD": "s3cret"}
+
+
+def test_a_deployment_recording_no_key_starts_without_one_and_mints_none(plane):
+    _start(plane)
+    assert not master_key_present()
+    assert _recorded(plane) == []
+
+
+def test_a_deployment_with_its_own_encryption_provider_is_not_checked_against_a_host_key(
+    plane, monkeypatch
+):
+    from provisa.core.schema_admin import deployment_encryption_key as t
+    from provisa.encryption import configure_encryption
+
+    with plane.engine.begin() as conn:
+        conn.execute(t.insert().values(key_id="master", fingerprint="0123456789abcdef"))
+    monkeypatch.setattr(
+        "provisa.encryption.factory.build_encryption_service",
+        lambda *a, **k: _EnvelopeStub(),
+    )
+    configure_encryption("local", key_id="whatever")
+    _start(plane)  # no host key held, none needed
+
+
+def test_the_start_check_runs_once_the_encryption_provider_is_configured_and_before_the_build():
+    """The lifespan checks right after the server config (which configures the provider that
+    decides whether the host-held key is used) and before the first schema build reads the vault."""
+    import inspect
+
+    from provisa.api import app
+
+    body = inspect.getsource(app._load_and_build)
+    check = body.index("await require_the_deployments_key_at_start(state.admin_db)")
+    assert body.index("_apply_server_and_engine_config(") < check
+    assert check < body.index("await _rebuild_schemas(raw_config, cause=rebuild_trace.BOOT)")

@@ -22,7 +22,8 @@
     "ai_models": {
       "vector_model_fields_required": "elk vector_models-item vereist id, provider en dimensions",
       "embedding_library_missing": "Het embeddingmodel {{model}} gebruikt de provider {{provider}}, die de extra {{extra}} nodig heeft (de module {{module}} is niet geïnstalleerd): pip install 'provisa[{{extra}}]'.",
-      "vector_model_batch_invalid": "Vectormodel {{model}}: {{field}} moet een geheel getal groter dan nul zijn"
+      "vector_model_batch_invalid": "Vectormodel {{model}}: {{field}} moet een geheel getal groter dan nul zijn",
+      "library_setting_invalid": "library.pdf_structure_by_model is true of false"
     },
     "ai": {
       "key_required": "{{vendor}} heeft geen sleutel. Stel er een in onder Beheer, AI-modellen.",
@@ -747,7 +748,8 @@
       "rows_cut_unchecked": "Het antwoord heeft {{limit}} rijen, de rijlimiet die voor deze leesactie geldt ({{kind}}). Of er meer rijen overeenkomen, kon niet worden gecontroleerd: {{reason}}",
       "list_at_ceiling": "Een lijst bevat het maximum van {{limit}} items dat de rijlimiet voor deze leesbewerking toestaat ({{kind}}); er kunnen er meer zijn.",
       "approximate_index": "De meest gelijkende rijen zijn gevonden via een benaderende vectorindex: een rij die iets meer lijkt dan de laatst teruggegeven rij kan ontbreken.",
-      "path_cut": "Een pad zonder bovengrens is afgekapt op de dieptegrens van de graaf van {{limit}} hops: langere paden ontbreken in het antwoord."
+      "path_cut": "Een pad zonder bovengrens is afgekapt op de dieptegrens van de graaf van {{limit}} hops: langere paden ontbreken in het antwoord.",
+      "old_copy_served": "{{table}} is gelezen uit de kopie met stand {{current_as_of}}: het vernieuwen van die kopie is mislukt en wordt opnieuw geprobeerd."
     },
     "wikipedia": {
       "no_pages": "Geef minstens één startpagina op",
@@ -943,7 +945,10 @@
       },
       "owner_not_eligible": "{{owner}} heeft geen rol met de capability data_product_owner en kan dus niet worden aangewezen als eigenaar van dataproduct {{data_product}}. Geef eerst zo'n rol.",
       "owner_role_not_eligible": "Rol {{role}} heeft de capability data_product_owner niet en kan dus niet worden aangewezen als eigenaar van dataproduct {{data_product}}. Geef de rol eerst die capability.",
-      "owners_change_refused": "Alleen een organisatiebeheerder of een huidige eigenaar van dataproduct {{data_product}} kan de eigenaren ervan wijzigen."
+      "owners_change_refused": "Alleen een organisatiebeheerder of een huidige eigenaar van dataproduct {{data_product}} kan de eigenaren ervan wijzigen.",
+      "offer": {
+        "product_not_live": "Een aanbieding wordt alleen gemaakt op een actief dataproduct; {{data_product}} is {{status}}."
+      }
     },
     "erd": {
       "database_unavailable": "De ERD-indelingen kunnen niet worden gelezen: de database is niet beschikbaar",

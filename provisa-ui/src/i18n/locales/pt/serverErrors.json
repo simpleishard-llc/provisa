@@ -22,7 +22,8 @@
     "ai_models": {
       "vector_model_fields_required": "cada entrada de vector_models requer id, provider e dimensions",
       "embedding_library_missing": "O modelo de embeddings {{model}} usa o provedor {{provider}}, que precisa do extra {{extra}} (o módulo {{module}} não está instalado): pip install 'provisa[{{extra}}]'.",
-      "vector_model_batch_invalid": "Modelo vetorial {{model}}: {{field}} deve ser um número inteiro maior que zero"
+      "vector_model_batch_invalid": "Modelo vetorial {{model}}: {{field}} deve ser um número inteiro maior que zero",
+      "library_setting_invalid": "library.pdf_structure_by_model é true ou false"
     },
     "ai": {
       "key_required": "{{vendor}} não tem chave. Defina uma em Administração, Modelos de IA.",
@@ -747,7 +748,8 @@
       "rows_cut_unchecked": "A resposta tem {{limit}} linhas, o limite de linhas que se aplica a esta leitura ({{kind}}). Não foi possível verificar se há mais linhas correspondentes: {{reason}}",
       "list_at_ceiling": "Uma lista contém o máximo de {{limit}} entradas que o limite de linhas permite para esta leitura ({{kind}}); ela pode ter mais.",
       "approximate_index": "As linhas mais semelhantes foram encontradas por meio de um índice vetorial aproximado: pode faltar uma linha um pouco mais semelhante do que a última retornada.",
-      "path_cut": "Um caminho sem limite superior foi cortado no limite de profundidade do grafo de {{limit}} saltos: caminhos mais longos estão ausentes da resposta."
+      "path_cut": "Um caminho sem limite superior foi cortado no limite de profundidade do grafo de {{limit}} saltos: caminhos mais longos estão ausentes da resposta.",
+      "old_copy_served": "{{table}} foi lida a partir da sua cópia atualizada até {{current_as_of}}: a atualização dessa cópia falhou e está a ser repetida."
     },
     "wikipedia": {
       "no_pages": "Informe pelo menos uma página inicial",
@@ -943,7 +945,10 @@
       },
       "owner_not_eligible": "{{owner}} não tem nenhuma função com a capacidade data_product_owner, por isso não pode ser nomeado proprietário do produto de dados {{data_product}}. Atribua-lhe primeiro uma função assim.",
       "owner_role_not_eligible": "A função {{role}} não tem a capacidade data_product_owner, por isso não pode ser nomeada proprietária do produto de dados {{data_product}}. Atribua primeiro essa capacidade à função.",
-      "owners_change_refused": "Somente um administrador da organização ou um proprietário atual do produto de dados {{data_product}} pode alterar os proprietários dele."
+      "owners_change_refused": "Somente um administrador da organização ou um proprietário atual do produto de dados {{data_product}} pode alterar os proprietários dele.",
+      "offer": {
+        "product_not_live": "Só se faz uma oferta sobre um produto de dados ativo; {{data_product}} está {{status}}."
+      }
     },
     "erd": {
       "database_unavailable": "Não é possível ler os layouts do ERD: o banco de dados está indisponível",

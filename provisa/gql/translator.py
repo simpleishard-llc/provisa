@@ -105,6 +105,8 @@ from provisa.gql.translator_helpers import (
     oriented_rel,
     via_column,
 )
+from provisa.compiler.sql_types import LeftOut
+from provisa.gql.left_out import leave_out
 from provisa.gql.mistakes import refuse_unserved_ends, unknown_label
 from provisa.gql.translator_types import (
     CALL_MARKER,
@@ -132,6 +134,20 @@ def cypher_to_sql(  # REQ-345, REQ-347, REQ-352
 
     Returns (sql_ast, ordered_param_names, graph_vars).
     """
+    sql_ast, ordered, graph_vars, _left_out = translate_cypher(ast, label_map, params)
+    return sql_ast, ordered, graph_vars
+
+
+def translate_cypher(  # REQ-345, REQ-347, REQ-352, REQ-2426
+    ast: CypherAST,
+    label_map: CypherLabelMap,
+    params: dict[str, Any],
+) -> tuple[exp.Select | exp.Union, list[str], dict[str, GraphVarKind], tuple[LeftOut, ...]]:
+    """:func:`cypher_to_sql`, with the relationships left out for the reader (gql.left_out): a
+    kept translation records them, server-side."""
+    # REQ-2426: a hop along a relationship the reader cannot follow matches nothing, before
+    # anything else reads the statement.
+    ast, left_out = leave_out(ast, label_map)
     ast = _null_bound_matches(ast)
     # REQ-2176: a path over the session's graph starts from its more selective end.
     from provisa.gql.traversal_order import reordered
@@ -139,7 +155,7 @@ def cypher_to_sql(  # REQ-345, REQ-347, REQ-352
     ast = reordered(ast, label_map)
     translator = _Translator(ast, label_map, params)
     sql_ast, ordered, graph_vars = translator.translate()
-    return quote_keywords(sql_ast), ordered, graph_vars
+    return quote_keywords(sql_ast), ordered, graph_vars, left_out
 
 
 #: The keywords sqlglot reads back as other than a column (``like``, ``qualify``) when its own

@@ -12,7 +12,7 @@ using SQLGlot. Input: plain SQL string. Output: governed SQL string.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 import dataclasses
 from dataclasses import dataclass, field
@@ -645,6 +645,47 @@ def context_table_map(ctx: Any) -> dict[str, int]:
     return context_relation_names(ctx).table_map
 
 
+def view_table_ids(
+    table_map: Mapping[str, int], views: Iterable[str]
+) -> dict[str, int]:  # REQ-1366
+    """Each of the views keyed ``views`` (their stored ``schema.table``, ``view_expand.view_key``)
+    to the registered table stored as it, for the reader whose ``table_map`` it is; a view no
+    registered table is stored as for the reader is left out.
+
+    A table of the reader's compilation context has catalog-physical names in the map
+    (:func:`_relation_claims`), one outside it none. A view is found by its catalog-physical name
+    under the derived source's catalog, in whatever org form (``naming.is_own_catalog``); else by
+    its stored name, where the table that name gives is stored as the view: outside the context,
+    or under a catalog-physical name ending in the key. Never where the table it gives is stored
+    under another name: the key is then that table's served name, which wins (REQ-1366,
+    :func:`_domain_names_first`), and the view read by it would be judged by that table's
+    rules."""
+    from provisa.compiler.naming import is_own_catalog
+    from provisa.core.models import DERIVED_SOURCE_ID
+
+    wanted = set(views)
+    stored: dict[str, int] = {}
+    stored_as: dict[int, set[str]] = {}
+    for name, table_id in table_map.items():
+        catalog, _, key = name.partition(".")
+        if key.count(".") != 1:
+            continue
+        stored_as.setdefault(table_id, set()).add(key)
+        if key in wanted and is_own_catalog(catalog, DERIVED_SOURCE_ID):
+            stored[key] = table_id
+    for view in wanted - stored.keys():
+        named = table_map.get(view)
+        # Only a schema.table key is a name a domain serves; a catalog-physical one is none.
+        if named is not None and (view.count(".") != 1 or view in stored_as.get(named, {view})):
+            stored[view] = named
+    return stored
+
+
+def view_table_id(view: str, table_map: Mapping[str, int]) -> int | None:  # REQ-1366
+    """The registered table stored as the view keyed ``view`` (:func:`view_table_ids`)."""
+    return view_table_ids(table_map, (view,)).get(view)
+
+
 def context_full_names(ctx: Any) -> dict[int, tuple[str, str]]:  # REQ-039
     """Each table of ``ctx`` by id: the schema and the name a statement names it in full by."""
     from provisa.compiler.naming import domain_to_sql_name
@@ -654,6 +695,57 @@ def context_full_names(ctx: Any) -> dict[int, tuple[str, str]]:  # REQ-039
         meta.table_id: (domain_to_sql_name(meta.domain_id), semantic_table_name(meta))
         for meta in ctx.tables.values()
     }
+
+
+#: REQ-2426: the meta table whose rows carry each view's SQL, and the column holding it.
+_DEFINITIONS_VIEW = "registered_tables"  # read as registered_tables_meta
+_DEFINITION_COLUMN = "view_sql"
+
+
+def _withhold_view_definitions(
+    gov: GovernanceContext, tables: list[dict], ctx: CompilationContext
+) -> None:
+    """REQ-2426: the meta catalog's ``view_sql`` read as NULL on the row of each view whose
+    definition names what the role cannot read (compiler.view_definition), on every protocol: a
+    mask by the row's ``id``. Decided from the role's own column visibility, as every read of it."""
+    from provisa.compiler.view_definition import DefinitionJudge
+    from provisa.security.masking import MaskingRule, MaskType
+    from provisa.security.rights import META_DOMAIN_ID
+
+    meta = [
+        t
+        for t in tables
+        if t.get("domain_id") == META_DOMAIN_ID and t.get("table_name") == _DEFINITIONS_VIEW
+    ]
+    views = [t for t in tables if t.get("view_sql")]
+    if not meta or not views:
+        return
+    judge = DefinitionJudge(tables, {tm.table_id: tm for tm in ctx.tables.values()}.values())
+
+    def served(table_id: int) -> frozenset[str] | None:
+        # None: every column; a table the role holds no entry for is served none.
+        return gov.visible_columns.get(table_id, frozenset())
+
+    withheld = sorted(int(t["id"]) for t in views if judge.withheld(t["view_sql"], served))
+    if not withheld:
+        return
+    hidden = MaskingRule(mask_type=MaskType.constant, value=None)
+    for table in meta:
+        column = next(
+            (c for c in table.get("columns") or [] if c["column_name"] == _DEFINITION_COLUMN),
+            None,
+        )
+        if column is None:
+            continue
+        rule = MaskingRule(
+            mask_type=MaskType.by_source,
+            source_column="id",
+            by_source=tuple((str(i), hidden) for i in withheld),
+        )
+        gov.masking_rules[(int(table["id"]), _DEFINITION_COLUMN)] = (
+            rule,
+            column.get("data_type") or "varchar",
+        )
 
 
 def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, REQ-971
@@ -913,6 +1005,7 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
             if served and not _reads_ontology:
                 _public.add(tbl["id"])
     gov.public_tables = frozenset(_public)
+    _withhold_view_definitions(gov, tables, ctx)
 
     # table_map from compilation context — semantic refs only
     gov.full_names = context_full_names(ctx)

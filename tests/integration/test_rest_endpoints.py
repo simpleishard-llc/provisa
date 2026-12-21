@@ -442,9 +442,15 @@ class TestRestEndpointsHTTP:
         app_state.model_db = app_state.tenant_db
         # REST routes are domain-scoped (/data/rest/{domain_id}/{table_name}); the handler resolves
         # the GraphQL field via this path map (REQ-256).
-        path_map = {"orders": {"domain_id": "default", "table_name": "orders"}}
+        path_map = {
+            "orders": {"domain_id": "default", "table_name": "orders", "path_name": "orders"}
+        }
         if with_customers:
-            path_map["customers"] = {"domain_id": "default", "table_name": "customers"}
+            path_map["customers"] = {
+                "domain_id": "default",
+                "table_name": "customers",
+                "path_name": "customers",
+            }
         app_state.table_path_maps = {"org_admin": path_map}
 
         app = FastAPI()

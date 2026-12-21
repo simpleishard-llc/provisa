@@ -190,6 +190,8 @@
     "groundingValue_grounded": "已錨定",
     "groundingValue_grounded_pending": "已錨定 · 經由草稿",
     "groundingValue_not_grounded": "未錨定",
+    "groundingThroughMetrics_one": "透過指標 {{metrics}}",
+    "groundingThroughMetrics_other": "透過指標 {{metrics}}",
     "pendingOn": "批准 {{terms}} 後它即錨定。",
     "filterStatus": "狀態",
     "filterStatusHint": "僅顯示這些狀態",
@@ -294,6 +296,7 @@
     "rejectEdge": "拒絕",
     "rejectedEdges": "已拒絕",
     "restoreEdge": "還原",
-    "definedTitle": "定義於"
+    "definedTitle": "定義於",
+    "measuredByLabel": "由以下指標衡量"
   }
 }
