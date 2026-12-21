@@ -20,7 +20,7 @@ import { render, screen, fireEvent, waitFor } from "../test-utils/render";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
 import { forgetDetailForEveryone } from "../components/list/useDetailParam";
 import { demoTourSteps } from "../tour/demoTour";
-import type { TourStep } from "../tour/tourSteps";
+import { tourItinerary, type TourStep } from "../tour/tourSteps";
 import type { GlossaryTermDetail, GlossaryTermSummary } from "../api/glossary";
 
 vi.mock("../components/graph3d/OntologyGraph", async (importOriginal) => ({
@@ -165,5 +165,26 @@ describe("a demo's term step", () => {
     expect(GROUNDED.element).toBe(
       '[data-testid="glossary-detail"][data-glossary-open="transaction in currency"]',
     );
+  });
+
+  it("continuing on its page, names the term on that page under the page's capability", () => {
+    // banksecrecyBusinessDay follows banksecrecyGrounded on the Ontology page with no route of its
+    // own: its address is that page's, and an address with no capability stopped the e2e walk
+    // ("Tour: step 69 declares a route with no capability").
+    const steps = demoTourSteps(
+      [
+        {
+          key: "banksecrecyGrounded",
+          route: "/context/ontology",
+          capability: "glossary_read",
+          term: "transaction in currency",
+        },
+        { key: "banksecrecyBusinessDay", term: "business day" },
+      ],
+      [],
+    );
+    expect(steps[1].route).toBe("/context/ontology?open=business+day");
+    expect(steps[1].capability).toBe("glossary_read");
+    expect(tourItinerary(() => true, undefined, steps)).toEqual([0, 1]);
   });
 });
