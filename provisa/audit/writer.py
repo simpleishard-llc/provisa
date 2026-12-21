@@ -443,9 +443,10 @@ class AuditWriter:
     # -- request side ---------------------------------------------------------------------------
 
     def enqueue(self, record: AuditRecord, event: Event | None = None) -> None:
-        """Hand ``record`` to the writer and return. Waits only when the queue is full, bounded by
-        the request's remaining deadline, and then raises :class:`AuditQueueFull`. Raises
-        RuntimeError when no thread is reading the queue. ``event``: the outcome of a record made
+        """Hand ``record`` to the writer and return; a record nothing comes of
+        (:attr:`AuditRecord.is_read` false) is not queued. Waits only when the queue is full,
+        bounded by the request's remaining deadline, and then raises :class:`AuditQueueFull`.
+        Raises RuntimeError when no thread is reading the queue. ``event``: the outcome of a record made
         before it was known, joined to it on the writer's thread."""
         # REQ-1882 sanctioned hop: the INSERT of an audit row is the one piece of a request's
         # work nothing in the request reads back, so it is handed here to the writer's own thread
@@ -453,11 +454,15 @@ class AuditWriter:
         # else — it never starts the writer (see ``start``).
         # REQ-596: the writer's thread is not woken for a record that appends no row. What else
         # comes of it (a meter, a grant marked used, a Hot count) is the same a poll later.
-        wake = record.appends_row
-        if not self._queue.try_enqueue(record, event, wake=wake):
-            budget = request_deadline.remaining()
-            wait_s = None if budget is None else max(budget, 0.0)
-            self._queue.enqueue(record, event, wait_s, wake=wake)
+        # REQ-2403: a record nothing comes of (no row, no meter, no grant to mark, no Hot count)
+        # is never queued, so the writer's thread does no work for it. The request still notes it:
+        # a compiled adapter keeps each of its records, owed or not (kept_reads.owed).
+        if record.is_read:
+            wake = record.appends_row
+            if not self._queue.try_enqueue(record, event, wake=wake):
+                budget = request_deadline.remaining()
+                wait_s = None if budget is None else max(budget, 0.0)
+                self._queue.enqueue(record, event, wait_s, wake=wake)
         enqueued = request_records.get()
         if enqueued is not None:
             enqueued.append(record)

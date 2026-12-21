@@ -365,7 +365,7 @@ def build_audit_record(
 
     from provisa.audit.writer import AuditRecord
     from provisa.auth.role_grants import used_roles_of
-    from provisa.core import process_region
+    from provisa.core import commerce, process_region
     from provisa.core.environments import PROD
     from provisa.core.request_context import active_env, current_env, require_current_org
     from provisa.encryption.runtime import encryption_service
@@ -399,8 +399,10 @@ def build_audit_record(
         trace_id=current_udf_correlation_id(),
         encryption=encryption_service(),
         # REQ-1454: the org's clock hour is marked active for this statement. No control
-        # plane (single-tenant / desktop) = no org registry, no subscription, nothing to meter.
-        meter_pool=state.admin_db,
+        # plane (single-tenant / desktop) = no org registry, no subscription, nothing to meter;
+        # no commercial plugin = metering is not configured (commerce.meter_op does nothing), so
+        # the record owes no meter (REQ-2403: a feature not configured adds no per-request work).
+        meter_pool=state.admin_db if commerce.enabled() else None,
         meter_org=org_id,
         model_env=active_env(),
         # REQ-826: the statement's tables count toward Hot replication in this org environment.
