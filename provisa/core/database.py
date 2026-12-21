@@ -78,7 +78,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import NullPool, QueuePool, SingletonThreadPool, StaticPool
 
 from provisa.core import registry_generation, request_deadline
-from provisa.core.sync_pool import watch_sqlalchemy_pools
+from provisa.core.sync_pool import POOL_IDLE_S, kept_pool, watch_sqlalchemy_pools
 from provisa.core.url_redaction import shown_address  # REQ-1575
 
 if TYPE_CHECKING:
@@ -2620,8 +2620,13 @@ def create_engine_from_url(
     *,
     pool_size: int = 5,
     max_overflow: int = 5,
+    idle_s: float = POOL_IDLE_S,
 ) -> Engine:
     """Create the shared control-plane Engine from a SQLAlchemy URI (REQ-828, REQ-1882).
+
+    The pool opens at most ``pool_size + max_overflow`` connections and keeps each it opens until
+    one is unused for ``idle_s``, then closes it while more than ``pool_size`` are open
+    (REQ-1895, :func:`provisa.core.sync_pool.kept_pool`).
 
     The platform and tenant control planes are each configured by an independent
     SQLAlchemy URI (``postgresql://…``, ``sqlite:///…``, ``duckdb:///…``, ``mysql://…``), so
@@ -2657,8 +2662,9 @@ def create_engine_from_url(
     if parsed.database in (None, "", ":memory:"):
         kwargs["poolclass"] = StaticPool
     else:
-        kwargs["pool_size"] = pool_size
-        kwargs["max_overflow"] = max_overflow
+        kwargs.update(
+            kept_pool(normalized, least=pool_size, most=pool_size + max_overflow, idle_s=idle_s)
+        )
         kwargs["pool_timeout"] = _POOL_WAIT_S
     if backend == "postgresql":
         return pg_engine(normalized, use_pgbouncer=use_pgbouncer, direct=direct, **kwargs)
