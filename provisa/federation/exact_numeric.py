@@ -18,12 +18,15 @@ casts the column to ``numeric(38, s)``, which DuckDB holds exactly as ``DECIMAL(
 the columns the statement names are read, as the attached scan reads them. PostgreSQL filters are
 already applied in DuckDB on this route (``duckdb_extensions``: filter pushdown is off), so
 nothing is read that the scan would not have read. A domain over a sized numeric, which DuckDB
-reads as text, is cast to the numeric the same way.
+reads as text, is cast to the numeric the same way, and so is a column a person gave another
+size than the measured one (``numeric(20,5)``): it records that size as its native type.
 
 The registered size may be one registration measured, and a value written later can have more
 decimals than it keeps (REQ-826). A read never rounds one (REQ-1961, a value that is not the
-registered type is refused): PostgreSQL says beside each value whether its cast changed it, and
-DuckDB refuses a changed one, naming the column, where the statement computes on it. A row the
+registered type is refused): PostgreSQL says beside each value whether the registered size
+holds it -- too many decimals would be rounded, too many digits before the point refused by
+PostgreSQL's own error -- and casts only one it holds; DuckDB refuses one it does not, naming the
+column and the table, where the statement computes on it. A row the
 statement filters out by another column first, and a statement that does not read the column,
 are answered.
 """
@@ -41,6 +44,7 @@ from sqlglot import expressions as exp
 from provisa.compiler.cte_utils import relation_named
 from provisa.core.numeric_type import numeric_size
 from provisa.core.pg_error import END, MARK
+from provisa.core.repositories.table import qualified_name
 
 # The precision registration gives an unsized PostgreSQL numeric (introspect._NUMERIC_PRECISION).
 _WIDE_PRECISION = 38
@@ -52,11 +56,13 @@ _POSTGRES_KINDS = frozenset({"postgresql", "cockroachdb", "yugabytedb", "greenpl
 
 @dataclass(frozen=True)
 class WideTable:
-    """A PostgreSQL-read table with a wide numeric: its registered columns in order, and the
-    type each wide one is read as (``numeric(38,s)``)."""
+    """A PostgreSQL-read table with a wide numeric: its registered columns in order, the type
+    each wide one is read as (``numeric(p,s)``), and the table's registered name
+    (``source.schema.table``), which a refusal names."""
 
     columns: tuple[str, ...]
     wide: dict[str, str]
+    name: str
 
 
 Addressed = dict[tuple[str, str, str], WideTable]
@@ -79,8 +85,9 @@ def wide_tables_of_build(state: Any) -> Addressed:
 
 def wide_numeric_tables(state: Any) -> Addressed:
     """``(catalog, schema, table) -> WideTable`` for every registered table of a PostgreSQL-read
-    source holding a column registration sized from an unsized numeric, or typed by the sized
-    numeric under its domain (which records a native type: ``introspect._domain_bases``)."""
+    source holding a column registration sized from an unsized numeric, a size a person declared
+    over one, or the sized numeric under its domain: each records a native type
+    (``introspect._domain_bases``, ``ir_types.declared_numeric_native``)."""
     found: Addressed = {}
     for table in state.schema_build_cache.get("tables", []):
         if state.source_types.get(table["source_id"]) not in _POSTGRES_KINDS:
@@ -93,7 +100,9 @@ def wide_numeric_tables(state: Any) -> Addressed:
         }
         if wide:
             key = (state.catalog_for(table["source_id"]), table["schema_name"], table["table_name"])
-            found[key] = WideTable(tuple(c["column_name"] for c in table["columns"]), wide)
+            found[key] = WideTable(
+                tuple(c["column_name"] for c in table["columns"]), wide, qualified_name(table)
+            )
     return found
 
 
@@ -135,26 +144,41 @@ def _source_select(schema: str, table: str, held: WideTable, names: list[str]) -
         if name not in held.wide:
             columns.append(column)
             continue
-        cast = exp.cast(column, exp.DataType.build(held.wide[name], dialect="postgres"))
-        changed = exp.NEQ(this=column.copy(), expression=cast.copy())
-        columns.append(exp.alias_(cast, exp.to_identifier(name, quoted=True)))
+        changed = _not_held(column, held.wide[name])
+        cast = exp.cast(column.copy(), exp.DataType.build(held.wide[name], dialect="postgres"))
+        # Cast only a value the size holds: PostgreSQL refuses one with too many digits before
+        # the point by its own error, which would name neither the column nor what to do.
+        kept = exp.case().when(changed.copy(), exp.null()).else_(cast)
+        columns.append(exp.alias_(kept, exp.to_identifier(name, quoted=True)))
         columns.append(exp.alias_(changed, exp.to_identifier(_rounds(held, name), quoted=True)))
     source = exp.select(*columns).from_(exp.table_(table, db=schema, quoted=True))
     return source.sql(dialect="postgres")
 
 
-def _kept(view: tuple[str, str, str], held: WideTable, name: str) -> exp.Expr:
+def _not_held(column: exp.Expr, data_type: str) -> exp.Expr:
+    """Whether the value of ``column`` is not one ``numeric(p,s)`` holds as it is: it has more
+    than ``s`` decimals, which a cast would round, or ``p - s`` digits or more before the point,
+    which a cast refuses. Null for a null value."""
+    size = numeric_size(data_type)
+    assert size is not None  # wide_numeric_tables holds sized numerics alone
+    precision, scale = size
+    rounded = exp.Round(this=column.copy(), decimals=exp.Literal.number(scale))
+    bound = exp.Literal.number("1" + "0" * (precision - scale))
+    return exp.or_(
+        exp.NEQ(this=column.copy(), expression=rounded.copy()),
+        exp.GTE(this=exp.Abs(this=rounded), expression=bound),
+    )
+
+
+def _kept(held: WideTable, name: str) -> exp.Expr:
     """Column ``name`` of the source's read: a wide one is refused where its cast changed it."""
     column = exp.column(name, quoted=True)
     if name not in held.wide:
         return column
-    size = numeric_size(held.wide[name])
-    assert size is not None  # wide_numeric_tables holds sized numerics alone
     refusal = (
-        f"{MARK} {_OUT_OF_RANGE}: column {name!r} of {'.'.join(view)} holds a value with more "
-        f"than {size[1]} decimals, which its registered type {held.wide[name]} would round: "
-        f"register the column as numeric({_WIDE_PRECISION},s), s the most decimals a value of it "
-        f"can have{END}"
+        f"{MARK} {_OUT_OF_RANGE}: column {name!r} of {held.name} holds a value its registered "
+        f"type {held.wide[name]} does not hold: register the column as numeric(p,s), s the most "
+        f"decimals and p - s the most digits before the point a value of it can have{END}"
     )
     refused = exp.Anonymous(this="error", expressions=[exp.Literal.string(refusal)])
     value = exp.case().when(exp.column(_rounds(held, name), quoted=True), refused).else_(column)
@@ -199,7 +223,7 @@ def exact_numeric_reads(
         # as if in that order even where a statement names all of them in another (postgres_scanner
         # 2.0.0: a numeric's bytes were taken as the flag), so nothing names them directly.
         sent = exp.select(exp.Star()).from_(exp.Table(this=query)).subquery("sent")
-        read_remote = exp.select(*(_kept(view, held, c) for c in names)).from_(sent)
+        read_remote = exp.select(*(_kept(held, c) for c in names)).from_(sent)
         replacement = exp.Subquery(
             this=read_remote,
             alias=exp.TableAlias(this=exp.to_identifier(table.alias_or_name, quoted=True)),

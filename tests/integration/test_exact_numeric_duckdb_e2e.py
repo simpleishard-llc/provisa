@@ -131,7 +131,11 @@ async def test_an_unsized_numeric_reads_back_exactly_on_duckdb(pg, tmp_path):
     (scanned,) = (await rt.run(duck(sql))).rows
     assert Decimal(str(scanned[0])) != _VALUE
 
-    wide = {(catalog, schema, table): WideTable(("id", "amount"), {"amount": typing.data_type})}
+    wide = {
+        (catalog, schema, table): WideTable(
+            ("id", "amount"), {"amount": typing.data_type}, "pgsrc.ledger.entries"
+        )
+    }
     # The read is changed on the statement's DuckDB tree, in place (REQ-913), and written once.
     exact_sql = written(
         exact_numeric_reads(sqlglot.parse_one(sql, read="duckdb"), wide, rt.remote_table), "duckdb"
@@ -230,9 +234,9 @@ async def test_a_value_with_more_decimals_than_were_measured_is_never_rounded(pg
         cur.execute("INSERT INTO ledger.ratios VALUES (4, 0.1449)")
     refusal = (
         "22003",
-        f"column 'ratio' of {catalog}.{schema}.{table} holds a value with more than 2 decimals, "
-        "which its registered type numeric(38,2) would round: register the column as "
-        "numeric(38,s), s the most decimals a value of it can have",
+        f"column 'ratio' of pgsrc.{schema}.{table} holds a value its registered type "
+        "numeric(38,2) does not hold: register the column as numeric(p,s), s the most decimals "
+        "and p - s the most digits before the point a value of it can have",
     )
     answers = {name: await answer(*read) for name, read in reads.items()}
     assert answers == dict.fromkeys(reads, refusal)
