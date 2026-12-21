@@ -29191,3 +29191,15 @@ Maintainer 2026-12-21, from a review of KendoReact's Chat, PromptBox, AIPrompt a
 **Code:** —
 
 **Tests:** —
+
+## 1. Access Governance & Security
+
+### REQ-2437 · Data Catalog Integration {#REQ-2437}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-21 (relates to [REQ-1387](#REQ-1387), [REQ-1591](#REQ-1591), [REQ-2122](#REQ-2122), [REQ-2165](#REQ-2165)). PER-DOMAIN GLOSSARY AND ONTOLOGY CATALOG SYNC. A catalog connection has allowed domains, modelled on a source's allowed domains: one catalog connection serves many domains, an organization may have several catalog connections, and allowed domains expand down the domain tree. OUTBOUND ROUTING: each domain's terms and ontology are published only to the catalog connections allowed for that domain; a catalog receives the terms of its allowed domains and no others. Each exported term already carries its domains ([REQ-1591](#REQ-1591)); what changes is routing, since today the whole term graph goes as one container per organization to every catalog. A term in several domains goes to every catalog allowed for any of them. INBOUND: a domain reads the glossary of a catalog connection allowed for it, its own part only, and that domain's steward accepts or rejects each term; an accepted term is that domain's term, a rejected one is not offered again until it changes in the catalog. One catalog connection per domain is the simplest case of this design, not a separate one. Entities are not part of this sync: a domain already adopts an entity as its own view ([REQ-2281](#REQ-2281)).
+
+**Code:** —
+
+**Tests:** —
