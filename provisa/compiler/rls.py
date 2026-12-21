@@ -92,6 +92,11 @@ SAID = trusted_mark("provisa_rule_column_said")  # REQ-039: keyed
 #: no rule may carry (REQ-266).
 RELATION_SAID = trusted_mark("provisa_rule_relation_said")  # REQ-039: keyed
 
+#: The mark on a table of a rule's own its author read with no alias, which governance gives one
+#: as it names the table as registered (:func:`name_tables_as_registered`): the name its author
+#: wrote, each part folded, which a qualifier with a schema still names it by (:func:`relation_of`).
+WRITTEN_UNALIASED = trusted_mark("provisa_rule_written_unaliased")  # REQ-039: keyed
+
 
 def _rows_function(node: exp.Expr) -> str | None:  # pyright: ignore[reportPrivateImportUsage]
     """``node`` written out when it is a function that returns rows standing in a FROM -- plain
@@ -328,6 +333,7 @@ def name_tables_as_registered(
             continue
         if not table.alias:
             # What its columns are qualified by, whatever the table is registered as.
+            table.meta[WRITTEN_UNALIASED] = _written_parts(table)
             table.set("alias", exp.TableAlias(this=table.this.copy()))
         domain, name = full
         table.set("this", exp.to_identifier(name, quoted=True))
@@ -1060,16 +1066,26 @@ def relation_of(column: exp.Column) -> exp.Expr | None:  # REQ-039, REQ-1676
         return relation_named(column)
     said = [folded_identifier(part) for part in _qualifier_of(column)]
     for item in relations_around(column):
-        if not isinstance(item, exp.Table) or item.args.get("alias") is not None:
+        if not isinstance(item, exp.Table) or names_a_cte_in_scope(item):
             continue
-        if names_a_cte_in_scope(item):
+        if WRITTEN_UNALIASED in item.meta:
+            written = item.meta[WRITTEN_UNALIASED]
+        elif item.args.get("alias") is None:
+            written = _written_parts(item)
+        else:
             continue
-        written = [
-            folded_identifier(p) for p in (item.args.get(k) for k in ("catalog", "db", "this")) if p
-        ]
         if all(a == b for a, b in zip(reversed(written), reversed(said))):
             return item
     return None
+
+
+def _written_parts(table: exp.Table) -> tuple[str, ...]:
+    """The name ``table`` is written by, each part folded: its catalog, schema and name."""
+    return tuple(
+        folded_identifier(part)
+        for part in (table.args.get(k) for k in ("catalog", "db", "this"))
+        if part
+    )
 
 
 def own_names(held: Iterable[str], rule: Rule) -> frozenset[str]:  # REQ-039, REQ-1676
