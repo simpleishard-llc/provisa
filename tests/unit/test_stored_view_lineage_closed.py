@@ -243,6 +243,13 @@ def test_the_key_output_itself_is_masked_only_by_its_key_column(definition):
         ("SELECT e.id FROM emp e ORDER BY e.salary DESC LIMIT 1", "id", "salary"),
         ("SELECT count(*) AS n FROM emp GROUP BY ssn", "n", "ssn"),
         ("SELECT DISTINCT ON (ssn) id FROM emp ORDER BY ssn, id", "id", "ssn"),
+        ("SELECT DISTINCT ON (name) id FROM emp ORDER BY name, salary DESC", "id", "salary"),
+        (
+            "SELECT id, salary AS s FROM emp UNION ALL SELECT id, salary FROM emp "
+            "ORDER BY s DESC LIMIT 1",
+            "id",
+            "salary",
+        ),
         ("SELECT id AS i, salary AS s FROM emp ORDER BY s LIMIT 1", "i", "salary"),
         ("SELECT id AS i, salary FROM emp ORDER BY 2 LIMIT 1", "i", "salary"),
         ("SELECT ssn AS k, count(*) AS n FROM emp GROUP BY k", "n", "ssn"),
