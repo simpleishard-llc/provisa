@@ -530,9 +530,7 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         stamp = place.stamp
         ids = _registered_ids(registered)
         registered_by_id = {int(row["id"]): row for row in registered}
-
-        from provisa.api.data.materialization import _registered_types
-
+        failed = False
         for table in place.configured:
             found = _registered_name(table.source_id, table.schema, table.declared, ids)
             if found is None:
@@ -547,35 +545,65 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
                     stamp,
                 )
                 continue
-            table_id = ids[(table.source_id, table.schema, found)]
-            column_types = _registered_types(registered_by_id[table_id])
-            if table.source_type == "sqlite":
-                await self.load_table_from_sqlite(
-                    dict(table.source_cfg), table_id, found, table.pk_column, column_types
-                )
-            elif table.source_type == "openapi":
-                await self.load_table_from_openapi(
-                    api_endpoints[(table.source_id, found)],
-                    api_sources[table.source_id],
-                    table_id,
+            try:
+                await self._load_configured_table(
+                    table,
                     found,
-                    table.pk_column,
-                    column_types,
-                )
-            else:
-                await self.load_table(
+                    ids,
+                    registered_by_id,
                     engine,
-                    table_id,
-                    found,
-                    table.schema,
-                    lowered_catalog(source_catalogs, table.source_id),
-                    table.pk_column,
-                    column_types,
+                    api_endpoints,
+                    api_sources,
+                    source_catalogs,
                 )
+            # complexity-gate: allow-ble=1 reason="A configured hot table is read from its source (an engine, a SQLite file or an OpenAPI endpoint), whose failure taxonomy is unbounded. Its load runs in the model's rebuild: a source that is down must not fail the save that rebuilt the model, as it does not fail the hot tier's refresh (app_startup._hot_refresh_loop). The failure is logged with its traceback, the table's reads go to its source meanwhile, and the next rebuild tries it again (configured_loaded is not set)."
+            except Exception:
+                log.exception("hot: true table %s failed to load under model %s", found, stamp)
+                failed = True
         # Loaded under ``stamp`` only: a model taken while they loaded empties the place again,
-        # and the next call loads them under that one.
-        if self._place().stamp == stamp:
+        # and the next call loads them under that one. One that failed is tried again by the next.
+        if not failed and self._place().stamp == stamp:
             place.configured_loaded = True
+
+    async def _load_configured_table(
+        self,
+        table: _Configured,
+        found: str,
+        ids: Mapping[tuple[str, str, str], int],
+        registered_by_id: Mapping[int, dict],
+        engine,
+        api_endpoints: dict,
+        api_sources: dict,
+        source_catalogs: dict[str, str],
+    ) -> None:
+        """Load configured ``table``, registered under ``found``, from its source."""
+        from provisa.api.data.materialization import _registered_types
+
+        table_id = ids[(table.source_id, table.schema, found)]
+        column_types = _registered_types(registered_by_id[table_id])
+        if table.source_type == "sqlite":
+            await self.load_table_from_sqlite(
+                dict(table.source_cfg), table_id, found, table.pk_column, column_types
+            )
+        elif table.source_type == "openapi":
+            await self.load_table_from_openapi(
+                api_endpoints[(table.source_id, found)],
+                api_sources[table.source_id],
+                table_id,
+                found,
+                table.pk_column,
+                column_types,
+            )
+        else:
+            await self.load_table(
+                engine,
+                table_id,
+                found,
+                table.schema,
+                lowered_catalog(source_catalogs, table.source_id),
+                table.pk_column,
+                column_types,
+            )
 
     async def promote_on_read(self, engine, table_id: int) -> None:  # REQ-236
         """A statement read candidate ``table_id``: make it hot when the whole table is small

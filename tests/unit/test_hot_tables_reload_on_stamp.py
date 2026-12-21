@@ -206,3 +206,30 @@ async def test_a_configured_table_the_new_model_dropped_is_not_loaded(
     assert state.model_stamp == 10
     assert not booted.is_hot(CONFIGURED)
     assert len(engine.sent) == 1
+
+
+async def test_a_source_that_fails_does_not_fail_the_rebuild_and_is_tried_again(
+    booted, state, stored, engine
+) -> None:
+    """The configured table's source is down at the model change: the save that rebuilt the model
+    still succeeds, the table is not hot, and the next rebuild under the same model loads it."""
+    from provisa.api.app import _rebuild_schemas
+
+    down = RuntimeError("source unreachable")
+
+    async def _unreachable(statement, *args, **kwargs):
+        engine.sent.append(statement.text)
+        raise down
+
+    reachable = engine.execute_engine
+    engine.execute_engine = _unreachable
+    stored[config_stamp.MODEL], stored[config_stamp.BUILD] = 10, 5
+    await _rebuild_schemas()
+    assert state.model_stamp == 10
+    assert not booted.is_hot(CONFIGURED)
+
+    engine.execute_engine = reachable
+    await _rebuild_schemas()
+    assert state.model_stamp == 10
+    assert booted.is_hot(CONFIGURED)
+    assert len(engine.sent) == 3
