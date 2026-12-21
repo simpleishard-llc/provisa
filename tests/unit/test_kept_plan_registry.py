@@ -37,7 +37,7 @@ from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.directives import NO_CACHE_HINT, QueryDirectives
 from provisa.compiler.sql_types import ColumnRef, CompiledQuery
 from provisa.core import request_deadline
-from provisa.pgwire import governed_plan
+from provisa.pgwire import governed_plan, statement_shape
 from provisa.pgwire.governed_plan import DecisionSlot, ModelView, PlanSlot, planned, planned_now
 from tests.role_state import RoleState
 from tests.sql_text import entry_statement
@@ -714,3 +714,30 @@ def test_a_replaced_models_tables_read_after_the_rebuild_are_not_kept():
     del late
     gc.collect()
     assert replaced() is None
+
+
+async def test_a_statements_first_plan_kept_by_its_shape_lets_a_rebuilt_model_go():
+    """REQ-2149: the first plan of a statement's shape was kept with its own slot, in the registry
+    that slot names; the collector does not see into that registry, so each rebuild left the whole
+    old model behind (test_rebuilt_model_memory: one more old model a save, then the timeout)."""
+    runtime, state = _served()
+    old = weakref.ref(runtime.served_model)
+    await _first_of_a_shape(state, runtime.served_model)
+    _rebuilt(runtime)
+    gc.collect()
+    assert old() is None
+
+
+async def _first_of_a_shape(state, model) -> None:
+    """A statement planned by its shape for the first time, on the SQL path, under ``model``."""
+    from provisa.pgwire import _pipeline
+
+    view = ModelView(state, "analyst", surface=RoleSurface(context=object(), model=model))
+
+    async def governed(text, _parsed):
+        return view.slot("sql", text), SimpleNamespace(comment_params=()), True
+
+    sql = "SELECT o.id FROM sales.orders o WHERE o.id = 7"
+    await _pipeline._by_statement_shape(sql, None, view, [], governed, shaped=True)
+    shape = view.slot("sql", [], "shape", statement_shape.split(sql, "sql").key())
+    assert isinstance(shape.cached(), statement_shape._Seen)
