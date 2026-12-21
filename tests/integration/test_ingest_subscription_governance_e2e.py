@@ -163,6 +163,51 @@ def test_each_subscriber_is_delivered_the_pushed_rows_as_its_role_reads_them(ser
         sub.start()
         assert sub.connected.wait(60), f"{sub.role}'s subscription never opened"
         assert sub.error is None, sub.error
+        if sub.status != 200:  # DEBUG-03487
+            import sqlalchemy as _sa
+
+            _e = _sa.create_engine(server.url)
+            with _e.connect() as _c:
+                for _q in (
+                    "SELECT table_schema FROM information_schema.tables WHERE table_name='object_versions'",
+                ):
+                    print("DEBUG-03487", _q, _c.execute(_sa.text(_q)).fetchall())
+                for (_sch,) in _c.execute(
+                    _sa.text(
+                        "SELECT table_schema FROM information_schema.tables WHERE table_name='object_versions'"
+                    )
+                ).fetchall():
+                    print(
+                        "DEBUG-03487",
+                        _sch,
+                        "stamp",
+                        _c.execute(_sa.text(f'SELECT * FROM "{_sch}".config_stamp')).fetchall(),
+                    )
+                    print(
+                        "DEBUG-03487",
+                        _sch,
+                        "versions",
+                        _c.execute(
+                            _sa.text(
+                                f"SELECT * FROM \"{_sch}\".object_versions WHERE kind IN ('source', 'api_source')"
+                            )
+                        ).fetchall(),
+                    )
+                    print(
+                        "DEBUG-03487",
+                        _sch,
+                        "src",
+                        _c.execute(
+                            _sa.text(f"SELECT * FROM \"{_sch}\".sources WHERE id = 'pushed'")
+                        ).fetchall(),
+                    )
+                    print(
+                        "DEBUG-03487",
+                        _sch,
+                        "watchers",
+                        _c.execute(_sa.text(f'SELECT * FROM "{_sch}".source_watchers')).fetchall(),
+                    )
+            _e.dispose()
         assert sub.status == 200, sub.status
 
     # The west row first, and only once the admin has been delivered it the east row: were the
