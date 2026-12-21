@@ -2284,3 +2284,19 @@ async def test_a_refused_row_of_a_domain_not_selected_is_not_counted(refused_row
         ["billing"],
     )
     assert out == {"refusals": [], "hidden_count": 0}
+
+
+async def test_a_refused_row_of_a_derived_cross_reference_table_is_not_read(
+    refused_rows, monkeypatch
+):
+    """REQ-1387 (amended 2026-12-15): Context Health reads no table of a derived source."""
+    async with appmod.state.model_db.acquire() as conn:
+        await conn.execute_core(
+            registered_tables.update()
+            .where(registered_tables.c.id == refused_rows.ids["party_xref"])
+            .values(source_id=DERIVED_SOURCE_ID)
+        )
+    serve_as(monkeypatch, refused_rows.ids)
+    out = await entities_router.crosswalk_refusals(_request("entity_steward"))  # type: ignore[arg-type]
+    assert out == {"refusals": [], "hidden_count": 0}
+    assert refused_rows.asked == []

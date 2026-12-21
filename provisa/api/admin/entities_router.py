@@ -570,9 +570,11 @@ async def crosswalk_refusals(
     no mapping names, a key text that does not decode, a decoded key holding no row -- each with
     its table, system, source table, key text and golden id, in the domains the caller reaches and
     from cross-reference tables it reads as they are; the others are counted. Only those of the
-    navbar's selected ``domains`` (REQ-2259)."""
+    navbar's selected ``domains`` (REQ-2259). REQ-1387 (amended 2026-12-15): none of a
+    cross-reference table of a system domain or a derived or internal source."""
     from provisa.api import _entity_tables
     from provisa.api._entity_admission import kept_reads
+    from provisa.core.health_scope import health_table_ids
     from provisa.entities.crosswalk_store import read_columns
 
     _require_steward(request)
@@ -580,8 +582,12 @@ async def crosswalk_refusals(
     pool = await _pool()
     async with pool.acquire() as conn:
         c = cast("Connection", conn)
+        in_health = await health_table_ids(c)
         held = {
-            e["name"]: await read_columns(c, e["crosswalks"]) for e in await store.list_entities(c)
+            e["name"]: [
+                t for t in await read_columns(c, e["crosswalks"]) if t.table_id in in_health
+            ]
+            for e in await store.list_entities(c)
         }
         reads = await kept_reads(c, request.state.role)
     rows: list[dict] = []
