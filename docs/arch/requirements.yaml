@@ -9172,7 +9172,7 @@
   feature: graphql-schema
   priority: MAY
   type: behavioral
-  description: 'Apollo Federation v2 subgraph support: when enabled, Provisa generates a Federation v2 compliant schema with @key directives on entity types (derived from primary keys), _service and _entities root fields, and batch entity resolution. Provisa can be composed into an Apollo Gateway/Router supergraph. Entity resolution respects RLS, masking, and role-based visibility. Disabled by default. (Amended 2026-10-21, DECLARED ROLE:) A subgraph is an endpoint with a declared role: a supergraph cannot pass its caller''s identity, so a steward declares, per organization, the role the subgraph serves as (federation.role, beside federation.enabled and federation.subgraph_name, in config.yaml and on the admin settings page). The router authenticates as an ordinary client acting as that role; _service, _entities and every field the router fetches run through the governed pipeline as the declared role, so its row rules, masks and visibility hold in _entities as in any other read. @key on each entity type names its designated primary-key columns.'
+  description: 'Apollo Federation v2 subgraph support: when enabled, Provisa generates a Federation v2 compliant schema with @key directives on entity types (derived from primary keys), _service and _entities root fields, and batch entity resolution. Provisa can be composed into an Apollo Gateway/Router supergraph. Entity resolution respects RLS, masking, and role-based visibility. Disabled by default. (Amended 2026-10-21, DECLARED ROLE:) A subgraph is an endpoint with a declared role: a supergraph cannot pass its caller''s identity, so a steward declares, per organization, the role the subgraph serves as (federation.role, beside federation.enabled and federation.subgraph_name, in config.yaml and on the admin settings page). The router authenticates as an ordinary client acting as that role; _service, _entities and every field the router fetches run through the governed pipeline as the declared role, so its row rules, masks and visibility hold in _entities as in any other read. @key on each entity type names its designated primary-key columns. (Amended 2026-12-21, maintainer: "Apply per-user rights") PER-USER RIGHTS THROUGH THE ROUTER: [superseded: a supergraph cannot pass its caller''''s identity; every router request is governed as the declared federation role]. The Apollo Router forwards the caller''''s own token (Authorization header propagation), and Provisa authenticates each subgraph request, _entities included, as that user: that user''''s row rules, masks and visibility apply, and fields the user''''s role cannot see resolve to null. The declared role''''s only job is the SDL the subgraph publishes through _service, so the router plans against one stable schema; it is never the identity a request runs under. The setting federation.role is renamed federation.sdl_role in config.yaml, org settings and the admin settings page (V1, no migration). What a user receives through the router is what both allow: a field outside sdl_role''''s schema cannot be asked for through the router, and a field inside it is returned only if the user''''s own rights allow it. Test: two users in different roles through a real Apollo Router get different rows and masks.'
   use_case: Apollo Federation v2 subgraph support lets Provisa participate in a federated supergraph alongside
     other APIs.
   code:
@@ -56106,7 +56106,7 @@
     is this being reviewed" needs. GitHub and GitLab are spoken; any other host, and a bare-path mirror,
     is told plainly that Provisa cannot open the request there rather than having one guessed at (REQ-1537).
     Re-asking for a review of a branch already under review returns the OPEN request for the same pair
-    instead of an error, because the person asking has lost the link, not created a second review.'
+    instead of an error, because the person asking has lost the link, not created a second review. (Amended 2026-12-21, maintainer: "lets just add a git id for any user, and only those users can be an approver"; builds on REQ-609) REVIEWERS ARE THE TOUCHED DOMAINS'' STEWARDS: a user record carries an optional git host id. Only users with a git id are eligible approvers. When a review is requested from the Provisa UI, Provisa requests as reviewers on the host pull or merge request the stewards (with git ids) of every domain the merge diff touches, including objects that span domains, such as a relationship between two of them. Not part of this amendment: making those reviews required on the host, a server-side domain-rights check at deploy or merge, and per-domain multi-approval of Provisa''''s own merge requests (REQ-1504).'
   use_case: A feature environment whose target branch is protected on GitHub asks for review from Provisa
     and gets back the pull request URL.
   scenario: 'Given an org whose remote is a GitHub repository and an environment branched from staging
@@ -100216,7 +100216,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     JSON operations are portable, governed by one rule table across engines. A typed extraction short of the
     needed depth is refused at compile. A JSON value is cast into the native type in predicates and writes. A
     read is refused when the source column''s type has drifted. The plan notes JSON operations that no index
-    serves.'
+    serves. (Amended 2026-12-21, maintainer) EVERY COLUMN: the detached type-drift check covers every column, not only nested ones. After each build and on a schedule it re-lists each source''''s columns, compares them with the recorded types, and refuses by name a drifted column and the views and metrics that depend on it. It stays detached: no build or startup waits on a source, and nothing validates against live sources at startup.'
   scenario: 'Given a JSON column on DuckDB and on Trino, when the same JSON path predicate runs on each, then
     both return the same rows by the one rule table, and a read after the source column changed type is refused
     by name.'
@@ -101988,3 +101988,25 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   value: 'Large organizations keep a catalog per division: one model, each part declared by its own owner, syncs each division''s part with that division''s catalog.'
   description: 'Maintainer 2026-12-21 (relates to REQ-1387, REQ-1591, REQ-2122, REQ-2165). PER-DOMAIN GLOSSARY AND ONTOLOGY CATALOG SYNC. A catalog connection has allowed domains, modelled on a source''s allowed domains: one catalog connection serves many domains, an organization may have several catalog connections, and allowed domains expand down the domain tree. OUTBOUND ROUTING: each domain''s terms and ontology are published only to the catalog connections allowed for that domain; a catalog receives the terms of its allowed domains and no others. Each exported term already carries its domains (REQ-1591); what changes is routing, since today the whole term graph goes as one container per organization to every catalog. A term in several domains goes to every catalog allowed for any of them. INBOUND: a domain reads the glossary of a catalog connection allowed for it, its own part only, and that domain''s steward accepts or rejects each term; an accepted term is that domain''s term, a rejected one is not offered again until it changes in the catalog. One catalog connection per domain is the simplest case of this design, not a separate one. Entities are not part of this sync: a domain already adopts an entity as its own view (REQ-2281).'
   scenario: 'Given domains retail and banksecrecy, catalog A allowed for retail and catalog B allowed for banksecrecy; When the glossary is published; Then A holds the retail terms and no banksecrecy term, and B holds the banksecrecy terms and no retail term; And given catalog A also allowed for banksecrecy, when published again, then A holds both domains'' terms, each kept to its domain; And when banksecrecy reads catalog B''s glossary, then each term is offered to the banksecrecy steward, an accepted term becomes a banksecrecy term, and no term reaches retail.'
+- id: REQ-2438
+  status: proposed
+  target: "2027-Q1"
+  group: 3. Source Registration & Data Modeling
+  category: Semantic Metrics
+  feature: metrics-and-aggregates-metric-objects
+  priority: MUST
+  type: behavioral
+  value: 'A table change that breaks a metric fails the build that makes it, not the first query that uses the metric.'
+  description: 'Maintainer 2026-12-21 (relates to REQ-1317, REQ-1318). METRICS COMPILE AT EVERY MODEL BUILD: every metric is compiled against the model in the same build step that compiles every view (at startup and at every reload), and a metric that no longer compiles fails the build the same way a broken view does. Metrics keep compiling on edit and at query-time expansion as today.'
+  scenario: 'Given a metric over orders.amount; When a model change drops orders.amount and the model is rebuilt; Then the build fails naming the metric, and the model in force is unchanged.'
+- id: REQ-2439
+  status: proposed
+  target: "2027-Q1"
+  group: 4. Source Connectors
+  category: Source Connectors
+  feature: connector-catalog-streams-logs-and-public-data
+  priority: MUST
+  type: behavioral
+  value: 'Provisa can sit over subgraphs and services that enforce their own per-user rights.'
+  description: 'Maintainer 2026-12-21 (the supergraph side of REQ-259''s per-user rights; relates to REQ-2100). PASSTHROUGH AUTH: a remote GraphQL or API source can set passthrough_auth. When it is on, Provisa sends the caller''s own Authorization token to that source unchanged, instead of the source''s stored credentials. A passthrough source is read live only: its answers are never cached, landed, replicated or row-materialized, because they depend on who asks. Keyed batching (_entities and the other by-keys fetches) groups keys only within one caller''s request, never across callers. Provisa''s own governance still applies on top; the source enforces its own per-user rules underneath. OAuth token exchange (RFC 8693) is out of scope.'
+  scenario: 'Given a remote GraphQL source with passthrough_auth on, and users A and B with different tokens; When each queries it through Provisa; Then each request carries that user''s own token, each user gets the rows the source allows that user, no answer is cached or shared, and Provisa''s row rules and masks still apply.'
