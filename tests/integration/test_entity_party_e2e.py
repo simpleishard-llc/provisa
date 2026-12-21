@@ -29,7 +29,10 @@ When the hub and edges are built:
   2026-12-03), and resolves its end through the customer row its key locates;
 * Google ``SUBSIDIARY_OF`` Alphabet is walked starting from the GLEIF side: from Google's LEI,
   through its link to its hub row, along the CRM domain's edge to Alphabet's hub row, and through
-  its link to Alphabet's LEI, at the product of the scores.
+  its link to Alphabet's LEI, at the product of the scores;
+* the hub reaches its sources (amended 2026-12-20): from each hub row a field per source table
+  follows the same links back to its rows, on GraphQL, Cypher, SPARQL, REST and JSON:API, and a
+  reader of the CRM alone is served the customers and not GLEIF's records.
 
 Lands on the TEST instance only: one real server over a database the harness creates."""
 
@@ -40,6 +43,7 @@ from __future__ import annotations
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import bcrypt
@@ -54,7 +58,8 @@ pytestmark = [pytest.mark.integration]
 _PG_HOST = os.environ.get("PG_HOST", "localhost")
 _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
 _PASSWORD = "correct horse"
-_ROLES = ["org_admin"]
+#: crm_reader reads the CRM and the Entities domain, not the GLEIF reference domain.
+_ROLES = ["org_admin", "crm_reader"]
 _ALPHABET_LEI = "5493006MHB84DD0ZWV18"
 _GOOGLE_LEI = "7ZW8QJWVPR4P1J1KQY45"
 #: A CRM link reached by an equal normalized name scores m / (m + u) (REQ-2372): each name is held
@@ -83,6 +88,7 @@ def _table(domain: str, table: str, columns: list[tuple[str, str]]) -> dict:
 
 def _model() -> dict:
     hashed = bcrypt.hashpw(_PASSWORD.encode(), bcrypt.gensalt()).decode()
+    reader = bcrypt.hashpw(_PASSWORD.encode(), bcrypt.gensalt()).decode()
     return {
         "naming": {"convention": "snake"},
         "auth": {
@@ -91,9 +97,20 @@ def _model() -> dict:
             "jwt_secret": "entity-party-scenario-test-signing-key",
             "default_role": "org_admin",
             "simple": {
-                "users": [{"username": "steward", "password_hash": hashed, "roles": ["org_admin"]}]
+                "users": [
+                    {"username": "steward", "password_hash": hashed, "roles": ["org_admin"]},
+                    {"username": "carla", "password_hash": reader, "roles": ["crm_reader"]},
+                ]
             },
         },
+        "roles": [
+            {
+                "description": "Reads the CRM and the Entities domain, not GLEIF's records.",
+                "id": "crm_reader",
+                "capabilities": ["query_development", "full_results", "glossary_read"],
+                "domain_access": ["crm", "entities"],
+            }
+        ],
         "domains": [
             {"id": "crm", "description": "Customers"},
             {"id": "ref", "description": "GLEIF reference data"},
@@ -159,10 +176,10 @@ def server():
         boot.cleanup()
 
 
-def _login(boot) -> str:
+def _login(boot, user: str = "steward") -> str:
     req = urllib.request.Request(
         f"http://127.0.0.1:{boot.ports['http']}/auth/login",
-        data=json.dumps({"username": "steward", "password": _PASSWORD}).encode(),
+        data=json.dumps({"username": user, "password": _PASSWORD}).encode(),
         headers={"Content-Type": "application/json"},
         method="POST",
     )
@@ -380,3 +397,187 @@ def test_a_domain_adopts_the_partys_records_as_golden_records(party):
             "/admin/entities/party/golden",
             {"domain_id": "crm", "table_name": "golden_party", "refresh_interval": 900},
         )
+
+
+# -- THE HUB REACHES ITS SOURCES (REQ-2281, amended 2026-12-20) ----------------------------------
+
+_READERS = {"steward": "org_admin", "carla": "crm_reader"}
+
+
+def _read(
+    boot, user: str, method: str, path: str, data: bytes | None = None, content_type: str = ""
+) -> dict:
+    """``user``'s answer to a data request, under the user's role."""
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{boot.ports['http']}{path}",
+        data=data,
+        headers={
+            "Content-Type": content_type or "application/json",
+            "Accept": "application/sparql-results+json, application/json",
+            "Authorization": f"Bearer {_login(boot, user)}",
+            "X-Provisa-Role": _READERS[user],
+        },
+        method=method,
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as exc:
+        raise AssertionError(f"{method} {path}: {exc.code} {exc.read().decode()}") from exc
+
+
+def _graphql(boot, user: str, query: str) -> dict:
+    out = _read(boot, user, "POST", "/data/graphql", json.dumps({"query": query}).encode())
+    assert not out.get("errors"), out
+    return out["data"]
+
+
+def _of(kind: dict) -> str:
+    while kind.get("ofType"):
+        kind = kind["ofType"]
+    return kind["name"]
+
+
+def _hub_fields(boot, user: str) -> tuple[str, dict[str, str]]:
+    """The hub's root field and its list fields to the source tables, by the source table each
+    reaches (told by its columns: customers' ``sub``, gleif's ``legal_name``), as ``user`` is
+    served them."""
+    shape = "{ name type { kind name ofType { kind name ofType { kind name ofType { name } } } } }"
+    root = _graphql(boot, user, "{ __schema { queryType { fields " + shape + " } } }")
+    [hub] = [
+        f for f in root["__schema"]["queryType"]["fields"] if f["name"].split("__")[-1] == "party"
+    ]
+    fields = _graphql(boot, user, f'{{ __type(name: "{_of(hub["type"])}") {{ fields {shape} }} }}')
+    reached: dict[str, str] = {}
+    for f in fields["__type"]["fields"]:
+        kind = f["type"] if f["type"]["kind"] != "NON_NULL" else f["type"]["ofType"]
+        if kind["kind"] != "LIST":
+            continue
+        target = _graphql(
+            boot, user, f'{{ __type(name: "{_of(f["type"])}") {{ fields {{ name }} }} }}'
+        )
+        columns = {c["name"] for c in target["__type"]["fields"]}
+        for table, column in (("customers", "sub"), ("gleif", "legal_name")):
+            if column in columns:
+                reached[table] = f["name"]
+    return hub["name"], reached
+
+
+def _reverse_fields(boot, user: str) -> tuple[str, str, str]:
+    """The hub's root field and its fields to customers and to gleif."""
+    hub, reached = _hub_fields(boot, user)
+    return hub, reached["customers"], reached["gleif"]
+
+
+def test_graphql_reaches_each_sources_rows_from_the_hub(party):
+    hub, customers, gleif = _reverse_fields(party, "steward")
+    rows = _graphql(
+        party, "steward", f"{{ {hub} {{ display_name {customers} {{ name }} {gleif} {{ lei }} }} }}"
+    )[hub]
+    by_name = {r["display_name"]: r for r in rows}
+    assert {n: [c["name"] for c in r[customers]] for n, r in by_name.items()} == {
+        "ALPHABET INC": ["Alphabet Inc."],
+        "GOOGLE LLC": ["Google LLC"],
+    }
+    assert {n: [g["lei"] for g in r[gleif]] for n, r in by_name.items()} == {
+        "ALPHABET INC": [_ALPHABET_LEI],
+        "GOOGLE LLC": [_GOOGLE_LEI],
+    }
+
+
+def test_cypher_walks_from_the_hub_to_each_source(party):
+    out = _read(
+        party,
+        "steward",
+        "POST",
+        "/data/cypher",
+        json.dumps(
+            {
+                "query": "MATCH (h:Entities:Party)-[:HAS_CUSTOMER]->(c) "
+                "RETURN h.display_name AS hub, c.name AS name ORDER BY hub"
+            }
+        ).encode(),
+    )
+    assert [(r["hub"], r["name"]) for r in out["rows"]] == [
+        ("ALPHABET INC", "Alphabet Inc."),
+        ("GOOGLE LLC", "Google LLC"),
+    ]
+    out = _read(
+        party,
+        "steward",
+        "POST",
+        "/data/cypher",
+        json.dumps(
+            {
+                "query": "MATCH (h:Entities:Party)-[:HAS_GLEIF]->(g) "
+                "RETURN h.display_name AS hub, g.lei AS lei ORDER BY hub"
+            }
+        ).encode(),
+    )
+    assert [(r["hub"], r["lei"]) for r in out["rows"]] == [
+        ("ALPHABET INC", _ALPHABET_LEI),
+        ("GOOGLE LLC", _GOOGLE_LEI),
+    ]
+
+
+def _sparql_edges(boot, user: str) -> dict[str, str]:
+    vocabulary = _read(boot, user, "GET", "/data/sparql/vocabulary")
+    return {e["type"]: e["iri"] for e in vocabulary["edges"]}
+
+
+def test_sparql_follows_the_hubs_edge_to_each_source(party):
+    edges = _sparql_edges(party, "steward")
+    for edge in ("HAS_CUSTOMER", "HAS_GLEIF"):
+        query = f"SELECT ?h ?s WHERE {{ ?h <{edges[edge]}> ?s }}"
+        out = _read(
+            party,
+            "steward",
+            "POST",
+            "/data/sparql",
+            urllib.parse.urlencode({"query": query}).encode(),
+            "application/x-www-form-urlencoded",
+        )
+        # One source row for each of the two hub rows.
+        bindings = out["results"]["bindings"]
+        assert len(bindings) == 2, (edge, bindings)
+        assert len({b["h"]["value"] for b in bindings}) == 2, (edge, bindings)
+
+
+def test_rest_and_jsonapi_read_each_sources_rows_from_the_hub(party):
+    _, customers, gleif = _reverse_fields(party, "steward")
+    rest = _read(
+        party,
+        "steward",
+        "GET",
+        f"/data/rest/entities/party?fields=display_name,{customers}.name,{gleif}.lei",
+    )["data"]
+    assert {
+        r["display_name"]: ([c["name"] for c in r[customers]], [g["lei"] for g in r[gleif]])
+        for r in rest
+    } == {
+        "ALPHABET INC": (["Alphabet Inc."], [_ALPHABET_LEI]),
+        "GOOGLE LLC": (["Google LLC"], [_GOOGLE_LEI]),
+    }
+    document = _read(
+        party, "steward", "GET", f"/data/jsonapi/entities/party?include={customers},{gleif}"
+    )
+    assert len(document["data"]) == 2
+    for row in document["data"]:
+        assert len(row["relationships"][customers]["data"]) == 1, row
+        assert len(row["relationships"][gleif]["data"]) == 1, row
+    assert len(document["included"]) == 4, document["included"]
+
+
+def test_a_reader_of_the_crm_alone_reaches_the_customers_and_not_gleif(party):
+    # REQ-2426: a source the reader cannot read is left out, and the query from the hub runs.
+    hub, reached = _hub_fields(party, "carla")
+    assert set(reached) == {"customers"}, reached
+    customers = reached["customers"]
+    rows = _graphql(party, "carla", f"{{ {hub} {{ display_name {customers} {{ name }} }} }}")[hub]
+    assert {r["display_name"]: [c["name"] for c in r[customers]] for r in rows} == {
+        "ALPHABET INC": ["Alphabet Inc."],
+        "GOOGLE LLC": ["Google LLC"],
+    }
+    edges = _sparql_edges(party, "carla")
+    assert "HAS_CUSTOMER" in edges
+    assert "HAS_GLEIF" not in edges
