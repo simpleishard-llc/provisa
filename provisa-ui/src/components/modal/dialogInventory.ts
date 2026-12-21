@@ -134,6 +134,11 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
       files: ["components/telemetry/traceDetails.ts", "components/telemetry/TraceDetailsHost.tsx"],
     },
   },
+  "components/MyPinsModal.tsx::pins.title": {
+    kind: "detail",
+    what: "the viewer's own pins, by kind, each opened, renamed or removed (REQ-2425)",
+    link: { param: "pins", routes: "every page", files: ["components/NavBar.tsx"] },
+  },
   "components/UserProfileModal.tsx::userProfileModal.title": {
     kind: "detail",
     what: "the viewer's own profile: name, tokens, account",
@@ -252,6 +257,10 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
   "components/erd/ErdLayoutMenu.tsx::erdLayouts.saveAsTitle": {
     kind: "prompt",
     what: "the name to save an ERD layout under",
+  },
+  "components/MyPinsModal.tsx::pins.renameTitle": {
+    kind: "prompt",
+    what: "the new label of one of the viewer's pins",
   },
   "components/spark/SparkClusterFields.tsx::sparkCluster.pasteTitle": {
     kind: "prompt",
