@@ -89,7 +89,11 @@ def test_a_sandbox_is_given_its_templates_replicas_when_its_demo_reads_any(monke
     async def _copy(template_org: str, org_id: str) -> None:
         copied.append((template_org, org_id))
 
+    async def _no_entity_builds(template_org: str, org_id: str) -> list[dict]:
+        return []
+
     monkeypatch.setattr(demo_replicas, "copy_to_sandbox", _copy)
+    monkeypatch.setattr(demo_replicas, "carry_entity_view_builds", _no_entity_builds)
     config = _groupexposure_config(monkeypatch)
     asyncio.run(
         demo_sandbox.carry_landed_data("sbxtplgroupexposure", "sbx0", config, "groupexposure")

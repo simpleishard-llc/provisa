@@ -868,16 +868,21 @@ async def refuse_excluded_table(conn: "Connection", table_id: int) -> None:
 
 
 async def library_table(conn: "Connection", table_id: int) -> bool:
-    """Is ``table_id`` a domain's library documents or sections table
-    (:func:`provisa.reference_library.domain_tables.owned_kind`)? REQ-2282 (amended 2026-12-16):
-    those tables are Provisa's own and are system tables for term generation, so the system
-    derives no Class term for them and no column term for their columns."""
+    """Is ``table_id`` one of Provisa's own system tables for term generation? A domain's library
+    documents or sections table (:func:`provisa.reference_library.domain_tables.owned_kind`,
+    REQ-2282 amended 2026-12-16), or an entity view: a hub, values, link or edge table
+    (:func:`provisa.entities.served.view_of`, REQ-2281: registered as materialized views, they are
+    the entity build's output, and a hub's refs are no evidence for its entity). The system derives
+    no Class term for them and no column term for their columns."""
+    from provisa.entities.served import view_of
+
     row = (
         await conn.execute_core(
             select(
                 registered_tables.c.source_id,
                 registered_tables.c.schema_name,
                 registered_tables.c.table_name,
+                registered_tables.c.alias,
                 registered_tables.c.domain_id,
                 registered_tables.c.view_sql,
             ).where(registered_tables.c.id == table_id)
@@ -885,7 +890,8 @@ async def library_table(conn: "Connection", table_id: int) -> bool:
     ).fetchone()
     if row is None:
         raise ValueError(f"table {table_id} is not registered")
-    return owned_kind(dict(row._mapping)) is not None
+    mapping = dict(row._mapping)
+    return owned_kind(mapping) is not None or view_of(mapping) is not None
 
 
 async def lineage_terms(conn: "Connection", table_id: int) -> dict[str, int]:
@@ -978,7 +984,8 @@ async def _derive_class(conn: "Connection", table_id: int, concept: str, domain:
     _closure) are the ontology itself, not instances of a Class, and a Class derived from one
     names the field its definition table takes (_closure's draft "closure", refused in every org)."""
     # REQ-2141 (amended 2026-12-08): nor for any table the ontology leaves out, nor (REQ-2282,
-    # amended 2026-12-16) for a domain's library documents or sections table.
+    # amended 2026-12-16) for a domain's library documents or sections table, nor (REQ-2281) for
+    # an entity view.
     if await excluded_from_ontology(conn, table_id) or await library_table(conn, table_id):
         return None
     held = await _derivation_target(conn, concept, domain)

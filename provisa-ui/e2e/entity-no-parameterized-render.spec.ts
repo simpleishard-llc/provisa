@@ -107,7 +107,8 @@ for (const width of [1280, 1900]) {
     });
     await page.route(
       (url) => url.pathname === "/admin/entities",
-      (route) => route.fulfill({ json: { can_create: true, entities: [PARTY] } }),
+      (route) =>
+        route.fulfill({ json: { can_create: true, entities: [{ ...PARTY, domains: [] }] } }),
     );
     await page.route(
       (url) => url.pathname === "/admin/entities/party",
