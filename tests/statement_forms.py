@@ -173,6 +173,40 @@ ASKED_MOMENTS = (
 )
 
 
+#: The days at and beyond the edges of ClickHouse's ``Date`` (1970-01-01..2149-06-06) and
+#: ``Date32`` and ``DateTime64`` (1900-01-01..2299-12-31), which saturate a value outside them
+#: (REQ-1877, amended 2026-12-21).
+EDGE_DAYS = (
+    "0001-01-01",
+    "1899-12-31",
+    "1900-01-01",
+    "1960-01-01",
+    "1969-12-31",
+    "1970-01-01",
+    "2149-06-06",
+    "2149-06-07",
+    "2200-01-01",
+    "2299-12-31",
+    "2300-01-01",
+    "9999-12-31",
+)
+#: A row of ``sales.orders`` on each edge day, ``placed`` that day, ``stamp`` its first and last
+#: microsecond (ids from 10).
+EDGE_ROWS = ", ".join(
+    f"({10 + 2 * n}, 'e', 'e', 1, '{day}', 1, '{day} 00:00:00', '2024-01-01 05:00:00+00', '{_U1}'),"
+    f" ({11 + 2 * n}, 'e', 'e', 1, '{day}', 1, '{day} 23:59:59.999999',"
+    f" '2024-01-01 05:00:00+00', '{_U1}')"
+    for n, day in enumerate(EDGE_DAYS)
+)
+#: The values of :data:`MOMENT_FORMS` asked on each edge, after :data:`ASKED_MOMENTS`: the day,
+#: its first and last microsecond.
+EDGE_MOMENTS = tuple(
+    (day, stamp, "2024-01-01 10:00:00+05", _U1)
+    for day in EDGE_DAYS
+    for stamp in (f"{day} 00:00:00", f"{day} 23:59:59.999999")
+)
+
+
 async def on_its_own_text(p, ask, sql):
     """``sql`` governed as it is written, by a pipeline that keeps nothing of it by its shape."""
     from unittest.mock import patch

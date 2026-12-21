@@ -30,6 +30,8 @@ from tests.bound_statements import bound
 from tests.statement_forms import (
     ASKED,
     ASKED_MOMENTS,
+    EDGE_MOMENTS,
+    EDGE_ROWS,
     FORMS,
     MOMENT_COLUMNS,
     MOMENT_FORMS,
@@ -136,3 +138,112 @@ async def test_a_kept_moment_answers_as_its_text_does_on_postgres(
             assert await answered(ask(orders, sql)) == own, values
     finally:
         await driver.close()
+
+
+# -- on the ClickHouse engine, reading the PostgreSQL source through its PostgreSQL database engine --
+
+
+@pytest.fixture(scope="module")
+def edges():
+    """A database of the test's own whose ``sales.orders`` holds a row on each edge day of
+    ClickHouse's ``Date``, ``Date32`` and ``DateTime64`` too."""
+    name = f"statement_edges_{uuid.uuid4().hex[:10]}"
+    with psycopg.connect(**_PG, dbname=_ADMIN, autocommit=True) as admin:
+        admin.execute(f'CREATE DATABASE "{name}"')
+        try:
+            with psycopg.connect(**_PG, dbname=name, autocommit=True) as db:
+                db.execute("CREATE SCHEMA sales")
+                db.execute(
+                    "CREATE TABLE sales.orders (id int, region varchar(20), code char(5),"
+                    f" amount numeric(10,2), placed date, kind int, {MOMENT_COLUMNS})"
+                )
+                db.execute(f"INSERT INTO sales.orders VALUES {TABLE_ROWS}, {EDGE_ROWS}")
+            yield name
+        finally:
+            admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
+
+
+_CLICKHOUSE_ZONE = "Asia/Kolkata"
+
+
+@pytest.fixture(scope="module")
+def clickhouse(edges):
+    """The ClickHouse engine (chdb) with the edge database's ``sales`` schema mounted as its
+    database ``sales``, as the engine mounts a PostgreSQL source (``ClickHousePostgresConnector``)."""
+    from provisa.federation.clickhouse_connectors import database_ddl, engine_call
+    from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
+
+    runtime = ClickHouseFederationRuntime.embedded()
+    mount = engine_call(
+        "PostgreSQL",
+        f"{_PG['host']}:{_PG['port']}",
+        edges,
+        _PG["user"],
+        _PG["password"],
+        "sales",
+    )
+    runtime.run_sync(_on_clickhouse(database_ddl("sales", mount), []))
+    yield runtime
+    runtime.close()
+
+
+def _on_clickhouse(sql: str, values: list):
+    """``sql`` (PostgreSQL, its values ``$1`` ...) as the ClickHouse engine sends it, in the
+    session zone ``_CLICKHOUSE_ZONE``; DDL as written."""
+    import sqlglot
+
+    from provisa.federation.clickhouse_runtime import _with_setting
+    from provisa.federation.engine import build_clickhouse_engine
+
+    if sql.startswith("CREATE"):
+        tree = sqlglot.parse_one(sql, read="clickhouse")
+    else:
+        tree = sqlglot.parse_one(sql, read="postgres")
+        tree = _with_setting(tree, "session_timezone", _CLICKHOUSE_ZONE)
+    return build_clickhouse_engine().backend.bound_physical(tree, values)
+
+
+def test_the_clickhouse_engine_reads_a_postgresql_moment_as_its_own_type(clickhouse):
+    """What the comparisons below are made on: PostgreSQL's date and timestamp as ClickHouse
+    mounts them."""
+    import sqlglot
+
+    from provisa.federation.engine import build_clickhouse_engine
+
+    describe = sqlglot.parse_one(
+        "SELECT name, type FROM system.columns WHERE database = 'sales' AND table = 'orders'"
+        " AND name IN ('placed', 'stamp') ORDER BY name",
+        read="clickhouse",
+    )
+    ran = clickhouse.run_sync(build_clickhouse_engine().backend.bound_physical(describe, []))
+    assert sorted(ran.rows) == [
+        ("placed", "Nullable(Date32)"),
+        ("stamp", "Nullable(DateTime64(6))"),
+    ]
+
+
+@pytest.mark.parametrize("ask", [_sql, _built])
+@pytest.mark.parametrize("form", sorted(MOMENT_FORMS))
+async def test_a_kept_moment_answers_as_its_text_does_on_the_clickhouse_engine(
+    orders,  # noqa: F811
+    clickhouse,
+    ask,
+    form,
+):
+    """A PostgreSQL source read by the ClickHouse engine: a date or a timestamp bound by the
+    engine's binder (``Date32``, ``DateTime64(6)`` in the session zone) gives the rows, or the
+    refusal, of each value's own text, on and beyond each edge of ClickHouse's date types
+    (REQ-1877, amended 2026-12-21)."""
+
+    async def answered(plan):
+        try:
+            made = await plan
+            ran = clickhouse.run_sync(_on_clickhouse(made.sql, list(made.exec_params or [])))
+            return sorted(map(str, ran.rows))
+        except Exception as refused:  # noqa: BLE001 -- compared: a refusal is the text's own too
+            return type(refused).__name__
+
+    for values in (*ASKED_MOMENTS, *EDGE_MOMENTS):
+        sql = MOMENT_FORMS[form].format(*values)
+        own = await answered(on_its_own_text(orders, ask, sql))
+        assert await answered(ask(orders, sql)) == own, values
