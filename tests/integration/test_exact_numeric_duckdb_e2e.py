@@ -42,6 +42,8 @@ from provisa.transpiler.transpile import written  # noqa: E402
 from tests.integration.test_duckdb_postgres_sorted_pages_e2e import _libpq  # noqa: E402
 
 _VALUE = Decimal("12345678901234567890.123456")
+# The widest value numeric(20,5) holds: a double has no room for its 20 digits.
+_DECLARED = Decimal("123456789012345.12345")
 
 
 @pytest.fixture(scope="session")
@@ -67,6 +69,9 @@ def pg():
         cur.execute("DROP TABLE IF EXISTS ledger.ratios")
         cur.execute("CREATE TABLE ledger.ratios(id int PRIMARY KEY, ratio numeric)")
         cur.execute("INSERT INTO ledger.ratios VALUES (1, 0.25), (2, 0.5), (3, NULL)")
+        cur.execute("DROP TABLE IF EXISTS ledger.declared")
+        cur.execute("CREATE TABLE ledger.declared(id int PRIMARY KEY, amount numeric)")
+        cur.execute("INSERT INTO ledger.declared VALUES (1, %s), (2, 0.5)", (_DECLARED,))
     yield SimpleNamespace(uri=uri, conn=conn)
     conn.close()
 
@@ -244,3 +249,89 @@ async def test_a_value_with_more_decimals_than_were_measured_is_never_rounded(pg
     with pg.conn.cursor() as cur:
         cur.execute("UPDATE ledger.ratios SET ratio = 0.1400 WHERE id = 4")
     assert await answer(*shown) == [(Decimal("0.14"),)]
+
+
+async def test_a_size_declared_over_an_unsized_numeric_is_read_exactly(pg, tmp_path):
+    """REQ-826, REQ-1961: a person who gives an unsized numeric a size of their own (numeric(20,5),
+    not the measured numeric(38,5)) still has it read exactly on DuckDB, cast at its source, and a
+    value the size does not hold -- too many decimals, or too many digits before the point -- is
+    refused naming the column, the table and what to do, never rounded and never refused by
+    PostgreSQL's own error."""
+    from provisa.api.admin.introspect import native_column_typings
+    from provisa.core.models import Column
+    from provisa.core.repositories.table import _nested_attributes
+    from provisa.federation.exact_numeric import wide_numeric_tables
+
+    typings = dict(
+        await native_column_typings("pgsrc", "postgresql", "ledger", "declared", _Pool(pg.conn))
+        or []
+    )
+    measured = typings["amount"]
+    assert (measured.data_type, measured.native_type) == ("numeric(38,5)", "numeric")
+    # The person's size, saved over the stored registration as the model store saves it.
+    stored = (
+        measured.data_type,
+        measured.array_depth,
+        measured.element_type,
+        measured.native_type,
+        measured.native_platform,
+    )
+    declared = _nested_attributes(
+        Column(name="amount", data_type="numeric(20,5)", visible_to=[]), "numeric(20,5)", stored
+    )
+    rt, (catalog, schema, table) = _attached(pg, "declared", tmp_path)
+    registered = {
+        "source_id": "pgsrc",
+        "schema_name": schema,
+        "table_name": table,
+        "columns": [
+            {"column_name": "id", "data_type": "integer", "native_type": None},
+            {
+                "column_name": "amount",
+                "data_type": "numeric(20,5)",
+                "native_type": declared["native_type"],
+            },
+        ],
+    }
+    wide = wide_numeric_tables(
+        SimpleNamespace(
+            schema_build_cache={"tables": [registered]},
+            source_types={"pgsrc": "postgresql"},
+            catalog_for=lambda _source_id: catalog,
+        )
+    )
+
+    async def answer(selected: str, where: str = "TRUE"):
+        """The rows DuckDB answers, or the (SQLSTATE, message) it refuses with."""
+        sql = f'SELECT {selected} FROM "{catalog}"."{schema}"."{table}" AS "r" WHERE {where}'
+        tree = exact_numeric_reads(sqlglot.parse_one(sql, read="duckdb"), wide, rt.remote_table)
+        try:
+            return (await rt.run(duck(written(tree, "duckdb")))).rows
+        except duckdb.Error as error:
+            refused = from_engine(error)
+            if refused is None:
+                raise
+            return refused.sqlstate, str(refused)
+
+    assert await answer('"r"."amount"', '"r"."id" = 1') == [(_DECLARED,)]
+    assert await answer('sum("r"."amount")') == [(_DECLARED + Decimal("0.5"),)]
+
+    refusal = (
+        "22003",
+        f"column 'amount' of pgsrc.{schema}.{table} holds a value its registered type "
+        "numeric(20,5) does not hold: register the column as numeric(p,s), s the most decimals "
+        "and p - s the most digits before the point a value of it can have",
+    )
+    with pg.conn.cursor() as cur:
+        cur.execute("INSERT INTO ledger.declared VALUES (3, 0.123456)")
+    assert await answer('"r"."amount"', '"r"."id" = 3') == refusal
+    assert await answer('sum("r"."amount")') == refusal
+    with pg.conn.cursor() as cur:
+        cur.execute("UPDATE ledger.declared SET amount = 1000000000000000 WHERE id = 3")
+    assert await answer('"r"."amount"', '"r"."id" = 3') == refusal
+    # Rows that fit, and a statement that does not read the column, are answered.
+    assert sorted(await answer('"r"."amount"', '"r"."id" <= 2')) == [
+        (Decimal("0.5"),),
+        (_DECLARED,),
+    ]
+    assert await answer("count(*)") == [(3,)]
