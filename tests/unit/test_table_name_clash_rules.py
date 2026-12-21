@@ -209,7 +209,7 @@ def model(request, monkeypatch):
     decision = RouteDecision(route=Route.ENGINE, source_id=None, dialect="duckdb", reason="t")
 
     async def _route(exec_tree, *_args, **_kwargs):
-        return exec_tree, decision, False, {"pg"}, ()
+        return exec_tree, decision, False, {"pg"}, (), {}
 
     monkeypatch.setattr(_pipeline, "_optimize_and_route", _route)
     monkeypatch.setattr("provisa.audit.pipeline.write_audit", AsyncMock(return_value=None))

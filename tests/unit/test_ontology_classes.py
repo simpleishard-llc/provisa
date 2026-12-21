@@ -460,7 +460,7 @@ async def _govern(state, sql: str, role: str) -> str:
     decision = RouteDecision(route=Route.DIRECT, source_id="pg", dialect="postgres", reason="t")
 
     async def _route(exec_sql, governed_sql, gov_ctx, ctx, state, **kwargs):
-        return exec_sql, decision, False, {"pg"}, ()
+        return exec_sql, decision, False, {"pg"}, (), {}
 
     with (
         patch.object(_pipeline, "_optimize_and_route", side_effect=_route),
@@ -663,7 +663,7 @@ def surfaces(built, monkeypatch):
     decision = RouteDecision(route=Route.DIRECT, source_id="pg", dialect="postgres", reason="t")
 
     async def _route(exec_sql, governed_sql, gov_ctx, ctx, state, **kwargs):
-        return exec_sql, decision, False, {"pg"}, ()
+        return exec_sql, decision, False, {"pg"}, (), {}
 
     rows = _DuckRows()
     monkeypatch.setattr(_pipeline, "_optimize_and_route", _route)

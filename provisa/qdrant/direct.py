@@ -58,7 +58,7 @@ from provisa.qdrant.fetch import (
     VECTOR_PATH,
     QdrantConnection,
     document,
-    read_limit,
+    call_limit,
 )
 
 _SIMILARITY = "cosine_similarity"
@@ -555,6 +555,9 @@ class QdrantDriver(DirectDriver):  # REQ-2000
     #: REQ-913: the statement written in PostgreSQL's ``$N``, the values a list; read here as
     #: the Qdrant calls it states.
     bind_style = TREE
+    #: REQ-1882: Qdrant's API has no cancel; each call carries the request's time limit
+    #: (``fetch.call_limit``).
+    no_cancel = "Qdrant source"
 
     def __init__(self) -> None:
         self._source_id: str | None = None
@@ -657,7 +660,7 @@ class QdrantDriver(DirectDriver):  # REQ-2000
                 ids=bind(plan.ids, params),
                 with_payload=True,
                 with_vectors=vectors,
-                timeout=read_limit(),
+                timeout=call_limit(),
             )
             docs = [document(p) for p in points][: plan.limit]
         elif plan.kind == "query":
@@ -672,7 +675,7 @@ class QdrantDriver(DirectDriver):  # REQ-2000
                 limit=plan.limit,
                 with_payload=True,
                 with_vectors=vectors,
-                timeout=read_limit(),
+                timeout=call_limit(),
             )
             docs = [document(p) for p in response.points]
             # Qdrant chose the nearest points through its own index, as a replica's index does.
@@ -705,7 +708,7 @@ class QdrantDriver(DirectDriver):  # REQ-2000
                 offset=offset,
                 with_payload=True,
                 with_vectors=vectors,
-                timeout=read_limit(),
+                timeout=call_limit(),
             )
             docs.extend(document(p) for p in points)
             if offset is None or (plan.limit is not None and len(docs) >= plan.limit):
@@ -772,7 +775,9 @@ class QdrantDriver(DirectDriver):  # REQ-2000
         client = self._client()
         collection = table["table_name"]
         ids = [p[0] for p in points]
-        held = {p.id for p in client.retrieve(collection_name=collection, ids=ids)}
+        held = {
+            p.id for p in client.retrieve(collection_name=collection, ids=ids, timeout=call_limit())
+        }
         if held and not upsert:
             raise WriteRefused(
                 f"{collection!r} already holds point(s) {sorted(held, key=str)}: an INSERT adds new "
@@ -780,29 +785,45 @@ class QdrantDriver(DirectDriver):  # REQ-2000
             )
         new = [p for p in points if p[0] not in held]
         if new:
-            client.upsert(
-                collection_name=collection,
-                points=[
-                    models.PointStruct(
-                        id=pid,
-                        payload=_payload(payload),
-                        vector=_point_vectors(vectors),
-                    )
-                    for pid, payload, vectors in new
-                ],
-                wait=True,
+            applied(
+                client.upsert(
+                    collection_name=collection,
+                    points=[
+                        models.PointStruct(
+                            id=pid,
+                            payload=_payload(payload),
+                            vector=_point_vectors(vectors),
+                        )
+                        for pid, payload, vectors in new
+                    ],
+                    wait=True,
+                    timeout=call_limit(),
+                ),
+                collection,
             )
         for pid, payload, vectors in (p for p in points if p[0] in held):
             # An existing point keeps every field the statement does not set.
             for prefix, part in payload.items():
-                client.set_payload(
-                    collection_name=collection, payload=part, points=[pid], key=prefix, wait=True
+                applied(
+                    client.set_payload(
+                        collection_name=collection,
+                        payload=part,
+                        points=[pid],
+                        key=prefix,
+                        wait=True,
+                        timeout=call_limit(),
+                    ),
+                    collection,
                 )
             if vectors:
-                client.update_vectors(
-                    collection_name=collection,
-                    points=[models.PointVectors(id=pid, vector=_point_vectors(vectors))],
-                    wait=True,
+                applied(
+                    client.update_vectors(
+                        collection_name=collection,
+                        points=[models.PointVectors(id=pid, vector=_point_vectors(vectors))],
+                        wait=True,
+                        timeout=call_limit(),
+                    ),
+                    collection,
                 )
 
     async def _update(self, tree: exp.Update, params: list | None) -> QueryResult:
@@ -837,15 +858,22 @@ class QdrantDriver(DirectDriver):  # REQ-2000
             client = self._client()
             collection = table["table_name"]
             count = client.count(
-                collection_name=collection, count_filter=query_filter, exact=True
+                collection_name=collection,
+                count_filter=query_filter,
+                exact=True,
+                timeout=call_limit(),
             ).count
             for prefix, part in payload.items():
-                client.set_payload(
-                    collection_name=collection,
-                    payload=part,
-                    points=models.FilterSelector(filter=query_filter),
-                    key=prefix,
-                    wait=True,
+                applied(
+                    client.set_payload(
+                        collection_name=collection,
+                        payload=part,
+                        points=models.FilterSelector(filter=query_filter),
+                        key=prefix,
+                        wait=True,
+                        timeout=call_limit(),
+                    ),
+                    collection,
                 )
             if vectors:
                 ids, offset = [], None
@@ -857,14 +885,21 @@ class QdrantDriver(DirectDriver):  # REQ-2000
                         offset=offset,
                         with_payload=False,
                         with_vectors=False,
+                        timeout=call_limit(),
                     )
                     ids.extend(p.id for p in found)
                     if offset is None:
                         break
-                client.update_vectors(
-                    collection_name=collection,
-                    points=[models.PointVectors(id=i, vector=_point_vectors(vectors)) for i in ids],
-                    wait=True,
+                applied(
+                    client.update_vectors(
+                        collection_name=collection,
+                        points=[
+                            models.PointVectors(id=i, vector=_point_vectors(vectors)) for i in ids
+                        ],
+                        wait=True,
+                        timeout=call_limit(),
+                    ),
+                    collection,
                 )
             return count
 
@@ -880,16 +915,41 @@ class QdrantDriver(DirectDriver):  # REQ-2000
             client = self._client()
             collection = table["table_name"]
             count = client.count(
-                collection_name=collection, count_filter=query_filter, exact=True
-            ).count
-            client.delete(
                 collection_name=collection,
-                points_selector=models.FilterSelector(filter=query_filter),
-                wait=True,
+                count_filter=query_filter,
+                exact=True,
+                timeout=call_limit(),
+            ).count
+            applied(
+                client.delete(
+                    collection_name=collection,
+                    points_selector=models.FilterSelector(filter=query_filter),
+                    wait=True,
+                    timeout=call_limit(),
+                ),
+                collection,
             )
             return count
 
         return QueryResult(rows=[], column_names=[], rowcount=await asyncio.to_thread(_run))
+
+
+class WriteNotApplied(TimeoutError):
+    """A write Qdrant accepted and had not applied when its call's time limit passed."""
+
+
+def applied(result: Any, collection: str) -> None:  # noqa: ANN401 -- a qdrant UpdateResult
+    """Raises when Qdrant answered the write to ``collection`` as ``wait_timeout``: it accepted
+    the write and had not applied it within the call's time limit (:func:`call_limit`). Qdrant
+    applies it later, after the request has ended, and its API has no cancel (REQ-1882,
+    ``executor.statement_cancel.NO_CANCEL``)."""
+    from qdrant_client import models
+
+    if result.status == models.UpdateStatus.WAIT_TIMEOUT:
+        raise WriteNotApplied(
+            f"Qdrant did not finish the write to {collection!r} within the request's time "
+            "limit; it accepted the write and applies it after the request ends"
+        )
 
 
 def _payload(parts: dict[str | None, dict]) -> dict:

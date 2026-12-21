@@ -21,6 +21,7 @@ import base64
 import importlib
 import struct
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -71,6 +72,8 @@ def parses(monkeypatch):
 
 def test_the_image_front_end_parses_the_frames_statement_once(beside, parses):
     worker = object.__new__(front.Worker)
+    # The lock its _attach gives it: a residual's interrupt is recorded under it (REQ-1905).
+    worker._lock = threading.Lock()
     rows = pa.table({"id": [1, 2, 3], "region": ["EU", "US", "EU"]}, schema=_ROWS)
     arguments = pa.table({"as_of": ["2026"]})
     worker._frames = lambda _lane, own, credit=False: iter(  # type: ignore[method-assign]
