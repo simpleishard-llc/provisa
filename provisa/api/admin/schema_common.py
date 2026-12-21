@@ -15,7 +15,7 @@ source-management operations (pool/engine registration, view MV sync)
 used by both the Query and Mutation resolvers. No dependency on those classes.
 """
 
-# complexity-gate: allow-ble=1 reason="one genuine boundary, not grandfathering: _register_source_on_engine is best-effort engine provisioning; register_source logs its own warnings and provisioning is non-fatal (the source stays usable direct-routed), matching the established convention at config_loader.py:248."
+# complexity-gate: allow-ble=1 reason="one genuine boundary, not grandfathering: _register_source_on_engine catches whatever the engine raises as it attaches a saved source, and reports it to the person saving and on the source (REQ-1914); the save itself stands, as at config_loader.attach_failures."
 
 import logging
 from typing import TYPE_CHECKING, Optional, cast
@@ -989,8 +989,17 @@ def engine_unreachable(state, source_id: str, source_type: str) -> MutationResul
     )
 
 
-def _register_source_on_engine(state, model, input: SourceInput) -> None:
-    """Provision the source on the bound engine (mirrors config_loader path)."""
+def _register_source_on_engine(
+    state, model, input: SourceInput, made_at: int | None = None
+) -> MutationResult | None:
+    """Provision the source on the bound engine (mirrors config_loader path). ``made_at``: the
+    ``model`` stamp the save was stored at (REQ-1914).
+
+    REQ-1914: an attach that fails is told to the person saving, as the result returned (the save
+    itself stands), and on the source (``SourceType.engine_unattached``); None when it attached.
+    Every worker, this one too, makes the catalog again from the saved rows at its next build
+    while it is not (``model_reload``)."""
+    from provisa.api.model_reload import record_unattached
     from provisa.core.secrets import resolve_secrets
 
     try:
@@ -1005,11 +1014,20 @@ def _register_source_on_engine(state, model, input: SourceInput) -> None:
             # under the bare name put a non-default org's source at a catalog its own queries — which
             # address the org-prefixed name — could not find.
             catalog_name=state.source_catalogs[input.id],
+            made_at=made_at,
         )
-    except Exception as _cat_err:
-        logging.getLogger(__name__).warning(
-            "engine source provisioning for %r failed: %s", input.id, _cat_err
+    except Exception as err:
+        why = str(err) or type(err).__name__
+        logging.getLogger(__name__).exception("the engine did not attach source %r", input.id)
+        record_unattached(state, input.id, why)
+        return MutationResult(
+            success=False,
+            message=f"Source {input.id!r} was saved, but the engine could not attach it: {why}",
+            code="schema.source_unreachable",
+            params={"source": input.id, "type": model.type.value, "missing": why},
         )
+    record_unattached(state, input.id, None)
+    return None
 
 
 def _drop_source_on_engine(state, source_id: str) -> None:

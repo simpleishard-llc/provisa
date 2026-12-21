@@ -2912,6 +2912,17 @@ CREATE TABLE IF NOT EXISTS source_watchers (
     checked_at TIMESTAMPTZ NOT NULL
 );
 
+-- REQ-1914: each engine catalog of this model's sources that the engine can say nothing of (a
+-- Trino catalog's properties cannot be read back): the 'model' stamp the source rows it was made
+-- from are no older than, and the mark of the connection it was made of
+-- (provisa/federation/attach_record.py).
+CREATE TABLE IF NOT EXISTS engine_attaches (
+    catalog   TEXT PRIMARY KEY,
+    source_id TEXT NOT NULL,
+    made_at   BIGINT NOT NULL,
+    mark      TEXT NOT NULL
+);
+
 -- REQ-1395: per-org secrets (e.g. the org's Anthropic API key), encrypted at rest via
 -- provisa.encryption.runtime.encryption_service() — same pattern as api_sources.auth.
 -- Never echoed back in reads; write-only from the admin API.

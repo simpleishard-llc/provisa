@@ -723,15 +723,21 @@ class EngineRuntime:  # REQ-825, REQ-840
     # -- source lifecycle (REQ-825/840): registration/analyze through the abstraction --------
 
     def register_source(
-        self, source: Any, resolved_password: str, catalog_name: str | None = None
+        self,
+        source: Any,
+        resolved_password: str,
+        catalog_name: str | None = None,
+        made_at: int | None = None,
     ) -> None:
         """Provision a registered source ON THE BOUND ENGINE (the engine creates a dynamic catalog;
         native engines attach lazily). The only place source→engine provisioning happens.
 
         ``catalog_name`` (REQ-1266) is the physical catalog name to register under — supplied,
         org-prefixed, for a non-default org so identically-named sources across orgs never collide.
-        ``None`` → the engine derives the bare name from ``source.id`` (default-org behavior)."""
-        self._backend.register_source(self._state, source, resolved_password, catalog_name)
+        ``None`` → the engine derives the bare name from ``source.id`` (default-org behavior).
+        ``made_at`` (REQ-1914): the ``model`` stamp ``source`` was read no earlier than; None where
+        it is not known."""
+        self._backend.register_source(self._state, source, resolved_password, catalog_name, made_at)
 
     def drop_source(self, source_id: str, catalog_name: str | None = None) -> None:
         """Deprovision a source on the bound engine. ``catalog_name`` (REQ-1266): the org-prefixed

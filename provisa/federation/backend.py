@@ -28,7 +28,7 @@ from provisa.core.session_time_zone import carrying_zone
 import asyncio
 import logging
 import re
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from typing import TYPE_CHECKING, Any
 
 from provisa.security import redaction
@@ -853,21 +853,27 @@ class EngineBackend:
     # -- source lifecycle ------------------------------------------------------
 
     def register_source(
-        self, state: Any, source: Any, resolved_password: str, catalog_name: str | None = None
+        self,
+        state: Any,
+        source: Any,
+        resolved_password: str,
+        catalog_name: str | None = None,
+        made_at: int | None = None,
     ) -> None:
         """Native engines attach lazily at query time — nothing to provision here.
 
         ``catalog_name`` (REQ-1266) is the org-prefixed physical catalog name; native engines
         attach by source id at query time and ignore it (the ATTACH-alias namespacing lives in
-        the native runtime), but the seam signature stays uniform across backends."""
+        the native runtime), but the seam signature stays uniform across backends. ``made_at``
+        (REQ-1914): the ``model`` stamp ``source`` was read no earlier than; None where unknown."""
 
     def drop_source(self, state: Any, source_id: str, catalog_name: str | None = None) -> None:
         """No dynamic catalog to drop."""
 
     def release_source(self, state: Any, source_id: str, catalog_name: str) -> None:
         """REQ-1914: remove the engine's attach of a source whose connection has changed. Nothing
-        here: a Trino catalog is every worker's, and the worker that saved the change replaced
-        it."""
+        here: a Trino catalog is every worker's, and is made again from the changed rows by each
+        worker that meets it made from older ones (``register_source``, ``attach_record``)."""
 
     def analyze(
         self, state: Any, source: Any, tables: list, catalog_name: str | None = None
@@ -1815,32 +1821,64 @@ class TrinoBackend(EngineBackend):
             conn.close()
 
     def register_source(
-        self, state: Any, source: Any, resolved_password: str, catalog_name: str | None = None
+        self,
+        state: Any,
+        source: Any,
+        resolved_password: str,
+        catalog_name: str | None = None,
+        made_at: int | None = None,
     ) -> None:
         """Register the source's catalog — its live attach. A source the operator floors
         (REQ-030/826/1141) is read only from its replica, so it has no catalog at all (REQ-1912):
         one left from before the setting was turned on is dropped. Nothing can then read the
         source through the engine, whatever a statement names. A JDBC source attached live here
-        is registered as the built-in type its URL names (REQ-2191)."""
+        is registered as the built-in type its URL names (REQ-2191).
+
+        REQ-1914: the catalog is every worker's and its properties cannot be read back, so what it
+        was made of is recorded in the control plane (``attach_record``), in the catalog's turn.
+        ``made_at``: the ``model`` stamp ``source`` was read no earlier than. A catalog made since
+        from newer rows stands; one of the same connection is not made again. None (rows of no
+        known age): the catalog is made, and recorded as made from the oldest rows."""
+        from provisa.api.org_runtime import attach_record_of
         from provisa.core import catalog
         from provisa.core.operator_floor import floor_setting
+        from provisa.federation.attach_connection import catalog_mark
+        from provisa.federation.attach_record import Made
         from provisa.jdbc_source.attach import attach_type, attach_view
 
+        record = attach_record_of(state)
+        name = catalog_name or catalog._to_catalog_name(source.id)
         # Not while a governed write of this process runs (REQ-1895, ``write_held``).
         with self._attach_gate.write(), self._provisioning_conn(state) as conn:
             if conn is None:
                 return
-            if floor_setting(source) is not None:
-                catalog.drop_catalog(conn, source.id, catalog_name=catalog_name)
-                return
-            named = attach_type(source, self.engine)
-            if named is not None:
-                source = attach_view(source, named)
-            with redaction.held_for(self._opened_with(source.id, catalog_name)):
-                note_entered(
-                    {"username": source.username, "password": resolved_password}, stored=True
-                )
-                catalog.create_catalog(conn, source, resolved_password, catalog_name=catalog_name)
+            with nullcontext() if record is None else record.turn(name):
+                if floor_setting(source) is not None:
+                    catalog.drop_catalog(conn, source.id, catalog_name=catalog_name)
+                    if record is not None:
+                        record.forget(name)
+                    return
+                named = attach_type(source, self.engine)
+                if named is not None:
+                    source = attach_view(source, named)
+                made = Made(made_at or 0, catalog_mark(source, resolved_password, name))
+                held = None if record is None else record.held(name)
+                if held is not None and made_at is not None and held.made_at > made_at:
+                    return  # made since from newer rows: never pointed back
+                if held is not None and held.mark == made.mark and catalog.has_catalog(conn, name):
+                    if made.made_at > held.made_at:
+                        assert record is not None  # held is read from it
+                        record.made(name, source.id, made)
+                    return
+                with redaction.held_for(self._opened_with(source.id, catalog_name)):
+                    note_entered(
+                        {"username": source.username, "password": resolved_password}, stored=True
+                    )
+                    catalog.create_catalog(
+                        conn, source, resolved_password, catalog_name=catalog_name
+                    )
+                if record is not None:
+                    record.made(name, source.id, made)
 
     @staticmethod
     def _opened_with(source_id: str, catalog_name: str | None) -> tuple[str, str, str | None]:
@@ -1851,11 +1889,17 @@ class TrinoBackend(EngineBackend):
     def drop_source(self, state: Any, source_id: str, catalog_name: str | None = None) -> None:
         """Drop the source's catalog; not while a governed write of this process runs (REQ-1895,
         ``write_held``)."""
+        from provisa.api.org_runtime import attach_record_of
+        from provisa.core import catalog
+
+        record = attach_record_of(state)
+        name = catalog_name or catalog._to_catalog_name(source_id)
         with self._attach_gate.write(), self._provisioning_conn(state) as conn:
             if conn is not None:
-                from provisa.core import catalog
-
-                catalog.drop_catalog(conn, source_id, catalog_name=catalog_name)
+                with nullcontext() if record is None else record.turn(name):
+                    catalog.drop_catalog(conn, source_id, catalog_name=catalog_name)
+                    if record is not None:
+                        record.forget(name)
                 redaction.release(self._opened_with(source_id, catalog_name))
 
     def analyze(

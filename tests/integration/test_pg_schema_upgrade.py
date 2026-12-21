@@ -457,6 +457,7 @@ _CREATE_ONLY = {
     "email_send_authority_audit": (
         "id email_address user_id granted_by org_id action reason created_at"
     ),
+    "engine_attaches": "catalog source_id made_at mark",
     "entitlement_expiries": (
         "id rule_key principal role_id ends_at ends removed reason set_by valid_from recorded_at"
     ),

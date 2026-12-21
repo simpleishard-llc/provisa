@@ -4068,7 +4068,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             async with bound_to_request_org():
                 await _synthesize_mapping_dsl_tables(pool, model)
                 await _cache_prometheus_label_columns(pool, state, model)
-                _register_source_on_engine(state, model, input)
+                not_attached = _register_source_on_engine(state, model, input, _stored_at)
                 # REQ-1946: a SharePoint or Salesforce source's pgwire server takes its writes on
                 # every engine, so it is started here rather than by an engine's attach.
                 from provisa.api.data.pgwire_write import start_write_server
@@ -4093,6 +4093,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 await reschedule_org_triggers()
             if said is not None:
                 return said
+            if not_attached is not None:  # REQ-1914: saved, and told it is not attached
+                return not_attached
             return MutationResult(
                 success=True,
                 message=f"Source {input.id!r} created",
@@ -4533,7 +4535,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             async with bound_to_request_org():
                 await _synthesize_mapping_dsl_tables(pool, model)
                 await _cache_prometheus_label_columns(pool, state, model)
-                _register_source_on_engine(state, model, input)
+                not_attached = _register_source_on_engine(state, model, input, _stored_at)
             # Its tables already registered compile against the catalog name just recorded, and a
             # table whose rows the engine lands gets its replica on this engine (a swap leaves none:
             # airport/firebird SCHEMA_NOT_FOUND on Trino, reproduced live).
@@ -4581,6 +4583,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 async with (await _get_pool()).acquire() as _companion_conn:
                     await sync_companion(cast("Connection", _companion_conn), input.id)
                 await _rebuild_schemas()
+            if not_attached is not None:  # REQ-1914: saved, and told it is not attached
+                return not_attached
             return MutationResult(
                 success=True,
                 message=f"Source {input.id!r} updated",

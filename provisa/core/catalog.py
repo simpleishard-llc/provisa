@@ -382,6 +382,13 @@ def drop_catalog(
     cur.fetchall()
 
 
+def has_catalog(conn: TrinoConnection, catalog_name: str) -> bool:  # REQ-1914
+    """Whether the coordinator holds the catalog ``catalog_name``."""
+    cur = conn.cursor()
+    cur.execute("SHOW CATALOGS")
+    return catalog_name in {row[0] for row in cur.fetchall()}
+
+
 def catalog_exists(conn: TrinoConnection, source_id: str) -> bool:  # REQ-636
     """Check if a Trino catalog exists."""
     catalog_name = _to_catalog_name(source_id)

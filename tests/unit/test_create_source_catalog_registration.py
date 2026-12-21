@@ -151,7 +151,7 @@ class _RecordingEngine:
         self.registered: list[tuple[str, str | None]] = []
         self.analyzed: list[tuple[str, str | None]] = []
 
-    def register_source(self, source, resolved_password, catalog_name=None) -> None:
+    def register_source(self, source, resolved_password, catalog_name=None, made_at=None) -> None:
         self.registered.append((source.id, catalog_name))
 
     def analyze(self, source, tables, catalog_name=None) -> None:

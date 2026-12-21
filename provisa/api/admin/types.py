@@ -187,6 +187,9 @@ class SourceType:  # REQ-012
     # REQ-2404: why this PostgreSQL source's indexes could not be read; None where they were, and
     # for any other source.
     indexes_unread: str | None = None
+    # REQ-1914: why the engine could not attach this source at its last save or change; None where
+    # it did.
+    engine_unattached: str | None = None
     # REQ-2262: the setup stepper's record (setSourceSetupOutcomes).
     setup_outcomes: SourceSetupOutcomesType = strawberry.field(
         default_factory=SourceSetupOutcomesType

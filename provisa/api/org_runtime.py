@@ -73,6 +73,7 @@ if TYPE_CHECKING:
     from provisa.core.model_change import ModelPlane
     from provisa.core.models import Source
     from provisa.federation.attach_connection import Attaching
+    from provisa.federation.attach_record import AttachRecord
     from provisa.kafka.window import KafkaTableConfig
     from provisa.compiler.names_table import NamesTable
     from provisa.compiler.sql_gen import CompilationContext
@@ -104,6 +105,7 @@ def runtime_key(org_id: str, env: str | None = None) -> str:
 #: What a request or a listing fills in from the model, which changes no plan.
 _DECIDES_NO_PLAN = frozenset(
     {
+        "attach_failures",
         "grpc_descriptor",
         "index_stamp",
         "json_form_change",
@@ -315,6 +317,9 @@ class OrgRuntime:
     # (``model_reload.reconnect_moved``, not before ``unreached_retry_at``, a monotonic time).
     unreached_sources: frozenset[str] = frozenset()
     unreached_retry_at: float = 0.0
+    # REQ-1914: why this worker's engine could not attach each source it could not, at its save
+    # or its change (``model_reload.record_unattached``); shown on the source.
+    attach_failures: dict[str, str] = field(default_factory=dict)
 
     # REQ-2228: each dbt model, by the (warehouse source, schema, relation) it is built at.
     dbt_model_tables: dict[tuple[str, str, str], tuple[str, str]] = field(default_factory=dict)
@@ -1075,6 +1080,18 @@ def attaching_of(state: Any) -> "Attaching | None":
     # None watched: no source has been read, and none of another worker's is moved.
     alone = (lambda _name: nullcontext()) if watch is None else watch.one_at_a_time
     return Attaching(_refuse, alone)
+
+
+def attach_record_of(state: Any) -> "AttachRecord | None":
+    """The record of the catalogs ``state``'s engine holds of its sources, where the engine cannot
+    say what each was made of (``attach_record``), in the control plane the runtime's model is
+    read from. None for a state that routes nothing, or a runtime with no control plane open."""
+    from provisa.federation.attach_record import AttachRecord
+
+    if not hasattr(type(state), "_active_runtime"):
+        return None
+    db = state._active_runtime().model_db
+    return None if db is None else AttachRecord(db)
 
 
 async def raise_stored_versions(state: Any, conn: "Connection") -> None:

@@ -138,6 +138,18 @@ def connection_mark(source: Any) -> str:
     return _digest(json.dumps(fields, sort_keys=True, default=str), source.catalog)
 
 
+def catalog_mark(source: Any, resolved_password: str, catalog: str) -> str:
+    """:func:`connection_mark` of the catalog ``catalog`` made for ``source`` with its credential
+    resolved: a catalog given another credential behind the same reference is of another
+    connection."""
+    from types import SimpleNamespace
+
+    fields = {name: getattr(source, name, None) for name in _FIELDS}
+    return connection_mark(
+        SimpleNamespace(**{**fields, "password": resolved_password or None}, catalog=catalog)
+    )
+
+
 @functools.lru_cache(maxsize=1024)
 def _digest(connection: str, catalog: str) -> str:
     made = hashlib.pbkdf2_hmac("sha256", connection.encode(), catalog.encode(), _MARK_ROUNDS)
