@@ -14,7 +14,7 @@
 // data was there, the query was not answering, and the page said the org was empty.
 
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, within } from "../test-utils/render";
+import { render, screen } from "../test-utils/render";
 import type { MockedResponse } from "@apollo/client/testing";
 import { AuthProvider } from "../context/AuthContext";
 import { DomainFilterProvider } from "../context/DomainFilterContext";
@@ -63,9 +63,8 @@ describe("TablesPage — failed tables query (REQ-1293)", () => {
     ]);
 
     // An answered query that reports zero tables is a real answer; the alert must not claim failure.
-    // Maintainer 2026-11-18: the page title is "Tables", not "Registered Tables".
-    const title = await screen.findByTestId("page-title");
-    expect(within(title).getByRole("heading", { level: 2 })).toHaveTextContent(/^Tables$/);
+    // The page has no title (maintainer 2026-12-15): its answered, empty list says so.
+    expect(await screen.findByTestId("tables-empty")).toBeInTheDocument();
     expect(screen.queryByTestId("tables-load-error")).not.toBeInTheDocument();
   });
 });

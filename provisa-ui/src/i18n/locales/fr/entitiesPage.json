@@ -1,6 +1,5 @@
 {
   "entitiesPage": {
-    "title": "Entités",
     "filterPlaceholder": "Filtrer les entités",
     "loading": "Chargement des entités...",
     "intro": "Une entité indique quels enregistrements de différentes sources sont la même chose. Ses sources sont les ancrages de son terme, chacun avec un rôle ; Provisa construit son hub et ses liens.",

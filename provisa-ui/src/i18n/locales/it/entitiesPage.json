@@ -1,6 +1,5 @@
 {
   "entitiesPage": {
-    "title": "Entità",
     "filterPlaceholder": "Filtra le entità",
     "loading": "Caricamento delle entità...",
     "intro": "Un'entità indica quali record di fonti diverse sono la stessa cosa. Le sue fonti sono gli ancoraggi del suo termine, ciascuno con un ruolo; Provisa costruisce il suo hub e i suoi collegamenti.",

@@ -26,6 +26,7 @@
     "created": "Begriff {{name}} erstellt.",
     "refsTitle": "In Spalten verankert",
     "noRefs": "In keiner Spalte verankert",
+    "refNotText": "Verknüpft, kein Text",
     "colColumn": "Spalte",
     "colTable": "Tabelle",
     "colSource": "Quelle",

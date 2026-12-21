@@ -1,6 +1,5 @@
 {
   "entitiesPage": {
-    "title": "Entidades",
     "filterPlaceholder": "Filtrar entidades",
     "loading": "Cargando entidades...",
     "intro": "Una entidad indica qué registros de distintas fuentes son lo mismo. Sus fuentes son los anclajes de su término, cada uno con un rol; Provisa construye su hub y sus vínculos.",

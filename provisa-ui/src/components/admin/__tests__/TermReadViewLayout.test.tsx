@@ -274,6 +274,7 @@ describe("a term's grounded columns", () => {
         table_name: "orders",
         alias: null,
         domain_id: "sales",
+        text: true,
       },
     ],
   };

@@ -26,6 +26,7 @@
     "created": "Term {{name}} aangemaakt.",
     "refsTitle": "Verankerd in kolommen",
     "noRefs": "In geen kolom verankerd",
+    "refNotText": "Gekoppeld, geen tekst",
     "colColumn": "Kolom",
     "colTable": "Tabel",
     "colSource": "Bron",

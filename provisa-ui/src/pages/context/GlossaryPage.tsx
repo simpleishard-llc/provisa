@@ -30,9 +30,7 @@ import {
   Title,
   UnstyledButton,
 } from "@mantine/core";
-import { BookA } from "lucide-react";
 import { ENTERPRISE_DOMAIN, fetchGlossaryEntries } from "../../api/glossary";
-import { PageTitle } from "../../components/PageTitle";
 import { FilterInput } from "../../components/admin/FilterInput";
 import { useUrlFilter, useUrlTab } from "../../components/list/useUrlFilter";
 import { EntityLink } from "../../components/EntityLink";
@@ -133,7 +131,6 @@ export function GlossaryPage() {
 
   const header = (
     <div className="page-header">
-      <PageTitle icon={BookA}>{t("glossaryPage.title")}</PageTitle>
       <FilterInput
         value={search}
         onChange={setSearch}

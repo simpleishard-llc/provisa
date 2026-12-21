@@ -1,7 +1,6 @@
 {
   "relationshipsPage": {
     "loading": "संबंध लोड हो रहे हैं...",
-    "title": "संबंध",
     "filterPlaceholder": "स्रोत या लक्ष्य से फ़िल्टर करें…",
     "closeForm": "फ़ॉर्म बंद करें",
     "addRelationship": "संबंध",

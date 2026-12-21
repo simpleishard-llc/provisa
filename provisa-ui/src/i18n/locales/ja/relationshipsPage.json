@@ -1,7 +1,6 @@
 {
   "relationshipsPage": {
     "loading": "リレーションシップを読み込み中...",
-    "title": "リレーションシップ",
     "filterPlaceholder": "ソースまたはターゲットで絞り込み…",
     "closeForm": "フォームを閉じる",
     "addRelationship": "リレーションシップ",

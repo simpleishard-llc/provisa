@@ -142,8 +142,8 @@ async def starthere(plane, monkeypatch):  # noqa: F811
             "object_type": "table",
             "table_ref": "inquiries-sqlite.default.users",
         },
-        {"tag_id": "natural_language", "object_type": "term", "term": "referral"},
-        {"tag_id": "natural_language", "object_type": "term", "term": "customer"},
+        {"tag_id": "defined", "object_type": "term", "term": "referral"},
+        {"tag_id": "defined", "object_type": "term", "term": "customer"},
     ]
     async with plane.acquire() as conn:
         await apply_config(parse_config_dict(raw), conn)
@@ -182,8 +182,8 @@ async def test_a_manifest_tag_cites_a_table_a_term_or_an_entity(starthere, tmp_p
     )
     tags = [
         {"tag": "identifier", "table": "users", "section": "Customer Records"},
-        {"tag": "natural_language", "term": "referral", "section": "Referral Records"},
-        {"tag": "natural_language", "entity": "customer", "section": "Customer Records"},
+        {"tag": "defined", "term": "referral", "section": "Referral Records"},
+        {"tag": "defined", "entity": "customer", "section": "Customer Records"},
     ]
     manifest = {
         "documents": [{"file": "data-requirements.md", "domains": ["pet-store"], "tags": tags}]

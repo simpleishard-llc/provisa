@@ -108,11 +108,21 @@ class ScanTarget:
 
 
 def targets(assignments: Iterable[dict], tables: dict[int, dict]) -> list[ScanTarget]:
-    """The scan targets of the ``natural_language`` column ``assignments`` (``tag_assignments``
-    rows: their ``tag_id``, ``table_id`` and ``column_name``). ``tables`` are the registered tables
-    by id (``source_id``, ``schema_name``, ``table_name``, ``domain_id`` and whether it is a
-    sections table, ``sections``). Targets come in table id and column order."""
-    chosen = {(a["table_id"], a["column_name"]): narrowing(a["tag_id"]) for a in assignments}
+    """The scan targets of the ``natural_language`` column ``assignments`` (``tag_id``,
+    ``table_id`` and ``column_name``: the column's own and its term's, REQ-2145). ``tables`` are the
+    registered tables by id (``source_id``, ``schema_name``, ``table_name``, ``domain_id`` and
+    whether it is a sections table, ``sections``). A column tagged both on itself and through its
+    term is scanned for what either names: the bare tag (every entity), else both narrowings.
+    Targets come in table id and column order."""
+    chosen: dict[tuple[int, str], frozenset[str] | None] = {}
+    for a in assignments:
+        key = (a["table_id"], a["column_name"])
+        names = narrowing(a["tag_id"])
+        if key not in chosen:
+            chosen[key] = names
+        else:
+            held = chosen[key]
+            chosen[key] = None if held is None or names is None else held | names
     out: list[ScanTarget] = []
     for (table_id, column_name), names in sorted(chosen.items()):
         table = tables.get(table_id)
@@ -135,26 +145,19 @@ def targets(assignments: Iterable[dict], tables: dict[int, dict]) -> list[ScanTa
 
 @once
 async def load_targets(conn: "Connection") -> list[ScanTarget]:
-    """Every scan target: each column the model's ``natural_language`` tags name."""
+    """Every scan target: each column the model's ``natural_language`` tags name -- on the column
+    itself, or on its glossary term when the column is text (REQ-2145, amended 2026-12-21)."""
     from sqlalchemy import select
 
-    from provisa.core.schema_org import registered_tables, tag_assignments
+    from provisa.core.schema_org import registered_tables
+    from provisa.core.term_tags import effective_column_tags
     from provisa.reference_library.domain_tables import SECTIONS, owned_kind
 
     assigned = [
-        dict(r._mapping)
-        for r in (
-            await conn.execute_core(
-                select(
-                    tag_assignments.c.tag_id,
-                    tag_assignments.c.table_id,
-                    tag_assignments.c.column_name,
-                ).where(
-                    (tag_assignments.c.base_tag_id == SCAN_TAG)
-                    & (tag_assignments.c.object_type == "column")
-                )
-            )
-        ).fetchall()
+        {"tag_id": t["tag_id"], "table_id": table_id, "column_name": column_name}
+        for (table_id, column_name), tags in (await effective_column_tags(conn)).items()
+        for t in tags
+        if t["base_tag_id"] == SCAN_TAG
     ]
     ids = sorted({a["table_id"] for a in assigned})
     if not ids:
