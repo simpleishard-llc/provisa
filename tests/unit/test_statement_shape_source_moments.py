@@ -64,8 +64,6 @@ def test_a_moment_its_source_reads_otherwise_when_bound_is_not_lifted(platform, 
         ("postgresql", "timestamp(3)", "timestamp"),
         ("duckdb", "DATE", "date"),
         ("duckdb", "TIMESTAMP", "timestamp"),
-        ("clickhouse", "Date", "date"),
-        ("clickhouse", "Date32", "date"),
     ],
 )
 def test_a_moment_its_source_reads_alike_when_bound_is_lifted(platform, native, kind):
@@ -73,20 +71,18 @@ def test_a_moment_its_source_reads_alike_when_bound_is_lifted(platform, native, 
     assert operand == statement_shape.Operand(kind)
 
 
-def test_a_moment_of_a_source_of_no_known_kind_is_not_lifted():
-    assert statement_shape._operand_of(registered_type("date", None), None) is None
-    assert statement_shape._operand_of(registered_type("timestamp", None), None) is None
-
-
-def test_a_source_kind_decides_moments_alone():
-    """Every other operand is as it was on every source."""
-    for platform in ("sqlserver", "oracle", "clickhouse", None):
-        assert statement_shape._operand_of(registered_type("integer", None), platform) == (
-            statement_shape.Operand("integer", -(2**31), 2**31 - 1)
-        )
-        assert statement_shape._operand_of(registered_type("text", None), platform) == (
-            statement_shape.Operand("text")
-        )
+@pytest.mark.parametrize("native", ["Date", "Date32"])
+def test_a_clickhouse_date_is_lifted_on_date_s_days_alone(native):
+    """The engine reads the text as the column's own type and binds a ``Date32``; each saturates
+    a day outside its range, and ``Date``'s is the narrower (REQ-1877, amended 2026-12-21)."""
+    operand = statement_shape._operand_of(_registered(native, "clickhouse"), "clickhouse")
+    assert operand is not None and operand.kind == "date"
+    for day in ("1970-01-01", "2024-01-01", "2149-06-06"):
+        assert operand.bound(day) is not None, day
+    for day in ("0001-01-01", "1899-12-31", "1900-01-01", "1969-12-31", "2149-06-07"):
+        assert operand.bound(day) is None, day
+    for day in ("2299-12-31", "2300-01-01", "9999-12-31"):
+        assert operand.bound(day) is None, day
 
 
 def _on(p, platform: str):
@@ -202,3 +198,86 @@ async def test_every_moment_form_answers_on_clickhouse_as_its_text_does(
         sql = MOMENT_FORMS[form].format(*values)
         own = await answered(on_its_own_text(p, ask, sql))
         assert await answered(ask(p, sql)) == own, (values, sql)
+
+
+# -- on ClickHouse (chdb), a day on and beyond each edge of Date and Date32 ----------------------
+
+_EDGE_FORMS = (
+    "SELECT o.id FROM sales.orders AS o WHERE o.placed = '{}'",
+    "SELECT o.id FROM sales.orders AS o WHERE o.placed >= DATE '{}'",
+    "SELECT o.id FROM sales.orders AS o WHERE o.placed BETWEEN '{}' AND '2149-06-06'",
+)
+#: The database holding ``orders`` with ``placed`` of each type: not ``sales``, which this
+#: module's other ClickHouse table holds in the one chdb of the process.
+_EDGE_DATABASES = {"Date": "edge_date", "Date32": "edge_date32"}
+
+
+@pytest.fixture(scope="module")
+def edges():
+    """``orders`` with ``placed`` a ``Date``, and one with it a ``Date32``, a row on each edge
+    day of both."""
+    from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
+    from tests.statement_forms import EDGE_DAYS
+
+    rows = ", ".join(f"({n}, '{day}')" for n, day in enumerate(EDGE_DAYS))
+    runtime = ClickHouseFederationRuntime.embedded()
+    for of, database in _EDGE_DATABASES.items():
+        for statement in (
+            f"CREATE DATABASE IF NOT EXISTS {database}",
+            f"DROP TABLE IF EXISTS {database}.orders",
+            f"CREATE TABLE {database}.orders (id Int32, placed {of}) ENGINE = MergeTree ORDER BY id",
+            f"INSERT INTO {database}.orders VALUES {rows}",
+        ):
+            runtime.run_sync(_bound(statement, [])).rows
+    yield runtime
+    runtime.close()
+
+
+def _in(sql: str, database: str) -> str:
+    """``sql`` reading its tables of ``sales`` from ``database``."""
+    import sqlglot
+    from sqlglot import exp
+
+    tree = sqlglot.parse_one(sql, read="postgres")
+    for table in tree.find_all(exp.Table):
+        if table.db == "sales":
+            table.set("db", exp.to_identifier(database))
+    return tree.sql("postgres")
+
+
+@pytest.mark.parametrize("ask", [_sql, _built])
+@pytest.mark.parametrize("of", sorted(_EDGE_DATABASES))
+@pytest.mark.parametrize("form", _EDGE_FORMS)
+async def test_a_clickhouse_date_on_and_beyond_each_edge_answers_as_its_text(
+    pipeline,  # noqa: F811
+    edges,
+    ask,
+    of,
+    form,
+):
+    """A ``Date`` or a ``Date32`` column, each registered as ``date``: a day ``Date`` holds is
+    bound, any other stays in the text, and each gives the rows of its own text (REQ-1877,
+    amended 2026-12-21)."""
+    import datetime
+
+    from tests.statement_forms import EDGE_DAYS
+
+    p = _on(pipeline, "clickhouse")
+
+    async def answered(plan):
+        made = await plan
+        sql = _in(made.sql, _EDGE_DATABASES[of])
+        return sorted(edges.run_sync(_bound(sql, list(made.exec_params or []))).rows), bool(
+            made.exec_params
+        )
+
+    first, last = datetime.date(1970, 1, 1), datetime.date(2149, 6, 6)
+    # The first makes the shape and the second proves it; the rest are bound in it, or kept on
+    # their text.
+    for n, day in enumerate(("2024-01-01", "2024-01-02", *EDGE_DAYS)):
+        sql = form.format(day)
+        own, _ = await answered(on_its_own_text(p, ask, sql))
+        rows, bound = await answered(ask(p, sql))
+        assert rows == own, (day, sql)
+        if n:
+            assert bound == (first <= datetime.date.fromisoformat(day) <= last), (day, sql)

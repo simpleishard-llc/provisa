@@ -122,7 +122,9 @@ def _parameter_type(value: Any) -> str:
     if isinstance(value, _dt.datetime):  # before date: a datetime is a date
         return "DateTime64(6)"
     if isinstance(value, _dt.date):
-        return "Date"
+        # Date32: Date holds 1970-01-01..2149-06-06 alone and saturates a day outside it
+        # (REQ-1877, amended 2026-12-21).
+        return "Date32"
     if isinstance(value, str):
         return "String"
     if isinstance(value, (list, tuple)):

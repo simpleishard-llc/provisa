@@ -324,6 +324,8 @@ class Operand:
     #: An integer's range; a decimal's digits before and after its point.
     low: int = 0
     high: int = 0
+    #: A moment's first and last day bound alike (:data:`_CLICKHOUSE_DAYS`); None: every day.
+    days: tuple[datetime.date, datetime.date] | None = None
 
     def bound(self, value: Value) -> Bound | None:
         """``value`` as it is bound against the column, or None for one the column's own type does
@@ -363,6 +365,10 @@ class Operand:
         if moment is None or typed == "date" and isinstance(moment, datetime.datetime):
             return None
         timed = isinstance(moment, datetime.datetime)
+        if self.days is not None:
+            day = moment.date() if isinstance(moment, datetime.datetime) else moment
+            if not self.days[0] <= day <= self.days[1]:
+                return None
         if self.kind == "date":
             return None if timed or typed == "timestamp" else moment
         return moment if timed else datetime.datetime(moment.year, moment.month, moment.day)
@@ -377,15 +383,23 @@ _VARYING = frozenset({"varchar", "character varying", "text"})
 _MOMENTS = {"date": Operand("date"), "timestamp": Operand("timestamp")}
 #: The moments each source kind compares bound as it compares them written in the text, in every
 #: session zone. Every native type a kind registers as one of these is such a type: PostgreSQL's
-#: and DuckDB's date and zone-less timestamp, ClickHouse's Date and Date32. Not ClickHouse's
-#: timestamp: DateTime('<zone>') registers as it, reads a literal in the column's zone and a bound
-#: DateTime64 in the session's. Not SQL Server's datetime, which a bound datetime2 compares to
-#: at another precision, nor Oracle's, whose literal its NLS format reads.
+#: and DuckDB's date and zone-less timestamp, ClickHouse's Date and Date32 on the days of
+#: :data:`_CLICKHOUSE_DAYS`. Not ClickHouse's timestamp: DateTime('<zone>') registers as it, reads
+#: a literal in the column's zone and a bound DateTime64 in the session's. Not SQL Server's
+#: datetime, which a bound datetime2 compares to at another precision, nor Oracle's, whose literal
+#: its NLS format reads.
 _BOUND_ALIKE: dict[str, frozenset[str]] = {
     "postgresql": frozenset({"date", "timestamp"}),
     "duckdb": frozenset({"date", "timestamp"}),
     "clickhouse": frozenset({"date"}),
 }
+#: The days a ClickHouse date column compares a bound ``Date32`` as it compares the text: the
+#: engine reads the text as the column's own type, ``Date`` or ``Date32``, and binds a ``Date32``,
+#: each saturating a day outside its range, ``Date`` outside 1970-01-01..2149-06-06 and ``Date32``
+#: outside 1900-01-01..2299-12-31. Registration records neither as the column's own type
+#: (``column_typing``), so the narrower, ``Date``'s, holds for both; a day outside it stays in the
+#: text (REQ-1877, amended 2026-12-21).
+_CLICKHOUSE_DAYS = (datetime.date(1970, 1, 1), datetime.date(2149, 6, 6))
 _COMPARES = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
 _HOLDS = (exp.And, exp.Or, exp.Not, exp.Paren)
 
@@ -406,7 +420,14 @@ def _operand_of(registered: Any, platform: str | None) -> Operand | None:
         # REQ-1877: a source kind not known, or not listed, compares a moment as its text alone.
         if platform is None or held not in _BOUND_ALIKE.get(platform, ()):
             return None
-        return _MOMENTS[held] if native is None or to_ir(native, platform) == held else None
+        if native is not None and to_ir(native, platform) != held:
+            return None
+        moment = _MOMENTS[held]
+        return (
+            dataclasses.replace(moment, days=_CLICKHOUSE_DAYS)
+            if platform == "clickhouse"
+            else moment
+        )
     if native is not None and native.strip().lower().split("(", 1)[0].strip() not in _VARYING:
         return None
     if held in _VARYING:
