@@ -60,6 +60,9 @@ _TABLES = (
     "rls_rules",
     "roles",
     "data_products",
+    # REQ-1387 (amended 2026-12-19, A METRIC GROUNDS ITS TERM): grounding reads the metrics
+    # naming a term.
+    "metrics",
 )
 
 _PETS, _VETS, _PET_VISITS, _PET_COMPANIONS, _PLAYGROUPS, _PLAYGROUP_MEMBERS = 1, 2, 3, 4, 5, 6

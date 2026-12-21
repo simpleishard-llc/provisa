@@ -9,7 +9,7 @@
     "none_ontology": "オントロジーはまだありません。",
     "none_custom": "カスタムシステムはまだありません。",
     "noMatch": "フィルターに一致するエントリはありません。",
-    "addEntry": "追加",
+    "addSystem": "システム",
     "newEntry": "新規",
     "duplicateCredentialsNote": "{{id}} の認証情報はコピーされません。ここで入力してください。",
     "name": "名前",

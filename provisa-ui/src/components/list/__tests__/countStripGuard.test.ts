@@ -38,24 +38,19 @@ const NOT_YET_CONVERTED: ReadonlySet<string> = new Set([
   "components/admin/ReportsTab.tsx",
   "components/admin/ScheduledTasks.tsx",
   "components/admin/SecretsTab.tsx",
-  "components/admin/StewardshipSummary.tsx",
   "components/admin/SuspendedAccess.tsx",
   "components/admin/SystemHealth.tsx",
   "components/admin/TagsTab.tsx",
   "components/admin/syncing/SyncingTab.tsx",
   "components/entitlements/EntitlementGrants.tsx",
   "pages/CommandsPage.tsx",
-  "pages/DataProductsPage.tsx",
-  "pages/MetricsPage.tsx",
   "pages/RelationshipsPage.tsx",
   "pages/RequestsPage.tsx",
   "pages/SecurityPage.tsx",
-  "pages/TablesPage.tsx",
   "pages/TeamPage.tsx",
   "pages/context/EntitiesPage.tsx",
   "pages/context/EntityAliasReview.tsx",
   "pages/context/SearchResults.tsx",
-  "pages/library/LibraryPage.tsx",
   "pages/requests/MySuggestions.tsx",
   "pages/security/SecurityRlsPage.tsx",
   "pages/tables/TableSuggestions.tsx",
@@ -151,7 +146,7 @@ describe("REQ-2277 rule 12: every management list draws the count strip above it
 
   it("lets the not-yet-converted list only shrink", () => {
     // Lower this with each list converted; never raise it.
-    expect(NOT_YET_CONVERTED.size).toBeLessThanOrEqual(36);
+    expect(NOT_YET_CONVERTED.size).toBeLessThanOrEqual(31);
   });
 
   it("lists as not yet converted only management lists that still lack the strip", () => {

@@ -24,7 +24,8 @@ import {
   Title,
 } from "@mantine/core";
 import { Select } from "./Select";
-import { Plus, Trash2, X } from "lucide-react";
+import { Trash2, X } from "lucide-react";
+import { CreateButton } from "./CreateButton";
 
 const TRINO_TYPES = [
   "VARCHAR",
@@ -367,15 +368,13 @@ export function TableMappingBuilder({ sourceType, onSave, onCancel }: TableMappi
             <Title order={5} m={0}>
               {t("tableMappingBuilder.columns")}
             </Title>
-            <Button
+            <CreateButton
               onClick={addColumn}
               size="xs"
               variant="default"
-              leftSection={<Plus size={12} />}
               data-testid="add-column-button"
-            >
-              {t("tableMappingBuilder.addColumn")}
-            </Button>
+              label={t("tableMappingBuilder.addColumn")}
+            />
           </Group>
           <Table>
             <Table.Thead>

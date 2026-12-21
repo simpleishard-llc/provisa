@@ -191,6 +191,38 @@ class TestAiModels:
         assert field in r.text
         assert "vector_models" not in org_overrides
 
+    # REQ-2389 (amended 2026-12-19): the org setting that lets the model named for
+    # library_pdf_structure read the structure of the PDFs the rules find none in.
+    def test_the_pdf_reading_setting_is_off_and_names_no_model_by_default(
+        self, client, org_overrides
+    ):
+        body = client.get("/admin/ai-models").json()
+        assert body["library"] == {"pdf_structure_by_model": False}
+        assert body["ai_models"]["library_pdf_structure"] == ""
+
+    def test_the_pdf_reading_setting_and_its_model_are_the_orgs_own(self, client, org_overrides):
+        from provisa.reference_library import structure_model
+
+        r = client.put(
+            "/admin/ai-models",
+            json={
+                "ai_models": {"library_pdf_structure": "claude-haiku-4-5"},
+                "library": {"pdf_structure_by_model": True},
+            },
+        )
+        assert r.status_code == 200
+        assert org_overrides["library"] == {"pdf_structure_by_model": True}
+        assert org_overrides["ai_models"]["library_pdf_structure"] == "claude-haiku-4-5"
+        assert client.get("/admin/ai-models").json()["library"] == {"pdf_structure_by_model": True}
+        assert structure_model.enabled(org_overrides) and structure_model.named(org_overrides)
+
+    @pytest.mark.parametrize("value", ["yes", None, 1])
+    def test_the_pdf_reading_setting_is_true_or_false(self, client, org_overrides, value):
+        r = client.put("/admin/ai-models", json={"library": {"pdf_structure_by_model": value}})
+        assert r.status_code == 400
+        assert "pdf_structure_by_model" in r.text
+        assert "library" not in org_overrides
+
     def test_blank_assignment_drops_the_org_override(self, client, org_overrides):
         # Reverting means "use the deployment's choice", so the override goes away entirely rather
         # than being rewritten with a value copied out of the router.

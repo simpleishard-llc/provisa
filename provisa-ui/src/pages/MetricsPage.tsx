@@ -59,6 +59,7 @@ import {
   ListItems,
   ListPager,
 } from "../components/list/ListTable";
+import { CountStrip } from "../components/list/CountStrip";
 import { useListSortGroup, type ListColumn } from "../components/list/useListSortGroup";
 import { PageLoading } from "../components/PageLoading";
 import { listGlossaryTerms } from "../api/glossary";
@@ -658,6 +659,9 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
           }}
           list={
             <>
+              {/* REQ-2277 rule 12: the total alone. The list holds only metrics in service (a
+                  retired metric is not listed, REQ-2248), so it has no status to count. */}
+              <CountStrip items={shownMetrics} testId="metrics-counts" />
               {!readOnly && (
                 <ListBulkBar
                   selection={selection}

@@ -163,3 +163,89 @@ def test_federation_skips_unparseable_view():
     views = [("good", "SELECT o.a AS a FROM orders o"), ("bad", "NOT ((( valid")]
     m = build_federation_graph(views)
     assert "good.a" in m.graph.nodes  # the good view still contributes despite the bad one
+
+
+# ---- REQ-1161: statement-local steps are no shared graph nodes (false cycles) ----
+
+# The shape of an entity link view (provisa.entities.views.link_definition): a UNION ALL of
+# observation SELECTs, each over a UNION ALL wrapped as derived table ``x`` with literal columns.
+# sqlglot names every set-operation branch by its column's position ("0", "1", ...), so before the
+# fix every branch at one position, in every view, was one node, and nested unions looped on it.
+_OBSERVATIONS = (
+    "SELECT entity, row_key, raw_value FROM ("
+    " SELECT 'party' AS entity, c.id AS row_key, c.cname AS raw_value FROM {a} c"
+    " UNION ALL SELECT 'party', u.id, u.uname FROM {b} u) AS x"
+)
+_LINK = (
+    _OBSERVATIONS.format(a="companies", b="users")
+    + " UNION ALL "
+    + _OBSERVATIONS.format(a="vendors", b="people")
+)
+
+
+def test_union_views_with_literals_report_no_false_cycles():
+    views = [
+        ("entities.crm_links", _LINK),
+        ("entities.erp_links", _OBSERVATIONS.format(a="suppliers", b="staff")),
+        # reuses the alias x and its column names, reading another view
+        ("entities.party_hub", "SELECT x.row_key FROM (SELECT l.row_key FROM crm_links l) AS x"),
+        ("report.one", "SELECT 1 AS one, row_key FROM entities.party_hub GROUP BY 1, 2"),
+    ]
+    m = build_federation_graph(views, extra_relations=["entities.crm_links"])
+    assert [c.to_dict() for c in m.cycles] == []
+
+
+def test_a_union_views_outputs_keep_their_column_names():
+    m = build_federation_graph([("entities.crm_links", _LINK)])
+    assert set(m.graph.outputs) == {
+        "entities.crm_links.entity",
+        "entities.crm_links.row_key",
+        "entities.crm_links.raw_value",
+    }
+    edges = {(e.source, e.target) for e in m.graph.edges}
+    reaches = _upstream_of("entities.crm_links.row_key", edges)
+    assert {"companies.id", "users.id", "vendors.id", "people.id"} <= reaches
+
+
+def test_a_derived_alias_is_its_own_views_node():
+    views = [
+        ("v1", "SELECT x.k AS k FROM (SELECT a.k FROM t1 a) AS x"),
+        ("v2", "SELECT x.k AS k FROM (SELECT b.k FROM t2 b) AS x"),
+    ]
+    m = build_federation_graph(views)
+    edges = {(e.source, e.target) for e in m.graph.edges}
+    assert _upstream_of("v1.k", edges) & {"t1.k", "t2.k"} == {"t1.k"}
+    assert _upstream_of("v2.k", edges) & {"t1.k", "t2.k"} == {"t2.k"}
+    assert "x.k" not in m.graph.nodes
+
+
+def test_a_real_cycle_through_view_internals_still_reports():
+    views = [
+        ("a", "SELECT x.k AS k FROM (SELECT b.k FROM b) AS x"),
+        ("b", "SELECT x.k AS k FROM (SELECT a.k FROM a UNION ALL SELECT 1) AS x"),
+    ]
+    m = build_federation_graph(views)
+    assert len(m.cycles) == 1
+    assert {"a.k", "b.k"} <= set(m.cycles[0].nodes)
+    assert m.cycles[0].classification == "error"
+    fed = build_federation_graph(views, materialized_relations={"b"})
+    assert [c.classification for c in fed.cycles] == ["feedback"]
+
+
+def test_a_derived_alias_is_not_stitched_to_a_registered_table_of_its_name():
+    m = build_federation_graph(
+        [("v", "SELECT x.k AS k FROM (SELECT t.k FROM t) AS x")], extra_relations=["s.x"]
+    )
+    assert "s.x.k" not in m.graph.nodes
+
+
+def _upstream_of(node: str, edges: set[tuple[str, str]]) -> set[str]:
+    seen: set[str] = set()
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        for s, t in edges:
+            if t == n and s not in seen:
+                seen.add(s)
+                stack.append(s)
+    return seen

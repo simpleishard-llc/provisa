@@ -28,7 +28,7 @@
     "removeLabel": "ラベル {{label}} を削除",
     "addLabel": "ラベルを追加",
     "columns": "列",
-    "addColumn": "追加",
+    "addColumn": "列",
     "columnName": "名前",
     "columnType": "型",
     "columnNamePlaceholder": "column_name",

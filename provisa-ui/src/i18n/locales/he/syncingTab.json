@@ -9,7 +9,7 @@
     "none_ontology": "עדיין אין אונטולוגיות.",
     "none_custom": "עדיין אין מערכות מותאמות אישית.",
     "noMatch": "אין רשומות התואמות לסינון.",
-    "addEntry": "הוספה",
+    "addSystem": "מערכת",
     "newEntry": "חדש",
     "duplicateCredentialsNote": "פרטי הכניסה של {{id}} אינם מועתקים: הזינו אותם כאן.",
     "name": "שם",

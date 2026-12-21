@@ -40,6 +40,12 @@
     "attachTooMany": "A conversation can hold {{max}} attached files. Remove one to attach another.",
     "removeAttachment": "Remove {{name}}",
     "download": "Download",
-    "choiceClosed": "(closed without choosing)"
+    "choiceClosed": "(closed without choosing)",
+    "emoji": "Insert an emoji",
+    "emojiReplies": "Replies",
+    "queued": "Queued",
+    "queuedSend": "Send now",
+    "queuedEdit": "Edit queued prompt",
+    "queuedRemove": "Remove queued prompt"
   }
 }

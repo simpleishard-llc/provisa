@@ -67,8 +67,8 @@ _TEXT_SUFFIXES = frozenset(
     {".mjs", ".js", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".java", ".yaml", ".yml", ".json"}
     | {".css", ".html", ".toml", ".sql", ".proto", ".txt", ".mod", ".sum"}
 )
-#: UI test scaffolding is not built into provisa/_ui.
-_UI_TEST_PARTS = frozenset({"__tests__", "__mocks__", "e2e"})
+#: UI test scaffolding is not built into provisa/_ui (src/test-utils is imported only by tests).
+_UI_TEST_PARTS = frozenset({"__tests__", "__mocks__", "e2e", "test-utils"})
 
 #: (file, matched text) -> the registry move it awaits, or why it is no fetch.
 ALLOWED: dict[tuple[str, str], str] = {

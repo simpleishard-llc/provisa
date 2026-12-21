@@ -97,6 +97,24 @@ class _CountingLoop:
         self.thread.join(5)
 
 
+class _ParkingPool(RequestThreadPool):
+    """A pool that says when a request thread has parked itself after its request.
+
+    A request's outcome reaches the accepting loop before its thread is back in the pool, so a
+    request served right after it can find the thread still busy and wait for it to be handed
+    over: a second, separate wake (the pool's hand-off). Waiting for the park makes the second
+    request take a parked thread however slowly the machine runs the request thread."""
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self.parked = threading.Event()
+
+    def release(self, thread) -> bool:
+        kept = super().release(thread)
+        self.parked.set()
+        return kept
+
+
 @pytest.fixture
 def accepting():
     loop = _CountingLoop()
@@ -111,8 +129,10 @@ async def _small(scope, receive, send):
 
 
 def test_a_small_request_wakes_the_accepting_loop_once(accepting):
-    middleware = RequestThreadMiddleware(_small, pool=RequestThreadPool(max_threads=1))
+    pool = _ParkingPool(max_threads=1)
+    middleware = RequestThreadMiddleware(_small, pool=pool)
     accepting.serve(middleware)  # the thread is created; the next request reuses it
+    assert pool.parked.wait(10), "the request thread never went back to the pool"
     sent = accepting.serve(middleware)
     wakes, tasks = accepting.counts
     assert sent == [_START, _BODY]

@@ -218,6 +218,11 @@ class GovernedModel:
     # judgment basis, which a term_owner or judgment_basis_owner list can name.
     glossary_term_refs: tuple[tuple[str, tuple[str, ...]], ...] = ()
     judgment_basis_ids: tuple[str, ...] = ()
+    # REQ-1008: the catalog search index (DuckDB VSS HNSW) over this model's catalog, built by its
+    # first search (``mcp.tools.build_catalog_index``) and kept on it alone: a search running when
+    # the next model is put in force keeps the index it builds on the model it read. Any so the mcp
+    # package owns the type.
+    mcp_catalog_index: Any = None
 
     def __post_init__(self) -> None:
         # Names this model in the key of everything kept that was decided under it
@@ -239,6 +244,7 @@ class GovernedModel:
             meta_qualifiers=dict(self.meta_qualifiers),
             saved_at=dict(self.saved_at),
             class_bodies={},  # filled by requests, each on its own model's tables
+            mcp_catalog_index=None,  # built by its first search, over its own catalog
         )
 
 
@@ -312,6 +318,21 @@ def with_person(
     """``held`` with ``person``'s lists replaced, or ended (None)."""
     others = {p: kept for p, kept in held.items() if p != person}
     return others if lists is None else {**others, person: lists}
+
+
+@contextmanager
+def on_model_read_now(state: Any) -> Iterator[None]:
+    """Do this work on the model it reads now, to its end: every part it reads from ``state``, and
+    sets on it, is that model's, whatever is put in force meanwhile. A state that routes nothing
+    (one made for one org) holds its model itself."""
+    from provisa.pgwire.governed_plan import acting_runtime
+
+    runtime = acting_runtime(state)
+    if runtime is state:
+        yield
+        return
+    with runtime.reading(runtime.model):
+        yield
 
 
 @contextmanager

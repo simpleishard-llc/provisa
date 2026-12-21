@@ -44,7 +44,7 @@ import {
   TextInput,
 } from "@mantine/core";
 import { Select } from "../../components/Select";
-import { Play, Plus, Trash2 } from "lucide-react";
+import { Play, Trash2 } from "lucide-react";
 import { useDqContract, useTables } from "../../hooks/useAdminQueries";
 import type { DqCheck, DqCheckCatalog, DqCheckKind, DqDryRun } from "../../types/admin";
 import { CollapsibleSection } from "./CollapsibleSection";
@@ -510,7 +510,6 @@ export function DataQualityPanel({
           <FormFooter
             action={
               <Button
-                leftSection={<Plus size={14} />}
                 data-testid="dq-add-check"
                 disabled={checkType === "" || dataset === null}
                 onClick={() => void addCheck()}

@@ -170,7 +170,7 @@ def test_the_view_reading_postal_code_reaches_the_raw_field() -> None:
 
 def test_without_source_registration_the_graph_starts_at_the_table() -> None:
     sql = "SELECT c.postal_code FROM sales.customers c"
-    out = lineage_graph_for(sql, {}, natives=[])
+    out = lineage_graph_for(sql, {}, natives=[], relations=["sales.customers"])
     assert all(n["kind"] != "native" for n in out["nodes"])
     assert out["natives"] == {}
 

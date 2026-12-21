@@ -15,6 +15,7 @@ import { CommandQueryLinks } from "../components/commands/CommandQueryLinks";
 import { servedSchemasChanged } from "../api/metaGraph";
 import React, { useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router-dom";
 import {
   ActionIcon,
   Alert,
@@ -230,6 +231,10 @@ export function CommandsPage() {
     ),
   );
   const fnSection = (detail.tab ?? "command") as CommandSection;
+  // `?column=<name>` with `?command=`: that output column's row on Columns is marked and brought
+  // into view, as a column's is on the Tables page (a Cited by link names it).
+  const [searchParams] = useSearchParams();
+  const columnParam = searchParams.get("column") ?? undefined;
   const setFnSection = detail.setTab;
   const openCommand = (kind: ActionType, name: string | null) =>
     name === null ? detail.close() : detail.open(commandId(kind, name));
@@ -743,7 +748,12 @@ export function CommandsPage() {
               {fnSection === "bindings" ? (
                 <CommandBindingsRead name={fn.name} bindings={fn.languageBindings ?? {}} />
               ) : fnSection === "columns" ? (
-                <CommandColumnsRead name={fn.name} columns={fn.outputColumns ?? []} roles={roles} />
+                <CommandColumnsRead
+                  name={fn.name}
+                  columns={fn.outputColumns ?? []}
+                  roles={roles}
+                  column={columnParam}
+                />
               ) : (
                 <>
                   <CommandQueryLinks call={fn} actingRole={actingRoles} tables={tables} />
