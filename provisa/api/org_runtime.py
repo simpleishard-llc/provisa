@@ -753,14 +753,6 @@ class OrgRuntime:
         the stamp first and the rows after it holds none older than its stamp."""
         self.runtime_sources = rows
         self.runtime_sources_at = read_at
-        log.warning(  # DEBUG-03487
-            "DEBUG-03487 publish rt=%s env=%s read_at=%s rows=%s",
-            id(self),
-            self.env,
-            read_at,
-            sorted(rows),
-            stack_info=True,
-        )
 
     async def take_source_rows(self, rows: dict[str, dict], versions: Mapping[str, int]) -> None:
         """The connections (``sources`` rows) the work building a model read, and their
@@ -780,7 +772,6 @@ class OrgRuntime:
         """Have this worker told, from now, of every change of a source stored in ``db``, the
         control plane this runtime's model is read from: before it is first read."""
         found = source_watch.watch(self, db)
-        log.warning("DEBUG-03487 watch rt=%s env=%s", id(self), self.env, stack_info=True)
         if self.sources_watch is not found:
             if self.sources_watch is not None:
                 self.sources_watch.retire(self)
@@ -1075,16 +1066,6 @@ def attaching_of(state: Any) -> "Attaching | None":
     def _refuse(source_id: str) -> None:
         unsure = watch is not None and not watch.in_force()
         if unsure or runtime.source_versions_now.get(source_id, 0) > read_at:
-            log.warning(  # DEBUG-03487
-                "DEBUG-03487 refuse rt=%s env=%s %s unsure=%s now=%s read_at=%s all_now=%s",
-                id(runtime),
-                runtime.env,
-                source_id,
-                unsure,
-                runtime.source_versions_now.get(source_id),
-                read_at,
-                runtime.source_versions_now,
-            )
             raise MovedOn(source_id)
 
     # None watched: no source has been read, and none of another worker's is moved.
