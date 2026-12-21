@@ -1,12 +1,14 @@
 // The audit records a served request owes, handed to the queue before the first byte is sent
-// (docs/arch/compiled-operations.md, section 6).
+// (docs/arch/compiled-operations.md, section 6), and the bytes each org's answers are metered by.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::mem;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use tokio::time::sleep;
 
-use crate::core::org::Caller;
+use crate::core::org::{locked, Caller};
 use crate::core::source::Short;
 
 /// How soon a full audit queue is asked again.
@@ -56,5 +58,20 @@ pub async fn record(recorder: &dyn Recorder, mut pending: Pending, until: Instan
             Err(_) => return Err(Short::Python),
         }
         sleep(RECORD_AGAIN).await;
+    }
+}
+
+/// The bytes of the answers sent to each org's clients, which Python's meter drains.
+#[derive(Default)]
+pub struct Meter(Mutex<HashMap<Arc<str>, u64>>);
+
+impl Meter {
+    pub fn add(&self, org: &Arc<str>, bytes: u64) {
+        *locked(&self.0).entry(org.clone()).or_default() += bytes;
+    }
+
+    /// The bytes sent to each org's clients since the last call.
+    pub fn take(&self) -> HashMap<Arc<str>, u64> {
+        mem::take(&mut *locked(&self.0))
     }
 }

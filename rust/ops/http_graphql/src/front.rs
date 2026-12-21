@@ -15,7 +15,7 @@ use ops_token::{Principals, Watch};
 use tokio::sync::Notify;
 
 use crate::core::org::locked;
-use crate::core::{Fault, Named, Recorder, Run, Servable};
+use crate::core::{Fault, Meter, Named, Recorder, Run, Servable};
 use crate::http::{Ask, Headers, FAILURE_HEADER};
 use crate::json::bindable;
 
@@ -213,7 +213,7 @@ pub struct Adapter {
     log: Mutex<Vec<LogLine>>,
     /// The root fields whose rows failed part way, and why, for Python's log.
     cut: Mutex<Vec<(String, String)>>,
-    egress: Mutex<HashMap<Arc<str>, u64>>,
+    egress: Meter,
     pub(crate) stopping: Notify,
 }
 
@@ -228,7 +228,7 @@ impl Adapter {
             served: AtomicU64::new(0),
             log: Mutex::default(),
             cut: Mutex::default(),
-            egress: Mutex::default(),
+            egress: Meter::default(),
             stopping: Notify::new(),
         }
     }
@@ -285,7 +285,7 @@ impl Adapter {
 
     pub(crate) fn count(&self, org: &Arc<str>, bytes: u64, line: Option<LogLine>) {
         self.served.fetch_add(1, Ordering::Relaxed);
-        *locked(&self.egress).entry(org.clone()).or_default() += bytes;
+        self.egress.add(org, bytes);
         if let Some(line) = line {
             locked(&self.log).push(line);
         }
@@ -312,7 +312,7 @@ impl Adapter {
 
     /// The body bytes sent to each org's clients since the last call.
     pub fn take_egress(&self) -> HashMap<Arc<str>, u64> {
-        mem::take(&mut *locked(&self.egress))
+        self.egress.take()
     }
 }
 

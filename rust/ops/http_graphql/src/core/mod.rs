@@ -14,7 +14,7 @@ pub mod source;
 
 pub use org::{Caller, Named, Org, Servable};
 pub use out::{Frame, Out};
-pub use record::{pending, record, Pending, Recorder};
+pub use record::{pending, record, Meter, Pending, Recorder};
 pub use run::{Client, Limits};
 pub use source::{
     bind, Cancel, Connection, Connections, Encoder, Fault, Lending, Part, Ready, Run, Said, Short, Source, Started,

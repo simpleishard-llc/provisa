@@ -474,20 +474,22 @@ The adapter of section 7 answers `POST /data/graphql` alone. The maintainer aske
 | The run on a source | lends a connection, runs the statement in chunks, or has Python's driver run it, and keeps the connection from one statement to the next | `core/source.rs`, `core/run.rs` |
 | The reply | holds what is written until it can no longer be taken back, then sends it in frames the front writes | `core/out.rs` |
 | The audit record | hands each record to the queue before the first byte is sent | `core/record.rs` |
-| Metering | counts the bytes of each org's answers, and tells the tracer of each request | `core/org.rs`, the adapter |
+| Metering | counts the bytes of each org's answers for Python's meter (`Meter`) | `core/record.rs` |
 
-`[code]` once this job lands. `tests/unit/test_http_graphql_core_boundary.py` holds that no file under `core/` names the HTTP request, its framing or GraphQL.
+`[code]` `tests/unit/test_http_graphql_core_boundary.py` holds that no file under `core/` names the HTTP request, its framing or GraphQL, and that no other file of the crate holds a copy of what the core does. `core::tests` serves a kept read through a front of the test's own, which names a statement by its text, takes values by their place and frames its reply as length-prefixed parts.
+
+The Python half of the core is `provisa/api/kept_reads.py` `[code]`. Whether any front's read may be kept is decided there, by the deployment, the org, the plan, its route and its row bound. It builds the records a served request leaves. It also runs the statements of a source whose Python driver runs them, through the front's `Reader`. GraphQL's request, its variables and its fields' text stay in `provisa/api/http_graphql.py`.
 
 ### What a front gives
 
 A front gives the core six things. Each is a trait or a type in `core/`:
 
-1. **Which requests are its own.** The listener reads a request's head (`http::next`) and asks each front whether the method, path and length are one it reads. Everything else goes to Python as it was sent. The HTTP fronts share the head's reading, the headers only Python knows (`X-Provisa-*`, `X-Forwarded-*`, `Cache-Control`, a trace parent) and the bearer credential.
+1. **Which requests are its own.** The listener reads a request's head (`http::next`), which says whether its method, path and length are a front's; today only GraphQL's path is. Everything else goes to Python as it was sent. The HTTP fronts share the head's reading and `http::Headers`: the headers only Python knows (`X-Provisa-*`, `X-Forwarded-*`, `Cache-Control`, a trace parent), the forms of answer an `Accept` may ask for, and the bearer credential the caller is resolved from.
 2. **The kept read's name** (`core::Named`). Its `Stage` (`ops_plans::Stage` has one for each endpoint), the digest of the document without the values written in it, and the shape: each value by its text, or by its kind for a value the plan binds. A front whose requests narrow wildcards by the domains selected (REQ-2253) puts their digest in `Key.domains`.
 3. **Its values** (`ops_bind::Inputs`). The binder asks for a variable by name; a value written in the text is a variable named by its number (section 7, `written.rs`).
 4. **The encoder of each statement** (`core::Encoder`, `core::Writing`). It is chosen when the plan is kept and writes a chunk of rows as they arrive. The JSON crate's kept writer (`json_encoder::kept`) is the HTTP fronts' encoder.
 5. **The document around the rows.** The front writes what comes before the first statement's rows, between statements, and after the last, including the errors and warnings of statements that failed part way.
-6. **The frames of the reply** (`core::Frame`). The head, the framing of each part and the end. HTTP's head and chunked framing are written once for every HTTP front (`http/sending.rs`).
+6. **The frames of the reply** (`core::Frame`). The head, the framing of each part and the end. HTTP's head and chunked framing are written once for every HTTP front (`sending.rs`).
 
 ### The SQL, Cypher and SPARQL endpoints against it
 
