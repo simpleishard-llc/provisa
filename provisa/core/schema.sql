@@ -1511,6 +1511,12 @@ ALTER TABLE entities ADD COLUMN IF NOT EXISTS attribute_survivorship JSONB NOT N
 -- each two columns of one table (a canonical column and an alias column) with an optional score
 -- column and cutoff: [{table_id, canonical_column, alias_column, score_column, cutoff}].
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS alias_lists JSONB NOT NULL DEFAULT '[]';
+-- REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the entity's cross-reference
+-- adapters, each an MDM hub's cross-reference table with its golden-id, source-system, optional
+-- source-table and source-key columns and its map of source-system values to registered tables:
+-- [{table_id, golden_column, system_column, source_table_column, key_column,
+--   mappings: [{system, source_table, table_id, separator, columns}]}].
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS crosswalks JSONB NOT NULL DEFAULT '[]';
 
 -- REQ-2281 (amended 2026-12-01): the role of a column grounding (glossary_term_refs) of a term
 -- that feeds an entity, confirmed by a steward of the column's domain. A name or identifier is

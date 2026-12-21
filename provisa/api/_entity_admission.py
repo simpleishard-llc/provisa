@@ -134,6 +134,12 @@ class KeptReads:
             }
         )
 
+    def columns(self, table_id: int, named: Collection[str]) -> bool:
+        """Whether a value copied from ``named`` columns of table ``table_id`` may be shown: a
+        cross-reference row an adapter refused (REQ-2281 amended 2026-12-20) is the values of its
+        table's columns."""
+        return table_id in self._served and self._whole({table_id: set(named)})
+
     def hub_names(self, entity: str) -> bool:
         """Whether the names of ``entity``'s hub may be shown, as a read of it shows them: never
         while its view is not registered (REQ-2281, amended 2026-12-01)."""

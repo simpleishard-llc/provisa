@@ -43,6 +43,7 @@ from provisa.api.errors import ApiError
 from provisa.compiler.context import ModelNotServable
 from provisa.compiler.sql_types import is_integer_type
 from provisa.entities import groundings, store
+from provisa.entities.crosswalk_store import check_crosswalks
 from provisa.entities.model import (
     ATTRIBUTE_ROLE,
     DEFAULT_BLOCK_SIZE_LIMIT,
@@ -341,6 +342,27 @@ def _hub_table_id(name: str) -> int | None:
     return served_ids(state.tables).get((HUB, name))
 
 
+async def _crosswalks(
+    conn: "Connection", entity: dict, allowed: frozenset[str] | None
+) -> list[dict]:
+    """REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the entity's
+    cross-reference adapters as stored, each with its tables' addresses (``domain.table``) where
+    the caller reads every domain it names; one it cannot read is kept in its place, unnamed
+    (``hidden``), so an edit sends it back unchanged."""
+    from provisa.entities.crosswalk_store import addressed
+
+    out: list[dict] = []
+    for stored, named in zip(
+        entity["crosswalks"], await addressed(conn, entity["crosswalks"]), strict=True
+    ):
+        tables = [named["table"], *(m["table"] for m in named["mappings"])]
+        shown = all(
+            t is not None and (allowed is None or t.split(".", 1)[0] in allowed) for t in tables
+        )
+        out.append({**named, "hidden": False} if shown else {**stored, "hidden": True})
+    return out
+
+
 def _public(entity: dict) -> dict:
     return {
         "name": entity["name"],
@@ -536,6 +558,49 @@ async def alias_conflicts(request: Request) -> dict:
 
     out = _reached(rows, allowed, None, "conflicts", admits)
     await reads.approved("ENTITY CONFLICTS")
+    return out
+
+
+@router.get("/crosswalk-refusals")
+async def crosswalk_refusals(
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+) -> dict:
+    """REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE; Context Health): every
+    entity's cross-reference rows its adapters refused by name -- no golden id, a source system
+    no mapping names, a key text that does not decode, a decoded key holding no row -- each with
+    its table, system, source table, key text and golden id, in the domains the caller reaches and
+    from cross-reference tables it reads as they are; the others are counted. Only those of the
+    navbar's selected ``domains`` (REQ-2259)."""
+    from provisa.api import _entity_tables
+    from provisa.api._entity_admission import kept_reads
+    from provisa.entities.crosswalk_store import read_columns
+
+    _require_steward(request)
+    allowed = allowed_domains_request(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        c = cast("Connection", conn)
+        held = {
+            e["name"]: await read_columns(c, e["crosswalks"]) for e in await store.list_entities(c)
+        }
+        reads = await kept_reads(c, request.state.role)
+    rows: list[dict] = []
+    for name, tables in sorted(held.items()):
+        if tables:
+            rows.extend(
+                await _entity_tables.crosswalk_refusals(name, sorted({t.domain_id for t in tables}))
+            )
+
+    def admits(row: dict) -> bool:
+        read = [
+            t
+            for t in held[row["entity"]]
+            if (t.domain_id, t.table_name) == (row["domain_id"], row["table_name"])
+        ]
+        return bool(read) and all(reads.columns(t.table_id, t.columns) for t in read)
+
+    out = _reached(rows, allowed, selection(domains), "refusals", admits)
+    await reads.approved("ENTITY CROSSWALK REFUSALS")
     return out
 
 
@@ -822,6 +887,7 @@ async def get_entity(request: Request, name: str) -> dict:
         columns = await groundings.entity_sources(c, name)
         listing = await _term_listing(c, entity["term_id"], allowed)
         alias_lists = await _alias_lists(c, entity, allowed)
+        crosswalks = await _crosswalks(c, entity, allowed)
     return {
         **_public(entity),
         **_feeding(columns, allowed),
@@ -840,6 +906,7 @@ async def get_entity(request: Request, name: str) -> dict:
             for a in aliases
         ],
         "alias_lists": alias_lists,
+        "crosswalks": crosswalks,
         "exclusions": [
             {
                 **{k: e[k] for k in ("id", "hub_key", "reason", "excluded_by", "reversed")},
@@ -1031,6 +1098,14 @@ async def create_entity(request: Request) -> dict:
                             c, name, body["alias_lists"], allowed_domains_request(request)
                         ),
                     )
+                if body.get("crosswalks") is not None:
+                    await store.update_entity(
+                        c,
+                        name,
+                        crosswalks=await check_crosswalks(
+                            c, name, body["crosswalks"], allowed_domains_request(request)
+                        ),
+                    )
                 await _refuse_kinds_without_rules(c, name)
                 await _servable(c)
         except (EntityRefused, UnknownRule) as exc:
@@ -1081,6 +1156,15 @@ async def update_entity(request: Request, name: str) -> dict:
                         if body.get("alias_lists") is None
                         else await store.check_alias_lists(
                             c, name, body["alias_lists"], allowed_domains_request(request)
+                        )
+                    ),
+                    # REQ-2281 (amended 2026-12-20): the cross-reference adapters replace the
+                    # entity's.
+                    crosswalks=(
+                        None
+                        if body.get("crosswalks") is None
+                        else await check_crosswalks(
+                            c, name, body["crosswalks"], allowed_domains_request(request)
                         )
                     ),
                 )
