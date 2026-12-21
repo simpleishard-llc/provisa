@@ -472,6 +472,64 @@ code:not(pre code) {
   .spot-row-label { padding-top: 0; }
 }
 
+/* ── What is it ───────────────────────────── */
+.what { padding-top: 56px; padding-bottom: 8px; }
+.what-sowhat { margin: 0 0 24px; font-size: 1.15rem; font-weight: 600; letter-spacing: -0.01em; }
+.what-flow {
+  display: grid; align-items: center; row-gap: 14px;
+  grid-template-columns: minmax(0, 200px) 40px minmax(0, 1fr) 72px minmax(0, 1fr);
+}
+.what-sources { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.what-sources li, .what-later li {
+  display: grid; gap: 2px; padding: 12px 16px; border-radius: 12px;
+  border: 1px solid var(--border); background: var(--bg-elev);
+}
+.what-sources span, .what-card span, .what-later span { color: var(--text-muted); font-size: .9rem; }
+.what-join {
+  align-self: stretch; margin: 30px 0; position: relative;
+  border: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); border-left: 0;
+  border-radius: 0 10px 10px 0; width: 20px;
+}
+.what-join::after {
+  content: ""; position: absolute; left: 100%; top: 50%; width: 20px;
+  border-top: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+}
+.what-card {
+  display: grid; gap: 4px; text-align: center; padding: 22px 20px; border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-elev));
+}
+.what-card b { font-size: 1.2rem; }
+.what-arrow { position: relative; height: 2px; margin: 0 10px; background: color-mix(in srgb, var(--accent) 60%, transparent); }
+.what-arrow::after {
+  content: ""; position: absolute; right: 0; top: 50%; width: 9px; height: 9px;
+  border-top: 2px solid var(--accent); border-right: 2px solid var(--accent);
+  transform: translateY(-50%) rotate(45deg);
+}
+.what-time {
+  grid-column: 1 / 4; margin: 0; text-align: center;
+  font-size: .85rem; font-weight: 600; color: var(--accent);
+}
+.what-later {
+  margin-top: 28px; padding: 18px 20px 20px; border-radius: var(--radius);
+  border: 1px dashed var(--border);
+}
+.what-later-label {
+  margin: 0 0 12px; font-size: .75rem; font-weight: 600; letter-spacing: .12em;
+  text-transform: uppercase; color: var(--text-muted);
+}
+.what-later ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.what-later li { border-style: dashed; background: transparent; align-content: start; }
+@media (max-width: 780px) {
+  .what-flow { grid-template-columns: minmax(0, 1fr); row-gap: 0; }
+  .what-join { width: 2px; height: 28px; margin: 0 auto; border: 0; border-radius: 0; background: color-mix(in srgb, var(--accent) 60%, transparent); }
+  .what-join::after { display: none; }
+  .what-arrow { width: 2px; height: 40px; margin: 0 auto; }
+  .what-arrow::after { right: auto; left: 50%; top: auto; bottom: 0; transform: translateX(-50%) rotate(135deg); }
+  .what-time { grid-column: 1; margin: 12px 0 0; }
+  .what-later ul { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* ── Chips ─────────────────────────────────────────── */
 .chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; }
 .chips li {
