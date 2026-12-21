@@ -36,10 +36,20 @@ const COPY = (
   ) as { tour: { steps: Record<string, { title: string }> } }
 ).tour.steps;
 
+/** What Find terms shows of a scan stopped by the visitor (REQ-2201): a find_terms step starts a
+ *  scan and stops it, then explains the stopped scan, so this is its anchor, not an error. */
+const STOPPED_BY_VISITOR = (
+  JSON.parse(
+    fs.readFileSync(path.join(REPO, "provisa-ui/src/i18n/locales/en/findTerms.json"), "utf8"),
+  ) as { findTerms: { failed: string } }
+).findTerms.failed.replace("{{error}}", "cancelled by ");
+
 interface Step {
   key: string;
   sql: boolean;
   cypher: boolean;
+  /** A find_terms step: it starts a scan and stops it. */
+  findTerms: boolean;
   /** The operation its example query names, for a step that runs one. */
   graphql: string | null;
 }
@@ -57,6 +67,7 @@ function stepsOf(demo: string): Step[] {
         key: step.slice(0, step.indexOf("\n")).trim(),
         sql: /^ {2}sql:/m.test(step),
         cypher: /^ {2}cypher:/m.test(step),
+        findTerms: /^ {2}find_terms:/m.test(step),
         graphql: example === null ? null : operationOf(home, example[1]),
       };
     });
@@ -188,7 +199,15 @@ async function walk(
   for (const [at, step] of steps.entries()) {
     await test.step(`${at + 1}/${steps.length} ${step.key}`, async () => {
       await cardOf(page, steps, at);
-      expect(await errorsShown(page), `${step.key} shows an error`).toEqual([]);
+      const errors = await errorsShown(page);
+      // The scan a find_terms step stopped, shown stopped by the visitor: exactly one, and only on
+      // that step. A scan stopped for any other reason (the model's error) is an error.
+      const stopped = errors.filter((shown) => shown.startsWith(STOPPED_BY_VISITOR));
+      expect(stopped.length, `${step.key} shows the scan it stopped`).toBe(step.findTerms ? 1 : 0);
+      expect(
+        errors.filter((shown) => !stopped.includes(shown)),
+        `${step.key} shows an error`,
+      ).toEqual([]);
       if (step.sql) {
         const rows = page.locator(
           '.sql-results-table tbody tr:not([data-testid="results-grid-empty"])',
