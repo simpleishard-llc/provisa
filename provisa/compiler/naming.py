@@ -248,6 +248,14 @@ def domain_to_sql_name(domain_id: str) -> str:  # REQ-471
     return re.sub(r"[^a-zA-Z0-9]", "_", domain_id).strip("_")
 
 
+def model_table_name(table_name: str, alias: str | None) -> str:  # REQ-256, REQ-2281
+    """The name a table is addressed by in a REST or JSON:API path (``/<domain>/<name>``) and is
+    the JSON:API resource type of: its alias, its model name, when it has one, else its registered
+    name. An entity view's stored name (``entity_<kind>__<slug>``) is its registration's alone
+    and never reaches a client (REQ-2281)."""
+    return alias or table_name
+
+
 def library_table_alias(kind: str, domain_id: str) -> str:  # REQ-2282
     """The model name of a domain's library documents or sections table (``kind``): named for its
     domain, so the tables every related domain owns never share a GraphQL name, whether domains

@@ -23,7 +23,13 @@ from pathlib import Path
 
 import pytest
 
-_LOCALES = Path(__file__).resolve().parents[2] / "provisa-ui" / "src" / "i18n" / "locales"
+_ROOT = Path(__file__).resolve().parents[2]
+_LOCALES = _ROOT / "provisa-ui" / "src" / "i18n" / "locales"
+# REQ-1795 (amended 2026-12-20, THE MEANINGS TABLE IS THE ONLY LIST): the English of
+# chatPanel.replyEmoji.<key> is this table's meanings, added to the en bundle at runtime
+# (provisa-ui/src/components/replyEmoji.ts), not a copy in en/chatPanel.json. The locale tooling
+# (provisa-ui/scripts/locale-diff.mjs) reads it the same way.
+_REPLY_EMOJI_TABLE = _ROOT / "provisa" / "api" / "mcp" / "reply_emoji.json"
 _PLACEHOLDER = re.compile(r"\{\{\s*[\w.]+\s*\}\}")
 
 
@@ -47,13 +53,25 @@ def _strings(locale: str) -> dict[str, str]:
     return out
 
 
+def _english() -> dict[str, str]:
+    """English: the en catalogs plus the reply emoji meanings under chatPanel.json."""
+    out = _strings("en")
+    for row in json.loads(_REPLY_EMOJI_TABLE.read_text(encoding="utf-8")):
+        key = f"chatPanel.json::chatPanel.replyEmoji.{row['key']}"
+        assert key not in out, (
+            f"en/chatPanel.json carries {key}; its English is {_REPLY_EMOJI_TABLE}"
+        )
+        out[key] = row["meaning"]
+    return out
+
+
 def _placeholders(text) -> list[str]:
     if not isinstance(text, str):
         return []
     return sorted(re.sub(r"\s", "", found) for found in _PLACEHOLDER.findall(text))
 
 
-_ENGLISH = _strings("en")
+_ENGLISH = _english()
 # i18next plural forms: English has _one/_other; a locale's CLDR categories add _two/_few/_many
 # (es many, he two, ru few/many). Such a key is allowed when English carries the same key's _other.
 # English writes a singular as the base key plus _other (no _one), so a locale's _one is allowed

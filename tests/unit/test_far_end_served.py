@@ -9,11 +9,12 @@
 # permission from the copyright holder.
 
 """A registered relationship into another domain is followed only when the role is served a column
-of the far table; with none the hop is refused saying so, in SQL and in Cypher, GraphQL has no
-field for it, and the graph a role is described leaves the far table out (THE FAR END MUST BE
+of the far table; with none a hand-written SQL join is refused saying so, a Cypher hop is left out
+(REQ-2426, amended 2026-12-20, EVERY RELATIONSHIP IS OPTIONAL, NO ATTRIBUTE), GraphQL has no field
+for it, and the graph a role is described leaves the far table out (THE FAR END MUST BE
 SERVED)."""
 
-# Requirements: REQ-440, REQ-441, REQ-442, REQ-443, REQ-444, REQ-1132
+# Requirements: REQ-440, REQ-441, REQ-442, REQ-443, REQ-444, REQ-1132, REQ-2426
 
 from __future__ import annotations
 
@@ -327,17 +328,17 @@ def test_the_join_from_a_junction_to_the_far_table_says_so():
         "MATCH (o:Orders) RETURN [(o)-[:IS_PRODUCT]->(p:Products) | p.id] AS ids",
     ],
 )
-def test_a_hop_to_a_node_the_role_is_served_no_column_of_says_so(scope, granted, statement):
-    with pytest.raises(UnservedHopRefused) as refused:
-        _surfaces(scope, granted).cypher(statement)
-    said = [(v.code, v.message) for v in refused.value.violations]
-    assert said == [("V002", _SAID.format("'Catalog:Products'"))]
-    # An access denial, as SQL's V002 is, naming the tables the statement reads.
-    assert isinstance(refused.value, GovernanceRefused)
-    assert refused.value.table_ids == [_ORDERS, _PRODUCTS]
+def test_a_hop_to_a_node_the_role_is_served_no_column_of_is_left_out(scope, granted, statement):
+    """REQ-2426 (amended 2026-12-20, EVERY RELATIONSHIP IS OPTIONAL, NO ATTRIBUTE): the hop is
+    left out for the role, matching nothing, and the statement runs over the rest; it was refused
+    here before the amendment (tests/unit/test_relationship_left_out.py holds what it reads as)."""
+    assert _surfaces(scope, granted).cypher(statement) == []
 
 
-def test_a_refused_hop_names_every_table_of_the_statement_and_each_unserved_one_once():
+def test_a_node_alone_names_its_unserved_table_and_a_hop_beside_it_is_left_out():
+    """A pattern naming the unserved table with no hop to it is no traversal and stays refused,
+    naming that table alone; the hop to another unserved table beside it is left out (REQ-2426,
+    amended 2026-12-20)."""
     surfaces = _surfaces(
         relationships=(
             _TO_PRODUCT,
@@ -345,21 +346,14 @@ def test_a_refused_hop_names_every_table_of_the_statement_and_each_unserved_one_
             _relationship("orders-to-depots", _ORDERS, "id", _DEPOTS, "id"),
         )
     )
-
-    def refused(statement: str) -> UnservedHopRefused:
-        with pytest.raises(UnservedHopRefused) as raised:
-            surfaces.cypher(statement)
-        return raised.value
-
-    both = refused("MATCH (p:Products)<-[]-(l:OrderLines) MATCH (d:Depots) RETURN l.order_id")
-    assert [v.message for v in both.violations] == [
-        _SAID.format("'Catalog:Products'"),
-        _SAID.format("'Catalog:Depots'"),
-    ]
-    assert both.table_ids == [_LINES, _PRODUCTS, _DEPOTS]
-    # The near end written with no label: the tables the relationship leaves.
-    unlabelled = refused("MATCH (x)-[:IS_PRODUCT]->(p) RETURN x.id")
-    assert unlabelled.table_ids == [_ORDERS, _LINES, _PRODUCTS]
+    with pytest.raises(UnservedHopRefused) as raised:
+        surfaces.cypher("MATCH (p:Products)<-[]-(l:OrderLines) MATCH (d:Depots) RETURN l.order_id")
+    assert [v.message for v in raised.value.violations] == [_SAID.format("'Catalog:Depots'")]
+    # An access denial, as SQL's V002 is; the left-out hop's table is named nowhere.
+    assert isinstance(raised.value, GovernanceRefused)
+    assert _DEPOTS in raised.value.table_ids and _PRODUCTS not in raised.value.table_ids
+    # The near end written with no label: the hop is left out all the same.
+    assert surfaces.cypher("MATCH (x)-[:IS_PRODUCT]->(p) RETURN x.id") == []
 
 
 def test_a_hop_to_a_node_that_publishes_a_property_to_the_role_is_allowed():

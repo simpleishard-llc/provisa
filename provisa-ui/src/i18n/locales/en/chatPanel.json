@@ -42,6 +42,7 @@
     "download": "Download",
     "choiceClosed": "(closed without choosing)",
     "emoji": "Insert an emoji",
+    "emojiReplies": "Replies",
     "queued": "Queued",
     "queuedSend": "Send now",
     "queuedEdit": "Edit queued prompt",

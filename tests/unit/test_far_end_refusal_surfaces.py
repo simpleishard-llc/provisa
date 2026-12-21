@@ -8,8 +8,11 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A Cypher hop to a table the role is served no column of is an access denial on every surface
-that runs Cypher, recorded once in the audit log as the SQL join to that table is."""
+"""A Cypher pattern naming a table the role is served no column of, with no hop to it, is an access
+denial on every surface that runs Cypher, recorded once in the audit log as the SQL join to that
+table is. A hop to it is no longer refused: it is left out for the role (REQ-2426, amended
+2026-12-20, EVERY RELATIONSHIP IS OPTIONAL, NO ATTRIBUTE; tests/unit/test_relationship_left_out.py),
+so these statements name the table alone."""
 
 # Requirements: REQ-440, REQ-442, REQ-443, REQ-444, REQ-1386
 
@@ -28,10 +31,12 @@ import pytest
 from provisa.audit.context import audit_identity_scope
 from provisa.compiler.rls import RLSContext
 from tests.unit.graph_session_double import empty_graph_sessions
-from tests.unit.test_far_end_served import _HOP, _JOIN, _ORDERS, _PRODUCTS, _ROLE, _SAID, _surfaces
+from tests.unit.test_far_end_served import _JOIN, _ORDERS, _PRODUCTS, _ROLE, _SAID, _surfaces
 from tests.unit.test_governed_sql_engine_internals import _state as _governed_state
 
 _TOLD = _SAID.format("'Catalog:Products'")
+#: REQ-2426 (amended 2026-12-20): the unserved table named alone, no hop to it -- still refused.
+_HOP = "MATCH (p:Products) RETURN count(*)"
 
 
 @pytest.fixture
@@ -102,7 +107,7 @@ async def _http(statement: str) -> tuple[int, dict]:
     return answer.status_code, json.loads(bytes(answer.body))
 
 
-_CALLS = "CALL { MATCH (o:Orders)-[]->(p:Products) RETURN o.id AS a } RETURN a"
+_CALLS = "CALL { MATCH (p:Products) RETURN count(*) AS a } RETURN a"
 
 
 @pytest.mark.parametrize("statement", [_HOP, _CALLS], ids=["hop", "independent CALL"])
@@ -178,6 +183,6 @@ async def test_nl(far):
 async def test_the_mcp_graph_check_tells_the_refusal_and_runs_nothing(far):
     from provisa.api.mcp.cypher_check import check_graph_read
 
-    named = "MATCH (o:Orders)-[r:IS_PRODUCT]->(p:Products) RETURN o, r, p"
+    named = "MATCH (p:Products) RETURN p"
     assert (await check_graph_read(far.state, _ROLE, named)).problem == f"[V002] {_TOLD}"
     assert far.records == []
