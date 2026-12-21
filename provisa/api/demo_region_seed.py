@@ -189,11 +189,14 @@ def copy_tables(
     tables: list[str] | None = None,
     *,
     leave_out: frozenset[str] = frozenset(),
+    views: bool = False,
 ) -> list[str]:
     """Copy every table of ``src_schema`` in the store ``src`` but those of ``leave_out`` -- or
     those of ``tables`` it holds -- into ``dst_schema`` of the store ``dst``, rows and all, each
     replacing a table of its name there; the tables copied. Either store is a DuckDB file (a seed)
-    or a PostgreSQL store (a region's); one store may be both, a schema copied within it."""
+    or a PostgreSQL store (a region's); one store may be both, a schema copied within it.
+    ``views``: the schema is a views schema, whose views' staged tables
+    (:func:`staged_view_tables`) are left out too."""
     con = _connect()
     try:
         same = src == dst
@@ -210,6 +213,9 @@ def copy_tables(
             ).fetchall()
             if (r[0] not in leave_out if tables is None else r[0] in tables)
         ]
+        if views:
+            staged = staged_view_tables(names)
+            names = [name for name in names if name not in staged]
         con.execute(f'CREATE SCHEMA IF NOT EXISTS {target}."{dst_schema}"')
         for name in names:
             con.execute(f'DROP TABLE IF EXISTS {target}."{dst_schema}"."{name}"')
@@ -220,6 +226,23 @@ def copy_tables(
         return names
     finally:
         con.close()
+
+
+def staged_view_tables(names: list[str]) -> frozenset[str]:
+    """Of the tables ``names`` of a views schema, those a view's DIRECT build stages its rows in
+    (mv.governed_build.staged_table): the view's table's name and STAGED_SUFFIX, beside it. The
+    build's, not the view's rows: a rebuild replacing one while that schema is copied fails the
+    copy as an entity build's stage table did (entity_build_tables). A view's own table whose
+    name ends in the suffix (``s.direct``'s, ``mv_s__direct``) has no table of the name before
+    it, so it is copied."""
+    from provisa.federation.replica_address import STAGED_SUFFIX
+
+    held = set(names)
+    return frozenset(
+        name
+        for name in names
+        if name.endswith(STAGED_SUFFIX) and name[: -len(STAGED_SUFFIX)] in held
+    )
 
 
 def entity_build_tables(template_org: str) -> frozenset[str]:
@@ -467,7 +490,12 @@ async def export_seed(template_org: str, demo_directory: Path) -> None:
         leave_out=entity_build_tables(template_org),
     )
     views = await asyncio.to_thread(
-        copy_tables, store.views_url, views_schema(template_org, store.region), dsn, _VIEWS
+        copy_tables,
+        store.views_url,
+        views_schema(template_org, store.region),
+        dsn,
+        _VIEWS,
+        views=True,
     )
     replica_rows, view_rows = await _records(state_db(template_org, store))
     (out / _RECORD).write_text(
@@ -673,6 +701,7 @@ async def copy_to_sandbox(template_org: str, org_id: str) -> None:
             views_schema(template_org, region),
             store.views_url,
             views_schema(org_id, region),
+            views=True,
         )
         replicas, builds = await _records(state_db(template_org, store))
         if region == here():
