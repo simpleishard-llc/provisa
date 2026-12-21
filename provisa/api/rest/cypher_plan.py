@@ -239,8 +239,14 @@ class _ShapedTranslation(CypherTranslation):
         return self.shape.text
 
     def bind(self, params: dict[str, Any]) -> list[Any]:
+        """The client's values as the shape binds them, then the lifted ones as their columns'
+        own types (a date, a timestamp, a uuid): a client's temporal parameter is bound as the
+        text its placeholder is cast from, and these have no cast."""
         named = zip(_lifted_names(len(self.lifted.values)), self.lifted.values)
-        return self.shape.bind({**params, **dict(named)})
+        values = self.shape.bind({**params, **dict(named)})
+        for number, nth in _lifted_numbers(self.shape).items():
+            values[number - 1] = self.lifted.values[nth]
+        return values
 
     def statement(self, values: list[Any]) -> Any:  # noqa: ANN401 -- an EntryStatement
         from provisa.compiler.params import EntryStatement

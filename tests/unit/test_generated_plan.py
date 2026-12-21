@@ -143,9 +143,6 @@ def test_requests_that_differ_in_more_than_a_value_have_different_shapes(a, b):
     [
         # larger than the schema's Int: validated for itself, never bound past the validation
         ("{ orders(where: {id: {eq: 99999999999}}) { id } }", "99999999999"),
-        # the compiler writes an ISO date into the statement as a TIMESTAMP literal
-        ('{ orders(where: {createdAt: {eq: "2026-01-01"}}) { id } }', '"2026-01-01"'),
-        ('{ orders(where: {createdAt: {gt: "2026-01-01T10:00:00Z"}}) { id } }', "T10:00:00Z"),
         # digits that belong to a name
         ("{ orders2024(limit: 5) { col1 x_9 } }", "orders2024"),
         ("{ orders2024(limit: 5) { col1 x_9 } }", "col1 x_9"),
@@ -155,6 +152,22 @@ def test_what_is_not_a_value_stays_in_the_shape(text, kept_verbatim):
     shape, values = request_shape(text)
     assert kept_verbatim in "".join(shape)
     assert all(str(v) not in kept_verbatim for v in values)
+
+
+@pytest.mark.parametrize(
+    "date", ["2026-01-01", "2026-01-01T10:00:00Z", "2026-01-01 10:00:00.5+05:30"]
+)
+def test_an_iso_date_is_a_value_of_its_own_kind(date):
+    """REQ-1877 (amended 2026-12-14): a date or a timestamp is a value; text that is neither is
+    another kind, which the compiler may write where it binds a date."""
+    text = '{{ orders(where: {{createdAt: {{gt: "{}"}}}}) {{ id }} }}'
+    shape, values = request_shape(text.format(date))
+    assert values == [date] and date not in "".join(shape)
+    assert request_shape(text.format("2027-02-03"))[0] == shape
+    assert request_shape(text.format("yesterday"))[0] != shape
+    skeleton, values = variables_shape({"w": {"createdAt": {"gt": date}}})
+    assert values == [date]
+    assert skeleton != variables_shape({"w": {"createdAt": {"gt": "yesterday"}}})[0]
 
 
 def test_text_carrying_the_shape_marker_has_no_values():
@@ -395,6 +408,11 @@ _CREATED = '{{ orders(where: {{createdAt: {{gt: "{0}"}}}}) {{ id }} }}'
     [
         (_CREATED, "2026-01-01 10:00:00+05", "2026-01-01T10:00:00+05"),
         (_CREATED, "yesterday", "2026-01-01T10"),
+        (_CREATED, "2026-01-01 10:00:00", "2026-01-01T10:00:00+05:00"),
+        (_CREATED, "2026-01-01T10:00:00Z", "2026-01-01 10:00:00"),
+        (_CREATED, "2026-01-01", "2026-01-02T10:00:00.25"),
+        (_CREATED, "2026-01-01T10:00:00", "2026-01-01"),
+        (_CREATED.replace("createdAt", "region"), "2026-01-01", "2026-01-01T10:00:00"),
         (_CREATED.replace("{{gt: ", "{{in: [").replace("}}}}) {{ id", "]}}}}) {{ id"), "a", "b"),
         ("{{ orders(limit: {0}) {{ id }} }}", 5, -1),
         ("{{ orders(limit: {0}) {{ id }} }}", 5, 0),
@@ -636,3 +654,45 @@ def test_a_deadline_during_the_proof_keeps_the_shape_unproven(env, monkeypatch):
         assert env.run(asked) == env.fresh(asked)
     # One parse for the first of the ten and one for its proof; the other nine are bound.
     assert len(env.parses) == 2
+
+
+# -- a date or a timestamp is a value too (REQ-1877, amended 2026-12-14) ----------------------------
+
+_STAMPS = ["2026-01-01", "2026-01-01T10:00:00Z", "2026-02-03 04:05:06", "2026-01-01T10:00:00+05:30"]
+
+
+@pytest.mark.parametrize("column", ["createdAt", "region"])
+def test_a_date_or_a_timestamp_is_bound_once_for_n_values(env, column):
+    """createdAt is a timestamp, bound as one; region is text, bound as text. One parse and its
+    proof, whatever the values, written in the text or sent as a variable."""
+    text = '{{ orders(where: {{%s: {{gt: "{}"}}}}) {{ id }} }}' % column
+    for value in _STAMPS:
+        asked = text.format(value)
+        assert env.run(asked) == env.fresh(asked), value
+    by_variable = "query($w: OrdersWhere) { orders(where: $w) { id } }"
+    for value in _STAMPS:
+        variables = {"w": {column: {"gt": value}}}
+        assert env.run(by_variable, variables) == env.fresh(by_variable, variables), value
+    assert len(env.parses) == 4, env.parses
+
+
+def test_a_date_written_into_the_statement_stays_in_the_key(env, monkeypatch):
+    """Text compared with a column of no registered type: the compiler writes an ISO date into the
+    statement as a TIMESTAMP literal, so the proof finds it in no parameter and keys it."""
+    from provisa.compiler import sql_where
+
+    real = sql_where._comparison_value
+
+    def untyped(val, collector, cast_type, read, typed=False):
+        if isinstance(val, str) and sql_where._ISO_DATE_RE.match(val):
+            return real(val, collector, None, None, False)
+        return real(val, collector, cast_type, read, typed)
+
+    monkeypatch.setattr(sql_where, "_comparison_value", untyped)
+    text = '{{ orders(where: {{createdAt: {{gt: "{}"}}, id: {{eq: {}}}}}) {{ id }} }}'
+    for value in _STAMPS * 2:
+        for number in (1, 2):
+            asked = text.format(value, number)
+            made = env.run(asked)
+            assert made == env.fresh(asked), asked
+            assert made[0].params == [number] and value.replace("T", " ")[:10] in made[0].sql
