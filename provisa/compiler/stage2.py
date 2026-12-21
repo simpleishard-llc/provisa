@@ -1351,9 +1351,15 @@ def joined_on_an_item_message(item: exp.Expr) -> str:
     joins = " ".join(join.sql(dialect="postgres") for join in item.args.get("joins") or ())
     bare = item.copy()
     bare.set("joins", None)
+    holder = item.parent.parent if isinstance(item.parent, exp.From) else item.parent
+    how = (
+        "list the relations a write reads with commas, and its conditions in WHERE"
+        if isinstance(holder, (exp.Update, exp.Delete))
+        else "write each join after the one before it, with its own ON"
+    )
     return (
         f"{bare.sql(dialect='postgres')!r} holds the join {joins!r} written on it, which is not "
-        "supported: write each join after the one before it, with its own ON"
+        f"supported: {how}"
     )
 
 

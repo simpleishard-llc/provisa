@@ -751,16 +751,20 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
         alias_q = alias if alias else name
         quoted_aliases.add(alias_q)
         quoted_aliases.add(read_name(node))  # and the governed relation's it stands in
-        lost = [part for part in ("joins", "laterals", "pivots") if node.args.get(part)]
-        if lost:
-            # REQ-039: the table is rebuilt below from its name, alias and sample alone. A join
-            # written on it (`a JOIN b JOIN c ON .. ON ..`, or inside parentheses), or a PIVOT,
-            # would be dropped and the statement read rows it never joined: refused by name.
+        if node.args.get("pivots"):
+            # REQ-039: the table is rebuilt below from its name, alias and sample alone: a PIVOT
+            # on it would be dropped and the statement read the rows unreshaped.
             raise PermissionError(
-                f"[V006] Relation {node.sql(dialect='postgres')!r} carries "
-                f"{' and '.join(lost)} of its own, which is not supported: write its relations "
-                "without parentheses, each join after the one before it with its own ON"
+                f"[V006] Relation {node.sql(dialect='snowflake')!r} carries a PIVOT or UNPIVOT, "
+                "which is not supported here"
             )
+        if node.args.get("joins") or node.args.get("laterals"):
+            # REQ-039: nor would a JOIN written on it (`a JOIN b JOIN c ON .. ON ..`, inside
+            # parentheses, or a write's FROM list): the statement would read rows it never
+            # joined. Refused by name, never dropped.
+            from provisa.compiler.stage2 import joined_on_an_item_message
+
+            raise PermissionError(f"[V006] {joined_on_an_item_message(node)}")
         # REQ-1942: a TRUNCATE's target takes no alias -- its grammar has no place for one, and
         # it has no column qualifiers to keep bound. Nor does an INSERT's (REQ-670): its column
         # list follows the target, and read back `INSERT INTO t AS t (a, b)` is an alias that

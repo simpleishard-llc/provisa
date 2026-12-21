@@ -237,19 +237,16 @@ def relations_of(statement: exp.Expr) -> list[exp.Expr]:
 def joins_on_an_item(tree: exp.Expr) -> list[exp.Expr]:  # REQ-039
     """Each FROM item in ``tree`` that holds JOINs of its own: one written on a joined item,
     ``a JOIN b JOIN c ON .. ON ..`` (``c`` is joined to ``b``), or one inside parentheses -- on a
-    table, a derived table, a VALUES list or a LATERAL. Not the first item of a write's FROM or
-    USING, which holds that list's JOINs (``UPDATE t .. FROM a JOIN b ON ..``)."""
-    found: list[exp.Expr] = []
-    for node in tree.walk():
-        if isinstance(node, exp.Query) and not isinstance(node, exp.Subquery):
-            continue  # a query's own JOINs
-        if not (node.args.get("joins") or node.args.get("laterals")):
-            continue
-        holder = node.parent.parent if isinstance(node.parent, exp.From) else node.parent
-        if isinstance(holder, (exp.Update, exp.Delete)):
-            continue
-        found.append(node)
-    return found
+    table, a derived table, a VALUES list or a LATERAL. The first item of a write's FROM or USING
+    holds that list's JOINs (``UPDATE t .. FROM a JOIN b ON ..``) and is one of them: governance
+    puts that item behind the role's relation and its JOINs go with it unseen."""
+    return [
+        node
+        for node in tree.walk()
+        # a query's own JOINs are its FROM list's
+        if not (isinstance(node, exp.Query) and not isinstance(node, exp.Subquery))
+        and (node.args.get("joins") or node.args.get("laterals"))
+    ]
 
 
 def parenthesised_items(tree: exp.Expr) -> list[exp.Subquery]:  # REQ-039

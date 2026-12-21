@@ -153,3 +153,22 @@ async def test_a_clients_flat_joins_are_governed(monkeypatch):
         "id = 2",
     )
     assert "WHERE" in physical.sql(dialect="postgres")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "UPDATE s.zones SET name = 'x' FROM s.zones z JOIN s.trips y ON y.id = z.id"
+        " WHERE s.zones.id = z.id",
+        "DELETE FROM s.zones USING s.zones z JOIN s.trips y ON y.id = z.id WHERE s.zones.id = z.id",
+    ],
+)
+def test_a_join_in_a_writes_from_list_is_refused(sql):
+    """The list's first item holds its JOINs: governance would put it behind the role's relation
+    with the relations it joins unseen."""
+    from tests.write_governance import admitted, write_governance
+
+    gov = write_governance({"s.zones": (1, ["id", "name"]), "s.trips": (2, ["id", "fare"])})
+    gov.pk_columns = {1: ["id"], 2: ["id"]}
+    with pytest.raises(PermissionError, match=r"\[V006\] .*list the relations a write reads"):
+        admitted(sql, gov)
