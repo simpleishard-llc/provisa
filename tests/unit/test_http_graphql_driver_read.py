@@ -26,7 +26,7 @@ from typing import Any
 
 import pytest
 
-from provisa.api import http_graphql
+from provisa.api import http_graphql, kept_reads
 from provisa.compiler.sql_types import ColumnRef
 
 pytestmark = [pytest.mark.unit]
@@ -112,7 +112,7 @@ def _by_pk(rows: list[tuple]) -> tuple[_Job, _Stream]:
         None,
     )
     job = _Job(read)
-    http_graphql._run(job)
+    kept_reads.run(job)
     return job, stream
 
 
@@ -166,7 +166,7 @@ def test_an_encoder_failure_writing_rows_is_pythons_own_not_the_reads_failure():
         _Driver(stream), _Statement(), "format", columns, None, "rows", None, None
     )
     job = _Rows(read)
-    http_graphql._run(job)
+    kept_reads.run(job)
     assert job.error is None, f"handed to Python as the read's failure: {job.error!r}"
     assert job.sent == []
     assert job.said == str(
@@ -215,7 +215,7 @@ def _late(exc: BaseException | None) -> _Timed:
         _Late(exc), _Statement(), "format", [], None, "rows", None, None
     )
     job = _Timed(read)
-    http_graphql._run(job)
+    kept_reads.run(job)
     return job
 
 
@@ -273,7 +273,7 @@ def test_a_run_taken_late_waits_in_the_pool_only_for_what_is_left_of_its_wait():
     job = _Job(read)
     job.pool_wait_left_s = 0.2
     began = time.monotonic()
-    http_graphql._run(job)
+    kept_reads.run(job)
     assert time.monotonic() - began < 2.0, "waited the pool's whole wait again"
     assert job.error is not None and job.answered is None
     assert str(job.error) == str(driver.pool.timed_out(10.0))

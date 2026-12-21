@@ -121,7 +121,9 @@ const PARAM_POLICIES: TagParamPolicy[] = ["none", "required"];
 // the add opens the same panel. The scope and the filter are in the URL.
 // REQ-2259: ``readOnly`` is the Context group's Tags page: no control that writes, and beside each
 // tag its tables and columns and what depends on it. Editing stays in Admin.
-export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title: string }) {
+// ``title`` is Admin's page title; the Context page names none and draws no title (maintainer
+// 2026-12-15: its (?) is at the foot of the section's list).
+export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title?: string }) {
   const { t } = useTranslation();
   const [uses, setUses] = useState<Map<string, ContextTagUse> | null>(null);
   const [usesError, setUsesError] = useState<string | null>(null);
@@ -807,7 +809,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
     <>
       {refusal.dialog}
       <div className="page-header">
-        <PageTitle icon={TagIcon}>{title}</PageTitle>
+        {title !== undefined && <PageTitle icon={TagIcon}>{title}</PageTitle>}
         <FilterInput
           value={search}
           onChange={(v) => {

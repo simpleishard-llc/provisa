@@ -9,7 +9,6 @@
 // permission from the copyright holder.
 
 import { RestrictedToCell } from "../components/RestrictedToCell";
-import { PageTitle } from "../components/PageTitle";
 import { FunctionRead, WebhookRead } from "./commands/CommandRead";
 import { CommandQueryLinks } from "../components/commands/CommandQueryLinks";
 import { servedSchemasChanged } from "../api/metaGraph";
@@ -33,7 +32,7 @@ import { Select } from "../components/Select";
 import { useAuth } from "../context/AuthContext";
 import { useCapability } from "../hooks/useCapability";
 import { useDomainFilter } from "../context/DomainFilterContext";
-import { Pencil, Terminal } from "lucide-react";
+import { Pencil } from "lucide-react";
 import { FilterInput } from "../components/admin/FilterInput";
 import {
   fetchActions,
@@ -921,7 +920,6 @@ export function CommandsPage() {
   return (
     <div className="page page-sticky-head">
       <div className="page-header">
-        <PageTitle icon={Terminal}>{t("commandsPage.title")}</PageTitle>
         <FilterInput
           value={cmdSearch}
           onChange={(v) => {

@@ -26,6 +26,7 @@
     "created": "Termine {{name}} creato.",
     "refsTitle": "Ancorato a colonne",
     "noRefs": "Ancorato a nessuna colonna",
+    "refNotText": "Collegata, non testo",
     "colColumn": "Colonna",
     "colTable": "Tabella",
     "colSource": "Origine",

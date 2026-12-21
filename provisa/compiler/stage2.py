@@ -646,6 +646,20 @@ def context_table_map(ctx: Any) -> dict[str, int]:
     return context_relation_names(ctx).table_map
 
 
+def named_by_catalog_ids(ctx: Any) -> frozenset[int]:  # REQ-039, REQ-1366
+    """The tables of ``ctx`` whose physical ``schema.table`` the table map gives another table (a
+    domain's SQL name, ranked above it: :func:`_domain_names_first`) or none (ambiguous): a
+    statement compiled for one names it by its catalog-physical name, which is its alone."""
+    from provisa.compiler.naming import registered_name
+
+    table_map = context_table_map(ctx)
+    return frozenset(
+        meta.table_id
+        for meta in ctx.tables.values()
+        if registered_name(f"{meta.schema_name}.{meta.table_name}", table_map) != meta.table_id
+    )
+
+
 def view_table_ids(
     table_map: Mapping[str, int], views: Iterable[str]
 ) -> dict[str, int]:  # REQ-1366

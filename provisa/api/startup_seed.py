@@ -821,7 +821,11 @@ def _plane_engine(plane: str, previous: Any, url: str, *, pool_size: int, max_ov
         return previous
     if previous is not None:
         previous.dispose()
-    engine = create_engine_from_url(url, pool_size=pool_size, max_overflow=max_overflow)
+    from provisa.core.sandbox_pg_budget import plane_idle_s
+
+    engine = create_engine_from_url(
+        url, pool_size=pool_size, max_overflow=max_overflow, idle_s=plane_idle_s()
+    )
     _PLANE_URLS[plane] = url
     return engine
 

@@ -28,7 +28,10 @@ from sqlalchemy.pool import QueuePool
 
 from provisa.core.config_loader import load_control_plane
 from provisa.core.database import create_engine_from_url
+from provisa.core.sync_pool import KeptQueuePool
 from provisa.core.sandbox_pg_budget import (
+    CHILD_POOL_IDLE_S,
+    plane_idle_s,
     BUDGET_ENV,
     CHILD_POOL_ENV,
     CHILD_POOL_FLOOR,
@@ -153,13 +156,17 @@ def test_a_childs_control_plane_pools_keep_a_steady_few_and_overflow_to_its_shar
         CHILD_POOL_FLOOR,
         child_overflow(CHILD_POOL_FLOOR),
     )
-    # The planes' engines are built from these (startup_seed._init_control_planes).
+    # The planes' engines are built from these (startup_seed._plane_engine). REQ-1895: the pool
+    # opens up to the share and keeps the steady few, closing the rest when returned.
     engine = create_engine_from_url(
-        cp.resolved_tenant_url(), pool_size=cp.pool_min, max_overflow=cp.max_overflow
+        cp.resolved_tenant_url(),
+        pool_size=cp.pool_min,
+        max_overflow=cp.max_overflow,
+        idle_s=plane_idle_s(),
     )
     try:
-        assert isinstance(engine.pool, QueuePool)
-        assert engine.pool.size() == CHILD_POOL_STEADY
+        assert isinstance(engine.pool, KeptQueuePool)
+        assert (engine.pool._least, engine.pool._idle_s) == (CHILD_POOL_STEADY, CHILD_POOL_IDLE_S)
         assert _capacity(engine.pool) == CHILD_POOL_FLOOR
     finally:
         engine.dispose()
@@ -173,13 +180,14 @@ def test_an_idle_childs_handle_holds_only_its_steady_connections(tmp_path, monke
     monkeypatch.setenv("PROVISA_SANDBOX_ORG", "sbxtplweblogs")
     monkeypatch.setenv(CHILD_POOL_ENV, str(CHILD_POOL_FLOOR))
     cp = load_control_plane(str(config))
-    engine = create_engine(
+    # Built as startup_seed._plane_engine builds a plane's engine.
+    engine = create_engine_from_url(
         f"sqlite:///{tmp_path / 'cp.db'}",
-        poolclass=QueuePool,
         pool_size=cp.pool_min,
         max_overflow=cp.max_overflow,
-        pool_timeout=0.5,
+        idle_s=plane_idle_s(),
     )
+    engine.pool._timeout = 0.5
     try:
         held = [engine.connect() for _ in range(CHILD_POOL_FLOOR)]
         assert engine.pool.checkedout() == CHILD_POOL_FLOOR

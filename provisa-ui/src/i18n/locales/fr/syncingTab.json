@@ -121,7 +121,6 @@
     "standingChoicesHelp": "Ce qu'une exécution fait de chaque type de différence, par sens. Mettre en attente, ou aucun choix permanent, laisse la différence ici pour un intendant.",
     "standingKind": "Type de différence",
     "compare": "Comparer avec le catalogue",
-    "title": "Synchronisation du contexte",
     "filterPlaceholder": "Filtrer les entrées…",
     "importCron": "Planification d'import",
     "importCronHelp": "Expression cron pour un import sans surveillance. Chaque exécution reprend la valeur du catalogue seulement là où le choix permanent le prévoit et où seul le catalogue l'a modifiée ; toute autre différence est mise en attente pour un intendant. Laisser vide pour importer uniquement à la demande.",
