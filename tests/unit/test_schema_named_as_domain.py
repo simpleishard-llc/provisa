@@ -180,6 +180,45 @@ class _Model:
         rows = self.engine.con.execute(plan.physical_sql).fetchall()
         return str(rows)
 
+    async def rest(self, role: str, table_id: int) -> list[tuple]:
+        """The rows a REST read of the table's ``/<domain>/customer`` gives the role."""
+        from provisa.api.generated_plan import compile_generated_graphql
+        from provisa.api.rest.generator import rest_read_graphql
+        from provisa.api.role_surface import role_surface
+        from provisa.compiler.directives import NO_CACHE_HINT
+        from provisa.pgwire import _pipeline
+
+        surface = role_surface(self.state, role)
+        assert surface is not None
+        domain = "sales" if table_id == SALES else "hr"
+        read = rest_read_graphql(
+            surface,
+            domain,
+            "customer",
+            {},
+            limit=None,
+            offset=None,
+            fields="id,name",
+            as_of=None,
+            as_recorded=None,
+        )
+        (compiled,) = compile_generated_graphql(
+            self.state,
+            role,
+            surface.schema,
+            surface.context,
+            read.gql_query,
+            read.variables.values,
+        )
+        plan = await _pipeline._govern_and_route_compiled(
+            compiled.pipeline_statement(),
+            role,
+            state=self.state,
+            cache_hint=NO_CACHE_HINT,
+            sdl_joins=True,
+        )
+        return sorted(self.engine.con.execute(plan.physical_sql).fetchall())
+
     async def graphql_delete(self, table_id: int, row_id: int) -> Any:
         """The plan of a GraphQL mutation deleting the table's row ``row_id``, as admin."""
         from graphql import parse
@@ -408,3 +447,11 @@ async def test_graphql_delete_writes_the_table_it_names(model, table_id) -> None
         rows = sorted(con.execute(f"SELECT id, name FROM {catalog}.{schema}.customer").fetchall())
         written = _SALES_ROWS if each == SALES else _HR_ROWS
         assert rows == [row for row in written if each != table_id or row[0] != 1]
+
+
+@pytest.mark.parametrize(
+    "model", ["pg", "crm"], ids=["same source", "another source"], indirect=True
+)
+@_EACH
+async def test_rest_reads_each_tables_own_rows(model, role, table_id) -> None:
+    assert await model.rest(role, table_id) == _expected(role, table_id)
