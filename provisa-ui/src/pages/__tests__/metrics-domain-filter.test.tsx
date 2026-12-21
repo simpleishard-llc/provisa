@@ -46,10 +46,13 @@ const auth = vi.hoisted(() => ({ role: { id: "analyst" }, domainAccess: ["*"] as
 vi.mock("../../context/AuthContext", () => ({ useAuth: () => auth }));
 
 // The navbar's selection: sales checked of sales, finance and hr.
+// One Set for every render, as the provider's state is: a new one each render re-runs every
+// effect that depends on it, and one whose answer re-renders the page then runs without end.
+const checkedDomains = vi.hoisted(() => new Set<string>(["sales"]));
 vi.mock("../../context/DomainFilterContext", () => ({
   useDomainFilter: () => ({
     domains: ["sales", "finance", "hr"],
-    checkedDomains: new Set(["sales"]),
+    checkedDomains,
     domainsEnabled: true,
     ensureDomainChecked: vi.fn(),
   }),
