@@ -1091,9 +1091,7 @@ def qualified_filter(
     saves applies (REQ-1676).
     """
     refuse_unresolved_tables(rule)
-    pred = _qualified_predicate(
-        own_relations_reserved(rule), alias, names, list(column_types or ())
-    )
+    pred = _qualified_predicate(rule, alias, names, list(column_types or ()))
     problem = unanswered(pred, names, columns_of, answers_of)
     if problem is not None:
         # REQ-263: a registered table the relation reaches holds only its stored names.
@@ -1106,6 +1104,8 @@ def qualified_filter(
         raise RuleNameUnanswered(f"Row rule: {problem}{advice}")
     _refuse_open_names(pred, alias, row, columns_of, model_only, answers_of)
     _qualify_row_names(pred, alias)
+    # Judged as its author named its relations; read under governance's names (REQ-266).
+    pred = own_relations_reserved(pred)
     for column in pred.find_all(exp.Column):
         if column.find_ancestor(exp.Query) is not None:
             column.meta[RULE_NAME_AS_JUDGED] = True

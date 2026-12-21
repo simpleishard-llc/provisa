@@ -219,6 +219,7 @@ async def test_the_lowering_renames_no_name_of_a_rule_subquery(monkeypatch):
     from sqlglot import exp
 
     from provisa.compiler.cte_utils import RULE_NAME_AS_JUDGED
+    from provisa.compiler.rls import RULE_RELATION
     from provisa.compiler.sql_rewrite import lowered_to_physical
     from provisa.pgwire import _pipeline
 
@@ -239,7 +240,8 @@ async def test_the_lowering_renames_no_name_of_a_rule_subquery(monkeypatch):
     assert where is not None
     where.set("this", exp.and_(where.this, twin))
     physical = lowered_to_physical(governed.tree.copy(), governed.ctx)
-    names = [c.name for c in physical.find_all(exp.Column) if c.table == "d"]
+    # Cells, read as ``d``, under the name governance reads a rule's relation by (REQ-266).
+    names = [c.name for c in physical.find_all(exp.Column) if c.table == f"{RULE_RELATION}_0"]
     assert names.count("price") == 1 and names.count("FareAmt") == 1, physical.sql()
 
 
