@@ -3737,10 +3737,13 @@ def test_the_zaychik_image_is_primed_in_the_default_branch_cache_scope():
     "ref, mains, saved",
     [
         ("refs/heads/main", None, "true"),
+        # Run 50922134576: main's kept entries were evicted, and a release that saved no copy of
+        # its own asked Maven Central again on every lane run (HTTP 429).
+        ("refs/heads/release/v0.1.0-alpha.999", None, "true"),
         ("refs/heads/fix/x", "FROM a\n", "false"),
         ("refs/heads/fix/x", "FROM b\n", "true"),
     ],
-    ids=["main", "branch-with-mains-zaychik", "branch-with-its-own-zaychik"],
+    ids=["main", "release", "branch-with-mains-zaychik", "branch-with-its-own-zaychik"],
 )
 def test_a_branch_saves_the_zaychik_image_only_when_its_source_differs_from_mains(
     tmp_path, ref, mains, saved
