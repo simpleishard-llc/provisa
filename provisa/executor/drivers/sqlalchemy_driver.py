@@ -31,7 +31,7 @@ from contextlib import contextmanager
 from typing import Any
 
 from provisa.core import request_deadline
-from provisa.core.sync_pool import SOURCE_POOL_MAX
+from provisa.core.sync_pool import SOURCE_POOL_MAX, kept_pool
 from provisa.transpiler.bind_style import NAMED, BindStyle, BoundStatement
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
 from provisa.executor.drivers.row_load import BatchLimits, RowLoad, RowsMayRemain
@@ -118,9 +118,10 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
             database=database or None,
         )
         loop = asyncio.get_running_loop()
-        # Pooling args are dialect-specific (sqlite pools differ), so keep create_engine minimal and
-        # let each dialect apply its own default pool. Engine construction is cheap but blocking.
-        self._engine = await loop.run_in_executor(None, lambda: create_engine(url))
+        # REQ-1895: the source's own sizes, every connection kept until unused for POOL_IDLE_S.
+        # Engine construction is cheap but blocking.
+        pool = kept_pool(url, least=min_pool, most=max_pool)
+        self._engine = await loop.run_in_executor(None, lambda: create_engine(url, **pool))
 
     async def execute(self, statement: BoundStatement) -> QueryResult:
         loop = asyncio.get_running_loop()
