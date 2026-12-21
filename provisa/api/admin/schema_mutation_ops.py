@@ -442,6 +442,11 @@ async def register_table(
     _stated_refusal = stated_tags_refusal(input)  # REQ-2282
     if _stated_refusal is not None:
         return _stated_refusal
+    from provisa.api.admin._table_ops import view_form_refusal
+
+    _form_refusal = view_form_refusal(input)  # REQ-039
+    if _form_refusal is not None:
+        return _form_refusal
     # REQ-1531/REQ-433: a registration names its domain, on every path; refused before anything else.
     _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias, input.columns)
     if _no_domain is not None:

@@ -5690,6 +5690,11 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         else:
             _kept_metrics = keep_left_out(input, _stored)
         land_transform_view(input)  # REQ-2131: a view applying a column transform is landed
+        from provisa.api.admin._table_ops import view_form_refusal
+
+        _form_refusal = view_form_refusal(input)  # REQ-039
+        if _form_refusal is not None:
+            return _form_refusal
         columns, _col_err = await _build_columns_for_input(pool, input)
         if _col_err is not None:
             return _col_err

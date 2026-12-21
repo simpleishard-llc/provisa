@@ -646,6 +646,62 @@ def _renamed_elsewhere(ctx: CompilationContext, physical: TableKey) -> bool:  # 
     )
 
 
+def unlowered_forms(tree: exp.Expr) -> list[str]:  # REQ-039
+    """Each FROM item of ``tree`` -- read after :func:`stage2.flatten_leftmost_join_groups` --
+    that no lowering writes out as it reads (:func:`normalized_tables` rebuilds a table from its
+    name, alias and sample, and a LATERAL is written out without the JOINs on it), written out as
+    a problem: a parenthesised group (on the right of a join, or under an alias), a JOIN written
+    on a joined item, and a PIVOT. Governance refuses the same forms in a client's statement
+    (stage2.parenthesised_join_tables, stage2.joined_on_an_item)."""
+    from provisa.compiler.cte_utils import (
+        comma_listed,
+        in_a_writes_list,
+        joins_on_an_item,
+        parenthesised_items,
+    )
+    from provisa.compiler.stage2 import joined_on_an_item_message
+
+    return (
+        [
+            f"{group.sql(dialect='postgres')!r} is a parenthesised FROM item, which is not "
+            "supported: write its relations without parentheses, each join after the one before "
+            "it with its own ON"
+            for group in parenthesised_items(tree)
+        ]
+        + [
+            joined_on_an_item_message(item)
+            for item in joins_on_an_item(tree)
+            if not (in_a_writes_list(item) and comma_listed(item) is not None)
+        ]
+        + [
+            f"Relation {table.sql(dialect='snowflake')!r} carries a PIVOT or UNPIVOT, which is not "
+            "supported here"
+            for table in tree.find_all(exp.Table)
+            if table.args.get("pivots")
+        ]
+    )
+
+
+def refuse_unlowered_view(sql: str, what: str) -> None:  # REQ-039
+    """Refuse, at its save, the view or materialized view SQL ``sql`` holding a form its lowering
+    does not write out as it reads (:func:`unlowered_forms`): a schema build lowers every saved
+    view, so one saved of such a form would stop it. Raises ValueError naming the form (V006)."""
+    from sqlglot.errors import ParseError
+
+    from provisa.compiler.stage2 import flatten_leftmost_join_groups
+
+    try:
+        # REQ-913: admin-rule -- the view SQL an administrator submitted, read where the save
+        # receives it, before it is stored.
+        tree = sqlglot.parse_one(sql, read="postgres")
+    except ParseError as exc:
+        raise ValueError(f"{what} does not parse: {exc}") from exc
+    flatten_leftmost_join_groups(tree)
+    problems = unlowered_forms(tree)
+    if problems:
+        raise ValueError(f"[V006] {what}: {problems[0]}")
+
+
 def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # REQ-641, REQ-913
     """Qualify and quote all table references using CompilationContext, in place; the statement
     returned is ``tree``.
@@ -666,7 +722,11 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
 
     from provisa.compiler import temp_tables
     from provisa.compiler.naming import registered_name, relation_key
+    from provisa.compiler.stage2 import flatten_leftmost_join_groups
 
+    # REQ-039: a left-deep group, ((a JOIN b ON ..) LEFT JOIN c ON ..), is a JOIN after a JOIN, as
+    # governance reads it: a view's or MV's SQL, never governed, is read so too, its JOINs kept.
+    flatten_leftmost_join_groups(tree)
     for lateral in tree.find_all(exp.Lateral):
         if lateral.args.get("joins"):
             # REQ-039: a JOIN written on a LATERAL is no part of it written out: refused by name,

@@ -512,6 +512,22 @@ def land_transform_view(input) -> None:  # REQ-2131
         input.materialize = True
 
 
+def view_form_refusal(input) -> "MutationResult | None":  # REQ-039
+    """The save of ``input`` refused when its view SQL holds a form no lowering writes out as it
+    reads (sql_rewrite.refuse_unlowered_view): refused here, before anything is stored, never at
+    the schema build that lowers every saved view."""
+    from provisa.api.admin.types import MutationResult
+    from provisa.compiler.sql_rewrite import refuse_unlowered_view
+
+    if not isinstance(input.view_sql, str) or not input.view_sql:
+        return None
+    try:
+        refuse_unlowered_view(input.view_sql, f"view {input.table_name!r}")
+    except ValueError as refused:
+        return MutationResult(success=False, message=str(refused))
+    return None
+
+
 async def _build_columns_for_input(pool, input) -> "tuple[list, MutationResult | None]":
     """Resolve the effective column list for a table registration or update.
 
