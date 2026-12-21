@@ -45,8 +45,10 @@ NO_CANCEL: dict[str, str] = {
         "Its Python driver has no cancel. The statement runs until MonetDB finishes it."
     ),
     "Qdrant source": (
-        "Its API has no cancel. Each read carries a time limit of 5 seconds, or what is left of "
-        "the request if that is less, and Qdrant stops the read at that limit."
+        "Its API has no cancel. Each call of a read or a write carries a time limit of 5 "
+        "seconds, or what is left of the request if that is less. Qdrant stops a read at that "
+        "limit. A write it has not applied by then fails the statement, and Qdrant still "
+        "applies it."
     ),
 }
 

@@ -164,7 +164,7 @@ def test_a_roles_repeated_graphql_rows_build_its_governance_once(monkeypatch):
 
 
 #: What an entry keeps of a statement read live in eu, and what a hit on it says.
-_READ = {"region": "eu", "replicas": [], "views": []}
+_READ = {"region": "eu", "replicas": [], "views": [], "in_memory": []}
 _CACHED = {"cache_age_seconds": 42, "cached_region": "eu"}
 
 
@@ -304,6 +304,29 @@ def test_a_cached_answer_names_the_replicas_its_entry_was_built_from_not_the_pla
     )
     assert data_age(rebuilt, entry) == _CACHED
     assert data_age(rebuilt, entry, 1) == {**_CACHED, "replicas": [built]}
+
+
+def test_a_read_of_rows_held_in_memory_names_each_table_and_view_with_when_they_were_read():
+    """REQ-1920 (amended 2026-12-14): a table as a replica is named, a view as a stored view is."""
+    at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    plan = stand_in_plan(
+        held_read={("sales-pg", "public", "zones"): at, ("__derived__", "views", "held"): at},
+    )
+    read_at = "2026-01-02T03:04:05+00:00"
+    held = [
+        {"source": "sales-pg", "schema": "public", "table": "zones", "read_at": read_at},
+        {"view": "views.held", "read_at": read_at},
+    ]
+    assert data_age(plan, None) == {"in_memory": held}
+    said = read_from(plan)
+    assert said["in_memory"] == held
+    # A cached answer of it says the same of what it was read from.
+    entry = SimpleNamespace(age_seconds=3, reads=[said])
+    assert data_age(stand_in_plan(), entry) == {
+        "cache_age_seconds": 3,
+        "cached_region": said["region"],
+        "in_memory": held,
+    }
 
 
 # --- the model commit: named only when proven ------------------------------------------------------

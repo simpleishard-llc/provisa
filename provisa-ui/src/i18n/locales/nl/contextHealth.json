@@ -89,6 +89,15 @@
     "bulkAcceptUndo": "Ongedaan maken",
     "bulkAcceptTitle": "Voorgestelde termranden accepteren",
     "bulkAcceptEdge": "Termrand",
-    "bulkAcceptCovers": "Relaties"
+    "bulkAcceptCovers": "Relaties",
+    "crosswalkTitle": "Geweigerde kruisverwijzingsrijen",
+    "crosswalkCount": "Niet-gekoppelde rijen",
+    "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, systeem {{system}}, sleutel {{key}}",
+    "crosswalkReason": {
+      "no_golden_id": "Geen gouden ID",
+      "unmapped_system": "Geen toewijzing noemt het bronsysteem (gouden ID {{golden}})",
+      "undecodable_key": "De sleuteltekst laat zich niet decoderen tot de sleutel van de tabel (gouden ID {{golden}})",
+      "no_source_row": "Geen rij van de toegewezen tabel heeft deze sleutel (gouden ID {{golden}})"
+    }
   }
 }

@@ -1059,7 +1059,11 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         # store_connection.py
         # store_scope.py
         # store_writer.py
-        # trino_connectors.py
+        # trino_connectors.py: a ClickHouse catalog made again with its query condition cache off
+        # (REQ-986): the name validated, each property a Trino literal, as create_catalog writes them
+        ("trino_connectors.py", "post_create", "name"),
+        ("trino_connectors.py", "post_create", "said"),
+        ("trino_connectors.py", "post_create", "self.trino_connector"),
     }
 )
 

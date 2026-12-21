@@ -1,88 +1,39 @@
-// An answer on its way to the client: written whole at once when it is small, and otherwise in
-// chunks as its rows are (REQ-2399).
+// The frames of an answer over HTTP/1.1, as uvicorn writes them: its head, and its document in
+// chunks (REQ-2399). When each part goes is the core's (core/out.rs).
 
 use std::cell::Cell;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use ops_pgexec::Cancelled;
-
+use crate::core::Frame;
 use crate::front::Front;
-use crate::run::{Client, Limits};
 
-/// What is held of an answer before it is sent, when its rows have not said so first: past it a
-/// failure is the answer's, not the request's.
-const HELD: usize = 64 * 1024 * 1024;
-/// The least sent at a time of an answer on its way.
-const CHUNK: usize = 64 * 1024;
-
-/// An answer and how much of it the client has.
-pub struct Sending<'a> {
+/// An answer's frames.
+pub struct Http<'a> {
     front: &'a Front,
     origin: Option<&'a str>,
     close: bool,
-    /// What is written of the document and not yet sent.
-    pub text: Vec<u8>,
-    /// Whether the head and a part of the document have been sent.
-    pub begun: bool,
     /// How old the response cache's answer is, in seconds, when it gave this one.
     pub cache_age: Option<u64>,
-    /// How long the client has taken to be sent what it has.
-    pub took: Duration,
-    sent: u64,
 }
 
-impl<'a> Sending<'a> {
+impl<'a> Http<'a> {
     pub fn new(front: &'a Front, origin: Option<&'a str>, close: bool) -> Self {
-        Self { front, origin, close, text: Vec::new(), begun: false, cache_age: None, took: Duration::ZERO, sent: 0 }
+        Self { front, origin, close, cache_age: None }
     }
+}
 
-    /// The document's bytes the client has been sent.
-    pub fn sent(&self) -> u64 {
-        self.sent
-    }
+/// An answer on its way to an HTTP client.
+pub type Sending<'a> = crate::core::Out<Http<'a>>;
 
-    /// The document's bytes, sent or not.
-    pub fn document(&self) -> u64 {
-        self.sent + self.text.len() as u64
-    }
-
-    /// `may_begin`: what is written can no longer be taken back.
-    pub fn is_due(&self, may_begin: bool) -> bool {
-        self.text.len() >= if self.begun || may_begin { CHUNK } else { HELD }
-    }
-
-    /// Sends what is written so far.
-    pub async fn send<C: Client>(&mut self, limits: &mut Limits<'_, C>) -> Result<(), Cancelled> {
-        let mut out = Vec::with_capacity(self.text.len() + if self.begun { 32 } else { 512 });
-        if !self.begun {
-            self.begun = true;
-            self.head(&mut out);
-        }
-        out.extend_from_slice(format!("{:x}\r\n", self.text.len()).as_bytes());
-        out.extend_from_slice(&self.text);
+impl Frame for Http<'_> {
+    fn part(&self, text: &[u8], out: &mut Vec<u8>) {
+        out.extend_from_slice(format!("{:x}\r\n", text.len()).as_bytes());
+        out.extend_from_slice(text);
         out.extend_from_slice(b"\r\n");
-        self.sent += self.text.len() as u64;
-        self.text.clear();
-        let begun = Instant::now();
-        let sent = limits.send(&out).await;
-        self.took += begun.elapsed();
-        sent
     }
 
-    /// What is left to send, which ends the answer. One chunk when it is all of it, since Python
-    /// sends the same document in chunks.
-    pub fn rest(self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.text.len() + 512);
-        if !self.begun {
-            self.head(&mut out);
-        }
-        if !self.text.is_empty() {
-            out.extend_from_slice(format!("{:x}\r\n", self.text.len()).as_bytes());
-            out.extend_from_slice(&self.text);
-            out.extend_from_slice(b"\r\n");
-        }
+    fn end(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(b"0\r\n\r\n");
-        out
     }
 
     /// The answer's head as uvicorn writes it.

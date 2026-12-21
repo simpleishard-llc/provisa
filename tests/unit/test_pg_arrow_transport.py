@@ -119,6 +119,9 @@ def _runtime(dsn="postgresql://provisa@localhost:5432/warehouse"):
 
     runtime = PgFederationRuntime.__new__(PgFederationRuntime)
     runtime._engine_dsn = dsn  # pyright: ignore[reportAttributeAccessIssue]
+    # REQ-986: __init__ also sets the DSN every engine connection opens with: the engine's own
+    # until an attached ClickHouse server needs pg_clickhouse's session settings in its options.
+    runtime._session_dsn = dsn  # pyright: ignore[reportAttributeAccessIssue]
     # REQ-1895: __init__ now also sets _adbc_pool (lazily-created ADBC connection pool) —
     # replicate that subset of __init__'s state since this fixture bypasses __init__ entirely.
     runtime._adbc_pool = None  # pyright: ignore[reportAttributeAccessIssue]

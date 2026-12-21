@@ -76,7 +76,7 @@ from provisa.federation.file_locks import ReadersWriterGate
 from provisa.federation.sql_nodes import insert_select, select_all
 from provisa.federation.sql_nodes import table as table_node
 from provisa.federation.land_guard import LandGuard
-from provisa.executor.drivers import clickhouse_condition_cache
+from provisa.federation import clickhouse_condition_cache
 from provisa.executor.drivers.clickhouse import read_rows
 from provisa.executor.result import QueryResult, ResultStream
 

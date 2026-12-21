@@ -26,6 +26,7 @@ import { GRAPH_NODE_CAPS } from "../provisa-graph/cap";
 import { OverCapHint } from "../provisa-graph/OverCapHint";
 import { useWithoutParameterized } from "./useWithoutParameterized";
 import { useWithoutViews } from "./useWithoutViews";
+import { useGraphOptions } from "./useGraphOptions";
 import { HopsControl } from "./HopsControl";
 import { depthOf, depthValue } from "./hops";
 import { useDomainFilter } from "../../context/DomainFilterContext";
@@ -121,6 +122,7 @@ export function GraphExplorer({
   onExpand,
   search,
   settingsKey,
+  optionsKey,
   exportName,
   query,
   within = null,
@@ -157,6 +159,11 @@ export function GraphExplorer({
   search?: string;
   /** Which graph's settings these are (graphSettings.ts): kept across reloads, per graph. */
   settingsKey: GraphKey;
+  /** Where its options -- hops, Include parameterized tables, Include views, 2D/3D -- are kept,
+   * ``settingsKey`` unless named: an inline graph names its expanded graph's, so the two open with
+   * the same options and a change in either shows in the other (maintainer 2026-12-21), while the
+   * expanded graph's other settings stay its own. */
+  optionsKey?: GraphKey;
   /** What the graph's exports are named after; the preset drawn is added ("ontology-taxonomy"). */
   exportName: string;
   /** REQ-2136: the layers and the domain, edge type and status filters run in the view's query.
@@ -235,8 +242,6 @@ export function GraphExplorer({
     attraction: 1 as number,
     // The floor grid is not drawn until the reader turns Grid on (REQ-2239, amended 2026-11-13).
     grid: false as boolean,
-    // REQ-2174: drawn in 2D, laid out flat through a face-on camera.
-    flat: opensFlat as boolean,
     // REQ-2174: auto opens in the preset's own layout, else Force; else the reader's Force or Layered.
     layout: "auto" as string,
     // REQ-2174 (ONE ONTOLOGY GRAPH): whether lateral term edges (related to, synonym of...) are drawn.
@@ -248,6 +253,8 @@ export function GraphExplorer({
     tags: [] as string[],
     sensitivities: [] as string[],
   });
+  // Its options (hops, Include parameterized tables, Include views, 2D/3D), per surface.
+  const options = useGraphOptions(optionsKey ?? settingsKey, opensFlat, initialDepth);
   const preset: PresetId = scope.presetOrder.includes(saved.preset as PresetId)
     ? (saved.preset as PresetId)
     : initialPreset;
@@ -259,7 +266,7 @@ export function GraphExplorer({
   const touring = useContext(TourRunningContext);
   const [tourFlat, setTourFlat] = useState(true);
   // The entity map is a lane diagram, drawn in 2D only.
-  const flat = entityMap || (touring ? tourFlat : (saved.flat as boolean));
+  const flat = entityMap || (touring ? tourFlat : options.flat);
   // A layer the graph always draws is on whatever was remembered (an old "ontology off" too).
   // REQ-2174 (2D SHOWS ONLY 2D CONTROLS): in 2D the lane diagram is the only layout and the
   // Layers control is not shown, so the preset's own layers are drawn.
@@ -279,7 +286,7 @@ export function GraphExplorer({
   const attraction = Math.min(ATTRACTION_MAX, Math.max(ATTRACTION_MIN, saved.attraction as number));
   const grid = saved.grid as boolean;
   const [focus, setFocus] = useState<string[]>(initialFocus ? [initialFocus] : []);
-  const [depth, setDepth] = useState(initialDepth);
+  const { depth, setDepth } = options;
   const lateral = saved.lateral as boolean;
   // The neighbourhood a focus draws, to the depth chosen.
   const reachScope = useMemo(
@@ -338,7 +345,7 @@ export function GraphExplorer({
   const setRotate = (on: boolean) => save("rotate", on);
   const setAttraction = (v: number) => save("attraction", v);
   const setGrid = (on: boolean) => save("grid", on);
-  const setFlat = (on: boolean) => (touring ? setTourFlat(on) : save("flat", on));
+  const setFlat = (on: boolean) => (touring ? setTourFlat(on) : options.setFlat(on));
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const toggleExpanded = (id: string) =>
     setExpanded((prev) => {
@@ -468,9 +475,10 @@ export function GraphExplorer({
     [focusKey, queryOwnFocus],
   );
   // REQ-2174 (amended 2026-12-05): parameterized tables are drawn on asking, a centre always.
-  const params = useWithoutParameterized(data, [...filters.focus, ...stated], testId);
+  const centres = [...filters.focus, ...stated];
+  const params = useWithoutParameterized(data, centres, testId, options.parameterized);
   // REQ-2174 (amended 2026-12-17): views are drawn where they compute a value, all on asking.
-  const views = useWithoutViews(params.graph, [...filters.focus, ...stated], testId);
+  const views = useWithoutViews(params.graph, centres, testId, options.views);
   const shown = useMemo(() => {
     // The page's search, when it drives the focus: what it matches, by title or definition.
     const items = search === undefined ? null : searchItems(search);
@@ -815,10 +823,9 @@ export function GraphExplorer({
         <ResetSettingsButton
           onReset={() => {
             resetSettings();
-            if (home !== null) {
-              setFocus([home]);
-              setDepth(initialDepth);
-            }
+            // Options kept under another graph's key are set back there, its other settings left.
+            if (optionsKey !== undefined) options.reset();
+            if (home !== null) setFocus([home]);
           }}
           testId={testId}
         />

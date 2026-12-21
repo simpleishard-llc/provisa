@@ -5,10 +5,11 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use ops_redis::{Lent, Link};
 
-use crate::answer::{pending, record, Caller, Read, Short};
-use crate::front::{Adapter, Cached, CachedTimes, Pending, Recorder, Served};
+use crate::answer::{Caller, Read};
+use crate::core::{pending, record, Pending, Recorder, Short};
+use crate::front::{Adapter, Cached, CachedTimes, Served};
 use crate::json::{self, Segment};
-use crate::run::{Client, Limits};
+use crate::core::{Client, Limits};
 use crate::sending::Sending;
 
 /// What is written of a long answer before it is sent on.
@@ -96,7 +97,7 @@ impl Adapter {
         let (read, writing) = (begun.elapsed(), Instant::now());
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
         let age = (now - kept.at) as u64; // whole seconds; 0 for one kept by a clock ahead of this one
-        sending.cache_age = Some(age);
+        sending.frame.cache_age = Some(age);
 
         // Each field's record says what its own rows were read from; the request's, what they all were.
         let owing = |reads: Box<str>, rows| Pending {

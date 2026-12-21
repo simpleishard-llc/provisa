@@ -260,6 +260,7 @@ async def test_the_raw_sql_pipeline_reads_the_hint_off_the_statement(monkeypatch
             False,
             {"pg"},
             (),
+            {},
         )
 
     monkeypatch.setattr(app_mod, "state", gov_state(["*"]), raising=False)
@@ -367,6 +368,7 @@ async def test_the_compiled_pipeline_carries_the_hint_onto_the_plan(monkeypatch)
             False,
             {"pg"},
             (),
+            {},
         )
 
     monkeypatch.setattr(app_mod, "state", gov_state(["*"]), raising=False)
