@@ -547,13 +547,14 @@ async def test_a_query_holding_insert_into_text_is_read_as_a_query(seeded):
     """A SELECT whose text holds "INSERT INTO" (a literal, or a value bound into it) is a query:
     the source answers its rows, or its column names when no row matches, read through each of
     the driver's reads, a column that needs its ClickHouse type (DESCRIBE) among them."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from provisa.executor.drivers.clickhouse import ClickHouseDriver
 
     text = _LOOKS_LIKE_AN_INSERT
     at = "toDateTime('2024-01-02 03:04:05', 'UTC')"
-    when = datetime(2024, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    # The row read gives a DateTime in UTC as its naive wall time.
+    when = datetime(2024, 1, 2, 3, 4, 5)
     literal_rows = _ch(f"SELECT id, '{text}' AS note FROM {seeded} ORDER BY id")
     literal_none = _ch(f"SELECT id, name FROM {seeded} WHERE name = '{text}'")
     typed_rows = _ch(f"SELECT id, {at} AS at FROM {seeded} WHERE name <> '{text}' ORDER BY id")
