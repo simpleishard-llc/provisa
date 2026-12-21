@@ -137,14 +137,14 @@ const STEPS = demoTourSteps(
   [],
 );
 
-function dialog(defaultDomains: string[] = ["bank"]) {
+function dialog(defaultDomains: string[] = ["bank"], onClose: () => void = () => undefined) {
   return render(
     <FindTermsHarness
       terms={[]}
       domainOptions={["bank"]}
       domainsEnabled
       defaultDomains={defaultDomains}
-      onClose={() => undefined}
+      onClose={onClose}
       onGlossaryChanged={() => undefined}
     />,
   );
@@ -219,10 +219,43 @@ describe("a find_terms step", () => {
     api.cancelScan.mockResolvedValue({
       scan: { ...RUNNING, status: "failed", error: "cancelled by visitor" },
     });
-    dialog([]);
+    const closed = vi.fn();
+    dialog([], closed);
     await screen.findByTestId("find-terms-start");
     const acted = await runUiActions(find.actions as UiAction[], RUN);
+    expect(closed).not.toHaveBeenCalled();
     expect(acted.steps.at(-1)).toMatch(/^Pressed/);
+    expect(acted.success).toBe(true);
+    expect(api.startScan).toHaveBeenCalledWith({ url: RULE }, ["bank"], null);
+    await waitFor(() => expect(document.querySelector(find.element)).not.toBeNull());
+  });
+
+  it("keeps Find terms open when it already proposes the domains it names", async () => {
+    // A demo's sandbox proposes its one domain, so choosing it opens no list. The Escape that
+    // closes a list the choices opened reached the window's own Escape instead and closed Find
+    // terms: its Start was gone (run 50799647553, "no element with test id find-terms-start").
+    const [find] = demoTourSteps(
+      [
+        {
+          key: "find",
+          route: "/context/ontology",
+          capability: "glossary_read",
+          find_terms: { url: RULE, domains: ["bank"] },
+        },
+      ],
+      [],
+    );
+    api.fetchScans.mockResolvedValue([]);
+    api.startScan.mockResolvedValue({ scan: RUNNING, document: {} });
+    api.fetchScan.mockResolvedValue({ scan: RUNNING, drafts: [] });
+    api.cancelScan.mockResolvedValue({
+      scan: { ...RUNNING, status: "failed", error: "cancelled by visitor" },
+    });
+    const closed = vi.fn();
+    dialog(["bank"], closed);
+    await screen.findByTestId("find-terms-start");
+    const acted = await runUiActions(find.actions as UiAction[], RUN);
+    expect(closed).not.toHaveBeenCalled();
     expect(acted.success).toBe(true);
     expect(api.startScan).toHaveBeenCalledWith({ url: RULE }, ["bank"], null);
     await waitFor(() => expect(document.querySelector(find.element)).not.toBeNull());

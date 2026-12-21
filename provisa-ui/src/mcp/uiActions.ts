@@ -300,8 +300,12 @@ async function chooseIn(
         : await pickPublished(el, picker, label, ctx);
     if (why) return { why };
   }
-  // Close the list the choices opened, as Escape closes it for a person.
-  el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  // Close the list the choices opened, as Escape closes it for a person. Only a list still open:
+  // with none (the options were held already, or the list closed on its pick) the Escape reaches
+  // the window, and a dialog the picker is in closes on it.
+  if (listOpen(el)) {
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  }
   const now = pickerOf(el);
   return { holds: now === null ? null : selectedLabels(now) };
 }
@@ -327,12 +331,17 @@ function chooseInSelect(el: HTMLSelectElement, wanted: string[]): Chosen {
   return { holds: [...el.selectedOptions].map((o) => (o.textContent ?? "").trim()) };
 }
 
+/** Whether the list `el` controls is open: it names one, and the screen has it. */
+function listOpen(el: HTMLElement): boolean {
+  const list = el.getAttribute("aria-controls");
+  return list !== null && document.getElementById(list) !== null;
+}
+
 /** Opens the list `el` controls and clicks its option labelled `label`; why not, if it cannot. */
 async function clickInList(el: HTMLElement, label: string, ctx: UiActionContext) {
   const wanted = normalized(label);
   // A list already open is not pressed again: a press toggles a list that does not search closed.
-  const openList = el.getAttribute("aria-controls");
-  if (openList === null || document.getElementById(openList) === null) click(el);
+  if (!listOpen(el)) click(el);
   const deadline = Date.now() + ctx.waitMs;
   for (;;) {
     // Read each time: the list it controls is named once the open dropdown has rendered.
