@@ -27,7 +27,16 @@ import pytest
 
 from provisa.executor.drivers.postgresql import PostgreSQLDriver
 from tests.bound_statements import bound
-from tests.statement_forms import ASKED, FORMS, NOT_POSTGRES, on_its_own_text
+from tests.statement_forms import (
+    ASKED,
+    ASKED_MOMENTS,
+    FORMS,
+    MOMENT_COLUMNS,
+    MOMENT_FORMS,
+    NOT_POSTGRES,
+    TABLE_ROWS,
+    on_its_own_text,
+)
 from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
 from tests.unit.test_statement_shape import _built, _sql, orders  # noqa: F401
 
@@ -53,12 +62,9 @@ def database():
                 db.execute("CREATE SCHEMA sales")
                 db.execute(
                     "CREATE TABLE sales.orders (id int, region varchar(20), code char(5),"
-                    " amount numeric(10,2), placed date, kind int)"
+                    f" amount numeric(10,2), placed date, kind int, {MOMENT_COLUMNS})"
                 )
-                db.execute(
-                    "INSERT INTO sales.orders VALUES (1, 'a', 'c', 1.5, '2024-01-01', 1),"
-                    " (2, 'b', 'c', 2.5, '2024-01-02', 2), (3, 'a', 'd', 9, '2024-01-03', 1)"
-                )
+                db.execute(f"INSERT INTO sales.orders VALUES {TABLE_ROWS}")
             yield name
         finally:
             admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
@@ -87,5 +93,46 @@ async def test_a_kept_statement_answers_as_its_text_does_on_postgres(
             sql = FORMS[form].format(*values)
             own = await answered(await on_its_own_text(orders, ask, sql))
             assert await answered(await ask(orders, sql)) == own, values
+    finally:
+        await driver.close()
+
+
+@pytest.mark.parametrize("ask", [_sql, _built])
+@pytest.mark.parametrize("form", sorted(MOMENT_FORMS))
+async def test_a_kept_moment_answers_as_its_text_does_on_postgres(
+    orders,  # noqa: F811
+    database,
+    ask,
+    form,
+):
+    """A date, a timestamp, an instant or a uuid bound as its column's type (REQ-1877, amended
+    2026-12-14), read through the PostgreSQL source's driver in a session not on UTC: the rows,
+    or the refusal, of each value's own text."""
+    driver = PostgreSQLDriver()
+    await driver.connect(
+        min_pool=1,
+        max_pool=1,
+        database=database,
+        libpq={"options": "-c TimeZone=America/Sao_Paulo"},
+        **_PG,
+    )
+
+    async def answered(plan):
+        try:
+            made = await plan
+            ran = await driver.execute(
+                bound(made.sql, made.exec_params or (), style=PostgreSQLDriver.bind_style)
+            )
+            return sorted(map(str, ran.rows))
+        except Exception as refused:  # noqa: BLE001 -- compared: a refusal is the text's own too
+            return type(refused).__name__
+
+    try:
+        zone = await driver.execute(bound("SHOW TimeZone", style=PostgreSQLDriver.bind_style))
+        assert zone.rows == [("America/Sao_Paulo",)]
+        for values in ASKED_MOMENTS:
+            sql = MOMENT_FORMS[form].format(*values)
+            own = await answered(on_its_own_text(orders, ask, sql))
+            assert await answered(ask(orders, sql)) == own, values
     finally:
         await driver.close()
