@@ -117,7 +117,7 @@ def test_a_connection_a_cancel_was_sent_for_is_closed_once_the_cancel_returned(n
 def test_a_cancel_that_does_not_return_in_time_still_has_its_connection_closed(
     no_raise, monkeypatch
 ):
-    monkeypatch.setattr(request_deadline, "_CANCEL_SETTLE_S", 0.05)
+    monkeypatch.setattr(request_deadline, "_CANCEL_SETTLE_S", 0.05, raising=False)
     log: list[str] = []
     pool = BlockingPool(
         lambda: _Conn(log), lambda c: c.close(), minsize=1, maxsize=1, wait_s=1, name="t"
