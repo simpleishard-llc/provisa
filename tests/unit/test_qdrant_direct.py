@@ -746,3 +746,72 @@ async def test_the_route_check_leaves_the_callers_tree_unchanged(qdrant):
     kept = tree.copy()
     assert await driver.reason(tree, _TABLE) is None
     assert tree == kept
+
+
+# -- a write's time limit (REQ-1882, REQ-1905) ----------------------------------------------------
+
+
+class _Recording:
+    """The in-process client, each call's ``timeout`` recorded by the name of the call."""
+
+    def __init__(self, client: QdrantClient) -> None:
+        self._client = client
+        self.limits: dict[str, set] = {}
+
+    def __getattr__(self, name: str):
+        held = getattr(self._client, name)
+
+        def call(*args, **kw):
+            self.limits.setdefault(name, set()).add(kw.get("timeout"))
+            return held(*args, **kw)
+
+        return call
+
+
+async def test_every_call_of_a_qdrant_write_carries_what_is_left_of_the_request(
+    qdrant, monkeypatch
+):
+    """Qdrant's API has no cancel (``statement_cancel.NO_CANCEL``): each call of a write carries
+    the request's time limit, as each of a read does, or it waits on past the request's end."""
+    from provisa.core import request_deadline
+
+    driver, client = qdrant
+    seen = _Recording(client)
+    monkeypatch.setattr(QdrantConnection, "client", lambda self: seen)
+    model = type("M", (), {"id": "stub", "dimensions": 2})()
+    with (
+        patch("provisa.qdrant.table.registered_model", AsyncMock(return_value=model)),
+        request_deadline.within(60),
+    ):
+        for sql in [
+            'INSERT INTO "default"."docs" ("id", "title", "body_vec") VALUES (7, \'g\', \'[0.5, 0.5]\')',
+            'INSERT INTO "default"."docs" ("id", "title", "body_vec") VALUES (1, \'r\', \'[1, 1]\') '
+            'ON CONFLICT ("id") DO UPDATE SET "title" = EXCLUDED."title", '
+            '"body_vec" = EXCLUDED."body_vec"',
+            'UPDATE "default"."docs" SET "lang" = \'fr\', "body_vec" = \'[0, 1]\' '
+            'WHERE "pages" >= 5',
+            'DELETE FROM "default"."docs" WHERE "lang" = \'fr\'',
+        ]:
+            await driver.execute(_unbound(sql))
+    calls = {"retrieve", "upsert", "set_payload", "update_vectors", "count", "scroll", "delete"}
+    assert set(seen.limits) == calls
+    assert seen.limits == {name: {5} for name in calls}
+
+
+async def test_a_qdrant_write_not_applied_within_its_limit_is_an_error(qdrant, monkeypatch):
+    """Qdrant answers a write it accepted and did not apply within the call's time limit as
+    ``wait_timeout``, and applies it later: the statement fails, and says so, never reports the
+    points as written."""
+    driver, client = qdrant
+
+    class Late(_Recording):
+        def __getattr__(self, name: str):
+            if name != "delete":
+                return super().__getattr__(name)
+            return lambda **kw: models.UpdateResult(
+                operation_id=1, status=models.UpdateStatus.WAIT_TIMEOUT
+            )
+
+    monkeypatch.setattr(QdrantConnection, "client", lambda self: Late(client))
+    with pytest.raises(TimeoutError, match="applies it after"):
+        await driver.execute(_unbound('DELETE FROM "default"."docs" WHERE "lang" = \'en\''))
