@@ -172,7 +172,8 @@ describe("LibraryPage", () => {
     expect(await screen.findByTestId("reflib-why")).toHaveTextContent(
       "Why: the documents that give your data its meaning",
     );
-    expect(screen.getByTestId("page-title")).toHaveTextContent("Documents");
+    // Maintainer 2026-12-15: no page title; the help is at the foot of the section's list.
+    expect(screen.queryByTestId("page-title")).toBeNull();
   });
 
   it("filters the list by title, source or reader", async () => {
