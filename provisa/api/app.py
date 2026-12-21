@@ -5556,7 +5556,15 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
         await _region_store.close()
     _region_caches.clear()
     await state.source_pools.close_all()
+    # The view builds this process claimed and did not finish -- a scheduler job's or background
+    # build's the stops above abandoned -- are released, each as a failed build is: the next
+    # process builds them at once, not when the lease runs out (REQ-879).
+    from provisa.mv.coordination import release_held
+
+    _stopped = "its process stopped before the build ended"
     if state.tenant_db:
+        with tolerate_shutdown_failure("view build claims release"):
+            await release_held(state.tenant_db, _stopped)
         await state.tenant_db.close()
     # REQ-1244: every org with a dedicated federation engine owns a live terminal — close each,
     # then the shared engine (the deployment org's, reached through the boot's binding below).
@@ -5567,6 +5575,8 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
         _rt = state.org_registry.get(_oid)
         if _rt is not None and _oid != state.org_id:
             if _rt.tenant_db is not None:
+                with tolerate_shutdown_failure(f"org {_oid} view build claims release"):
+                    await release_held(_rt.tenant_db, _stopped)
                 with tolerate_shutdown_failure(f"org {_oid} tenant_db close"):
                     await _rt.tenant_db.close()
             if _rt.federation_engine is not None:

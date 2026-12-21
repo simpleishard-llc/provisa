@@ -54,6 +54,9 @@ const PARTY = {
   block_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
+  // Its class term's domains, as GET /admin/entities lists them (entities_router.py): a whole-org
+  // term, so the navbar's narrowing of the e2e org's domains never hides it (EntitiesPage.tsx).
+  domains: ["*"],
   sources: [
     source(1, "customers", "email", "identifier"),
     source(1, "customers", "full_name", "name"),
@@ -121,6 +124,28 @@ const DETAIL = {
       canonical: "ref.nicknames.canon",
       alias: "ref.nicknames.nick",
       score: null,
+    },
+  ],
+  // REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): one cross-reference table.
+  crosswalks: [
+    {
+      table_id: 6,
+      golden_column: "rowid_object",
+      system_column: "rowid_system",
+      source_table_column: null,
+      key_column: "pkey_src_object",
+      hidden: false,
+      table: "mdm.c_party_xref",
+      mappings: [
+        {
+          system: "CRM",
+          source_table: null,
+          table_id: 1,
+          separator: null,
+          columns: ["id"],
+          table: "crm.customers",
+        },
+      ],
     },
   ],
   exclusions: [
@@ -253,11 +278,13 @@ for (const width of [1280, 1900]) {
     const panel = page.getByTestId("entity-detail-party");
     await expect(panel).toBeVisible({ timeout: 90_000 });
     await expect(panel).toHaveClass(/panel-body/);
-    // Each tab holds its own sections; each is laid out at this width.
+    // Each tab holds its own sections; each is laid out at this width. The overview holds the
+    // sections defining the entity (REQ-2281, amended 2026-12-16) and its scan; matching holds the
+    // cross-reference tables (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE).
     const TABS: [string, number, string][] = [
       ["overview", 2, "entity-defined-party-doc-3-s-12"],
       ["sources", 3, "entity-attribute-tier"],
-      ["matching", 3, "entity-aliases-section"],
+      ["matching", 4, "entity-crosswalks-section"],
       ["references", 2, "entity-edge-rel-9"],
     ];
     for (const [tab, sections, shown] of TABS) {
@@ -324,5 +351,21 @@ for (const width of [1280, 1900]) {
       body: await page.screenshot({ fullPage: false }),
       contentType: "image/png",
     });
+    // REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the cross-reference
+    // tables, held ones listed above the table, column and mapping pickers.
+    const crosswalks = page.getByTestId("entity-edit-crosswalks");
+    await crosswalks.scrollIntoViewIfNeeded();
+    await expect(crosswalks.getByRole("listitem")).toHaveCount(1);
+    await page.getByTestId("entity-edit-crosswalk-add").scrollIntoViewIfNeeded();
+    await testInfo.attach(`entities-edit-crosswalks-${width}.png`, {
+      body: await page.screenshot({ fullPage: false }),
+      contentType: "image/png",
+    });
+    const crosswalkOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(crosswalkOverflow, "cross-reference fields wider than the window").toBeLessThanOrEqual(
+      0,
+    );
   });
 }

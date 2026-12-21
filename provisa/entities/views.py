@@ -161,7 +161,11 @@ def link_definition(
     parts: list[exp.Query] = [
         found
         for plan in plans
-        if (found := observation_select(plan.entity, plan.groundings, domain_id, plan.alias_lists))
+        if (
+            found := observation_select(
+                plan.entity, plan.groundings, domain_id, plan.alias_lists, plan.crosswalks
+            )
+        )
         is not None
     ]
     parts += [_text_input(t, node) for t, node in text if t.domain_id == domain_id]
