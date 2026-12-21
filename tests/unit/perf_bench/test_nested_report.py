@@ -212,6 +212,23 @@ def test_one_vm_does_both_halves_when_both_are_asked_for(tmp_path: Path) -> None
     assert not any("--earlier" in s or "carried" in s for s in steps)
 
 
+def test_the_nested_parts_take_the_arguments_given_them(tmp_path: Path) -> None:
+    """``--nested-args`` reach each part's step of the stage nested, after its own, so they win:
+    a run with a request limit keeps a failed request in its step instead of ending the part."""
+    out, home = tmp_path / "out", tmp_path / "home"
+    home.mkdir()
+    asked = ["--ref", "abc", "--stages", "nested", "--parts", "lean", "--product", "hasura"]
+    asked += ["--nested-args", "--limit-s 30 --window-s 6"]
+    env = os.environ | {"SPOT_BENCH": "true", "OUT": str(out)}
+    subprocess.run(["bash", str(BENCH / "timing.sh"), *asked], check=True, env=env)
+    (home / "step.sh").write_text('step() { echo "$*" >> ~/steps; }; finish() { :; }\n')
+    job = ["bash", str(out / "timing-job.sh")]
+    subprocess.run(job, check=True, env=os.environ | {"HOME": str(home), "REF": "abc"})
+    steps = {s.split()[0]: s for s in (home / "steps").read_text().splitlines()}
+    assert steps["nested-lean"].endswith("--parts lean --window-s 4 --limit-s 30 --window-s 6")
+    assert "--limit-s" not in steps["smoke-nested"]
+
+
 def test_the_table_of_cpus_is_a_stage_of_its_own(tmp_path: Path) -> None:
     out, home = tmp_path / "out", tmp_path / "home"
     home.mkdir()

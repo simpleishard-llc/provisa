@@ -189,8 +189,9 @@ for stage in $STAGES; do
     case " $STAGES " in *" nested-detail "*) smoke_scaling;; esac
     # A step each: what is finished is fetched, whatever becomes of the VM.
     for part in $PARTS; do
+      # shellcheck disable=SC2086
       step "nested-$part" bench nested_bench.py "nested-$part" --parts "$part" \
-        --window-s 4
+        --window-s 4 ${NESTED_ARGS:-}
     done;;
   nested-index)
     index_smoke
