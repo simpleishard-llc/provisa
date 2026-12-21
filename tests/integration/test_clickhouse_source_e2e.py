@@ -526,3 +526,152 @@ async def test_a_server_engine_takes_a_bound_list_over_http_and_native_tcp(compa
         finally:
             runtime.close()
     assert not any(wrong), "\n".join(filter(None, wrong))
+
+
+#: Text clickhouse-connect takes for an INSERT wherever it stands (its ``insert_re``: whitespace,
+#: then INSERT INTO), here inside a string literal or a value of a query.
+_LOOKS_LIKE_AN_INSERT = "x INSERT INTO y"
+
+
+async def _answered(run) -> tuple[list[tuple], list[str]] | str:
+    try:
+        result = await run()
+    except Exception as refused:  # noqa: BLE001 -- shown in place of the answer it was to give
+        return f"{type(refused).__name__}: {refused}"[:300]
+    return list(result.rows), list(result.column_names)
+
+
+@pytest.mark.requires_clickhouse_26
+@pytest.mark.asyncio
+async def test_a_query_holding_insert_into_text_is_read_as_a_query(seeded):
+    """A SELECT whose text holds "INSERT INTO" (a literal, or a value bound into it) is a query:
+    the source answers its rows, or its column names when no row matches, read through each of
+    the driver's reads, a column that needs its ClickHouse type (DESCRIBE) among them."""
+    from datetime import datetime, timezone
+
+    from provisa.executor.drivers.clickhouse import ClickHouseDriver
+
+    text = _LOOKS_LIKE_AN_INSERT
+    at = "toDateTime('2024-01-02 03:04:05', 'UTC')"
+    when = datetime(2024, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    literal_rows = _ch(f"SELECT id, '{text}' AS note FROM {seeded} ORDER BY id")
+    literal_none = _ch(f"SELECT id, name FROM {seeded} WHERE name = '{text}'")
+    typed_rows = _ch(f"SELECT id, {at} AS at FROM {seeded} WHERE name <> '{text}' ORDER BY id")
+    typed_none = _ch(f"SELECT id, {at} AS at FROM {seeded} WHERE name = '{text}'")
+    value_rows = bound(
+        f"SELECT id, name FROM {seeded} WHERE name <> $1 ORDER BY id",
+        [text],
+        style=ClickHouseDriver.bind_style,
+        dialect="clickhouse",
+    )
+    value_none = bound(
+        f"SELECT id, name FROM {seeded} WHERE name = $1",
+        [text],
+        style=ClickHouseDriver.bind_style,
+        dialect="clickhouse",
+    )
+    driver = await _driver(_port())
+
+    async def whole(statement):
+        return await driver.execute(statement)
+
+    async def arrow(statement):
+        from provisa.executor.drivers.arrow_result import arrow_table_rows
+        from provisa.executor.result import ArrowResult
+
+        return ArrowResult(await driver.execute_arrow(statement), to_rows=arrow_table_rows)
+
+    async def streamed(statement):
+        from provisa.executor.result import QueryResult
+
+        stream = await driver.open_stream(statement)
+        try:
+            rows = []
+            while (batch := await stream.fetch_arrow()) is not None:
+                rows.extend(stream.to_rows(batch))
+            return QueryResult(rows=rows, column_names=list(stream.column_names))
+        finally:
+            await stream.close()
+
+    try:
+        answered = {
+            (read.__name__, name): await _answered(lambda s=statement, r=read: r(s))
+            for read in (whole, arrow, streamed)
+            for name, statement in {
+                "literal, rows": literal_rows,
+                "literal, no row": literal_none,
+                "typed, rows": typed_rows,
+                "typed, no row": typed_none,
+                "value, rows": value_rows,
+                "value, no row": value_none,
+            }.items()
+        }
+    finally:
+        await driver.close()
+    expected = {
+        "literal, rows": ([(1, text), (2, text), (3, text)], ["id", "note"]),
+        "literal, no row": ([], ["id", "name"]),
+        "typed, rows": ([(1, when), (2, when), (3, when)], ["id", "at"]),
+        "typed, no row": ([], ["id", "at"]),
+        "value, rows": ([(1, "a"), (2, "b"), (3, "c")], ["id", "name"]),
+        "value, no row": ([], ["id", "name"]),
+    }
+    # Every read gives the rows' keys and the column names; the whole read is held to each value.
+    wrong = {
+        key: (answer, want)
+        for key, answer in answered.items()
+        for want in [expected[key[1]] if key[0] == "whole" else _keys(expected[key[1]])]
+        if (answer if key[0] == "whole" or isinstance(answer, str) else _keys(answer)) != want
+    }
+    assert not wrong, "\n".join(f"{k}: got {g!r}, want {w!r}" for k, (g, w) in wrong.items())
+
+
+def _keys(answer: tuple[list[tuple], list[str]]) -> tuple[list[object], list[str]]:
+    rows, names = answer
+    return [row[0] for row in rows], names
+
+
+@pytest.mark.requires_clickhouse_26
+def test_the_engine_reads_a_query_holding_insert_into_text_as_a_query(seeded):
+    """The ClickHouse engine on a server answers a SELECT whose text holds "INSERT INTO" with its
+    rows, or its column names when no row matches: through its rows read (``query``, its own
+    catalog reads) and its Arrow read (``run_sync``)."""
+    from urllib.parse import quote
+
+    from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
+    from tests.bound_statements import ch_authored
+
+    text = _LOOKS_LIKE_AN_INSERT
+    user = quote(os.environ.get("CLICKHOUSE_USER", "default"), safe="")
+    password = quote(os.environ.get("CLICKHOUSE_PASSWORD", ""), safe="")
+    url = f"clickhouse://{user}:{password}@{_HOST or 'localhost'}:{_port()}"
+    asked = {
+        "rows": ch_authored(f"SELECT id, '{text}' AS note FROM {seeded} ORDER BY id"),
+        "no row": ch_authored(f"SELECT id, name FROM {seeded} WHERE name = '{text}'"),
+    }
+    expected = {
+        "rows": ([(1, text), (2, text), (3, text)], ["id", "note"]),
+        "no row": ([], ["id", "name"]),
+    }
+    answered: dict[tuple[str, str], object] = {}
+    runtime = ClickHouseFederationRuntime.from_url(url)
+    try:
+        for name, statement in asked.items():
+            try:
+                rows, names = runtime._backend.query(*runtime._driven(statement))
+                answered[("query", name)] = ([tuple(r) for r in rows], list(names))
+            except Exception as refused:  # noqa: BLE001 -- shown in place of the answer
+                answered[("query", name)] = f"{type(refused).__name__}: {refused}"[:300]
+            try:
+                streamed = runtime.run_sync(statement)
+                answered[("run_sync", name)] = (list(streamed.rows), list(streamed.column_names))
+            except Exception as refused:  # noqa: BLE001 -- shown in place of the answer
+                answered[("run_sync", name)] = f"{type(refused).__name__}: {refused}"[:300]
+    finally:
+        runtime.close()
+    wrong = {
+        key: (answer, expected[key[1]])
+        for key, answer in answered.items()
+        if answer != expected[key[1]]
+    }
+    assert not wrong, "\n".join(f"{k}: got {g!r}, want {w!r}" for k, (g, w) in wrong.items())
