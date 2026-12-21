@@ -117,6 +117,11 @@ class DirectDriver(ABC):  # REQ-027, REQ-052
     #: (:meth:`execute_reporting_generated`) -- or None: the source has no way to.
     generated_keys: str | None = None
 
+    #: REQ-1882, REQ-1905: the row of ``executor.statement_cancel.NO_CANCEL`` saying what ends a
+    #: statement of a driver whose :meth:`execute` registers no cancel with the request's
+    #: deadline, or None: it registers one.
+    no_cancel: str | None = None
+
     #: REQ-586: what one INSERT of a bulk load holds at most (:meth:`load`).
     load_limits = BatchLimits()
     #: REQ-586: the style a bulk load's values are bound in, where it is not :attr:`bind_style`.
