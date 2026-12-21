@@ -872,6 +872,13 @@ async def _names_of(state: Any, columns: Sequence["SearchColumn"]) -> dict[str |
     return {s: None if s is None else named[s] for s in found if s is None or s in named}
 
 
+async def _in_service(state: Any, columns: Sequence["SearchColumn"]) -> list["SearchColumn"]:
+    """``columns`` less those of a source deleted while this process still serves the model that
+    holds it: a search leaves such a source out at once, the model not rebuilt yet (REQ-2248)."""
+    names = await _names_of(state, columns)
+    return [c for c in columns if c.source in names]
+
+
 @dataclass(frozen=True)
 class _Search:
     """One question as ``role`` asks it: the columns it is searched in, those not searched with
@@ -1098,10 +1105,11 @@ async def search_as(  # REQ-2282
     of ``domains`` and ``tables`` when given, :func:`searchable`), by meaning and by keyword; the
     ``k`` best hits and the columns not searched (:func:`provisa.vector.text_search.search`),
     within the operator's time limit (``text_search.answer_seconds``), the question's embedding
-    included."""
+    included. A source deleted since the model was built is left out (:func:`_in_service`)."""
     from provisa.vector.text_search import answer_seconds, search
 
     asked = await _asked(state, role, question, domains=domains, tables=tables, k=k)
+    asked = replace(asked, columns=await _in_service(state, asked.columns))
     seconds = answer_seconds()
     began = time.monotonic()
     inputs = await asked.inputs(seconds)
