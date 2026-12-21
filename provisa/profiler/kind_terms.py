@@ -8,32 +8,31 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Every classification kind is a term in the ontology (REQ-2147, amended 2026-12-20).
+"""A classification kind's term appears with its first column (REQ-2147, amended 2026-12-21).
 
-Each kind of the org, shipped or its own, enabled or not, names a glossary term (``Kind.term``).
-That term exists from the moment the kind does: :func:`sync` creates it, approved, with a definition
-written from the kinds naming it -- what a value is (the kind's noun) and how it is recognised (its
-test, in words). Several kinds may name one term (IPv4 and IPv6 address both name ``ip address``):
-the definition is written from all of them.
+Each kind of the org, shipped or its own, names a glossary term (``Kind.term``). The term exists
+only once a column of the org is confirmed as the kind (or a steward adds it): a kind no column
+carries puts no term in the glossary. When the first column is linked
+(:func:`took_column`, from the classification accept paths) the term is adopted: defined from the
+kinds naming it -- what a value is (the kind's noun) and how it is recognised (its test, in words)
+--, approved, and, for a sensitive kind, marked pii (REQ-2145). Several kinds may name one term
+(IPv4 and IPv6 address both name ``ip address``): the definition is written from all of them.
 
-The sync is the one writer, run at every build of an org's model (startup) and after every change
-of the org's kinds (the kinds' routes). It reads the kinds as they are now and the terms it
-adopted (``glossary_term_sources`` rows of catalog ``classification``), so a second run with
-nothing changed writes nothing.
+The sync keeps the adopted terms (``glossary_term_sources`` rows of catalog ``classification``) in
+step with the kinds, at every build of an org's model (startup) and after every change of the
+org's kinds (the kinds' routes). It never creates a term. A second run with nothing changed
+writes nothing.
 
-- A term of the kind's name already there (a column's derived term, a steward's) is adopted, not
-  duplicated: every term of that name, one per domain where several domains hold it (REQ-1591).
-  None there: one is created with no domain, which the column a confirmed suggestion links in any
-  domain then takes (``glossary_repo._find_or_create_term``).
-- A definition is written where the term has none, and rewritten when the kinds change only where
-  it is still the one written from the kinds as they were: a steward's wording wins.
+- An adopted term holding a column: its definition is rewritten when the kinds change only where
+  it is still the one written from the kinds as they were (a steward's wording wins); its pii
+  follows the kinds' sensitivity; a deprecation the sync made is lifted.
+- An adopted term holding no column loses its pii: a pii mark on a term holding no column reaches
+  nothing, and on a Concept it is a tag on the wrong kind of term (REQ-2145, tag_wrong_kind). Its
+  first column puts it back. One whose wording no steward edited is also deprecated; one a steward
+  worded is otherwise left alone.
 - A term no kind names any more (an added kind deleted, or its term renamed) is deprecated unless a
-  column still carries it; a kind naming it again restores it.
+  column still carries it.
 - Disabling a kind keeps its term: a disabled kind is still a kind of the org.
-- The term of a sensitive kind carries pii, while it is still a Concept holding no column, and
-  passes it to each column once one is linked (REQ-2145, amended 2026-12-20). The tag comes off
-  when the kinds naming the term were sensitive and none is any more; a steward's pii on the term
-  of a kind that never was sensitive is left alone.
 
 Every write goes through the model store (REQ-1919): ``glossary_repo`` for the terms, ``tag_repo``
 for the pii tag.
@@ -59,12 +58,19 @@ if TYPE_CHECKING:
 #: the ids of the kinds naming it.
 CATALOG = KIND_TERM_CATALOG
 
-#: The tag the term of a sensitive kind carries (REQ-2145, amended 2026-12-20).
+#: The tag the term of a sensitive kind carries once it holds a column (REQ-2145).
 PII = "pii"
 
-#: The reason a kind's term is deprecated with when no kind names it; a term deprecated with it is
-#: restored when a kind names it again (a steward's own deprecation is left alone).
+#: The reason a kind's term is deprecated with when no kind names it.
 UNNAMED_REASON = "no classification kind names this term any more"
+
+#: The reason a kind's term is deprecated with when no column carries it (REQ-2147, amended
+#: 2026-12-21).
+NO_COLUMN_REASON = "no column is confirmed as this classification kind"
+
+#: The deprecations the sync makes, lifted when the term holds a column a kind names it for (a
+#: steward's own deprecation is left alone).
+_SYNC_REASONS = (UNNAMED_REASON, NO_COLUMN_REASON)
 
 #: The transaction lock the sync takes: the workers building one org at once each sync, and the
 #: second must find the terms the first created, not create them again.
@@ -142,11 +148,15 @@ async def adopted(conn: "Connection") -> dict[int, dict[str, Any]]:
 
 
 async def term_ids(conn: "Connection") -> dict[str, list[int]]:
-    """The ids of the terms the kinds name, by the term's name (several where several domains
-    each hold a term of the name, REQ-1591)."""
+    """The ids of the in-service terms the kinds name, by the term's name (several where several
+    domains each hold a term of the name, REQ-1591). A kind no column carries has none
+    (REQ-2147, amended 2026-12-21)."""
+    from provisa.core.glossary import term_status
+
     out: dict[str, list[int]] = {}
     for term_id, row in sorted((await adopted(conn)).items()):
-        out.setdefault(row["name"], []).append(term_id)
+        if term_status(row) in ("draft", "approved"):
+            out.setdefault(row["name"], []).append(term_id)
     return out
 
 
@@ -170,22 +180,6 @@ async def _term_rows(conn: "Connection", ids: Iterable[int]) -> dict[int, dict[s
     return {r.id: dict(r._mapping) for r in rows}
 
 
-async def _terms_for(conn: "Connection", name: str, held: dict[int, dict]) -> list[int]:
-    """The terms the kinds naming ``name`` define: those already adopted under the name, else
-    every term of that name there is (one per domain, REQ-1591), else a new one with no domain."""
-    from provisa.core.repositories import glossary as glossary_repo
-
-    mine = [t for t, row in held.items() if row["name"] == name]
-    if mine:
-        return sorted(mine)
-    found = await glossary_repo.terms_named(conn, name)
-    if found:
-        return sorted(found)
-    # REQ-1591: a kind is the org's, not a domain's, so its term is declared in none; the column a
-    # confirmed suggestion links takes it from any domain (_derivation_target).
-    return [await glossary_repo.create_abstract_term(conn, name, domains=set())]
-
-
 def _sensitive(kinds: Iterable[Kind]) -> bool:
     return any(k.sensitive for k in kinds)
 
@@ -206,11 +200,71 @@ async def _set_pii(conn: "Connection", term_id: int, *, carried: bool) -> None:
         await tag_repo.unassign(conn, PII, assignment.object_key(), "term")
 
 
+async def _keep(
+    conn: "Connection",
+    term_id: int,
+    row: dict[str, Any],
+    kinds: tuple[Kind, ...],
+    was: tuple[Kind, ...] | None,
+    now: datetime.datetime,
+) -> None:
+    """The term ``kinds`` name, holding a column: defined from the kinds where it has no wording or
+    still the wording of the kinds as they ``was``, in service, approved, pii as the kinds are
+    sensitive, and adopted for the kinds."""
+    from provisa.core.glossary import term_status
+    from provisa.core.repositories import glossary as glossary_repo
+
+    adopted_for = row.get("catalog_ref")
+    definition = definition_of(kinds)
+    earlier = definition_of(was) if was else None
+    current = (row["definition"] or "").strip()
+    if not current or (current == earlier and current != definition):
+        await glossary_repo.set_definition(conn, term_id, definition)
+    if row["deprecation_asserted"] and row["status_reason"] in _SYNC_REASONS:
+        await glossary_repo.restore_term(conn, term_id, by=None)
+    if row["deprecated"] and not row["retired"]:
+        # It held columns once and lost them (_settle_terms); a column holds it again.
+        await glossary_repo.keep_in_service(conn, term_id)
+    row = (await _term_rows(conn, [term_id]))[term_id]
+    if term_status(row) == "draft" and (row["definition"] or "").strip():
+        await glossary_repo.approve_term(conn, term_id, by=None)
+    if _sensitive(kinds):
+        await _set_pii(conn, term_id, carried=True)
+    elif was and _sensitive(was):
+        await _set_pii(conn, term_id, carried=False)  # the kind is no longer sensitive
+    ref = _ref(kinds)
+    if adopted_for != ref:
+        await glossary_repo.add_term_source(conn, term_id, catalog=CATALOG, catalog_ref=ref, at=now)
+
+
+async def took_column(conn: "Connection", term_id: int) -> None:
+    """A column of the org was just confirmed as a kind and linked to ``term_id``, the kind's term
+    (REQ-2147, amended 2026-12-21): the term is defined from every kind of the org naming it
+    (unless a steward has worded it), approved, marked pii for a sensitive kind and adopted. Run
+    in the caller's transaction, after the link."""
+    from provisa.profiler.classifications import org_kinds_on
+
+    rows = await _term_rows(conn, [term_id])
+    row = rows[term_id]
+    kinds = by_term((await org_kinds_on(conn)).values())[row["name"].strip().lower()]
+    held = await adopted(conn)
+    row = {**row, "catalog_ref": held.get(term_id, {}).get("catalog_ref")}
+    await _keep(conn, term_id, row, kinds, None, datetime.datetime.now(datetime.UTC))
+
+
+async def _deprecate(conn: "Connection", term_id: int, reason: str, today: datetime.date) -> None:
+    from provisa.core.repositories import glossary as glossary_repo
+
+    await glossary_repo.deprecate_term(
+        conn, term_id, reason=reason, retire_on=None, by=None, today=today
+    )
+
+
 async def sync(
     conn: "Connection", after: Iterable[Kind], before: Iterable[Kind] | None = None
 ) -> None:
-    """Make the org's glossary hold a term for every kind of ``after``, every kind of the org,
-    enabled or not (see the module docstring).
+    """Keep the terms the org's kinds adopted in step with ``after``, every kind of the org,
+    enabled or not (see the module docstring). Creates no term.
 
     ``before`` is the org's kinds as they were before the change being saved, when there was one:
     a definition still the one written from them is the kinds' own, and is rewritten. At a build
@@ -221,53 +275,37 @@ async def sync(
 
     await conn.advisory_xact_lock(_SYNC_LOCK_KEY)
     now = datetime.datetime.now(datetime.UTC)
+    today = now.date()
     wanted = by_term(after)
     was = by_term(before) if before is not None else {}
-    held = await adopted(conn)
-    for name, kinds in sorted(wanted.items()):
-        definition = definition_of(kinds)
-        earlier = definition_of(was[name]) if name in was else None
-        ids = await _terms_for(conn, name, held)
-        rows = await _term_rows(conn, ids)
-        for term_id in ids:
-            row = rows[term_id]
-            current = (row["definition"] or "").strip()
-            if not current or (current == earlier and current != definition):
-                await glossary_repo.set_definition(conn, term_id, definition)
-                current = definition
-            if row["deprecation_asserted"] and row["status_reason"] == UNNAMED_REASON:
-                # The sync deprecated it when no kind named it; a kind names it again.
-                await glossary_repo.restore_term(conn, term_id, by=None)
-                row = {**row, "deprecation_asserted": False}
-            if row["deprecated"] and not row["retired"]:
-                # It held columns once and lost them (_settle_terms); the kind keeps it in service.
-                await glossary_repo.keep_in_service(conn, term_id)
-                row = {**row, "deprecated": False}
-            if term_status(row) == "draft" and current:
-                await glossary_repo.approve_term(conn, term_id, by=None)
-            if _sensitive(kinds):
-                await _set_pii(conn, term_id, carried=True)
-            elif name in was and _sensitive(was[name]):
-                await _set_pii(conn, term_id, carried=False)  # the kind is no longer sensitive
-            ref = _ref(kinds)
-            if held.get(term_id, {}).get("catalog_ref") != ref:
-                await glossary_repo.add_term_source(
-                    conn, term_id, catalog=CATALOG, catalog_ref=ref, at=now
-                )
-    today = now.date()
-    for term_id, row in sorted(held.items()):
-        if row["name"] in wanted or term_status(row) != "approved":
+    for term_id, row in sorted((await adopted(conn)).items()):
+        name = row["name"]
+        kinds = wanted.get(name)
+        held = await glossary_repo.term_column_count(conn, term_id)
+        if kinds is not None and held:
+            await _keep(conn, term_id, row, kinds, was.get(name), now)
             continue
-        if await glossary_repo.term_column_count(conn, term_id):
-            continue  # a column still carries it
-        await glossary_repo.deprecate_term(
-            conn, term_id, reason=UNNAMED_REASON, retire_on=None, by=None, today=today
-        )
+        if held:
+            continue  # a column still carries a term no kind names
+        # A pii mark on a term holding no column reaches nothing, and on a Concept it is a tag on
+        # the wrong kind of term (REQ-2145); the first column puts it back (took_column).
+        await _set_pii(conn, term_id, carried=False)
+        if term_status(row) != "approved":
+            continue  # deprecated already (its last column left it, or a steward's)
+        if kinds is None:
+            await _deprecate(conn, term_id, UNNAMED_REASON, today)
+            continue
+        current = (row["definition"] or "").strip()
+        kinds_words = {definition_of(kinds)}
+        if name in was:
+            kinds_words.add(definition_of(was[name]))
+        if current and current not in kinds_words:
+            continue  # a steward worded it: left alone
+        await _deprecate(conn, term_id, NO_COLUMN_REASON, today)
 
 
 async def seed(conn: "Connection") -> None:
-    """The build's sync (REQ-2147), on the caller's connection to the org's model: every kind of
-    the org has its term."""
+    """The build's sync (REQ-2147), on the caller's connection to the org's model."""
     from provisa.profiler.classifications import org_kinds_on
 
     async with conn.transaction():

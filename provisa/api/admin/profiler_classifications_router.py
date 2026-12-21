@@ -432,9 +432,9 @@ async def _kinds_doc() -> dict:
         "kinds": [
             {
                 **classifications.kind_doc(k, k.id not in settings.disabled),
-                # REQ-2147 (amended 2026-12-20): the kind's term, which exists from the moment the
-                # kind does (kind_terms.sync); one a domain where several domains hold the name.
-                "termIds": terms[kind_terms.term_name(k)],
+                # REQ-2147 (amended 2026-12-21): the kind's term, one a domain where several domains
+                # hold the name; none while no column is confirmed as the kind.
+                "termIds": terms.get(kind_terms.term_name(k), []),
             }
             for k in settings.kinds
         ],
@@ -443,8 +443,8 @@ async def _kinds_doc() -> dict:
 
 
 async def _save(request: Request, settings: Any, before: Any) -> None:
-    """Store the org's kinds ``settings`` (they were ``before``), and give every kind its term
-    (REQ-2147, amended 2026-12-20)."""
+    """Store the org's kinds ``settings`` (they were ``before``), and keep their terms in step
+    (REQ-2147, amended 2026-12-21)."""
     from provisa.core.org_settings import write_org_overrides
     from provisa.profiler import classifications, kind_terms
 

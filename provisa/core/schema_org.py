@@ -3802,6 +3802,21 @@ access_review_rows = Table(
     UniqueConstraint("review_id", "user_id", "role_id", "domain_id"),
 )
 
+# REQ-2425: pins, each person's favorites. See the matching block in schema.sql.
+pins = Table(
+    "pins",
+    metadata,
+    Column("id", BigInteger(), primary_key=True, autoincrement=True),
+    Column("user_id", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("label", Text, nullable=False),
+    Column("language", Text),
+    Column("text", Text),
+    Column("object_id", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Index("pins_user", "user_id"),
+)
+
 # REQ-2411: shared channels, their members, invitations and posts. See the matching block in
 # schema.sql.
 channels = Table(

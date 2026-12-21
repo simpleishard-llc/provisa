@@ -19,8 +19,12 @@ term's rejected list, and is restored from there to a proposal."""
 
 from __future__ import annotations
 
+import asyncio
+import threading
+
 import pytest
-from sqlalchemy import insert, update
+from sqlalchemy import insert, select, update
+from sqlalchemy.exc import IntegrityError
 
 from provisa.api.admin import glossary_router
 from provisa.api.errors import ApiError
@@ -133,6 +137,36 @@ async def _propose(conn, a: int, b: int, rel_type: str) -> None:
     )
 
 
+async def _party_related_to_ledger(db, ids: dict[str, int]) -> None:
+    """customers -> accounts, related: party RELATED_TO ledger, once both are approved and each
+    grounds its table as a class."""
+    async with db.acquire() as conn:
+        for term in ("party", "ledger"):
+            await conn.execute_core(
+                update(glossary_terms)
+                .where(glossary_terms.c.id == ids[term])
+                .values(definition=f"The {term}.")
+            )
+            await glossary_repo.approve_term(conn, ids[term], by="s")
+        for table, term in (("customers", "party"), ("accounts", "ledger")):
+            await conn.execute_core(
+                update(registered_tables)
+                .where(registered_tables.c.id == ids[table])
+                .values(class_term_id=ids[term])
+            )
+        await conn.execute_core(
+            insert(relationships).values(
+                id="customers_accounts",
+                source_table_id=ids["customers"],
+                target_table_id=ids["accounts"],
+                source_column="id",
+                target_column="id",
+                cardinality="many-to-one",
+                relation_kind="related",
+            )
+        )
+
+
 @pytest.mark.asyncio
 async def test_a_proposal_is_listed_with_its_status_and_read_nowhere_else_until_confirmed(
     control_plane, monkeypatch
@@ -200,33 +234,7 @@ async def test_a_rejected_proposal_stays_rejected_across_reads_and_is_restored(
     control_plane, monkeypatch
 ):
     async with _surface(control_plane, monkeypatch) as (db, ids, notified):
-        async with db.acquire() as conn:
-            # customers -> accounts, related: party RELATED_TO ledger, once both are approved and
-            # each grounds its table as a class.
-            for term in ("party", "ledger"):
-                await conn.execute_core(
-                    update(glossary_terms)
-                    .where(glossary_terms.c.id == ids[term])
-                    .values(definition=f"The {term}.")
-                )
-                await glossary_repo.approve_term(conn, ids[term], by="s")
-            for table, term in (("customers", "party"), ("accounts", "ledger")):
-                await conn.execute_core(
-                    update(registered_tables)
-                    .where(registered_tables.c.id == ids[table])
-                    .values(class_term_id=ids[term])
-                )
-            await conn.execute_core(
-                insert(relationships).values(
-                    id="customers_accounts",
-                    source_table_id=ids["customers"],
-                    target_table_id=ids["accounts"],
-                    source_column="id",
-                    target_column="id",
-                    cardinality="many-to-one",
-                    relation_kind="related",
-                )
-            )
+        await _party_related_to_ledger(db, ids)
         party, ledger = ids["party"], ids["ledger"]
         term = await glossary_router.get_term(_request(), party)
         assert [(e["term_id"], e["rel_type"], e["status"]) for e in term["edges_out"]] == [
@@ -303,3 +311,67 @@ async def test_a_rejected_edge_never_feeds_term_edges_or_entity_edges(control_pl
                 (e.from_term_id, e.to_term_id, e.rel_type) == (line, order, "PART_OF")
                 for e in await confirmed_term_edges(conn)
             )
+
+
+# -- two proposals at once -------------------------------------------------------------------------
+
+
+def _held_after_the_existence_check(conn, in_window: threading.Event, go: threading.Event) -> None:
+    """Hold ``conn`` between the model store's insert-if-absent existence check on the term edges
+    and its INSERT, until ``go``: the window a concurrent proposer writes the same edge in."""
+    run = conn._execute_core
+
+    def held(stmt, *args, **kwargs):
+        result = run(stmt, *args, **kwargs)
+        sql = str(stmt)
+        if sql.startswith("SELECT :param_1") and "glossary_term_edges" in sql:
+            in_window.set()
+            assert go.wait(30)
+        return result
+
+    conn._execute_core = held
+
+
+@pytest.mark.asyncio
+async def test_two_proposals_at_once_write_the_edge_once_and_neither_fails(
+    control_plane, monkeypatch
+):
+    """Two term reads at once both propose (glossary GET): the one that finds its edge written by
+    the other between its check and its insert leaves it, rather than failing the read (500)."""
+    async with _surface(control_plane, monkeypatch) as (db, ids, _notified):
+        await _party_related_to_ledger(db, ids)
+        edge = (ids["party"], ids["ledger"], "RELATED_TO")
+        in_window, go = threading.Event(), threading.Event()
+        async with db.acquire() as first:
+            _held_after_the_existence_check(first, in_window, go)
+            racing = asyncio.create_task(
+                asyncio.to_thread(asyncio.run, glossary_repo.propose_term_edges(first))
+            )
+            assert await asyncio.to_thread(in_window.wait, 30)
+            async with db.acquire() as second:
+                assert await glossary_repo.propose_term_edges(second) == [edge]
+            go.set()
+            assert await racing == [edge]
+        async with db.acquire() as conn:
+            rows = (
+                await conn.execute_core(
+                    select(glossary_term_edges.c.status).where(
+                        (glossary_term_edges.c.from_term_id == edge[0])
+                        & (glossary_term_edges.c.to_term_id == edge[1])
+                        & (glossary_term_edges.c.rel_type == edge[2])
+                    )
+                )
+            ).fetchall()
+            assert [r.status for r in rows] == [PROPOSED]
+            assert await glossary_repo.propose_term_edges(conn) == []
+
+
+@pytest.mark.asyncio
+async def test_an_insert_if_absent_refused_by_a_constraint_still_raises(control_plane, monkeypatch):
+    """Only a row already there is left alone: an insert-if-absent the schema refuses (here a term
+    that does not exist) raises as before (REQ-1668)."""
+    async with _surface(control_plane, monkeypatch) as (db, _ids, _notified):
+        async with db.acquire() as conn:
+            line = await _term(conn, "order line")
+            with pytest.raises(IntegrityError):
+                await _propose(conn, line, 999_999, "PART_OF")

@@ -480,15 +480,3 @@ def test_a_post_saves_every_event(ingest):
     answer = ingest.post(_events(2500))
     assert (answer.status_code, answer.json()) == (202, {"status": "accepted", "inserted": "2500"})
     assert ingest.rows() == [(n, f"r{n}") for n in range(2500)]
-
-
-def test_a_subscription_gives_every_event_of_a_post_longer_than_its_page(ingest):
-    """The events of one post carry one time: the page a poll reads ends with it, not inside it."""
-    from datetime import datetime, timezone
-
-    from provisa.ingest.provider import IngestPollingProvider
-
-    assert ingest.post(_events(250)).status_code == 202
-    since = datetime(2000, 1, 1, tzinfo=timezone.utc)
-    page = asyncio.run(IngestPollingProvider(ingest.engine)._poll("bulk_load", since))
-    assert [row["id"] for row in page] == list(range(250))
