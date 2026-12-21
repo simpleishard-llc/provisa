@@ -44,6 +44,7 @@ from provisa.core.schema_org import (
     glossary_terms,
 )
 from provisa.reference_library import graph, library, retrieve, store, terms
+from provisa.vector.text_search import NOT_READY
 from tests.unit.library_sections_double import caller_library, sections_of
 
 
@@ -453,6 +454,31 @@ async def test_a_library_with_no_embeddings_set_up_yet_offers_no_passage(db):
         )
 
 
+async def test_a_library_answer_names_the_domains_not_set_up_yet(db, named_only):
+    """An answer that left a domain out says so, so an assistant can tell the person: the
+    library names each domain whose embeddings are not set up yet."""
+    async with db.acquire() as conn:
+        await _library(db, conn)
+        waiting = await caller_library(
+            conn, None, EMBEDDER, domains=("sales", "finance"), not_ready=("finance",)
+        )
+        found = await retrieve.retrieve_with_neighbours(
+            conn, "Who is a client?", waiting, None, EMBEDDER, k=1
+        )
+        assert found and waiting.not_ready == ["finance"]
+        ready = await caller_library(conn, None, EMBEDDER, domains=("sales",))
+        await retrieve.retrieve_with_neighbours(conn, "Who is a client?", ready, None, EMBEDDER)
+        assert ready.not_ready == []
+
+
+async def test_a_library_with_no_embeddings_set_up_yet_names_every_domain(db):
+    async with db.acquire() as conn:
+        await _library(db, conn)
+        held = await caller_library(conn, None, EMBEDDER, domains=("d", "e"), not_ready=("d", "e"))
+        assert await retrieve.retrieve(conn, "Who is a client?", held, EMBEDDER, k=1) == []
+        assert held.not_ready == ["d", "e"]
+
+
 async def test_an_embeddings_table_that_stands_and_cannot_be_read_is_still_an_error(db):
     async with db.acquire() as conn:
         await _library(db, conn)
@@ -723,6 +749,76 @@ async def test_the_assistant_s_tool_walks_the_glossary(api, monkeypatch):
     via = [f for f in found if f["reached"].startswith("via ")]
     assert via and via[0]["term"] == "account"
     assert via[0]["term_definition"] == "Where a client's money is held."
+
+
+@pytest.fixture
+def waiting_api(api, monkeypatch):
+    """The assistant's tool over a library whose finance domain has no embeddings yet, called as
+    the system command provisa.search_reference_library (SQL) by the analyst."""
+    from provisa.api.mcp import tools
+    from provisa.core.builtin_commands import declared
+
+    async def embedder(state):
+        return EMBEDDER
+
+    monkeypatch.setattr(retrieve, "org_embedder", embedder)
+    monkeypatch.setattr(tools, "require_role", lambda role, state: role)
+
+    async def sections(state, role, model_id):
+        async with api.acquire() as conn:
+            return await caller_library(
+                conn, None, EMBEDDER, domains=("sales", "finance"), not_ready=("finance",)
+            )
+
+    monkeypatch.setattr(retrieve, "caller_library", sections)
+    fn = next(f for f in declared() if f["name"] == "provisa.search_reference_library")
+    fn["visible_to"] = ["analyst"]
+    return types.SimpleNamespace(
+        model_db=api,
+        tracked_functions={"provisa.search_reference_library": fn},
+        tracked_webhooks={},
+        org_registry={},
+        roles={
+            "analyst": {
+                "id": "analyst",
+                "domain_access": ["sales", "meta"],
+                "capabilities": ["catalog_read"],
+            }
+        },
+    )
+
+
+async def test_sql_names_the_library_domains_not_set_up_yet(waiting_api):
+    from provisa.pgwire.client_statement import ClientStatement
+    from provisa.pgwire.function_call import maybe_invoke_registered_function
+
+    async with waiting_api.model_db.acquire() as conn:
+        await _library(waiting_api.model_db, conn)
+    sql = "select * from provisa.search_reference_library('Who is a client?', 1)"
+    result = await maybe_invoke_registered_function(ClientStatement(sql), "analyst", waiting_api)
+    assert result is not None
+    rows = [dict(zip(result.column_names, r)) for r in result.rows]
+    passages = [r for r in rows if r["not_searched"] is None]
+    assert passages and all(r["quote"] for r in passages)
+    (left_out,) = [r for r in rows if r["not_searched"] is not None]
+    assert (left_out["domain"], left_out["not_searched"]) == ("finance", NOT_READY)
+    assert left_out["quote"] is None
+
+
+async def test_the_mcp_tool_names_the_library_domains_not_set_up_yet(waiting_api):
+    from provisa.api.mcp.chat import _dispatch_tool
+
+    async with waiting_api.model_db.acquire() as conn:
+        await _library(waiting_api.model_db, conn)
+    found = await _dispatch_tool(
+        waiting_api,
+        "analyst",
+        "search_reference_library",
+        {"question": "Who is a client?", "k": 1},
+        scope=None,
+    )
+    assert found["passages"] and all("not_searched" not in p for p in found["passages"])
+    assert found["not_searched"] == [{"domain": "finance", "reason": NOT_READY}]
 
 
 # -- acceptance: the bank secrecy demo (REQ-2185, GRAPH RETRIEVAL) ------------------------------

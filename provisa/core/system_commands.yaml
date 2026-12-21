@@ -580,7 +580,9 @@ functions:
   description: 'Passages of the reference documents the caller may read that answer question: the
     k nearest, their neighbours, and passages cited by glossary terms the question reaches. Each:
     document, source, section or page, path (its headings from the document down), quote, score,
-    ordinal, parent (the ordinal of the section above it), and how it was reached.'
+    ordinal, parent (the ordinal of the section above it), and how it was reached. Then one row per
+    domain left out of the answer, its name in domain and why in not_searched (its embeddings are not
+    set up yet); both are empty on a passage.'
   domain_id: meta
   kind: query
   impl_kind: builtin
