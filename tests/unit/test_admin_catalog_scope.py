@@ -38,10 +38,24 @@ from provisa.api.admin.catalog_scope import catalog_scope
 from provisa.api.admin.schema_query import Query
 from tests.unit.gate_identity import serve_every_column
 
+# Rows as registered_tables stores them (schema_name included): the build publishes these as
+# state.tables, which the per-reader definition judge (REQ-2426) spells every table by.
 _TABLES = [
-    {"id": 1, "domain_id": "sales", "source_id": "pg", "table_name": "orders"},
-    {"id": 2, "domain_id": "sales", "source_id": "pg", "table_name": "customers"},
-    {"id": 3, "domain_id": "hr", "source_id": "hrdb", "table_name": "staff"},
+    {
+        "id": 1,
+        "domain_id": "sales",
+        "source_id": "pg",
+        "schema_name": "public",
+        "table_name": "orders",
+    },
+    {
+        "id": 2,
+        "domain_id": "sales",
+        "source_id": "pg",
+        "schema_name": "public",
+        "table_name": "customers",
+    },
+    {"id": 3, "domain_id": "hr", "source_id": "hrdb", "schema_name": "hr", "table_name": "staff"},
 ]
 _COLUMNS = {
     1: ["id", "region", "margin", "customer_id", "rep_id"],
