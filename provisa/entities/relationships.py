@@ -24,6 +24,12 @@ link ``source_ref`` (``<table>.<column>``), so the edge reads only the links dra
 column. The link's other columns -- the score and how it matched among them -- are the edge's
 properties. None is generated for a table a registered relationship already joins to the hub on
 one of its grounded columns.
+
+THE HUB REACHES ITS SOURCES (amended 2026-12-20, cbf6df0994): each generated relationship runs both
+ways. Beside each source table's many-to-one to the hub, its reverse (:meth:`GeneratedRelationship.
+reverse`) is a one-to-many from the hub to that table through the same link table and the same
+``source_ref``, named for the table, so a query from the hub follows a field to every source's rows
+for it. A table a registered relationship already joins to the hub generates neither.
 """
 
 # Requirements: REQ-2281
@@ -31,7 +37,7 @@ one of its grounded columns.
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
 from provisa.compiler.naming import entity_relationship_type
@@ -140,9 +146,34 @@ class GeneratedRelationship:
             "generated": self.generated,
         }
 
+    def reverse(self, *, id: str, alias: str, graphql_alias: str) -> GeneratedRelationship:
+        """The one-to-many from the hub back to this relationship's source table, through the same
+        junction and discriminator, its junction columns swapped: the hub's ``hub_key`` meets the
+        link's ``hub_key`` and the link's ``raw_value`` the source column (REQ-2281, amended
+        2026-12-20). ``alias`` is its Cypher type, ``graphql_alias`` its field on the hub."""
+        return replace(
+            self,
+            id=id,
+            source_table_id=self.target_table_id,
+            source_column=self.target_column,
+            target_table_id=self.source_table_id,
+            target_column=self.source_column,
+            via_source_column=self.via_target_column,
+            via_target_column=self.via_source_column,
+            cardinality="one-to-many",
+            alias=alias,
+            graphql_alias=graphql_alias,
+        )
+
 
 def relationship_id(entity_name: str, table_name: str) -> str:
     return f"entity:{entity_name}:{table_name}"
+
+
+def source_relationship_id(entity_name: str, domain_id: str, table_name: str) -> str:
+    """The id of the relationship from ``entity_name``'s hub to its source table ``table_name`` of
+    ``domain_id`` (:meth:`GeneratedRelationship.reverse`)."""
+    return f"entity-source:{entity_name}:{domain_id}:{table_name}"
 
 
 #: The order a table's grounded columns are chosen in to join it to the hub: the most decisive

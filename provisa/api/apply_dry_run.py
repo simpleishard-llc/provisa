@@ -142,10 +142,9 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
     # the tables and the registered entity views (each a registered table among ``tables``), as
     # the build serves them.
     from provisa.api._entity_tables import entity_relationships
-    from provisa.entities.served import served_ids
 
     found, _entities, _declared, _declarations = await entity_relationships(
-        conn, relationships, naming_rules, served_ids(tables)
+        conn, relationships, naming_rules, tables
     )
     relationships.extend(found)
     domains = await _load_build_domains(conn)

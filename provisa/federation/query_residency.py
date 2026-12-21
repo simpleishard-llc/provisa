@@ -53,6 +53,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from provisa.core.models import SourceType
 from provisa.federation.execution_auth import system_auth
 from provisa.federation.model_answers import answers_in_force, model_answers, served_from_replica
 
@@ -223,6 +224,38 @@ class Residency:
     #: (None: none ever does), and a read kept for the compiled adapter is kept until then.
     aged: bool = True
     fresh_until: datetime | None = None
+    #: REQ-860 (amended 2026-12-14): the replicas read from their last completed copy because
+    #: the build that was to refresh them failed, each with the time its copy is current as of.
+    #: The answer says so in a statement warning, and its audit record that it is past freshness.
+    past_freshness: dict[ReplicaKey, datetime] = field(default_factory=dict)
+
+
+#: The statement warning of a read answered from a copy whose refresh failed (REQ-860, REQ-1350).
+OLD_COPY_CODE = "statement.old_copy_served"
+
+#: REQ-860 (amended 2026-12-14): "Row-by-row keyed fetches, live API and RSS fetches and a union
+#: with an unreachable remote keep refusing (REQ-1661)". The source types among those whose
+#: whole copy a read lands: a feed that fails is never answered from what it gave before.
+_FETCH_FAILURE_REFUSES = frozenset({SourceType.rss.value})
+
+
+def old_copy_warning(key: ReplicaKey, current_as_of: datetime) -> Any:
+    """What an answer read from ``key``'s last completed copy, after the build that was to
+    refresh it failed, says about itself (REQ-860, amended 2026-12-14): the table and the time
+    the copy is current as of. Never the build's own error: that is the operator's, on the
+    replica's record and in the build log."""
+    from provisa.core.statement_warnings import ServerWarning
+
+    table = ".".join(key)
+    as_of = current_as_of.astimezone(UTC).isoformat()
+    return ServerWarning(
+        code=OLD_COPY_CODE,
+        params={"table": table, "current_as_of": as_of},
+        message=(
+            f"{table} was read from its copy current as of {as_of}: the refresh of that copy "
+            "failed, and it is being retried."
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -269,6 +302,15 @@ def put_on_plan(plan: Any, residency: Residency) -> None:
     plan.answered_in = residency.answered_in
     plan.replicas_aged = residency.aged
     plan.replicas_fresh_until = residency.fresh_until
+    plan.replicas_past_freshness = residency.past_freshness
+    if residency.past_freshness:
+        # REQ-860 (amended 2026-12-14): on the plan's own warnings, which every surface answering
+        # from the plan reads, and the request's where one is open. A warned answer is never kept
+        # in the response cache, so none outlives the refresh that recovers the copy.
+        from provisa.core.statement_warnings import tell
+
+        for key, as_of in sorted(residency.past_freshness.items()):
+            tell(old_copy_warning(key, as_of), plan.warnings)
     if residency.no_rows is not None:
         # REQ-913: the plan's physical tree is the one its statement is written from at execute
         # time; it is kept with the governed statement, so it is read as empty on a copy.
@@ -710,7 +752,10 @@ async def ensure_resident(
     finds a replica missing or stale for its reader asks for the build in the state store
     (``replica_state.request_build``) and waits on the record until the build has completed —
     it never copies a table on its own thread. A build that failed fails the read
-    (:class:`ReplicaBuildFailed`); it is asked for again only after
+    (:class:`ReplicaBuildFailed`), except where the source gives no freshness guarantee and holds
+    a whole copy the engine can read and the model can use: that copy answers at once, with a
+    statement warning naming the table and the time it is current as of (REQ-860, amended
+    2026-12-14; ``Residency.past_freshness``). Either way the build is asked for again only after
     its retry wait (``replica_state.RetryPolicy``). A read whose deadline passes while the build is still
     running raises :class:`ReplicaBuilding`; the build goes on. A source without
     ``freshness_gate`` that holds a built replica does not wait for its refresh (REQ-860): the
@@ -976,11 +1021,30 @@ async def ensure_resident(
         await replica_state.request_build(conn, key_, replica_state.REASON_READ, retry=retry)
         return await replica_state.read(conn, key_)
 
+    def _old_copy_serves(source: Any, key_: ReplicaKey, record: Any) -> bool:
+        """REQ-860 (amended 2026-12-14): whether a read of a replica whose last build failed is
+        answered from the last completed copy, with a warning, while the build is retried
+        (``replica_state.RetryPolicy``) and without waiting for it. Only without the freshness
+        guarantee, never for an RSS feed (its fetches keep refusing, REQ-1661), and only for a
+        whole copy this engine can read and the model can use: in this
+        engine's store, of the model's definition, and never written to in place by a pass that
+        did not end (``ReplicaRecord.written_in_place``: a first build that failed part way, or
+        a refresh that kept parts in place, may have left a copy of two builds)."""
+        return (
+            not source.freshness_gate
+            and source.type.value not in _FETCH_FAILURE_REFUSES
+            and record is not None
+            and record.last_error is not None
+            and record.exists_in(_store())
+            and view.serves(org_id, key_, record)
+            and not record.written_in_place
+        )
+
     def _answers_while_refreshing(source: Any, key_: ReplicaKey, record: Any) -> bool:
         """Whether a read of a replica past its freshness is answered from the copy it holds
         while the refresh runs (REQ-860): the source gives no freshness guarantee and there is a
-        built copy this engine can read and the model can use. Not one a failed build left, while
-        that failure stands, retry included (REQ-1661: ``last_error`` lasts until a build
+        built copy this engine can read and the model can use. A copy whose last build failed is
+        :func:`_old_copy_serves`'s, answered with a warning (``last_error`` lasts until a build
         completes)."""
         return (
             not source.freshness_gate
@@ -993,6 +1057,13 @@ async def ensure_resident(
     retry = replica_state.retry_policy()
     waiting: list[tuple[Any, Any, replica_state.ReplicaKey]] = []
     refreshing = False
+    past_freshness: dict[ReplicaKey, datetime] = {}
+
+    def _read_old_copy(key: ReplicaKey, record: Any) -> None:
+        """The statement reads the last completed copy of a replica whose refresh failed."""
+        _read_from(key, record)
+        past_freshness[key] = record.current_at
+
     # REQ-2224: each table's limit of its own on this read's wait, and those read as empty.
     own_wait: dict[ReplicaKey, float] = {}
     empty: dict[str, list[tuple[str, str]]] = {}
@@ -1067,6 +1138,12 @@ async def ensure_resident(
             if not _stale(source, t, record):
                 _read_from(key, record)
                 continue
+            failed = record is not None and record.build_state == replica_state.FAILED
+            if failed and _old_copy_serves(source, key, record):
+                # In the retry wait: answered at once from the copy it holds, with a warning.
+                _read_old_copy(key, record)
+                refreshing = True
+                continue
             if never_expires(t, source) and (
                 record is None
                 or record.build_state not in (replica_state.REQUESTED, replica_state.BUILDING)
@@ -1077,11 +1154,17 @@ async def ensure_resident(
                     raise replica_state.ReplicaBuildFailed(".".join(key), record.last_error)
                 raise replica_state.ReplicaNotLanded(".".join(key))
             if record is not None and record.build_state == replica_state.FAILED:
-                # Failed too recently to ask again (replica_state.RetryPolicy): the read fails
-                # with the build's own error. It never reads what the failed build left.
+                # Failed too recently to ask again (replica_state.RetryPolicy), and no copy to
+                # answer from (_old_copy_serves): the read fails with the build's own error. It
+                # never reads what the failed build left.
                 raise replica_state.ReplicaBuildFailed(".".join(key), record.last_error)
             if live_while_building(source, t, engine.engine):
                 continue  # read live while the build runs; the build is requested, not awaited
+            if _old_copy_serves(source, key, record):
+                # The retry of a failed build is requested or running: not waited for.
+                _read_old_copy(key, record)
+                refreshing = True
+                continue
             if _answers_while_refreshing(source, key, record):
                 _read_from(key, record)
                 refreshing = True
@@ -1149,6 +1232,7 @@ async def ensure_resident(
             answered_in=answered_in,
             aged=aged,
             fresh_until=fresh_until,
+            past_freshness=past_freshness,
         )
     built = [(key[0], key[2]) for _source, _table, key in waiting]
     started = time.monotonic()
@@ -1205,6 +1289,7 @@ async def ensure_resident(
         no_rows=no_rows,
         aged=aged,
         fresh_until=fresh_until,
+        past_freshness=past_freshness,
     )
 
 
