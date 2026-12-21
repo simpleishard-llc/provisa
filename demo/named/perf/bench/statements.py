@@ -261,12 +261,8 @@ def alone(
 
 
 # ---- what PostgreSQL spends on a request, sent by a product or replayed (the part ``sent``)
-# A plan's figures of one run: its costs, times, rows, buffers, memory and the times of the whole.
+# A plan's figures of one run: its costs, and its times, rows and loops.
 _FIGURES = re.compile(r"\s*\((?:cost=|actual )[^)]*\)")
-_RUN_LINES = re.compile(
-    r"^\s*(?:Buffers|Heap Blocks|Planning Time|Execution Time|Planning:|Worker \d+|Rows Removed)"
-)
-_MEMORY = re.compile(r"\s+Memory: \S+")
 
 
 def cpu_per_run(cpu_s: Callable[[], float], run: Callable[[], None], n: int) -> tuple[float, float]:
@@ -280,9 +276,11 @@ def cpu_per_run(cpu_s: Callable[[], float], run: Callable[[], None], n: int) -> 
 
 
 def shape(plan: str) -> str:
-    """``plan`` less what differs from one run of it to the next: its nodes, keys and conditions."""
-    lines = [_MEMORY.sub("", _FIGURES.sub("", line)) for line in plan.splitlines()]
-    return "\n".join(line.rstrip() for line in lines if not _RUN_LINES.match(line))
+    """``plan``'s nodes, each with its relation and index, without what differs from one run of it
+    to the next or between a value bound and one given as a parameter: its figures, keys and
+    conditions."""
+    lines = plan.splitlines()[:1] + [ln for ln in plan.splitlines()[1:] if "->" in ln]
+    return "\n".join(_FIGURES.sub("", line).rstrip() for line in lines)
 
 
 def execute_text(name: str, values: Sequence[str | None]) -> str:

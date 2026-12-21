@@ -57,6 +57,11 @@ def test_a_plans_shape_leaves_out_its_times_and_counts() -> None:
     assert "Execution Time" not in st.shape(_PLAN)
 
 
+def test_a_value_bound_or_given_as_a_parameter_is_the_same_shape() -> None:
+    generic = _PLAN.replace("(pickup_zone_id = t0.location_id)", "(pickup_zone_id = $3)")
+    assert st.shape(generic) == st.shape(_PLAN)
+
+
 def test_another_node_is_another_shape() -> None:
     index = _PLAN.replace("Bitmap Heap Scan", "Index Scan using taxi_trips_pkey")
     assert st.shape(index) != st.shape(_PLAN)
