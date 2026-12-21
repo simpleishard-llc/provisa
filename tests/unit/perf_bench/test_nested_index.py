@@ -430,3 +430,76 @@ def test_a_round_without_its_cores_stops_the_report(tmp_path: Path) -> None:
     other = _round(tmp_path / "n1", [_step("provisa", 2.0, 50), _step("hasura", 4.0, 40)])
     with pytest.raises(KeyError, match="cores"):
         nr.report({"indexed": [held], "no index": [other]})
+
+
+def test_a_plan_gives_the_shared_buffers_of_its_run_not_of_its_planning() -> None:
+    plan = (
+        "Aggregate  (cost=1..2 rows=1 width=32) (actual time=0.1..0.2 rows=1 loops=1)\n"
+        "  Buffers: shared hit=120 read=7\n"
+        "  ->  Index Scan using t_pkey on taxi_trips  (actual time=0.1..0.1 rows=3 loops=1)\n"
+        "        Buffers: shared hit=100 read=7\n"
+        "Planning:\n"
+        "  Buffers: shared hit=178\n"
+        "Planning Time: 0.611 ms\n"
+        "Execution Time: 0.250 ms"
+    )
+    assert nr.plan_buffers(plan) == (120, 7)
+    assert nr.plan_buffers(
+        "Result  (actual time=0..0 rows=1 loops=1)\nExecution Time: 0.01 ms"
+    ) == (
+        0,
+        0,
+    )
+
+
+def _plans_round(at: Path, rows: list[dict[str, Any]]) -> None:
+    part = {"part": "plans", "rows": rows, "cores": CORES}
+    (at / "nested-plans.json").write_text(json.dumps(part))
+
+
+def _planned(product: str, form: str, times: list[tuple[float, int, int]]) -> dict[str, Any]:
+    plans = [
+        f"Aggregate  (actual time=0..1 rows=1 loops=1)\n  Buffers: shared hit={hit} read={read}\n"
+        f"Planning:\n  Buffers: shared hit=9\nExecution Time: {ms} ms"
+        for ms, hit, read in times
+    ]
+    sql = [f"SELECT {n} FROM taxi_trips" for n in range(len(times))]
+    return {"product": product, "form": form, "values": {}, "timed_out": False, "sql": sql} | {
+        "parameters": [[] for _ in times],
+        "plans": plans,
+    }
+
+
+def test_postgresql_s_cpu_and_buffers_a_request_are_set_side_by_side(tmp_path: Path) -> None:
+    """two_lists_100 and three_levels_100: each product's PostgreSQL CPU a request over the
+    rounds beside the statements it sent, their time of one run and their shared buffers."""
+    form = "two_lists_100"
+    indexed = []
+    for n, pg in enumerate((0.5, 0.6, 0.7), 1):
+        provisa = _step(
+            "provisa", 1.0, 100, form, cpu_ms_per_request={"product": 1, "postgresql": pg}
+        )
+        hasura = _step(
+            "hasura", 2.0, 50, form, cpu_ms_per_request={"product": 1, "postgresql": 0.4}
+        )
+        indexed.append(_round(tmp_path / f"i{n}", [provisa, hasura]))
+    _plans_round(
+        indexed[0],
+        [
+            _planned("provisa", form, [(0.25, 120, 7)]),
+            _planned("hasura", form, [(0.5, 40, 0), (0.25, 10, 1)]),
+        ],
+    )
+    without = [_round(tmp_path / "n1", [_step("provisa", 2.0, 50), _step("hasura", 4.0, 40)])]
+    said = nr.report({"indexed": indexed, "no index": without})
+    table = said.split("## PostgreSQL a request, side by side")[1].split("\n## ")[0]
+    assert (
+        "| indexed | two_lists_100 | 1 | Provisa | 0.60 (0.50 to 0.70) | 1 | 0.25 | 120 | 7 |"
+        in (table)
+    )
+    assert "| indexed | two_lists_100 | 1 | Hasura | 0.40 (0.40 to 0.40) | 2 | 0.75 | 50 | 1 |" in (
+        table
+    )
+    assert "zone_trips_1 |" not in table
+    for line in CORES_LINES:
+        assert line in table

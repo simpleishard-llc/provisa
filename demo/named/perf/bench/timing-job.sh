@@ -17,6 +17,8 @@
 #   no-index: the nested forms of the lean timing on the database without the child keys' indexes
 #   cores: every product proven to use every CPU of its cpuset (cores.py), in the flat timing's
 #   smoke and in the nested forms two_lists and parents_children at 16 clients
+#   nested-index: the nested rounds with the child keys' indexes; nested-no-index: the rounds
+#   without them, on a VM of their own
 #   nested-smoke: the smoke of nested-index (every form up to 100 rows, with the child keys' indexes
 #   and without), and the restricted role's table, against every product named that plays it
 set -uo pipefail
@@ -137,23 +139,26 @@ scaled() {
 # Of the smoke of nested-index: each step at its smallest.
 INDEX_SMOKE="--clients 1 16 --warm-s 1 --window-s 1 --mix-warm-s 2 --gate-draws 1"
 
-index_smoke() {
+smoke_with() {
   # shellcheck disable=SC2086
   indexed smoke-index --parts lean wide plans reader aggregate pools --largest 100 $INDEX_SMOKE \
     --pools 5 10 --pool-rounds 1
+}
+
+smoke_without() {
   # shellcheck disable=SC2086
   no_index smoke-no-index --parts lean plans reader --largest 100 $INDEX_SMOKE
+}
+
+index_smoke() {
+  smoke_with
+  smoke_without
 }
 
 compared() {
   # The products the nested comparison names, of PRODUCTS: Provisa is the one compared, and
   # Constellation plays the flat timing alone (nested_forms.COMPETITORS)
   printf '%s' "$PRODUCTS" | sed -e 's/--product provisa//' -e 's/--product constellation//'
-}
-
-up_for() {
-  # up_for MINUTES: whether the VM has been up for less
-  [ "$(cut -d. -f1 /proc/uptime)" -lt $(($1 * 60)) ]
 }
 
 step setup setup
@@ -194,18 +199,22 @@ for stage in $STAGES; do
         --window-s 4 ${NESTED_ARGS:-}
     done;;
   nested-index)
-    index_smoke
+    # The rounds without the indexes are the stage nested-no-index, on a VM of their own, so
+    # that each database has three rounds (nested-bench-rerun, lead decision 2026-12-15).
+    smoke_with
     indexed indexed-1 --parts lean plans reader
-    no_index no-index-1 --parts lean plans reader --gate-draws 2
     indexed indexed-wide --parts wide plans aggregate pools
-    no_index no-index-wide --parts wide plans
     indexed indexed-2 --parts lean --gate-draws 1
     scaled scaling-1
     indexed indexed-3 --parts lean --gate-draws 1
     scaled scaling-2
-    scaled scaling-3
-    # The VM ends at 230 minutes; a round without the indexes takes about 45.
-    if up_for 180; then no_index no-index-2 --parts lean --gate-draws 1; fi;;
+    scaled scaling-3;;
+  nested-no-index)
+    smoke_without
+    no_index no-index-1 --parts lean plans reader --gate-draws 2
+    no_index no-index-wide --parts wide plans
+    no_index no-index-2 --parts lean --gate-draws 1
+    no_index no-index-3 --parts lean --gate-draws 1;;
   engines)
     step smoke-engines engine smoke-engines --scale 0.1 --rounds 1 --clients 1 2 --timeout-s 60
     # The VM ends at HOURS less 10 minutes (spot-bench.sh's guest shutdown): the timed rounds stop

@@ -277,3 +277,43 @@ def test_before_and_after_has_the_servers_cpu(tmp_path: Path) -> None:
     table = said.split("## Before and after")[1].split("\n## ")[0]
     assert "Before server CPU ms" in table and "Now server CPU ms" in table
     assert "| 449 | 2 | 365 | 9.00 | 111 | 0.25 | 10.00 | 100 | 1.50 |" in table
+
+
+def _job_steps(tmp_path: Path, stage: str) -> list[str]:
+    out, home = tmp_path / "out", tmp_path / "home"
+    home.mkdir(parents=True)
+    asked = ["--ref", "abc", "--stages", stage, "--product", "hasura", "--product", "apollo"]
+    env = os.environ | {"SPOT_BENCH": "true", "OUT": str(out)}
+    subprocess.run(["bash", str(BENCH / "timing.sh"), *asked], check=True, env=env)
+    (home / "step.sh").write_text('step() { echo "$*" >> ~/steps; }; finish() { :; }\n')
+    job = ["bash", str(out / "timing-job.sh")]
+    subprocess.run(job, check=True, env=os.environ | {"HOME": str(home), "REF": "abc"})
+    return (home / "steps").read_text().splitlines()
+
+
+def test_the_rounds_without_the_index_are_a_vm_of_their_own(tmp_path: Path) -> None:
+    """Lead decision 2026-12-15 (nested-bench-rerun): the rounds without the child keys' indexes
+    run on a VM of their own, three of them, so no case is left undecided for want of rounds;
+    the stage nested-index keeps the rounds with the indexes."""
+    indexed = _job_steps(tmp_path / "a", "nested-index")
+    assert not any("--no-child-index" in s for s in indexed)
+    names = [s.split()[0] for s in indexed]
+    assert [n for n in names if n.startswith("indexed-")] == [
+        "indexed-1",
+        "indexed-wide",
+        "indexed-2",
+        "indexed-3",
+    ]
+    without = _job_steps(tmp_path / "b", "nested-no-index")
+    names = [s.split()[0] for s in without]
+    assert names == [
+        "setup",
+        "smoke-no-index",
+        "no-index-1",
+        "no-index-wide",
+        "no-index-2",
+        "no-index-3",
+    ]
+    assert all("--no-child-index" in s for s in without[1:])
+    assert "--parts lean plans reader" in without[2]
+    assert all("--parts lean --gate-draws 1" in s for s in without[4:])

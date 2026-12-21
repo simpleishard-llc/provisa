@@ -15,9 +15,10 @@
 # --stages 'nested nested-detail' is both on one VM, with --parts the tables it needs ('lean
 # statements' fits the four hours; all of them do not): without the cases of an earlier run.
 # "nested-scaling" is its table of 1 to 8 CPUs alone. "nested-index" is the comparison in rounds on
-# one VM, with an index on the relationships' child keys and without (nested_index.py): three rounds
-# with it and one or two without, the many parents, every statement's plan, the pool sizes and three rounds
-# of the table by CPUs. nested_rounds.py makes its tables. "raw" is raw_bench.py: Provisa's HTTP
+# one VM with an index on the relationships' child keys: three rounds, the many parents, every
+# statement's plan, the pool sizes and three rounds of the table by CPUs. "nested-no-index" is
+# three rounds, the many parents and every plan on a VM of its own, with those indexes dropped
+# (nested_index.py). nested_rounds.py makes their tables. "raw" is raw_bench.py: Provisa's HTTP
 # GraphQL read against the statement it sent PostgreSQL, run straight against PostgreSQL by pgbench.
 # "engines" is engine_bench.py: the 22 TPC-H queries and a moderate-analytics set over two
 # PostgreSQL sources read live, through Provisa on PostgreSQL as the engine and on Trino, at the
@@ -40,7 +41,8 @@
 #   demo/named/perf/bench/timing.sh --ref SHA [--machine n2-standard-16] [--mem-limit 16g]
 #                                   [--months '2024-01'] [--product P ...]
 #                                   [--stages 'lean observed' | features | roles | pgjson | scaling | nested |
-#                                             nested-detail | nested-scaling | nested-index | raw |
+#                                             nested-detail | nested-scaling | nested-index |
+#                                             nested-no-index | raw |
 #                                             raw-sources | cores | nested-smoke |
 #                                             engines --scale N | mixed --scale N]
 #                                   [--product-ref SHA] [--parts 'restricted audited']
@@ -105,7 +107,7 @@ while [ $# -gt 0 ]; do case $1 in
   --months) MONTHS=$2; shift 2;; --product) PRODUCTS="$PRODUCTS --product $2"; shift 2;;
   *) echo "bad arg $1"; exit 2;; esac; done
 [ -n "$REF" ] || { echo "--ref SHA is required (a pushed commit)"; exit 2; }
-for stage in $STAGES; do case $stage in lean|observed|no-index|features|roles|pgjson|scaling|nested|nested-detail|nested-scaling|nested-index|raw|raw-sources|cores|nested-smoke|engines|mixed) ;; *) echo "bad stage $stage"; exit 2;; esac; done
+for stage in $STAGES; do case $stage in lean|observed|no-index|features|roles|pgjson|scaling|nested|nested-detail|nested-scaling|nested-index|nested-no-index|raw|raw-sources|cores|nested-smoke|engines|mixed) ;; *) echo "bad stage $stage"; exit 2;; esac; done
 [ -n "$STAGES" ] || { echo "--stages names no stage"; exit 2; }
 case " $STAGES " in *" nested"*)
   [ -n "$PRODUCTS" ] || { echo "a nested stage needs one or more of --product hasura, --product postgraphile, --product apollo"; exit 2; }
