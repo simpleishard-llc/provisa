@@ -787,10 +787,15 @@ def _own_definitions(
 ) -> dict[str, str]:
     """Each of ``builds``' own SQL by its view's key, lowered: its entry in ``definitions``."""
     own: dict[str, str] = {}
+    refused = _refused_views(state)
     for mv in builds:
         assert mv.view is not None  # only a view's build is asked for
         # A withdrawn view is in no map: its own SQL is its build's.
         held = definitions.get(mv.view)
+        if held is None and mv.view in refused:
+            # REQ-039: never lowered; its build is never run, and its own SQL is as saved.
+            assert mv.semantic_sql is not None  # a view's build carries its definition
+            held = mv.semantic_sql
         own[mv.view] = _lowered_definition(mv, state) if held is None else held
     return own
 
@@ -851,7 +856,10 @@ def stored_view_sources(state: Any) -> frozenset[str]:
     bodies: "list[str | exp.Expr]" = [
         sql for v, sql in state.view_sql_map.items() if v not in stored
     ]
+    refused = _refused_views(state)
     for view in stored:
+        if view in refused:
+            continue  # REQ-039: never lowered; no statement reads it, so it reads no source
         mv = build_of(view, state)
         if mv is not None and mv.semantic_sql is not None:
             tree = parsed_view(mv.semantic_sql.rstrip().rstrip(";"))

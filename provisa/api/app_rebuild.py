@@ -478,7 +478,7 @@ async def _register_user_views_in_state(
             _key = view_key(_vr["schema_name"], _vr["table_name"])
             _view_map.pop(_key, None)
             _bt_reads.pop(_key, None)
-            _refused_views.pop(_key, None)
+            # REQ-039: its refusal stays: its build, kept above, is never lowered either.
             if not _vr.get("materialize") and build_of(_key, state) is not None:
                 state.mv_registry.unregister(view_build_id(_vr["schema_name"], _vr["table_name"]))
         # REQ-1918: a view's read and its build are parts of it. A view deleted leaves neither,

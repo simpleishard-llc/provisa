@@ -18,6 +18,7 @@ refused by name when the view is saved, and nothing of the save is stored."""
 
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 
 import duckdb
@@ -180,21 +181,29 @@ async def test_a_left_deep_view_is_registered(plane):  # noqa: F811
 # --- a view saved before its form was refused: the build goes on, its readers are refused -------
 
 
+#: A column transform a view may apply (REQ-2131): such a view is read from its stored table.
+_TRANSFORM = "redact_t"
+
+
 @pytest.fixture
-def rebuilt(control_plane, monkeypatch):
+def rebuild(control_plane, monkeypatch):
     """The real registration step and lowering of a rebuild, over the real registry and the model
-    store, for views saved as given."""
+    store, for views saved as given: each by its name, its SQL and its saved settings. ``whole``:
+    each build's definition is read through as well (``_restate_definitions``) and the build's
+    last step is run (``_finalize_rebuild_state``), as at boot."""
     from sqlalchemy import insert
 
     import provisa.api.app as appmod
     from provisa.api import app_rebuild
-    from provisa.core.schema_org import domains, sources
+    from provisa.codesource.columns import COLUMN_TRANSFORM
+    from provisa.core.schema_org import domains, sources, table_columns, tracked_functions
     from provisa.mv.registry import MVRegistry
 
     with control_plane.engine().begin() as c:
         c.exec_driver_sql('SET LOCAL search_path TO "org_default"')
         c.execute(insert(domains).values(id="sales", description=""))
         c.execute(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
+        c.execute(insert(tracked_functions).values(name=_TRANSFORM, impl_kind=COLUMN_TRANSFORM))
     model = control_plane.org()
     state = appmod.state
     engine = SimpleNamespace(
@@ -209,30 +218,58 @@ def rebuilt(control_plane, monkeypatch):
     monkeypatch.setattr(state, "federation_engine", engine, raising=False)
     monkeypatch.setattr(state, "view_context", CompilationContext(), raising=False)
     monkeypatch.setattr(state, "contexts", {"r": CompilationContext()}, raising=False)
-    # What each build's definition is read through is the views' own tests'.
-    monkeypatch.setattr(app_rebuild, "_restate_definitions", lambda _state: None)
+    monkeypatch.setattr(state, "runtime_sources", {}, raising=False)
+    monkeypatch.setattr(state, "tracked_functions", {}, raising=False)
+    monkeypatch.setattr(state, "config", None, raising=False)
+    monkeypatch.setattr(state, "live_engine", None, raising=False)
 
-    async def _rebuild(views: dict[str, tuple[str, bool]]):
+    async def _rebuild(views: dict[str, dict], *, whole: bool = False):
+        if not whole:
+            # What each build's definition is read through is the views' own tests'.
+            monkeypatch.setattr(app_rebuild, "_restate_definitions", lambda _state: None)
         async with model.acquire() as conn:
-            for name, (sql, materialize) in views.items():
-                await conn.execute_core(
-                    insert(registered_tables).values(
-                        source_id=DERIVED_SOURCE_ID,
-                        domain_id="sales",
-                        schema_name="views",
-                        table_name=name,
-                        view_sql=sql,
-                        materialize=materialize,
+            for name, saved in views.items():
+                columns = saved.pop("columns", ())
+                table_id = (
+                    await conn.execute_core(
+                        insert(registered_tables)
+                        .values(
+                            source_id=DERIVED_SOURCE_ID,
+                            domain_id="sales",
+                            schema_name="views",
+                            table_name=name,
+                            **saved,
+                        )
+                        .returning(registered_tables.c.id)
                     )
-                )
+                ).scalar_one()
+                for column in columns:
+                    await conn.execute_core(
+                        insert(table_columns).values(
+                            table_id=table_id, domain_id="sales", column_name=column
+                        )
+                    )
             await app_rebuild._register_user_views_in_state(conn, None, [], [])
         app_rebuild.lower_view_sql(state)
-        app_rebuild.compile_registry_mvs_to_physical(
-            state.mv_registry, state.view_context, state.refused_views
-        )
+        if whole:
+            await app_rebuild._finalize_rebuild_state(logging.getLogger(__name__))
+        else:
+            app_rebuild.compile_registry_mvs_to_physical(
+                state.mv_registry, state.view_context, state.refused_views
+            )
         return state
 
     return _rebuild
+
+
+@pytest.fixture
+def rebuilt(rebuild):
+    async def _rebuilt(views: dict[str, tuple[str, bool]]):
+        return await rebuild(
+            {name: {"view_sql": sql, "materialize": built} for name, (sql, built) in views.items()}
+        )
+
+    return _rebuilt
 
 
 _NESTED = _REFUSED["a join on a joined item"][0]
@@ -285,3 +322,51 @@ def test_a_read_through_a_refused_view_is_refused_naming_it(monkeypatch):
     tree = sqlglot.parse_one(f'SELECT * FROM "{derived}"."views"."nested"', read="postgres")
     with pytest.raises(ViewNotLowered, match="the form"):
         unnarrowed_view_bodies(tree, {"views.nested": _NESTED}, state)
+
+
+# --- a whole rebuild with such a view: each read of a view's build passes it by -------------------
+
+#: The nested form, applying a column transform: read from its stored table (REQ-2131).
+_NESTED_TRANSFORMED = _NESTED.replace("SELECT a.id", f"SELECT {_TRANSFORM}(a.id) AS id")
+
+_SAVED_AS = {
+    "read from its stored table": {"view_sql": _NESTED_TRANSFORMED, "materialize": True},
+    "bitemporal": {
+        "view_sql": _NESTED,
+        "materialize": True,
+        "business_key": ["id"],
+        "valid_time": "id",
+        "recorded_time": "id",
+        "columns": ["id"],
+    },
+    "withdrawn and built": {"view_sql": _NESTED, "materialize": True, "withdrawn": True},
+    "withdrawn": {"view_sql": _NESTED, "materialize": False, "withdrawn": True},
+}
+
+
+@pytest.mark.parametrize("saved_as", list(_SAVED_AS))
+async def test_a_whole_rebuild_with_a_saved_view_of_the_form_goes_on(rebuild, saved_as):
+    """Its build and its read are never lowered, the boot's rebuild and every later one included:
+    the rebuild completes, the view's build is disabled with its refusal, and a reader of it is
+    refused naming the form."""
+    from provisa.compiler.definitions import ViewNotLowered
+    from provisa.mv.view_read import require_view_lowered
+
+    state = await rebuild(
+        {"nested": dict(_SAVED_AS[saved_as]), "left_deep": {"view_sql": _LEFT_DEEP}},
+        whole=True,
+    )
+    said = "holds the join 'JOIN s.trips AS c ON b.id = c.id' written on it"
+    refusal = state.refused_views["views.nested"]
+    assert refusal.startswith("[V006] view 'views.nested': ") and said in refusal
+    with pytest.raises(ViewNotLowered, match=said):
+        require_view_lowered("views.nested", state)
+    built = state.mv_registry.get("view-views.nested")
+    if _SAVED_AS[saved_as]["materialize"]:
+        assert built is not None and built.enabled is False
+        assert built.last_error == refusal
+    else:
+        assert built is None
+    # The rest of the model is lowered and served.
+    require_view_lowered("views.left_deep", state)
+    assert _ids(state.view_sql_map["views.left_deep"]) == [1, 2]
