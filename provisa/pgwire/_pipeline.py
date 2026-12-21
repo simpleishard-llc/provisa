@@ -48,7 +48,9 @@ import sqlglot
 from provisa.federation.execution_auth import plan_authorization
 from provisa.federation.model_answers import answers_in_force, holds_no_rows_aside, wakes_engine
 
+from provisa.api.governed_model import governed_on
 from provisa.api.org_runtime import sources_read as _sources_read
+from provisa.api.role_surface import built_surface
 from provisa.audit.pipeline import PendingAudit
 from provisa.core import handed_failure, source_indexes
 from provisa.core.session_time_zone import zone_cache_key
@@ -62,6 +64,7 @@ from provisa.pgwire.governed_plan import (
     DecisionSlot,
     ModelView,
     PlanSlot,
+    acting_runtime,
     for_session,
     governance_settings,
     planned,
@@ -2418,9 +2421,6 @@ def _role_model_held(role_id: str, sql: str) -> contextlib.AbstractContextManage
     (``governed_model.governed_on``), so each stage that takes the same surface after it is not
     bound again (REQ-2396). A role with no surface is refused by the stage that takes it."""
     from provisa.api.app import state
-    from provisa.api.governed_model import governed_on
-    from provisa.api.role_surface import built_surface
-    from provisa.pgwire.governed_plan import acting_runtime
 
     runtime = acting_runtime(state)
     held = runtime.surfaces.get(role_id)
@@ -3497,7 +3497,6 @@ async def _route_bounded(governed: "_Governed", *, approved: bool = False, **how
     again. Said by ``kept_mutations`` alone, whose reads are such steps."""
     from provisa.api.app import state
     from provisa.api.data.materialization import statement_scratch
-    from provisa.api.governed_model import governed_on
 
     with (
         statement_scratch() as scratch,
@@ -3548,7 +3547,6 @@ async def admit_read(sql: str, role_id: str, state: Any) -> None:  # REQ-2282, R
     """Raise the refusal ``role_id`` would get for the read ``sql`` under its rights or by the
     approval hook, and run nothing: the statement is neither routed nor sent to a source. What is
     kept of governing it serves the read itself (REQ-1877); the hook is asked again for that one."""
-    from provisa.api.governed_model import governed_on
 
     governed = await govern_statement(sql, role_id)
     with governed_on(state, governed.surface, role_id):

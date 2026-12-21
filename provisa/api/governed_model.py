@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Any, Generic, TypeVar, overload
 from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart
 from provisa.core import config_stamp
 from provisa.federation.replica_address import ReplicaRoutes
+from provisa.pgwire.governed_plan import acting_runtime, refused_role
 
 if TYPE_CHECKING:
     from provisa.api.org_runtime import OrgRuntime
@@ -325,8 +326,6 @@ def on_model_read_now(state: Any) -> Iterator[None]:
     """Do this work on the model it reads now, to its end: every part it reads from ``state``, and
     sets on it, is that model's, whatever is put in force meanwhile. A state that routes nothing
     (one made for one org) holds its model itself."""
-    from provisa.pgwire.governed_plan import acting_runtime
-
     runtime = acting_runtime(state)
     if runtime is state:
         yield
@@ -367,8 +366,6 @@ class _GovernedOn:
         self._bound: AbstractContextManager[None] | None = None
 
     def __enter__(self) -> None:
-        from provisa.pgwire.governed_plan import acting_runtime, refused_role
-
         state, model, role_id = self._state, self._surface.model, self._role_id
         runtime = acting_runtime(state) if self._runtime is None else self._runtime
         if model is None or runtime is state:
