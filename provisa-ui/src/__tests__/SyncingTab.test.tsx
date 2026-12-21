@@ -137,6 +137,14 @@ describe("SyncingTab", () => {
     mockSet.mockResolvedValue(SAVED);
   });
 
+  it("draws no page title: its help is at the foot of the section's list", async () => {
+    mockFetch.mockResolvedValue(state([MARQUEZ]));
+    render(<SyncingTab />);
+    await screen.findByTestId("syncing-section-data_catalog");
+    expect(await screen.findByTestId("syncing-filter")).toBeInTheDocument();
+    expect(screen.queryByTestId("page-title")).toBeNull();
+  });
+
   it("lists every entry under the heading of its type", async () => {
     mockFetch.mockResolvedValue(state([MARQUEZ, { ...MARQUEZ, id: "marquez-lab" }, TERMS, OWN]));
     render(<SyncingTab />);

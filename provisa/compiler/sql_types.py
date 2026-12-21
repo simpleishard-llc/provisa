@@ -78,6 +78,10 @@ class TableMeta:
     # REQ-194, REQ-627: the custom root fields Hasura set for the table (Table.root_fields), as
     # (kind, name) pairs, served under their names when the table is in a Hasura preset.
     root_fields: tuple[tuple[str, str], ...] = ()
+    # REQ-039, REQ-1366: the table's physical ``schema.table`` names another table of the model
+    # (a domain's SQL name ranks above it: stage2.relation_names) or none, so a statement compiled
+    # for it names it by its catalog-physical name (sql_nodes.table_node).
+    named_by_catalog: bool = False
 
     @property
     def path_name(self) -> str:  # REQ-256, REQ-2281
@@ -476,6 +480,28 @@ def is_integer_type(data_type: str | None) -> bool:
     """REQ-1867: a column type whose values are integers, written as JSON numbers by the type --
     not by how a reader represented the value (a DuckDB HUGEINT read through Arrow is a Decimal)."""
     return data_type is not None and data_type.strip().lower() in _INTEGER_TYPES
+
+
+#: REQ-2282 (amended 2026-12-21): the text types -- varchar, char, text, string and clob, as a
+#: registration or an engine spells them -- the only columns natural_language reaches from a term.
+TEXT_TYPES = frozenset(
+    {
+        "varchar", "character varying", "nvarchar", "char", "character", "nchar", "bpchar",
+        "text", "string", "clob",
+    }
+)  # fmt: skip
+
+
+def _text_base(data_type: str) -> str:
+    """``data_type`` without its length or precision, lower-cased: ``VARCHAR(255)`` is ``varchar``."""
+    return data_type.split("(", 1)[0].strip().lower()
+
+
+@functools.lru_cache(maxsize=1024)
+def is_text_type(data_type: str | None) -> bool:
+    """REQ-2282 (amended 2026-12-21): a column type whose values are text (:data:`TEXT_TYPES`).
+    A column with no recorded type is not known to hold text."""
+    return data_type is not None and _text_base(data_type) in TEXT_TYPES
 
 
 # REQ-2281 (amended 2026-12-05): value-kind types -- date, time, timestamp, interval, numeric,

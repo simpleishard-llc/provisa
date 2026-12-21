@@ -136,6 +136,19 @@ describe("My pins", () => {
     expect(await within(screen.getByTestId("my-pin-2")).findByText("By region")).toBeTruthy();
   });
 
+  it("an empty label does not disable Save: Save marks the field required and renames nothing", async () => {
+    renderPins();
+    fireEvent.click(await screen.findByTestId("my-pin-rename-2"));
+    const input = await screen.findByTestId("pin-rename-input");
+    fireEvent.change(input, { target: { value: "  " } });
+    const save = screen.getByTestId("pin-rename-save");
+    expect(save).not.toBeDisabled();
+    fireEvent.click(save);
+    expect(await screen.findByText("Required")).toBeTruthy();
+    expect(input).toHaveAttribute("required");
+    expect(renamePin).not.toHaveBeenCalled();
+  });
+
   it("removes a pin", async () => {
     deletePin.mockResolvedValue({ deleted: 2 });
     renderPins();
@@ -148,5 +161,12 @@ describe("My pins", () => {
     fetchPins.mockResolvedValue({ pins: [] });
     renderPins();
     expect(await screen.findByTestId("my-pins-empty")).toBeTruthy();
+  });
+
+  it("offers SQL Explorer, where queries are pinned, when nothing is pinned", async () => {
+    fetchPins.mockResolvedValue({ pins: [] });
+    renderPins();
+    fireEvent.click(await screen.findByTestId("my-pins-empty-action"));
+    expect(await screen.findByTestId("where")).toHaveTextContent("/sql");
   });
 });

@@ -230,3 +230,34 @@ def test_one_cpu_is_one_thread_and_two_are_a_core() -> None:
     assert nb.first_cpus(cpus, 4) == cpus
     with pytest.raises(ValueError, match="4 CPUs, not 8"):
         nb.first_cpus(cpus, 8)
+
+
+def _server_probe():
+    """The workers' probe under a name of its own, with no directory to serve in."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "nested_server_probe", serving.PROBE / "sitecustomize.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_compile_is_told_apart_by_what_was_new_in_its_document() -> None:
+    """REQ-1877, REQ-2404: a compile of a document seen before with other values written in its
+    text is counted apart from one of a document never seen, whatever its values."""
+    from graphql import parse
+
+    probe = _server_probe()
+    seen = probe.Seen()
+    zone = '{ zones(where: {id: {eq: %s}}, limit: %s) { id name(as: "%s") } }'
+    assert seen.why(parse(zone % (1, 10, "a"))) == probe.NEW_DOCUMENT
+    assert seen.why(parse(zone % (1, 10, "a"))) == probe.NEW_VALUES
+    assert seen.why(parse(zone % (2, 10, "a"))) == probe.NEW_WRITTEN
+    assert seen.why(parse(zone % (2, 12, "b"))) == probe.NEW_WRITTEN
+    assert seen.why(parse(zone % (2, 12.5, "b"))) == probe.NEW_WRITTEN
+    assert seen.why(parse("{ zones(where: {id: {eq: 1}}) { id } }")) == probe.NEW_DOCUMENT
+    assert seen.why(parse("{ zones(order_by: {id: desc}) { id } }")) == probe.NEW_DOCUMENT
+    assert seen.why(parse("{ zones(order_by: {id: asc}) { id } }")) == probe.NEW_DOCUMENT

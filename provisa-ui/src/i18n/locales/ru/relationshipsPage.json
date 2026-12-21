@@ -1,7 +1,6 @@
 {
   "relationshipsPage": {
     "loading": "Загрузка связей...",
-    "title": "Связи",
     "filterPlaceholder": "Фильтр по источнику или цели…",
     "closeForm": "Закрыть форму",
     "addRelationship": "Связь",

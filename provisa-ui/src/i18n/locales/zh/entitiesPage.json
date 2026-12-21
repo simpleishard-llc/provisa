@@ -1,6 +1,5 @@
 {
   "entitiesPage": {
-    "title": "实体",
     "filterPlaceholder": "筛选实体",
     "loading": "正在加载实体...",
     "intro": "实体说明来自不同来源的哪些记录是同一事物。它的来源是其术语的锚定，每个锚定都有一个角色；Provisa 构建它的中心表和链接。",

@@ -26,6 +26,7 @@
     "created": "用語 {{name}} を作成しました。",
     "refsTitle": "紐付ける列",
     "noRefs": "どの列にも紐付いていません",
+    "refNotText": "リンク済み、テキストではない",
     "colColumn": "列",
     "colTable": "テーブル",
     "colSource": "ソース",

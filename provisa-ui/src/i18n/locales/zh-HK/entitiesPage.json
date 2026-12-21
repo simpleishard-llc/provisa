@@ -1,6 +1,5 @@
 {
   "entitiesPage": {
-    "title": "實體",
     "filterPlaceholder": "篩選實體",
     "loading": "正在載入實體...",
     "intro": "實體說明來自不同來源的哪些記錄是同一事物。它的來源是其術語的錨定，每個錨定都有一個角色；Provisa 建立它的中心表和連結。",

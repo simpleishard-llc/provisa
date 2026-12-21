@@ -1487,7 +1487,9 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
     # natural_language:<name>[,<name>...] narrows the scan to the entities and terms named. Its
     # parameter is optional: the bare form has its own reading (every entity), so nothing is
     # guessed. Each domain's library sections table carries it on its body column, applied by
-    # the system (reference_library.domain_tables.sync).
+    # the system (reference_library.domain_tables.sync). (Amended 2026-12-21, REQ-2145) It also
+    # goes on a Property term, as pii does, and reaches the term's text columns
+    # (provisa.core.term_tags.TEXT_ONLY_TAGS).
     Tag(
         id="natural_language",
         description=(
@@ -1496,7 +1498,7 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
             "for entities, glossary terms and table and column names; "
             "natural_language:<name>,... narrows the scan to the entities and terms named"
         ),
-        applies_to=["column"],
+        applies_to=["column", "term"],
         is_system=True,
         reason_policy="hidden",  # the tag states its own purpose
         expires_policy="hidden",  # a declaration about the column, not a countdown

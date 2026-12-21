@@ -1,7 +1,6 @@
 {
   "relationshipsPage": {
     "loading": "טוען קשרים...",
-    "title": "קשרים",
     "filterPlaceholder": "סינון לפי מקור או יעד…",
     "closeForm": "סגירת הטופס",
     "addRelationship": "קשר",

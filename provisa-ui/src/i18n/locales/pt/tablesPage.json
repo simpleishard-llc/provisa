@@ -1,8 +1,6 @@
 {
   "tablesPage": {
     "loading": "Carregando tabelas...",
-    "titleViews": "Exibições",
-    "titleTables": "Tabelas",
     "filterPlaceholderViews": "Filtrar exibições…",
     "filterPlaceholderTables": "Filtrar por fonte, domínio ou tabela…",
     "addTable": "Tabela",

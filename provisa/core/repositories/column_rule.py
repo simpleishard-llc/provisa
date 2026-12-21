@@ -95,7 +95,7 @@ async def column_keys(conn: "Connection") -> dict["Target", set["Key"]]:
         profiler_classifications as pc,
         tag_assignments as ta,
     )
-    from provisa.core.term_tags import FLOWING_TAGS, effective_column_tags, governs
+    from provisa.core.term_tags import COMMAND_COLUMN_FLOWING_TAGS, effective_column_tags, governs
     from provisa.security.column_rules import CLASSIFICATION, tag_keys
 
     out: dict[Target, set[Key]] = {}
@@ -119,7 +119,7 @@ async def column_keys(conn: "Connection") -> dict["Target", set["Key"]]:
         .where(
             refs.c.command_name.is_not(None),
             ta.c.object_type == "term",
-            ta.c.base_tag_id.in_(FLOWING_TAGS),
+            ta.c.base_tag_id.in_(COMMAND_COLUMN_FLOWING_TAGS),
             governs(terms),
         )
     )

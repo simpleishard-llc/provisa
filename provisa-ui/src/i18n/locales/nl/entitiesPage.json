@@ -1,6 +1,5 @@
 {
   "entitiesPage": {
-    "title": "Entiteiten",
     "filterPlaceholder": "Entiteiten filteren",
     "loading": "Entiteiten laden...",
     "intro": "Een entiteit zegt welke records uit verschillende bronnen hetzelfde zijn. Haar bronnen zijn de verankeringen van haar term, elk met een rol; Provisa bouwt haar hub en koppelingen.",

@@ -238,10 +238,8 @@ async function registeredDescription(): Promise<unknown> {
 
 async function openForm() {
   render(<TablesPage />);
-  await waitFor(() => {
-    expect(screen.getByRole("heading", { name: /^tables$/i })).toBeInTheDocument();
-  });
-  await userEvent.click(screen.getByRole("button", { name: "Table" }));
+  // The page has no title (maintainer 2026-12-15): it is drawn once its + Table is.
+  await userEvent.click(await screen.findByRole("button", { name: "Table" }));
   // One domain is offered here, so it is the domain and is not asked: there is no select.
   expect(screen.queryByTestId("register-table-domain-select")).toBeNull();
 }

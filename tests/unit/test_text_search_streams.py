@@ -754,16 +754,22 @@ async def test_a_source_holds_only_its_own_places(monkeypatch):
     lock = threading.Lock()
     inside = {"crowd": 0, "most": 0}
     release = threading.Event()
+    # Two of the crowd are reading: the other source answers only then, so its answer cannot
+    # release the first before a second thread has started.
+    two_inside = threading.Event()
 
     async def crowd() -> None:
         with lock:
             inside["crowd"] += 1
             inside["most"] = max(inside["most"], inside["crowd"])
+            if inside["crowd"] == 2:
+                two_inside.set()
         assert release.wait(10)
         with lock:
             inside["crowd"] -= 1
 
     async def alone() -> str:
+        assert two_inside.wait(10)
         return "answered"
 
     pieces = [*(Piece("crowd", crowd) for _ in range(5)), Piece("alone", alone)]
