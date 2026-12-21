@@ -280,7 +280,9 @@ def entity_schema_rows(
         registered=relationships,
         naming_rules=naming_rules,
         ids=ids,
-        tables={t["id"]: t for t in tables},
+        # The build's tables: the demo's, which name the hub's reverse relationships (REQ-2281,
+        # amended 2026-12-20), and the entity views.
+        tables={t["id"]: t for t in [*rows, *tables]},
     )
     # REQ-2281 rule 3: the relationship between hubs each type a domain's edge table states
     # yields (``_entity_tables.entity_relationships``: ``served.edge_relationships`` over
@@ -1624,6 +1626,12 @@ def test_a_demo_s_entities_are_its_graphql_types():
     assert validate(schema, parse(query)) == []
     walk = "{ c__customers { customerName isCustomer { hubKey displayName } } }"
     assert validate(schema, parse(walk)) == []
+    # REQ-2281 (amended 2026-12-20, THE HUB REACHES ITS SOURCES): the hub follows a field to each
+    # grounded source table's rows.
+    back = (
+        "{ e__customer { hubKey customers { customerName } } e__document { documents { title } } }"
+    )
+    assert validate(schema, parse(back)) == []
 
 
 def test_an_entity_opens_on_the_entities_page_on_a_tab_its_panel_has():
