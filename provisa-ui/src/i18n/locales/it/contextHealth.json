@@ -94,6 +94,15 @@
     "bulkAcceptUndo": "Annulla l'accettazione",
     "bulkAcceptTitle": "Accetta gli archi di termine suggeriti",
     "bulkAcceptEdge": "Arco di termine",
-    "bulkAcceptCovers": "Relazioni"
+    "bulkAcceptCovers": "Relazioni",
+    "crosswalkTitle": "Righe di riferimento incrociato rifiutate",
+    "crosswalkCount": "Righe non collegate",
+    "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, sistema {{system}}, chiave {{key}}",
+    "crosswalkReason": {
+      "no_golden_id": "Nessun ID d'oro",
+      "unmapped_system": "Nessuna associazione indica il suo sistema di origine (ID d'oro {{golden}})",
+      "undecodable_key": "Il suo testo di chiave non si decodifica nella chiave della tabella (ID d'oro {{golden}})",
+      "no_source_row": "Nessuna riga della tabella associata ha questa chiave (ID d'oro {{golden}})"
+    }
   }
 }

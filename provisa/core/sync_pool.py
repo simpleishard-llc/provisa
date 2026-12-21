@@ -20,6 +20,8 @@ The wait bound turns a leaked connection into a clear error instead of an indefi
 
 from __future__ import annotations
 
+import logging
+import os
 import sys
 import threading
 import time
@@ -28,7 +30,10 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, Protocol, TypeVar, cast
+
+from sqlalchemy.pool import QueuePool
+from sqlalchemy.util.queue import Queue
 
 from provisa.core import request_deadline
 
@@ -38,6 +43,170 @@ C = TypeVar("C")
 #: (REQ-1882, amended 2026-12-14: five held one worker to about 4.7 of PostgreSQL's CPUs). The one
 #: definition; provisa/core/schema.sql repeats it (tests/unit/test_source_pool_default.py).
 SOURCE_POOL_MAX = 10
+
+#: How long a pooled connection may sit unused before it is closed, down to its pool's least
+#: (REQ-1895, amended 2026-12-14; psycopg_pool's ``max_idle``). Every pool keeps each connection it
+#: opened, up to its maximum, until then: a pool that closed one as soon as a few were idle
+#: reconnected under every burst above that few.
+POOL_IDLE_S = 600.0
+
+#: How often the one sweeper looks at every pool for connections unused for ``POOL_IDLE_S``: one is
+#: closed between ``POOL_IDLE_S`` and ``POOL_IDLE_S + _SWEEP_S`` after it was given back.
+_SWEEP_S = 30.0
+
+_log = logging.getLogger(__name__)
+
+
+class _ClosesIdle(Protocol):
+    def close_idle(self, now: float) -> None: ...
+
+
+# Every pool that closes idle connections (REQ-1895), swept by one daemon thread per process. A
+# pool with no traffic is the one with connections to close, so nothing waits for its next use.
+_closing: weakref.WeakSet[Any] = weakref.WeakSet()
+_closing_lock = threading.Lock()
+_sweeper_pid: int | None = None
+
+
+def _swept(pool: _ClosesIdle) -> None:
+    """``pool`` is swept from now on. The sweeper starts with the first pool in each process (a
+    forked process has none of its parent's threads)."""
+    global _sweeper_pid
+    with _closing_lock:
+        _closing.add(pool)
+        if _sweeper_pid != os.getpid():
+            _sweeper_pid = os.getpid()
+            threading.Thread(target=_sweep, name="pool-idle-sweep", daemon=True).start()
+
+
+def _sweep() -> None:
+    while True:
+        time.sleep(_SWEEP_S)
+        sweep_once(time.monotonic())
+
+
+def sweep_once(now: float) -> None:
+    """One look at every pool: each closes what was unused since ``now`` less its idle bound."""
+    with _closing_lock:
+        pools = list(_closing)
+    for pool in pools:
+        try:
+            pool.close_idle(now)
+        except Exception:  # one pool's failed close must not end every pool's sweep
+            _log.exception("closing the idle connections of %r failed", pool)
+
+
+class KeptQueuePool(QueuePool):
+    """SQLAlchemy's ``QueuePool`` keeping every connection it opens, up to ``pool_size`` (the
+    maximum; no overflow), and closing one unused for ``pool_idle_s`` while more than
+    ``pool_least`` are open (REQ-1895). Built through :func:`kept_pool`.
+
+    Last in, first out, so a burst's extra connections go unused and close; the queue holds the
+    one unused longest first. A closed one stays in the queue as an empty record and is opened
+    again when it is next checked out, so no slot is ever lost to the close. With ``pool_idle_s``
+    0 a returned connection past ``pool_least`` is closed at once (a sandbox child, REQ-2006)."""
+
+    # SQLAlchemy names a pool's logger after its class's module; under ``provisa`` its per-checkout
+    # DEBUG records would follow the provisa logger's level. Under ``sqlalchemy.pool`` it logs like
+    # every other pool: the ``sqlalchemy`` logger's level (WARNING unless set) and ``echo_pool``.
+    _sqla_logger_namespace = "sqlalchemy.pool.impl.KeptQueuePool"
+
+    # Not keyword-only: create_engine passes a poolclass only the arguments its signature names
+    # positionally (sqlalchemy.util.get_cls_kwargs).
+    def __init__(self, creator: Any, pool_least: int, pool_idle_s: float, **kw: Any) -> None:
+        kw["use_lifo"] = True
+        super().__init__(creator, **kw)
+        self._least = pool_least
+        self._idle_s = pool_idle_s
+        self._since: dict[int, float] = {}  # id(record) -> when it was given back
+        _swept(self)
+
+    @property
+    def _queue(self) -> Queue[Any]:
+        """The pool's queue: QueuePool builds it from ``_queue_class``, ``Queue``."""
+        return cast("Queue[Any]", self._pool)
+
+    def checkedin(self) -> int:
+        """Idle connections open now. A record whose connection was closed stays queued, empty,
+        and is no connection (``QueuePool.checkedin`` counts every queued record)."""
+        with self._queue.mutex:
+            return sum(1 for rec in self._queue.queue if rec.dbapi_connection is not None)
+
+    def opened(self) -> int:
+        """Connections open now, checked out or idle."""
+        with self._queue.mutex:
+            return self.checkedout() + self.checkedin()
+
+    def _do_return_conn(self, record: Any) -> None:
+        with self._queue.mutex:
+            self._since[id(record)] = time.monotonic()
+            if self._idle_s == 0 and self.opened() > self._least:
+                record.close()
+            super()._do_return_conn(record)
+
+    def close_idle(self, now: float) -> None:
+        """Close each connection unused since ``now - pool_idle_s``, oldest first, while more than
+        ``pool_least`` are open. Closed under the queue's lock, so none is checked out meanwhile."""
+        unused_since = now - self._idle_s
+        with self._queue.mutex:
+            opened = self.opened()
+            for rec in list(self._queue.queue):
+                if opened <= self._least or self._since[id(rec)] > unused_since:
+                    break
+                if rec.dbapi_connection is not None:
+                    rec.close()
+                    opened -= 1
+
+    def dispose(self) -> None:
+        super().dispose()
+        self._since.clear()
+
+    def recreate(self) -> KeptQueuePool:
+        # QueuePool.recreate rebuilds with its own arguments only; this pool's least and idle bound
+        # go with it (Engine.dispose and the resume watch rebuild every pool this way).
+        self.logger.info("Pool recreating")
+        return self.__class__(
+            self._creator,
+            pool_size=self._pool.maxsize,
+            max_overflow=self._max_overflow,
+            pre_ping=self._pre_ping,
+            timeout=self._timeout,
+            recycle=self._recycle,
+            echo=self.echo,
+            logging_name=self._orig_logging_name,
+            reset_on_return=self._reset_on_return,
+            _dispatch=self.dispatch,
+            dialect=self._dialect,
+            pool_least=self._least,
+            pool_idle_s=self._idle_s,
+        )
+
+
+def kept_pool(url: Any, *, least: int, most: int, idle_s: float = POOL_IDLE_S) -> dict[str, Any]:
+    """``create_engine`` arguments for a pool over ``url`` that opens at most ``most`` connections,
+    keeps each it opens, and closes one unused for ``idle_s`` while more than ``least`` are open
+    (REQ-1895): the one rule every SQLAlchemy pool Provisa builds follows.
+
+    An in-memory SQLite or DuckDB database exists only inside its one connection, so it is given
+    no pool here and keeps its dialect's own (one connection, never closed while in use)."""
+    from sqlalchemy import make_url
+
+    parsed = make_url(url)
+    if parsed.get_backend_name() in ("sqlite", "duckdb") and parsed.database in (
+        None,
+        "",
+        ":memory:",
+    ):
+        return {}
+    if not 0 <= least <= most:
+        raise ValueError(f"a pool keeps between 0 and its most: least {least}, most {most}")
+    return {
+        "poolclass": KeptQueuePool,
+        "pool_size": most,
+        "max_overflow": 0,
+        "pool_least": least,
+        "pool_idle_s": idle_s,
+    }
 
 
 class PoolTimeout(RuntimeError):
@@ -101,7 +270,9 @@ def pools() -> list[dict[str, int | str]]:
 
 
 class BlockingPool(Generic[C]):
-    """A LIFO pool of at most ``maxsize`` connections; ``getconn`` waits when all are checked out."""
+    """A LIFO pool of at most ``maxsize`` connections; ``getconn`` waits when all are checked out.
+    It keeps each connection given back until one is unused for ``POOL_IDLE_S``, then closes it
+    while more than ``minsize`` are open (REQ-1895)."""
 
     def __init__(
         self,
@@ -120,13 +291,17 @@ class BlockingPool(Generic[C]):
         self._maxsize = maxsize
         self._wait_s = wait_s
         self._name = name
-        self._idle: list[C] = []
+        self._idle: list[C] = []  # the one unused longest first
+        self._since: dict[int, float] = {}  # id(idle connection) -> when it was given back
+        self._least = minsize
         self._created = 0
         self._closed = False
         self._cond = threading.Condition(threading.Lock())
         for _ in range(minsize):
             self._idle.append(self._new())
+            self._since[id(self._idle[-1])] = time.monotonic()
         _live.add(self)
+        _swept(self)
 
     @property
     def maxsize(self) -> int:
@@ -154,7 +329,9 @@ class BlockingPool(Generic[C]):
                 if self._closed:
                     raise RuntimeError(f"{self._name}: pool is closed")
                 if self._idle:
-                    return self._idle.pop()
+                    conn = self._idle.pop()
+                    del self._since[id(conn)]
+                    return conn
                 if self._created < self._maxsize:
                     # Reserve the slot before connecting (outside the lock) so concurrent
                     # borrowers never overshoot maxsize.
@@ -179,6 +356,7 @@ class BlockingPool(Generic[C]):
         with self._cond:
             if not self._closed:
                 self._idle.append(conn)
+                self._since[id(conn)] = time.monotonic()
                 self._cond.notify()
                 return
             self._created -= 1
@@ -227,10 +405,31 @@ class BlockingPool(Generic[C]):
                 else:
                     self.putconn(conn)
 
+    def close_idle(self, now: float) -> None:
+        """Close each connection unused since ``now - POOL_IDLE_S``, oldest first, while more than
+        ``minsize`` are open."""
+        unused_since = now - POOL_IDLE_S
+        idle: list[C] = []
+        with self._cond:
+            while (
+                self._idle
+                and self._created > self._least
+                and self._since[id(self._idle[0])] <= unused_since
+            ):
+                conn = self._idle.pop(0)
+                del self._since[id(conn)]
+                self._created -= 1
+                idle.append(conn)
+            if idle:
+                self._cond.notify(len(idle))
+        for conn in idle:
+            self._close(conn)
+
     def closeall(self) -> None:
         with self._cond:
             self._closed = True
             idle, self._idle = self._idle, []
+            self._since.clear()
             self._created -= len(idle)
             self._cond.notify_all()
         for conn in idle:

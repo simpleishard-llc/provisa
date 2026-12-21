@@ -535,3 +535,58 @@ def test_an_arrow_read_gives_back_no_connection_inside_a_transaction(
     schema, batches = rt.run_arrow_stream(pg("SELECT id FROM t"))
     assert sum(b.num_rows for b in batches) == 1 and schema.names == ["id"]
     assert made and not any(con.in_transaction for con in made)
+
+
+def test_a_renewed_read_pool_opens_every_connection_with_the_new_dsn(fake_psycopg2) -> None:
+    """REQ-986: pg_clickhouse's session settings are in the startup options, so a pool given new
+    options closes the connections it holds: idle ones at once, a checked-out one when given back."""
+    rt = _runtime(fake_psycopg2)
+    pool = rt._read_pool
+    idle = pool.getconn()
+    out = pool.getconn()
+    pool.putconn(idle)
+    pool.renew("postgresql://fake/db?options=-c%20x.y%3D1")
+    assert idle.closed
+    assert not out.closed
+    pool.putconn(out)
+    assert out.closed
+    fresh = pool.getconn()
+    assert fresh.dsn == "postgresql://fake/db?options=-c%20x.y%3D1"
+    pool.putconn(fresh)
+    assert not fresh.closed
+    assert _all_slots_free(rt)
+
+
+def test_a_renewed_arrow_pool_opens_every_connection_with_the_new_dsn(monkeypatch) -> None:
+    from adbc_driver_postgresql import dbapi as adbc_pg
+
+    from provisa.federation.pg_runtime import _AdbcConnectionPool
+
+    class _Con:
+        def __init__(self, dsn: str) -> None:
+            self.dsn = dsn
+            self.closed = False
+
+        def cursor(self) -> Any:
+            return type(
+                "Cur", (), {"executescript": lambda s, sql: None, "close": lambda s: None}
+            )()
+
+        def close(self) -> None:
+            self.closed = True
+
+    monkeypatch.setattr(adbc_pg, "connect", lambda dsn, **_: _Con(dsn))
+    pool = _AdbcConnectionPool("postgresql://fake/db", minconn=0, maxconn=2)
+    idle = pool.getconn()
+    out = pool.getconn()
+    pool.putconn(idle)
+    pool.renew("postgresql://fake/db?options=x")
+    assert idle.closed
+    assert not out.closed
+    pool.putconn(out)
+    assert out.closed
+    fresh = pool.getconn()
+    assert fresh.dsn == "postgresql://fake/db?options=x"
+    pool.putconn(fresh)
+    assert not fresh.closed
+    assert pool._created == 1

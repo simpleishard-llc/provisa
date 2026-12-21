@@ -89,6 +89,15 @@
     "bulkAcceptUndo": "पूर्ववत करें",
     "bulkAcceptTitle": "सुझाए गए शब्द किनारे स्वीकार करें",
     "bulkAcceptEdge": "शब्द किनारा",
-    "bulkAcceptCovers": "संबंध"
+    "bulkAcceptCovers": "संबंध",
+    "crosswalkTitle": "अस्वीकृत क्रॉस-रेफ़रेंस पंक्तियाँ",
+    "crosswalkCount": "न जुड़ी पंक्तियाँ",
+    "crosswalkRow": "{{domain}} में {{entity}}: {{table}}, सिस्टम {{system}}, कुंजी {{key}}",
+    "crosswalkReason": {
+      "no_golden_id": "कोई गोल्डन आईडी नहीं",
+      "unmapped_system": "कोई मैपिंग इसके स्रोत सिस्टम का नाम नहीं लेती (गोल्डन आईडी {{golden}})",
+      "undecodable_key": "इसका कुंजी टेक्स्ट तालिका की कुंजी में डिकोड नहीं होता (गोल्डन आईडी {{golden}})",
+      "no_source_row": "मैप की गई तालिका की किसी पंक्ति में यह कुंजी नहीं है (गोल्डन आईडी {{golden}})"
+    }
   }
 }
