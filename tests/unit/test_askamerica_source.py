@@ -2027,11 +2027,17 @@ async def test_registering_a_table_marks_its_source_in_use(monkeypatch):
     registered: list[str] = []
     monkeypatch.setattr(pr, "use_catalog_of", lambda source: used.append(source.id))
 
-    async def sources(_state):
+    async def sources(_state, _conn):
         return [_source()]
 
     async def no_mapping(pool, model):
         return None
+
+    @contextlib.asynccontextmanager
+    async def acquire():
+        yield object()
+
+    monkeypatch.setattr("provisa.core.config_stamp.read_on", AsyncMock(return_value={"model": 4}))
 
     from contextlib import asynccontextmanager
 
@@ -2047,11 +2053,15 @@ async def test_registering_a_table_marks_its_source_in_use(monkeypatch):
     state = SimpleNamespace(
         source_catalogs={"test-askamerica": "test_askamerica"},
         federation_engine=SimpleNamespace(
-            register_source=lambda model, password, catalog_name: registered.append(model.id)
+            register_source=lambda model, password, catalog_name, made_at: registered.append(
+                model.id
+            )
         ),
     )
     monkeypatch.setattr("provisa.api.org_runtime.count_source_moves", AsyncMock())
-    await ops.reprovision_source_after_registration(None, state, "test-askamerica")
+    await ops.reprovision_source_after_registration(
+        SimpleNamespace(acquire=acquire), state, "test-askamerica"
+    )
     assert used == ["test-askamerica"] and registered == ["test-askamerica"]
 
 
