@@ -321,7 +321,7 @@ async def build_entities(config: Any, org_id: str) -> list[str]:
     entities' first interval has passed, and a sandbox opened meanwhile refused every read of one
     as no registered table. Returns the entities not built, each with why; empty when every one is
     or the demo declares none."""
-    from provisa.api._entity_tables import refresh_all, scan_book
+    from provisa.api._entity_tables import ENTITY_LOCKS, bound, held, refresh_all, scan_book
     from provisa.core.request_context import reset_current_org, set_current_org
     from provisa.entities.model import EntityRefused
     from provisa.entities.runner import EntityRefreshFailed
@@ -332,7 +332,12 @@ async def build_entities(config: Any, org_id: str) -> list[str]:
     token = set_current_org(org_id)
     try:
         await refresh_all()
-        statuses = {name: scan_book().status(name) for name in names}
+        statuses = {}
+        for name in names:
+            # A build of it begun after this refresh's (the template's after-answer pass, a
+            # watcher's rebuild) holds its lock while its status says running: read once it ends.
+            async with held(ENTITY_LOCKS, (*bound(), name)):
+                statuses[name] = scan_book().status(name)
     except (EntityRefreshFailed, EntityRefused) as exc:
         return [str(exc)]
     finally:

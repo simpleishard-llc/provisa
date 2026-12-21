@@ -120,3 +120,36 @@ async def test_a_template_holding_none_of_its_entities_opens_no_sandbox(monkeypa
     _store(_SANDBOX)
     with pytest.raises(RuntimeError, match="sbxtplshop holds none of its demo's entities"):
         await demo_sandbox.carry_landed_data(_TEMPLATE, _SANDBOX, _config("customer"), "shop")
+
+
+async def test_an_entity_another_build_is_building_is_read_once_that_build_finishes(
+    monkeypatch, books
+):
+    """The template's after-answer pass or a watcher rebuild was building customer when the
+    template read its status, so realcustomers failed as ``customer: running`` (e2e-core
+    demo-tour-walk). The status read is the finished build's."""
+    import asyncio
+
+    from provisa.api._entity_tables import ENTITY_LOCKS, bound, held
+
+    building = asyncio.Event()
+    finish = asyncio.Event()
+    others: list[asyncio.Task] = []
+
+    async def other_build() -> None:
+        async with held(ENTITY_LOCKS, (*bound(), "customer")):
+            book = _entity_tables.scan_book()
+            book.statuses["customer"] = ScanStatus("running")
+            building.set()
+            await finish.wait()
+            book.statuses["customer"] = ScanStatus("built")
+
+    async def refresh() -> None:
+        _entity_tables.scan_book().statuses["customer"] = ScanStatus("built")
+        others.append(asyncio.create_task(other_build()))
+        await building.wait()
+        asyncio.get_running_loop().call_later(0.2, finish.set)
+
+    _refresh(monkeypatch, refresh)
+    assert await demo_templates.build_entities(_config("customer"), _TEMPLATE) == []
+    await others[0]
