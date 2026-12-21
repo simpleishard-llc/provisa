@@ -11,7 +11,8 @@
 // REQ-1634 STATUS: a data product's status, as its list and its panel show it.
 
 import { useTranslation } from "react-i18next";
-import { StatusBadge } from "../../components/lifecycle/StatusBadge";
+import { StatusBadge } from "../../components/StatusBadge";
+import { LIFECYCLE_TONE } from "../../components/lifecycle/lifecycleTone";
 import type { LifecycleStatus } from "../../types/lifecycle";
 
 export function ProductStatusBadge({
@@ -23,6 +24,11 @@ export function ProductStatusBadge({
 }) {
   const { t } = useTranslation();
   return (
-    <StatusBadge status={status} label={t(`dataProductsTab.status_${status}`)} testId={testId} />
+    <StatusBadge
+      status={status}
+      tone={LIFECYCLE_TONE[status]}
+      label={t(`dataProductsTab.status_${status}`)}
+      testId={testId}
+    />
   );
 }

@@ -4475,33 +4475,25 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 )
 
             from provisa.api.app import state
-            from provisa.executor.drivers.registry import has_driver
-            from provisa.core.secrets import resolve_secret_fields, resolve_secrets
+            from provisa.api.app_loaders import open_source_pool, takes_pool
+            from provisa.core.repositories.source import source_from_row
             from provisa.core.secrets_store import bound_to_request_org
 
-            if has_driver(input.type):
+            # REQ-053, REQ-1882: the pool is reopened from the source as stored, by the call a
+            # restart makes, so every connection field reaches it (PgBouncer, pool sizes, the
+            # connection extras): an edit that passed its own arguments dialled PostgreSQL
+            # directly for a PgBouncer source until its pool was next rebuilt.
+            async with pool.acquire() as conn:
+                _stored_row = await source_repo.get(cast("Connection", conn), input.id)
+            assert _stored_row is not None, "the source was stored just above"
+            stored = source_from_row(dict(_stored_row))
+            if takes_pool(stored):
                 await state.source_pools.remove(input.id)
                 try:
                     # REQ-1695: the password the pool dials with is the persisted REFERENCE, resolved
                     # inside the org's vault -- the same value every other reader of this source gets.
                     async with bound_to_request_org():
-                        await state.source_pools.add(
-                            source_id=input.id,
-                            source_type=input.type,
-                            host=resolve_secrets(input.host) if input.host else "localhost",
-                            port=input.port,
-                            database=input.database,
-                            user=input.username,
-                            password=resolve_secrets(password_ref, credential=True),
-                            min_size=model.pool_min,  # REQ-1882: the sizes set on the source
-                            max_size=model.pool_max,
-                            # The connection extras the standard arguments cannot carry (an Exasol
-                            # certificate pin, a warehouse's account/http_path), as create_source's
-                            # pool and the boot pool pass them: without them an edited source dialled
-                            # unpinned and its discovery failed (REQ-1731, REQ-986/987/988).
-                            extra=resolve_secret_fields(model.federation_hints),
-                            made_at=_stored_at,
-                        )
+                        await open_source_pool(state, stored, made_at=_stored_at)
                 except Exception:
                     logging.getLogger(__name__).exception(
                         "Direct pool for %r failed — the engine-routed queries still work.",

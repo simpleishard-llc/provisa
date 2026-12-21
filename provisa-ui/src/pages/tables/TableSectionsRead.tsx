@@ -228,7 +228,7 @@ export function IdentityRead({
 
 export function LoadRead({ table, source }: { table: RegisteredTable; source?: Source }) {
   const { t } = useTranslation();
-  const isView = table.viewSql != null;
+  const isView = table.viewSql != null || table.viewSqlWithheld != null;
   const signal = table.changeSignal ?? "";
   const probing = signal === "probe" || signal === "ttl_probe";
   const loadProtected = table.loadProtected ?? source?.loadProtected ?? false;
@@ -410,7 +410,15 @@ export function QueryRead({
             value: <code className="detail-code">{table.viewSql}</code>,
           },
         ]
-      : []),
+      : table.viewSqlWithheld
+        ? [
+            {
+              // REQ-2426: the definition reads data outside the caller's access; withheld whole.
+              label: t("tableReadView.viewSql"),
+              value: <span data-testid="view-sql-withheld">{table.viewSqlWithheld}</span>,
+            },
+          ]
+        : []),
     ...viewMetricsFields(t, table),
   ];
   return (
