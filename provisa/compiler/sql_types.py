@@ -78,6 +78,10 @@ class TableMeta:
     # REQ-194, REQ-627: the custom root fields Hasura set for the table (Table.root_fields), as
     # (kind, name) pairs, served under their names when the table is in a Hasura preset.
     root_fields: tuple[tuple[str, str], ...] = ()
+    # REQ-039, REQ-1366: the table's physical ``schema.table`` names another table of the model
+    # (a domain's SQL name ranks above it: stage2.relation_names) or none, so a statement compiled
+    # for it names it by its catalog-physical name (sql_nodes.table_node).
+    named_by_catalog: bool = False
 
     @property
     def path_name(self) -> str:  # REQ-256, REQ-2281
