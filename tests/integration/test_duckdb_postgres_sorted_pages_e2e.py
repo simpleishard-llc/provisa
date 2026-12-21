@@ -120,6 +120,7 @@ async def test_a_postgresql_source_answers_a_sorted_page_as_postgres_does(pg, tm
         table_name="items",
         path=None,
         max_live_concurrency=None,  # REQ-1909: a source always carries its cap; none here
+        pool_max=10,  # REQ-1909: a source always carries its pool
     )
     rt = DuckDBFederationRuntime(materialize_dsn=f"duckdb:///{tmp_path / 'store.duckdb'}")
     rt.attach_source(src)
@@ -143,6 +144,7 @@ async def test_a_large_sorted_page_past_the_nulls_holds_the_keyed_rows_too(pg, t
         table_name="many",
         path=None,
         max_live_concurrency=None,
+        pool_max=10,  # REQ-1909: a source always carries its pool
     )
     rt = DuckDBFederationRuntime(materialize_dsn=f"duckdb:///{tmp_path / 'store.duckdb'}")
     rt.attach_source(src)
