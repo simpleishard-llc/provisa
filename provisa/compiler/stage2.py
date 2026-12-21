@@ -44,9 +44,9 @@ from provisa.compiler.rls import (
     all_of,
     answering_names,
     every_row,
-    goes_by,
     model_only_names,
     name_tables_as_registered,
+    own_names,
     qualified_filter,
     row_names,
     written_as_said,
@@ -2487,15 +2487,7 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
         rule = _named_rule(rule, gov_ctx)
     rule = rule_in_full(rule, gov_ctx)
     # REQ-1676: each qualifier, and each bare name (a whole row of the table), as written.
-    names = _names_of(
-        gov_ctx,
-        tid,
-        [
-            c.args["table"] if c.table else c.this
-            for c in rule.find_all(exp.Column)
-            if isinstance(c.this, exp.Identifier)
-        ],
-    )
+    names = own_names((key for key, held in gov_ctx.table_map.items() if held == tid), rule)
     column_types = {name: dtype for name, dtype in gov_ctx.all_columns.get(tid, [])}
 
     # REQ-263: a table the rule reads, however it reaches it, holds only its stored columns ...
@@ -2528,21 +2520,6 @@ def _own_rule(gov_ctx: GovernanceContext, tid: int, rule: Rule, alias: str) -> e
             computed, [name for name, _ in gov_ctx.parameter_columns.get(tid, [])], published
         ),
         answers_of,
-    )
-
-
-def _names_of(
-    gov_ctx: GovernanceContext,
-    tid: int,
-    said: Iterable[exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
-) -> frozenset[str]:
-    """The names table ``tid`` goes by, as registered, that one of the names ``said`` is
-    (``rls.goes_by``: a quoted name as written, an unquoted one in any letter case)."""
-    held = {
-        key.rsplit(".", 1)[-1] for key, table_id in gov_ctx.table_map.items() if table_id == tid
-    }
-    return frozenset(
-        name for name in held if any(goes_by(identifier, (name,)) for identifier in said)
     )
 
 

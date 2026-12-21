@@ -395,7 +395,7 @@ def relation_said(item: exp.Expr) -> str:
 def _relation_of_said(column: exp.Column) -> str:
     """The qualifier of ``column`` as its author wrote it: the name of the relation of the rule's
     own it names, as :func:`relation_said` gives it."""
-    relation = relation_named(column)
+    relation = relation_of(column)
     if relation is not None:
         return relation_said(relation)
     return _written(column.args["table"])
@@ -494,7 +494,7 @@ def unanswered(
     answers the name another way (``answers_of``, :class:`AnyCaseNames`), the reason names the
     stored column to write (REQ-263)."""
     for column in rule.find_all(exp.Column):
-        relation = relation_named(column)
+        relation = relation_of(column)
         if relation is None:
             continue
         given = relation_gives(relation, column, columns_of)
@@ -612,6 +612,27 @@ def _whole_row_of_own_table(
     return name not in answered and name.lower() not in answered
 
 
+def _refuse_no_column_of_row(
+    column: exp.Column,
+    row: Mapping[str, str] | None,
+    model_only: Mapping[str, str] | None,
+) -> None:  # REQ-039, REQ-263
+    """A name of the row outside the rule's subqueries (qualified by now with the row's alias)
+    that no column of the row answers (``row``, ``model_only``, as
+    :func:`_whole_row_of_own_table` reads them) is refused: PostgreSQL refuses it, and an engine
+    that binds a name without case would read it of a column the model does not register."""
+    if not isinstance(column.this, exp.Identifier) or row is None:
+        return
+    name = column.this.name
+    answered = [*row, *(model_only or ())]
+    if name in answered or name.lower() in answered:
+        return
+    held = ", ".join(sorted(set(row.values())))
+    raise RuleNameUnanswered(
+        f"Row rule: {_said(column)!r} names no column of the row. Name one of its columns: {held}"
+    )
+
+
 def _refuse_whole_row(column: exp.Column) -> None:  # REQ-039, REQ-1676
     """A relation read as a whole row (``(trips).fare``): PostgreSQL reads a column of that name
     first, and an engine that does not read a relation as a row (ClickHouse) reads a column of a
@@ -674,8 +695,10 @@ def _refuse_open_names(
                     _refuse_row_name_in_subquery(column, row, model_only)
                 elif _whole_row_of_own_table(column, names, row, model_only):
                     _refuse_whole_row(column)
+                else:
+                    _refuse_no_column_of_row(column, row, model_only)
                 continue
-            if relation_named(column) is not None:
+            if relation_of(column) is not None:
                 continue
             raise RuleNameUnanswered(
                 f"Row rule: {_said(column)!r} names no column of the row and no relation the rule "
@@ -1002,18 +1025,74 @@ def build_rls_context(rls_rules: list[dict], role_id: str) -> RLSContext:  # REQ
 
 
 def goes_by(said: exp.Expr, names: Collection[str]) -> bool:  # REQ-1676, REQ-039
-    """Whether the name ``said`` (a qualifier, a bare name) is one of ``names``, the names the
-    rule's table goes by: quoted, exactly as written; unquoted, in any letter case -- PostgreSQL
-    folds it, and a table's name is matched without case (``naming.table_id_of``)."""
+    """Whether the name ``said`` (a qualifier, a bare name) is one of the unqualified ``names``,
+    the names the rule's table goes by: quoted, exactly as written; unquoted, in any letter case
+    -- PostgreSQL folds it, and a table's name is matched without case (``naming.table_id_of``).
+    A qualified name of ``names`` (``schema.table``) is matched by :func:`names_the_table`."""
+    bare = [name for name in names if "." not in name]
     if isinstance(said, exp.Identifier) and said.quoted:
-        return said.name in names
-    return any(name.lower() == said.name.lower() for name in names)
+        return said.name in bare
+    return any(name.lower() == said.name.lower() for name in bare)
+
+
+def _qualifier_of(column: exp.Column) -> list[exp.Expr]:
+    """The parts of ``column``'s qualifier as written: its catalog, schema and table, those it has."""
+    return [part for part in (column.args.get(k) for k in ("catalog", "db", "table")) if part]
+
+
+def names_the_table(column: exp.Column, names: Collection[str]) -> bool:  # REQ-039, REQ-1676
+    """Whether ``column``'s qualifier is one of ``names``, the names the rule's table goes by, bare
+    and qualified (``schema.table``), each part read as :func:`goes_by` reads a name: a qualifier
+    with a schema names the table only under that schema, as PostgreSQL reads it."""
+    said = _qualifier_of(column)
+    return any(
+        len(parts) == len(said) and all(goes_by(s, (part,)) for s, part in zip(said, parts))
+        for parts in (name.split(".") for name in names)
+    )
+
+
+def relation_of(column: exp.Column) -> exp.Expr | None:  # REQ-039, REQ-1676
+    """The relation of the rule ``column`` names (``cte_utils.relation_named``), as PostgreSQL
+    reads a qualifier with a schema: only a table read by its own name, with no alias, whose name
+    as written ends in the qualifier, each part folded (``s.trips.id`` is not of ``s.zones AS
+    trips``). None where no relation of the rule's answers to it."""
+    if column.args.get("db") is None:
+        return relation_named(column)
+    said = [folded_identifier(part) for part in _qualifier_of(column)]
+    for item in relations_around(column):
+        if not isinstance(item, exp.Table) or item.args.get("alias") is not None:
+            continue
+        if names_a_cte_in_scope(item):
+            continue
+        written = [
+            folded_identifier(p) for p in (item.args.get(k) for k in ("catalog", "db", "this")) if p
+        ]
+        if all(a == b for a, b in zip(reversed(written), reversed(said))):
+            return item
+    return None
+
+
+def own_names(held: Iterable[str], rule: Rule) -> frozenset[str]:  # REQ-039, REQ-1676
+    """Of ``held``, the names the rule's table is registered by (``schema.table`` and bare), and
+    the bare name of each, those one of ``rule``'s qualifiers or bare names is (:func:`goes_by`
+    on the table's part): the names the rule reads its own table by. The save
+    (``rls_validate.validate_rls_predicate``) and the apply (stage2 ``_own_rule``) both take its
+    names from here, so a rule that saves applies."""
+    said = [
+        c.args["table"] if c.table else c.this
+        for c in rule.find_all(exp.Column)
+        if isinstance(c.this, exp.Identifier)
+    ]
+    every = {form for name in held for form in (name, name.rsplit(".", 1)[-1])}
+    return frozenset(
+        name for name in every if any(goes_by(i, (name.rsplit(".", 1)[-1],)) for i in said)
+    )
 
 
 def _reads_own_table(column: exp.Column, names: frozenset[str]) -> bool:
-    """Whether ``column`` names the rule's own table by one of its ``names`` (:func:`goes_by`):
-    no subquery of the rule around it reads a relation by that name."""
-    return goes_by(column.args["table"], names) and relation_named(column) is None
+    """Whether ``column`` names the rule's own table by one of its ``names``
+    (:func:`names_the_table`): no subquery of the rule around it reads a relation by that name."""
+    return names_the_table(column, names) and relation_of(column) is None
 
 
 def _qualified_predicate(
@@ -1037,7 +1116,7 @@ def _qualified_predicate(
     pred = rule.copy()
     if alias:
         for col in pred.find_all(exp.Column):
-            inner = relation_named(col)
+            inner = relation_of(col)
             if inner is not None and isinstance(inner.args.get("alias"), exp.TableAlias):
                 # Spelled as the subquery's relation is: an engine may tell letter case apart.
                 col.meta.setdefault(SAID, _said(col))
