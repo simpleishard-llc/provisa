@@ -115,6 +115,14 @@ DEFAULT_LEASE_SECONDS: int = 120
 
 #: What the record says the stored rows are of while a build of another definition replaces them.
 _BUILDING = "building:"
+#: What the record says the stored rows are of once a build has written them and then failed: they
+#: are the view's under no definition, its own included. Never NULL, which says rows copied in.
+_UNFINISHED = "unfinished:"
+
+
+def unfinished_build(definition_version: str) -> str:
+    """What a record names the rows a build of ``definition_version`` wrote and did not finish."""
+    return f"{_UNFINISHED}{definition_version}"
 
 
 async def claim_refresh(
@@ -162,6 +170,7 @@ async def claim_refresh(
         held.is_(None),
         held == definition_version,
         held.startswith(_BUILDING, autoescape=True),
+        held.startswith(_UNFINISHED, autoescape=True),
     ]
     if replaces is not None:
         of_no_finished_build.append(held == replaces)
@@ -267,15 +276,23 @@ async def release_refresh(
     mv_id: str,
     writer: str,
     error: str | None,
+    *,
+    written: str | None = None,
 ) -> bool:
     """Release a claim without a successful commit (refresh failed). Clears the lease and
     marks the row stale so the next instance can reclaim immediately. Fenced on ``writer`` so
-    a superseded writer never resets a row a newer claim already owns."""
-    stmt = (
-        update(_mvt)
-        .where(_mvt.c.mv_id == mv_id, _mvt.c.writer == writer)
-        .values(status="stale", last_error=error, writer=None, lease_until=None)
-    )
+    a superseded writer never resets a row a newer claim already owns. ``written``: the definition
+    version of a build that failed after it wrote the stored rows, which are then no definition's
+    (:func:`unfinished_build`); None for one that wrote nothing, whose record stays as it was."""
+    values: dict[str, Any] = {
+        "status": "stale",
+        "last_error": error,
+        "writer": None,
+        "lease_until": None,
+    }
+    if written is not None:
+        values["materialized_definition_version"] = unfinished_build(written)
+    stmt = update(_mvt).where(_mvt.c.mv_id == mv_id, _mvt.c.writer == writer).values(**values)
     async with store.acquire() as conn:
         result = await conn.execute_core(stmt)
     return result.rowcount == 1
@@ -346,7 +363,8 @@ async def built_at(store: Database, mv_ids: list[str]) -> dict[str, datetime]:
 async def stored_version(store: Database, mv_id: str) -> str | None:
     """The version of the definition this region's stored rows of ``mv_id`` were built from, as its
     record (``store``: the region's state store) gives it: ``building:<version>`` while a build of
-    that version replaces them; None where the record names none (no build, or rows copied in)."""
+    that version replaces them, ``unfinished:<version>`` once one has written them and failed; None
+    where the record names none (no build, or rows copied in)."""
     async with store.acquire() as conn:
         row = (
             await conn.execute_core(
@@ -360,7 +378,9 @@ def finished_build_of_another(version: str | None, definition_version: str) -> b
     """Whether a record naming ``version`` holds the finished build of another definition than
     ``definition_version``."""
     return (
-        version is not None and version != definition_version and not version.startswith(_BUILDING)
+        version is not None
+        and version != definition_version
+        and not version.startswith((_BUILDING, _UNFINISHED))
     )
 
 
