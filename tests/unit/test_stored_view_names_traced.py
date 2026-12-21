@@ -138,17 +138,20 @@ def test_a_reader_with_no_mask_reads_each_form_as_stored(form):
     ],
 )
 def test_an_output_whose_source_cannot_be_traced_is_refused_by_name(definition, untraced):
+    """Refused for a reader with a mask; a reader whose rules narrow nothing reads the stored
+    rows as they are (REQ-2131)."""
     state = _state(MVStatus.FRESH, definition=definition)
-    for gov in (_reader(), _reader(masked=("raw_address",))):
-        with pytest.raises(PermissionError, match=f"V003.*{untraced}.*cannot be traced"):
-            _answered(_STATEMENT, state, gov)
+    with pytest.raises(PermissionError, match=f"V003.*{untraced}.*cannot be traced"):
+        _answered(_STATEMENT, state, _reader(masked=("raw_address",)))
+    assert _items(_answered(_STATEMENT, state, _reader()))["city"] == '"clean_suppliers"."city"'
 
 
 def test_a_stored_column_no_output_is_is_refused_by_name():
     """The view's registered ``country`` is no output of this definition."""
     state = _state(MVStatus.FRESH, definition="SELECT id, raw_address AS street FROM fx.suppliers")
     with pytest.raises(PermissionError, match="V003.*'city'.*cannot be traced"):
-        _answered(_STATEMENT, state, _reader())
+        _answered(_STATEMENT, state, _reader(masked=("region",)))
+    assert _items(_answered(_STATEMENT, state, _reader()))["city"] == '"clean_suppliers"."city"'
 
 
 def test_a_stored_column_kept_in_its_authors_letter_case_is_its_output():
@@ -161,7 +164,7 @@ def test_a_stored_column_kept_in_its_authors_letter_case_is_its_output():
 
 
 def test_outputs_told_apart_only_by_letter_case_are_refused():
-    gov = _reader()
+    gov = _reader(masked=("region",))
     gov.all_columns[2] = [("Id", "integer"), *gov.all_columns[2][1:]]
     definition = (
         'SELECT id AS "ID", raw_address AS "iD", clean_address(raw_address) FROM fx.suppliers'
@@ -424,8 +427,10 @@ def test_a_lateral_function_with_ordinality_is_refused_by_name():
         "SELECT s.id, clean_address(u.value) FROM fx.suppliers AS s CROSS JOIN LATERAL "
         "unnest(string_to_array(s.raw_address, ',')) WITH ORDINALITY AS u(value, n)"
     )
+    state = _state(MVStatus.FRESH, definition=definition)
     with pytest.raises(PermissionError, match="V003.*unnest.*ORDINALITY"):
-        _answered(_STATEMENT, _state(MVStatus.FRESH, definition=definition), _reader())
+        _answered(_STATEMENT, state, _reader(masked=("region",)))
+    assert _items(_answered(_STATEMENT, state, _reader()))["city"] == '"clean_suppliers"."city"'
 
 
 # --- values a predicate carries ---------------------------------------------------------------------
@@ -467,11 +472,15 @@ _PREDICATE_FORMS = {
 
 @pytest.mark.parametrize("form", list(_PREDICATE_FORMS))
 def test_an_output_a_predicate_holds_equal_to_a_masked_column_is_masked(form):
+    """A join's condition on the masked column chose the stored rows, so id, beside the
+    addresses, is masked with it as well; a filter inside a subquery of the select list chooses
+    no row of the view, and id stays in clear."""
     gov = _with_outer_names(_reader(masked=("raw_address",)))
     state = _state(MVStatus.FRESH, definition=_PREDICATE_FORMS[form])
     items = _items(_answered(_STATEMENT, state, gov))
     assert {items[c] for c in ("street", "city", "country")} == {_MASKED}
-    assert items["id"] == _STORED_ID
+    chosen = form != "a correlated subquery's filter"
+    assert (items["id"] == _STORED_ID) is not chosen
 
 
 def _lineage(definition, gov):
@@ -491,14 +500,15 @@ def test_an_exists_is_computed_from_the_columns_its_filter_reads():
     assert found == {"e": frozenset({(1, "raw_address")})}
 
 
-def test_a_join_equality_leaves_the_other_reads_of_the_table_as_they_are():
+def test_a_join_equality_chooses_the_rows_of_every_output():
+    """The join kept the rows whose raw_address matched a value: each output tells which."""
     gov = _with_outer_names(_reader())
     found = _lineage(
         "SELECT s.value AS sv, d.value AS dv FROM fx.suppliers AS s "
         "JOIN fx.suppliers AS d ON d.value = s.raw_address",
         gov,
     )
-    assert found["sv"] == {(1, "value")}
+    assert found["sv"] == {(1, "value"), (1, "raw_address")}
     assert found["dv"] == {(1, "value"), (1, "raw_address")}
 
 
@@ -573,5 +583,7 @@ def test_a_computed_output_is_read_under_its_name():
     ],
 )
 def test_an_unsupported_relation_is_refused_by_name(definition, named):
+    state = _state(MVStatus.FRESH, definition=definition)
     with pytest.raises(PermissionError, match=f"V003.*{named}"):
-        _answered(_STATEMENT, _state(MVStatus.FRESH, definition=definition), _reader())
+        _answered(_STATEMENT, state, _reader(masked=("region",)))
+    assert _items(_answered(_STATEMENT, state, _reader()))["city"] == '"clean_suppliers"."city"'

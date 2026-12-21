@@ -39,6 +39,7 @@ read. So:
 
 from __future__ import annotations
 
+import functools
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import replace
@@ -253,6 +254,55 @@ _CAST_NAMES: dict[Any, str] = {
 }
 
 
+#: The meta key a function call's name as written is kept under (:func:`_named_view`).
+_WRITTEN = "written_name"
+
+
+def _named_view(definition: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """``definition`` parsed (:func:`parsed_view`), each function call holding the name it is
+    written by, read from the definition at the position sqlglot keeps for the call's name."""
+    from provisa.compiler.stage2 import folded_name  # noqa: PLC0415
+
+    tree = parsed_view(definition)
+    for call in tree.find_all(exp.Func):
+        start, end = call.meta.get("start"), call.meta.get("end")
+        if isinstance(start, int) and isinstance(end, int):
+            written = definition[start : end + 1]
+            quoted = written.startswith('"') and written.endswith('"')
+            call.meta[_WRITTEN] = folded_name(exp.to_identifier(written.strip('"'), quoted=quoted))
+    return tree
+
+
+def _sqlglot_name(function: str) -> str | None:
+    """The name sqlglot names an unaliased call of ``function`` by, where it reads the call by a
+    parser of its own (``date_part`` as Extract, ``position`` as StrPosition) and keeps no
+    position of the name written: what :func:`_figured` names such an output. None when sqlglot
+    reads no call of that name as one of its own."""
+    return _sqlglot_names().get(function.lower())
+
+
+@functools.lru_cache(maxsize=1)
+def _sqlglot_names() -> dict[str, str]:
+    """Each function name sqlglot's PostgreSQL parser reads by a parser of its own, with the name
+    its node figures (:func:`_figured`)."""
+    import sqlglot  # noqa: PLC0415
+    from sqlglot.dialects.postgres import Postgres  # noqa: PLC0415
+    from sqlglot.errors import ParseError  # noqa: PLC0415
+
+    found: dict[str, str] = {}
+    for name in Postgres.Parser.FUNCTION_PARSERS:
+        for arguments in ("a", "a, b", "a, b, c"):
+            try:
+                # REQ-913: template a call of a function sqlglot itself names, parsed once.
+                call = sqlglot.parse_one(name + "(" + arguments + ")", read="postgres")
+            except ParseError:
+                continue  # this parser takes another number of arguments: the next is tried
+            if isinstance(call, exp.Func) and "start" not in call.meta:
+                found[name.lower()] = _figured(call)[0]
+            break
+    return found
+
+
 def _figured(node: exp.Expr) -> tuple[str, int]:  # pyright: ignore[reportPrivateImportUsage]
     """The name PostgreSQL gives an unaliased output (its parser's ``FigureColname``), with how
     strongly: 2 a column's or function's name, 1 a fallback a cast over it overrides, 0 none."""
@@ -287,6 +337,10 @@ def _figured(node: exp.Expr) -> tuple[str, int]:  # pyright: ignore[reportPrivat
         return "array", 2
     if isinstance(node, exp.Anonymous):
         return node.name.lower(), 2
+    if isinstance(node, exp.Func) and _WRITTEN in node.meta:
+        # The function's name as the definition writes it (pow, substr, now): PostgreSQL names
+        # the output by it, where sqlglot reads the call as one of its own (Pow, Substring).
+        return node.meta[_WRITTEN], 2
     if isinstance(node, exp.Binary):
         return "", 0  # an operator, ->> among them (sqlglot reads it as a function)
     if isinstance(node, exp.Func):
@@ -383,11 +437,17 @@ class _Source:
     whose columns a reference may also name by published or physical name."""
 
     def __init__(
-        self, outputs: Outputs, table_id: int | None = None, physical: list[str] | None = None
+        self,
+        outputs: Outputs,
+        table_id: int | None = None,
+        physical: list[str] | None = None,
+        chosen: Lineage = frozenset(),
     ) -> None:
         self.outputs = outputs
         self.table_id = table_id
         self.physical = physical or [name for name, _ in outputs]
+        #: What chose its rows (:meth:`_Lineage.rows`): it chooses the rows of a SELECT reading it.
+        self.chosen = chosen
 
     def resolve(self, name: str, quoted: bool, gov: "GovernanceContext") -> str | None:
         """The output a reference reads as ``name``, by the one rule a column's name is resolved
@@ -419,35 +479,30 @@ _Key = tuple[int, str]
 
 class _Scope:
     """The relations one SELECT reads, by the name each is read by, in order; ``parent``, the
-    scope of the query it is nested in (a correlated reference, a LATERAL item's earlier ones).
-    ``equated``: what each column of it is held equal to by the SELECT's predicates, beside what
-    it is read from."""
+    scope of the query it is nested in (a correlated reference, a LATERAL item's earlier ones)."""
 
     def __init__(self, parent: "_Scope | None") -> None:
         self.parent = parent
         self.sources: list[tuple[str, _Source]] = []
-        self.equated: dict[_Key, Lineage] = {}
 
     def lineage(self, key: _Key) -> Lineage:
         index, out = key
-        return self.sources[index][1].of(out) | self.equated.get(key, frozenset())
+        return self.sources[index][1].of(out)
 
     def outputs(self, index: int) -> Outputs:
-        """Relation ``index``'s outputs, each with what it is held equal to."""
-        return [
-            (name, lin | self.equated.get((index, name), frozenset()))
-            for name, lin in self.sources[index][1].outputs
-        ]
+        """Relation ``index``'s outputs."""
+        return list(self.sources[index][1].outputs)
 
     def whole(self, index: int) -> Lineage:
-        return frozenset().union(*(lin for _, lin in self.outputs(index)))
+        return self.sources[index][1].whole()
 
 
-def _unwrapped(node: exp.Expr) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
-    """``node`` without the parentheses and casts around it: a value a cast is equal to."""
-    while isinstance(node, (exp.Paren, exp.Cast, exp.TryCast)):
-        node = node.this
-    return node
+#: A query's outputs, and what chose its rows (:meth:`_Lineage.rows`).
+_Rows = tuple[Outputs, Lineage]
+
+#: The table id of a code command's output token (:meth:`_Lineage._command`): no registered
+#: table's, so no mask, rule or visibility is ever found for it before it is expanded.
+_COMMAND_OUTPUT = -1
 
 
 class _Lineage:
@@ -469,9 +524,33 @@ class _Lineage:
         self.view_names = view_names(views, gov.table_map)
         self.transforms = {name.lower(): command for name, command in transforms.items()}
         self.commands = {name.lower(): command for name, command in commands.items()}
+        #: Each code command output's token: the tables its call is given, and every column of
+        #: theirs it is computed from (REQ-2249).
+        self.tokens: list[tuple[frozenset[int], Lineage]] = []
 
     def columns_of(self, table_id: int) -> list[str]:
         return [name for name, _ in self.gov.all_columns.get(table_id, [])]
+
+    def expand(self, lineage: Lineage) -> Lineage:
+        """``lineage`` with each command output's token replaced by the columns it is computed
+        from."""
+        found: set[tuple[int, str]] = set()
+        pending = list(lineage)
+        while pending:
+            item = pending.pop()
+            if item[0] == _COMMAND_OUTPUT:
+                pending += self.tokens[int(item[1])][1]
+            else:
+                found.add(item)
+        return frozenset(found)
+
+    def is_command_output(self, lineage: Lineage, table_id: int) -> bool:
+        """Whether ``lineage`` is one output of a code command given table ``table_id`` and
+        nothing else: no other column, no predicate, nothing that chose its rows."""
+        if len(lineage) != 1:
+            return False
+        ((owner, token),) = lineage
+        return owner == _COMMAND_OUTPUT and table_id in self.tokens[int(token)][0]
 
     def _renamed(self, outputs: Outputs, names: list[exp.Identifier], said: str) -> Outputs:  # pyright: ignore[reportPrivateImportUsage]
         """``outputs`` under an alias column list: its names replace the first outputs' in order.
@@ -490,15 +569,28 @@ class _Lineage:
     def of_query(
         self,
         query: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-        ctes: Mapping[str, Outputs],
+        ctes: Mapping[str, _Rows],
         outer: _Scope | None,
-        filters: set[tuple[int, str]] | None = None,
     ) -> Outputs:
-        """``query``'s outputs. ``filters``, when given, also collects what its predicates read
-        (its WHERE, its joins' conditions, its HAVING): a query nested in an expression is
-        computed from what chooses its rows as well as from what it returns."""
+        """``query``'s outputs, each computed from what it reads and from what chose its rows
+        (:meth:`rows`)."""
+        return self.rows(query, ctes, outer)[0]
+
+    def rows(
+        self,
+        query: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+        ctes: Mapping[str, _Rows],
+        outer: _Scope | None,
+    ) -> _Rows:
+        """``query``'s outputs, and what chose its rows: every column its predicates read (its
+        WHERE, its joins' conditions, USING and NATURAL joins' columns, its HAVING), what it groups
+        by, what DISTINCT ON keeps, what it orders by where that chooses rows (under a LIMIT, an
+        OFFSET, a FETCH or a DISTINCT ON), and what chose the rows of each relation it reads. The
+        stored rows were chosen over clear values, so each output is computed from all of these
+        as well (REQ-2131): an output a predicate relates to a masked value, in any form, carries
+        that value's lineage, never a list of equality shapes."""
         if isinstance(query, exp.Subquery):
-            return self.of_query(query.this, ctes, outer, filters)
+            return self.rows(query.this, ctes, outer)
         local = dict(ctes)
         with_ = query.args.get("with_")
         recursive = with_ is not None and bool(with_.args.get("recursive"))
@@ -506,81 +598,97 @@ class _Lineage:
             name = _alias_of(cte)
             local[name] = self._cte(cte, name, local, outer, recursive)
         if isinstance(query, exp.SetOperation):
-            left = self.of_query(query.left, local, outer, filters)
-            right = self.of_query(query.right, local, outer, filters)
-            return [
+            left, left_chosen = self.rows(query.left, local, outer)
+            right, right_chosen = self.rows(query.right, local, outer)
+            merged = [
                 (name, lineage | (right[i][1] if i < len(right) else frozenset()))
                 for i, (name, lineage) in enumerate(left)
             ]
+            ordered = self._chosen_by_order(query, merged, None, local)
+            return [(n, lin | ordered) for n, lin in merged], left_chosen | right_chosen | ordered
         if not isinstance(query, exp.Select):
             raise ViewOutputUntraced(self.view, query.key)
         scope = _Scope(outer)
         for relation in _relations(query):
             scope.sources.append((_alias_of(relation), self._source(relation, local, scope)))
-        self._equate(query, scope, local)
-        if filters is not None:
-            for predicate in _predicates(query):
-                filters |= self._expression(predicate, scope, local)
-        out: Outputs = []
+        chosen: set[tuple[int, str]] = set()
+        for predicate in _predicates(query):
+            chosen |= self._expression(predicate, scope, local)
+        for keys in self._joined_on_names(query, scope):
+            for key in keys:
+                chosen |= scope.lineage(key)
+        for _, source in scope.sources:
+            chosen |= source.chosen
+        raw: Outputs = []
         for item in query.expressions:
-            out += self._item(item, scope, local)
-        return out
+            raw += self._item(item, scope, local)
+        chosen |= self._chosen_by_order(query, raw, scope, local)
+        held = frozenset(chosen)
+        return [(name, lineage | held) for name, lineage in raw], held
 
-    def _keys(self, node: exp.Expr, scope: _Scope) -> list[_Key]:  # pyright: ignore[reportPrivateImportUsage]
-        """The columns of ``scope`` itself that ``node`` (under any casts) reads as a whole."""
+    def _chosen_by_order(
+        self,
+        query: exp.Query,
+        raw: Outputs,
+        scope: _Scope | None,
+        ctes: Mapping[str, _Rows],
+    ) -> Lineage:
+        """What ``query``'s GROUP BY, DISTINCT ON, and ORDER BY where it chooses rows read, with
+        its LIMIT and OFFSET: each name as PostgreSQL reads it there (:meth:`_clause`)."""
+        found: set[tuple[int, str]] = set()
+        group = query.args.get("group")
+        for node in group.expressions if group is not None else []:
+            found |= self._clause(node, raw, scope, ctes, output_first=False)
+        distinct = query.args.get("distinct")
+        on = distinct.args.get("on") if isinstance(distinct, exp.Distinct) else None
+        for node in (on.expressions if isinstance(on, exp.Tuple) else [on]) if on else []:
+            found |= self._clause(node, raw, scope, ctes, output_first=True)
+        bounds = [b for b in (query.args.get("limit"), query.args.get("offset")) if b is not None]
+        order = query.args.get("order")
+        if order is not None and (bounds or on is not None):
+            for node in order.expressions:
+                found |= self._clause(node, raw, scope, ctes, output_first=True)
+        for bound in bounds:
+            found |= self._expression(bound, scope or _Scope(None), ctes)
+        return frozenset(found)
+
+    def _clause(
+        self,
+        node: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+        raw: Outputs,
+        scope: _Scope | None,
+        ctes: Mapping[str, _Rows],
+        *,
+        output_first: bool,
+    ) -> Lineage:
+        """What a GROUP BY, DISTINCT ON or ORDER BY item reads: a position, the output it numbers;
+        a bare name, the output of that name or the input column of it -- ORDER BY and DISTINCT ON
+        read the output first, GROUP BY the input -- refused by name when it is neither; any other
+        expression, the columns it reads."""
         from provisa.compiler.stage2 import folded_name  # noqa: PLC0415
 
-        column = _unwrapped(node)
-        if not isinstance(column, exp.Column) or not isinstance(column.this, exp.Identifier):
-            return []
-        quoted = bool(column.this.quoted)
-        qualifier = column.args.get("table")
-        keys: list[_Key] = []
-        for index, (alias, source) in enumerate(scope.sources):
-            if qualifier is not None and alias != folded_name(qualifier):
-                continue
-            out = source.resolve(column.name, quoted, self.gov)
-            if out is not None:
-                keys.append((index, out))
-            if qualifier is not None:
-                break
-        return keys
-
-    def _equate(self, select: exp.Select, scope: _Scope, ctes: Mapping[str, Outputs]) -> None:
-        """Hold each column of ``scope`` that the SELECT's predicates set equal to a value (=, IS
-        NOT DISTINCT FROM, IN, a USING or NATURAL join) as computed from that value as well: on
-        every stored row it is that value. Followed to a fixed point, so equality carries on."""
-        pairs: list[tuple[exp.Expr, exp.Expr]] = []  # pyright: ignore[reportPrivateImportUsage]
-        for predicate in _predicates(select):
-            for node in predicate.find_all(exp.EQ, exp.NullSafeEQ, exp.In):
-                if node.find_ancestor(exp.Query) is not select:
-                    continue  # a nested query's own: equated in its scope
-                if isinstance(node, exp.In):
-                    query = node.args.get("query")
-                    values = [*node.expressions, *([query] if query is not None else [])]
-                    pairs += [(node.this, value) for value in values]
-                else:
-                    pairs += [(node.this, node.expression), (node.expression, node.this)]
-        groups = self._joined_on_names(select, scope)
-        changed = True
-        while changed:
-            changed = False
-            for target, value in pairs:
-                keys = self._keys(target, scope)
-                if not keys:
-                    continue
-                lineage = self._expression(value, scope, ctes)
-                for key in keys:
-                    held = scope.equated.get(key, frozenset())
-                    if not lineage <= held:
-                        scope.equated[key] = held | lineage
-                        changed = True
-            for keys in groups:
-                lineage = frozenset().union(*(scope.lineage(key) for key in keys))
-                for key in keys:
-                    if not lineage <= scope.lineage(key):
-                        scope.equated[key] = scope.equated.get(key, frozenset()) | lineage
-                        changed = True
+        if isinstance(node, exp.Ordered):
+            node = node.this
+        if isinstance(node, exp.Literal) and node.is_int:
+            position = int(node.name)
+            if not 1 <= position <= len(raw):
+                raise ViewOutputUntraced(self.view, node.name)
+            return raw[position - 1][1]
+        if not (
+            isinstance(node, exp.Column)
+            and isinstance(node.this, exp.Identifier)
+            and node.args.get("table") is None
+        ):
+            if scope is None:
+                raise ViewOutputUntraced(self.view, node.sql(dialect="postgres"))
+            return self._expression(node, scope, ctes)
+        named = [lin for out, lin in raw if out == folded_name(node.this)]
+        own = self._find(node, scope) if scope is not None else None
+        if named and (output_first or own is None):
+            return frozenset().union(*named)
+        if own is not None:
+            return own
+        raise ViewOutputUntraced(self.view, node.sql(dialect="postgres"))
 
     def _joined_on_names(self, select: exp.Select, scope: _Scope) -> list[list[_Key]]:
         """Each set of columns a USING or NATURAL join holds equal: the joined relation's column
@@ -612,35 +720,39 @@ class _Lineage:
         self,
         cte: exp.CTE,
         name: str,
-        ctes: dict[str, Outputs],
+        ctes: dict[str, _Rows],
         outer: _Scope | None,
         recursive: bool,
-    ) -> Outputs:
-        """A CTE's outputs, under its column list. A recursive one's are read again over what they
-        were found to be until nothing more is found: each row may be computed from any before."""
+    ) -> _Rows:
+        """A CTE's outputs, under its column list, and what chose its rows. A recursive one's are
+        read again over what they were found to be until nothing more is found: each row may be
+        computed from any before."""
         names = _column_list(cte)
         if not recursive:
-            return self._renamed(self.of_query(cte.this, ctes, outer), names, name)
-        found: Outputs = []
+            outputs, chosen = self.rows(cte.this, ctes, outer)
+            return self._renamed(outputs, names, name), chosen
+        found: _Rows = ([], frozenset())
         if isinstance(cte.this, exp.SetOperation):
-            found = self._renamed(self.of_query(cte.this.left, ctes, outer), names, name)
+            outputs, chosen = self.rows(cte.this.left, ctes, outer)
+            found = (self._renamed(outputs, names, name), chosen)
         while True:
             ctes[name] = found
-            again = self._renamed(self.of_query(cte.this, ctes, outer), names, name)
+            outputs, chosen = self.rows(cte.this, ctes, outer)
+            again = (self._renamed(outputs, names, name), chosen)
             if again == found:
                 return found
             found = again
 
-    def _of_view(self, view: str) -> Outputs:
+    def _of_view(self, view: str) -> _Rows:
         """The lineage of each output of ``view``, read by the definition: what its own body
         computes it from, and the column of the view's registered table it is, whose mask and
-        visibility for the reader hold on it as an input's do."""
+        visibility for the reader hold on it as an input's do; and what chose its rows."""
         from provisa.compiler.stage2 import view_table_id  # noqa: PLC0415
 
-        outputs = self.of_query(parsed_view(self.views[view]), {}, None)
+        outputs, chosen = self.rows(_named_view(self.views[view]), {}, None)
         table_id = view_table_id(view, self.table_map)
         if table_id is None:
-            return outputs
+            return outputs, chosen
         table = self._table(table_id)
         found: Outputs = []
         for name, lineage in outputs:
@@ -649,7 +761,7 @@ class _Lineage:
             if own is None:
                 raise ViewOutputUntraced(self.view, name)
             found.append((name, lineage | own))
-        return found
+        return found, chosen
 
     def _table(self, table_id: int) -> _Source:
         """A registered table's columns, each as a relation reading it exposes it (the direct
@@ -676,11 +788,12 @@ class _Lineage:
     def _source(
         self,
         relation: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-        ctes: Mapping[str, Outputs],
+        ctes: Mapping[str, _Rows],
         scope: _Scope,
     ) -> _Source:
-        """What ``relation`` of the SELECT whose scope is ``scope`` reads, under its column list.
-        A LATERAL item reads the items before it; any other the queries it is nested in."""
+        """What ``relation`` of the SELECT whose scope is ``scope`` reads, under its column list,
+        with what chose its rows. A LATERAL item reads the items before it; any other the queries
+        it is nested in."""
         from provisa.compiler.naming import table_id_of  # noqa: PLC0415
         from provisa.compiler.stage2 import folded_name  # noqa: PLC0415
 
@@ -691,7 +804,8 @@ class _Lineage:
             if isinstance(inner, exp.Subquery) and isinstance(inner.this, exp.Values):
                 return self._function(inner.this, relation, scope, ctes)
             if isinstance(inner, exp.Subquery):
-                return _Source(self._renamed(self.of_query(inner.this, ctes, scope), names, said))
+                outputs, chosen = self.rows(inner.this, ctes, scope)
+                return _Source(self._renamed(outputs, names, said), chosen=chosen)
             return self._function(inner, relation, scope, ctes)
         if isinstance(relation, exp.Subquery) and isinstance(relation.this, exp.Values):
             return self._function(relation.this, relation, scope.parent or _Scope(None), ctes)
@@ -699,9 +813,8 @@ class _Lineage:
             inner_said = said or relation.this.alias_or_name.lower()
             raise ViewRelationUntraced(self.view, inner_said, "a parenthesized join")
         if isinstance(relation, exp.Subquery):
-            return _Source(
-                self._renamed(self.of_query(relation.this, ctes, scope.parent), names, said)
-            )
+            outputs, chosen = self.rows(relation.this, ctes, scope.parent)
+            return _Source(self._renamed(outputs, names, said), chosen=chosen)
         if isinstance(relation, (exp.Unnest, exp.Values)):
             return self._function(relation, relation, scope, ctes)
         if not isinstance(relation, exp.Table):
@@ -714,9 +827,10 @@ class _Lineage:
             # A function read as a relation (generate_series): its rows from its arguments.
             return self._function(relation.this, relation, scope, ctes)
         if not relation.db and (cte := ctes.get(folded_name(relation.this))) is not None:
-            return _Source(self._renamed(cte, names, said))
+            return _Source(self._renamed(cte[0], names, said), chosen=cte[1])
         if (view := view_of(relation, self.views, self.view_names)) is not None:
-            return _Source(self._renamed(self._of_view(view), names, said))
+            outputs, chosen = self._of_view(view)
+            return _Source(self._renamed(outputs, names, said), chosen=chosen)
         if (table_id := table_id_of(relation, self.table_map)) is not None:
             table = self._table(table_id)
             return _Source(self._renamed(table.outputs, names, said), table_id, table.physical)
@@ -727,7 +841,7 @@ class _Lineage:
         call: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
         relation: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
         scope: _Scope,
-        ctes: Mapping[str, Outputs],
+        ctes: Mapping[str, _Rows],
     ) -> _Source:
         """A function or VALUES read as ``relation``: each of its columns computed from every
         column its arguments read, named as PostgreSQL names them -- ``columnN`` for VALUES, a
@@ -766,27 +880,37 @@ class _Lineage:
 
     def _command(self, call: exp.Table, command: dict) -> Outputs:
         """REQ-2249: a code command's rows are computed from the whole of each table it is
-        given, so each of its output columns derives from every column of those tables."""
+        given, so each of its output columns derives from every column of those tables. Each
+        output is read as a token of its own (:meth:`expand`), so a registered relationship's key
+        output is told from any other value holding it (:meth:`is_command_output`)."""
         from provisa.compiler.naming import table_id_of  # noqa: PLC0415
         from provisa.compiler.sql_validator import command_table_arguments  # noqa: PLC0415
 
         inputs: set[tuple[int, str]] = set()
+        given: set[int] = set()
         for table in command_table_arguments(call, command):
+            table_id = table_id_of(table, self.table_map)
             if (view := view_of(table, self.views, self.view_names)) is not None:
-                for _, lineage in self._of_view(view):
+                for _, lineage in self._of_view(view)[0]:
                     inputs |= lineage
-            elif (table_id := table_id_of(table, self.table_map)) is not None:
+            elif table_id is not None:
                 inputs |= {(table_id, column) for column in self.columns_of(table_id)}
             else:
                 raise ViewOutputUntraced(self.view, table.name)
-        return [(c["name"], frozenset(inputs)) for c in command.get("output_columns") or []]
+            if table_id is not None:
+                given.add(table_id)
+        outputs: Outputs = []
+        for column in command.get("output_columns") or []:
+            token = (_COMMAND_OUTPUT, str(len(self.tokens)))
+            self.tokens.append((frozenset(given), frozenset(inputs)))
+            outputs.append((column["name"], frozenset({token})))
+        return outputs
 
-    def _column(self, column: exp.Column, scope: _Scope) -> Lineage:
+    def _find(self, column: exp.Column, scope: _Scope) -> Lineage | None:
         """What ``column`` reads, resolved as PostgreSQL resolves it: in the nearest scope with a
         relation of its qualifier, or, unqualified, with a relation having a column of its name
-        -- every such relation there, else a relation of its name, read as a whole row -- with
-        what that scope's predicates hold it equal to. A name none of them resolves is refused
-        (:class:`ViewOutputUntraced`)."""
+        -- every such relation there, else a relation of its name, read as a whole row. None when
+        none of them resolves it."""
         from provisa.compiler.stage2 import folded_name  # noqa: PLC0415
 
         qualifier = column.args.get("table")
@@ -804,7 +928,7 @@ class _Lineage:
                         return current.whole(held[0])
                     out = current.sources[held[0]][1].resolve(column.name, quoted, self.gov)
                     if out is None:
-                        break
+                        return None
                     return current.lineage((held[0], out))
             else:
                 found_all = [
@@ -818,41 +942,84 @@ class _Lineage:
                 if rows:
                     return current.whole(rows[0])
             current = current.parent
-        said = ".".join(p for p in (column.table, column.name) if p)
-        raise ViewOutputUntraced(self.view, said)
+        return None
+
+    def _column(self, column: exp.Column, scope: _Scope) -> Lineage:
+        """What ``column`` reads (:meth:`_find`). A name none of the scopes resolves is refused
+        (:class:`ViewOutputUntraced`)."""
+        found = self._find(column, scope)
+        if found is None:
+            said = ".".join(p for p in (column.table, column.name) if p)
+            raise ViewOutputUntraced(self.view, said)
+        return found
 
     def _expression(
         self,
         node: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
         scope: _Scope,
-        ctes: Mapping[str, Outputs],
+        ctes: Mapping[str, _Rows],
     ) -> Lineage:
         """What ``node`` of a SELECT whose scope is ``scope`` reads: each column of that SELECT's
-        own, and of each query nested in it (read with this scope as its outer) every output and
-        everything its predicates read: which rows it reads is computed from those too (an
-        EXISTS, a scalar subquery's filter)."""
+        own, the definition of each named window it is computed over, and of each query nested in
+        it (read with this scope as its outer) every output, which carries what chose that query's
+        rows (an EXISTS, a scalar subquery's filter)."""
         found: set[tuple[int, str]] = set()
         if isinstance(node, exp.Query):
             # A query standing for a value (= (SELECT ...), IN (SELECT ...)): nested in this scope.
-            for _, lineage in self.of_query(node, ctes, scope, found):
+            for _, lineage in self.of_query(node, ctes, scope):
                 found |= lineage
             return frozenset(found)
         owner = node.find_ancestor(exp.Query)
         for column in node.find_all(exp.Column):
             if column.find_ancestor(exp.Query) is owner:
                 found |= self._column(column, scope)
+        for window in node.find_all(exp.Window):
+            if window.find_ancestor(exp.Query) is owner:
+                found |= self._named_window(window, owner, scope, ctes)
         for nested in node.find_all(exp.Query):
             if nested is not node and nested.parent is not None:
                 if nested.parent.find_ancestor(exp.Query) is owner:
-                    for _, lineage in self.of_query(nested, ctes, scope, found):
+                    for _, lineage in self.of_query(nested, ctes, scope):
                         found |= lineage
+        return frozenset(found)
+
+    def _named_window(
+        self,
+        window: exp.Window,
+        owner: exp.Expr | None,  # pyright: ignore[reportPrivateImportUsage]
+        scope: _Scope,
+        ctes: Mapping[str, _Rows],
+    ) -> Lineage:
+        """What the named window ``window`` is computed over reads (``OVER w``, ``OVER (w ...)``,
+        ``WINDOW w2 AS (w ...)``): each window definition of the SELECT it names, in turn, read
+        as an inline OVER clause is. A name the SELECT defines no window of is refused by name."""
+        from provisa.compiler.stage2 import folded_name  # noqa: PLC0415
+
+        defined = (owner.args.get("windows") or []) if isinstance(owner, exp.Select) else []
+        found: set[tuple[int, str]] = set()
+        seen: set[str] = set()
+        name = window.args.get("alias")
+        while isinstance(name, exp.Identifier):
+            said = folded_name(name)
+            definitions = [w for w in defined if folded_name(w.this) == said]
+            if not definitions or said in seen:
+                raise ViewOutputUntraced(self.view, said)
+            seen.add(said)
+            definition = definitions[0]
+            for key, value in definition.args.items():
+                if key in ("this", "alias") or not isinstance(value, (exp.Expr, list)):  # pyright: ignore[reportPrivateImportUsage]
+                    continue
+                for part in value if isinstance(value, list) else [value]:
+                    if isinstance(part, exp.Expr):  # pyright: ignore[reportPrivateImportUsage]
+                        found |= self._expression(part, scope, ctes)
+            name = definition.args.get("alias")
         return frozenset(found)
 
     def _item(
         self,
         item: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
         scope: _Scope,
-        ctes: Mapping[str, Outputs],
+        ctes: Mapping[str, _Rows],
     ) -> Outputs:
         from provisa.compiler.stage2 import folded_name  # noqa: PLC0415
 
@@ -934,15 +1101,44 @@ def output_lineage(
     transform's outputs each from all of its inputs (REQ-2131); a code command's each from every
     column of the tables it is given (REQ-2249). A name that resolves to no column is refused
     (:class:`ViewOutputUntraced`)."""
+    lineage, outputs = _traced(view, definition, gov, views, transforms, commands)
+    return [(name, lineage.expand(found)) for name, found in outputs]
+
+
+def _traced(
+    view: str,
+    definition: str,
+    gov: "GovernanceContext",
+    views: Mapping[str, str],
+    transforms: Mapping[str, dict],
+    commands: Mapping[str, dict],
+) -> tuple[_Lineage, Outputs]:
+    """:func:`output_lineage` with each code command output still its token
+    (:meth:`_Lineage.expand`)."""
     lineage = _Lineage(view, gov, views, transforms, commands)
-    return lineage.of_query(parsed_view(definition), {}, None)
+    return lineage, lineage.of_query(_named_view(definition), {}, None)
 
 
 def lineage_of(outputs: Outputs, name: str) -> Lineage | None:
     """The lineage of the output a stored column ``name`` is, by the one rule a column's name is
     resolved by: the output of its name as it is, else the one output of its name in any letter
-    case, as an engine that keeps an unquoted name's case stores it; None when no output is it.
-    Two outputs that differ only in letter case are not told apart, and are refused."""
+    case, as an engine that keeps an unquoted name's case stores it, else the output of the name
+    sqlglot gives a call of the function ``name`` (:func:`_sqlglot_name`); None when no output is
+    it. Two outputs that differ only in letter case are not told apart, and are refused."""
+    out = _output_named(outputs, name)
+    figured = _sqlglot_name(name)
+    if out is None and figured is not None:
+        # REQ-2131: a call sqlglot reads by a parser of its own keeps no position of its name, so
+        # its output is named by sqlglot's name for it (_figured): the stored column PostgreSQL
+        # named by the function as written is that output.
+        out = _output_named(outputs, figured)
+    if out is None:
+        return None
+    return frozenset().union(*(lin for o, lin in outputs if o == out))
+
+
+def _output_named(outputs: Outputs, name: str) -> str | None:
+    """The output a stored column ``name`` is, by name (:func:`lineage_of`)."""
     from provisa.compiler.stage2 import column_named  # noqa: PLC0415
 
     cased = {o for o, _ in outputs if o.lower() == name.lower()}
@@ -952,11 +1148,7 @@ def lineage_of(outputs: Outputs, name: str) -> Lineage | None:
             "only by letter case"
         )
     out = column_named([(o, o) for o, _ in outputs], name, True, name)
-    if out is None:
-        out = next(iter(cased), None)
-    if out is None:
-        return None
-    return frozenset().union(*(lin for o, lin in outputs if o == out))
+    return out if out is not None else next(iter(cased), None)
 
 
 def tables_read(
@@ -1031,7 +1223,7 @@ def stored_beside(
     from provisa.compiler.stage2 import folded_name  # noqa: PLC0415
 
     rows_of = [a for a, tid in rule_inputs(definition, gov.table_map) if tid == table_id]
-    select = parsed_view(definition)
+    select = _named_view(definition)
     if len(rows_of) != 1 or any(select.find_all(exp.Window)):
         return None
     relations = _relations(select) if isinstance(select, exp.Select) else []
@@ -1288,7 +1480,17 @@ def reader_rows(
                 "its stored rows carry no values of that table's columns"
             )
 
-    outputs = output_lineage(
+    read_views = set(view_table_ids(gov.table_map, views).values())
+    if not _narrows(read_views, gov):
+        # REQ-2131: a reader whose rules narrow nothing reads the stored rows as they are; what
+        # each output is computed from matters only to a mask, a hidden column or a rule.
+        return exp.select(
+            *(
+                exp.alias_(exp.column(name, table=held, quoted=True), name, quoted=True)
+                for name in (apply_sql_name(p) for p, _ in gov.all_columns.get(view_table_id, []))
+            )
+        ).from_(_stored_as(reference, held))
+    lineage, traced = _traced(
         view,
         definition,
         gov,
@@ -1296,15 +1498,16 @@ def reader_rows(
         getattr(state, "column_transforms", None) or {},
         commands,
     )
-    for table_id, (_, input_column, view_column) in keys.items():
-        # An output that is a given table's relationship key derives from that key column only.
-        outputs = [
-            (out, frozenset({(table_id, input_column)}))
-            if out == view_column and (table_id, input_column) in lineage
-            else (out, lineage)
-            for out, lineage in outputs
+    outputs: Outputs = []
+    for out, found in traced:
+        # An output that is a given table's relationship key, exactly the command's output and
+        # nothing else, derives from that key column only (REQ-2131, amended b0823d303a).
+        key = [
+            (table_id, input_column)
+            for table_id, (_, input_column, view_column) in sorted(keys.items())
+            if out == view_column and lineage.is_command_output(found, table_id)
         ]
-    read_views = set(view_table_ids(gov.table_map, views).values())
+        outputs.append((out, frozenset(key) if key else lineage.expand(found)))
 
     def hidden(table_id: int, column: str) -> bool:
         """Whether a view the definition reads hides ``column`` from the reader. A base table's
@@ -1363,11 +1566,26 @@ def reader_rows(
         items.append(exp.alias_(value, name, quoted=True))
     from provisa.compiler.rls import all_of  # noqa: PLC0415
 
-    stored_table = reference.copy()
-    stored_table.set("alias", exp.TableAlias(this=exp.to_identifier(held)))
-    read = exp.select(*items).from_(stored_table)
+    read = exp.select(*items).from_(_stored_as(reference, held))
     where = all_of(filters)
     return read if where is None else read.where(where)
+
+
+def _stored_as(reference: exp.Table, held: str) -> exp.Table:
+    """The view's stored table, read under the name ``held`` its reference has."""
+    stored_table = reference.copy()
+    stored_table.set("alias", exp.TableAlias(this=exp.to_identifier(held)))
+    return stored_table
+
+
+def _narrows(read_views: Collection[int], gov: "GovernanceContext") -> bool:
+    """Whether the reader has a row rule, a mask, members reading differently, or a column a view
+    hides from it, on any table: only then is what a stored view's outputs are computed from read
+    (REQ-2131). Any table, not only those the definition is read to name: a relation the trace
+    cannot resolve could be one of them, so such a reader is refused by name, never served."""
+    return bool(gov.rls_rules or gov.masking_rules or gov.member_reads) or any(
+        gov.visible_columns.get(table_id) is not None for table_id in read_views
+    )
 
 
 def filters_rows(definition: str, gov: "GovernanceContext") -> bool:
