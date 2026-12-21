@@ -573,6 +573,8 @@ class Observed:
         kept_reads.check_org(state, org_id, decided.role, decided.role_id)
         for answered in self.fields:
             kept_reads.check_answer(answered.plan, cached=self.hit is not None)
+            # REQ-2066: judged per field; a field of a windowed view stays Python's, cached or not.
+            kept_reads.check_windows(state, _named_tables(answered))
         if self.hit is None:
             for answered in self.fields:
                 _check_plan(answered, state)
@@ -624,8 +626,13 @@ class Observed:
         else:
             source_id = plan.source_id
             pool = plan.handles(state).get(source_id).pool_name
-        until = [f.plan.replicas_fresh_until for f in self.fields]
-        valid_until = min((u.timestamp() for u in until if u is not None), default=None)
+        from provisa.mv.load_window import until_a_window_opens
+
+        until = [u.timestamp() for f in self.fields if (u := f.plan.replicas_fresh_until)]
+        # REQ-2066: once a stored view's window opens, it may answer the read in its tables'
+        # place (mv.load_window.readable_now), and no epoch moves to say so.
+        opens = until_a_window_opens(state)
+        valid_until = min([*until, *([opens] if opens is not None else [])], default=None)
         return (binding.names, fields), {
             "source_id": source_id,
             "pool": pool,
@@ -763,6 +770,12 @@ def _check_request(directives: Any, *, cached: bool) -> None:
         directives = replace(directives, cache_opt_in=False, cache_ttl=None)
     if directives != QueryDirectives():
         raise kept_reads.Pythons("it says how it is to be answered")
+
+
+def _named_tables(answered: Any) -> frozenset[int]:
+    """Every registered table the field names: its compiled statement's (a view or a Class among
+    them, before its expansion), and its governed statement's."""
+    return frozenset((*answered.compiled.table_ids, *answered.plan.table_ids))
 
 
 def _check_plan(answered: Any, state: Any) -> None:
