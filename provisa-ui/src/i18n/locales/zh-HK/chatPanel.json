@@ -35,16 +35,31 @@
     "graphCaption": "節點：{{nodes}} · 關係：{{relationships}}",
     "downloadPng": "下載 PNG",
     "openOnGraphPage": "在圖形頁面開啟",
-    "choiceClosed": "（未選擇就關閉了）",
     "attach": "附加一個檔案供 Polly 讀取：CSV、API 規格、程式碼封存檔或文件，最大 {{limit}} MB",
     "attachTooLarge": "{{name}} 超過 {{limit}} MB，即附加給 Polly 的檔案的上限。",
     "attachTooMany": "一個對話最多可附加 {{max}} 個檔案。請移除一個後再附加其他檔案。",
     "removeAttachment": "移除 {{name}}",
     "download": "下載",
+    "choiceClosed": "（未選擇就關閉了）",
     "emoji": "插入表情符號",
+    "emojiReplies": "回覆",
     "queued": "排隊中",
     "queuedSend": "立即傳送",
     "queuedEdit": "編輯排隊的提示",
-    "queuedRemove": "移除排隊的提示"
+    "queuedRemove": "移除排隊的提示",
+    "replyEmoji": {
+      "yes": "是，同意",
+      "no": "否，不同意",
+      "done": "完成，已批准",
+      "cancel": "否，取消",
+      "unclear": "不清楚，請詳細解釋",
+      "question": "我有個問題",
+      "look": "看看這個",
+      "thanks": "謝謝",
+      "wellDone": "做得好",
+      "later": "現在不行，稍後",
+      "change": "修改它",
+      "delete": "刪除它"
+    }
   }
 }

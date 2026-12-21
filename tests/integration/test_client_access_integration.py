@@ -209,6 +209,7 @@ def _make_app_state_with_orders():
             "orders": {
                 "schema_name": "public",
                 "table_name": "orders",
+                "path_name": "orders",
                 "domain_id": "default",
                 "table_description": None,
                 "domain_description": None,

@@ -3,6 +3,364 @@
 All notable changes to Provisa are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## v0.1.0-alpha.519
+
+Released 2026-12-18.
+
+### Changes
+
+#### admin
+
+- Read and set the approval flag of a table and a source
+
+#### api
+
+- A server that crashes in native code writes its threads stacks
+- A runtime's after-answer pass is let go once it ends, so a deleted org's model is freed
+- The session and scan keepers hold no runtime between passes; the probe tells what is held unseen
+- A retired runtime drops its kept plans, which held it for the process's life
+- A rebuilt model lets go of the plans made from the one it replaces
+- A rebuild lets go of what was worked out from the replaced model's lists
+
+#### approval-flag
+
+- The bench saves a table's approval flag as the editor does; stored-source rows carry it
+
+#### audit
+
+- A retired runtime's table list is held no more; the demo check says the tier's peak memory and longest wait
+- A read of a replica says so, and a cached answer names what it was built from
+- A row names stored views, a hit's region, and a GraphQL request's reads
+
+#### auth
+
+- Approval hook asks again when a kept connection's answer names another question
+
+#### bench
+
+- Fetch size sweep on the PostgreSQL engine picks the default
+
+#### bigquery
+
+- Every comparison with ANY and ALL answers as PostgreSQL does
+- A NULL written in a list compared with ANY or ALL answers null
+- A null whose type the statement does not say is refused by name again
+
+#### bolt
+
+- Read the sign-in again with the deployment's org bound
+- Undecodable sign-in and reset state
+- A role granted mid-read keeps the open results
+
+#### cache
+
+- A cached row result holds the values its miss was given
+- An answer an entry cannot hold is served and not kept
+- A cached GraphQL answer is given before routing, and its record names its sources
+- A cached entry is the same whichever protocol wrote it, on every engine
+
+#### channels
+
+- Channel refusal texts in every locale
+- Pass the ratchet's four guards
+
+#### clickhouse
+
+- Type a bound list from a tree, its decimals at one scale
+- A bound list of dates is one of dates, and a null is one over native TCP
+- Turn the query condition cache off on every connection
+- A declared native port attaches the pg engine over the binary driver
+
+#### codesource
+
+- A sidecar that exits before its hello is ServerExited with its last words
+
+#### columns
+
+- A staged CTE joined to a derived relation is read by its keys
+
+#### compiler
+
+- A list is ordered by a related object's field as its reader is served it
+- Key node marks per process
+- A rule's own-name mark is keyed like every governance mark
+
+#### config
+
+- The written model names no include, so it reads back each command once
+- A landed table renames its tags table_ref; read_config reads includes as the start does
+- A save on an included config keeps includes; the including file overrides its fragments
+
+#### copies
+
+- Every copy holds a decimal at the size a replica does
+
+#### core
+
+- A waiting loop and an idle worker or request thread keep no deleted org's runtime
+- A retired runtime's table list and command map leave every cache keyed by them
+- A request that stops waiting never costs a request slot
+- What a replaced model's statement works out after the rebuild is not kept
+
+#### cypher
+
+- Combine rows over a hop several relationships serve
+- An expression count or a WHERE ends at a UNION
+- A parsed expression leaves its caller's frames to go
+
+#### data-products
+
+- A product's member name is read in the product's own domain
+
+#### demos
+
+- A bundle whose region view builds name no completion time is refused by name
+
+#### deploy-cloud
+
+- Pushes replace the directories they ship whole
+
+#### discovery
+
+- Read each table's declared keys once a start (#428)
+
+#### encoders
+
+- DuckDB's own types and its UNION are answered as their values
+
+#### entities
+
+- Entity reads follow the rules of the tables they come from
+- Kept entity values judged through views and every feeding domain
+- View inputs judged by every table behind them; weights by identifiers
+
+#### federation
+
+- A URL engine's schema is made by the quoted name its tables are made in
+- Exasol reads its landed tables by name, HANA text is compared
+- openGauss's session setting, and live reads on the other psycopg2 engines
+- A freshness-gated read asks the source's probe before it asks for a rebuild
+- A far timestamp Redshift writes with a trailing zero reads as PostgreSQL writes it
+- Type a row stream with no rows from its described columns
+- Every PostgreSQL source's engine pool is its pool_max, capped share when smaller
+
+#### find-terms
+
+- Defined tag listed after nl_timestamp, entity library refusals have texts, Polly names entity-defined
+
+#### flight
+
+- A slice of a union is exported whole, and a uncached read asks the cache for no reader
+- An uncached PostgreSQL Flight read is typed as the kept one
+
+#### glossary
+
+- No automatic terms for library documents and sections tables
+
+#### google-workspace
+
+- Calendar and task writes and reads follow Google's own answers
+
+#### google_workspace
+
+- List assigned tasks; name an all-day occurrence by its day
+
+#### graph-session
+
+- Log the reconnection before counting the worker connected
+
+#### graphql
+
+- An answer that runs no statement drops the tables landed for it
+- Jsonb _eq and _neq compare documents on engines with no jsonb (#420,)
+- Jsonb equality on Trino compares a number by its digits (#420,)
+
+#### hot
+
+- Size a hot-table candidate without scanning it whole
+
+#### keys
+
+- A stated key is the only one for mail, Jira and ServiceNow
+
+#### leak-probe
+
+- A widely held object is traced in one pass a level; Go comes from the host that holds it
+- No mark, nothing grown: the heap is not walked before a mark
+
+#### library
+
+- Folder and GitHub repository documents
+- Library page adds, lists, rescans and removes folders and repositories
+- Gate a folder removal, reset a rescan report, layout spec
+- The folders list fits beside the panel; the layout spec picks a segment by its label
+- The folders list truncates its titles to fit beside the panel
+- A scan badge keeps its whole label beside the panel
+- The add form marks every field that blocks submit required
+- The folder and repository fields link their docs
+
+#### masking
+
+- A constant mask reads as NULL of its column's declared type
+
+#### meta
+
+- REQ ids out of the meta view SQL; glossary view fixture has lineage_edges
+
+#### microsoft-365
+
+- A moved occurrence is read whole, a series names its cancelled ones, and a task is found in its own list
+
+#### model
+
+- A table reference keeps its table once a second takes the name
+
+#### mv
+
+- An average read from a view's totals keeps their digits
+- Stored rows answer only the definition their region's record names
+- A worker behind the stored model records why it did not build
+- An MV refresh hands the DuckDB store the engine's own read, not an Arrow client's
+
+#### mysql
+
+- Kill reads the server thread without the connection's lock
+
+#### nested
+
+- A grouped read answers each parent once
+- A two-dimensional decimal array keeps its dimensions nested
+
+#### packaging
+
+- The macOS UI build runs tsc with a 4096 MB Node heap
+
+#### pg-engine
+
+- postgres_fdw servers fetch engine.pg_fdw_fetch_size rows a round trip
+- Each fetch size statement carries its writer mark; analyze test answers the wrapper
+
+#### pgwire
+
+- A date past Python's calendar from a URL engine is described as a date, not text
+- A kept plan is asked under the routes and bindings in force
+
+#### pipeline
+
+- A statement whose routing fails drops the tables it landed
+
+#### redaction
+
+- A count of model tokens is no credential; an in-word apostrophe opens no quote
+- A log line's literals, like its numbers, begin at its first SQL word
+- A line with no SQL word and a credential call keep hiding every literal
+- A credential word hides the literals of its own line in a record
+- A credential call in a record is hidden to its end; scope reads stay linear
+- Line breaks read per reading; a credential call keeps to its argument line
+- Only the line a statement begins on extends its scope; continued runs read once
+
+#### redshift
+
+- A test run removes only its own inbound rule and dead runs' ones
+- The e2e script deletes its cluster when `up` fails and tags it with its run
+- A delete AWS refuses is asked for until it is taken
+
+#### release
+
+- Build named legs alone and publish legs across runs
+- The gate counts a green run of the same code from any ref
+- Every publication needs the full set; publish_from_run attaches to the draft first
+- attach-from-run is a reusable, dispatchable workflow
+- Carry unchanged required files from the newest published release
+- A green run on any ref at an ancestor commit counts
+
+#### sandbox
+
+- A tier of every demo in one process builds a role's surface when it is first acted as
+
+#### scheduler
+
+- Trigger load view
+
+#### search
+
+- Each org gets its share of the search places
+- Keyword search looks for every dictionary form of a word
+- Keyword read returns the rows matching most words first
+- Read the word forms before the search's time limit is taken
+- Context Search also searches the library documents the role may read
+- Document hits translated and covered by the layout spec
+
+#### site
+
+- Home hero shows the product beside the headline
+- The product definition is a band of its own under the hero
+- Limit the mail the site forms send per visitor and per address
+- Confirm links show a Confirm button; only its POST confirms
+
+#### smoke
+
+- Stage mcp_pin with the tests modules it imports on the installed host
+
+#### sources
+
+- Declare prose by field type for customer-owned app tables
+
+#### sparql
+
+- A column grounded to a Class term keeps its own property IRI
+
+#### tags
+
+- plain-words description for the identifier system tag
+
+#### text-search
+
+- Leave common words of every UI language out of keyword search
+
+#### tour
+
+- A statement step waits until its page has taken the hand-off
+
+#### transpiler
+
+- Db2 and SAP HANA bind a value used twice or out of order
+- DuckDB and ClickHouse compare with ANY and ALL as PostgreSQL does
+
+#### trigger-load
+
+- locales, ClientText run type, trigger command stub answers a tuple
+
+#### ui
+
+- A section lists its pages down the left side
+- A page header keeps its filter centred beside the section list
+- Title the minted-token setting groups in every locale
+- The tour declares its hand-off count once
+- Network grouping takes server.<t>_ports keys with their transport
+- MCP and OData explore pages drop their page title
+- Relationship chip returns its end nodes
+- Type the site/functions modules the site tests import
+- Form dialogs ignore outside clicks; Polly above dialogs
+- Polly can use pickers (#434)
+- Polly reads and chooses in a picker drawn as a button (SummaryMultiSelect); an open list is not pressed again (#434)
+- Term and entity pages list the sections that define the term
+- Every MultiSelect is a combobox; entitlement and Kaggle pickers readable by Polly (#434)
+- Computed columns on the table page's Columns section
+- Computed column actions beside the expression; e2e layout spec; fixtures carry computedColumns
+
+#### ui,docs
+
+- A revocation is recorded at once and holds within 5 seconds [WIP]
+
+#### General
+
+- A DuckDB nested value, VARINT and HUGEINT have one form on every protocol (WIP)
+- A nested value has one form from Arrow and rows on every protocol
+- A nested REAL, 24:00:00, a nested TIMESTAMP_NS and a struct- or list-keyed map read alike from Arrow and rows
+- Pgwire widens a REAL to its shortest text only where a list, struct or map holds it
+- Cascade 518 onto main: org-bound service reads, start traceback, CI structure tests
+
 ## v0.1.0-alpha.517
 
 Released 2026-12-11.

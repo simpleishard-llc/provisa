@@ -124,8 +124,8 @@ def _schema():
 
 
 _PATH_MAP = {
-    "orders": {"domain_id": "sales", "table_name": "orders"},
-    "customers": {"domain_id": "sales", "table_name": "customers"},
+    "orders": {"domain_id": "sales", "table_name": "orders", "path_name": "orders"},
+    "customers": {"domain_id": "sales", "table_name": "customers", "path_name": "customers"},
 }
 
 

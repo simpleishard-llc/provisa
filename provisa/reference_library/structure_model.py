@@ -8,7 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""An unstructured PDF's reading profile, by the org's model (REQ-2389, amended 2026-12-19).
+"""An unstructured PDF's or plain text's reading profile, by the org's model (REQ-2389, amended
+2026-12-19).
 
 A PDF the rules find no structure in -- no bookmarks, no heading numbers that run in sequence, no
 lines set clearly apart, so it is read by position -- may be read by a profile the org's model
@@ -16,12 +17,14 @@ decides: the pages its table of contents and its index run over, and the style t
 heading level. The model is shown a sample of the document's lines with their style features
 (extract.pdf_sample) and a brief of the reading rules, and answers with the profile, not with each
 line's level. The rules then apply it to every line (extract.read_pdf). A profile that does not
-fit the document (extract.misfit) is not used, and the rules read it alone.
+fit the document (extract.misfit) is not used, and the rules read it alone. Plain text (.txt) the
+rules find no structure in is sent the same way, with the cues plain text carries
+(:data:`TEXT_BRIEF`): its table of contents and index are placed by line.
 
 The model is the one the org's AI Models settings name for :data:`OPERATION`, called with the
 org's own vendor keys, and only while the org's setting (:data:`SETTINGS_KEY`.:data:`SETTING`) is
-on. With no model named for it, or the setting off, the rules decide. Any other format never
-calls the model.
+on. With no model named for it, or the setting off, the rules decide. Any format but PDF and
+plain text never calls the model.
 
 The answer is kept with the document, for its content (store.reading_of_content), so an unchanged
 file is never sent again, a refused profile included. A steward may correct the profile; the
@@ -45,7 +48,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: The ``ai_models`` entry that names the model reading unstructured PDFs.
+#: The ``ai_models`` entry that names the model reading unstructured PDFs and plain text.
 OPERATION = "library_pdf_structure"
 #: The org setting (provisa.core.org_settings) that turns it on, and its field.
 SETTINGS_KEY = "library"
@@ -58,6 +61,7 @@ MODEL, STEWARD = "model", "steward"
 ANSWER_TOKENS = 2048
 
 SYSTEM = "You read the layout of a PDF document to decide how its structure is read."
+TEXT_SYSTEM = "You read the layout of a plain text document to decide how its structure is read."
 
 _NUMBER_OR_NULL = {"type": ["number", "null"]}
 _FLAG = {"type": ["boolean", "null"]}
@@ -73,12 +77,16 @@ def _object(properties: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-_PAGES = {
-    "anyOf": [
-        {"type": "null"},
-        _object({"first_page": {"type": "integer"}, "last_page": {"type": "integer"}}),
-    ]
-}
+def _where(unit: str) -> dict[str, Any]:
+    return {
+        "anyOf": [
+            {"type": "null"},
+            _object({f"first_{unit}": {"type": "integer"}, f"last_{unit}": {"type": "integer"}}),
+        ]
+    }
+
+
+_PAGES = _where(extract.PAGE)
 #: The JSON schema of the model's answer: extract.ReadingProfile.to_json's shape.
 SCHEMA = _object(
     {
@@ -94,6 +102,28 @@ SCHEMA = _object(
                     "caps": _FLAG,
                     "numbered": _TEXT_OR_NULL,
                     "font": _TEXT_OR_NULL,
+                }
+            ),
+        },
+    }
+)
+
+#: The JSON schema of the model's answer for plain text: its table of contents and index by line,
+#: each heading level by the cues plain text carries.
+TEXT_SCHEMA = _object(
+    {
+        "contents": _where(extract.LINE),
+        "index": _where(extract.LINE),
+        "levels": {
+            "type": "array",
+            "items": _object(
+                {
+                    "caps": _FLAG,
+                    "numbered": _TEXT_OR_NULL,
+                    "underline": {"enum": ["=", "-", None]},
+                    "alone": _FLAG,
+                    "lead": _FLAG,
+                    "words": {"type": ["integer", "null"]},
                 }
             ),
         },
@@ -126,25 +156,73 @@ space around it):
 """
 
 
-def prompt(sample: dict[str, Any]) -> str:
+#: The reading rules for plain text.
+_TEXT_RULES = """\
+Decide the plain text document's reading profile. The reading rules then apply it to every line.
+
+Reading rules:
+- A heading is a short line (at most 14 words, not a sentence) that opens a block of lines (it
+  follows a blank line or starts the document). Body text, list items and table rows are not
+  headings.
+- Plain text has no fonts. Heading levels are told apart by the cues it carries. Give each level's
+  cues, outermost first, with these fields: caps (all capitals), numbered (an example of the
+  level's heading number, such as 1, 1.2, A., (a), I. or Article 1), underline (= or -, the row of
+  characters on the line under it), alone (it stands alone between blank lines), lead (it ends in
+  a colon over an indented block), words (the most words a heading of the level has). Name a field
+  only when every heading of that level shares it and it sets the level apart from body text and
+  from the other levels; leave the rest null. A level names at least one field.
+- A table of contents (a run of entries, often after dot leaders, often ending in page numbers,
+  often headed Contents) is left out. Give the lines it runs over (first_line, last_line, as the
+  sample numbers them), or null when it has none. A list of figures or tables counts as part of
+  it.
+- A back-of-book index (short terms followed by page numbers or ranges, often alphabetised, with
+  see / see also references) is left out. Give the lines it runs over, or null.
+- A glossary at the back is not an index.
+- When the document has no headings, give an empty list of levels.
+
+The document: its pages and lines counted, its body text's cues, and a sample of its lines (each
+with its line number, text, cues, words counted, whether it opens a block, and the heading number
+it opens with):
+"""
+
+
+@dataclass(frozen=True)
+class Brief:
+    """What the model is told for one format: its system prompt, the reading rules and the JSON
+    schema of its answer."""
+
+    system: str
+    rules: str
+    schema: dict[str, Any]
+
+
+PDF_BRIEF = Brief(SYSTEM, _RULES, SCHEMA)
+TEXT_BRIEF = Brief(TEXT_SYSTEM, _TEXT_RULES, TEXT_SCHEMA)
+#: The brief for each format the model reads.
+BRIEFS = {extract.PDF: PDF_BRIEF, extract.PLAIN: TEXT_BRIEF}
+
+
+def prompt(sample: dict[str, Any], brief: Brief) -> str:
     """What the model is asked: the reading rules, then the document's sample."""
-    return _RULES + json.dumps(sample, separators=(",", ":"))
+    return brief.rules + json.dumps(sample, separators=(",", ":"))
 
 
-#: A call to the model: the prompt in, its answer's text out.
-Call = Callable[[str], Awaitable[str]]
+#: A call to the model: the prompt and its format's brief in, its answer's text out.
+Call = Callable[[str, Brief], Awaitable[str]]
 
 
 @dataclass(frozen=True)
 class Model:
-    """The org's model for reading PDFs: its name (``vendor:model``) and the call that asks it."""
+    """The org's model for reading PDFs and plain text: its name (``vendor:model``) and the call
+    that asks it."""
 
     name: str
     call: Call
 
 
 class ModelUnavailable(ValueError):
-    """A model named for reading PDFs, with the setting on, that cannot run: said naming why."""
+    """A model named for reading documents' structure, with the setting on, that cannot run: said
+    naming why."""
 
 
 def enabled(config: dict[str, Any]) -> bool:
@@ -159,9 +237,9 @@ def named(config: dict[str, Any]) -> bool:
 
 
 async def model_for(model_db: Database) -> Model | None:
-    """The org's model for reading PDFs, or None when the setting is off or no model is named for
-    it (the rules decide). A named model that cannot run (no key for its vendor) is refused
-    (:class:`ModelUnavailable`)."""
+    """The org's model for reading PDFs and plain text, or None when the setting is off or no
+    model is named for it (the rules decide). A named model that cannot run (no key for its
+    vendor) is refused (:class:`ModelUnavailable`)."""
     from provisa.core.org_secrets import read_org_api_keys
     from provisa.core.org_settings import resolve_org_config
     from provisa.core.request_context import current_org
@@ -175,18 +253,20 @@ async def model_for(model_db: Database) -> Model | None:
     problem = client.key_problem()
     name = f"{client.vendor}:{client.model}"
     if problem is not None:
-        raise ModelUnavailable(f"{name} cannot read PDFs: {problem}. Set one under {WHERE_TO_SET}")
+        raise ModelUnavailable(
+            f"{name} cannot read documents' structure: {problem}. Set one under {WHERE_TO_SET}"
+        )
     org_id = current_org.get()
 
-    async def call(text: str) -> str:
+    async def call(text: str, brief: Brief) -> str:
         answered = await client.complete_detailed(
             client_redact(text, org_id),
-            system=SYSTEM,
+            system=brief.system,
             max_tokens=ANSWER_TOKENS,
             # Reasoning off: the profile is read off the sample, and a model that reasons by
             # default spends its output limit before any answer (provisa.term_finding.model).
             reasoning_off=True,
-            json_schema=SCHEMA,
+            json_schema=brief.schema,
             json_name="reading_profile",
         )
         return answered.text
@@ -218,11 +298,25 @@ def answered(text: str, lines: extract.PdfLines) -> tuple[extract.ReadingProfile
 async def read_pdf(
     data: bytes, name: str, sha256: str, model_db: Database
 ) -> tuple[extract.Document, store.Reading]:
-    """A PDF read into its sections, and how it was read. A profile kept for its content is
-    applied (a steward's always, the model's while the setting is on), and the model is not asked
-    again. Else the rules read it; when they find no structure and the org's model is on, the
-    model is asked once for its profile, which is applied when it fits the document."""
-    lines = extract.pdf_lines(data, name)
+    """A PDF read into its sections, and how it was read (:func:`read_lines`)."""
+    return await read_lines(extract.pdf_lines(data, name), name, sha256, model_db)
+
+
+async def read_text(
+    data: bytes, name: str, charset: str | None, sha256: str, model_db: Database
+) -> tuple[extract.Document, store.Reading]:
+    """Plain text read into its sections, and how it was read (:func:`read_lines`)."""
+    return await read_lines(extract.text_lines(data, name, charset), name, sha256, model_db)
+
+
+async def read_lines(
+    lines: extract.PdfLines, name: str, sha256: str, model_db: Database
+) -> tuple[extract.Document, store.Reading]:
+    """A PDF or plain text read from its lines into its sections, and how it was read. A profile
+    kept for its content is applied (a steward's always, the model's while the setting is on), and
+    the model is not asked again. Else the rules read it; when they find no structure and the
+    org's model is on, the model is asked once for its profile, which is applied when it fits the
+    document."""
     rules = extract.read_pdf(lines, name)
     unstructured = rules.structure == extract.POSITION
     async with model_db.acquire() as conn:
@@ -242,7 +336,10 @@ async def read_pdf(
     model = await model_for(model_db)
     if model is None:
         return rules, store.Reading(rules.structure, None, lines.to_bytes())
-    profile, refused = answered(await model.call(prompt(extract.pdf_sample(lines))), lines)
+    brief = BRIEFS[lines.media_type]
+    profile, refused = answered(
+        await model.call(prompt(extract.pdf_sample(lines), brief), brief), lines
+    )
     if profile is None:
         log.info("the profile %s gave %r does not fit it: %s", model.name, name, refused)
         held = _kept(MODEL, None, model=model.name, refused=refused)
@@ -256,13 +353,13 @@ async def read_pdf(
 def correct(
     reading: store.Reading, raw: Any, name: str, by: str | None
 ) -> tuple[extract.Document, store.Reading]:
-    """A steward's correction of a PDF's reading profile, applied to its kept lines; refused
-    (extract.ProfileRefused) when it is not a profile, or does not fit the document, naming why.
-    It replaces the profile until the file changes."""
+    """A steward's correction of a PDF's or plain text's reading profile, applied to its kept
+    lines; refused (extract.ProfileRefused) when it is not a profile, or does not fit the
+    document, naming why. It replaces the profile until the file changes."""
     if reading.lines is None:
         raise extract.ProfileRefused(
-            "only a PDF the rules found no structure in is read by a profile; this one's "
-            f"structure is {reading.structure or 'not a PDF'}"
+            "only a PDF or plain text the rules found no structure in is read by a profile; this "
+            f"one's structure is {reading.structure or 'not a PDF or plain text'}"
         )
     lines = extract.PdfLines.from_bytes(reading.lines)
     profile = extract.ReadingProfile.from_json(raw)

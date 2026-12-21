@@ -259,11 +259,40 @@ async def _role_ids(conn: "Connection") -> list[str]:
     return sorted(r.id for r in rows if Capability.CROSS_ORG.value not in (r.capabilities or []))
 
 
+async def _granted_roles(conn: "Connection", table_id: int) -> list[str]:
+    """The roles view ``table_id`` was granted at its last sync. Every entity view's registration
+    records them (``table_repo.record_granted_roles``), so a view without the record is a defect,
+    raised."""
+    from provisa.core.schema_org import registered_tables as rt
+
+    record = (
+        await conn.execute_core(sa_select(rt.c.granted_roles).where(rt.c.id == table_id))
+    ).scalar_one()
+    if record is None:
+        raise RuntimeError(f"entity view {table_id} has no record of the roles it was granted")
+    return list(record)
+
+
+async def _removed(conn: "Connection", table_id: int) -> set[str]:
+    """The roles a steward took off every column of view ``table_id``: granted at its last sync
+    (its record) and named by none of its columns now."""
+    from provisa.core.schema_org import table_columns
+
+    rows = (
+        await conn.execute_core(
+            sa_select(table_columns.c.visible_to).where(table_columns.c.table_id == table_id)
+        )
+    ).fetchall()
+    named = {role for r in rows for role in (r.visible_to or [])}
+    return set(await _granted_roles(conn, table_id)) - named
+
+
 async def _regrant(conn: "Connection", table_id: int, role_ids: list[str]) -> bool:
     """REQ-2281 (amended 2026-12-19): view ``table_id``'s columns granted to the org's role set as
-    it is now, its definition unchanged. A role the view's columns name none of (one created since)
-    is granted every column; a role gone is taken off each; a column a steward narrowed stays
-    narrowed to the roles still there. True when a grant changed."""
+    it is now, its definition unchanged. A role not in the view's record (one new to the org since
+    its last sync) is granted every column; a role gone is taken off each; a column a steward
+    narrowed stays narrowed, and a role a steward took off every column stays off. The record is
+    rewritten to the role set. True when a grant or the record changed."""
     from provisa.core.repositories import table as table_repo
     from provisa.core.schema_org import table_columns
 
@@ -275,14 +304,15 @@ async def _regrant(conn: "Connection", table_id: int, role_ids: list[str]) -> bo
         )
     ).fetchall()
     wanted = set(role_ids)
-    granted = {role for r in rows for role in (r.visible_to or [])}
-    if granted == wanted:
-        return False
-    new = wanted - granted
-    await table_repo.set_column_readers(
-        conn, {r.id: sorted((set(r.visible_to or []) & wanted) | new) for r in rows}
-    )
-    return True
+    recorded = set(await _granted_roles(conn, table_id))
+    new = wanted - recorded
+    readers = {r.id: sorted((set(r.visible_to or []) & wanted) | new) for r in rows}
+    grants_changed = any(readers[r.id] != sorted(r.visible_to or []) for r in rows)
+    if grants_changed:
+        await table_repo.set_column_readers(conn, readers)
+    if recorded != wanted:
+        await table_repo.record_granted_roles(conn, table_id, role_ids)
+    return grants_changed or recorded != wanted
 
 
 def _registration(view: ServedTable, sql: str, role_ids: list[str]) -> Any:
@@ -357,7 +387,14 @@ async def sync(conn: "Connection") -> bool:
         ):
             changed = await _regrant(conn, row["id"], role_ids) or changed
             continue
-        await table_repo.upsert(conn, _registration(d.view, d.sql, role_ids))
+        # A role a steward took off every column of the view stays off its new registration.
+        removed = await _removed(conn, row["id"]) if row is not None else set()
+        table_id = await table_repo.upsert(
+            conn, _registration(d.view, d.sql, [r for r in role_ids if r not in removed])
+        )
+        if table_id is None:
+            raise RuntimeError(f"entity view {name} was not registered")
+        await table_repo.record_granted_roles(conn, table_id, role_ids)
         changed = True
     for name in sorted(set(held) - set(wanted)):
         await table_repo.discard(conn, held[name]["id"])
@@ -608,8 +645,12 @@ def generate(state: Any, mv: "MVDefinition") -> Any:
         ctx: Any = None,
         preprocess: Any = None,
         forced: bool = False,
+        whole: bool = False,
     ) -> tuple[str, dict, str | None] | None:
-        del pending, prior_hash, ctx, preprocess, forced
+        # ``whole`` (rows held of another definition, told by the view processor) asks nothing of
+        # the entity build: it rebuilds a domain's observations when what they are built from
+        # changed (runner.refresh_observations) and resolves the hub and its values every time.
+        del pending, prior_hash, ctx, preprocess, forced, whole
         await build(state, view.kind, view.key)
         return "replace", {"rows": await landed_rows(state, view)}, None
 
