@@ -424,6 +424,39 @@ async def copy_entities_to_sandbox(template_org: str, org_id: str) -> None:
     )
 
 
+async def carry_entity_view_builds(template_org: str, org_id: str) -> list[dict]:
+    """The template's records of its entity views' builds (REQ-2281), into sandbox ``org_id``'s
+    record, once their stored rows are copied into its store (:func:`copy_to_sandbox`,
+    :func:`copy_entities_to_sandbox`). Each entity view is a materialized view (entities.served),
+    and a read of its stored rows is answered only when its region's record holds when their build
+    completed (query_residency.note_stored_views): copied without the record, every read of a
+    sandbox's entities was refused until its own first refresh. The builds carried, registered
+    fresh by the sandbox's runtime build (``MVRegistry.carry``); a template whose record holds none
+    of them built is refused by name."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import mv_build_state
+    from provisa.core.view_builds import view_build_id
+    from provisa.entities.served import VIEW_SCHEMA
+
+    prefix = view_build_id(VIEW_SCHEMA, "")
+    async with _state_db(template_org).acquire() as conn:
+        builds = [
+            dict(r._mapping)
+            for r in (
+                await conn.execute_core(
+                    select(mv_build_state).where(
+                        mv_build_state.c.mv_id.startswith(prefix, autoescape=True),
+                        mv_build_state.c.status == "fresh",
+                    )
+                )
+            ).fetchall()
+        ]
+    if not builds:
+        raise RuntimeError(f"the {template_org} record holds none of its demo's entities as built")
+    return await _carry_records(org_id, builds)
+
+
 async def copy_views_to_sandbox(template_org: str, org_id: str, table_of: dict[str, str]) -> None:
     """The template's bitemporal views' append logs (``table_of``, by build id:
     :func:`bitemporal_view_builds`), into a sandbox's own store: the sandbox keeps their history,

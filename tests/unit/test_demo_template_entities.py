@@ -108,9 +108,29 @@ async def test_a_sandbox_of_a_demo_with_no_replica_is_given_its_templates_entiti
         con.execute(f'CREATE TABLE "{schema}"."{hub}" AS SELECT \'Acme\' AS display_name')
         con.execute(f'CREATE TABLE "{schema}"."{other}" AS SELECT 1 AS id')
     _store(_SANDBOX)
-    await demo_sandbox.carry_landed_data(_TEMPLATE, _SANDBOX, _config("customer"), "shop")
+    build = {"mv_id": "view-entity_views.entity_hub__customer_0a1b2c3d", "status": "fresh"}
+    asked: list[tuple[str, str]] = []
+
+    async def carry_entity_view_builds(template_org: str, org_id: str) -> list[dict]:
+        asked.append((template_org, org_id))
+        return [build]
+
+    monkeypatch.setattr(demo_replicas, "carry_entity_view_builds", carry_entity_view_builds)
+    carried = await demo_sandbox.carry_landed_data(_TEMPLATE, _SANDBOX, _config("customer"), "shop")
     given = demo_replicas._replicas_schema(_SANDBOX)
     assert demo_replicas._held_rows(_SANDBOX, [hub, other], given) == {hub: 1}
+    # Each with its template's record of its build: a read of a hub is refused without it.
+    assert asked == [(_TEMPLATE, _SANDBOX)]
+    assert carried == [build]
+
+
+async def test_a_demo_declaring_no_entity_carries_no_entity_build(monkeypatch):
+    async def carry_entity_view_builds(template_org: str, org_id: str) -> list[dict]:
+        raise AssertionError("no entity to carry")
+
+    monkeypatch.setattr("provisa.api.demo_region_seed.regional", lambda: False)
+    monkeypatch.setattr(demo_replicas, "carry_entity_view_builds", carry_entity_view_builds)
+    assert await demo_sandbox.carry_landed_data(_TEMPLATE, _SANDBOX, _config(), "shop") == []
 
 
 async def test_a_template_holding_none_of_its_entities_opens_no_sandbox(monkeypatch, tmp_path):
