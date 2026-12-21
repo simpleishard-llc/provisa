@@ -67,7 +67,7 @@ def chdb():
 
 def _sql(value: str) -> str:
     """Its value and a NULL of it, beside an Int64 that stays one."""
-    return f"SELECT v, n FROM (SELECT {value} AS v, 7 AS n UNION ALL SELECT NULL, 8) ORDER BY n"
+    return f"SELECT v, n FROM (SELECT {value} AS v, toInt64(7) AS n UNION ALL SELECT NULL, toInt64(8)) ORDER BY n"
 
 
 def _wire(batch: pa.RecordBatch, types: list[str], fmt: int) -> list[bytes | None]:
@@ -85,7 +85,8 @@ def _wire(batch: pa.RecordBatch, types: list[str], fmt: int) -> list[bytes | Non
 
 def _streamed(chdb: Any, sql: str) -> tuple[list[str], pa.RecordBatch]:  # noqa: ANN401
     result = chdb.run_sync(ch(sql))
-    (batch,) = list(result.arrow_batches())
+    table = pa.Table.from_batches(list(result.arrow_batches()), schema=result.schema)
+    (batch,) = table.combine_chunks().to_batches()
     return result.column_types, batch
 
 
