@@ -641,8 +641,8 @@ def answer(
     tree: exp.Expr, table: str, rows: pa.RecordBatchReader | pa.Table
 ) -> pa.RecordBatchReader:
     """The statement ``tree`` over ``rows``, the function's output as the statement's ``table``:
-    every reference to the table reads them, under the name the statement gives it. Stopped only
-    by its call's own cancel (front.py)."""
+    every reference to the table reads them, under the name the statement gives it. Nothing
+    interrupts it from another thread: one that must be is :func:`answer_reads`'s."""
     return answer_reads(tree, {table: rows}, Interrupt())
 
 
