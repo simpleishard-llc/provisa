@@ -74,8 +74,8 @@ def _query_context(query=None, parameters=None, **_kw):
 
 
 class _Client:
-    """clickhouse-connect's client: ``query_arrow`` answers with ``table``; ``query`` answers
-    ``DESCRIBE`` with ``described`` and must not be called to read a result's rows."""
+    """clickhouse-connect's client: ``query_arrow`` answers with ``table``, and ``DESCRIBE`` with
+    ``described``; ``query``, its row read, is never called."""
 
     server_version = "26.8.46.6"
     create_query_context = staticmethod(_query_context)
@@ -87,17 +87,29 @@ class _Client:
         self.described_calls: list[str] = []
 
     def query_arrow(self, sql, parameters=None, settings=None, use_strings=None, **_kw):
+        if sql.startswith("DESCRIBE ("):
+            assert use_strings is True
+            return self._describe(sql)
         self.arrow_calls.append((sql, parameters, {"use_strings": use_strings, **settings}))
         return self._table
 
-    def query(self, sql, parameters=None, **_k):
-        if not sql.startswith("DESCRIBE (") or self._described is None:
-            raise AssertionError("a DIRECT read built clickhouse-connect's Python rows")
+    def _describe(self, sql: str) -> pa.Table:
+        if self._described is None:
+            raise AssertionError(f"described with no column needing its ClickHouse type: {sql}")
         self.described_calls.append(sql)
-        return SimpleNamespace(result_rows=self._described, column_names=("name", "type"))
+        return _description(self._described)
+
+    def query(self, sql, parameters=None, **_k):
+        # It takes any text holding "INSERT INTO" for an INSERT and asks for no output format.
+        raise AssertionError(f"clickhouse-connect's row read asked: {sql}")
 
     def close(self):
         pass
+
+
+def _description(described: Any) -> pa.Table:  # noqa: ANN401 -- (name, type) pairs
+    """ClickHouse's ``DESCRIBE`` of a query as Arrow: each column's name and type."""
+    return pa.table({"name": [n for n, _t in described], "type": [t for _n, t in described]})
 
 
 def _driver(client: Any) -> ClickHouseDriver:
@@ -356,10 +368,9 @@ class _DescribingClient(_Client):
         self._described = described
         self.described: list[str] = []
 
-    def query(self, sql, parameters=None, **_k):
-        assert sql.startswith("DESCRIBE ("), sql
+    def _describe(self, sql: str) -> pa.Table:
         self.described.append(sql)
-        return SimpleNamespace(result_rows=[(n, t) for n, t in self._described])
+        return _description(self._described)
 
 
 def test_a_datetime_and_a_date_read_as_the_temporals_their_integers_encode():
