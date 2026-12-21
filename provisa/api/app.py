@@ -2064,8 +2064,8 @@ async def _load_and_build(
 
         domain_policy.configure(*own_domain_policy(state._default_runtime().settings_overrides))
         if apply:
-            # REQ-2147 (amended 2026-12-20): every classification kind of the org has its term,
-            # once the model is seeded (a demo's was just rebuilt from its file).
+            # REQ-2147 (amended 2026-12-21): the kinds' terms kept in step with the kinds, once the
+            # model is seeded (a demo's was just rebuilt from its file).
             from provisa.profiler import kind_terms
 
             await kind_terms.seed(conn)
@@ -3306,8 +3306,8 @@ async def _build_org_runtime(
                         await _reload(rt)
                         # The rebuild's apply set the configuration's mode: the org's own again.
                         domain_policy.configure(*own_domain_policy(rt.settings_overrides))
-                    # REQ-2147 (amended 2026-12-20): every classification kind of the org has its
-                    # term, once the model is read (a demo's was just rebuilt from its file).
+                    # REQ-2147 (amended 2026-12-21): the kinds' terms kept in step with the kinds,
+                    # once the model is read (a demo's was just rebuilt from its file).
                     from provisa.profiler import kind_terms
 
                     await kind_terms.seed(conn)
