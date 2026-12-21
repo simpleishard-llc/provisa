@@ -749,13 +749,16 @@ async def test_a_copy_that_no_longer_fits_the_model_is_refused_after_a_failed_re
     wiring, plane
 ):
     """Convergence found the standing copy cannot answer the model: it is one never built."""
+    from provisa.core.request_context import current_org
     from provisa.federation.replica_state_view import view_for
 
     pets = _table("pets-db", "pets", cache_ttl=60)
     state = _state([_source("pets-db")], [pets], _Backend(), plane)
     await _built(plane, pets, at=datetime.now(UTC) - timedelta(seconds=600))
     await _failed_rebuild(plane, pets)
-    view_for(state).await_definition(None, _key(pets), "the-model's-new-definition")
+    view_for(state).await_definition(
+        current_org.get(None), _key(pets), "the-model's-new-definition"
+    )
     with pytest.raises(ReplicaBuildFailed, match="adapter down"):
         await _residency(state, {"pets-db"})
 

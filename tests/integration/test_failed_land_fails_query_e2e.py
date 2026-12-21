@@ -8,26 +8,28 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""E2E (REQ-1661, amended 2026-09-30): a query whose source must land first, and whose land
-fails, errors -- it never answers from the stale replica.
+"""E2E (REQ-860 and REQ-1661, amended 2026-12-14): a refresh that fails leaves the table answered
+from its last completed copy, with a warning that names the table and the time the copy is
+current as of; the build's own error is the operator's, never the reader's.
 
-A real Provisa server (DuckDB engine, SQLite control plane, DuckDB materialize store) registers an
-RSS feed served by this test's own HTTP server. RSS is attached by no engine, so every read lands
-it. The first query lands the feed and returns its items; the feed then fails (HTTP 500) and the
-source's 2s cache_ttl runs out.
+A real Provisa server, on the DuckDB engine and on the pg engine, registers an RSS feed served by
+this test's own HTTP server. RSS is attached by no engine, so every read is answered from its
+replica. The source declares no freshness guarantee. A restricted role (served the title, not the
+link) reads it once, which lands the feed; the feed then fails (HTTP 500) and the source's 2s
+cache_ttl runs out. The read past the TTL asks for the refresh, which fails. Once that failure is
+recorded, the same read is answered from the copy with the warning, in the GraphQL body's
+``extensions.warnings``, in the ``X-Provisa-Warnings`` header, and on SQL over HTTP.
 
-The source declares no freshness guarantee, so a read past its TTL may be answered from the copy it
-holds while the refresh runs in the background (REQ-860 and REQ-1661, amended 2026-11-09). That
-refresh is the land that fails. Once its failure is recorded, the same query must fail with the
-land's own cause rather than return the landed rows.
+Before the amendment the read failed with the land's own cause (REQ-1661, 2026-09-30): that is
+this test's red.
 """
 
-# Requirements: REQ-1661
+# Requirements: REQ-860, REQ-1661, REQ-1350
 
 from __future__ import annotations
 
 import asyncio
-import os
+import json
 import tempfile
 import threading
 import time
@@ -37,13 +39,15 @@ from pathlib import Path
 import httpx
 import pytest
 import pytest_asyncio
+import yaml
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
 pytest.importorskip("duckdb")
 
-_ISOLATED_ORG = "failed_land_fails_query"
-_CONFIG = "tests/fixtures/duckdb_rss_land_config.yaml"
+_ADMIN = "org_admin"
+#: The restricted role: served the items' titles, not their links.
+_READER = "feed_reader"
 _FEED = b"""<?xml version="1.0"?>
 <rss version="2.0"><channel><title>t</title>
 <item><title>stale-one</title><link>http://x/1</link><guid>1</guid>
@@ -52,8 +56,12 @@ _FEED = b"""<?xml version="1.0"?>
 <pubDate>Tue, 29 Sep 2026 11:00:00 GMT</pubDate></item>
 </channel></rss>"""
 _QUERY = {"query": "{ feedItems { title } }"}
+_LINKS = {"query": "{ feedItems { title link } }"}
+_SQL = {"sql": 'SELECT title FROM "default"."feed_items" ORDER BY title'}
 _REPLICA = ("feed-rss", "default", "feed_items")
+_TABLE = ".".join(_REPLICA)
 _STALE = ["stale-one", "stale-two"]
+_HEADERS = {"X-Provisa-Role": _READER}
 
 
 class _Feed:
@@ -85,28 +93,95 @@ class _Feed:
         self._server.shutdown()
 
 
-@pytest_asyncio.fixture(scope="module")
-async def feed_server():
+def _config(engine: str, feed_url: str) -> dict:
+    def column(name: str, data_type: str, *roles: str) -> dict:
+        return {"name": name, "data_type": data_type, "visible_to": [_ADMIN, *roles]}
+
+    return {
+        "federation_engine": engine,
+        "auth": {
+            "provider": "none",
+            "assignments_source": "provisa",
+            "default_assignments": [
+                {"domain_id": "*", "role_id": _ADMIN},
+                {"domain_id": "*", "role_id": _READER},
+            ],
+        },
+        "naming": {"domain_prefix": False, "rules": []},
+        "cache": {"enabled": False},
+        "domains": [{"id": "shelter", "description": "Animal shelter"}],
+        "roles": [
+            {
+                "id": _READER,
+                "description": "Reads the feed's titles, not its links.",
+                "capabilities": ["query_development", "full_results"],
+                "domain_access": ["*"],
+            }
+        ],
+        "sources": [
+            {
+                "id": "feed-rss",
+                "type": "rss",
+                "cache_ttl": 2,
+                "federation_hints": {"feed_url": feed_url},
+            }
+        ],
+        "tables": [
+            {
+                "source_id": "feed-rss",
+                "table": "feed_items",
+                "schema": "default",
+                "domain_id": "shelter",
+                "columns": [
+                    column("id", "varchar", _READER),
+                    column("title", "varchar", _READER),
+                    column("link", "varchar"),
+                    column("description", "varchar", _READER),
+                    column("published", "timestamp", _READER),
+                ],
+            }
+        ],
+    }
+
+
+@pytest_asyncio.fixture(params=["duckdb", "pg"], scope="module")
+async def feed_server(request):
+    from tests.embedded_pg import start_local_postgres
     from tests.integration.isolated_server import IsolatedServer
 
+    engine = request.param
     feed = _Feed()
-    os.environ["PROVISA_TEST_RSS_FEED_URL"] = feed.url
-    store_dir = tempfile.TemporaryDirectory()
-    server = IsolatedServer(
-        _ISOLATED_ORG,
-        engine="duckdb",
-        config=_CONFIG,
-        control_plane="own",
-        materialize_store_url=f"duckdb:///{Path(store_dir.name) / 'materialize.duckdb'}",
-    )
-    server.start()
+    workdir = tempfile.TemporaryDirectory()
+    path = Path(workdir.name) / "config.yaml"
+    path.write_text(yaml.safe_dump(_config(engine, feed.url)))
+    store = start_local_postgres(fdws=True) if engine == "pg" else None
+    if store is None:
+        server = IsolatedServer(
+            f"failed_refresh_old_copy_{engine}",
+            engine=engine,
+            config=str(path),
+            control_plane="own",
+            materialize_store_url=f"duckdb:///{Path(workdir.name) / 'materialize.duckdb'}",
+        )
+    else:
+        server = IsolatedServer(
+            f"failed_refresh_old_copy_{engine}",
+            engine=engine,
+            config=str(path),
+            control_plane="own",
+            # The engine runs on the store this test starts, beside the feed: left to the control
+            # plane, it would run in the stack's container, where 127.0.0.1 is not the feed.
+            env={"PROVISA_MATERIALIZE_URL": store.dsn(), "PROVISA_ENGINE_URL": store.dsn()},
+        )
     try:
+        server.start()
         yield feed, server
     finally:
         server.stop_process()
-        store_dir.cleanup()
+        if store is not None:
+            store.stop()
+        workdir.cleanup()
         feed.close()
-        del os.environ["PROVISA_TEST_RSS_FEED_URL"]
 
 
 def _failed_land(server) -> str | None:
@@ -136,52 +211,65 @@ def _failed_land(server) -> str | None:
         engine.dispose()
 
 
-def _body(response: httpx.Response) -> dict:
-    if response.headers.get("content-type", "").startswith("application/json"):
-        return response.json()
-    return {}
+def _titles(response: httpx.Response) -> list[str]:
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert not body.get("errors"), body
+    return sorted(r["title"] for r in body["data"]["feedItems"])
 
 
-def _assert_fails_with_the_lands_cause(response: httpx.Response) -> None:
-    body = _body(response)
-    stale_rows = (body.get("data") or {}).get("feedItems")
-    assert not stale_rows, f"served the stale replica: {response.text}"
-    assert response.status_code >= 400 or body.get("errors"), response.text
-    assert "500" in response.text, response.text  # the land's own cause reaches the caller
+def _old_copy_warnings(entries: list[dict]) -> list[dict]:
+    return [w for w in entries if w["code"] == "statement.old_copy_served"]
 
 
-async def test_a_failed_land_fails_the_query_instead_of_serving_the_stale_replica(feed_server):
+def _assert_warned(said: list[dict], response: httpx.Response) -> None:
+    """The answer says, once, that the table was read from its copy, and as of when; never the
+    build's own error."""
+    assert len(said) == 1, response.text
+    (warning,) = said
+    assert warning["params"]["table"] == _TABLE
+    assert warning["params"]["current_as_of"], warning  # an ISO 8601 time, UTC
+    assert _TABLE in warning["message"] and warning["params"]["current_as_of"] in warning["message"]
+    assert "500" not in response.text, response.text  # the land's cause is the operator's
+
+
+async def test_a_failed_refresh_is_answered_from_the_old_copy_with_a_warning(feed_server):
     from provisa.federation.query_residency import _BUILD_POLL_S
 
     feed, server = feed_server
     async with httpx.AsyncClient(base_url=server.base_url, timeout=60.0) as client:
-        first = await client.post("/data/graphql", json=_QUERY)
-        assert first.status_code == 200, first.text
-        body = first.json()
-        assert not body.get("errors"), body
-        assert sorted(r["title"] for r in body["data"]["feedItems"]) == _STALE
+        first = await client.post("/data/graphql", json=_QUERY, headers=_HEADERS)
+        assert _titles(first) == _STALE
+        # The role is restricted: the feed's links are not served to it.
+        links = await client.post("/data/graphql", json=_LINKS, headers=_HEADERS)
+        assert links.status_code >= 400 or links.json().get("errors"), links.text
 
         feed.fail = True
         await asyncio.sleep(3)  # past the source's 2s cache_ttl: the replica must be re-landed
 
-        # This read asks for the re-land. Before any land has failed it may be answered from the
-        # copy held (REQ-860: no freshness guarantee); once one has failed it fails with its cause.
-        past_ttl = await client.post("/data/graphql", json=_QUERY)
+        # This read asks for the re-land and, without the freshness guarantee, is answered from
+        # the copy held while the refresh runs (REQ-860, amended 2026-11-09).
+        past_ttl = await client.post("/data/graphql", json=_QUERY, headers=_HEADERS)
         asked_at = time.monotonic()
-        past_ttl_rows = (_body(past_ttl).get("data") or {}).get("feedItems")
-        if past_ttl_rows:
-            assert past_ttl.status_code == 200, past_ttl.text
-            assert sorted(r["title"] for r in past_ttl_rows) == _STALE
-        else:
-            _assert_fails_with_the_lands_cause(past_ttl)
+        assert _titles(past_ttl) == _STALE
 
         error = await asyncio.to_thread(_failed_land, server)
         assert error is not None, "the re-land of the failing feed was never recorded as failed"
-        assert "500" in error, error
+        assert "500" in error, error  # the operator has the build's own cause
         # A reader reuses its process's copy of a record that shows a build running for
         # _BUILD_POLL_S without reading it again (query_residency._joins): the next read comes
         # after that copy has lapsed, so it reads the failure the control plane now holds.
         await asyncio.sleep(max(0.0, asked_at + _BUILD_POLL_S - time.monotonic()))
 
-        after_failure = await client.post("/data/graphql", json=_QUERY)
-    _assert_fails_with_the_lands_cause(after_failure)
+        after_failure = await client.post("/data/graphql", json=_QUERY, headers=_HEADERS)
+        assert _titles(after_failure) == _STALE
+        _assert_warned(
+            _old_copy_warnings(after_failure.json()["extensions"]["warnings"]), after_failure
+        )
+        header = json.loads(after_failure.headers["X-Provisa-Warnings"])
+        _assert_warned(_old_copy_warnings(header), after_failure)
+
+        sql = await client.post("/data/sql", json={**_SQL, "role": _READER}, headers=_HEADERS)
+    assert sql.status_code == 200, sql.text
+    assert sorted(r["title"] for r in sql.json()["data"]["sql"]) == _STALE
+    _assert_warned(_old_copy_warnings(json.loads(sql.headers["X-Provisa-Warnings"])), sql)

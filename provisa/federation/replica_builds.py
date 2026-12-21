@@ -1118,12 +1118,26 @@ async def _land_units(
                         kept_for_good=never_expires(table, src),
                     )
 
-    async def mailbox_done(done: int) -> None:
+    # REQ-860 (amended 2026-12-14): whether this pass has written to the replicas in place, and
+    # how many mailboxes it has read to their end, for each record of how far it has got.
+    progress = {"done": 0, "wrote": False}
+
+    async def record_progress() -> None:
         async with state.tenant_db.acquire() as conn:
             for key in prepared:
                 await replica_state.record_parts(
-                    conn, key, done=done, total=reader.total, unit=reader.unit, first=first[key]
+                    conn,
+                    key,
+                    done=progress["done"],
+                    total=reader.total,
+                    unit=reader.unit,
+                    first=first[key],
+                    wrote=bool(progress["wrote"]),
                 )
+
+    async def mailbox_done(done: int) -> None:
+        progress["done"] = done
+        await record_progress()
 
     table_ids = {table.table_name: table.id for _src, table, _a, _d in prepared.values()}
 
@@ -1160,6 +1174,11 @@ async def _land_units(
 
     async def apply(group: list[TableChanges]) -> None:
         await not_moved()
+        if not progress["wrote"]:
+            # Recorded before the first part is written: a pass that fails after it leaves a
+            # copy that may hold parts of two builds, and no read serves it as the old copy.
+            progress["wrote"] = True
+            await record_progress()
         await engine.apply_change_group(group)
 
     landed = await ReplicaUnitJob(
