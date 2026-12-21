@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 38fd6445-b173-4a9a-bd5a-4585066c6591
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """REQ-2404: the adapter's core is one, and every front uses it (docs/arch/compiled-operations.md,
 section 8). The core names neither the HTTP request, its framing nor GraphQL, so pgwire and Bolt can
 use it as the HTTP fronts do: it takes a caller already resolved, and writes rows to the encoder a
