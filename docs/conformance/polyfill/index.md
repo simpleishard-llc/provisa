@@ -6,7 +6,7 @@ A polyfill is how Provisa gives a PostgreSQL client PostgreSQL's behaviour on a 
 
 ## [PostgreSQL](postgres.md)
 
-653 of the grid's 654 features are native on PostgreSQL and left out.
+654 of the grid's 655 features are native on PostgreSQL and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: pg, sqlalchemy, cockroachdb, yugabytedb, greenplum, opengauss. Verified on: pg, sqlalchemy, cockroachdb, yugabytedb, greenplum, opengauss, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>person_name($g, $m, $f, $s)
@@ -18,7 +18,7 @@ Hints: 1, listed under each source on [its page](postgres.md#hints).
 
 ## [DuckDB](duckdb.md)
 
-271 of the grid's 654 features are native on DuckDB and left out.
+272 of the grid's 655 features are native on DuckDB and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.duckdb_of_dimensions: On DuckDB, a call of an array of more than one dimension the statement writes or casts, as</code></pre></td><td><ul><li>Only an array the statement writes, or casts to an array of arrays, is read by its dimensions: a column of DuckDB&#x27;s list of lists keeps DuckDB&#x27;s own answer.</li><li>array_larger and array_smaller of arrays of different dimensions answer only for integer arrays of constants, as each answers a list of its own nesting: any other pair is refused. <code>0A000</code> array_larger() and array_smaller() of arrays of different dimensions have no form on duckdb unless both are integer arrays of constants</li></ul></td><td></td><td></td></tr>
@@ -1084,7 +1084,7 @@ No hint is known.
 
 ## [Trino](trino.md)
 
-186 of the grid's 654 features are native on Trino and left out.
+187 of the grid's 655 features are native on Trino and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: trino. Verified on: trino, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.of_dimensions: cardinality, unnest or array_to_string of an array of more than one dimension: of every</code></pre></td><td></td><td></td><td></td></tr>
@@ -2259,7 +2259,7 @@ No hint is known.
 
 ## [Presto](presto.md)
 
-187 of the grid's 654 features are native on Presto and left out.
+188 of the grid's 655 features are native on Presto and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.of_dimensions: cardinality, unnest or array_to_string of an array of more than one dimension: of every</code></pre></td><td></td><td></td><td></td></tr>
@@ -3433,7 +3433,7 @@ No hint is known.
 
 ## [Athena](athena.md)
 
-187 of the grid's 654 features are native on Athena and left out.
+188 of the grid's 655 features are native on Athena and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.of_dimensions: cardinality, unnest or array_to_string of an array of more than one dimension: of every</code></pre></td><td></td><td></td><td></td></tr>
@@ -4607,7 +4607,7 @@ No hint is known.
 
 ## [ClickHouse](clickhouse.md)
 
-91 of the grid's 654 features are native on ClickHouse and left out.
+92 of the grid's 655 features are native on ClickHouse and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: clickhouse, clickhouse-server. Verified on: clickhouse, clickhouse-server, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.of_dimensions: cardinality, unnest or array_to_string of an array of more than one dimension: of every</code></pre></td><td><ul><li>Of an array the statement writes with nested braces only: a column&#x27;s array of arrays keeps each call&#x27;s own form. array_larger and array_smaller of arrays of different dimensions are refused by name: either is the answer, and ClickHouse&#x27;s CASE answers one type. <code>0A000</code> array_larger() of arrays of different dimensions has no form on clickhouse</li><li>array_smaller of arrays of different dimensions is refused by name. <code>0A000</code> array_smaller() of arrays of different dimensions has no form on clickhouse</li><li>array_cat of an array of more than one dimension is refused by name where another call reads its answer: that call would read an array of arrays as an array of one dimension. <code>0A000</code> array_cat() of an array of more than one dimension read by another call has no form on clickhouse</li></ul></td><td></td><td></td></tr>
@@ -5879,7 +5879,7 @@ No hint is known.
 
 ## [Snowflake](snowflake.md)
 
-288 of the grid's 654 features are native on Snowflake and left out.
+289 of the grid's 655 features are native on Snowflake and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: snowflake. Verified on: none (run 49318384844, the last measured, judged none of its legs).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -6932,7 +6932,7 @@ No hint is known.
 
 ## [Databricks](databricks.md)
 
-289 of the grid's 654 features are native on Databricks and left out.
+290 of the grid's 655 features are native on Databricks and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: databricks. Verified on: none (run 49318384844, the last measured, judged none of its legs).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -7984,7 +7984,7 @@ No hint is known.
 
 ## [BigQuery](bigquery.md)
 
-289 of the grid's 654 features are native on BigQuery and left out.
+290 of the grid's 655 features are native on BigQuery and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: bigquery. Verified on: none (run 49318384844, the last measured, judged none of its legs).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -9036,7 +9036,7 @@ No hint is known.
 
 ## [T-SQL (SQL Server, Fabric, Synapse)](tsql.md)
 
-290 of the grid's 654 features are native on T-SQL (SQL Server, Fabric, Synapse) and left out.
+291 of the grid's 655 features are native on T-SQL (SQL Server, Fabric, Synapse) and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: mssql, fabric, synapse. Verified on: mssql, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -10087,7 +10087,7 @@ No hint is known.
 
 ## [Redshift](redshift.md)
 
-289 of the grid's 654 features are native on Redshift and left out.
+290 of the grid's 655 features are native on Redshift and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: redshift. Verified on: none (run 49318384844, the last measured, judged none of its legs).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -11139,7 +11139,7 @@ No hint is known.
 
 ## [MySQL](mysql.md)
 
-289 of the grid's 654 features are native on MySQL and left out.
+288 of the grid's 655 features are native on MySQL and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -11577,7 +11577,7 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>abs</strong><br>The absolute value; of an integer type&#x27;s least value, out of range.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>abs($a)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
-<tr><td><strong>mod of integers on trino</strong><br>The remainder of two integers; of a zero divisor, division by zero.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>mod of integers on trino</strong><br>The remainder of two integers; of a zero divisor, division by zero.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>function provisa.transpiler.polyfill.floats._my_mod: mod (and %) on the MySQL family: PostgreSQL&#x27;s 22012 of a zero divisor. A constant zero raises</code></pre></td><td></td><td></td><td></td></tr>
 <tr><td><strong>gcd</strong><br>The greatest common divisor of two integers; out of range past the type.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>gcd($a, $b)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
@@ -11629,6 +11629,8 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>clock_timestamp</strong><br>The time now, read as the statement runs.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>clock_timestamp()
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: clock_timestamp(). <code>0A000</code> clock_timestamp() has no form on mysql</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>to_timestamp(double precision)</strong><br>The instant a count of seconds after 1970-01-01 UTC is.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>function provisa.transpiler.polyfill.dates.my_stamps_refused: to_date and to_timestamp on the MySQL family (MySQL, MariaDB, TiDB), refused by name: the</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>to_date(text, text)|to_timestamp(text, text)</strong><br>The date or the instant a text says in a template.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>function provisa.transpiler.polyfill.dates.my_stamps_refused: to_date and to_timestamp on the MySQL family (MySQL, MariaDB, TiDB), refused by name: the</code></pre></td><td></td><td></td><td></td></tr>
 <tr><td><strong>to_char(timestamp, text)</strong><br>A timestamp&#x27;s or an instant&#x27;s text in a template.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>to_char($a, $b)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
@@ -12191,7 +12193,7 @@ No hint is known.
 
 ## [SingleStore](singlestore.md)
 
-289 of the grid's 654 features are native on SingleStore and left out.
+290 of the grid's 655 features are native on SingleStore and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: singlestore. Verified on: none (run 49318384844, the last measured, judged none of its legs).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -13243,7 +13245,7 @@ No hint is known.
 
 ## [SQLite](sqlite.md)
 
-289 of the grid's 654 features are native on SQLite and left out.
+290 of the grid's 655 features are native on SQLite and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -14295,7 +14297,7 @@ No hint is known.
 
 ## [Oracle](oracle.md)
 
-290 of the grid's 654 features are native on Oracle and left out.
+291 of the grid's 655 features are native on Oracle and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: oracle. Verified on: oracle, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -15346,7 +15348,7 @@ No hint is known.
 
 ## [Hive](hive.md)
 
-289 of the grid's 654 features are native on Hive and left out.
+290 of the grid's 655 features are native on Hive and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -16398,7 +16400,7 @@ No hint is known.
 
 ## [Exasol](exasol.md)
 
-289 of the grid's 654 features are native on Exasol and left out.
+290 of the grid's 655 features are native on Exasol and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: exasol. Verified on: exasol, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -17450,7 +17452,7 @@ No hint is known.
 
 ## [Druid](druid.md)
 
-289 of the grid's 654 features are native on Druid and left out.
+290 of the grid's 655 features are native on Druid and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -18502,7 +18504,7 @@ No hint is known.
 
 ## [Db2](db2.md)
 
-249 of the grid's 654 features are native on Db2 and left out.
+250 of the grid's 655 features are native on Db2 and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: db2. Verified on: db2, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -19616,7 +19618,7 @@ No hint is known.
 
 ## [SAP HANA](saphana.md)
 
-237 of the grid's 654 features are native on SAP HANA and left out.
+238 of the grid's 655 features are native on SAP HANA and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: saphana. Verified on: saphana, last by run 49318384844 at 753a7876a2.</em></td><td><pre><code>array_ndims($a::anyarray)
