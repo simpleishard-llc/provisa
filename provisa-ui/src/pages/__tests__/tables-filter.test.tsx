@@ -16,10 +16,13 @@ import { fireEvent, render, screen, waitFor } from "../../test-utils/render";
 import { expectFilterFindsEveryCell } from "../../test-utils/listFilter";
 import type { RegisteredTable, RoleTtl } from "../../types/admin";
 
+// One Set for every render, as the provider's state is: a new one each render re-runs every
+// effect that depends on it, and one whose answer re-renders the page then runs without end.
+const checkedDomains = vi.hoisted(() => new Set<string>());
 vi.mock("../../context/DomainFilterContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../context/DomainFilterContext")>()),
   useDomainFilter: () => ({
-    checkedDomains: new Set<string>(),
+    checkedDomains,
     domains: [],
     domainsEnabled: true,
     setDomains: vi.fn(),

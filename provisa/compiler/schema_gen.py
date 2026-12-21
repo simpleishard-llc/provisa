@@ -291,7 +291,13 @@ def _build_visible_tables(  # REQ-008, REQ-039, REQ-363
                 },
                 modeling_role=table.get("modeling_role"),  # REQ-1320
                 modeling_history=table.get("modeling_history"),  # REQ-1320
-                metrics=metrics_by_table.get(table["table_name"], []),  # REQ-1319
+                # REQ-1319: a metric reads its semantic table. A Class table (REQ-2163) takes its
+                # term's name, often the name of the table it is bound to, and carries no metric.
+                metrics=(
+                    []
+                    if class_served is not None
+                    else metrics_by_table.get(table["table_name"], [])
+                ),
                 deprecation_reason=table.get("deprecation_reason"),  # REQ-1375
                 tags=list(table.get("tags") or ()),  # REQ-1415
             )

@@ -264,6 +264,18 @@ class UnservedEnd:  # REQ-440, REQ-443, REQ-444
 
 
 @dataclass(frozen=True)
+class LeftOut:  # REQ-2426
+    """A relationship a statement names that is left out for its reader, who cannot read its
+    target (REQ-2426, amended 2026-12-20, EVERY RELATIONSHIP IS OPTIONAL, NO ATTRIBUTE). ``said``
+    is the name the statement wrote for it; ``target_table_id`` the hidden table, held server-side
+    only and never told the reader."""
+
+    relationship_id: str
+    said: str
+    target_table_id: int
+
+
+@dataclass(frozen=True)
 class RegisteredTable:  # REQ-1366
     """A registered table, served to the role or not, as a statement names it by its stored names
     (its domain and physical schema, its stored pre-alias table name) and where the engine reads
@@ -316,6 +328,10 @@ class CompilationContext:
     listed_only: dict[str, str] = field(default_factory=dict)
     # REQ-444: the registered relationships no surface follows, the role being served one end only.
     unserved_ends: list[UnservedEnd] = field(default_factory=list)
+    # REQ-2426: (source type name, GraphQL field) -> (relationship id, target table id) of each
+    # relationship from a table the role is served whose target (or junction) it cannot read. A
+    # statement naming one has it left out (compiler.left_out), never refused for it.
+    left_out_fields: dict[tuple[str, str], tuple[str, int]] = field(default_factory=dict)
     # (source_type_name, relationship_field_name) → JoinMeta
     joins: dict[tuple[str, str], JoinMeta] = field(default_factory=dict)
     # REQ-1908: (schema, physical table) lowercased → {column lowercased: (epoch unit, data_type)}
@@ -664,6 +680,9 @@ class CompiledQuery:
     # Group-by query fields (REQ-654)
     is_group_by: bool = False
     group_by_columns: list[str] = field(default_factory=list)
+    # REQ-2426: the relationships this root names that were left out for its reader (server-side
+    # only: a later notice is drawn from it, never their hidden names).
+    left_out: tuple[LeftOut, ...] = ()
     # table_name → {gql_field_name: gql_selection_string} for undeclared graphql_remote OBJECT fields
     gql_remote_extra_selections: dict[str, dict[str, str]] = field(default_factory=dict)
     # REQ-1877: how each parameter not bound as the request gave it was read from its value
