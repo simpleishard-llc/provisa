@@ -210,7 +210,58 @@ def role_lineage(
     """:func:`caller_lineage` for a named role, where there is no request (a preflight's build
     role, a scheduled publish's target role)."""
     registered, readable = _role_reads(state, role_id, column_rows, computed)
-    return readable_graph(graph, registered=registered, readable=readable)
+    cut = readable_graph(graph, registered=registered, readable=readable)
+    return _definitions_withheld(state, role_id, cut, registered)
+
+
+def _definitions_withheld(
+    state, role_id: str | None, graph: LineageGraph, registered: set[str]
+) -> LineageGraph:
+    """REQ-2426: ``graph`` with no text of a view's definition its reader is not shown
+    (compiler.view_definition): each edge into one of that view's columns, or into a step of it
+    (a node feeding only such columns), keeps its ends and loses its expression, as an edge with a
+    hidden input does (lineage.read_rights). ``graph`` is not changed."""
+    from provisa.api.view_definitions import withheld_views
+    from provisa.lineage.graph import Edge
+
+    hidden = withheld_views(state, role_id)
+    withheld = {
+        _relation_of(t["domain_id"], t["table_name"]) for t in state.tables if t["id"] in hidden
+    }
+    if not withheld:
+        return graph
+    down: dict[str, list[str]] = {}
+    for e in graph.edges:
+        down.setdefault(e.source, []).append(e.target)
+
+    def of_withheld(nid: str) -> bool:
+        seen, stack = {nid}, [nid]
+        while stack:
+            node = graph.nodes.get(stack.pop())
+            if node is None:
+                continue
+            if node.relation in withheld:
+                return True
+            if node.relation in registered:
+                continue
+            for child in down.get(node.id, []):
+                if child not in seen:
+                    seen.add(child)
+                    stack.append(child)
+        return False
+
+    out = LineageGraph(nodes=dict(graph.nodes), outputs=list(graph.outputs))
+    for e in graph.edges:
+        if e.transform and of_withheld(e.target):
+            e = Edge(
+                e.source,
+                e.target,
+                "",
+                tuple(op for op in e.ops if op.kind == "command"),
+                origin=e.origin,
+            )
+        out.add_edge(e)
+    return out
 
 
 def _caller_reads(

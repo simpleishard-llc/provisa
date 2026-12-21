@@ -162,8 +162,8 @@ def login(server, user: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
 
-def items_field(server, headers: dict[str, str]) -> str:
-    """The GraphQL query field the items table is served as, under this deployment's naming."""
+def table_field(server, headers: dict[str, str], table: str) -> str:
+    """The GraphQL query field ``table`` is served as, under this deployment's naming."""
     resp = httpx.post(
         f"{server.base_url}/data/graphql",
         json={"query": "{ __schema { queryType { fields { name } } } }"},
@@ -172,9 +172,14 @@ def items_field(server, headers: dict[str, str]) -> str:
     )
     assert resp.status_code == 200, resp.text
     names = [f["name"] for f in resp.json()["data"]["__schema"]["queryType"]["fields"]]
-    found = [n for n in names if n.lower().endswith("items")]
+    found = [n for n in names if n.lower().endswith(table)]
     assert len(found) == 1, names
     return found[0]
+
+
+def items_field(server, headers: dict[str, str]) -> str:
+    """The GraphQL query field the items table is served as, under this deployment's naming."""
+    return table_field(server, headers, "items")
 
 
 def graphql(
@@ -255,6 +260,19 @@ def _get(path: str):
     )
 
 
+def _graphql_shelves(server, headers: dict[str, str]):
+    field = table_field(server, headers, "shelves")
+    query = f"{{ {field}(limit: 5, order_by: [{{ id: asc }}]) {{ id shelfCode }} }}"
+    return httpx.post(
+        f"{server.base_url}/data/graphql", json={"query": query}, headers=headers, timeout=120
+    )
+
+
+def _graphql_rows(body: dict) -> list[dict]:
+    (rows,) = body["data"].values()
+    return rows
+
+
 def _cypher(server, headers: dict[str, str]):
     query = "MATCH (s:Shelves) RETURN s.id AS id, s.shelfCode AS code ORDER BY s.id LIMIT 5"
     return httpx.post(
@@ -263,8 +281,9 @@ def _cypher(server, headers: dict[str, str]):
 
 
 # One read of five rows per buffered surface: the request, the rows of its inline answer, and
-# where its answer carries the delivery's handle. The REST reads are of columns spelled the same in
-# GraphQL and in SQL: REST answers the GraphQL spelling, the file has the SQL one.
+# where its answer carries the delivery's handle. REQ-1224 (amended 2026-12-14): the file names
+# its columns as the inline answer does, so a column whose API spelling (shelfCode) is not its
+# stored name (shelf_code) is saved under the API spelling, on REST and GraphQL alike.
 _READS = {
     "rest": (
         _get("/data/rest/store/items?limit=5&order_by.id=asc"),
@@ -276,6 +295,12 @@ _READS = {
         _rest_rows,
         lambda body: body["meta"]["redirect"],
     ),
+    "rest_shelves": (
+        _get("/data/rest/store/shelves?limit=5&order_by.id=asc"),
+        _rest_rows,
+        lambda body: body["meta"]["redirect"],
+    ),
+    "graphql_shelves": (_graphql_shelves, _graphql_rows, lambda body: body["redirect"]),
     "jsonapi": (
         _get("/data/jsonapi/store/shelves?page[size]=5&sort=id"),
         _jsonapi_rows,
@@ -304,6 +329,9 @@ def test_the_saved_file_holds_what_the_inline_answer_holds(server, surface, ask)
     assert len(inline) == 5, inline
     if surface == "rest":
         assert (inline[0]["_name_"], inline[0]["_domain_"]) == ("items", "store")
+    if surface in ("rest_shelves", "graphql_shelves"):
+        # The column is answered under its API spelling, not its stored name.
+        assert "shelfCode" in inline[0] and "shelf_code" not in inline[0], inline[0]
 
     resp = read(server, {**headers, **_ASKS[ask]})
     assert resp.status_code == 200, resp.text
@@ -311,6 +339,20 @@ def test_the_saved_file_holds_what_the_inline_answer_holds(server, surface, ask)
     saved = list(csv.reader(landed(server, handle).read_text().splitlines()))
     assert saved == [list(inline[0]), *[[str(v) for v in r.values()] for r in inline]]
     assert handle["row_count"] == 5
+
+
+def test_a_rest_result_over_the_operators_threshold_names_its_columns_as_the_answer_does(server):
+    """REQ-1224 (amended 2026-12-14): the operator's threshold lands the read the request did not
+    ask to land, and the file spells its columns as the inline answer would."""
+    headers = login(server, "ada")
+    resp = httpx.get(f"{server.base_url}/data/rest/store/shelves", headers=headers, timeout=120)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["data"] is None, body
+    handle = body["meta"]["redirect"]
+    saved = list(csv.reader(landed(server, handle).read_text().splitlines()))
+    assert saved[0] == ["id", "shelfCode", "_name_", "_domain_"]
+    assert len(saved) - 1 == _ROWS == handle["row_count"]
 
 
 def test_a_graphql_result_over_the_threshold_it_names_lands_in_the_org_folder(server):

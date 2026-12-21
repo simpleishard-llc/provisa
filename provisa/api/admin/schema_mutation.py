@@ -4068,7 +4068,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             async with bound_to_request_org():
                 await _synthesize_mapping_dsl_tables(pool, model)
                 await _cache_prometheus_label_columns(pool, state, model)
-                _register_source_on_engine(state, model, input)
+                not_attached = _register_source_on_engine(state, model, input, _stored_at)
                 # REQ-1946: a SharePoint or Salesforce source's pgwire server takes its writes on
                 # every engine, so it is started here rather than by an engine's attach.
                 from provisa.api.data.pgwire_write import start_write_server
@@ -4093,6 +4093,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 await reschedule_org_triggers()
             if said is not None:
                 return said
+            if not_attached is not None:  # REQ-1914: saved, and told it is not attached
+                return not_attached
             return MutationResult(
                 success=True,
                 message=f"Source {input.id!r} created",
@@ -4475,33 +4477,25 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 )
 
             from provisa.api.app import state
-            from provisa.executor.drivers.registry import has_driver
-            from provisa.core.secrets import resolve_secret_fields, resolve_secrets
+            from provisa.api.app_loaders import open_source_pool, takes_pool
+            from provisa.core.repositories.source import source_from_row
             from provisa.core.secrets_store import bound_to_request_org
 
-            if has_driver(input.type):
+            # REQ-053, REQ-1882: the pool is reopened from the source as stored, by the call a
+            # restart makes, so every connection field reaches it (PgBouncer, pool sizes, the
+            # connection extras): an edit that passed its own arguments dialled PostgreSQL
+            # directly for a PgBouncer source until its pool was next rebuilt.
+            async with pool.acquire() as conn:
+                _stored_row = await source_repo.get(cast("Connection", conn), input.id)
+            assert _stored_row is not None, "the source was stored just above"
+            stored = source_from_row(dict(_stored_row))
+            if takes_pool(stored):
                 await state.source_pools.remove(input.id)
                 try:
                     # REQ-1695: the password the pool dials with is the persisted REFERENCE, resolved
                     # inside the org's vault -- the same value every other reader of this source gets.
                     async with bound_to_request_org():
-                        await state.source_pools.add(
-                            source_id=input.id,
-                            source_type=input.type,
-                            host=resolve_secrets(input.host) if input.host else "localhost",
-                            port=input.port,
-                            database=input.database,
-                            user=input.username,
-                            password=resolve_secrets(password_ref, credential=True),
-                            min_size=model.pool_min,  # REQ-1882: the sizes set on the source
-                            max_size=model.pool_max,
-                            # The connection extras the standard arguments cannot carry (an Exasol
-                            # certificate pin, a warehouse's account/http_path), as create_source's
-                            # pool and the boot pool pass them: without them an edited source dialled
-                            # unpinned and its discovery failed (REQ-1731, REQ-986/987/988).
-                            extra=resolve_secret_fields(model.federation_hints),
-                            made_at=_stored_at,
-                        )
+                        await open_source_pool(state, stored, made_at=_stored_at)
                 except Exception:
                     logging.getLogger(__name__).exception(
                         "Direct pool for %r failed — the engine-routed queries still work.",
@@ -4533,7 +4527,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             async with bound_to_request_org():
                 await _synthesize_mapping_dsl_tables(pool, model)
                 await _cache_prometheus_label_columns(pool, state, model)
-                _register_source_on_engine(state, model, input)
+                not_attached = _register_source_on_engine(state, model, input, _stored_at)
             # Its tables already registered compile against the catalog name just recorded, and a
             # table whose rows the engine lands gets its replica on this engine (a swap leaves none:
             # airport/firebird SCHEMA_NOT_FOUND on Trino, reproduced live).
@@ -4581,6 +4575,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 async with (await _get_pool()).acquire() as _companion_conn:
                     await sync_companion(cast("Connection", _companion_conn), input.id)
                 await _rebuild_schemas()
+            if not_attached is not None:  # REQ-1914: saved, and told it is not attached
+                return not_attached
             return MutationResult(
                 success=True,
                 message=f"Source {input.id!r} updated",

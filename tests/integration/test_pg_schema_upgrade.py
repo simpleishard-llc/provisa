@@ -410,6 +410,12 @@ _CREATE_ONLY = {
     "catalog_sync_runs": (
         "id entry direction trigger outcome applied held error started_at finished_at tenant_id"
     ),
+    "channel_invitations": "id channel_id invitee_id invited_by created_at decision decided_at",
+    "channel_members": "channel_id user_id joined_at last_seen_post",
+    "channel_posts": (
+        "id channel_id poster_id question statement parameters model_version posted_at"
+    ),
+    "channels": "id name owner_id members_may_invite created_at archived_at owner_left_at",
     "checker_latest_runs": "table_id scan_id scan_time outcome",
     "checker_targets": "table_id checked_table_id",
     "code_source_builds": (
@@ -457,6 +463,7 @@ _CREATE_ONLY = {
     "email_send_authority_audit": (
         "id email_address user_id granted_by org_id action reason created_at"
     ),
+    "engine_attaches": "catalog source_id made_at mark",
     "entitlement_expiries": (
         "id rule_key principal role_id ends_at ends removed reason set_by valid_from recorded_at"
     ),
@@ -571,6 +578,11 @@ _CREATE_ONLY = {
         "scan_id table_id status started_at finished_at sampled_rows scanned_columns requested_by "
         "error"
     ),
+    "reference_collections": (
+        "id title source_kind source_id root ref token glob exclude_dirs domains last_commit "
+        "added_by added_at scan_status scan_error scan_launch scan_progress_at scanned_at "
+        "scan_report tenant_id"
+    ),
     "reference_citations": (
         "id citer_kind tag_id object_key document_id document_title document_source "
         "section_heading section_page cite_key text_sha256 cited_by cited_at tenant_id"
@@ -634,6 +646,10 @@ _CREATE_ONLY = {
     "tracked_webhooks": (
         "id name url method timeout_ms returns inline_return_type arguments visible_to domain_id "
         "description created_at updated_at"
+    ),
+    "trigger_run_log": (
+        "id trigger_id owner_kind owner_id fired_by due_at started_at wait_ms duration_ms cpu_ms "
+        "rows engine_ms outcome error"
     ),
     "trigger_runs": "trigger_id ran_at outcome error fired_by",
     "text_embedding_runs": (

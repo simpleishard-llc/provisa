@@ -529,6 +529,8 @@ async def serve_registered_tables(state) -> None:
             source,
             resolve_secrets(source.password, credential=True) if source.password else "",
             catalog_name=state.source_catalogs[source.id],
+            # REQ-1914: the stamp the build read the store after, which ``config`` is of.
+            made_at=state._active_runtime().sources_at,
         )
 
 
@@ -568,6 +570,8 @@ async def _serve_glob_tables(state, source, specs: list[dict]) -> None:
         source,
         resolve_secrets(source.password, credential=True) if source.password else "",
         catalog_name=catalog,
+        # REQ-1914: the stamp the build read the store after, which its rows are of.
+        made_at=state._active_runtime().sources_at,
     )
 
 
