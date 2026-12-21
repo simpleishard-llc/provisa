@@ -334,11 +334,12 @@ def generate_rest_openapi_spec(
             continue
         if domain_filter is not None and meta["domain_id"] not in domain_filter:
             continue
-        if table_filter is not None and meta["table_name"] not in table_filter:
+        if table_filter is not None and meta["path_name"] not in table_filter:
             continue
 
         domain_id = meta["domain_id"]
-        table_name = meta["table_name"]
+        # REQ-2281: a table is addressed by its model name, never an entity view's stored name.
+        table_name = meta["path_name"]
         table_description = meta.get("table_description") or field.description
         domain_description = meta.get("domain_description")
         path_key = f"/{domain_id}/{table_name}"

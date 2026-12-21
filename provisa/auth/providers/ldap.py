@@ -40,9 +40,10 @@ import ssl
 from dataclasses import dataclass
 
 from ldap3 import SUBTREE, Connection, Server, Tls
+from ldap3.core.exceptions import LDAPCommunicationError
 from ldap3.utils.conv import escape_filter_chars
 
-from provisa.auth.models import AuthIdentity, AuthProvider
+from provisa.auth.models import AuthIdentity, AuthProvider, DirectoryUnreachable
 from provisa.auth.session_token import SessionTokens
 from provisa.auth.token_check import proven_until
 
@@ -51,6 +52,11 @@ from provisa.auth.token_check import proven_until
 # Seconds allowed for the TCP connect and for each directory response.
 _CONNECT_TIMEOUT = 10
 _RECEIVE_TIMEOUT = 10
+
+
+class _Unreachable(DirectoryUnreachable, RuntimeError):  # REQ-812
+    """The directory could not be bound or secured, so it could not be asked: a RuntimeError, as
+    a deployment fault is at sign-in."""
 
 
 @dataclass(frozen=True)
@@ -154,14 +160,14 @@ class LdapAuthProvider(AuthProvider):  # REQ-1265
         if self._settings.start_tls:
             conn.open()
             if not conn.start_tls():
-                raise RuntimeError(f"LDAP StartTLS failed: {conn.result}")
+                raise _Unreachable(f"LDAP StartTLS failed: {conn.result}")
         conn.bind()
         return conn
 
     def _service_connection(self) -> Connection:
         conn = self._connect(self._settings.bind_dn, self._settings.bind_password)
         if not conn.bound:
-            raise RuntimeError(
+            raise _Unreachable(
                 f"LDAP service account {self._settings.bind_dn!r} could not bind: "
                 f"{conn.result.get('description')}"
             )
@@ -292,7 +298,10 @@ class LdapAuthProvider(AuthProvider):  # REQ-1265
 
     async def reread(self, identity: AuthIdentity) -> AuthIdentity:  # REQ-812
         """The directory entry behind ``identity`` and its groups, read again."""
-        now = await asyncio.to_thread(self._lookup_blocking, identity.raw_claims["username"])
+        try:
+            now = await asyncio.to_thread(self._lookup_blocking, identity.raw_claims["username"])
+        except LDAPCommunicationError as down:
+            raise DirectoryUnreachable(f"the LDAP directory could not be reached: {down}") from down
         if now.user_id != identity.user_id:
             raise ValueError("Invalid credentials")  # the login name is another account now
         return now

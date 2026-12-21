@@ -168,8 +168,18 @@ def surface(monkeypatch):
         source_types={"orders-api": "openapi"},
         table_path_maps={
             _ROLE: {
-                "orders": {**path, "table_name": "orders", "write_refused_forms": []},
-                "bigOrders": {**path, "table_name": "big_orders", "write_refused_forms": []},
+                "orders": {
+                    **path,
+                    "table_name": "orders",
+                    "path_name": "orders",
+                    "write_refused_forms": [],
+                },
+                "bigOrders": {
+                    **path,
+                    "table_name": "big_orders",
+                    "path_name": "big_orders",
+                    "write_refused_forms": [],
+                },
             }
         },
     )
@@ -318,7 +328,9 @@ def test_the_rest_spec_offers_a_tables_parameters_as_params():
     state = RoleState(
         schemas={_ROLE: schema},
         contexts={_ROLE: ctx},
-        table_path_maps={_ROLE: {"orders": {"domain_id": "sales", "table_name": "orders"}}},
+        table_path_maps={
+            _ROLE: {"orders": {"domain_id": "sales", "table_name": "orders", "path_name": "orders"}}
+        },
     )
     spec = generate_rest_openapi_spec(state, _ROLE)
     (operation,) = [op["get"] for path, op in spec["paths"].items() if path.endswith("/orders")]

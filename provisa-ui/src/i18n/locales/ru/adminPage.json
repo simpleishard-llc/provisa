@@ -150,7 +150,7 @@
         "minted_pgwire": "PostgreSQL wire для выпущенных токенов",
         "minted_flight": "Arrow Flight для выпущенных токенов"
       },
-      "addRow": "Добавить строку",
+      "addRow": "Строка",
       "removeRow": "Удалить строку"
     },
     "transportHelp": {

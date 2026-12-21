@@ -45,6 +45,7 @@ from provisa.core.schema_org import (
 )
 
 if TYPE_CHECKING:
+    from provisa.compiler.view_definition import DefinitionJudge
     from provisa.core.database import Connection
 
 from provisa.core.repositories import domain as domain_repo
@@ -349,10 +350,13 @@ async def _listed_relationships(
     ]
 
 
-def _trim_table(scope: CatalogScope, table: RegisteredTableType) -> RegisteredTableType:
+def _trim_table(
+    scope: CatalogScope, table: RegisteredTableType, judge: "DefinitionJudge"
+) -> RegisteredTableType:
     """``table`` as the caller is answered it (REQ-1958): the columns it administers or is
     served, and grant lists, mask settings and the view's SQL only with ``view_governance``
-    (REQ-1134)."""
+    (REQ-1134) -- and the view's SQL only where it names nothing the caller cannot read
+    (REQ-2426, ``judge``), else withheld with the reason."""
     columns = scope.answered_columns(
         {
             "id": table.id,
@@ -365,6 +369,9 @@ def _trim_table(scope: CatalogScope, table: RegisteredTableType) -> RegisteredTa
     )
     if columns is not None:
         table.columns = [c for c in table.columns if c.column_name in columns]
+    if scope.governance and not scope.whole and table.view_sql is not None:
+        shown = judge.shown(table.view_sql, lambda table_id: scope.served.get(table_id, set()))
+        table.view_sql, table.view_sql_withheld = shown.sql, shown.withheld
     if not scope.governance:
         table.view_sql = None
         table.write_grants = None  # REQ-2074: who may write is governance, as who may read is
@@ -1485,12 +1492,16 @@ class Query:  # REQ-021, REQ-042
                 ]
                 # What every listed table reads beside its row, read once for all of them.
                 listing = await table_listing(conn, listed)
+                from provisa.api.view_definitions import model_judge
+
+                judge = model_judge(_state)
                 answered = [
                     _trim_table(
                         scope,
                         await _fetch_table_with_columns(
                             conn, r, all_tables, user_can_deploy, listing
                         ),
+                        judge,
                     )
                     for r in listed
                 ]

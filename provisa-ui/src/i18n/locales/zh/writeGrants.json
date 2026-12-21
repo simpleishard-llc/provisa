@@ -27,7 +27,7 @@
     "presetLiteral": "{{column}} 设为 {{value}}",
     "addPreset": "设置列",
     "removePreset": "移除此列",
-    "addGrant": "添加写入",
+    "addGrant": "写入",
     "removeGrant": "移除此写入",
     "save": "保存写入",
     "saved": "写入已保存。",

@@ -196,23 +196,28 @@ def test_an_open_refused_otherwise_fails_at_once(tmp_path):
 
 
 def test_main_exits_1_listing_every_failure(monkeypatch, capsys):
-    monkeypatch.setattr(demo_walk, "published_demos", lambda: ["alpha", "beta"])
+    monkeypatch.setattr(demo_walk, "published_demos", lambda named: ["alpha", "beta"])
     seen = {}
 
-    def verify(client, demos, **kwargs):
+    def verify(client, demos, named, **kwargs):
         seen["demos"] = demos
+        seen["named"] = named
         seen["base"] = str(client.base_url)
         return ["beta: count (sql): answered 400: no orders"]
 
     monkeypatch.setattr(demo_walk, "verify", verify)
     assert demo_walk.main(["verify", "--site", "https://site.example/"]) == 1
-    assert seen == {"demos": ["alpha", "beta"], "base": "https://site.example"}
+    assert seen == {
+        "demos": ["alpha", "beta"],
+        "named": demo_walk.NAMED,
+        "base": "https://site.example",
+    }
     assert "beta: count (sql): answered 400: no orders" in capsys.readouterr().err
 
 
 def test_main_exits_0_when_every_demo_answers(monkeypatch):
-    monkeypatch.setattr(demo_walk, "published_demos", lambda: ["alpha"])
-    monkeypatch.setattr(demo_walk, "verify", lambda client, demos, **kwargs: [])
+    monkeypatch.setattr(demo_walk, "published_demos", lambda named: ["alpha"])
+    monkeypatch.setattr(demo_walk, "verify", lambda client, demos, named, **kwargs: [])
     assert demo_walk.main(["verify", "--site", "https://site.example"]) == 0
 
 
@@ -221,6 +226,7 @@ def test_the_deploy_verifies_every_published_demo_through_the_shared_walk():
     body = script[script.index("verify_sandbox_demos() {") :]
     body = body[: body.index("\n}\n")]
     assert '.venv/bin/python -m scripts.demo_walk verify --site "$SITE"' in body
+    assert '${named:+--named "$named"}' in body
     deploy_vm = script[script.index("deploy_sandbox_vm() {") :]
     deploy_vm = deploy_vm[: deploy_vm.index("\n}\n")]
     assert deploy_vm.rstrip().endswith("verify_sandbox_demos")
@@ -231,3 +237,41 @@ def test_the_published_demos_are_the_site_s():
     """scripts/gen-site-demos.mjs gives a card to each demo.yaml with published: true."""
     names = demo_walk.published_demos()
     assert "starthere" in names and "retail" in names and "banking" not in names
+
+
+def test_named_walks_that_trees_demos_and_tours_not_the_checkouts(tmp_path, monkeypatch):
+    """A release runs its tag's demos (519 release check, 2026-12-20): walked from the checkout,
+    realcustomers, published on main after the tag, was asked for and refused by the site."""
+    named = _named(tmp_path, "alpha")
+    (tmp_path / "hidden").mkdir()
+    (tmp_path / "hidden" / "demo.yaml").write_text("published: false\n")
+    seen = {}
+
+    def verify(client, demos, walked, **kwargs):
+        seen["demos"], seen["named"] = demos, walked
+        return []
+
+    monkeypatch.setattr(demo_walk, "verify", verify)
+    assert demo_walk.main(["verify", "--site", "https://site.example", "--named", str(named)]) == 0
+    assert seen == {"demos": ["alpha"], "named": named}
+
+
+def test_a_tree_with_no_published_demo_fails_the_walk(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(demo_walk, "verify", lambda *a, **k: [])
+    assert (
+        demo_walk.main(["verify", "--site", "https://site.example", "--named", str(tmp_path)]) == 1
+    )
+    assert "no published demo" in capsys.readouterr().err
+
+
+def test_a_release_walks_its_tags_demos():
+    """The release arm (RELEASE_TAG) walks demo/named as the tag holds it, fetched and archived
+    into the run's stage; a tag it cannot read stops the deploy rather than walking nothing."""
+    script = (_REPO / "scripts" / "deploy-cloud.sh").read_text()
+    body = script[script.index("verify_sandbox_demos() {") :]
+    body = body[: body.index("\n}\n")]
+    assert 'named="$(release_demos)" || exit 1' in body
+    demos = script[script.index("release_demos() {") :]
+    demos = demos[: demos.index("\n}\n")]
+    assert 'git -C "$REPO" archive "$RELEASE_TAG" demo/named' in demos
+    assert "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG" in demos

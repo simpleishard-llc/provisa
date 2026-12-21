@@ -353,7 +353,7 @@ async def jsonapi_group_by_columns(
         )
     ctx = surface.context
     meta = next(
-        (m for m in ctx.tables.values() if m.domain_id == domain_id and m.table_name == table_name),
+        (m for m in ctx.tables.values() if m.domain_id == domain_id and m.path_name == table_name),
         None,
     )
     if meta is None:

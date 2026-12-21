@@ -113,6 +113,7 @@ export function CommandColumnsRead({
   roles,
   tab,
   onTabChange,
+  column,
 }: {
   /** The command: its columns' tags, terms and classifications are read by its name. */
   name: string;
@@ -121,6 +122,8 @@ export function CommandColumnsRead({
   roles: Pick<Role, "id" | "parents">[];
   tab?: ColumnTab;
   onTabChange?: (tab: ColumnTab) => void;
+  /** The output column a link names: its row is marked and brought into view. */
+  column?: string;
 }) {
   const { t } = useTranslation();
   const shown = declared(columns).map(({ c }) => c.name);
@@ -137,6 +140,7 @@ export function CommandColumnsRead({
         tabValue={tab}
         onTabChange={onTabChange}
         testId="command-columns-table"
+        marked={column}
         empty={t("commandColumns.none")}
       />
       {shown.length > 0 && <CommandColumnGovernance name={name} columns={shown} />}

@@ -208,7 +208,7 @@ def test_built_in_hubs_are_served_in_the_entities_domain_numbered_apart_from_ter
     assert served.hub_table("text_person").table_name != served.hub_table("person").table_name
     assert all(t.term_id >= TERM_BASE for t in TYPES)
     ids = {(v.kind, v.key): 1000 + i for i, v in enumerate(views)}
-    rels = served.relationships(rows, [], registered=[], naming_rules=[], ids=ids)
+    rels = served.relationships(rows, [], registered=[], naming_rules=[], ids=ids, tables={})
     # Each values table relates to its hub; no source table is related (no groundings).
     assert sorted(r["id"] for r in rels) == sorted(
         served.values_relationship_id(t.entity) for t in TYPES
@@ -296,7 +296,12 @@ def test_every_built_values_table_is_served_under_its_own_sql_name(monkeypatch, 
     views = [v for r in rows for v in (served.hub_table(r["name"]), served.values_table(r["name"]))]
     tables = [view_row(v, 1000 + i, ["r"]) for i, v in enumerate(views)]
     rels = served.relationships(
-        rows, [], registered=[], naming_rules=[], ids=served.served_ids(tables)
+        rows,
+        [],
+        registered=[],
+        naming_rules=[],
+        ids=served.served_ids(tables),
+        tables={t["id"]: t for t in tables},
     )
     _build_served_model(monkeypatch, tables, rels)
     from provisa.api.app_loaders import whole_model_context

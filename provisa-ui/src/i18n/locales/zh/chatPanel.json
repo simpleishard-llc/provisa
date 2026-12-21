@@ -35,11 +35,31 @@
     "graphCaption": "节点：{{nodes}} · 关系：{{relationships}}",
     "downloadPng": "下载 PNG",
     "openOnGraphPage": "在图页面打开",
-    "choiceClosed": "（未选择就关闭了）",
     "attach": "附加一个文件供 Polly 读取：CSV、API 规范、代码归档或文档，最大 {{limit}} MB",
     "attachTooLarge": "{{name}} 超过 {{limit}} MB，即附加给 Polly 的文件的上限。",
     "attachTooMany": "一个对话最多可附加 {{max}} 个文件。请移除一个后再附加其他文件。",
     "removeAttachment": "移除 {{name}}",
-    "download": "下载"
+    "download": "下载",
+    "choiceClosed": "（未选择就关闭了）",
+    "emoji": "插入表情符号",
+    "emojiReplies": "回复",
+    "queued": "排队中",
+    "queuedSend": "立即发送",
+    "queuedEdit": "编辑排队的提示",
+    "queuedRemove": "移除排队的提示",
+    "replyEmoji": {
+      "yes": "是，同意",
+      "no": "否，不同意",
+      "done": "完成，已批准",
+      "cancel": "否，取消",
+      "unclear": "不清楚，请详细解释",
+      "question": "我有个问题",
+      "look": "看看这个",
+      "thanks": "谢谢",
+      "wellDone": "干得好",
+      "later": "现在不行，稍后",
+      "change": "修改它",
+      "delete": "删除它"
+    }
   }
 }

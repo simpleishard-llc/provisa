@@ -16,6 +16,8 @@ import type { Domain, ListedTable } from "../../types/admin";
 import type { TopTab } from "./types";
 import { columnSqlRef, tableSqlRef } from "../../naming";
 import { Tip } from "../Tip";
+import { SplitHandle } from "../list/SplitHandle";
+import { useResizableSize } from "../../hooks/useResizableSize";
 
 interface SchemaSidebarProps {
   domainGroups: Record<string, ListedTable[]>;
@@ -40,15 +42,31 @@ export function SchemaSidebar({
 }: SchemaSidebarProps) {
   const { t } = useTranslation();
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  // REQ-2277: the tree's width is dragged at its right edge and kept per browser, as the SQL
+  // page's schema tree is (SchemaBrowser).
+  const {
+    ref: paneRef,
+    size: paneWidth,
+    startResize,
+    onHandleKeyDown,
+  } = useResizableSize<HTMLDivElement>("provisa.sqlModeling.schemaWidth", {
+    initial: 210,
+    min: 160,
+    max: 640,
+    edge: "right",
+  });
 
   return (
     <div
+      className="schema-sidebar"
       style={{
         display: "flex",
         flexShrink: 0,
-        borderInlineEnd: "1px solid var(--border)",
+        // Open, the splitter is the divider.
+        borderInlineEnd: sidebarOpen ? undefined : "1px solid var(--border)",
         position: "relative",
       }}
+      data-testid="schema-sidebar"
     >
       {/* Drawer toggle tab */}
       <Tip
@@ -67,6 +85,9 @@ export function SchemaSidebar({
             insetInlineEnd: -13,
             top: "50%",
             transform: "translateY(-50%)",
+            // Over the editor beside the tree, and under the splitter (App.css .schema-sidebar): the
+            // splitter must win at the divider's middle, where the tab's inner edge meets it
+            // (REQ-2277).
             zIndex: 30,
             width: 13,
             height: 40,
@@ -83,14 +104,14 @@ export function SchemaSidebar({
       </Tip>
 
       <div
+        ref={paneRef}
         style={{
-          width: sidebarOpen ? 210 : 0,
+          width: sidebarOpen ? paneWidth : 0,
           overflow: "hidden",
-          transition: "width 0.18s ease",
           background: "var(--bg)",
         }}
       >
-        <div style={{ width: 210, overflow: "auto", height: "100%", padding: "0.5rem 0" }}>
+        <div style={{ width: paneWidth, overflow: "auto", height: "100%", padding: "0.5rem 0" }}>
           <Text
             component="div"
             style={{
@@ -349,6 +370,15 @@ export function SchemaSidebar({
           })}
         </div>
       </div>
+      {sidebarOpen && (
+        <SplitHandle
+          orientation="vertical"
+          label={t("explore.resizeSide")}
+          onPointerDown={startResize}
+          onKeyDown={onHandleKeyDown}
+          testId="schema-sidebar-handle"
+        />
+      )}
     </div>
   );
 }

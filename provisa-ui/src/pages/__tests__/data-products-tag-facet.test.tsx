@@ -229,6 +229,35 @@ describe("the Data Products list's tag facet", () => {
   });
 });
 
+// REQ-2277 (amended 2026-12-20): the status strip counts each lifecycle status and narrows to one.
+describe("the Data Products list's status strip", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    metaRead.unreadable = false;
+  });
+
+  it("counts every product and each status", async () => {
+    render(<DataProductsPage />, { initialEntries: ["/data-products"] });
+    await waitFor(() => expect(listed()).toHaveLength(3));
+    const strip = screen.getByTestId("data-products-counts");
+    expect(within(strip).getByTestId("data-products-counts-total")).toHaveTextContent("All3");
+    expect(within(strip).getByTestId("data-products-counts-live")).toHaveTextContent("Live2");
+    expect(within(strip).getByTestId("data-products-counts-draft")).toHaveTextContent("Draft1");
+    expect(within(strip).getByTestId("data-products-counts-retired")).toHaveTextContent(
+      "Retired0",
+    );
+  });
+
+  it("lists only the products of a status chip, named in the URL", async () => {
+    render(<DataProductsPage />, { initialEntries: ["/data-products?status=draft"] });
+    await waitFor(() => expect(listed()).toEqual(["workforce_ops"]));
+    const strip = screen.getByTestId("data-products-counts");
+    expect(within(strip).getByRole("checkbox", { name: /Draft/ })).toBeChecked();
+    await userEvent.click(within(strip).getByRole("checkbox", { name: /All/ }));
+    await waitFor(() => expect(listed()).toHaveLength(3));
+  });
+});
+
 describe("the Data Products list's empty text", () => {
   beforeEach(() => {
     localStorage.clear();

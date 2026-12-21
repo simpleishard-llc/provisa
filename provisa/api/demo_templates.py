@@ -317,12 +317,17 @@ def demo_entities(config: Any) -> list[str]:
 async def build_entities(config: Any, org_id: str) -> list[str]:
     """Build every entity the demo's ``config`` declares, and their edges, in template ``org_id``
     (REQ-2006, REQ-2281): its hubs, links and edges stand in the template's store, which each
-    sandbox is given (demo_sandbox.carry_landed_data). Nothing else builds them before the
-    entities' first interval has passed, and a sandbox opened meanwhile refused every read of one
-    as no registered table. Returns the entities not built, each with why; empty when every one is
-    or the demo declares none."""
-    from provisa.api._entity_tables import refresh_all, scan_book
+    sandbox is given (demo_sandbox.carry_landed_data). Nothing else builds them: a template's
+    entity views are left out of its event loop (app_wiring._views_built_here), and a sandbox
+    opened before they stood refused every read of one as no registered table. Its declared
+    entities' views and every edge view are refreshed through the materialized view machinery,
+    then each other entity view that does not stand yet (a built-in text entity's) is built once.
+    Returns the entities not built, each with why; empty when every one is or the demo declares
+    none."""
+    from provisa.api._entity_tables import ENTITY_LOCKS, bound, held, scan_book
+    from provisa.api.app import state
     from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.entities import views
     from provisa.entities.model import EntityRefused
     from provisa.entities.runner import EntityRefreshFailed
 
@@ -331,8 +336,14 @@ async def build_entities(config: Any, org_id: str) -> list[str]:
         return []
     token = set_current_org(org_id)
     try:
-        await refresh_all()
-        statuses = {name: scan_book().status(name) for name in names}
+        await views.refresh(state, set(names), edges=True)
+        await views.first_builds(state)
+        statuses = {}
+        for name in names:
+            # A build of it begun after this refresh's (the template's after-answer pass, a
+            # watcher's rebuild) holds its lock while its status says running: read once it ends.
+            async with held(ENTITY_LOCKS, (*bound(), name)):
+                statuses[name] = scan_book().status(name)
     except (EntityRefreshFailed, EntityRefused) as exc:
         return [str(exc)]
     finally:

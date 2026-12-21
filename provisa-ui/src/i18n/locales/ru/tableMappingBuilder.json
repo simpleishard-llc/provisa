@@ -28,7 +28,7 @@
     "removeLabel": "Удалить метку {{label}}",
     "addLabel": "Добавить метку",
     "columns": "Столбцы",
-    "addColumn": "Добавить",
+    "addColumn": "Столбец",
     "columnName": "Имя",
     "columnType": "Тип",
     "columnNamePlaceholder": "column_name",

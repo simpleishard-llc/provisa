@@ -299,6 +299,20 @@ relationships:
 - {id: shipping-address-account, relation_kind: hierarchical, relation_kind_confirmed: true, alias: SHIPS_TO, cardinality: many-to-one, source_table_id: shipping_addresses, source_column: account_id, target_table_id: accounts, target_column: account_id}
 - {id: gleif-parent, relation_kind: hierarchical, relation_kind_confirmed: true, alias: CONSOLIDATED_BY, cardinality: many-to-one, source_table_id: gleif_parents, source_column: parent_lei, target_table_id: gleif_entities, target_column: lei}
 - {id: document-ticket, relation_kind: hierarchical, relation_kind_confirmed: true, alias: FILED_WITH, cardinality: many-to-one, source_table_id: documents, source_column: ticket_id, target_table_id: tickets, target_column: ticket_id}
+# REQ-1858: the demo's context. The measures the metrics name, and the customer records policy
+# (documents/customer-records-policy.md) the terms cite.
+metrics:
+- name: invoiced_amount
+  expression: SUM(invoice_lines.amount)
+  datatype: decimal
+  description: What the invoice lines came to in USD
+  term: invoiced amount
+  visible_to: [data_steward, realcustomers_analyst]
+- name: ticket_count
+  expression: COUNT(tickets.ticket_id)
+  datatype: bigint
+  description: How many support tickets were raised
+  visible_to: [data_steward, realcustomers_analyst]
 # The terms the tables mean. Customer and Document are entities, each its term's entity block
 # (REQ-2281): each grounding a column the tables ground the term with, and its confirmed role. A row
 # is located by its table's key, and an integer key column (crm.customers.customer_id,
@@ -368,6 +382,11 @@ glossary_terms:
 - name: invoice
   approve: true
   definition: A bill sent to a customer's account for what it bought in a period.
+  domains: [billing]
+- name: invoiced amount
+  approve: true
+  definition: What a customer's invoices came to in USD.
+  calculation_method: The sum of the amounts on the invoice lines.
   domains: [billing]
 - name: product
   approve: true

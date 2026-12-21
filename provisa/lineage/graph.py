@@ -62,6 +62,9 @@ class Node:  # REQ-1160
     source_table: str | None = None
     # REQ-2229: what a reported job or a dataset outside the model is called.
     label: str | None = None
+    # REQ-1161: a step of its statement's own (a CTE's or derived table's column, a set
+    # operation's branch), which means nothing outside it (qualify_outputs keys it by its view).
+    step: bool = False
 
 
 #: REQ-2229: an edge's origin when the model's own definitions produced it.
@@ -275,6 +278,7 @@ def build_column_graph(
         # As written: a function's name kept, so the call still names its registered command.
         sql = tree.sql(dialect=dialect, normalize_functions=False)
     graph = LineageGraph()
+    roots: list[tuple[str, object]] = []
     for out in _output_columns(tree):
         try:
             root = lineage(out, sql, schema={}, dialect=dialect)
@@ -282,10 +286,80 @@ def build_column_graph(
             graph.add_node(Node(id=out, column=out, relation=None, kind="derived"))
             graph.outputs.append(out)
             continue
-        graph.outputs.append(_unquote(root.name))
-        _walk(root, graph, command_names)
+        # The output is named by its column, never by its root: a top-level UNION's root is
+        # named "UNION" for every column (REQ-1161).
+        graph.outputs.append(out)
+        roots.append((out, root))
+    ids = _StepIds(roots, command_names, reserved=set(graph.outputs))
+    for out, root in roots:
+        _walk(root, graph, ids, Node(id=out, column=out, relation=None, kind="derived"))
     _splice_commands(tree, graph, commands)
     return graph
+
+
+class _StepIds:
+    """The node id of each step sqlglot's lineage returns for one statement (REQ-1161).
+
+    A base-table column and a command output keep their global ids (:func:`_node_for`); an output
+    is its column; an unresolved reference (sqlglot's placeholder) keeps its name. Every step a
+    query of the statement produces -- a CTE's or a derived table's column, a set operation's
+    branch, a scalar subquery's column -- is the statement's own, named by sqlglot's name for it
+    (``cte.col``; a set operation's branch by its column's POSITION, ``0``, ``1``, ...). That name
+    alone is no identity: every branch at one position has it, and a nested union's branch has its
+    own parent's. A step is the same step when its name and its SQL both are -- one CTE column
+    reached from two outputs -- so a name another step holds first is suffixed ``#2``, ``#3``, ..."""
+
+    def __init__(self, roots, command_names: frozenset[str], reserved: set[str]) -> None:
+        self.command_names = command_names
+        self._by_key: dict[tuple[str, str], Node] = {}
+        self._fixed: dict[int, Node] = {}
+        self._taken = set(reserved)
+        steps: list = []
+        seen: set[int] = set()
+        stack = [child for _, root in roots for child in root.downstream]
+        while stack:
+            step = stack.pop()
+            if id(step) in seen:
+                continue
+            seen.add(id(step))
+            node = _node_for(step, command_names)
+            if isinstance(step.source, exp.Query):
+                steps.append(step)
+            else:  # a global id, taken before any step names itself
+                self._fixed[id(step)] = node
+                self._taken.add(node.id)
+            stack.extend(step.downstream)
+        for step in steps:
+            self._by_key.setdefault(self._key(step), self._local(step))
+
+    @staticmethod
+    def _key(step) -> tuple[str, str]:
+        return _unquote(step.name), step.source.sql()
+
+    def _local(self, step) -> Node:
+        name = _unquote(step.name)
+        if name.isdigit():  # a set operation's branch: named by its column, read by no relation
+            column = _unquote(step.expression.alias_or_name) or name
+            relation = None
+        else:
+            column = name.rsplit(".", 1)[-1]
+            relation = name.rsplit(".", 1)[0] if "." in name else None
+        base = name if relation is not None else column
+        step_id, n = base, 1
+        while step_id in self._taken:
+            n += 1
+            step_id = f"{base}#{n}"
+        self._taken.add(step_id)
+        return Node(id=step_id, column=column, relation=relation, kind="derived", step=True)
+
+    def node(self, step) -> Node:
+        fixed = self._fixed.get(id(step))
+        if fixed is not None:
+            return fixed
+        found = self._by_key[self._key(step)]
+        return Node(
+            id=found.id, column=found.column, relation=found.relation, kind=found.kind, step=True
+        )
 
 
 def _expand_column_transforms(tree: exp.Expression, commands: dict[str, dict]) -> bool:
@@ -365,25 +439,41 @@ def _input_relation(command: dict, arg_values: list) -> tuple[str | None, list[s
     return None, []
 
 
+#: REQ-1161: between a view's relation and one of its own steps' name (``<view>::x.col``).
+STEP_SCOPE = "::"
+
+
 def qualify_outputs(graph: LineageGraph, relation: str) -> None:
-    """Re-key a graph's bare output columns to ``relation.column`` (REQ-1161).
+    """Re-key a graph's bare output columns to ``relation.column``, and its own steps to the view
+    (REQ-1161).
 
     A single-statement graph's final outputs are bare column names; to stitch into the federation graph
     a VIEW's outputs must be addressable as ``<view_relation>.<column>`` — the same id a downstream
-    view uses when it references this view as a source. Rewrites the output nodes, their edges, and the
-    outputs list in place."""
+    view uses when it references this view as a source. A step of the statement's own -- a CTE's or
+    a derived table's column, a set operation's branch -- means nothing outside it, so it is keyed
+    ``<view_relation>::<step>`` (its relation likewise): two views' derived tables both aliased
+    ``x`` are two relations, never one node the merge would join the views through. Base-table
+    and command nodes keep their ids. Rewrites the nodes, their edges, and the outputs list in
+    place."""
     rename: dict[str, str] = {}
     for out in graph.outputs:
         node = graph.nodes.get(out)
         if node is None:
             continue
         rename[out] = f"{relation}.{node.column}"
+    outputs = set(graph.outputs)
+    steps = {nid: node for nid, node in graph.nodes.items() if node.step and nid not in outputs}
+    for nid, node in steps.items():
+        rename[nid] = f"{relation}{STEP_SCOPE}{nid}"
+        if node.relation is not None:
+            node.relation = f"{relation}{STEP_SCOPE}{node.relation}"
     if not rename:
         return
     for old, new in rename.items():
         node = graph.nodes.pop(old)
         node.id = new
-        node.relation = relation
+        if old in outputs:
+            node.relation = relation
         graph.nodes[new] = node
     graph.edges = [
         Edge(rename.get(e.source, e.source), rename.get(e.target, e.target), e.transform, e.ops)
@@ -402,6 +492,10 @@ def requalify_relations(graph: LineageGraph, bare_to_full: dict[str, str]) -> No
     of leaving a duplicate, disconnected bare-name node. Mutates ``graph`` in place."""
     rename: dict[str, str] = {}
     for node in list(graph.nodes.values()):
+        # Only a relation the statement reads is one; a CTE or a derived table aliased ``x`` is
+        # the statement's own, whatever registered table shares its name.
+        if node.kind != "source":
+            continue
         full = bare_to_full.get(node.relation) if node.relation is not None else None
         if full and node.relation != full:
             new_id = f"{full}.{node.column}"
@@ -417,12 +511,11 @@ def requalify_relations(graph: LineageGraph, bare_to_full: dict[str, str]) -> No
     graph.outputs = [rename.get(o, o) for o in graph.outputs]
 
 
-def _walk(sqlglot_node, graph: LineageGraph, command_names: frozenset[str]) -> None:
-    node = _node_for(sqlglot_node, command_names)
+def _walk(sqlglot_node, graph: LineageGraph, ids: _StepIds, node: Node) -> None:
     graph.add_node(node)
     for child in sqlglot_node.downstream:
-        child_node = _node_for(child, command_names)
+        child_node = ids.node(child)
         graph.add_node(child_node)
-        transform, ops = name_transform(sqlglot_node.expression, command_names)
+        transform, ops = name_transform(sqlglot_node.expression, ids.command_names)
         graph.add_edge(Edge(source=child_node.id, target=node.id, transform=transform, ops=ops))
-        _walk(child, graph, command_names)
+        _walk(child, graph, ids, child_node)
