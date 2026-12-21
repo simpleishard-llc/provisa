@@ -408,7 +408,7 @@ async def test_metabase_select_1_reaches_the_engine_named_question_column():
         replica_routes=ReplicaRoutes(),
         tables=[],
     )
-    exec_tree, _decision, _optimized, sources, _labels = await _optimize_and_route(
+    exec_tree, _decision, _optimized, sources, _labels, _ = await _optimize_and_route(
         sqlglot.parse_one("SELECT 1", read="postgres"),
         "SELECT 1",
         gov_ctx,

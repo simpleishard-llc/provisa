@@ -189,7 +189,7 @@ def test_a_cached_answer_names_the_replicas_its_entry_was_built_from(server, rec
     held = redis.Redis.from_url(store.url())
     built = {"source": "s", "schema": "a", "table": "t", "built_at": "2026-01-02T03:04:05+00:00"}
     view = {"view": "views.v", "built_at": "2026-01-03T03:04:05+00:00"}
-    live = {"region": "eu", "replicas": [], "views": []}
+    live = {"region": "eu", "sources": ["sales-pg"], "replicas": [], "views": [], "in_memory": []}
     reads = [{**live, "views": [view]}, {**live, "replicas": [built]}] + [live] * (fields - 2)
     for key in held.scan_iter("*:meta"):
         meta = json.loads(held.get(key))

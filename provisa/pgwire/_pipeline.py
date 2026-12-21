@@ -272,6 +272,10 @@ class _Plan:
     # REQ-1920: every stored view the rows were read from, this region's or another's, by its name,
     # with the completion time (UTC) of the build read. Set with ``replicas_read``.
     views_read: dict[str, datetime] = field(default_factory=dict)
+    # REQ-1920 (amended 2026-12-14): every table and view the statement was answered from the rows
+    # this process holds of it in memory (the hot tier, put in as constants), by its registered
+    # (source, schema, table), with when those rows were read (UTC). Set as it is optimized.
+    held_read: dict[tuple[str, str, str], datetime] = field(default_factory=dict)
     # REQ-1922: the region whose data answered, when the statement read only what one other
     # region keeps, in place there (``query_residency.Residency.answered_in``); the audit record
     # names it. None: this node's region answered.
@@ -672,6 +676,12 @@ async def _optimize_and_route(
 
         exec_tree = _view.tree
         answered_reads_stand(exec_tree, ctx)
+    # REQ-1920: the rows held in memory before this statement asks for any: one of these put in
+    # answers it from memory; rows the stage fetches now and holds are a live read.
+    _hot_manager = getattr(state, "hot_manager", None)
+    _held_before = (
+        {} if _hot_manager is None else _hot_manager.entries_for((*table_ids, *views_read))
+    )
     # ``extra_selections``: the fields a GraphQL query reads of a graphql_remote table beyond its
     # columns (``CompiledQuery.gql_remote_extra_selections``), fetched with it.
     _rewrites, _values_ctes, _dropped = await _materialize_api_to_engine_cache(
@@ -686,15 +696,17 @@ async def _optimize_and_route(
         role_id=gov_ctx.role_id,
     )
     # The registered tables the names in those are keys of, read before the names are replaced.
-    _ids_of = (
+    _rows_of = (
         {
-            r.key: r.row["id"]
+            r.key: r.row
             for r in statement_reads(state, exec_tree, (*table_ids, *views_read))
             if r.row is not None
         }
         if _values_ctes or _dropped
         else {}
     )
+    _ids_of = {key: row["id"] for key, row in _rows_of.items()}
+    held = _held_read(_values_ctes, _rows_of, _held_before)
     _actually_dropped: set[str] = set()
     if _dropped:
         from provisa.compiler.nf_extractor import drop_union_branches_for_table, reads_table
@@ -803,7 +815,22 @@ async def _optimize_and_route(
         # REQ-2167: a statement reading no table is the engine's, which names SELECT 1 "1";
         # PostgreSQL names it ?column?.
         name_as_postgres(exec_tree)
-    return exec_tree, decision, optimized, sources, tuple(opt_labels)
+    return exec_tree, decision, optimized, sources, tuple(opt_labels), held
+
+
+def _held_read(
+    values_ctes: dict[str, Any], rows_of: dict[str, dict], held_before: dict[int, Any]
+) -> dict[tuple[str, str, str], datetime]:
+    """Each registered table or view ``values_ctes`` put in from the rows held in memory before
+    the statement was optimized (``held_before``, by id), by its (source, schema, table), with when
+    those rows were read (REQ-1920)."""
+    held: dict[tuple[str, str, str], datetime] = {}
+    for name, rows in values_ctes.items():
+        row = rows_of.get(name)
+        if row is None or held_before.get(row["id"]) is not rows:
+            continue
+        held[(row["source_id"], row["schema_name"], row["table_name"])] = rows.read_at
+    return held
 
 
 def _refuse_unbound(state: Any, sources: Any) -> None:
@@ -1358,7 +1385,7 @@ async def _route_by_model(exec_tree: Any, governed_sql: str, gov_ctx, ctx, state
     if routed:
         return routed[-1]
     _refuse_unbound(state, kept[1])
-    return exec_tree, kept[0], False, set(kept[1]), ()
+    return exec_tree, kept[0], False, set(kept[1]), (), {}
 
 
 async def _optimize_and_route_cached(
@@ -1432,7 +1459,7 @@ async def _optimize_and_route_cached(
         )
         if _kept_decision is not None:
             _refuse_unbound(state, _kept_decision[1])
-            return exec_tree, _kept_decision[0], False, set(_kept_decision[1]), ()
+            return exec_tree, _kept_decision[0], False, set(_kept_decision[1]), (), {}
 
     # A request's route hint is the request's own: its decision is not the shape's to keep. A
     # statement a view answers depends on the view being fresh now: never the shape's to keep.
@@ -1513,7 +1540,7 @@ async def _optimize_and_route_cached(
         )
         if _slot is not None:
             _slot.keep((decision, frozenset(_cached.sources)))
-        return exec_tree, decision, False, set(_cached.sources), ()
+        return exec_tree, decision, False, set(_cached.sources), (), {}
 
     result = await _optimize_and_route(
         _routed_tree(),
@@ -1531,7 +1558,7 @@ async def _optimize_and_route_cached(
         read_args=read_args,
         building=building,
     )
-    _exec_tree_out, decision, optimized, sources, opt_labels = result
+    _exec_tree_out, decision, optimized, sources, opt_labels, _ = result
     # Guaranteed by would_materialize_optimize(exec_tree, state) being False (see module
     # docstring): no rewrite/inline/drop branch had anything to act on, so the statement passed
     # through unchanged
@@ -1604,13 +1631,15 @@ async def _hot_routed(slot: DecisionSlot, state: Any, route: Callable[[], Awaita
     request is given its own copy, which the stages after routing may change."""
     kept = slot.cached()
     if kept is None:
-        tree, decision, optimized, sources, labels = await route()
+        tree, decision, optimized, sources, labels, held = await route()
         if labels and all(label.startswith(_HOT_INLINE) for label in labels):
-            slot.keep((tree.copy(), decision, optimized, frozenset(sources), labels))
-        return tree, decision, optimized, sources, labels
-    tree, decision, optimized, sources, labels = kept
+            # The rows held hot and when they were read are kept with it: the slot is left behind
+            # when they are held again (_hot_route_slot).
+            slot.keep((tree.copy(), decision, optimized, frozenset(sources), labels, held))
+        return tree, decision, optimized, sources, labels, held
+    tree, decision, optimized, sources, labels, held = kept
     _refuse_unbound(state, sources)
-    return tree.copy(), decision, optimized, set(sources), labels
+    return tree.copy(), decision, optimized, set(sources), labels, dict(held)
 
 
 def _hot_generation(state: Any) -> int | None:
@@ -3790,6 +3819,7 @@ async def _step_rows(plan: "_Plan", read: "_Plan", state: Any) -> QueryResult:
     result = (await _execute_plan_bound(read, state)).materialize()
     plan.replicas_read = {**plan.replicas_read, **read.replicas_read}
     plan.views_read = {**plan.views_read, **read.views_read}
+    plan.held_read = {**plan.held_read, **read.held_read}
     return result
 
 
@@ -4699,6 +4729,7 @@ async def route_governed(
         _optimized,
         _sources,
         _opts,
+        _held_rows,
     ) = await _route_by_model(
         _physical,
         governed_semantic,
@@ -5038,6 +5069,7 @@ async def route_governed(
             sources=frozenset(_sources),
             route_reason=decision.reason,
             optimizations=_opts,
+            held_read=_held_rows,
             pk_bounds=_row_level_bounds(Route.ENGINE, _row_level),  # REQ-1865, REQ-1915
             response_cacheable=_raw_cacheable,  # REQ-1897
             cache_sql=governed_semantic,
@@ -5194,6 +5226,7 @@ async def route_governed(
             sources=frozenset(_sources),
             route_reason=decision.reason,
             optimizations=_opts,
+            held_read=_held_rows,
             pk_bounds=_row_level_bounds(decision.route, _row_level),  # REQ-1865, REQ-1915
             response_cacheable=_raw_cacheable,  # REQ-1897
             cache_sql=governed_semantic,
@@ -5666,13 +5699,18 @@ def _audit_outcome(
             "served from: its audit row could not say how old the rows were"
         )
     from provisa.audit.context import StatementRead, note_statement_read
-    from provisa.audit.provenance import data_age
+    from provisa.audit.provenance import cached_sources, data_age
 
     # Provenance (provisa/audit/provenance.py): why the plan took its route, what it read, and
-    # how old the rows it was answered with are — decided by now, recorded here.
+    # how old the rows it was answered with are — decided by now, recorded here. A cached answer
+    # was read from the sources its entry names (REQ-1920, amended 2026-12-14).
     _read = StatementRead(
         route_reason=plan.route_reason,
-        sources=frozenset(plan.sources or ()),
+        sources=(
+            cached_sources([cache_entry.reads[cache_statement]])
+            if cache_hit
+            else frozenset(plan.sources or ())
+        ),
         data_age=(
             data_age(plan, cache_entry if cache_hit else None, cache_statement)
             if status_code == 200  # noqa: PLR2004 - HTTP OK
@@ -9017,6 +9055,7 @@ async def _route_compiled(
         _optimized,
         sources,
         _opts,
+        _held_rows,
     ) = await _route_by_model(
         _exec_tree,
         governed_sql,
@@ -9250,6 +9289,7 @@ async def _route_compiled(
             sources=frozenset(sources),
             route_reason=decision.reason,
             optimizations=_opts,
+            held_read=_held_rows,
             pk_bounds=_row_level_bounds(Route.ENGINE, row_level),  # REQ-1865, REQ-1915
             # REQ-1897: the compiled surfaces (GraphQL-via-plan, Cypher, REST, JSON:API, gRPC)
             # hand this function a read the compiler built from a query AST; writes take the
@@ -9387,6 +9427,7 @@ async def _route_compiled(
             sources=frozenset(sources),
             route_reason=decision.reason,
             optimizations=_opts,
+            held_read=_held_rows,
             pk_bounds=_row_level_bounds(decision.route, row_level),  # REQ-1865, REQ-1915
             # REQ-1897: the compiled surfaces (GraphQL-via-plan, Cypher, REST, JSON:API, gRPC)
             # hand this function a read the compiler built from a query AST; writes take the

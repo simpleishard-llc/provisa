@@ -120,8 +120,9 @@ class TestRedisCacheStoreGetCommands:
     @pytest.mark.asyncio
     async def test_a_hit_is_one_command_and_returns_the_entry(self):
         store = self._store()
+        view = {"view": "v", "built_at": "2026-01-01"}
         reads = [
-            {"region": "eu", "replicas": [], "views": [{"view": "v", "built_at": "2026-01-01"}]}
+            {"region": "eu", "sources": ["pg"], "replicas": [], "views": [view], "in_memory": []}
         ]
         await store.set("hitkey", b"rows", ttl=60, reads=reads)
         sent = self._record(store)
@@ -135,6 +136,16 @@ class TestRedisCacheStoreGetCommands:
             ("MGET", "provisa:cache:acme:hitkey", "provisa:cache:acme:hitkey:meta"),
             ("MGET", "provisa:cache:hitkey", "provisa:cache:hitkey:meta"),
         ]
+
+    @pytest.mark.asyncio
+    async def test_an_entry_whose_reads_do_not_say_their_sources_is_a_miss(self):
+        """REQ-1920: an entry written before its reads named their sources and the rows held in
+        memory they were read from could not give a record of a hit what it says."""
+        store = self._store()
+        await store.set(
+            "old", b"rows", ttl=60, reads=[{"region": "eu", "replicas": [], "views": []}]
+        )
+        assert await store.get("old", tenant_id=None) is None
 
     @pytest.mark.asyncio
     async def test_a_miss_is_one_command_and_returns_none(self):

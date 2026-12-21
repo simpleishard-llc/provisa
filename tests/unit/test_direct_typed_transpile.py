@@ -41,7 +41,7 @@ _SQL = 'SELECT "o"."qty" / "o"."s", CAST("o"."id" AS BIGINT) FROM "sales"."order
 def _direct(dialect: str):
     async def _route(exec_sql, governed_sql, gov_ctx, ctx, state, **kwargs):
         decision = RouteDecision(route=Route.DIRECT, source_id="pg", dialect=dialect, reason="t")
-        return exec_sql, decision, False, {"pg"}, ()
+        return exec_sql, decision, False, {"pg"}, (), {}
 
     return _route
 

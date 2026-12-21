@@ -274,7 +274,7 @@ def pipeline(monkeypatch):
 
     async def route(exec_sql, governed_sql, gov_ctx, ctx, state, **kwargs):
         decision = RouteDecision(route=Route.DIRECT, source_id="pg", dialect="postgres", reason="t")
-        return exec_sql, decision, False, {"pg"}, ()
+        return exec_sql, decision, False, {"pg"}, (), {}
 
     monkeypatch.setattr(stage2, "govern", govern)
     monkeypatch.setattr(stage2, "build_governance_context", build)

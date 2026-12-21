@@ -17,7 +17,7 @@ import itertools
 import json
 import logging
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING
@@ -76,6 +76,10 @@ class HotTableEntry:  # REQ-230, REQ-232
     #: value is not read as text. Empty for the rows the manager loads itself (``_store_rows``), which declare none.
     column_types: Mapping[str, str] = field(default_factory=dict)
     is_api: bool = False
+    #: When these rows were read from their table (UTC): stamped as the entry is made hot
+    #: (:meth:`_Place.put`), right after its rows were read. A read answered from them names the
+    #: table with it (REQ-1920, amended 2026-12-14).
+    read_at: datetime = field(init=False)
 
 
 @dataclass
@@ -119,6 +123,8 @@ class _Place:
     too_large: set[int] = field(default_factory=set)
 
     def put(self, entry: HotTableEntry) -> None:
+        # REQ-1920: every entry is made hot here, as soon as its rows were read.
+        entry.read_at = datetime.now(UTC)
         self.tables[entry.table_id] = entry
         self._moved()
 
