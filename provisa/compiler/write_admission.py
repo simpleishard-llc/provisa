@@ -64,19 +64,13 @@ import sqlglot.expressions as exp
 from provisa.compiler.cte_utils import (
     folded_identifier,
     registered_spelling,
-    relation_named,
-    relations_of,
 )
 from provisa.compiler.definitions import NotAvailableHere
 
 from provisa.compiler.rls import (
-    RELATION_SAID,
-    SAID,
     Rule,
-    _said,
     _qualified_predicate,
     all_of,
-    relation_said,
     any_of,
     cast_session_terms,
     every_row,
@@ -663,42 +657,10 @@ def _supplied(value: exp.Expression, params: list | None) -> exp.Expression | No
     return None
 
 
-#: REQ-039: the name a rule's references to its target are qualified by while it is bound, and
-#: what each relation of the rule's own is read by (numbered). Both begin with the reserved
-#: prefix, which no statement's text and no rule's may carry (REQ-266), so the client can neither
-#: choose nor shadow them.
+#: REQ-039: the name a rule's references to its target are qualified by while it is bound. It
+#: begins with the reserved prefix, which no statement's text and no rule's may carry (REQ-266),
+#: so the client can neither choose nor shadow it.
 TARGET = "_provisa_target"
-RULE_RELATION = "_provisa_rule"
-
-
-def _own_relations_reserved(rule: Rule) -> Rule:  # REQ-039
-    """A copy of ``rule`` with every relation of its own -- each FROM and JOIN item of a query
-    in it -- read under a reserved name of its own, and each column that names one requalified to
-    it. Nothing the rule reads then answers to a name a client's statement may give the target, so
-    the rule's references to its row bind to the row under whatever alias the client chose."""
-    rule = rule.copy()
-    columns = [(column, relation_named(column)) for column in rule.find_all(exp.Column)]
-    reserved: dict[int, str] = {}
-    for query in rule.find_all(exp.Select):
-        for item in relations_of(query):
-            if id(item) in reserved:
-                continue
-            name = f"{RULE_RELATION}_{len(reserved)}"
-            reserved[id(item)] = name
-            # A refusal quotes the relation as its author named it (REQ-266).
-            item.meta[RELATION_SAID] = relation_said(item)
-            alias = item.args.get("alias")
-            if isinstance(alias, exp.TableAlias):
-                alias.set("this", exp.to_identifier(name, quoted=True))
-            else:
-                item.set("alias", exp.TableAlias(this=exp.to_identifier(name, quoted=True)))
-    for column, relation in columns:
-        if relation is not None and id(relation) in reserved:
-            column.meta.setdefault(SAID, _said(column))
-            column.set("table", exp.to_identifier(reserved[id(relation)], quoted=True))
-            column.set("db", None)
-            column.set("catalog", None)
-    return rule
 
 
 def over_target(
@@ -707,7 +669,7 @@ def over_target(
     """``rule``, a row rule on ``table_id``, bound to the row of the write's target ``table``: its
     references to its row -- bare, or qualified by a name the table goes by -- read the target
     under the alias the statement gives it, and every relation of the rule's own is read under a
-    reserved name (:func:`_own_relations_reserved`). The rule is bound as a read's is
+    reserved name (``rls.own_relations_reserved``). The rule is bound as a read's is
     (``stage2._own_rule``), under :data:`TARGET`, which nothing the client writes can name; a
     reference the rule makes to the client's own alias is no reference to its row, and is refused
     by name (``RuleNameUnanswered``). Only then do the row's references take the target's alias.
@@ -716,7 +678,7 @@ def over_target(
     read's rule reads them (REQ-263)."""
     from provisa.compiler.stage2 import _alias_for, _own_rule, as_governance_own  # noqa: PLC0415
 
-    bound = _own_rule(gov, table_id, _own_relations_reserved(rule), TARGET)
+    bound = _own_rule(gov, table_id, rule, TARGET)
     alias = _alias_for(table)
     for column in bound.find_all(exp.Column):
         qualifier = column.args.get("table")

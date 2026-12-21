@@ -38,6 +38,7 @@ from provisa.compiler.cte_utils import (
     relation_named,
     names_a_cte_in_scope,
     relations_around,
+    relations_of,
     table_read,
     unregistered,
 )
@@ -86,11 +87,17 @@ AS_WRITTEN = trusted_mark("provisa_rule_table_as_written")  # REQ-039: keyed
 #: of the relation governance reads the row under (REQ-266).
 SAID = trusted_mark("provisa_rule_column_said")  # REQ-039: keyed
 
-#: The mark on a relation of a rule's own that governance reads under another name (the write
-#: route's ``write_admission._own_relations_reserved``): the name its author read it by, which a
-#: refusal quotes and its advice writes (:func:`relation_said`) -- never the reserved name, which
-#: no rule may carry (REQ-266).
+#: The mark on a relation of a rule's own that governance reads under another name
+#: (:func:`own_relations_reserved`): the name its author read it by, which a refusal quotes and
+#: its advice writes (:func:`relation_said`) -- never the reserved name, which no rule may carry
+#: (REQ-266).
 RELATION_SAID = trusted_mark("provisa_rule_relation_said")  # REQ-039: keyed
+
+#: REQ-039, REQ-266: what each relation of a rule's own is read by, numbered
+#: (:func:`own_relations_reserved`). It begins with the reserved prefix, which no statement's text,
+#: no rule's and no registered column may carry, so nothing the client writes or the source holds
+#: can take it or be taken for it.
+RULE_RELATION = "_provisa_rule"
 
 
 def _rows_function(node: exp.Expr) -> str | None:  # pyright: ignore[reportPrivateImportUsage]
@@ -334,6 +341,45 @@ def name_tables_as_registered(
         table.set("db", exp.to_identifier(domain, quoted=True))
         table.set("catalog", None)
     return problems
+
+
+def own_relations_reserved(rule: Rule) -> Rule:  # REQ-039, REQ-266
+    """A copy of ``rule`` with every relation of its own -- each FROM and JOIN item of a query
+    in it -- read under a reserved name of its own (:data:`RULE_RELATION`, numbered), and each
+    column that names one requalified to it. Nothing the rule reads then answers to a name the
+    statement it stands in gives a relation or a column: not the alias a client gives the row or
+    another table, nor a column of the row (ClickHouse reads ``part.id`` of a struct column
+    ``part`` of the row before the rule's own relation ``part``). Each relation keeps the name its
+    author read it by for a refusal (:data:`RELATION_SAID`)."""
+    rule = rule.copy()
+    columns = [(column, relation_named(column)) for column in rule.find_all(exp.Column)]
+    reserved: dict[int, str] = {}
+    for query in rule.find_all(exp.Select):
+        for item in relations_of(query):
+            if id(item) in reserved:
+                continue
+            name = f"{RULE_RELATION}_{len(reserved)}"
+            reserved[id(item)] = name
+            item.meta[RELATION_SAID] = relation_said(item)
+            alias = item.args.get("alias")
+            if isinstance(alias, exp.TableAlias):
+                alias.set("this", exp.to_identifier(name, quoted=True))
+            else:
+                item.set("alias", exp.TableAlias(this=exp.to_identifier(name, quoted=True)))
+    for column, relation in columns:
+        if relation is not None and id(relation) in reserved:
+            column.meta.setdefault(SAID, _said(column))
+            column.set("table", exp.to_identifier(reserved[id(relation)], quoted=True))
+            column.set("db", None)
+            column.set("catalog", None)
+    return rule
+
+
+def rule_own_relation(item: exp.Expr) -> bool:  # REQ-1366
+    """Whether ``item``, a relation of a governed statement, is one a rule reads to decide access
+    (:func:`own_relations_reserved`): such a relation is read as it is now, whatever time the
+    caller puts on a table of its own or on the whole request (REQ-1366, amended 2026-12-14)."""
+    return item.alias_or_name.lower().startswith(f"{RULE_RELATION}_")
 
 
 def written_as_said(rule: Rule) -> bool:
@@ -1045,7 +1091,9 @@ def qualified_filter(
     saves applies (REQ-1676).
     """
     refuse_unresolved_tables(rule)
-    pred = _qualified_predicate(rule, alias, names, list(column_types or ()))
+    pred = _qualified_predicate(
+        own_relations_reserved(rule), alias, names, list(column_types or ())
+    )
     problem = unanswered(pred, names, columns_of, answers_of)
     if problem is not None:
         # REQ-263: a registered table the relation reaches holds only its stored names.

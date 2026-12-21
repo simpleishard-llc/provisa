@@ -61,6 +61,19 @@ class Travel:
                 return said
         return self.default
 
+    def of(self, table: Any) -> str | None:  # REQ-1366
+        """The time the reference ``table`` (a table of a governed statement) is read at: the
+        time its alias says (:meth:`at`, by the name the statement reads it by), unless a rule
+        reads it to decide access (``rls.rule_own_relation``). Such a table is read as it is now,
+        whatever time the caller puts on a table of its own or on the whole request: what a role
+        may see is decided by its access today (REQ-1366, amended 2026-12-14)."""
+        from provisa.compiler.governed_relation import read_name  # noqa: PLC0415
+        from provisa.compiler.rls import rule_own_relation  # noqa: PLC0415
+
+        if rule_own_relation(table):
+            return None
+        return self.at(read_name(table))
+
     def travels(self) -> bool:
         """Whether any reference reads other than current state."""
         return self.default is not None or bool(self.by_alias)
@@ -299,13 +312,12 @@ def read_snapshots(tree: "exp.Expr", ctx: Any, travel: Any) -> "exp.Expr":  # RE
         return tree
     from sqlglot import exp  # noqa: PLC0415
 
-    from provisa.compiler.governed_relation import read_name  # noqa: PLC0415
     from provisa.mv.bitemporal import AsOf  # noqa: PLC0415
 
     for node in tree.find_all(exp.Table):
         if (node.catalog.lower(), node.db.lower(), node.name.lower()) not in lake:
             continue
-        at = travel.at(read_name(node))
+        at = travel.of(node)
         if at is None:
             continue
         recorded = AsOf.from_key(at).recorded_node
@@ -330,7 +342,7 @@ async def read_history(tree: "exp.Expr", state: Any, ctx: Any, travel: Any) -> b
         return False
     from sqlglot import exp  # noqa: PLC0415
 
-    from provisa.compiler.governed_relation import read_name  # noqa: PLC0415
+    from provisa.compiler.rls import rule_own_relation  # noqa: PLC0415
     from provisa.core.term_history import is_history_table  # noqa: PLC0415
 
     rows = {row["id"]: row for row in getattr(state, "tables", None) or [] if is_history_table(row)}
@@ -343,13 +355,15 @@ async def read_history(tree: "exp.Expr", state: Any, ctx: Any, travel: Any) -> b
         for meta in ctx.tables.values()
         if meta.table_id in rows
     }
+    # A table a rule reads to decide access is read as it is now (REQ-1366, amended 2026-12-14).
     found = [
         (node, tid)
         for node in tree.find_all(exp.Table)
         if (tid := physical.get((node.catalog.lower(), node.db.lower(), node.name.lower())))
         is not None
+        and not rule_own_relation(node)
     ]
-    said = {at for node, _tid in found if (at := travel.at(read_name(node))) is not None}
+    said = {at for node, _tid in found if (at := travel.of(node)) is not None}
     if not said:
         return False
     names = sorted({f"{rows[tid]['domain_id']}.{rows[tid]['table_name']}" for _n, tid in found})

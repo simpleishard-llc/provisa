@@ -205,8 +205,8 @@ _MISSPELT = {
     ids=["read", "write"],
 )
 def test_a_refusal_on_any_route_quotes_the_rule_as_written_and_says_what_it_can_write(sql, rule):
-    """The write route reads each relation of the rule under ``_provisa_rule_N``
-    (``write_admission._own_relations_reserved``); a refusal quotes the rule as its author wrote
+    """Every route reads each relation of the rule under ``_provisa_rule_N``
+    (``rls.own_relations_reserved``); a refusal quotes the rule as its author wrote
     it and says what to write -- never a reserved name, which no rule may carry (REQ-266)."""
     with pytest.raises(RuleNameUnanswered) as refused:
         apply_governance(sql, _orders_gov(_MISSPELT[rule]), session_vars={})
