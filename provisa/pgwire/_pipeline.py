@@ -4386,6 +4386,12 @@ async def route_governed(
     _metric_semantic_sql = governed.metric_semantic_sql
     _table_ids = governed.table_ids
     _views_read = governed.views_read
+    if explain is not None:
+        # REQ-2426: a view's plan is its definition, expanded (a view nested in another's body
+        # among those read): described only to a reader shown each definition.
+        from provisa.api.view_definitions import refuse_withheld_explain
+
+        refuse_withheld_explain(state, role_id, (*_table_ids, *_views_read))
     governed_semantic = governed.governed_semantic
     # REQ-1163: when each relation that keeps versions is read -- its reference's own time, else
     # the request's.
@@ -8823,6 +8829,10 @@ async def _route_compiled(
             raise ValueError("EXPLAIN is only supported for read statements")
         if deliver is not None or buffered:
             raise ValueError("EXPLAIN cannot be combined with result delivery")
+        # REQ-2426: as on the raw-SQL stage, a view's plan is its definition, expanded.
+        from provisa.api.view_definitions import refuse_withheld_explain
+
+        refuse_withheld_explain(state, role_id, (*_table_ids, *views_read))
     _written_table_id = written_table_id(_compiled_tree, gov_ctx) if _is_write else None
     from provisa.codesource.writes import is_code_table
 

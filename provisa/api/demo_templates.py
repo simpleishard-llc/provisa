@@ -324,7 +324,7 @@ async def build_entities(config: Any, org_id: str) -> list[str]:
     then each other entity view that does not stand yet (a built-in text entity's) is built once.
     Returns the entities not built, each with why; empty when every one is or the demo declares
     none."""
-    from provisa.api._entity_tables import scan_book
+    from provisa.api._entity_tables import ENTITY_LOCKS, bound, held, scan_book
     from provisa.api.app import state
     from provisa.core.request_context import reset_current_org, set_current_org
     from provisa.entities import views
@@ -338,7 +338,12 @@ async def build_entities(config: Any, org_id: str) -> list[str]:
     try:
         await views.refresh(state, set(names), edges=True)
         await views.first_builds(state)
-        statuses = {name: scan_book().status(name) for name in names}
+        statuses = {}
+        for name in names:
+            # A build of it begun after this refresh's (the template's after-answer pass, a
+            # watcher's rebuild) holds its lock while its status says running: read once it ends.
+            async with held(ENTITY_LOCKS, (*bound(), name)):
+                statuses[name] = scan_book().status(name)
     except (EntityRefreshFailed, EntityRefused) as exc:
         return [str(exc)]
     finally:
