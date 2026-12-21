@@ -372,8 +372,10 @@ def _bound() -> tuple[str, str]:
 
 async def drop_fills_moved_from(state: Any) -> list[str]:
     """:func:`drop_moved_fills` for the runtime of the bound org and environment, at the versions
-    of its sources it holds now; off the event loop. Nothing for a state that routes nothing
-    (``org_runtime.sources_of``): it keeps no versions."""
+    of its sources it holds now, once every other worker holds them too
+    (``SourceWatch.until_known``): this worker raises them before the others have; off the event
+    loop. Nothing for a state that routes nothing (``org_runtime.sources_of``): it keeps no
+    versions."""
     import asyncio
 
     from provisa.api.org_runtime import sources_of
@@ -381,7 +383,10 @@ async def drop_fills_moved_from(state: Any) -> list[str]:
     read = sources_of(state)
     if read is None:
         return []
+    watch = read.runtime.sources_watch
+    assert watch is not None, "watched before the sources of its model were read"
     versions = dict(read.runtime.source_versions_now)
+    await watch.until_known(max(versions.values(), default=0))
     return await asyncio.to_thread(drop_moved_fills, state.federation_engine, versions)
 
 
@@ -393,21 +398,25 @@ def drop_moved_fills(engine: Any, versions: Mapping[str, int]) -> list[str]:
     entry in ``versions`` has never changed. Returns the names dropped."""
     made = _made.get(_bound(), {})
     dropped: list[str] = []
-    with _shapes_lock:
-        moved = [
+
+    def _moved() -> list[tuple[tuple[str, str, str], FillTable]]:
+        return [
             (key, table)
-            for key, table in made.items()
+            for key, table in list(made.items())
             if table.source_id in versions and table.version < versions[table.source_id]
         ]
-        if not moved:
-            return dropped
-        with engine.isolated_sync() as conn:
-            for key, table in moved:
-                conn.execute(f"DROP TABLE IF EXISTS {_ref(conn, table)}")
-                conn.fetchall()
-                made.pop(key)
-                _shapes.pop(key, None)
-                dropped.append(table.name)
+
+    if not _moved():
+        return dropped  # no connection is taken for a build that moved nothing
+    # The connection first, then the lock, as ``store`` takes them (``_ensure``).
+    with engine.isolated_sync() as conn, _shapes_lock:
+        moved = _moved()
+        for key, table in moved:
+            conn.execute(f"DROP TABLE IF EXISTS {_ref(conn, table)}")
+            conn.fetchall()
+            made.pop(key)
+            _shapes.pop(key, None)
+            dropped.append(table.name)
     with _mem_fresh_lock:
         gone = {(t.loc.schema, t.name) for _, t in moved}
         for fresh in [k for k in _mem_fresh if k[:2] in gone]:

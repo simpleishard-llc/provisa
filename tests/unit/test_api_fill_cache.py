@@ -745,3 +745,25 @@ def test_the_fills_of_a_version_no_model_holds_are_dropped_once_the_source_moved
     assert all(key[2] != before.name for key in fill_cache._shapes)
     # Dropped once: a second sweep finds nothing left to drop.
     assert fill_cache.drop_moved_fills(state.federation_engine, versions) == []
+
+
+async def test_the_fills_are_dropped_only_once_every_worker_holds_the_newer_version(monkeypatch):
+    """This worker raises a source's version before the others have (``SourceWatch``): its fill
+    tables of the version before go only once every worker refuses that version."""
+    order: list[tuple] = []
+
+    class _Watch:
+        async def until_known(self, stamp: int) -> None:
+            order.append(("until_known", stamp))
+
+    runtime = SimpleNamespace(sources_watch=_Watch(), source_versions_now={"api": 9, "other": 4})
+    monkeypatch.setattr(
+        "provisa.api.org_runtime.sources_of", lambda _state: SimpleNamespace(runtime=runtime)
+    )
+    monkeypatch.setattr(
+        fill_cache,
+        "drop_moved_fills",
+        lambda engine, versions: order.append(("drop", dict(versions))) or [],
+    )
+    await fill_cache.drop_fills_moved_from(SimpleNamespace(federation_engine=object()))
+    assert order == [("until_known", 9), ("drop", {"api": 9, "other": 4})]

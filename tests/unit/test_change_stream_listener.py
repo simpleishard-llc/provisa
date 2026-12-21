@@ -144,3 +144,38 @@ def test_a_table_gets_a_listener_only_when_its_change_signal_opts_it_in(
 def test_mongodb_is_a_change_feed_source_and_not_a_row_carrying_one():
     assert "mongodb" in push_wiring._CHANGE_STREAM_SOURCE_TYPES
     assert "mongodb" not in push_wiring._LISTENER_SOURCE_TYPES
+
+
+@pytest.mark.parametrize("kind", ["change stream", "logical stream"])
+def test_a_started_listener_records_its_source_and_the_stamp_before_its_rows(monkeypatch, kind):
+    """REQ-1895: what the next wire compares with its source's version, to start it again on the
+    place it was pointed at since (``_stop_moved``)."""
+
+    def _spawn(coro, *, name):
+        coro.close()
+        return SimpleNamespace(name=name)
+
+    monkeypatch.setattr(push_wiring, "spawn_long_lived", _spawn)
+    monkeypatch.setattr(push_wiring, "_listener_key", lambda node: ("acme", None, node))
+    state = SimpleNamespace(
+        push_listener_disconnects={},
+        push_listener_tasks=[],
+        push_listener_handles={},
+        push_listener_sources={},
+    )
+    src = SimpleNamespace(id="shop", database="shop", change_signal="native")
+    log = SimpleNamespace(info=lambda *a, **k: None)
+    if kind == "change stream":
+        tbl = {
+            "id": 7,
+            "source_id": "shop",
+            "schema_name": "shop",
+            "table_name": "orders",
+            "change_signal": None,
+        }
+        push_wiring._start_change_stream(state, src, tbl, made_at=7, log=log)
+    else:
+        logical = {"shop": (src, [("public", "orders", 7)])}
+        push_wiring._start_logical_streams(state, logical, set(), 7, log=log)
+    assert list(state.push_listener_sources.values()) == [("shop", 7)]
+    assert set(state.push_listener_sources) == set(state.push_listener_handles)
