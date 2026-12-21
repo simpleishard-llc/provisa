@@ -1381,7 +1381,8 @@ _META_TABLE_VIEWS: dict[str, str] = {
         FROM tag_assignments
     """,
     # REQ-2145: every tag each column carries, its own and its glossary term's, each saying where
-    # it comes from -- computed here, never copied into tag_assignments.
+    # it comes from -- computed here, never copied into tag_assignments. natural_language reaches
+    # only a text column (REQ-2145, amended 2026-12-21).
     "effective_column_tags": """
         CREATE OR REPLACE VIEW effective_column_tags AS
         SELECT 'column:' || CAST(ta.id AS TEXT) AS id,
@@ -1404,7 +1405,7 @@ _META_TABLE_VIEWS: dict[str, str] = {
           -- only the tags that reach columns pass to them (provisa.core.term_tags.FLOWING_TAGS)
           AND ta.base_tag_id IN ('pii', 'natural_language')
           -- natural_language only to a text column (provisa.core.term_tags.TEXT_ONLY_TAGS,
-          -- provisa.compiler.sql_types.TEXT_TYPES; REQ-2145, amended 2026-12-21)
+          -- provisa.compiler.sql_types.TEXT_TYPES)
           AND (ta.base_tag_id <> 'natural_language'
                OR LOWER(TRIM(SPLIT_PART(tc.data_type, '(', 1))) IN ({text_types}))
           -- only a defined, in-service term governs its columns (provisa.core.term_tags.governs)
