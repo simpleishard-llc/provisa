@@ -49,6 +49,9 @@ def _state():
     }
     for ctx in (state.contexts["analyst"], state.contexts["admin"]):
         ctx.aggregate_columns = {1: columns}
+    # The table's source, whose kind says how it reads a date or a timestamp (REQ-1877).
+    state.tables = [{"id": 1, "source_id": "pg"}]
+    state.source_types = {"pg": "postgresql"}
     return state
 
 
