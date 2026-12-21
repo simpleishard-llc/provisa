@@ -29111,3 +29111,33 @@ Maintainer 2026-12-21, from the design canvas https://claude.ai/artifact/GErcmk6
 **Code:** —
 
 **Tests:** —
+
+### REQ-2429 · UI Explorer Pages {#REQ-2429}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** ui
+
+Maintainer 2026-12-21, from the design canvas https://claude.ai/artifact/GErcmk6u8DZZbHkbMLuATF (artboard SQL page). SQL AND CANVAS STAY IN SYNC (relates to [REQ-1321](#REQ-1321), [REQ-1322](#REQ-1322), [REQ-913](#REQ-913)). Today the SQL page's Canvas writes SQL only when Generate is pressed (provisa-ui/src/pages/sql/JoinCanvas.tsx), and nothing reads SQL back into the Canvas. The SQL text becomes the one source, and the Canvas always shows it: (1) SQL to Canvas: on each edit the server parses the statement into its AST and returns what the Canvas can draw: the tables, the joins, the selected columns, and a metric with its chosen dimensions. A join that matches an approved relationship is drawn as one; a join that matches none is drawn dashed and marked as not an approved relationship. The UI never parses SQL itself. (2) Canvas to SQL as an edit, not a rewrite: adding or removing a table, ticking a column or drawing or removing a join changes only the FROM/JOIN clauses and the select list in the AST, and the server writes the statement back; every other part stays exactly as written (WHERE, GROUP BY, HAVING, ORDER BY, CTEs, window functions, comments and formatting outside the changed clauses). Generate is no longer needed. (3) What the Canvas cannot draw (CTEs, subqueries, UNION branches, expressions in the select list, WHERE and the like) is listed on the Canvas as also in the SQL, read only, and is never lost by a Canvas edit. (4) Metrics keep [REQ-1322](#REQ-1322): a metric card emits the semantic query and the server compiler expands it; a statement detached to plain SQL shows its tables. (5) A statement that does not parse leaves the Canvas as it last was, with a note that the SQL has an error at the parser's position, until it parses again.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2430 · UI Explorer Pages {#REQ-2430}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** ui
+
+Maintainer 2026-12-21, from the design canvas https://claude.ai/artifact/GErcmk6u8DZZbHkbMLuATF (artboard SQL page). ASK ABOUT THESE RESULTS. The SQL page's results toolbar gains an Ask about these results button that opens a prompt box above the grid. A plain-language request (for example pets over $1,000, most expensive first) is turned into settings of the grid's own controls: its column filters, sort, grouping and hidden columns. No new query runs and the SQL is unchanged; the box says what it set, and Clear filters and the column menus undo it as they undo any manual setting. The model is sent the request and the grid's column names and types, never row values. When the loaded rows are a sample (Sample with a row count, or a result cut short), the box says so with the count (for example acting on 100 sampled rows), so a filtered sample is not mistaken for the whole result. A suggestion Write this into the SQL turns the same request into an edit of the statement (a WHERE, ORDER BY or GROUP BY change, through the server's AST rewrite as in [REQ-2429](#REQ-2429)) for the reader to run on the whole data. Suggested requests are offered as chips from the grid's columns. This is distinct from Ask in plain English to generate SQL, which writes a new statement.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2431 · UI Explorer Pages {#REQ-2431}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** ui
+
+Maintainer 2026-12-21, from the design canvas https://claude.ai/artifact/GErcmk6u8DZZbHkbMLuATF (artboard SQL page). FLOATING ICON CONTROLS FOR COPY, PRETTIFY AND THE LIKE. The SQL editor's small set of icon buttons floating over the editor (Prettify, Copy SQL, Convert to API: CanvasControls in provisa-ui/src/pages/sql/SqlEditorPanel.tsx) is the pattern for per-panel commands, and replaces toolbar buttons for the same commands elsewhere: the answer card and each query tab on the Ask your data page ([REQ-2427](#REQ-2427): Copy, Open in its editor), the SQL results grid (Copy, Download CSV, Download XLSX), and the code panes of the other explorer pages where they still use toolbar buttons. Each icon has a visible tooltip with its name and an aria-label; the set is always reachable by keyboard and shows when its panel is hovered or holds focus (focus-within), and on touch screens it stays shown. The same component (CanvasControls with CanvasButton) is used everywhere; no second implementation.
+
+**Code:** —
+
+**Tests:** —
