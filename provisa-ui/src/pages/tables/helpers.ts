@@ -39,7 +39,8 @@ export function buildTableUpdateInput(t: RegisteredTable): Record<string, unknow
     changeSignal: t.changeSignal || null,
     probeQuery: t.probeQuery || null,
     probeType: t.probeType || null,
-    viewSql: t.viewSql || null,
+    // REQ-2426: a definition the caller is not shown is left out, so the save keeps it as stored.
+    ...(t.viewSqlWithheld ? {} : { viewSql: t.viewSql || null }),
     dqContract: t.dqContract || null, // REQ-1443
     profilerSourceId: t.profilerSourceId || null, // REQ-1934
     queryTemplate: t.queryTemplate || null, // REQ-1670
