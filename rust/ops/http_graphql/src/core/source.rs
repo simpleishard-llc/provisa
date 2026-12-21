@@ -1,0 +1,558 @@
+// A kept statement bound and run on its source, its rows written by the encoder its front gave as
+// they arrive (docs/arch/compiled-operations.md, sections 4, 5 and 8).
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Instant;
+
+use ops_bind::{postgres, Bind, Binder, Inputs, Template, Value};
+use ops_pgexec::{After, Cancelled, Exchange, Failure, RawResult, Session, Statement, Stop, Values};
+use tokio::sync::mpsc;
+use tokio::time::{sleep_until, timeout_at};
+
+use crate::core::out::{Frame, Out};
+use crate::core::run::{cut_off, Client, Given, Limits, Running};
+
+/// An aggregate of more rows is computed off the event loop.
+const MANY: u64 = 1024;
+
+/// A source's connection for one exchange. Dropped, it is given back fit for nothing.
+pub struct Connection {
+    pub session: Arc<Session>,
+    give_back: Option<Box<dyn FnOnce(After) + Send>>,
+}
+
+impl Connection {
+    pub fn new(session: Arc<Session>, give_back: Box<dyn FnOnce(After) + Send>) -> Self {
+        Self { session, give_back: Some(give_back) }
+    }
+
+    pub fn give_back(mut self, after: After) {
+        if let Some(give) = self.give_back.take() {
+            give(after);
+        }
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        if let Some(give) = self.give_back.take() {
+            give(After::Discard);
+        }
+    }
+}
+
+/// Waits its turn for a connection; None when Python is to open one, or the pool is closed.
+pub type Lending = Pin<Box<dyn Future<Output = Option<Connection>>>>;
+
+/// One pool's connections, as its one lender lends them.
+pub trait Connections: Send + Sync {
+    fn lend(self: Arc<Self>) -> Lending;
+    /// Whether it lends no more: its source was opened again, or closed.
+    fn closed(&self) -> bool;
+}
+
+/// What a statement's rows said, once all are written.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Said {
+    /// What the request's audit record counts: the rows written. An aggregate counts none.
+    pub rows: u64,
+    /// What the answer must warn of, each as its `extensions.warnings` holds it.
+    pub warnings: Vec<Arc<str>>,
+}
+
+/// Why rows were not written.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unwritten {
+    /// They hold something only Python reads: none of them is written.
+    Python,
+    /// Python refuses them too, in these words.
+    Refused(String),
+}
+
+/// How a statement's rows become its place in the document. Its front gives it.
+pub trait Encoder: Send + Sync {
+    /// The most rows taken from the source at a time.
+    fn rows_at_a_time(&self) -> i32;
+    /// An answer begun. `zone`: the results' session's (`Facts::zone`).
+    fn open(&self, zone: Option<&str>) -> Box<dyn Writing>;
+    /// What ends its place in the document when its rows failed, `written` when some of it is
+    /// there: a list ends with the rows it has.
+    fn cut_short(&self, written: bool) -> &'static [u8];
+}
+
+/// One statement's answer, written as its rows arrive.
+pub trait Writing: Send {
+    /// Writes to `out` what `rows` complete. `python`: the GIL may be taken for a value only
+    /// Python reads, which is otherwise `Unwritten::Python`, and the rows may be given again.
+    fn push(&mut self, rows: &Arc<RawResult>, python: bool, out: &mut Vec<u8>) -> Result<(), Unwritten>;
+    /// Writes the rest, once every row has been pushed.
+    fn finish(&mut self, python: bool, out: &mut Vec<u8>) -> Result<Said, Unwritten>;
+    /// Whether `rows` are better written off the event loop.
+    fn is_long(&self, rows: &RawResult) -> bool;
+    /// How many rows `rows` holds.
+    fn count(&self, rows: &RawResult) -> u64;
+}
+
+/// What a statement is run by.
+pub enum Run {
+    /// A PostgreSQL connection the adapter drives itself, its rows written by `encoder`.
+    Pg { connections: Arc<dyn Connections>, encoder: Arc<dyn Encoder> },
+    /// The source's own Python driver and pool, which write the statement's text (REQ-2404).
+    Python { statements: Arc<dyn Statements>, list: bool },
+}
+
+impl Run {
+    /// Whether it runs nothing more: its source was opened again, or closed.
+    pub fn closed(&self) -> bool {
+        match self {
+            Self::Pg { connections, .. } => connections.closed(),
+            Self::Python { statements, .. } => statements.closed(),
+        }
+    }
+
+    /// What ends the statement's place in the document when its rows failed, `written` when some
+    /// of it is there: a list ends with the rows it has.
+    pub fn cut_short(&self, written: bool) -> &'static [u8] {
+        match self {
+            Self::Pg { encoder, .. } => encoder.cut_short(written),
+            Self::Python { list: true, .. } if written => b"]",
+            Self::Python { list: true, .. } => b"[]",
+            Self::Python { list: false, .. } => b"null",
+        }
+    }
+}
+
+/// What a statement run by Python gives, in order.
+#[derive(Debug)]
+pub enum Part {
+    /// More of the statement's text, and how many rows the source has given so far.
+    Text(Vec<u8>, u64),
+    /// The end of the statement's text. `read`: the rows the source gave; `rows`: those written;
+    /// `warnings`: what the answer must warn of, each as its `extensions.warnings` holds it.
+    Done { text: Vec<u8>, read: u64, rows: u64, warnings: Vec<Arc<str>> },
+    /// Its time ran out, by the clock or the server stopping.
+    Deadline,
+    /// Python's encoder refuses the rows, in these words, as it refuses them on Python's own path.
+    Refused(String),
+    /// Python's driver or encoder raised: what it said, and the exception itself.
+    Raised { said: String, error: Thrown },
+}
+
+/// The exception Python's driver or encoder raised, held for the request that raises it again: the
+/// core names no Python binding, so it is opaque here.
+pub type Thrown = Box<dyn std::any::Any + Send>;
+
+/// A run that has been asked for.
+pub struct Started {
+    pub parts: mpsc::Receiver<Part>,
+    pub run: Box<dyn Cancel>,
+    /// By when a thread of Python's must have taken it: as long as the source's pool has a
+    /// borrower wait for a connection, or the request's deadline if sooner (REQ-2404).
+    pub taken_by: Instant,
+}
+
+/// Ends a run the request no longer waits for.
+pub trait Cancel: Send {
+    /// Its statement is cancelled through its driver, as Python cancels one whose client left.
+    fn cancel(&self, why: Cancelled);
+    /// When no thread of Python's has taken it, none ever will: it is told, as its last part, the
+    /// exception the source's pool raises at a borrower that waited as long for a connection.
+    /// False once taken, or when a thread of the line is free to take it now (its wait ended at a
+    /// deadline that came first): Python's own wait for a connection bounds the rest. Python is
+    /// not called here.
+    fn untaken(&self) -> bool;
+}
+
+/// A source's statements run by its Python driver, on threads of Python's, through its own pool.
+pub trait Statements: Send + Sync {
+    /// Asks for the statement with `values`, to end by `until`. None when it runs no more.
+    fn start(&self, values: Vec<Value>, until: Instant) -> Option<Started>;
+    fn closed(&self) -> bool;
+}
+
+/// A failure handed to Python: a PostgreSQL statement's, or the exception Python's driver raised.
+#[derive(Debug)]
+pub enum Fault {
+    Statement(Failure),
+    /// The exception, given back to Python with the request that raises it.
+    Raised(Thrown),
+}
+
+/// Why a kept read gave no answer.
+pub enum Short {
+    Python,
+    /// The statement so numbered failed.
+    Failed(usize, Fault),
+}
+
+/// Why a statement's rows ended early.
+pub enum Stopped {
+    /// Something of it is Python's.
+    Python,
+    Source(Failure),
+    /// The encoder refuses them, as Python's would.
+    Refused(String),
+    /// Python's driver or encoder raised this exception, in these words.
+    Raised(String, Thrown),
+}
+
+impl Stopped {
+    /// Of the statement so numbered, with nothing of the answer sent.
+    pub fn short(self, at: usize) -> Short {
+        match self {
+            // Python's server sees the same: the request ends there as it ends for any client
+            // that leaves.
+            Self::Python | Self::Refused(_) | Self::Source(Failure::ClientGone) => Short::Python,
+            Self::Source(failure) => Short::Failed(at, Fault::Statement(failure)),
+            Self::Raised(_, error) => Short::Failed(at, Fault::Raised(error)),
+        }
+    }
+
+    /// Whether it is the statement's own failure, which Python's own path answers in the answer's
+    /// errors once the statement's first batch of rows is read (cache/parts.py, `_guarded`); any
+    /// other ends the request.
+    fn is_statements(&self) -> bool {
+        matches!(self, Self::Refused(_) | Self::Raised(..) | Self::Source(Failure::Server(_) | Failure::Lost(_)))
+    }
+
+    /// What the answer says of the statement, in Python's words; None when the request itself is
+    /// over.
+    pub fn said(self) -> Option<String> {
+        match self {
+            Self::Refused(said) | Self::Raised(said, _) => Some(said),
+            Self::Source(Failure::Server(e)) => Some(without_severity(&e.message).into()),
+            Self::Source(Failure::Lost(said)) => Some(match said.split_once(" failed: ") {
+                Some((step, said)) => format!("{step} failed: {}", without_severity(said)),
+                None => said.into(),
+            }),
+            Self::Python | Self::Source(_) => None,
+        }
+    }
+}
+
+/// libpq's message as psycopg's exception has it.
+fn without_severity(message: &str) -> &str {
+    let said = match message.split_once(':') {
+        Some((severity, said)) if said.starts_with("  ") && !severity.contains(char::is_whitespace) => said,
+        _ => message,
+    };
+    said.trim()
+}
+
+impl From<Unwritten> for Stopped {
+    fn from(why: Unwritten) -> Self {
+        match why {
+            Unwritten::Python => Self::Python,
+            Unwritten::Refused(said) => Self::Refused(said),
+        }
+    }
+}
+
+/// A statement, bound.
+pub enum Ready {
+    /// Written for PostgreSQL, with its values as they are sent.
+    Pg(Statement, Values),
+    /// Its values, `$1` first, for Python's driver to write the statement with.
+    Python(Vec<Value>),
+}
+
+/// `template` with the request's values, for what `run` is; None when the binder leaves one to
+/// Python.
+pub fn bind(template: &Template, run: &Run, inputs: &impl Inputs) -> Option<Ready> {
+    let bound = Binder.bind(template, inputs).ok()?;
+    if let Run::Python { .. } = run {
+        return Some(Ready::Python(bound.values));
+    }
+    let (values, types) = postgres::wire(&bound.values).ok()?;
+    let text = std::ffi::CString::new(&*bound.text).ok()?;
+    Some(Ready::Pg(Statement { text: text.into(), types, zone: None }, values))
+}
+
+/// A connection in its turn; None when the request ended first, or Python is to open one.
+async fn lent<C: Client>(connections: &Arc<dyn Connections>, limits: &mut Limits<'_, C>) -> Option<Connection> {
+    let (until, over) = (limits.until, limits.over);
+    tokio::select! {
+        biased;
+        lent = timeout_at(until.into(), connections.clone().lend()) => lent.ok().flatten(),
+        _ = limits.ended(), if !over => None,
+    }
+}
+
+/// What a request's statements are read through, one after another.
+pub struct Source {
+    /// Kept from one statement to the next, which are all of one source
+    /// (provisa/api/http_graphql.py): an answer already begun does not wait for another.
+    connection: Option<Connection>,
+    batch_rows: u64,
+    /// The rows of the statement being read that were given and written.
+    read: u64,
+    /// Nothing is sent before the last row is read.
+    holds: bool,
+}
+
+impl Source {
+    /// `batch_rows`: the rows Python reads of a statement before it answers. `holds`: whether a
+    /// row limit may cut the answer, which is then said in its head, so nothing is sent before
+    /// every row is read.
+    pub fn new(batch_rows: u64, holds: bool) -> Self {
+        Self { connection: None, batch_rows, read: 0, holds }
+    }
+
+    /// One statement: run, and its rows written to `out`, with how many the source gave.
+    /// `cut_at`: the row limit that bounds it, when the statement's own LIMIT does not.
+    pub async fn statement<C: Client, F: Frame>(
+        &mut self,
+        run: &Run,
+        ready: Ready,
+        cut_at: Option<u64>,
+        limits: &mut Limits<'_, C>,
+        out: &mut Out<F>,
+    ) -> Result<(Said, u64), Stopped> {
+        self.read = 0;
+        match (ready, run) {
+            (Ready::Pg(statement, values), Run::Pg { connections, encoder }) => {
+                self.answered(cut_at, connections, encoder, statement, values, limits, out).await
+            }
+            (Ready::Python(values), Run::Python { statements, .. }) => {
+                self.by_python(cut_at, statements, values, limits, out).await
+            }
+            _ => unreachable!("a statement is bound for what runs it"),
+        }
+    }
+
+    /// Its statement run and its rows written, with how many the source gave.
+    #[allow(clippy::too_many_arguments)]
+    async fn answered<C: Client, F: Frame>(
+        &mut self,
+        cut_at: Option<u64>,
+        connections: &Arc<dyn Connections>,
+        encoder: &Arc<dyn Encoder>,
+        statement: Statement,
+        values: Values,
+        limits: &mut Limits<'_, C>,
+        out: &mut Out<F>,
+    ) -> Result<(Said, u64), Stopped> {
+        let connection = match self.connection.take() {
+            Some(connection) => connection,
+            None => match lent(connections, limits).await {
+                Some(connection) => connection,
+                // Its time went waiting its turn: Python's would go again.
+                None if Instant::now() >= limits.until => return Err(Stopped::Source(Failure::Deadline)),
+                None => return Err(Stopped::Python),
+            },
+        };
+        // The encoder reads no other session's text, and the values were written for UTF-8.
+        if !connection.session.facts.raw_readable {
+            connection.give_back(After::Keep);
+            return Err(Stopped::Python);
+        }
+        if !connection.session.begin() {
+            return Err(Stopped::Python);
+        }
+        let writer = encoder.open(connection.session.facts.zone.as_deref());
+        let stop = Stop::new();
+        let exchange = Exchange::new(connection.session.clone(), stop.clone(), &statement, values);
+        let mut running = Running::new(exchange.in_chunks(encoder.rows_at_a_time()), stop);
+        let read = self.rows(&mut running, writer, limits, out).await;
+        if read.is_err() {
+            running.abandon(limits).await;
+        }
+        match running.over().await {
+            After::Keep => self.connection = Some(connection),
+            After::Discard => connection.give_back(After::Discard),
+        }
+        let (writer, read) = read?;
+        // Python looks for the row after the last one, and says so when there is one (REQ-1949).
+        if cut_at.is_some_and(|limit| read >= limit) {
+            return Err(Stopped::Python);
+        }
+        let said = finish(writer, read, out).await?;
+        // What it warns of is said in the answer's head too.
+        if !said.warnings.is_empty() && !out.begun {
+            return Err(Stopped::Python);
+        }
+        Ok((said, read))
+    }
+
+    /// Writes the statement's rows as they arrive, sending what is written once the answer can no
+    /// longer be taken back. How many there were.
+    async fn rows<C: Client, F: Frame>(
+        &mut self,
+        running: &mut Running,
+        mut writer: Box<dyn Writing>,
+        limits: &mut Limits<'_, C>,
+        out: &mut Out<F>,
+    ) -> Result<(Box<dyn Writing>, u64), Stopped> {
+        let mut read = 0;
+        loop {
+            let (rows, last) = match running.next(limits).await.map_err(Stopped::Source)? {
+                Given::Rows(rows) => (rows, false),
+                Given::Last(rows) => (rows, true),
+            };
+            read += writer.count(&rows);
+            writer = push(writer, Arc::new(rows), out).await?;
+            self.read = read;
+            if last {
+                return Ok((writer, read));
+            }
+            if !self.holds && out.is_due(read > self.batch_rows) {
+                out.send(limits).await.map_err(|why| Stopped::Source(cut_off(why)))?;
+            }
+            // Rows that keep arriving leave nothing to wait for: the thread's other requests have
+            // their turn here.
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// A statement Python's driver runs (REQ-2404): its text as Python writes it, sent as the
+    /// source's own rows would be, with how many the source gave.
+    async fn by_python<C: Client, F: Frame>(
+        &mut self,
+        cut_at: Option<u64>,
+        statements: &Arc<dyn Statements>,
+        values: Vec<Value>,
+        limits: &mut Limits<'_, C>,
+        out: &mut Out<F>,
+    ) -> Result<(Said, u64), Stopped> {
+        let Some(Started { mut parts, run, taken_by }) = statements.start(values, limits.until) else {
+            return Err(Stopped::Python);
+        };
+        let mut waiting = true;
+        loop {
+            let over = limits.over;
+            let part = tokio::select! {
+                biased;
+                part = parts.recv() => part,
+                why = limits.ended(), if !over => {
+                    // Python's statement is cancelled through its driver; nothing more is read.
+                    run.cancel(why);
+                    return Err(Stopped::Source(cut_off(why)));
+                }
+                // It waited for a connection as long as Python's pool has a borrower wait: it is
+                // answered as Python's own path answers that borrower.
+                // Untaken, it is told so as its last part.
+                () = sleep_until(taken_by.into()), if waiting => {
+                    waiting = false;
+                    run.untaken();
+                    continue;
+                }
+                // Taken, it is not ended here at its deadline: Python runs it under that deadline
+                // (its statement cancelled, its thread raised in) and says how it ended, as its own
+                // path does. A pool wait the deadline bounds then says no connection was returned,
+                // which is the read's failure, not the timeout (`_timed_out`).
+            };
+            match part {
+                Some(Part::Text(text, read)) => {
+                    self.read = read;
+                    out.text.extend_from_slice(&text);
+                    if !self.holds && out.is_due(read > self.batch_rows) {
+                        out.send(limits).await.map_err(|why| Stopped::Source(cut_off(why)))?;
+                    }
+                }
+                Some(Part::Done { text, read, rows, warnings }) => {
+                    // Python looks for the row after the last one, and says so when there is one
+                    // (REQ-1949).
+                    if cut_at.is_some_and(|limit| read >= limit) {
+                        return Err(Stopped::Python);
+                    }
+                    // What it warns of is said in the answer's head too.
+                    if !warnings.is_empty() && !out.begun {
+                        return Err(Stopped::Python);
+                    }
+                    out.text.extend_from_slice(&text);
+                    return Ok((Said { rows, warnings }, read));
+                }
+                Some(Part::Deadline) => return Err(Stopped::Source(Failure::Deadline)),
+                Some(Part::Refused(said)) => return Err(Stopped::Refused(said)),
+                Some(Part::Raised { said, error }) => return Err(Stopped::Raised(said, error)),
+                // No thread of Python's took it: the source was opened again, or closed.
+                None => return Err(Stopped::Python),
+            }
+        }
+    }
+
+    /// Whether `stopped` is the statement's own failure after its first batch of rows was read
+    /// whole.
+    pub fn past_first(&self, stopped: &Stopped) -> bool {
+        self.read >= self.batch_rows && stopped.is_statements()
+    }
+
+    /// The request reads nothing more.
+    pub fn done(&mut self) {
+        if let Some(connection) = self.connection.take() {
+            connection.give_back(After::Keep);
+        }
+    }
+}
+
+impl Drop for Source {
+    fn drop(&mut self) {
+        self.done();
+    }
+}
+
+async fn push<F: Frame>(
+    mut writer: Box<dyn Writing>,
+    rows: Arc<RawResult>,
+    out: &mut Out<F>,
+) -> Result<Box<dyn Writing>, Stopped> {
+    if !writer.is_long(&rows) {
+        match writer.push(&rows, false, &mut out.text) {
+            Err(Unwritten::Python) if out.begun => {}
+            pushed => return Ok(pushed.map(|()| writer)?),
+        }
+    }
+    let (writer, ()) = off_the_loop(writer, out, move |writer, python, text| writer.push(&rows, python, text)).await?;
+    Ok(writer)
+}
+
+/// The end of the answer, whose rows the source gave `read` of.
+async fn finish<F: Frame>(mut writer: Box<dyn Writing>, read: u64, out: &mut Out<F>) -> Result<Said, Stopped> {
+    if read <= MANY {
+        match writer.finish(false, &mut out.text) {
+            Err(Unwritten::Python) if out.begun => {}
+            said => return Ok(said?),
+        }
+    }
+    let (_, said) = off_the_loop(writer, out, |writer, python, text| writer.finish(python, text)).await?;
+    Ok(said)
+}
+
+/// `write` on a thread that may take as long as it needs. An answer already begun cannot be handed
+/// to Python, so a value only it reads is read there.
+async fn off_the_loop<T: Send + 'static, F: Frame>(
+    mut writer: Box<dyn Writing>,
+    out: &mut Out<F>,
+    write: impl FnOnce(&mut dyn Writing, bool, &mut Vec<u8>) -> Result<T, Unwritten> + Send + 'static,
+) -> Result<(Box<dyn Writing>, T), Unwritten> {
+    let python = out.begun;
+    let written = tokio::task::spawn_blocking(move || {
+        let mut text = Vec::new();
+        write(&mut *writer, python, &mut text).map(|said| (writer, said, text))
+    });
+    let (writer, said, mut text) = written.await.map_err(|_| Unwritten::Python)??;
+    out.text.append(&mut text);
+    Ok((writer, said))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_is_worded_as_psycopg_words_it() {
+        for (said, worded) in [
+            ("ERROR:  division by zero\n", "division by zero"),
+            ("FATAL:  the server is going down\nHINT: wait\n", "the server is going down\nHINT: wait"),
+            ("no severity: here", "no severity: here"),
+            ("a word: one space", "a word: one space"),
+        ] {
+            assert_eq!(without_severity(said), worded);
+        }
+        let lost = Stopped::Source(Failure::Lost("consuming input failed: FATAL:  gone\n".into()));
+        assert_eq!(lost.said().as_deref(), Some("consuming input failed: gone"));
+        assert_eq!(Stopped::Source(Failure::Deadline).said(), None);
+    }
+}
