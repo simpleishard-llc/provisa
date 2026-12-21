@@ -8,7 +8,6 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { PageTitle } from "../components/PageTitle";
 import { ttlText } from "../components/form/cacheTtl";
 import { useSetSourceRegion, useRegionChoices } from "../hooks/useRegionQueries";
 import { useRegionSelection } from "../hooks/useRegionSelection";
@@ -29,7 +28,7 @@ import { ActionIcon, Alert, Badge, Button, Group, Table, TextInput } from "@mant
 import { Select } from "../components/Select";
 import { FilterInput } from "../components/admin/FilterInput";
 import { TipSurface } from "../components/Tip";
-import { RefreshCw, Database } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { fetchSettings, fetchSourceReach } from "../api/admin";
 import type { PlatformSettings, SourceReach } from "../api/admin";
 import {
@@ -1942,7 +1941,6 @@ export function SourcesPage() {
   return (
     <div className="page page-sticky-head">
       <div className="page-header">
-        <PageTitle icon={Database}>{t("sourcesPage.title")}</PageTitle>
         <FilterInput
           value={sourceSearch}
           onChange={updateSearch}
