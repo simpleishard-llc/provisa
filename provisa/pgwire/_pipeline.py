@@ -5699,18 +5699,13 @@ def _audit_outcome(
             "served from: its audit row could not say how old the rows were"
         )
     from provisa.audit.context import StatementRead, note_statement_read
-    from provisa.audit.provenance import cached_sources, data_age
+    from provisa.audit.provenance import data_age
 
     # Provenance (provisa/audit/provenance.py): why the plan took its route, what it read, and
-    # how old the rows it was answered with are — decided by now, recorded here. A cached answer
-    # was read from the sources its entry names (REQ-1920, amended 2026-12-14).
+    # how old the rows it was answered with are — decided by now, recorded here.
     _read = StatementRead(
         route_reason=plan.route_reason,
-        sources=(
-            cached_sources([cache_entry.reads[cache_statement]])
-            if cache_hit
-            else frozenset(plan.sources or ())
-        ),
+        sources=frozenset(plan.sources or ()),
         data_age=(
             data_age(plan, cache_entry if cache_hit else None, cache_statement)
             if status_code == 200  # noqa: PLR2004 - HTTP OK

@@ -233,15 +233,12 @@ class AuditRecord:
         (``provenance.data_age``); None: what this record says. ``cache_reads``: what each
         statement the record is of was read from for that answer, a list, as the JSON its entry
         keeps (``cache.store.CachedResult.reads``)."""
-        from provisa.audit.provenance import cached_age, cached_sources
+        from provisa.audit.provenance import cached_age
 
-        data_age, sources = self.data_age, self.sources
+        data_age = self.data_age
         if cache_age is not None:
             assert cache_reads is not None  # the adapter gives both, or neither (hit.rs)
-            reads = json.loads(cache_reads)
-            data_age = cached_age(cache_age, reads)
-            # REQ-1920: the sources the entry says it was read from, as Python's record names.
-            sources = tuple(cached_sources(reads))
+            data_age = cached_age(cache_age, json.loads(cache_reads))
         return replace(
             self,
             user_id=user_id,
@@ -252,7 +249,6 @@ class AuditRecord:
             row_count=row_count,
             region=self.region if region is None else region,
             data_age=data_age,
-            sources=sources,
         )
 
     @property

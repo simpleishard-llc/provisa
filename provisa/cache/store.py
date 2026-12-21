@@ -57,7 +57,7 @@ def reading_s() -> int:
 
 #: What each of an entry's reads says (``audit.provenance.read_from``): an entry whose reads lack
 #: one was written before its record said it, and is a MISS (REQ-1920).
-_READ_PARTS = frozenset({"region", "sources", "replicas", "views", "in_memory"})
+_READ_PARTS = frozenset({"region", "replicas", "views", "in_memory"})
 
 
 def _said_whole(reads: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -77,7 +77,7 @@ class CachedResult:  # REQ-544
     cached_at: float  # unix timestamp
     ttl: int  # seconds
     # For each statement the entry answers (a GraphQL answer's root fields in order; one for every
-    # other entry), what its rows were read from -- the region whose data it was, its sources, the
+    # other entry), what its rows were read from -- the region whose data it was, the
     # replicas and the stored views with when each one's build completed, the tables and views
     # read from their rows held in memory with when those were read -- as it was when the entry
     # was stored (``audit.provenance.read_from``, REQ-1920). Empty for an entry that is no

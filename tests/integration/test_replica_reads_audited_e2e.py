@@ -393,29 +393,33 @@ def test_a_read_and_its_cached_answer_record_what_they_were_read_from(
 
     before = plane.newest()
     assert read(server, table, False) == _EAST  # the role's rows alone
-    for row in plane.statements(before, per_read):
+    misses = plane.statements(before, per_read)
+    for row in misses:
         assert _held_since(row["data_age"]) == (_read_from(plane, table) or None), row
         assert row["route_reason"], row
         # A table answered from its rows held in memory reads no source.
-        assert bool(row["sources"]) == (table != "zones"), row
+        assert row["sources"] == ([] if table == "zones" else _governed(table)), row
 
     before = plane.newest()
     for _ in range(3):  # kept, then answered by the cache: GraphQL's third by the compiled adapter
         assert read(server, table, True) == _EAST
-    rows = plane.statements(before, 3 * per_read)
-    kept = rows[0]  # the read whose answer was kept
-    assert kept["route"] != "cache", rows
-    cached = [r for r in rows if r["route"] == "cache"]
+    # The protocols that send one SQL text share one entry: a later one's first read is a hit.
+    cached = [r for r in plane.statements(before, 3 * per_read) if r["route"] == "cache"]
     assert len(cached) >= per_read
     for row in cached:
         age = dict(row["data_age"])
         assert isinstance(age.pop("cache_age_seconds"), int), row
         assert age.pop("cached_region") == row["region"], row  # this node's own read
-        assert _held_since(age) == _read_from(plane, table), row
-        # What the kept read was read from, its time in memory included, and its sources.
-        assert age == (kept["data_age"] or {}), (row, kept)
-        assert row["sources"] == kept["sources"], (row, kept)
+        # What the read was read from, its time in memory included (REQ-1920).
+        assert age == (misses[0]["data_age"] or {}), (row, misses[0])
+        # REQ-074: every source the statement reads, one read inline too.
+        assert row["sources"] == _governed(table), row
         assert row["route_reason"], row
+
+
+def _governed(table: str) -> list[str]:
+    """The sources a read of ``table`` names: a view's is the derived source."""
+    return ["__derived__"] if table == "held" else [_SOURCE]
 
 
 def test_a_graphql_requests_own_row_says_what_its_fields_rows_say(server, plane):

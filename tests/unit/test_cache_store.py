@@ -22,7 +22,7 @@ from provisa.cache.store import CachedResult, NoopCacheStore, RedisCacheStore
 
 
 #: What an entry keeps of a statement read live (``audit.provenance.read_from``).
-_READ = {"region": "eu", "sources": ["pg"], "replicas": [], "views": [], "in_memory": []}
+_READ = {"region": "eu", "replicas": [], "views": [], "in_memory": []}
 
 
 class TestRedisCacheStorePrefixedKey:
@@ -125,9 +125,7 @@ class TestRedisCacheStoreGetCommands:
     async def test_a_hit_is_one_command_and_returns_the_entry(self):
         store = self._store()
         view = {"view": "v", "built_at": "2026-01-01"}
-        reads = [
-            {"region": "eu", "sources": ["pg"], "replicas": [], "views": [view], "in_memory": []}
-        ]
+        reads = [{"region": "eu", "replicas": [], "views": [view], "in_memory": []}]
         await store.set("hitkey", b"rows", ttl=60, reads=reads)
         sent = self._record(store)
 
@@ -142,9 +140,9 @@ class TestRedisCacheStoreGetCommands:
         ]
 
     @pytest.mark.asyncio
-    async def test_an_entry_whose_reads_do_not_say_their_sources_is_a_miss(self):
-        """REQ-1920: an entry written before its reads named their sources and the rows held in
-        memory they were read from could not give a record of a hit what it says."""
+    async def test_an_entry_whose_reads_do_not_say_what_was_held_in_memory_is_a_miss(self):
+        """REQ-1920: an entry written before its reads named the rows held in memory they were
+        read from could not give a record of a hit what it says."""
         store = self._store()
         await store.set(
             "old", b"rows", ttl=60, reads=[{"region": "eu", "replicas": [], "views": []}]

@@ -29,8 +29,7 @@ the same of the view (``views``), a read of a table or view whose rows the proce
 names it with when those rows were read (``in_memory``), a live read gives nothing (current at
 ``logged_at``). A cached answer gives what it was read from as its entry kept it, for the replicas
 and views may have been built again since, and the region whose data that was (``cached_region``):
-the row's own region is the one that answered, from its cache. Its sources are the entry's too:
-those the read that was kept named (REQ-1920, amended 2026-12-14)."""
+the row's own region is the one that answered, from its cache."""
 
 from __future__ import annotations
 
@@ -202,15 +201,13 @@ def _in_memory(key: tuple[str, str, str], read_at: Any) -> dict[str, str]:
 
 
 def read_from(plan: Any) -> dict[str, Any]:
-    """What ``plan``'s rows were read from: the region whose data they are, its sources, each
-    replica and each stored view with when the build it was read from completed, and each table or
+    """What ``plan``'s rows were read from: the region whose data they are, each replica and each stored view with when the build it was read from completed, and each table or
     view answered from its rows held in memory with when those were read (UTC, ISO 8601). Its audit
     row and its response-cache entry both record it. A replica read from its last completed copy
     because its refresh failed is marked past its freshness (REQ-860, amended 2026-12-14)."""
     past = plan.replicas_past_freshness
     return {
         "region": _region_of(plan),
-        "sources": sorted(plan.sources or ()),
         "replicas": [
             {
                 "source": key[0],
@@ -254,13 +251,6 @@ def cached_age(age_seconds: int, reads: Sequence[dict[str, Any]]) -> dict[str, A
     )
     assert age is not None  # a record is of at least one statement
     return age
-
-
-def cached_sources(reads: Sequence[dict[str, Any]]) -> frozenset[str]:
-    """The sources of a record the response cache answered: those its entry says the statements
-    it is of were read from (``reads``, :func:`read_from`), never what a route of them would find
-    now (REQ-1920, amended 2026-12-14)."""
-    return frozenset(source for read in reads for source in read["sources"])
 
 
 def merged_age(ages: Iterable[dict[str, Any] | None]) -> dict[str, Any] | None:
