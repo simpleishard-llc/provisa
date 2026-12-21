@@ -46,8 +46,11 @@ vi.mock("@graphiql/react", async (importOriginal) => ({
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({ role: { id: "analyst" }, selectedRoles: [{ id: "analyst" }] }),
 }));
+// One Set for every render, as the provider's state is: a new one each render re-runs every
+// effect that depends on it, and one whose answer re-renders the page then runs without end.
+const checkedDomains = vi.hoisted(() => new Set<string>());
 vi.mock("../context/DomainFilterContext", () => ({
-  useDomainFilter: () => ({ checkedDomains: new Set<string>() }),
+  useDomainFilter: () => ({ checkedDomains }),
 }));
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useAdminQueries")>()),
