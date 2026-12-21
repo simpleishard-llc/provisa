@@ -364,7 +364,7 @@ async def _connect_sources(
             state.federation_engine,
             [resolved_source(m) for m in attach],
             state.source_catalogs,
-            made_at,
+            made_at=made_at,
         )
     for model in attach:
         record_unattached(state, model.id, failed.get(model.id))

@@ -633,7 +633,10 @@ async def apply_configuration(
             domain_policy.configure(*own_domain_policy(state.settings_overrides))
         async with bound_to_request_org():
             register_sources(
-                state.federation_engine, list(config.sources), state.source_catalogs, made_at
+                state.federation_engine,
+                list(config.sources),
+                state.source_catalogs,
+                made_at=made_at,
             )
         await _build_source_pools_and_enums(config, made_at=made_at)
         await _resolve_pk_from_sources()

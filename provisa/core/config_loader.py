@@ -660,7 +660,8 @@ def register_sources(  # REQ-012, REQ-1266, REQ-1730, REQ-1919
     engine: Any,
     sources: list[Source],
     catalog_names: dict[str, str] | None = None,
-    made_at: int | None = None,
+    *,
+    made_at: int,
 ) -> list[str]:
     """(Re)issue the engine catalog of each source. Returns the ids whose catalog failed.
 
@@ -669,16 +670,17 @@ def register_sources(  # REQ-012, REQ-1266, REQ-1730, REQ-1919
     because on a wake this IS the catalog the next query reads. The caller decides which it is.
     ``catalog_names`` (REQ-1266) supplies the org-prefixed physical catalog name for a
     non-default org so the source attaches under its own namespace. ``made_at`` (REQ-1914): the
-    ``model`` stamp the sources were read no earlier than; None where it is not known.
+    ``model`` stamp the sources were read no earlier than.
     """
-    return list(attach_failures(engine, sources, catalog_names, made_at))
+    return list(attach_failures(engine, sources, catalog_names, made_at=made_at))
 
 
 def attach_failures(  # REQ-1914
     engine: Any,
     sources: list[Source],
     catalog_names: dict[str, str] | None = None,
-    made_at: int | None = None,
+    *,
+    made_at: int,
 ) -> dict[str, str]:
     """:func:`register_sources`, with why each catalog that failed did, by source id."""
     failed: dict[str, str] = {}
@@ -3520,12 +3522,17 @@ async def store_config(raw: dict, conn: "Connection") -> ProvisaConfig:  # REQ-1
     return parse_store_raw(await store_raw(raw, conn))
 
 
-async def attach_store_sources(  # REQ-1919, REQ-1266, REQ-1448
-    config: ProvisaConfig, engine: Any, catalog_names: dict[str, str] | None = None
+async def attach_store_sources(  # REQ-1919, REQ-1266, REQ-1448, REQ-1914
+    config: ProvisaConfig,
+    engine: Any,
+    catalog_names: dict[str, str] | None = None,
+    *,
+    made_at: int,
 ) -> list[str]:
     """(Re)issue the engine catalog of every source the store holds and prime the engine's
-    statistics. ``config`` is :func:`store_config`'s. Runs at every launch, wake and org build:
-    an engine's catalogs do not outlive it. Returns the ids whose catalog failed."""
-    failed = register_sources(engine, list(config.sources), catalog_names)
+    statistics. ``config`` is :func:`store_config`'s, read after the ``model`` stamp ``made_at``.
+    Runs at every launch, wake and org build: an engine's catalogs do not outlive it. Returns the
+    ids whose catalog failed."""
+    failed = register_sources(engine, list(config.sources), catalog_names, made_at=made_at)
     await _analyze_sources(engine, config, catalog_names)
     return failed

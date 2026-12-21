@@ -236,6 +236,8 @@ async def _load_and_register(  # REQ-314, REQ-315, REQ-316, REQ-317, REQ-320, RE
             state,
             Source(id=source_id, type=SourceType.openapi, path=spec_path),
             cast(SourceInput, SimpleNamespace(id=source_id)),
+            # REQ-1914: this save's: the source as it stands at its version is the one given.
+            versions[source_id],
         )
         if not_attached is not None:  # REQ-1914: saved, and the person saving is told
             raise HTTPException(status_code=502, detail=not_attached.message)

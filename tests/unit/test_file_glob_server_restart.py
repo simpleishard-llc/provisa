@@ -104,7 +104,7 @@ async def test_a_glob_table_registered_later_restarts_the_server_and_reattaches_
     monkeypatch.setattr(schema_common, "restart_source_server", restart)
     engine = SimpleNamespace(
         drop_source=lambda source_id, catalog_name: calls.append(("drop", catalog_name)),
-        register_source=lambda source, password, catalog_name: calls.append(
+        register_source=lambda source, password, catalog_name, made_at: calls.append(
             ("register", catalog_name)
         ),
     )
@@ -119,6 +119,7 @@ async def test_a_glob_table_registered_later_restarts_the_server_and_reattaches_
         runtime_sources={},
         federation_engine=engine,
         source_catalogs={"test": "_src_test"},
+        _active_runtime=lambda: SimpleNamespace(sources_at=1),
     )
     # The source discovered, its per-file tables only: nothing to start again.
     await app_rebuild.serve_registered_tables(state)
@@ -151,7 +152,7 @@ async def test_a_glob_table_on_a_files_source_created_in_the_admin_restarts_its_
     monkeypatch.setattr(schema_common, "restart_source_server", restart)
     engine = SimpleNamespace(
         drop_source=lambda source_id, catalog_name: calls.append(("drop", catalog_name)),
-        register_source=lambda source, password, catalog_name: calls.append(
+        register_source=lambda source, password, catalog_name, made_at: calls.append(
             ("register", catalog_name)
         ),
     )
@@ -168,6 +169,7 @@ async def test_a_glob_table_on_a_files_source_created_in_the_admin_restarts_its_
         runtime_sources={"test": row},
         federation_engine=engine,
         source_catalogs={"test": "_src_test"},
+        _active_runtime=lambda: SimpleNamespace(sources_at=1),
     )
     await app_rebuild.serve_registered_tables(state)
     assert calls == []

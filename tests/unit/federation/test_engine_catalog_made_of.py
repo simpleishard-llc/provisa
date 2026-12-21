@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: f5ab0dc8-cc57-43fb-a645-f531de1387a2
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -132,11 +133,14 @@ def test_a_catalog_of_the_same_connection_is_not_made_again(plane):
     assert coordinator.made == ["drop shop", "create shop at riga"]
 
 
-def test_another_credential_behind_the_same_reference_makes_it_again(plane):
+def test_another_credential_behind_the_same_reference_makes_it_again(plane, monkeypatch):
     coordinator = _Coordinator()
     backend, worker = _process(plane, coordinator)
-    backend.register_source(worker, _shop("riga"), "old", "shop", made_at=7)
-    backend.register_source(worker, _shop("riga"), "rotated", "shop", made_at=7)
+    shop = _shop("riga").model_copy(update={"password": "${env:SHOP_PASSWORD}"})
+    monkeypatch.setenv("SHOP_PASSWORD", "old")
+    backend.register_source(worker, shop, "old", "shop", made_at=7)
+    monkeypatch.setenv("SHOP_PASSWORD", "rotated")
+    backend.register_source(worker, shop, "rotated", "shop", made_at=7)
     assert coordinator.made.count("create shop at riga") == 2
 
 

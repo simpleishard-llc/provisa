@@ -858,14 +858,15 @@ class EngineBackend:
         source: Any,
         resolved_password: str,
         catalog_name: str | None = None,
-        made_at: int | None = None,
+        *,
+        made_at: int,
     ) -> None:
         """Native engines attach lazily at query time — nothing to provision here.
 
         ``catalog_name`` (REQ-1266) is the org-prefixed physical catalog name; native engines
         attach by source id at query time and ignore it (the ATTACH-alias namespacing lives in
         the native runtime), but the seam signature stays uniform across backends. ``made_at``
-        (REQ-1914): the ``model`` stamp ``source`` was read no earlier than; None where unknown."""
+        (REQ-1914): the ``model`` stamp ``source`` was read no earlier than."""
 
     def drop_source(self, state: Any, source_id: str, catalog_name: str | None = None) -> None:
         """No dynamic catalog to drop."""
@@ -1826,7 +1827,8 @@ class TrinoBackend(EngineBackend):
         source: Any,
         resolved_password: str,
         catalog_name: str | None = None,
-        made_at: int | None = None,
+        *,
+        made_at: int,
     ) -> None:
         """Register the source's catalog — its live attach. A source the operator floors
         (REQ-030/826/1141) is read only from its replica, so it has no catalog at all (REQ-1912):
@@ -1837,8 +1839,8 @@ class TrinoBackend(EngineBackend):
         REQ-1914: the catalog is every worker's and its properties cannot be read back, so what it
         was made of is recorded in the control plane (``attach_record``), in the catalog's turn.
         ``made_at``: the ``model`` stamp ``source`` was read no earlier than. A catalog made since
-        from newer rows stands; one of the same connection is not made again. None (rows of no
-        known age): the catalog is made, and recorded as made from the oldest rows."""
+        from newer rows stands, and one the coordinator holds as this statement makes it is not
+        made again."""
         from provisa.api.org_runtime import attach_record_of
         from provisa.core import catalog
         from provisa.core.operator_floor import floor_setting
@@ -1861,24 +1863,35 @@ class TrinoBackend(EngineBackend):
                 named = attach_type(source, self.engine)
                 if named is not None:
                     source = attach_view(source, named)
-                made = Made(made_at or 0, catalog_mark(source, resolved_password, name))
                 held = None if record is None else record.held(name)
-                if held is not None and made_at is not None and held.made_at > made_at:
+                if held is not None and held.made_at > made_at:
                     return  # made since from newer rows: never pointed back
-                if held is not None and held.mark == made.mark and catalog.has_catalog(conn, name):
-                    if made.made_at > held.made_at:
-                        assert record is not None  # held is read from it
-                        record.made(name, source.id, made)
-                    return
+
+                def standing(statement: str) -> bool:
+                    """The coordinator holds the catalog ``statement`` makes."""
+                    return (
+                        held is not None
+                        and held.mark == catalog_mark(statement, name)
+                        and catalog.has_catalog(conn, name)
+                    )
+
                 with redaction.held_for(self._opened_with(source.id, catalog_name)):
                     note_entered(
                         {"username": source.username, "password": resolved_password}, stored=True
                     )
-                    catalog.create_catalog(
-                        conn, source, resolved_password, catalog_name=catalog_name
+                    statement = catalog.create_catalog(
+                        conn,
+                        source,
+                        resolved_password,
+                        catalog_name=catalog_name,
+                        standing=standing,
                     )
-                if record is not None:
-                    record.made(name, source.id, made)
+                if record is None:
+                    return
+                if statement is None:
+                    record.forget(name)
+                else:
+                    record.made(name, source.id, Made(made_at, catalog_mark(statement, name)))
 
     @staticmethod
     def _opened_with(source_id: str, catalog_name: str | None) -> tuple[str, str, str | None]:

@@ -990,7 +990,7 @@ def engine_unreachable(state, source_id: str, source_type: str) -> MutationResul
 
 
 def _register_source_on_engine(
-    state, model, input: SourceInput, made_at: int | None = None
+    state, model, input: SourceInput, made_at: int
 ) -> MutationResult | None:
     """Provision the source on the bound engine (mirrors config_loader path). ``made_at``: the
     ``model`` stamp the save was stored at (REQ-1914).

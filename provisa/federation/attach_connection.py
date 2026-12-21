@@ -138,16 +138,10 @@ def connection_mark(source: Any) -> str:
     return _digest(json.dumps(fields, sort_keys=True, default=str), source.catalog)
 
 
-def catalog_mark(source: Any, resolved_password: str, catalog: str) -> str:
-    """:func:`connection_mark` of the catalog ``catalog`` made for ``source`` with its credential
-    resolved: a catalog given another credential behind the same reference is of another
-    connection."""
-    from types import SimpleNamespace
-
-    fields = {name: getattr(source, name, None) for name in _FIELDS}
-    return connection_mark(
-        SimpleNamespace(**{**fields, "password": resolved_password or None}, catalog=catalog)
-    )
+def catalog_mark(statement: str, catalog: str) -> str:
+    """What is recorded of the statement that made the engine catalog ``catalog``, which holds its
+    connection's credential: a slow digest salted with the catalog name (``attach_record``)."""
+    return _digest(statement, catalog)
 
 
 @functools.lru_cache(maxsize=1024)

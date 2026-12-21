@@ -15,6 +15,7 @@
 import logging
 import re
 import time
+from collections.abc import Callable
 
 from provisa.core.models import Source
 from provisa.compiler.sql_literals import sql_literal
@@ -138,7 +139,8 @@ def create_catalog(
     source: Source,
     resolved_password: str,
     catalog_name: str | None = None,
-) -> None:  # REQ-012, REQ-250, REQ-251, REQ-1266
+    standing: Callable[[str], bool] | None = None,
+) -> str | None:  # REQ-012, REQ-250, REQ-251, REQ-1266, REQ-1914
     """Drop and recreate the Trino dynamic catalog for a registered source.
 
     ``catalog_name`` (REQ-1266) is the org-prefixed physical catalog name; when omitted
@@ -151,6 +153,10 @@ def create_catalog(
     ``trino_system_catalogs.register_catalog``. Rotating the source password left every source
     catalog authenticating with the dead credential until the catalog was dropped by hand.
     Registration runs at config load and on admin source registration, never per query.
+
+    REQ-1914: returns the ``CREATE CATALOG`` statement the catalog is made by; None for a source
+    that has no catalog of its own. ``standing``: asked with that statement, whether the catalog
+    the coordinator holds was made by it, which is then left standing.
     """
     catalog_name = catalog_name or _to_catalog_name(source.id)
 
@@ -162,13 +168,13 @@ def create_catalog(
     trino_connector = TRINO_CONNECTORS.get(stype)
     if trino_connector is None:
         log.warning("No Trino connector for source type %r — skipping catalog creation", stype)
-        return
+        return None
     from provisa.federation.connector_base import LIVE_IN_PLACE
 
     if trino_connector.mechanism not in LIVE_IN_PLACE:
         # REQ-1912: a source Trino cannot read in place is read from its replica, addressed in the
         # store's replicas schema. It has no catalog of its own: there is nothing live to attach.
-        return
+        return None
     connector = _validate_identifier(trino_connector.trino_connector)
     props = trino_connector.catalog_details(source, catalog_name)
     client_file_wait = 0.0
@@ -182,7 +188,7 @@ def create_catalog(
             # a catalog that was never made ("Catalog 'x' not found"), with nothing saying why.
             raise TrinoCatalogNotCreated(source.id, stype, trino_connector.trino_connector)
         # A reachable type with no Source-row props (e.g. kafka, registered via create_kafka_catalog).
-        return
+        return None
 
     # REQ-250/251: write table-description files the connector reads before the
     # catalog is created (redis).
@@ -206,7 +212,7 @@ def create_catalog(
                 source.id,
                 shard,
             )
-            return
+            return None
 
     if stype == "kafka":
         props, client_file_wait = _with_kafka_client(source, props, catalog_name)
@@ -216,6 +222,9 @@ def create_catalog(
         props = with_catalog_dirs(source, props, catalog_name)
 
     props_sql = ", ".join(f"\"{k}\" = '{_escape_sql_string(v)}'" for k, v in props.items())
+    statement = f"CREATE CATALOG {catalog_name} USING {connector} WITH ({props_sql})"
+    if standing is not None and standing(statement):
+        return statement
 
     # Failed source registration must not continue silently — propagate.
     cur = conn.cursor()
@@ -225,16 +234,13 @@ def create_catalog(
     except TrinoQueryError as exc:
         raise drop_refused(catalog_name, exc) from exc
 
-    _create_waiting_for_client_file(
-        conn,
-        f"CREATE CATALOG {catalog_name} USING {connector} WITH ({props_sql})",
-        client_file_wait,
-    )
+    _create_waiting_for_client_file(conn, statement, client_file_wait)
 
     # REQ-1730: delta_lake/iceberg's shared metastore starts out empty — post_create is where
     # TrinoIcebergConnector/TrinoDeltaLakeConnector register the source's one table into it.
     # Every other connector's default no-op keeps this a behavior change for exactly those two.
     trino_connector.post_create(conn, source, catalog_name)
+    return statement
 
 
 def create_kafka_catalog(
