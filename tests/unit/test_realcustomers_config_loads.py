@@ -138,7 +138,7 @@ async def test_the_crm_relates_to_the_customer_through_its_name_not_its_lei(
     views = [served.hub_table(e["name"]) for e in listed]
     views += [served.link_table(d) for d in sorted({c["domain_id"] for c in held})]
     ids = {(v.kind, v.key): 1000 + i for i, v in enumerate(views)}
-    rels = served.relationships(listed, held, registered=[], naming_rules=[], ids=ids)
+    rels = served.relationships(listed, held, registered=[], naming_rules=[], ids=ids, tables={})
     by_table = {
         r["via_type_value"].split(".")[0]: r["via_type_value"]
         for r in rels

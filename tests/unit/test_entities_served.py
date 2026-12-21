@@ -158,7 +158,7 @@ def test_entity_table_ids_are_negative_stable_and_never_a_class_tables():
 
 
 def test_a_build_serves_each_built_hub_and_link_table_and_their_relationships():
-    rels = relationships(ENTITIES, DECLARED, registered=[], naming_rules=[], ids=IDS)
+    rels = relationships(ENTITIES, DECLARED, registered=[], naming_rules=[], ids=IDS, tables={})
     assert {(r["source_table_id"], r["target_table_id"], r["via_table_id"]) for r in rels} == {
         (102, 101, None),
         (7, 101, 201),
@@ -170,7 +170,7 @@ def test_a_build_serves_each_built_hub_and_link_table_and_their_relationships():
 def test_the_values_table_relates_to_its_hub_on_hub_key():
     # A reader of both joins party__values.hub_key = party.hub_key as an approved relationship
     # (resolve_entity's governed read joins them as the caller).
-    rels = relationships(ENTITIES, DECLARED, registered=[], naming_rules=[], ids=IDS)
+    rels = relationships(ENTITIES, DECLARED, registered=[], naming_rules=[], ids=IDS, tables={})
     (rel,) = [r for r in rels if r["source_table_id"] == 102]
     assert (rel["source_column"], rel["target_table_id"], rel["target_column"]) == (
         "hub_key",
@@ -189,7 +189,7 @@ def test_the_values_table_relates_to_its_hub_on_hub_key():
 def test_the_values_table_reaches_its_hub_under_value_of_not_the_sources_type():
     # REQ-2281: a values table's relationship is pinned VALUE_OF, so MATCH (x)-[:IS_PARTY]->(:Party)
     # walks only the source tables' rows, never the values table's.
-    rels = relationships(ENTITIES, DECLARED, registered=[], naming_rules=[], ids=IDS)
+    rels = relationships(ENTITIES, DECLARED, registered=[], naming_rules=[], ids=IDS, tables={})
     by_source = {r["source_table_id"]: r for r in rels}
     values = by_source[102]
     assert (values["alias"], values["cypher_type"]) == ("VALUE_OF", "VALUE_OF")
@@ -198,18 +198,20 @@ def test_the_values_table_reaches_its_hub_under_value_of_not_the_sources_type():
 
 def test_a_values_table_not_built_yet_relates_nothing():
     ids = {k: v for k, v in IDS.items() if k != (VALUES, "party")}
-    rels = relationships(ENTITIES, DECLARED, registered=[], naming_rules=[], ids=ids)
+    rels = relationships(ENTITIES, DECLARED, registered=[], naming_rules=[], ids=ids, tables={})
     assert 102 not in {r["source_table_id"] for r in rels}
 
 
 def test_an_entity_not_built_yet_serves_nothing():
     ids = {k: v for k, v in IDS.items() if k != (HUB, "party")}
-    assert relationships(ENTITIES, DECLARED, registered=[], naming_rules=[], ids=ids) == []
+    assert (
+        relationships(ENTITIES, DECLARED, registered=[], naming_rules=[], ids=ids, tables={}) == []
+    )
 
 
 def test_a_domain_whose_links_are_not_built_generates_no_relationship():
     ids = {k: v for k, v in IDS.items() if k != (LINKS, "billing")}
-    rels = relationships(ENTITIES, DECLARED, registered=[], naming_rules=[], ids=ids)
+    rels = relationships(ENTITIES, DECLARED, registered=[], naming_rules=[], ids=ids, tables={})
     assert {r["source_table_id"] for r in rels} == {102, 7}
 
 
@@ -219,7 +221,7 @@ def test_a_link_table_is_served_once_for_every_entity_its_domain_feeds():
     declared = [*DECLARED, {**DECLARED[0], "entity": "contact", "table_id": 8}]
     entities = [*ENTITIES, {"name": "contact", "term_id": 4}]
     ids = {**IDS, (HUB, "contact"): 103}
-    rels = relationships(entities, declared, registered=[], naming_rules=[], ids=ids)
+    rels = relationships(entities, declared, registered=[], naming_rules=[], ids=ids, tables={})
     via = {(r["source_table_id"], r["via_table_id"]) for r in rels if r["via_table_id"]}
     assert via == {(7, 201), (8, 201), (9, 202)}
     assert link_table("crm") == link_table("crm")
@@ -248,7 +250,7 @@ def test_a_name_or_identifier_grounding_of_any_type_relates_its_table_to_the_hub
         only(12, "ssn", "identifier", key_space="us_ssn", data_type="integer"),
         only(13, "code", "name", data_type="varchar"),
     ]
-    rels = relationships(ENTITIES, declared, registered=[], naming_rules=[], ids=IDS)
+    rels = relationships(ENTITIES, declared, registered=[], naming_rules=[], ids=IDS, tables={})
     assert sorted((r["source_table_id"], r["source_column"]) for r in rels) == [
         (7, "email"),
         (9, "email"),
@@ -280,6 +282,7 @@ def test_a_keyed_entitys_integer_key_relates_its_authoritative_table_to_the_hub(
         registered=[],
         naming_rules=[],
         ids=ids,
+        tables={},
     )
     [rel] = [r for r in rels if r["via_table_id"] is not None]
     assert (rel["source_table_id"], rel["source_column"], rel["target_table_id"]) == (
@@ -315,3 +318,95 @@ def test_stored_names_table_holds_every_served_table_id():
     from provisa.core.schema_org import model_names
 
     assert isinstance(model_names.c.table_id.type, BigInteger)
+
+
+#: The build's source tables, by id, as ``db_queries.fetch_tables`` rows hold them.
+SOURCE_TABLES = {
+    7: {"id": 7, "source_id": "pg", "schema_name": "public", "table_name": "customers"},
+    9: {"id": 9, "source_id": "pg", "schema_name": "public", "table_name": "accounts"},
+}
+
+
+def _hub_to_sources(rels: list[dict]) -> dict[int, dict]:
+    return {r["target_table_id"]: r for r in rels if r["source_table_id"] == 101}
+
+
+def test_the_hub_reaches_each_grounded_source_table_through_its_domains_links():
+    # REQ-2281 (amended 2026-12-20, THE HUB REACHES ITS SOURCES): beside each source table's
+    # many-to-one to the hub, its reverse: a one-to-many from the hub to that table through the
+    # same link table and the same source_ref, named for the table.
+    rels = relationships(
+        ENTITIES, DECLARED, registered=[], naming_rules=[], ids=IDS, tables=SOURCE_TABLES
+    )
+    assert {(r["source_table_id"], r["target_table_id"], r["via_table_id"]) for r in rels} == {
+        (102, 101, None),
+        (7, 101, 201),
+        (9, 101, 202),
+        (101, 7, 201),
+        (101, 9, 202),
+    }
+    reached = _hub_to_sources(rels)
+    customers = reached[7]
+    assert (customers["source_column"], customers["target_column"]) == ("hub_key", "email")
+    # The junction's columns swap ends; its discriminator is the forward relationship's.
+    assert (customers["via_source_column"], customers["via_target_column"]) == (
+        "hub_key",
+        "raw_value",
+    )
+    assert (customers["via_type_column"], customers["via_type_value"]) == (
+        "source_ref",
+        "customers.email",
+    )
+    assert customers["cardinality"] == "one-to-many"
+    assert customers["generated"] is True
+    assert customers["target_table_name"] == "customers"
+    assert customers["via_table_name"] == LINK_TABLE
+    # Named for the table it reaches, on GraphQL and Cypher, apart from the forward IS_PARTY.
+    assert {t: (r["graphql_field"], r["cypher_type"]) for t, r in reached.items()} == {
+        7: ("customers", "HAS_CUSTOMER"),
+        9: ("accounts", "HAS_ACCOUNT"),
+    }
+    assert all(r["graphql_alias"] == r["graphql_field"] for r in reached.values())
+    assert len({r["id"] for r in rels}) == len(rels)
+
+
+def test_the_hubs_field_to_a_source_table_follows_its_alias():
+    tables = {**SOURCE_TABLES, 7: {**SOURCE_TABLES[7], "alias": "clients"}}
+    rels = relationships(ENTITIES, DECLARED, registered=[], naming_rules=[], ids=IDS, tables=tables)
+    assert _hub_to_sources(rels)[7]["graphql_field"] == "clients"
+
+
+def test_two_source_tables_of_one_name_are_two_fields_of_the_hub():
+    # crm.customers and billing.customers: one field each, named for its domain and table.
+    declared = [DECLARED[0], {**DECLARED[1], "table_name": "customers"}]
+    tables = {**SOURCE_TABLES, 9: {**SOURCE_TABLES[9], "table_name": "customers"}}
+    rels = relationships(ENTITIES, declared, registered=[], naming_rules=[], ids=IDS, tables=tables)
+    reached = _hub_to_sources(rels)
+    assert {t: r["graphql_field"] for t, r in reached.items()} == {
+        7: "crmCustomers",
+        9: "billingCustomers",
+    }
+    assert len({r["id"] for r in reached.values()}) == 2
+
+
+def test_a_relationship_registered_by_hand_is_not_doubled_either_way():
+    # A steward's relationship from the hub to customers on the grounded column suppresses both
+    # the generated relationship and its reverse.
+    registered = {
+        "id": "r1",
+        "source_table_id": 101,
+        "source_column": "hub_key",
+        "target_table_id": 7,
+        "target_column": "email",
+    }
+    rels = relationships(
+        ENTITIES, DECLARED, registered=[registered], naming_rules=[], ids=IDS, tables=SOURCE_TABLES
+    )
+    assert 7 not in {r["source_table_id"] for r in rels}
+    assert set(_hub_to_sources(rels)) == {9}
+
+
+def test_a_source_table_the_build_does_not_serve_is_reached_by_no_field():
+    tables = {9: SOURCE_TABLES[9]}
+    rels = relationships(ENTITIES, DECLARED, registered=[], naming_rules=[], ids=IDS, tables=tables)
+    assert set(_hub_to_sources(rels)) == {9}
