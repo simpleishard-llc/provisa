@@ -18,6 +18,8 @@
 // (amended 2026-12-07): the Sources tab lists the attributes from the term, and the edit form
 // holds each attribute's survivorship rule. REQ-2281 (amended 2026-12-10): a foreign key adds a
 // Referenced by section to the Sources tab (entity-referenced-by-render.spec.ts); party has none.
+// REQ-2281 (amended 2026-12-16): the Overview tab holds a Defined section, the library sections
+// that define the entity's term, beside its column scan.
 
 import { test, expect } from "./coverage";
 
@@ -196,6 +198,23 @@ const STATING = {
   ],
 };
 
+// Every field the defined route answers for a section (fetchTermDefiningSections).
+const DEFINED = {
+  sections: [
+    {
+      key: "doc-3-s-12",
+      document_id: 3,
+      document_title: "Customer data policy",
+      section_heading: "Parties",
+      heading_path: "Definitions > Parties",
+      section_page: 4,
+      state: "current",
+      needs_review: false,
+      cited_by: "steward@acme",
+    },
+  ],
+};
+
 for (const width of [1280, 1900]) {
   test(`the Entities detail panel keeps the standard body at ${width}px`, async ({
     page,
@@ -225,6 +244,10 @@ for (const width of [1280, 1900]) {
       (url) => url.pathname === "/admin/entity-graph/stating",
       (route) => route.fulfill({ json: STATING }),
     );
+    await page.route(
+      (url) => url.pathname === "/admin/reference-library/terms/7/defined",
+      (route) => route.fulfill({ json: DEFINED }),
+    );
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/context/entities?entity=party");
     const panel = page.getByTestId("entity-detail-party");
@@ -232,7 +255,7 @@ for (const width of [1280, 1900]) {
     await expect(panel).toHaveClass(/panel-body/);
     // Each tab holds its own sections; each is laid out at this width.
     const TABS: [string, number, string][] = [
-      ["overview", 1, "entity-read-party"],
+      ["overview", 2, "entity-defined-party-doc-3-s-12"],
       ["sources", 3, "entity-attribute-tier"],
       ["matching", 3, "entity-aliases-section"],
       ["references", 2, "entity-edge-rel-9"],
