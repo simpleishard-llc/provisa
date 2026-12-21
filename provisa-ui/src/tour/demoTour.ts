@@ -187,6 +187,8 @@ const MODAL_CLOSE = ".mantine-Modal-close";
 const FIND_TERMS_DIALOG = '[data-testid="find-terms-dialog"]';
 const FIND_TERMS_QUEUE = '[data-testid="find-terms-queue"]';
 const FIND_TERMS_CLOSE = `${FIND_TERMS_DIALOG} .mantine-Modal-close`;
+/** What Find terms shows when the server refuses the scan its Start asked for. */
+const FIND_TERMS_PROBLEM = '[data-testid="find-terms-problem"]';
 /** The glossary's menu that offers Find terms, and its item. */
 const GLOSSARY_GENERATE_MENU = "glossary-generate-menu";
 const GLOSSARY_FIND_TERMS = "glossary-find-terms-btn";
@@ -558,6 +560,9 @@ function demoTourStep(
         { do: "press", target: { testId: "find-terms-cancel" } },
       ],
       element: `${FIND_TERMS_QUEUE}${scanOf(url, "failed")}`,
+      // A Start the server refuses (no model for finding terms, a domain outside the selection)
+      // opens no scan, so no Stop is drawn: the step stops at once on Find terms' own refusal.
+      absent: FIND_TERMS_PROBLEM,
       waitMs: RESULT_WAIT_MS,
       clickAfterNext: FIND_TERMS_CLOSE,
     };

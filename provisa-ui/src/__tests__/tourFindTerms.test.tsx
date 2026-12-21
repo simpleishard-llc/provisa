@@ -227,6 +227,46 @@ describe("a find_terms step", () => {
     expect(api.startScan).toHaveBeenCalledWith({ url: RULE }, ["bank"], null);
     await waitFor(() => expect(document.querySelector(find.element)).not.toBeNull());
   });
+
+  it("stops at once, naming why, when Find terms refuses the scan it starts", async () => {
+    // A server with no model for finding terms answers Start with its refusal: no scan opens, so
+    // no Stop is ever drawn, and the step said only that it was taking longer than expected.
+    const [find] = STEPS;
+    const refusal = "Find terms: no AI model is set for finding terms";
+    api.fetchScans.mockResolvedValue([]);
+    api.startScan.mockRejectedValue(new Error(refusal));
+    dialog();
+    await screen.findByTestId("find-terms-start");
+    const upToStart = (find.actions as UiAction[]).slice(0, -1);
+    const acted = await runUiActions(upToStart, RUN);
+    expect(acted.success).toBe(true);
+    expect(find.absent).toBeDefined();
+    await waitFor(() => expect(document.querySelector(find.absent!)).not.toBeNull());
+    expect(document.querySelector(find.absent!)!.textContent).toBe(refusal);
+    expect(document.querySelector(find.element)).toBeNull();
+  });
+
+  it("waits no longer for Stop once the step has stopped on the refusal", async () => {
+    // The tour aborts the step's waits when its page refuses (watchStepStops); the press of a Stop
+    // that will never be drawn ends with them, not after the anchor's whole window.
+    const [find] = STEPS;
+    api.fetchScans.mockResolvedValue([]);
+    api.startScan.mockRejectedValue(new Error("Find terms: no AI model is set for finding terms"));
+    dialog();
+    await screen.findByTestId("find-terms-start");
+    const abort = new AbortController();
+    const refused = waitFor(() => expect(document.querySelector(find.absent!)).not.toBeNull()).then(
+      () => abort.abort(),
+    );
+    const acted = await runUiActions(find.actions as UiAction[], {
+      ...RUN,
+      waitMs: 60000,
+      signal: abort.signal,
+    });
+    await refused;
+    expect(acted.success).toBe(false);
+    expect(api.cancelScan).not.toHaveBeenCalled();
+  });
 });
 
 describe("a scan step", () => {

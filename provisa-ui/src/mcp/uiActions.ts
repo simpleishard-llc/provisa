@@ -183,11 +183,17 @@ function find(target: UiTarget): Found {
 }
 
 /** The target once the screen has it, or why it does not within the wait. */
-async function located(target: UiTarget, waitMs: number): Promise<Found> {
+async function located(
+  target: UiTarget,
+  waitMs: number,
+  signal: AbortSignal | undefined,
+): Promise<Found> {
   const deadline = Date.now() + waitMs;
   for (;;) {
     const found = find(target);
-    if ("el" in found || Date.now() >= deadline) return found;
+    // Steps abandoned while one waits (a tour step that stopped on its page's refusal) wait no
+    // longer for an element that will not come.
+    if ("el" in found || Date.now() >= deadline || signal?.aborted) return found;
     await sleep(100);
   }
 }
@@ -457,7 +463,7 @@ export async function runUiActions(
       steps.push("Stopped: the steps were abandoned.");
       return { success: false, steps };
     }
-    const found = await located(action.target, ctx.waitMs);
+    const found = await located(action.target, ctx.waitMs, ctx.signal);
     if ("refusal" in found) {
       steps.push(found.refusal);
       return { success: false, steps };
