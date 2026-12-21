@@ -242,6 +242,23 @@ def view_of(row: Mapping[str, Any]) -> ServedTable | None:
     return None
 
 
+#: The name a generated relationship's junction is known to a client by, per junction kind.
+_JUNCTION_NAMES = {LINKS: LINK_TABLE, EDGES: EDGE_TABLE}
+
+
+def junction_name(schema_name: str, registered_name: str) -> str:
+    """The name a client knows a relationship's junction by (REQ-1586, REQ-2281): a domain's link
+    or edge view by its kind's model name (``entity_links``, ``entity_edges``), the same for every
+    domain, never the stored name it is registered under; any other junction by its registered
+    name. The Entities page tells an entity edge from any other relationship by it
+    (provisa-ui/src/api/entityInstances.ts)."""
+    if schema_name == VIEW_SCHEMA:
+        for kind, name in _JUNCTION_NAMES.items():
+            if registered_name.startswith(f"entity_{kind}__"):
+                return name
+    return registered_name
+
+
 def served_ids(tables: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], int]:
     """The id of each entity view among the build's ``tables``, by (kind, key)."""
     out: dict[tuple[str, str], int] = {}

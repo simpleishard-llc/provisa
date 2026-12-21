@@ -66,6 +66,7 @@ from provisa.api.rest.registered_call import (
     intercept_precompile,
 )
 from provisa.compiler.naming import apply_cql_property as _cql_prop
+from provisa.entities.served import junction_name
 
 
 from provisa.executor import stats as _qs_mod
@@ -1489,8 +1490,11 @@ def _graph_schema(request: Request, include_withdrawn: bool) -> JSONResponse:
                     # REQ-1586: the associative table a junction-backed edge traverses, by the
                     # name it is registered under, and the columns of it that read as
                     # relationship properties. Both are absent on an
-                    # FK/PK-backed edge, which is how a client tells the two apart.
-                    "junction_table_name": r.via.registered_name if r.via else None,
+                    # FK/PK-backed edge, which is how a client tells the two apart. REQ-2281: a
+                    # domain's entity link or edge view by its kind's name, never its stored name.
+                    "junction_table_name": (
+                        junction_name(r.via.schema_name, r.via.registered_name) if r.via else None
+                    ),
                     "properties": sorted(r.properties.keys()),
                     # REQ-2135: what it joins, the same for a join declared from both ends.
                     "join": r.join,
