@@ -112,6 +112,84 @@ def has_windowed_views(state: Any) -> bool:
     return bool(_windowed(state))
 
 
+#: id(tables list) -> (that list, the view map, the Classes, the ids :func:`windowed_reach` found).
+#: A model change replaces each (``AppState`` assigns them, never edits one in place once served).
+_REACH: dict[int, tuple[Any, Any, Any, frozenset[int]]] = identity_caches.registered({})
+_REACH_MAX = 64
+
+
+def windowed_reach(state: Any) -> frozenset[int]:
+    """The registered tables a read of which reads a view that declares a window: each such view,
+    and each view or Class whose definition reads one, however deep. Declared, whether or not the
+    view is stored now: a view is materialized and dropped without the model changing. Worked out
+    once per model version."""
+    tables = getattr(state, "tables", None)
+    windowed = _windowed(state)
+    if not tables or not windowed:
+        return frozenset()
+    views, classes = state.view_sql_map, state.class_tables
+    held = _REACH.get(id(tables))
+    if held is not None and held[0] is tables and held[1] is views and held[2] is classes:
+        return held[3]
+    reach = _reach(state, tables, windowed, views, classes)
+    if len(_REACH) >= _REACH_MAX:
+        _REACH.clear()  # one entry per live org's model; a reload leaves the old ones behind
+    identity_caches.keep(_REACH, tables, (tables, views, classes, reach))
+    return reach
+
+
+def _reach(
+    state: Any, tables: list[dict], windowed: tuple[dict, ...], views: Any, classes: Any
+) -> frozenset[int]:
+    """:func:`windowed_reach`, worked out: a view by the views its definition names (as its
+    expansion reads them), a Class by the tables bound to it."""
+    from provisa.compiler.view_expand import parsed_view, read_views, view_key  # noqa: PLC0415
+    from provisa.mv.view_read import lowered_view_catalog  # noqa: PLC0415
+
+    ids = {
+        key: r["id"]
+        for r in tables
+        if (key := view_key(r["schema_name"], r["table_name"])) in views
+    }
+    reached_ids = {r["id"] for r in windowed}
+    reached = {view_key(r["schema_name"], r["table_name"]) for r in windowed}
+    catalog = lowered_view_catalog(state)
+    reads: dict[str, frozenset[str]] = {}
+    for key, body in views.items():
+        if key not in classes:
+            reads[key] = read_views(parsed_view(body), views, view_catalog=catalog)
+    grown = True
+    while grown:
+        grown = False
+        for key in views:
+            if key in reached:
+                continue
+            if key in classes:
+                hit = any(b["table_id"] in reached_ids for b in classes[key]["class_bindings"])
+            else:
+                hit = not reached.isdisjoint(reads[key])
+            if hit:
+                reached.add(key)
+                if key in ids:
+                    reached_ids.add(ids[key])
+                grown = True
+    return frozenset(reached_ids)
+
+
+def until_a_window_opens(state: Any) -> float | None:
+    """When the first stored view outside its window now opens it, for a user's read: from then on
+    a fresh one may answer, in its tables' place, a statement it answered none of before
+    (``mv.load_window.readable_now``), and nothing moves an epoch to say so. None when none is
+    closed now."""
+    now = time.time()
+    opens = [
+        next_window_open(window, now)
+        for row in _windowed(state)
+        if (window := _window(row, state)) is not None and not window_open(window, now)
+    ]
+    return min(opens, default=None)
+
+
 def refuse_outside_window(state: Any, table_ids: tuple[int, ...] | list[int]) -> None:
     """Refuse a user's read of a materialized view the statement names, outside its window."""
     if not users_read():
