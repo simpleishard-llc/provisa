@@ -1198,23 +1198,73 @@ def _carry_warning(source_id: str, export: str, message: dict) -> None:
     warn(ServerWarning(code=code, message=text, params=params))
 
 
-def pulled(items: Iterator[Any], depth: int = _QUEUED) -> Iterator[Any]:
+class PullStopped(Exception):
+    """What the reader of a stopped :class:`Pulled` takes next: the call ended before its last
+    batch."""
+
+    def __init__(self) -> None:
+        super().__init__("the call's batches were stopped before their end")
+
+
+def _hand_over(handed: queue.Queue, item: Any, stop: threading.Event) -> None:  # noqa: ANN401
+    """``item``, a pull's last, to its reader. Once the pull is stopped the reader may take no more
+    (its scan was interrupted): ``item`` takes the place of what it has not taken, which is not
+    wanted any more, rather than waiting for room."""
+    while not stop.is_set():
+        try:
+            handed.put(item, timeout=0.1)
+            return
+        except queue.Full:
+            continue
+    while True:
+        try:
+            handed.put_nowait(item)
+            return
+        except queue.Full:
+            try:
+                handed.get_nowait()
+            except queue.Empty:
+                pass  # the reader took one meanwhile: there is room now
+
+
+class Pulled(Iterator[Any]):
+    """A call's batches as :func:`pulled` hands them over. :meth:`stop`, from any thread, ends the
+    pull: its thread closes the call's batches, which cancels the call in its host, and hands over
+    no more."""
+
+    def __init__(self, context: Any, items: Iterator[Any], depth: int) -> None:
+        self._stop = threading.Event()
+        self._each = _pull_in(context, items, depth, self._stop)
+
+    def __iter__(self) -> Pulled:
+        return self
+
+    def __next__(self) -> Any:  # noqa: ANN401 -- one of the call's batches
+        return next(self._each)
+
+    def stop(self) -> None:
+        """End the pull. A thread is iterating the batches (a reader's scan), so they are not
+        closed here but by the pulling thread, as it takes its next one."""
+        self._stop.set()
+
+
+def pulled(items: Iterator[Any], depth: int = _QUEUED) -> Pulled:
     """``items`` -- a call's batches -- pulled on one thread of their own, in the caller's context,
     and handed over through a queue of ``depth``: for a reader that takes them on threads of its own
     (DuckDB's scan of a RecordBatchReader), so the call's stage is entered and left on one thread,
-    in the request it belongs to. Closing this ends the call (its generator is closed)."""
+    in the request it belongs to. Stopping it (:meth:`Pulled.stop`), or dropping it, ends the call
+    (its generator is closed)."""
     import contextvars
 
     # Here, not in the generator: its body starts at the first pull, on the reader's thread, which
     # is in no request.
-    return _pull_in(contextvars.copy_context(), items, depth)
+    return Pulled(contextvars.copy_context(), items, depth)
 
 
 def _pull_in(
-    context: Any, items: Iterator[Any], depth: int
+    context: Any, items: Iterator[Any], depth: int, stop: threading.Event
 ) -> Iterator[Any]:  # a contextvars.Context
     handed: queue.Queue = queue.Queue(maxsize=depth)
-    stop = threading.Event()
 
     def pull() -> None:
         try:
@@ -1228,13 +1278,14 @@ def _pull_in(
                 if stop.is_set():
                     break
         except BaseException as exc:  # noqa: BLE001 -- the call's failure, raised to its reader
-            handed.put(exc)
+            _hand_over(handed, exc, stop)
             return
         finally:
             close = getattr(items, "close", None)
             if close is not None:
                 close()
-        handed.put(_PULLED_DONE)
+        # A stopped pull ends its reader in an error, never as if the call's batches were all.
+        _hand_over(handed, PullStopped() if stop.is_set() else _PULLED_DONE, stop)
 
     threading.Thread(target=context.run, args=(pull,), name="code-call-pull", daemon=True).start()
     try:

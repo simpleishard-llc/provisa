@@ -121,6 +121,7 @@ async def test_governance_does_not_starve_concurrent_request(monkeypatch):
             False,
             {SOURCE_ID},
             (),
+            {},
         )
 
     ticks = 0
