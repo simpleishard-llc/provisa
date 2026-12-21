@@ -70,6 +70,7 @@ const term: GlossaryTermDetail = {
       table_name: "orders",
       alias: null,
       domain_id: "sales",
+      text: true,
     },
   ],
   edges_in: [{ term_id: 2, rel_type: "KIND_OF", name: "Buyer", domains: [] }],

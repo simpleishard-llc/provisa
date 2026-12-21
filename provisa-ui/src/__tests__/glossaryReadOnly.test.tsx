@@ -104,6 +104,7 @@ const REVENUE_DETAIL: GlossaryTermDetail = {
       table_name: "orders",
       alias: "Orders",
       domain_id: "sales",
+      text: true,
     },
   ],
   edges_out: [{ term_id: 2, rel_type: "RELATED_TO", name: "Churn", domains: [] }],

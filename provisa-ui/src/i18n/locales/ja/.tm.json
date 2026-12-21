@@ -3604,6 +3604,7 @@
   "ja/glossaryTab.json::glossaryTab.purposeTitle": "What the ontology is for",
   "ja/glossaryTab.json::glossaryTab.readOnly": "Read-only",
   "ja/glossaryTab.json::glossaryTab.readOnlyHint": "You can read the ontology but not curate it. Curating terms, definitions and relationships needs the glossary_rw capability.",
+  "ja/glossaryTab.json::glossaryTab.refNotText": "Linked, not text",
   "ja/glossaryTab.json::glossaryTab.refsTitle": "Grounded in columns",
   "ja/glossaryTab.json::glossaryTab.rejectEdge": "Reject",
   "ja/glossaryTab.json::glossaryTab.rejectedEdges": "Rejected",

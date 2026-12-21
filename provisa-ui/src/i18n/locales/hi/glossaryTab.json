@@ -26,6 +26,7 @@
     "created": "शब्द {{name}} बनाया गया।",
     "refsTitle": "कॉलमों में आधारित",
     "noRefs": "किसी कॉलम में आधारित नहीं",
+    "refNotText": "जुड़ा हुआ, टेक्स्ट नहीं",
     "colColumn": "कॉलम",
     "colTable": "टेबल",
     "colSource": "स्रोत",

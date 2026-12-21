@@ -8,10 +8,12 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Tags a column carries through its glossary term (REQ-2145).
+"""Tags a column carries through its glossary term (REQ-2145, REQ-2282).
 
-pii is on columns, and on a Property term, and only the tags that reach columns (FLOWING_TAGS: pii)
-pass from a term to its columns; any other tag on a term stays on the term. Only a term that is defined and in service -- live, or
+pii and natural_language are on columns, and on a Property term, and only the tags that reach
+columns (FLOWING_TAGS) pass from a term to its columns; any other tag on a term stays on the term.
+natural_language reaches only the term's columns whose type is text (TEXT_ONLY_TAGS), with its
+parameter unchanged. Only a term that is defined and in service -- live, or
 deprecated -- carries a tag; a draft (undefined) or retired term governs nothing. Every column whose
 ref is on such a term tagged pii carries pii, sensitive included (REQ-1943). Nothing is copied: the
 column's tags are read as its own assignments plus its term's, here, so a column moved onto the
@@ -29,7 +31,7 @@ changes no inherited tag by construction: a draft governs nothing, and a key ref
 between Classes, which carry no tag. A column's own tags never change on a move.
 """
 
-# Requirements: REQ-2145
+# Requirements: REQ-2145, REQ-2282
 
 from __future__ import annotations
 
@@ -44,7 +46,17 @@ if TYPE_CHECKING:
 #: ONLY PII FLOWS): the system tags whose effect reaches columns. Such a tag goes only on a defined,
 #: in-service Property. Any other tag whose applies_to lists terms may go on any term, and stays on
 #: it: no column inherits it.
-FLOWING_TAGS = ("pii",)
+#: REQ-2282 (amended 2026-12-21, NATURAL_LANGUAGE FLOWS FROM A TERM TO ITS TEXT COLUMNS):
+#: natural_language goes on a Property as pii does, and reaches the term's text columns.
+FLOWING_TAGS = ("pii", "natural_language")
+
+#: The flowing tags that reach only a column whose type is text (``sql_types.is_text_type``); a
+#: linked column of any other type does not take them. A command's output column, which records no
+#: type and is not in natural_language's applies_to, takes none of them.
+TEXT_ONLY_TAGS = ("natural_language",)
+
+#: The flowing tags that reach a command's output column through its term (REQ-1159).
+COMMAND_COLUMN_FLOWING_TAGS = tuple(t for t in FLOWING_TAGS if t not in TEXT_ONLY_TAGS)
 
 #: The tags whose loss on a move must be confirmed: the restricting ones (pii, now).
 RESTRICTING_TAGS = ("pii",)
@@ -62,23 +74,39 @@ def governs(glossary_terms: Any) -> Any:
     )
 
 
-def inherited_column_tags(tag_assignments: Any, term_refs: Any, glossary_terms: Any) -> Any:
+def text_typed(data_type: Any) -> Any:
+    """SQL: whether a ``table_columns.data_type`` is a text type -- ``sql_types.is_text_type``
+    over the same :data:`~provisa.compiler.sql_types.TEXT_TYPES`, its length stripped. A column
+    with no recorded type is not known to hold text."""
+    from provisa.compiler.sql_types import TEXT_TYPES
+
+    return func.lower(func.trim(func.split_part(data_type, "(", 1))).in_(sorted(TEXT_TYPES))
+
+
+def inherited_column_tags(
+    tag_assignments: Any, term_refs: Any, glossary_terms: Any, table_columns: Any = None
+) -> Any:
     """Each (table_id, column_name, tag_id, base_tag_id, term_id) a column carries through its
-    term: a tag on a term that governs, once for every column ref the term holds. The tables are
-    passed so another environment's schema can be addressed."""
+    term: a tag on a term that governs, once for every column ref the term holds -- a
+    :data:`TEXT_ONLY_TAGS` tag only for a ref whose column ``table_columns`` records as text. The
+    tables are passed so another environment's schema can be addressed; a caller that passes no
+    ``table_columns`` (one asking only for what hides a column) reads no TEXT_ONLY_TAGS tag."""
     ta, refs, terms = tag_assignments, term_refs, glossary_terms
+    joined = ta.join(refs, refs.c.term_id == ta.c.term_id).join(terms, terms.c.id == ta.c.term_id)
+    where = [ta.c.object_type == "term", governs(terms)]
+    if table_columns is None:
+        where.append(ta.c.base_tag_id.in_(COMMAND_COLUMN_FLOWING_TAGS))
+    else:
+        cols = table_columns
+        joined = joined.outerjoin(
+            cols, (cols.c.table_id == refs.c.table_id) & (cols.c.column_name == refs.c.column_name)
+        )
+        where.append(ta.c.base_tag_id.in_(FLOWING_TAGS))
+        where.append(ta.c.base_tag_id.not_in(TEXT_ONLY_TAGS) | text_typed(cols.c.data_type))
     return (
-        select(
-            refs.c.table_id,
-            refs.c.column_name,
-            ta.c.tag_id,
-            ta.c.base_tag_id,
-            ta.c.term_id,
-        )
-        .select_from(
-            ta.join(refs, refs.c.term_id == ta.c.term_id).join(terms, terms.c.id == ta.c.term_id)
-        )
-        .where(ta.c.object_type == "term", ta.c.base_tag_id.in_(FLOWING_TAGS), governs(terms))
+        select(refs.c.table_id, refs.c.column_name, ta.c.tag_id, ta.c.base_tag_id, ta.c.term_id)
+        .select_from(joined)
+        .where(*where)
     )
 
 
@@ -90,7 +118,8 @@ async def effective_column_tags(
     narrows it to those tables."""
     from sqlalchemy import literal, union_all
 
-    from provisa.core.schema_org import glossary_term_refs, glossary_terms, tag_assignments as ta
+    from provisa.core.schema_org import glossary_term_refs, glossary_terms, table_columns
+    from provisa.core.schema_org import tag_assignments as ta
 
     direct = select(
         ta.c.table_id,
@@ -101,7 +130,9 @@ async def effective_column_tags(
         literal(None).label("term_id"),
         literal(None).label("term"),
     ).where(ta.c.object_type == "column")
-    inherited = inherited_column_tags(ta, glossary_term_refs, glossary_terms).subquery()
+    inherited = inherited_column_tags(
+        ta, glossary_term_refs, glossary_terms, table_columns
+    ).subquery()
     through = select(
         inherited.c.table_id,
         inherited.c.column_name,
@@ -161,9 +192,9 @@ class TermTagRefused(ValueError):
 
 async def refuse_term_tag(conn: "Connection", term_id: int, tag_id: str) -> None:
     """Raise :class:`TermTagRefused` unless term ``term_id`` may take tag ``tag_id``. A tag that
-    flows to the term's columns (pii) goes only on a term that is defined and in service, and a
-    Property -- or the term a classification kind names, a Concept until a column is linked
-    (amended 2026-12-20). Any other tag goes on any term that is there: whether it applies to terms
+    flows to the term's columns (pii, natural_language) goes only on a term that is defined and in
+    service, and a Property -- or, for pii alone, the term a classification kind names, a Concept
+    until a column is linked (amended 2026-12-20). Any other tag goes on any term that is there: whether it applies to terms
     at all is the tag's applies_to, which the assignment checks (REQ-2145, TERMS TAKE ANY TAG)."""
     from provisa.core.models import base_tag_id
     from provisa.core.repositories import glossary as glossary_repo
@@ -185,6 +216,7 @@ async def refuse_term_tag(conn: "Connection", term_id: int, tag_id: str) -> None
     role = await glossary_repo.term_role(conn, term_id)
     if (
         role == "concept"
+        and base_tag_id(tag_id) == "pii"
         and (
             await conn.execute_core(
                 select(glossary_term_sources.c.term_id).where(

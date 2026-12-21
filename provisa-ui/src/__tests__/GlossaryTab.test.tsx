@@ -297,6 +297,7 @@ const REVENUE_DETAIL: GlossaryTermDetail = {
       table_name: "orders",
       alias: "Orders",
       domain_id: "sales",
+      text: true,
     },
   ],
   edges_out: [{ term_id: 2, rel_type: "RELATED_TO", name: "Churn", domains: [] }],
@@ -974,13 +975,11 @@ describe("GlossaryTab", () => {
           ...REVENUE_DETAIL,
           refs: [
             {
+              ...REVENUE_DETAIL.refs[0],
               table_id: 11,
               column_name: "event_id",
-              source_id: "erp",
-              schema_name: "public",
               table_name: "events",
               alias: null,
-              domain_id: "sales",
             },
           ],
         };
