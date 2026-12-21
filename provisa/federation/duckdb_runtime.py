@@ -87,7 +87,7 @@ from provisa.transpiler.transpile import written
 
 # At module level, not in the statement path: imported there, the first statement of a process
 # loaded these modules inside its request deadline (REQ-1882).
-from provisa.executor.drivers.clickhouse_condition_cache import to_send
+from provisa.federation.clickhouse_condition_cache import to_send
 from provisa.federation.clickhouse_http_scan import (
     ClickHouseRelation,
     columns_query,

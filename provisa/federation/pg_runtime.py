@@ -32,6 +32,7 @@ from datetime import time as time_of_day
 from decimal import Decimal
 from collections.abc import Callable, Coroutine, Generator, Iterator, Mapping
 from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
 import psycopg2
@@ -140,6 +141,25 @@ _WIPE = (
 _WIPE_PSYCOPG2 = f"{_WIPE}; SET DateStyle TO 'ISO'"
 
 
+def with_session_value(dsn: str, value: str) -> str:
+    """``dsn`` with ``pg_clickhouse.session_settings`` at ``value`` in its startup options
+    (REQ-986, ``pg_clickhouse_session``), which ``RESET ALL`` restores."""
+    escaped = value.replace("\\", "\\\\").replace(" ", "\\ ")
+    option = f"-c pg_clickhouse.session_settings={escaped}"
+    if "://" in dsn:
+        parts = urlsplit(dsn)
+        query = parse_qsl(parts.query, keep_blank_values=True)
+        held_options = [v for k, v in query if k == "options"]
+        query = [(k, v) for k, v in query if k != "options"]
+        query.append(("options", " ".join([*held_options, option])))
+        # %20, not +, for a space: libpq decodes a URI's percent escapes and nothing else.
+        return urlunsplit(parts._replace(query=urlencode(query, quote_via=quote)))
+    held_options = psycopg2.extensions.parse_dsn(dsn).get("options")
+    return psycopg2.extensions.make_dsn(
+        dsn, options=option if held_options is None else f"{held_options} {option}"
+    )
+
+
 def _wiped(con: Any) -> bool:
     """Whether the psycopg2 connection ``con`` is open and now carries no session state."""
     if con.closed:
@@ -237,6 +257,8 @@ class _WaitingThreadedPool(_IdleClosing, psycopg2.pool.ThreadedConnectionPool):
         self._since = {id(con): time.monotonic() for con in self._pool}
         self._on_close = on_close
         self._slots = threading.BoundedSemaphore(maxconn)
+        # REQ-986: the connections checked out when the startup options last changed (renew).
+        self._stale: set[int] = set()
 
     def _opened(self) -> int:
         return len(self._pool) + len(self._used)
@@ -249,6 +271,20 @@ class _WaitingThreadedPool(_IdleClosing, psycopg2.pool.ThreadedConnectionPool):
         with self._lock:
             self._stop_timer()
             self._pool.clear()
+
+    def renew(self, dsn: str) -> None:
+        """Every connection from now on opens with ``dsn`` (REQ-986: its startup options): the idle
+        ones close now, and each checked out closes when it is given back."""
+        with self._lock:
+            self._args = (dsn,)
+            idle, self._pool = self._pool, []
+            for con in idle:
+                self._since.pop(id(con), None)
+                self._forget(con)
+            self._stale = {id(con) for con in self._used.values()}
+            self._stop_timer()
+        for con in idle:
+            con.close()
 
     def getconn(self, key: Any = None) -> Any:
         # Taking a slot and its connection is one section the request's deadline does not
@@ -276,8 +312,10 @@ class _WaitingThreadedPool(_IdleClosing, psycopg2.pool.ThreadedConnectionPool):
         with shield.lock:
             shield.settle()
             keep = False
+            stale = id(conn) in self._stale
+            self._stale.discard(id(conn))
             try:
-                keep = not close and _wiped(conn)
+                keep = not close and not stale and _wiped(conn)
             finally:
                 try:
                     if keep:
@@ -623,6 +661,10 @@ class _AdbcConnectionPool(_IdleClosing):
         from adbc_driver_postgresql import dbapi as adbc_pg
 
         self._connect = lambda: adbc_pg.connect(dsn, autocommit=True)
+        self._adbc_connect = adbc_pg.connect
+        # REQ-986: the connections checked out when the startup options last changed (renew).
+        self._out: set[int] = set()
+        self._stale: set[int] = set()
         self._error = adbc_pg.Error
         self._least = minconn
         self._maxconn = maxconn
@@ -666,11 +708,14 @@ class _AdbcConnectionPool(_IdleClosing):
                     if self._pool:
                         con = self._pool.pop()
                         del self._since[id(con)]
+                        self._out.add(id(con))
                         return con
                     if self._created < self._maxconn:
                         self._created += 1
                         try:
-                            return self._connect()
+                            con = self._connect()
+                            self._out.add(id(con))
+                            return con
                         except BaseException:
                             self._created -= 1
                             self._not_empty.notify()
@@ -686,14 +731,18 @@ class _AdbcConnectionPool(_IdleClosing):
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
+            with self._lock:
+                stale = id(con) in self._stale
+                self._stale.discard(id(con))
             wiped = False
             try:
-                wiped = self._wiped(con)
+                wiped = not stale and self._wiped(con)
             finally:
                 if not wiped:
                     self.discard(con)
             if wiped:
                 with self._lock:
+                    self._out.discard(id(con))
                     self._pool.append(con)
                     self._since[id(con)] = time.monotonic()
                     self._set_timer()
@@ -707,6 +756,8 @@ class _AdbcConnectionPool(_IdleClosing):
                 con.close()
             finally:
                 with self._lock:
+                    self._out.discard(id(con))
+                    self._stale.discard(id(con))
                     self._created -= 1
                     self._not_empty.notify()
 
@@ -717,6 +768,26 @@ class _AdbcConnectionPool(_IdleClosing):
                 con.close()
             self._pool.clear()
             self._since.clear()
+
+    def renew(self, dsn: str) -> None:
+        """Every connection from now on opens with ``dsn`` (REQ-986: its startup options): the idle
+        ones close now, and each checked out closes when it is given back. One section the
+        request's deadline does not interrupt (REQ-1905), as ``discard``: a raise between the count
+        and the close would lose a connection's place for good."""
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            with self._lock:
+                self._connect = lambda: self._adbc_connect(dsn, autocommit=True)
+                idle, self._pool = self._pool, []
+                for con in idle:
+                    del self._since[id(con)]
+                    self._created -= 1
+                self._stale = set(self._out)
+                self._stop_timer()
+                self._not_empty.notify_all()
+            for con in idle:
+                con.close()
 
 
 def _install_fuzzy_match(con: Any) -> bool:
@@ -896,6 +967,12 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         self._con = psycopg2.connect(engine_dsn)
         self._con.autocommit = True
         self._engine_dsn = engine_dsn
+        # REQ-986: what every engine connection opens with: the engine's DSN, with pg_clickhouse's
+        # session settings in its startup options once an attached ClickHouse server needs its
+        # query condition cache off (pg_clickhouse_session). The stance of each such server, by
+        # its foreign server.
+        self._session_dsn = engine_dsn
+        self._clickhouse_stances: dict[str, Any] = {}
         # The materialization store for a Postgres engine is a Postgres — its own DB unless an external
         # store is configured. Landed/cached rows live in a schema this same connection reads.
         self._materialize_dsn = materialize_dsn
@@ -1002,6 +1079,8 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 else:
                     *server_ddl, import_ddl = details["attach_ddl"]
                     self._ensure_server(cur, details, source, server_ddl)
+                    if details.get("condition_cache"):  # REQ-986: before anything reads it
+                        self._condition_cache_off(cur, details["server"])
                     # An earlier process of this engine may have imported the schema.
                     if not self._exists(cur, details["local_schema"], source.table_name):
                         cur.execute(import_ddl)
@@ -1634,9 +1713,39 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         """A connection of its own to this engine's database, each statement its own
         transaction, for work that must not hold a pooled read connection — a replica build's
         statement-level copy (REQ-1915). The caller closes it."""
-        con = psycopg2.connect(self._engine_dsn)
+        con = psycopg2.connect(self._session_dsn)
         con.autocommit = True
         return con
+
+    def _condition_cache_off(self, cur: Any, server: str) -> None:
+        """Ask the ClickHouse server behind ``server`` what it makes of the query condition
+        cache's setting, and send pg_clickhouse's session settings with the cache off on every
+        engine connection from now on where an attached server needs it (REQ-986)."""
+        from provisa.federation import pg_clickhouse_session as session
+
+        stances = {**self._clickhouse_stances, server: session.stance(cur, server)}
+        value = session.session_value(stances, session.default_value(cur))
+        self._clickhouse_stances = stances
+        if value is None:
+            return
+        dsn = with_session_value(self._engine_dsn, value)
+        if dsn == self._session_dsn:
+            return
+        self._session_dsn = dsn
+        # The runtime's own connection, which attaches and analyzes, is never wiped: it is told
+        # once. Every pooled one reopens with the options, which RESET ALL keeps.
+        cur.execute("SELECT set_config(%s, %s, false)", (session.GUC, value))
+        cur.fetchall()
+        self._read_pool.renew(dsn)
+        if self._adbc_pool is not None:
+            self._adbc_pool.renew(dsn)
+        with self._lent_lock:
+            lent, self._lent = self._lent, None
+        if lent is not None:
+            from provisa.core import model_epochs
+
+            _done(lent.close())
+            model_epochs.moved()  # REQ-2404: a kept read on its connections is read no more
 
     def _ensure_foreign_table(self, cur: Any, details: dict, source: Any) -> None:
         """The source's foreign server, and the foreign table for ``source``'s table in the
@@ -2172,7 +2281,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         with self._adbc_pool_lock:
             if self._adbc_pool is None:
                 self._adbc_pool = _AdbcConnectionPool(
-                    self._engine_dsn, minconn=_POOL_MINCONN, maxconn=_POOL_MAXCONN
+                    self._session_dsn, minconn=_POOL_MINCONN, maxconn=_POOL_MAXCONN
                 )
             return self._adbc_pool
 
@@ -2374,7 +2483,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             info = self._con.info
             settings = {
                 key: value
-                for key, value in conninfo_to_dict(self._engine_dsn).items()
+                for key, value in conninfo_to_dict(self._session_dsn).items()
                 if key not in ("host", "hostaddr", "port", "dbname", "user", "password")
             }
             driver = PostgreSQLDriver()

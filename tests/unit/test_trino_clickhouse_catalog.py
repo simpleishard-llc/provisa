@@ -51,6 +51,9 @@ def test_clickhouse_catalog_properties():
 
 def test_create_catalog_issues_create_catalog_for_clickhouse():
     conn = MagicMock()
+    # REQ-986: the catalog asks its server for the query condition cache's setting; this server is
+    # one before 25.3, which has no such setting (no row), so the catalog is made once, as it is.
+    conn.cursor.return_value.fetchall.return_value = []
     create_catalog(conn, _clickhouse(), "")
     statements = [c.args[0] for c in conn.cursor.return_value.execute.call_args_list]
     create = [s for s in statements if s.startswith("CREATE CATALOG")]
