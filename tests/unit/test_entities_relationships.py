@@ -248,3 +248,22 @@ def test_a_table_relates_through_its_class_grounding_before_an_owned_property():
         owned={(7, "lei")},
     )
     assert (rel.source_column, rel.via_type_value) == ("customer_name", "customers.customer_name")
+
+
+def test_the_reverse_runs_from_the_hub_to_the_source_through_the_same_links():
+    # REQ-2281 (amended 2026-12-20, THE HUB REACHES ITS SOURCES).
+    crm = {r.source_table_id: r for r in _gen()}[7]
+    back = crm.reverse(
+        id="entity-source:party:crm:customers", alias="HAS_CUSTOMER", graphql_alias="customers"
+    )
+    assert (back.source_table_id, back.source_column) == (HUB, "hub_key")
+    assert (back.target_table_id, back.target_column) == (7, "email")
+    assert back.via_table_id == crm.via_table_id
+    assert (back.via_source_column, back.via_target_column) == ("hub_key", "raw_value")
+    assert (back.via_type_column, back.via_type_value) == ("source_ref", "customers.email")
+    assert back.cardinality == "one-to-many"
+    assert back.generated is True
+    row = back.as_row(target_table_name="customers", via_table_name="entity_links", naming_rules=[])
+    assert (row["cypher_type"], row["graphql_field"]) == ("HAS_CUSTOMER", "customers")
+    # The forward relationship is kept as it was.
+    assert (crm.source_table_id, crm.cardinality) == (7, "many-to-one")

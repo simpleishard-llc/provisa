@@ -275,7 +275,12 @@ def entity_schema_rows(
     tables = [view_row(v, _ENTITY_VIEW_IDS + i, role_ids) for i, v in enumerate(views)]
     ids = served.served_ids(tables)
     rels = served.relationships(
-        entities, sources, registered=relationships, naming_rules=naming_rules, ids=ids
+        entities,
+        sources,
+        registered=relationships,
+        naming_rules=naming_rules,
+        ids=ids,
+        tables={t["id"]: t for t in tables},
     )
     # REQ-2281 rule 3: the relationship between hubs each type a domain's edge table states
     # yields (``_entity_tables.entity_relationships``: ``served.edge_relationships`` over
