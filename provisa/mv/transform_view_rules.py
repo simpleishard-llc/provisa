@@ -66,6 +66,13 @@ def rule_input(alias: str, column: str) -> str:
     return _RULE_INPUT.format(alias=alias, column=column)
 
 
+class RowRuleUnheld(PermissionError):
+    """A row rule on an input of a bitemporal view that no output of its kept history holds the
+    column of: the history cannot be read under it (REQ-2131, amended 2026-12-13). Raised under
+    the approval hook's filter, it is the hook's filter that cannot be applied to the stored rows
+    the view is read from (REQ-203)."""
+
+
 class ViewAwaitsRuleRebuild(ReadRefused):
     """A stored view read by a role whose row rule on one of its inputs reads an input column its
     stored rows do not hold yet: the rule changed since the view was built, and the build that
@@ -640,7 +647,7 @@ def reader_rows(
             }
             lacking = [c for c, output in beside.items() if output is None]
             if lacking:
-                raise PermissionError(
+                raise RowRuleUnheld(
                     f"[V003] View {view!r} keeps no history of input {', '.join(lacking)} that "
                     f"this role's row rule on its input {alias!r} reads"
                 )
