@@ -1924,6 +1924,13 @@ class Connection:
                 if (res.rowcount or 0) > 0:
                     self._commit_if_autocommit()
                     return
+            else:
+                # DO NOTHING: the concurrent writer's row is the row asked for (two term reads
+                # proposing the same edge at once answered 500).
+                exists = self._execute_core(_select(literal(1)).select_from(table).where(where))
+                if exists.fetchone() is not None:
+                    self._commit_if_autocommit()
+                    return
             raise
         self._commit_if_autocommit()
 
