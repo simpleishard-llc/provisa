@@ -165,6 +165,7 @@ def test_a_kept_read_of_a_mysql_source_is_run_by_its_python_driver():
     driver, _pool = _full_driver()
     assert _run_by_python(driver)
     assert driver.pool_max == 4
+    assert driver.pool_name == "mysql:far:3306/db"
 
 
 def test_a_borrower_whose_wait_began_in_a_line_waits_only_for_what_is_left_of_it():

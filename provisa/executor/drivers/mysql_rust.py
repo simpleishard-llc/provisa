@@ -218,6 +218,11 @@ class MySQLRustDriver(DirectDriver):  # REQ-2415
         return self._pool
 
     @property
+    def pool_name(self) -> str:
+        """The name the source's pool is opened under (REQ-2404: what a kept read names it by)."""
+        return str(self._require_pool().name)
+
+    @property
     def pool_max(self) -> int:
         """The most connections the source's pool opens in this worker (REQ-2404: the threads
         that run its kept reads' statements)."""
